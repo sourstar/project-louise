@@ -82,9 +82,11 @@ both hops, a 1,120-px PNG a few MB.
 **D5 — the gate for figures.** The calibration gate runs on a figure set as on
 text (invariant 12, 03 §3.3): sixteen fingerprint figures by size rank, single
 and reversed passes, three fresh loads, the stored CPU reference at 0.999, exact
-by default. The set: `calibration/image.jsonl` + `calibration/image/<sha256>.png`,
-32 public-domain plates drawn from the Gutenberg corpus across sizes and kinds
-(line art, halftone, colour, maps, small to over 1,120 px), already prepared.
+by default. The set: `calibration/image.jsonl` + `calibration/image/<sha256>.<ext>`,
+32 public-domain plates of eight illustrated Gutenberg books across sizes and
+kinds (line art, halftone, colour, maps, 18 px to over 1,120 px), kept
+byte-exact as published and prepared by `figures.input` at every use, so one
+set serves 1,120 and 560 alike (09 §9.12 "The figure set").
 One statement per role, as text: `figures` beside `document` and `query`.
 
 **D6 — searching figures.** A figure leg: the query's vector (unchanged) against
@@ -165,3 +167,10 @@ VEGA tag form `image` (09's tag section).
   projector and an unreadable image refused. Not done: the card, and
   Nemotron-3-Embed + 3.5's projector (#93's files, on the node). Swapping the
   engine needs the operator's own word, given to München.
+- 2026-12-13, step 4a: the figure set, `calibration/image.jsonl` + 32 plates
+  (2.1 MB, `sha256:2922d3dd…b69fa`), drawn by `tools/build_image_calibration_set.py`
+  from the illustrated epubs of 944, 3176, 28885, 30000, 41140, 59715, 60047,
+  72830 (four ranks by pixel count each; `calibration/image.sources.json`);
+  app/hold/calibration.py `load_images`/`verify_images`; tests/hold/
+  test_calibration_images.py (every figure through `prepare` at 1,120 and 560).
+  Amended: 09 §9.12 "The figure set". Limit: one plate past 1,120 px.

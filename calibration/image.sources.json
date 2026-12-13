@@ -1,0 +1,322 @@
+[
+ {
+  "book": 944,
+  "href": "OEBPS/3208674892903936365_enlarge.jpg",
+  "rank": 0,
+  "image": "08baaa301b0f439b6dd655bc6bc7bb0720949a084e8111542b863dbf3e15cc8a.jpg",
+  "bytes": 781,
+  "width": 18,
+  "height": 14,
+  "mode": "RGB"
+ },
+ {
+  "book": 944,
+  "href": "OEBPS/3208674892903936365_0417.jpg",
+  "rank": 1,
+  "image": "1581d20b479310b50b9036867e9ec5513f0aa70a7423029d173c825075543941.jpg",
+  "bytes": 142564,
+  "width": 703,
+  "height": 348,
+  "mode": "RGB"
+ },
+ {
+  "book": 944,
+  "href": "OEBPS/3208674892903936365_0505.jpg",
+  "rank": 2,
+  "image": "e5fb64e8604fa9f4eb0880d7b97b4ca85ad11d3d794f4a624970854da3a3b71b.jpg",
+  "bytes": 209373,
+  "width": 698,
+  "height": 443,
+  "mode": "RGB"
+ },
+ {
+  "book": 944,
+  "href": "OEBPS/3208674892903936365_0007.jpg",
+  "rank": 3,
+  "image": "b26337703d2f58a19530fb90514edd0065b40b85a0004ed7d82de6e8fd0d226d.jpg",
+  "bytes": 115251,
+  "width": 1401,
+  "height": 802,
+  "mode": "RGB"
+ },
+ {
+  "book": 3176,
+  "href": "OEBPS/7086160901946329840_p229.jpg",
+  "rank": 0,
+  "image": "f4e3aabc2b8b7f9092f909f9f7d84e9a7cc5c076b69dfbbdbc8d0ce359550360.jpg",
+  "bytes": 2536,
+  "width": 113,
+  "height": 201,
+  "mode": "RGB"
+ },
+ {
+  "book": 3176,
+  "href": "OEBPS/7086160901946329840_p479.jpg",
+  "rank": 1,
+  "image": "26857aaf2e35f16f04ef914a1e7013844cbbaa0ba74c9bd90556fc9427dad9bc.jpg",
+  "bytes": 28760,
+  "width": 445,
+  "height": 357,
+  "mode": "RGB"
+ },
+ {
+  "book": 3176,
+  "href": "OEBPS/7086160901946329840_p169.jpg",
+  "rank": 2,
+  "image": "90704fadc8e8f1fe028633dbecbe7b127f0b8b5fc4acce4f96e02c5da1d9233c.jpg",
+  "bytes": 47283,
+  "width": 543,
+  "height": 459,
+  "mode": "RGB"
+ },
+ {
+  "book": 3176,
+  "href": "OEBPS/7086160901946329840_titlepage.jpg",
+  "rank": 3,
+  "image": "017d3fd379ab9131360fa29ab55065047a33c12f8e474080359163937195bd7c.jpg",
+  "bytes": 45713,
+  "width": 629,
+  "height": 1021,
+  "mode": "RGB"
+ },
+ {
+  "book": 28885,
+  "href": "OEBPS/3056808417788909911_a.png",
+  "rank": 0,
+  "image": "63874427b9df4ac8e48d0d25f2bfbdcfe0813f08542ca4050e6511730fc1265d.png",
+  "bytes": 1958,
+  "width": 71,
+  "height": 75,
+  "mode": "P"
+ },
+ {
+  "book": 28885,
+  "href": "OEBPS/3056808417788909911_p0015-image.png",
+  "rank": 1,
+  "image": "601f424e4ce93e14447241e39a27294027511c40f1794da5502ea1fe3993b416.png",
+  "bytes": 13764,
+  "width": 183,
+  "height": 450,
+  "mode": "P"
+ },
+ {
+  "book": 28885,
+  "href": "OEBPS/3056808417788909911_p0158-insert2.jpg",
+  "rank": 2,
+  "image": "e1cff5783e20b529b00718e04f590fa995a27f73f7f4e1e20e85016efbcfe8e4.jpg",
+  "bytes": 71060,
+  "width": 356,
+  "height": 500,
+  "mode": "RGB"
+ },
+ {
+  "book": 28885,
+  "href": "OEBPS/3056808417788909911_endpapers.jpg",
+  "rank": 3,
+  "image": "e53177676410fe94edc1a6ddf6f87f4b5e5e36b1b15321e95de9827dca5b6b6c.jpg",
+  "bytes": 36885,
+  "width": 600,
+  "height": 401,
+  "mode": "RGB"
+ },
+ {
+  "book": 30000,
+  "href": "OEBPS/627808598897854856_214ml.png",
+  "rank": 0,
+  "image": "e6043025cd4bad1dda79412f00e9005a4c456bfbd54185ae325eb2efade33e6f.png",
+  "bytes": 1522,
+  "width": 76,
+  "height": 70,
+  "mode": "P"
+ },
+ {
+  "book": 30000,
+  "href": "OEBPS/627808598897854856_331mr.png",
+  "rank": 1,
+  "image": "3cc4157c5719f294bbf11c601bb24e53f4c43f42643f365c85562846343aa81c.png",
+  "bytes": 3591,
+  "width": 76,
+  "height": 279,
+  "mode": "P"
+ },
+ {
+  "book": 30000,
+  "href": "OEBPS/627808598897854856_173b.png",
+  "rank": 2,
+  "image": "ec51bfe78b9009aef89f0b012067060f13d6bcde84b66ee665591af08b56764d.png",
+  "bytes": 15540,
+  "width": 400,
+  "height": 195,
+  "mode": "P"
+ },
+ {
+  "book": 30000,
+  "href": "OEBPS/627808598897854856_478.png",
+  "rank": 3,
+  "image": "6de2a0c8f1ef1db3e3b451482c0606b122c604db7d303676c4397025a050762b.png",
+  "bytes": 131015,
+  "width": 640,
+  "height": 727,
+  "mode": "P"
+ },
+ {
+  "book": 41140,
+  "href": "OEBPS/6513345167348370729_i-119a.jpg",
+  "rank": 0,
+  "image": "5f0c2a5e0a6a61e67f81e14e69d37fa64dc3eda8d2826d73b34085b8737d3fb8.jpg",
+  "bytes": 5715,
+  "width": 150,
+  "height": 78,
+  "mode": "RGB"
+ },
+ {
+  "book": 41140,
+  "href": "OEBPS/6513345167348370729_i-079b.jpg",
+  "rank": 1,
+  "image": "e0358fa18794746e1c832f74a37a75590196870767c73b61c084e03f6a6d016e.jpg",
+  "bytes": 42264,
+  "width": 300,
+  "height": 396,
+  "mode": "RGB"
+ },
+ {
+  "book": 41140,
+  "href": "OEBPS/6513345167348370729_i-021b.jpg",
+  "rank": 2,
+  "image": "01a11099a8c806e88d2c62a214b18ca65772fff47e704a6d4212bfbf7150bbf2.jpg",
+  "bytes": 51517,
+  "width": 600,
+  "height": 360,
+  "mode": "RGB"
+ },
+ {
+  "book": 41140,
+  "href": "OEBPS/6513345167348370729_i-048a.jpg",
+  "rank": 3,
+  "image": "d529c4a63574c52507d97fcf0006ef66d6425efdc6d52e204404e9fa2d0a76c5.jpg",
+  "bytes": 103516,
+  "width": 600,
+  "height": 594,
+  "mode": "RGB"
+ },
+ {
+  "book": 59715,
+  "href": "OEBPS/2164337041825915178_i276.jpg",
+  "rank": 0,
+  "image": "43b356aaa3c0198a01845005d8f05fe8e88f363ee4c2af269830ad4391a3a566.jpg",
+  "bytes": 94184,
+  "width": 600,
+  "height": 285,
+  "mode": "L"
+ },
+ {
+  "book": 59715,
+  "href": "OEBPS/2164337041825915178_i128b.jpg",
+  "rank": 1,
+  "image": "2585f97aff1889dccd1ac416f3b1cbc310401bde8f45e2085dd597d9cc4a7d55.jpg",
+  "bytes": 95593,
+  "width": 600,
+  "height": 448,
+  "mode": "L"
+ },
+ {
+  "book": 59715,
+  "href": "OEBPS/2164337041825915178_i322a.jpg",
+  "rank": 2,
+  "image": "72ac45cfb4f371b7af6ee1c1641c75119c1f40c5b4b8d15e92c681cd2d9dfd9c.jpg",
+  "bytes": 96996,
+  "width": 600,
+  "height": 461,
+  "mode": "L"
+ },
+ {
+  "book": 59715,
+  "href": "OEBPS/2164337041825915178_i180a.jpg",
+  "rank": 3,
+  "image": "02929882a0226abce067a54e3e5902b2406d3d18719b2f51ebeb291f8eb88648.jpg",
+  "bytes": 96198,
+  "width": 600,
+  "height": 657,
+  "mode": "L"
+ },
+ {
+  "book": 60047,
+  "href": "OEBPS/2442117207940280884_title.jpg",
+  "rank": 0,
+  "image": "bb3ff25547b5595e60d7fd5d733ef6d6de18c68acc9f827cf99c822c8a654c01.jpg",
+  "bytes": 39083,
+  "width": 350,
+  "height": 350,
+  "mode": "L"
+ },
+ {
+  "book": 60047,
+  "href": "OEBPS/2442117207940280884_f_176a.jpg",
+  "rank": 1,
+  "image": "8ec8b31e0e708df93b5771b7c57731658c7bc84a5152137585901662ce0d04f4.jpg",
+  "bytes": 60166,
+  "width": 700,
+  "height": 479,
+  "mode": "L"
+ },
+ {
+  "book": 60047,
+  "href": "OEBPS/2442117207940280884_f_353a.jpg",
+  "rank": 2,
+  "image": "b0a0dc4238886d029b4188ffb8bd43de796545b0bc456e1068dec9724e2f9ddb.jpg",
+  "bytes": 49372,
+  "width": 700,
+  "height": 486,
+  "mode": "L"
+ },
+ {
+  "book": 60047,
+  "href": "OEBPS/2442117207940280884_f_012.jpg",
+  "rank": 3,
+  "image": "bd831693d3ae0348e2ccdd0158498649ee5c6107adc6d489fd748b49bfae96c4.jpg",
+  "bytes": 241715,
+  "width": 1068,
+  "height": 800,
+  "mode": "RGB"
+ },
+ {
+  "book": 72830,
+  "href": "OEBPS/4166049537994173753_big_left_bracket.png",
+  "rank": 0,
+  "image": "2f77eb42e07e8d3507983ee0808d0855cbed0b08ac122a2a148e7d52385a10a8.png",
+  "bytes": 3725,
+  "width": 18,
+  "height": 150,
+  "mode": "RGB"
+ },
+ {
+  "book": 72830,
+  "href": "OEBPS/4166049537994173753_p1241_ill.jpg",
+  "rank": 1,
+  "image": "320c12d1b25619cfa93e25f4f327e117cf68c867912d75ea187a22ecc83de2cb.jpg",
+  "bytes": 74006,
+  "width": 417,
+  "height": 600,
+  "mode": "L"
+ },
+ {
+  "book": 72830,
+  "href": "OEBPS/4166049537994173753_p1582_ill.jpg",
+  "rank": 2,
+  "image": "382d884ad7ff0a3ba1417333a58b45767862f55b0fab24667e405bfd023674e1.jpg",
+  "bytes": 93644,
+  "width": 750,
+  "height": 505,
+  "mode": "L"
+ },
+ {
+  "book": 72830,
+  "href": "OEBPS/4166049537994173753_p0401_ill.jpg",
+  "rank": 3,
+  "image": "10cccb1c57f5d3205aaab275cbe5e83861d15b5ccad8b3debd17cbedb81e7c09.jpg",
+  "bytes": 94993,
+  "width": 750,
+  "height": 578,
+  "mode": "L"
+ }
+]

@@ -1919,6 +1919,29 @@ every space, embeds each pair as `<first>\n\n<second>`, with
 `space.query.instruction` prefixed. A space whose layers feed both forms
 has no one set and is refused.
 
+**The figure set** (*amended 2026-12-13*, operator: "adapt VeGa to certify
+the image embedding"; docs/notes/figure-embeddings.md D5). A space that
+embeds figures (`space.figures`, §9.3) calibrates them on a set of its own,
+shipped with the platform like the text set and corpus-independent like it:
+`calibration/image.jsonl`, one line per figure, `{"i": <0…31>, "image":
+"<sha256 hex>.<png|jpg|gif>"}`, compact, `\n`-terminated, and beside it
+`calibration/image/<sha256 hex>.<ext>`, each figure's bytes exactly as its
+origin published them, named by their SHA-256. Its id is `H(bytes of the
+file)`, named by `space.figures.calibration.set`; since each line names a
+figure by the hash of its bytes, the id binds the figures too, and a figure
+that does not hash to its name is refused. Thirty-two figures, every one
+distinct, because an image costs hundreds of tokens where a text costs
+tens; each is prepared by the space's `figures.input` (§9.3) at every use,
+so one set serves every size a space may declare. The figures are
+public-domain plates of eight illustrated Gutenberg books — engravings,
+line art, halftone photographs, maps, colour plates — four per book: its
+distinct plates ordered by pixel count, ties by SHA-256, those at ranks
+⌊k × (n − 1) / 3⌋ for k = 0 … 3 (`tools/build_image_calibration_set.py`;
+`calibration/image.sources.json` says which plate each is). So the set
+reaches from an 18-pixel icon to a figure the 1,120-pixel rule scales down,
+in palette, greyscale and RGB, as the text set reaches from a word to a
+full window.
+
 **A set spans the encoder's whole input range, and that is a
 requirement.** It read "512 short texts" until 2026-09-09, and short
 texts alone cannot see the failure this gate exists to catch: a build

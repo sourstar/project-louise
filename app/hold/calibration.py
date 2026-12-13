@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Sequence
@@ -824,3 +825,121 @@ def read_member(path, *, expect_vectors: str, expect_envelope: str):
             f"{path}: the `envelope` tensor hashes to {got_e}, the Codex says "
             f"{expect_envelope}")
     return tensors[VECTORS], tensors[ENVELOPE]
+
+
+# --------------------------------------------------------------------------
+# the FIGURE set (09 §9.12, amended 2026-12-13; docs/notes/figure-embeddings.md
+# D5): what a space's `figures` side is calibrated on
+
+#: The set's modality, as `space.figures.calibration.set` names it.
+IMAGE = "image"
+
+#: 09 §9.12 fixes the count: thirty-two figures, so the quorum draws its
+#: sixteen from a universe twice their size, and the sixteen fingerprint
+#: figures by size rank are half the set.
+IMAGE_SIZE = 32
+
+#: `calibration/image/<sha256 hex>.<ext>`: each figure byte-exact as its
+#: origin published it, named by the SHA-256 of those bytes.
+IMAGE_DIR = SETS_DIR / IMAGE
+
+#: the extensions a figure may carry, by the media types the gutenberg
+#: plugin reads a plate as (app/plugins/gutenberg/pg_epub.py `_media_type`)
+IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif"}
+
+_IMAGE_NAME = re.compile(r"^([0-9a-f]{64})\.(png|jpg|gif)$")
+
+
+def image_name(raw: bytes, media_type: str) -> str:
+    """The file name a figure is kept under: its bytes' SHA-256, the
+    extension of its media type."""
+    if media_type not in IMAGE_EXT:
+        raise CalibrationError(f"a figure of the set is one of {sorted(IMAGE_EXT)}, "
+                               f"got {media_type!r}")
+    return f"{hashlib.sha256(raw).hexdigest()}.{IMAGE_EXT[media_type]}"
+
+
+def image_line(i: int, name: str) -> bytes:
+    """One line of the figure set: `{"i": <0…31>, "image": "<sha256>.<ext>"}`,
+    compact, `\\n`-terminated, keys in that order (09 §9.12)."""
+    return (json.dumps({"i": i, "image": name}, ensure_ascii=True,
+                       separators=(",", ":")) + "\n").encode("ascii")
+
+
+def check_images(names: Sequence[str]) -> None:
+    """Refuse a figure set that could not do its job: not thirty-two, a name
+    that is not a SHA-256 and an extension, or one figure twice."""
+    if len(names) != IMAGE_SIZE:
+        raise CalibrationError(f"a figure set is {IMAGE_SIZE} figures, got {len(names)}")
+    seen: dict[str, int] = {}
+    for i, n in enumerate(names):
+        m = _IMAGE_NAME.match(n) if isinstance(n, str) else None
+        if m is None:
+            raise CalibrationError(f"figure {i} is named {n!r}: a figure is "
+                                   f"`<sha256 hex>.<png|jpg|gif>` (09 §9.12)")
+        if m.group(1) in seen:
+            raise CalibrationError(f"figures {seen[m.group(1)]} and {i} are the same "
+                                   f"bytes; 32 figures means 32, and a duplicate wastes a probe")
+        seen[m.group(1)] = i
+
+
+def render_images(names: Sequence[str]) -> bytes:
+    """The figure set's file, in index order: its bytes are what the id
+    hashes, and each line names a figure by the hash of its bytes, so the id
+    binds the figures too."""
+    check_images(names)
+    return b"".join(image_line(i, n) for i, n in enumerate(names))
+
+
+def parse_images(data: bytes) -> list[str]:
+    """The names, refusing anything `render_images` would not have written:
+    the index dense and in order, exactly the keys i and image."""
+    names = []
+    for want, raw in enumerate(data.split(b"\n")[:-1]):
+        obj = json.loads(raw)
+        if set(obj) != {"i", "image"}:
+            raise CalibrationError(f"line {want}: keys are exactly i and image")
+        if obj["i"] != want:
+            raise CalibrationError(f"line {want}: index is {obj['i']}; the set is "
+                                   f"dense and in order (09 §9.12)")
+        names.append(obj["image"])
+    if render_images(names) != data:
+        raise CalibrationError("the figure set's file is not as 09 §9.12 writes it "
+                               "(compact lines, `\\n`-terminated, keys i then image)")
+    return names
+
+
+def load_images(root: Path | None = None) -> tuple[str, list[bytes]]:
+    """`(set_id, figures)` for the figure set this platform carries: each
+    figure's bytes, refused where they do not hash to the name the set gives
+    them."""
+    base = Path(root) if root is not None else SETS_DIR
+    p = base / f"{IMAGE}.jsonl"
+    if not p.is_file():
+        raise CalibrationError(
+            f"this platform ships no figure calibration set ({p}); a Codex whose "
+            f"space embeds figures cannot be calibrated here")
+    data = p.read_bytes()
+    figures = []
+    for i, name in enumerate(parse_images(data)):
+        f = base / IMAGE / name
+        if not f.is_file():
+            raise CalibrationError(f"figure {i} ({name}) is not in {base / IMAGE}")
+        raw = f.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != name.split(".", 1)[0]:
+            raise CalibrationError(f"figure {i}: {f} does not hash to its name; the set "
+                                   f"is its bytes, and these are others")
+        figures.append(raw)
+    return set_id(data), figures
+
+
+def verify_images(expected_id: str, root: Path | None = None) -> list[bytes]:
+    """The figures of the set a Codex names (`space.figures.calibration.set`),
+    refusing a platform whose set hashes otherwise: the reference vectors
+    were produced over the creator's 32, and others compare nothing."""
+    got, figures = load_images(root)
+    if got != expected_id:
+        raise CalibrationError(
+            f"this platform's figure calibration set is {got}, the Codex names "
+            f"{expected_id}: the reference vectors were produced over another set")
+    return figures
