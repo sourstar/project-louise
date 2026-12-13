@@ -964,3 +964,13 @@ out.
 
 So the reranker at Q8_0 alone does not stop the rotation. The ~1.7 GiB must come from somewhere else as well; the
 cheapest is not known yet (what MADLAD's 4,852 and the embedder's 1,355 are made of: weights, KV cache, compute).
+
+**What the peak and the rotation cost (München's logs, 2026-12-13; no card used).** The embedder's +1,355 MiB (and
+~420 MiB GTT) is its context on demand: each query creates the entry's 8192-token context (`ubatch:8192`, sized for
+documents) for an 18–60-token query, in 160 ms (804 ms the first time), and frees it 0.8 s later. MADLAD runs
+`context_size 2048`, 4 slots of 512, `ubatch 1024`, flash attention off; the chat 131,072 tokens (the operator: "Chat
+context stays"). The buffer lines (weights, KV, compute) are hidden at this verbosity, so MADLAD's 4,852 MiB is not
+split. What the rotation costs where it was measured: the chat's page-in barely shows in its first word (A against
+A2, where the chat stayed on the card: q1 7,731 against 7,581 ms, q2 6,167 against 6,104); MADLAD's page-in is paid
+by a search that translates and misses the language cache (with Q8_0, 1.04–1.12 s in a search against 0.2–0.5 s on a
+card it already holds, 2026-12-12).
