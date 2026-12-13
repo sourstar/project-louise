@@ -69,6 +69,13 @@ measured (published figures disagree).
     [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md), sent to München. The superseded archive
     documents are removed by `tools/wikipedia_supersede.py`, whose dry run gives the deletion's size before
     `--apply`.
+  - **DECIDED (operator, the same day): "C".**
+    - The pages the archive covered are cut as the archive cut them: a paragraph per chunk, the title in
+      front (`"<title>\n<paragraph>"`). An unchanged paragraph keeps its vector by text hash, and stays
+      searchable throughout.
+    - This replaces the runbook's step 5, which would have deleted 98.55 M vectors (~355 GB, München's
+      count), held at München.
+    - First: the exact-match share (`wikipedia_reuse.py` `kept_exact_*`). The 61.8 % ignored spacing.
 
 ### 2026-12-12
 

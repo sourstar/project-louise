@@ -18,6 +18,10 @@ Upstash's cleaner is not ours and a difference of cleaning reads as a change:
   loose   NFKC, lower case, letters and digits only — a bound: how much a
           difference of cleaning (punctuation, a rendered template) costs.
 What is not found is re-embedded; the rule errs toward embedding.
+And EXACT, what a vector needs (operator, 2026-12-13, "C": the pages the
+archive covered cut as it cut them, a paragraph with its title): a row
+that IS one of our paragraphs, byte for byte, on two cuts of our prose
+(blank lines; lines).
 
 Read-only. The dump's streams are read by their byte range from the
 multistream index (stream_index), decompressed in memory: no staging copy.
@@ -66,9 +70,22 @@ def compare(rows: list[str], prose: str) -> dict[str, Any]:
     kept_l = [bool(r.strip()) and bool(norm_loose(r)) and norm_loose(r) in loose for r in rows]
     chars = [len(r) for r in rows]
     kept_chars = sum(c for c, k in zip(chars, kept_s) if k)
-    return {"rows": len(rows), "kept_strict": sum(kept_s), "kept_loose": sum(kept_l),
-            "row_chars": sum(chars), "kept_chars_strict": kept_chars,
-            "prose_chars": len(prose), "embed_chars_strict": max(0, len(prose) - kept_chars)}
+    out = {"rows": len(rows), "kept_strict": sum(kept_s), "kept_loose": sum(kept_l),
+           "row_chars": sum(chars), "kept_chars_strict": kept_chars,
+           "prose_chars": len(prose), "embed_chars_strict": max(0, len(prose) - kept_chars)}
+    # EXACT (operator, 2026-12-13, "C"): a vector carries only for a chunk
+    # whose text is byte for byte the held one's (06 §6.3, the text hash).
+    # Cut per paragraph with the title in front, an archive row's chunk is
+    # `title\nrow` and ours `title\nparagraph`: it carries where the row IS
+    # one of our paragraphs. Two cuts of our prose: on blank lines, on lines.
+    for name, sep in (("blank", "\n\n"), ("nl", "\n")):
+        paras = {q.strip() for q in prose.split(sep) if q.strip()}
+        hit = [bool(r) and r in paras for r in rows]
+        kept = sum(c for c, k in zip(chars, hit) if k)
+        out[f"kept_exact_{name}"] = sum(hit)
+        out[f"kept_chars_exact_{name}"] = kept
+        out[f"embed_chars_exact_{name}"] = max(0, len(prose) - kept)
+    return out
 
 
 def pages_of(stream: bytes) -> dict[str, ET.Element]:
@@ -103,6 +120,14 @@ def summarise(results: list[dict]) -> dict[str, Any]:
                                         / max(1, sum(r["prose_chars"] for r in found))),
         "median_embed_chars_strict": statistics.median(r["embed_chars_strict"] for r in found),
         "median_prose_chars": statistics.median(r["prose_chars"] for r in found),
+        **{f"rows_kept_exact_{n}": share(f"kept_exact_{n}") for n in ("blank", "nl")
+           if all(f"kept_exact_{n}" in r for r in found)},
+        **{f"embed_share_of_prose_exact_{n}": (sum(r[f"embed_chars_exact_{n}"] for r in found)
+                                               / max(1, sum(r["prose_chars"] for r in found)))
+           for n in ("blank", "nl") if all(f"embed_chars_exact_{n}" in r for r in found)},
+        "sums": {k: sum(r.get(k, 0) for r in found)
+                 for k in ("prose_chars", "row_chars", "kept_chars_strict", "embed_chars_strict",
+                           "kept_chars_exact_blank", "kept_chars_exact_nl")},
         "revised_before_archive": sum(1 for r in found if (r.get("revised") or "") < ARCHIVE_MONTH) / len(found),
         "with_table": sum(1 for r in found if r.get("tables")) / len(found),
     }

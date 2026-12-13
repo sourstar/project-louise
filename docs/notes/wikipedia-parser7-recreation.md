@@ -1,5 +1,9 @@
 # Wikipedia at parser 7: the re-creation (runbook for München, 2026-12-13)
 
+**HELD (operator, the same day: "C").** The pages the archive covered are to be cut as the archive cut
+them, a paragraph with its title, so their unchanged paragraphs keep their vectors. Step 5 below deletes
+those vectors: do not run this runbook. It is rewritten once C is built (STATUS 2026-12-13).
+
 *The operator: "Update wikipedia parser and proceed", then "Re-create", then "Run unattended". The yes covers the
 deletions of steps 5 and 10, up to the whole archive layer of the languages whose dump run is held (the size
 presented with the choice). Run step to step without asking. Log each dry run's sizes and report them with the

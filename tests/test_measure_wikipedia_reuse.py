@@ -48,3 +48,15 @@ def test_the_summary_counts_rows_and_articles_and_leaves_redirects_out():
     assert (s["articles_all_kept_strict"], s["articles_none_kept_strict"]) == (0.5, 0.5)
     assert s["embed_share_of_prose_strict"] == 310 / 400
     assert (s["revised_before_archive"], s["with_table"]) == (0.5, 0.5)
+
+
+def test_exact_is_byte_for_byte_a_paragraph_of_ours():
+    prose = "Boggs was born in 1909.\nHe was a lawyer.\n\nHe served as governor  from 1953 to 1960."
+    rows = ["Boggs was born in 1909.", "He served as governor  from 1953 to 1960.",
+            "He served as governor from 1953 to 1960.", "Boggs was born in 1909.\nHe was a lawyer."]
+    got = wr.compare(rows, prose)
+    assert got["kept_exact_nl"] == 2, "a line, and the paragraph that is one line; spacing must match"
+    assert got["kept_exact_blank"] == 2, "the two-line paragraph whole, and the one-line one"
+    assert got["embed_chars_exact_blank"] == len(prose) - len(rows[1]) - len(rows[3])
+    s = wr.summarise([{"found": True, "redirect": False, "revised": "", "tables": 0, **got}])
+    assert s["rows_kept_exact_nl"] == 0.5 and s["sums"]["kept_chars_exact_nl"] == got["kept_chars_exact_nl"]
