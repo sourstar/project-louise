@@ -345,3 +345,64 @@ probability version later"**, so a now and d later.
   THE STANDARD ALTERNATIVE: an embedded graph database (Kùzu, DuckDB-PGQ),
   or SPARQL over the truthy RDF. That is a new dependency, worth it once
   questions need more than two hops.
+
+## 6. Wikidata beside Wikipedia: the right use, and the queries that show it (2026-12-13)
+
+The operator asked:
+1. Is this the right way to use a step-sister like Wikidata?
+2. Do some queries show what a data sister adds (the timeline of a
+   government, a person, a city)?
+
+**1. Partly.** In the spec, Wikidata is not a step-sister. A step-sister is
+made from her source's corpus (02 §2.7). Wikidata has its own origin, and it
+meets Wikipedia by key: the QID in Wikipedia's own page_props. Treating the
+two as one entity at search time is right. What runs 1 and 2 measured is the
+weak use: Wikidata as a second TEXT list about the same entity. Its text
+mostly echoes the article, so summing its votes adds noise:
+
+| arm | MRR@10 |
+|---|---:|
+| A, fold | 0.667 |
+| B, entity RRF | 0.543 |
+| R, reranked lists RRF | 0.608 |
+| C, a one-hop graph vote | 0.303 |
+
+Its strength is structure: typed, dated statements. Two uses fit the
+spec as it stands:
+- **Facts by key**, pinned beside the article's hit. Invariant 4 already
+  rules that a key lookup never ranks.
+- **A structured leg** for questions that a similarity list cannot answer:
+  sets, orders and dates. It is presented as its own list, because 05
+  §5.1 keeps lists that answer different questions apart. It is not a
+  vote in the RRF.
+
+**2. Yes.** The queries that show it are questions whose answer is put
+together from dated statements across many entities:
+- **A government or an office:** P39 position held, with its P580/P582
+  qualifiers; P1365/P1366 replaces / replaced by; the office's own P1308
+  officeholder. For example, "the governors of Delaware 1945–1975, in
+  order". Boggs (Q887153) was governor from 1953 to 1960 and then senator.
+- **A person:** P569/P570; P69, P108 and P26, each with start and end
+  dates; P39; P166 with P585.
+- **A city:** P6 head of government with dates; P1082 population with P585,
+  a series; P131 located in, with dates (administrative changes); P571.
+- **Filtered sets:** "governors of Delaware who later sat in the Senate".
+
+What the held record gives today: the text keeps a history section with up
+to 10 dated statements per property, the most recent first (textify.py
+`HISTORY_PER_PROPERTY`). The record itself keeps them all (invariant 11).
+
+What is missing is a **reverse link**. "Every holder of office X" is a walk
+INTO X (who has P39 = X), and only an index of incoming links answers it.
+That is §5's graph capability, held as an index only under
+LOUISE_CACHE_DIR.
+
+**The coarse test proposed (not run):**
+- **Queries:** about 10 timelines: 3 offices, 4 people and 3 cities.
+- **Gold:** Wikipedia's own list articles and lead sections. The gold is
+  NOT taken from Wikidata, which would make the test circular.
+- **Arm A:** today's search. Measure the share of the gold's (name, years)
+  rows that reach the top-k passages an answer is built from.
+- **Arm G:** a statement walk from the entity the query names (P39 with
+  its qualifiers, P1308, P1365/P1366), then each holder's article.
+- **Measured:** row recall, and order correctness (Kendall τ).
