@@ -676,8 +676,9 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                 # its marks reset (a re-add is a new document to index). The
                 # row keeps its locator — the last unit that supplied the
                 # record, which its line in a part still names (02 §2.2)
-                if held is not None and held["error"] is None and (
-                        held["rdf_done"] or held["fts_done"] or held["embed_done"]):
+                # whatever its error: a document errored at one stage may
+                # be in another's index (fts done, embed "origin missing")
+                if held is not None and (held["rdf_done"] or held["fts_done"] or held["embed_done"]):
                     to_withdraw.append(uid)
                 elif held is not None and held["error"] == ref.error and not (
                         held["rdf_done"] or held["fts_done"] or held["embed_done"]):
