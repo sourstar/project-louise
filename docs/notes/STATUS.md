@@ -18,6 +18,20 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-13
+
+- **The reranker on the card (München, 08:12–08:21Z, the operator's window; nothing live changed).**
+  - #83's route (`sycl_f16-276c6daa661e`, Q8_0 through oneDNN's s8 weights) passes every test-backend-ops case on
+    the card and reproduces its bytes over 3 fresh loads. Against the live f16 reranker: 1,061 MB less VRAM, +6 %
+    a document (49.6 against 46.7 ms; the Q8_0 copy without it +11 %), the same top 1 on 22 of 22 lists, scores
+    up to 0.285 apart. Host memory +450 MB, not yet split.
+  - #84: oneDNN's fused attention (`GGML_SYCL_FA_ONEDNN=1`, off in every Louise model since 2026-10-31) makes
+    the f16 reranker's pass 29–48 % faster from 268 tokens up (llama-bench). Its reproducibility on this model is
+    not measured yet.
+  - Both are new score functions for the reranker: the judged set and the calibrated merge are measured again
+    before either is used (approved-encoders.md, the reranker's exception rule). The operator's choice.
+    [translator-choice.md](translator-choice.md).
+
 ### 2026-12-12
 
 - **The reranker's 8-bit cost, removed in the engine: staged, not live** (operator: "2 first then 3").

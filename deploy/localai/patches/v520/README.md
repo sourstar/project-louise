@@ -467,4 +467,7 @@ local hack that is not in the patch), with `GGML_SYCL_Q8_0_DNN=1` and `GGML_SYCL
 case at batch 1, 81/81 passed, the new wide ones included; the three reorder-then-wide cases (`ADD`, n = 81, 128,
 268), 3/3. oneMKL's f16 GEMM fails on that device, so the switch-off route cannot be compared there: the card does it.
 
-Not checked here: anything on the card. Swapping engines and any model's `env` need the operator's own word.
+On the card (München, 2026-12-13): built from 039acbb9, the name above; test-backend-ops `MUL_MAT` q8_0 119/119 with
+the switch off and on, `MUL_MAT_ID` q8_0 134/134 both ways, the reorder-then-wide cases 3/3; the reranker's Q8_0
+copy with the switch gives the same bytes over 3 fresh loads, 49.6 ms a document against f16's 46.7 and 1,061 MB
+less VRAM (`docs/notes/translator-choice.md`). Swapping engines and any model's `env` need the operator's own word.

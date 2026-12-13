@@ -839,6 +839,36 @@ v520/engine/0055 (inner 1053), engine `sycl_f16-276c6daa661e` (deploy/localai/pa
   lists, against f16 and against the live Q8_0 route; score bytes; reproducibility over 3 fresh loads
   and both orders. Then park and unpark with the switch, and the log line. No live YAML changes without
   the operator's word. Option 1 (the reranker at Q8_0 live, 0.7 GiB freed) waits for these numbers.
+- **On the card (München, 2026-12-13 08:12–08:21Z, the operator's window; raw: /root/measure/q8/dnn/ on the
+  node).** Built from 039acbb9: NAME_ONLY `276c6daa661e`, installed beside the live engine, no swap.
+  - test-backend-ops (DNN=0, FA_ONEDNN=0): `MUL_MAT` q8_0 119/119 with the switch off and on; `MUL_MAT_ID` q8_0
+    134/134 both ways (a first run's one failure was the card refusing 1,022 MiB for the pool at 31.2 of 32.6 GiB
+    in use; passed with room); the reorder-then-wide `ADD` cases 3/3. The switch's line once, no "oneDNN has only",
+    no "refused".
+  - The reranker, three arms, warm, node paused, rotating order (F16 the live entry; Q8 the Q8_0 copy on the live
+    engine; DNN the Q8_0 copy on `276c6daa661e` with `GGML_SYCL_Q8_0_DNN=1`):
+
+| | F16 | Q8 | DNN |
+|---|---|---|---|
+| 22 lists, 250 documents, ms a document | 46.7 | 52.0 | 49.6 |
+| median list | 364 ms | 427 ms | 381 ms |
+| one document, 76 / 268 / 1,036 / 2,060 tokens (ms, median of 10) | 10.0 / 21.0 / 63.4 / 157.1 | 14.1 / 25.9 / 69.7 / 165.2 | 10.5 / 22.3 / 66.2 / 162.6 |
+| VRAM at rest (`size_vram`) | 3,337 MB | 2,230 MB | 2,276 MB |
+| host RSS | 460 MB | 499 MB | 953 MB |
+
+  - **The route works and reproduces itself:** DNN's bytes are identical over 3 fresh loads with the lists
+    forward and reversed. Against Q8: Kendall tau median 1.000 (min 0.995), max |diff| 0.021. Against F16: tau
+    median 1.000 (min 0.989), max |diff| 0.285, the same top 1 on 22 of 22.
+  - **It removes most of Q8_0's cost, not all:** +6 % a document against f16 (Q8: +11 %). The gap grows with the
+    length (0.5 ms at 76 tokens, 5.5 at 2,060), so it is not the SYCL graphs the route gives up (a fixed cost a
+    pass); the benchmark had the products within ±3 %. Not yet explained.
+  - **It frees 1,061 MB of VRAM against f16**, more than the 0.5 GiB a search still lacked with MADLAD at Q8_0.
+  - Host memory +450 MB against Q8: not yet split into the library's file pages (shared, reclaimable) and the
+    process's own (`smaps_rollup` `RssFile`/`RssAnon`).
+  - Parking could not be tested: the copy entry's backend answers 412 "does not park". The lists gave the same
+    bytes after each attempt.
+  - Graphs: the f16 reranker records them ("[SYCL-GRAPH] warmup complete"); with the switch, none is recorded, as
+    designed. Its "disabling SYCL graphs" line is at ggml's debug level, which llama-bench does not print.
 
 ### Where a reranker document's time goes (München's profile, 2026-12-12)
 
@@ -885,6 +915,20 @@ layers, 32 query heads on 8 KV heads, head size 64) with VTune: llama-bench buil
 - Second in line: the conversions, 9–10 % of the kernels. q, k and v convert the same input three times,
   gate and up twice: done once each, about 2.5 % of a pass, with the same bytes.
 
-**Next (München, after #83's qualification):** llama-bench at 76, 268, 512, 1,036 and 2,060 tokens with
-`GGML_SYCL_FA_ONEDNN=0` and `=1` (and flash attention off), the implementation oneDNN names for its SDPA, and the
-document lengths of the 22 captured lists (how many under 769 tokens).
+**oneDNN's fused attention, measured (München, 2026-12-13; llama-bench on the live tree, f16, `-b/-ub 3072`,
+`-r 5`, DNN=0, GRAPH=1; tokens a second):**
+
+| arm | 76 | 268 | 512 | 1,036 | 2,060 |
+|---|---|---|---|---|---|
+| flash attention on, `FA_ONEDNN=0` (live) | 8,180 ± 2,034 | 14,434 ± 1,607 | 16,679 ± 952 | 16,394 ± 2,586 | 13,041 ± 958 |
+| flash attention on, `FA_ONEDNN=1` | 8,924 ± 564 | 18,671 ± 1,074 | 24,724 ± 211 | 21,553 ± 123 | 18,154 ± 143 |
+| flash attention off | 5,160 ± 2,092 | 10,392 ± 2,728 | 14,210 ± 2,996 | 8,699 ± 847 | 7,498 ± 350 |
+
+- **+29 % at 268 tokens, +48 % at 512, +31 % at 1,036, +39 % at 2,060** (a pass 63.2 → 48.1 ms at 1,036,
+  158 → 113.5 at 2,060), with a much smaller spread. The model predicted about a third at 2,060.
+- oneDNN 3.9.1: one "sdp" partition (bmm1, scale, mask add, softmax, bmm2), implementation `ocl:micro:reusable`
+  (micro_sdpa), not `ref`.
+- The 22 lists' documents (query and document, template excluded): 250, 114 under 769 tokens, median 852, p10 121,
+  p90 1,258, max 1,958. So most take the oneMKL path today, and all the long ones.
+- Not measured yet: whether it reproduces itself over fresh loads on this model (it did on louise-rerank-bge and
+  -lamar, 2026-11-07), NaN in batches, and its scores against today's.
