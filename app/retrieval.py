@@ -125,7 +125,9 @@ def record_of(hit: dict) -> str:
     a chunk id is `<uid>:<seq>:<version>` (app/chunking.py), and a native
     id may itself hold a colon, so the split is from the right. A hit on a
     degraded document answers as its successor (`record`, app/superseded.py)."""
-    return str(hit.get("record") or str(hit["chunk_id"]).rsplit(":", 2)[0])
+    # subscript and `in` only: a PinnedFact raises TypeError here, as it must
+    # (invariant 4, tests/test_retrieval_entities.py)
+    return str(hit["record"]) if "record" in hit else str(hit["chunk_id"]).rsplit(":", 2)[0]
 
 
 #: 05 §5.1's leg order, for the one tie it leaves open: a record ranked
