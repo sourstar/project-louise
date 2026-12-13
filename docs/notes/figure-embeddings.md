@@ -112,10 +112,19 @@ type). The figure model entry is the live text file plus the projector, the same
 env (invariant 12, `GGML_SYCL_ENABLE_DNN=0`), `parallel:1`, loaded by the figure
 stage only; a query never needs it.
 
-**D9 — the size.** `max_side` 1,120 (NVIDIA's processor default) until #93's
-time per image is known: ~2.1 M figures at ~0.5 s would be ~12 card-days, so
-1,120 against 560 is measured (time and caption→image R@1) before the first
-collection is embedded, and the Codex states the one chosen.
+**D9 — the size: `max_side` 1,120** (decided 2026-12-13 on #96, run
+unattended; the operator can change it before the first figure run). Measured on
+the B70, our engine, the 42 illustrations (docs/notes/nemotron-embed.md "Our
+engine on the card"):
+
+| `max_side` | pros | cons |
+|---|---|---|
+| **1,120** (chosen) | the projector's own preprocessing size; keeps the detail of large paintings and plates (the Met, the Louvre, scanned pages) that 560 discards for good; R@1 0.500, MRR 0.611 | median 156 ms (+13 %), p90 432 ms (2.8×): about 1–1.5 card-days more over ~2.1 M figures (the mean was not reported) |
+| 560 | median 138 ms, p90 153 ms | below the projector's size; R@1 0.476, MRR 0.593; and fixed for the collection's life — `input` is inside `space_id`, so raising it later re-creates the collection and re-embeds every figure |
+
+The quality gap on the 42 is one query (noise); the 42 are book illustrations,
+mostly small, and do not test what 560 loses on the large images. The extra cost
+is paid once, on the card; the loss would be permanent.
 
 ## 3. Spec amendments (written when each part lands)
 
@@ -145,9 +154,8 @@ VEGA tag form `image` (09's tag section).
   illustrations under both, ~0.15 s an image (median, 1,120 px). The projector is
   `sha256:646fcaf1…dd723` (827.7 MB), the platform's for D8.
 - Parity of our image vectors with NVIDIA's own code (transformers, CPU).
-- Time per figure at 560 px on the B70 (1,120: ~0.15 s median, p90 ~0.5 s);
-  the vision tower on SYCL reproduced its bytes in two passes (llama-server, not
-  yet our engine's 0060 path).
+- ~~Time per figure at 560 px; our engine's 0060 path on the card~~ MEASURED
+  2026-12-13 (#96): D9.
 - The figure leg's effect on the judged sets (it must not cost text queries).
 
 ## 6. Built
@@ -169,9 +177,10 @@ VEGA tag form `image` (09's tag section).
   patches): with SmolVLM-256M and its projector, three PNGs after
   `"passage: "`, every vector byte-identical to llama-server's `/embeddings`
   on the same build and files, and to a repeat; token ids, a pair, no
-  projector and an unreadable image refused. Not done: the card, and
-  Nemotron-3-Embed + 3.5's projector (#93's files, on the node). Swapping the
-  engine needs the operator's own word, given to München.
+  projector and an unreadable image refused. On the card (#96, München): built
+  in 531 s; with the live text file + 3.5's projector, the 42 illustrations
+  byte-identical to llama-server's and the figure set's 32 own bytes, across a
+  restart. Swapping the engine needs the operator's own word, given to München.
 - 2026-12-13, step 4a: the figure set, `calibration/image.jsonl` + 32 plates
   (2.1 MB, `sha256:2922d3dd…b69fa`), drawn by `tools/build_image_calibration_set.py`
   from the illustrated epubs of 944, 3176, 28885, 30000, 41140, 59715, 60047,

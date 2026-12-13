@@ -1409,5 +1409,14 @@ text GGUF + the same mmproj.
 **So the transplant works**: an image through the live text model sits where 3.5 puts it (closer than 3.5's own text
 side is to 3's), and the text vectors are the live ones by construction, which is the operator's condition for "use
 the new embedder as the default". At ~0.15 s an image, ~2.1 M figures are ~3.6 card-days at the median (the p90 is
-3×). Still open: the same on our engine's `Embedding` with `Images` (v520 0060), our vectors against NVIDIA's own code,
-and 560 px against 1,120 (docs/notes/figure-embeddings.md D9).
+3×). Still open: our vectors against NVIDIA's own code.
+
+**Our engine on the card** (#96; München, 2026-12-13, on the operator's word in its session; nothing went live). The
+engine `sycl_f16-35b2f17b5952` (the live series + v520 0060, `staged/engine-520-figures.series`) built from 5221fe54 in
+531 s (`louise-llama-cpp:sycl_f16-35b2f17b5952-stack-7c301a7ba437`); LocalAI's gRPC `Embedding` with `Images`, the live
+text GGUF + the mmproj above, `GGML_SYCL_ENABLE_DNN=0`. Results on the node in /root/measure/e96/.
+- The 42 illustrations: every vector byte-identical to llama-server B's (42/42).
+- The figure set (`calibration/image.jsonl`, 32) at 1,120: all answered, own bytes 32/32 — the 18×14 and 18×150 plates
+  included — and the same bytes 32/32 after a restart.
+- 560 against 1,120 on the 42: median 137.8 / 156.4 ms, p90 153.4 / 432.5 ms; caption → image R@1 0.476 / 0.500, MRR
+  0.593 / 0.611 (one query of 42). The choice, 1,120: docs/notes/figure-embeddings.md D9.
