@@ -975,7 +975,7 @@ A2, where the chat stayed on the card: q1 7,731 against 7,581 ms, q2 6,167 again
 by a search that translates and misses the language cache (with Q8_0, 1.04–1.12 s in a search against 0.2–0.5 s on a
 card it already holds, 2026-12-12).
 
-### A full 8-bit reranker: int8 weights AND int8 activations (2026-12-13, staged, not yet measured on the card)
+### A full 8-bit reranker: int8 weights AND int8 activations (2026-12-13, measured: faster, ranks differently)
 
 The operator: "Test a full 8bit reranker". Everything measured so far at 8 bits kept the activations in f16 (Q8_0
 through oneMKL, or through oneDNN's s8 weights, `engine-520-q8-dnn`). The benchmark's fastest arm was int8 on both
@@ -996,6 +996,30 @@ document (München's profile above), so expect roughly −10 % a document, by ar
   that is not in the patch): 139/139 with `=1` and with `=2`. Without the hack the route declines every shape there
   and the f16 GEMM answers, 258/258. One one-column case on a strided view (`m=129,n=1,k=1057`) fails or crashes on
   that device intermittently with the switch OFF as well: the device's, not the route's.
-- **On the card (asked of München):** time a document and the 22 lists against f16, Q8 and DNN; scores against f16
-  (Kendall tau, top 1, max |diff|); bytes over 3 fresh loads; VRAM; both switch values. Any score change makes it a
-  new score function: the judged set and the calibrated merge (05 §5.6) are measured again before any use.
+- **On the card (München, 2026-12-13 11:43–11:51Z, the operator's "Run it"; raw /root/measure/q8/w8a8/ on the
+  node).** Engine `17443616ab5e` installed beside the live one; node paused; DNN=0, FA_ONEDNN=0; arms rotated per
+  list and call, warm; the test entries moved out afterwards, live untouched. test-backend-ops `MUL_MAT` F16: 258/258
+  with the switch unset and with `=1`, no "oneDNN has only", no "refused".
+
+| | F16 (live) | DNN (Q8_0, s8 weights) | W8A8=1 | W8A8=2 (`ffn_down` f16) |
+|---|---|---|---|---|
+| 22 lists, 250 documents, ms a document | 46.8 | 49.3 | **40.1 (−14 %)** | 43.0 (−8 %) |
+| median list | 365 ms | 381 | 302 | 328 |
+| one document, 76 / 268 / 1,036 / 2,060 tokens (ms, median of 10) | 10.2 / 21.0 / 64.3 / 158.3 | 10.5 / 22.2 / 65.6 / 162.4 | 8.0 / 16.7 / 54.0 / 142.9 | 8.6 / 18.2 / 58.4 / 148.7 |
+| Kendall tau against F16, median / min | — | 1.000 / 0.989 | **0.944 / 0.600** | 1.000 / 0.800 |
+| the same top 1 as F16 | — | 22 of 22 | **18 of 22** | 21 of 22 |
+| largest score difference | — | 0.285 | **1.781** | 1.039 |
+| bytes over 3 fresh loads, both orders | exact | exact | exact | exact |
+| VRAM at rest (`size_vram`) | 3,337 MB | 2,253 MB | 4,334 MB (+952 MiB) | 4,064 MB (+694 MiB) |
+
+  - **Faster, as predicted** (−14 %; −10 % was the arithmetic), and the gain holds at every length (−22 % at 76
+    tokens, −10 % at 2,060, where attention dominates). No SYCL graph is recorded with the switch, as designed.
+  - **It ranks differently.** Int8 activations with one scale a token move whole lists (tau 0.600 on one, a different
+    top 1 on 4 of 22). Keeping `ffn_down` in f16 halves the drift but keeps a different top 1 on 1 list. Whether the
+    new order is worse or only different is the judged query set's question, not answered here; drift of this size
+    is a new score function by any measure (05 §5.6 recalibration before any use).
+  - **Reproducible:** every arm gives its own bytes over fresh loads (invariant 12 holds; `exact`).
+  - **Memory goes the wrong way** in this form (+0.7–0.95 GiB).
+  - **Against the alternatives measured:** oneDNN's fused attention gave +29–48 % tokens a second at 268–2,060 tokens
+    (above, 2026-12-13), larger than W8A8's −8 to −14 %, with a score change of at most 0.017 where it was measured on
+    other rerankers. Not proposed: W8A8 as it stands. The engine stays staged.

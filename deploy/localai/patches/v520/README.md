@@ -534,5 +534,12 @@ oneAPI 2025.3, `GGML_SYCL_F16=ON`, with no new warning. On the CPU SYCL device, 
 matmul, so the route declines every shape and the f16 GEMM answers (`MUL_MAT` F16 258/258 with the switch on). With a
 local hack admitting `ref` (not in the patch), every F16 `MUL_MAT` case wider than one column, 85 shapes through the
 route: 139/139 with `=1` and with `=2`. One one-column case on a strided view (`m=129,n=1,k=1057,bs=[4,3]`) fails
-(`ERR = inf`) or crashes intermittently on that device with the switch OFF as well. The card's checks are asked of
-München. Swapping engines and any model's `env` need the operator's own word.
+(`ERR = inf`) or crashes intermittently on that device with the switch OFF as well.
+
+On the card (München, 2026-12-13 11:43–11:51Z, `/root/measure/q8/w8a8/`): built 557 s, installed beside the live
+engine; test-backend-ops `MUL_MAT` F16 258/258 with the switch unset and `=1`, no fallback, no refusal. The reranker's
+f16 file: 40.1 ms a document with `=1` and 43.0 with `=2` against 46.8 (F16) and 49.3 (Q8_0 + `GGML_SYCL_Q8_0_DNN=1`);
+the same bytes over 3 fresh loads in every arm; against F16, Kendall tau median 0.944 (min 0.600) and the same top 1 on
+18 of 22 lists with `=1`, 1.000 (min 0.800) and 21 of 22 with `=2`; VRAM +952 / +694 MiB. Faster, but it ranks
+differently (`docs/notes/translator-choice.md`, "A full 8-bit reranker"). Not proposed for use. Swapping engines and
+any model's `env` need the operator's own word.
