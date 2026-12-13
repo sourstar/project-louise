@@ -109,6 +109,20 @@ five conditions:
 The estimate shows whether down-weighting the descriptions costs the
 `content` queries more than it saves the `catalogue` ones.
 
+**The comparison** (the operator, 2026-12-13: "a ranking comparison
+considering a 1.0 accuracy for all and the actual accuracy index"). `score`
+prints a second table. Each fused arm appears twice on the same captured
+lists: every collection at 1.0 (B, R) beside the actual accuracy (Ba, Ra).
+For each it gives:
+- MRR@10, R@1 and R@10 under both accuracies;
+- won–lost–tied of actual against 1.0;
+- how many queries' top 10 changed;
+- how far, and in which direction, the target moved.
+
+Only a pair with a collection measured below 1.0 has a row, so in this
+estimate only met has one. Wiki's collections are all 1.0 by rule, so its
+two orders are identical.
+
 ## 3. How it is run (München, on the node)
 
 ```

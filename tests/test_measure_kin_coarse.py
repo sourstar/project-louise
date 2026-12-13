@@ -115,6 +115,26 @@ def test_the_accuracy_arms_appear_only_where_an_accuracy_is_known_and_below_one(
     assert "Ra" not in kc.arms(_row("wiki", "Q1", "relational", final=[], lists=lists2, links={}))
 
 
+def test_the_comparison_puts_each_arm_at_1_0_beside_its_actual_accuracy():
+    # the target met:1 is first in the description's list only; at 1.0 its two
+    # votes win, at accuracy 0.01 The Met's own first record wins
+    lists = {"met": {"role": "record", "accuracy": 1.0,
+                     "hits": [{"entity": "met:2", "leg_ranks": {"text": 1}},
+                              {"entity": "met:1", "leg_ranks": {"text": 3}}]},
+             "met-described": {"role": "step", "accuracy": 0.01,
+                               "hits": [{"entity": "met:1", "leg_ranks": {"text": 1}}]}}
+    rows = [_row("met", "met:1", "content", final=[{"entity": "met:2"}], lists=lists)]
+    lines = kc.compare_accuracy(rows)
+    r = next(x for x in lines if x["kind"] == "content" and x["arm"] == "R → Ra")
+    assert r["MRR@10 1.0"] == 1.0 and r["MRR@10 actual"] == 0.5
+    assert r["wlt"] == (0, 1, 0) and r["changed"] == 1
+    assert r["down"] == (1, -1.0) and r["up"] == (0, 0.0)
+    assert r["accuracy"] == {"met": 1.0, "met-described": 0.01}
+    assert "| met | content | R → Ra |" in kc.compare_table(lines)
+    # a pair all at 1.0 (wiki) has nothing to compare, and says why
+    assert kc.compare_accuracy([]) == [] and "No accuracy comparison" in kc.compare_table([])
+
+
 def test_a_collection_the_source_states_is_accurate_by_rule_and_a_step_sister_reads_her_entry():
     import types
 

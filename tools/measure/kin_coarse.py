@@ -292,6 +292,78 @@ def table(lines: list[dict]) -> str:
     return "\n".join([head, *body])
 
 
+#: the accuracy comparison (the operator, 2026-12-13: "a ranking comparison
+#: considering a 1.0 accuracy for all and the actual accuracy index"): each
+#: unweighted arm beside its accuracy-weighted twin
+TWINS = (("B", "Ba"), ("R", "Ra"))
+
+
+def _rr(x: int | None) -> float:
+    return 1.0 / x if x is not None and x <= TOP else 0.0
+
+
+def compare_accuracy(rows: list[dict], accuracy: dict[str, float] | None = None) -> list[dict]:
+    """Per pair and kind, per twin: the same arm with every collection at
+    accuracy 1.0 and at its actual accuracy, on the same captured lists.
+    `wlt` is actual against 1.0 on the reciprocal rank at 10; `changed` the
+    queries whose top 10 differs (order or members); `up`/`down` the target's
+    mean move in places where it moved (positive: nearer the top), counted on
+    the queries where both orders hold it. The accuracies used are shown."""
+    groups: dict[tuple[str, str], list[tuple[dict, dict]]] = defaultdict(list)
+    for r in rows:
+        a = arms(r, accuracy)
+        groups[(r["pair"], r["kind"])].append((r, a))
+        groups[(r["pair"], "all")].append((r, a))
+    out = []
+    for (pair, kind), items in sorted(groups.items()):
+        for flat, weighted in TWINS:
+            both = [(r, a) for r, a in items if weighted in a]
+            if not both:
+                continue
+            ranks = [(rank_of(a[flat], r["target"]), rank_of(a[weighted], r["target"])) for r, a in both]
+            moves = [f - w for f, w in ranks if f is not None and w is not None and f != w]
+            line = {"pair": pair, "kind": kind, "arm": f"{flat} → {weighted}", "n": len(both)}
+            for tag, i in (("1.0", 0), ("actual", 1)):
+                got = [t[i] for t in ranks]
+                line[f"R@1 {tag}"] = sum(1 for x in got if x == 1) / len(got)
+                line[f"R@10 {tag}"] = sum(1 for x in got if x is not None and x <= TOP) / len(got)
+                line[f"MRR@10 {tag}"] = sum(_rr(x) for x in got) / len(got)
+            d = [(_rr(w), _rr(f)) for f, w in ranks]
+            line["wlt"] = (sum(1 for a, b in d if a > b), sum(1 for a, b in d if a < b),
+                           sum(1 for a, b in d if a == b))
+            line["changed"] = sum(1 for r, a in both if a[flat][:TOP] != a[weighted][:TOP])
+            ups, downs = [m for m in moves if m > 0], [m for m in moves if m < 0]
+            line["up"] = (len(ups), sum(ups) / len(ups) if ups else 0.0)
+            line["down"] = (len(downs), sum(downs) / len(downs) if downs else 0.0)
+            used: dict[str, float] = {}
+            for r, _ in both:
+                for n, li in r["lists"].items():
+                    v = li.get("accuracy", (accuracy or {}).get(n))
+                    if v is not None:
+                        used[n] = v
+            line["accuracy"] = used
+            out.append(line)
+    return out
+
+
+def compare_table(lines: list[dict]) -> str:
+    if not lines:
+        return ("No accuracy comparison: no captured pair has a collection measured below 1.0 "
+                "(what the source states is 1.0 by rule; a step-sister with no campaign is not measured).")
+    head = ("| pair | kind | arm | n | MRR@10 at 1.0 | MRR@10 actual | R@1 at 1.0 | R@1 actual | R@10 at 1.0 | "
+            "R@10 actual | actual vs 1.0 won–lost–tied | top 10 changed | target up (n, mean places) | "
+            "target down (n, mean places) | accuracy used |\n" + "|---" * 4 + "|---:" * 6 + "|---" * 5 + "|")
+    body = []
+    for x in lines:
+        acc = ", ".join(f"{n} {v:.3f}" for n, v in sorted(x["accuracy"].items()))
+        body.append(f"| {x['pair']} | {x['kind']} | {x['arm']} | {x['n']} | {x['MRR@10 1.0']:.3f} | "
+                    f"{x['MRR@10 actual']:.3f} | {x['R@1 1.0']:.2f} | {x['R@1 actual']:.2f} | "
+                    f"{x['R@10 1.0']:.2f} | {x['R@10 actual']:.2f} | {'–'.join(map(str, x['wlt']))} | "
+                    f"{x['changed']}/{x['n']} | {x['up'][0]}, +{x['up'][1]:.1f} | {x['down'][0]}, {x['down'][1]:.1f} | "
+                    f"{acc} |")
+    return "\n".join([head, *body])
+
+
 # ---------------------------------------------------------------- the node's side
 
 
@@ -600,7 +672,10 @@ def main(argv: list[str] | None = None) -> int:
         return capture(read_queries(Path(a.queries)), Path(a.out), pairs, k=a.k, pilot=a.pilot)
     from fractions import Fraction
     acc = {n: float(Fraction(v)) for n, v in (x.split("=", 1) for x in a.accuracy)}
-    print(table(summarise(read_jsonl(Path(a.capture)), acc)))
+    rows = read_jsonl(Path(a.capture))
+    print(table(summarise(rows, acc)))
+    print()
+    print(compare_table(compare_accuracy(rows, acc)))
     return 0
 
 
