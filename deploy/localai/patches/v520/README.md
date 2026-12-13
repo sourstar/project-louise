@@ -490,5 +490,7 @@ Engine name `793262e06443` (`NAME_ONLY=1`): `sycl_f16-793262e06443`.
 
 Checked here: 1054 applies to `7c02357` with the 80 inner patches with no fuzz, and after 1053 too, at offsets;
 `ggml-sycl` and test-backend-ops build with oneAPI 2025.3 and Level Zero 1.27's headers (the builder's loader; 1.9's
-lack `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) with no new warning; the rules' own test passes, 31 cases. The card checks
-are `engine-qwen4-overflow.series`'s. Swapping engines and any model's `env` need the operator's own word.
+lack `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) with no new warning; the rules' own test passes, 31 cases. On the CPU SYCL device
+(no Level Zero) with the switch on, the engine says "SYCL0 is not a GPU on a Level Zero driver of API 1.11 or later,
+nothing overflows to the host" and computes: test-backend-ops `ADD` 2/2, as with it off. The card checks are
+`engine-qwen4-overflow.series`'s. Swapping engines and any model's `env` need the operator's own word.
