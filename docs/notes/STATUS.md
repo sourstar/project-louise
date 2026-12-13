@@ -54,6 +54,10 @@ measured (published figures disagree).
     vectors belongings to the unchanged parts". The tables take the third form: one line per row, each cell with its
     column name. Plan and spec amendments: [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md). Its
     measurement is `tools/measure/wikipedia_reuse.py`.
+  - **Corrected (operator, the same day):** "it was already in the plan to replace the old dump articles that have a
+    different chunker". An outdated archive article moves to layer 2 (dump, `cdc`), embedded whole once; no archive
+    vector carries (its text is `"<title>\n<paragraph>"`); no two-origin record, no wire-format change. English: ~20.5 G
+    characters (reuse run 1, 495 articles). Days pending the bge-m3 throughput; testing suspended.
 
 ### 2026-12-12
 

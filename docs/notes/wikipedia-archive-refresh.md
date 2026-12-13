@@ -1,4 +1,4 @@
-# Wikipedia's archive layer: refresh it, keep what has not changed
+# Wikipedia's archive layer: move outdated articles to the dump layer
 
 **The decision** (operator, 2026-12-13). Choice A, "smart embedding",
 then: "Reembed wikipedia articles tables, reembed outdated articles, reuse
@@ -14,40 +14,39 @@ of 500:
   revision and date;
 - the held text is a median 0.515 of the dump's wikitext.
 
-## The rule, per layer-1 article
+## The rule: an outdated archive article moves to layer 2
 
-1. Read the article's current revision from the collection's dump.
-   Everything it gives goes into the record, as a dump record holds it:
-   - the infobox, categories, references and the rest, in `extra`;
-   - the revision, and the date.
-2. Each archive paragraph that the current prose still says is KEPT, with
-   its text and its vector. "Says" is a deterministic, versioned test:
-   - the paragraph's text, NFKC-normalised with whitespace collapsed and
-     case kept, is found in the revision's prose as the dump parser
-     cleans it;
-   - `strict` in tools/measure/wikipedia_reuse.py.
-3. Everything else in the revision is new and is embedded:
-   - new or changed paragraphs;
-   - the tables, in the third form.
-4. The record keeps the revision's order. Layer 1 still cuts `verbatim`,
-   one section per chunk, so the parser emits:
-   - kept rows as they were (the vector's own input);
-   - new paragraphs and tables as sections short enough for the space's
-     1,024 tokens. A long one is split between paragraphs, or between a
-     table's rows.
+**Corrected (operator, 2026-12-13):** "it was already in the plan to replace
+the old dump articles that have a different chunker. We designed the newer
+chunker to minimize the re embedding of the articles". A first version of
+this note kept the archive's paragraphs inside a refreshed layer-1 article:
+two cuts in one document, a record with two origins, and none of `cdc`'s
+benefit afterwards. It is withdrawn. Decision A as recorded (STATUS
+2026-12-13) stands as written:
 
-## What this changes in the specification, to be written before code
+1. An archive-covered article is read from the dump, as every layer-2 page
+   is: dump id (from 10^12, ids.py), `cdc` per section, every extra kept,
+   and its tables in the third form. Its archive record is superseded.
+2. No archive vector carries over. The carry (06 §6.3, `embeddings.py`
+   `chunk_text_hash`) keeps a vector only for byte-identical chunk text,
+   and an archive chunk's text is Upstash's input, `"<title>\n<paragraph>"`
+   (archive.py `embed_input`). A `cdc` chunk of the dump never starts with
+   the title, so none matches; and a vector of the titled text is not the
+   vector of the untitled one. A moved article is embedded whole, once.
+3. From then on a monthly delta re-embeds only the chunks an edit touches,
+   which is what `cdc` was built for (architecture-v2.md amendment 29:
+   1 chunk of 71 against 80 of 80).
 
-- **09 §9.5 `origin`.** A layer-1 record has two origins: the archive's
-  rows for what it kept, and the dump's revision for the rest. Each is
-  re-fetched by a verifier, and step 2's test is reproduced. This is a
-  wire-format amendment.
-- **The Wikipedia parser's version, and a cleaning version for the table
-  form.** Under invariant 3 a changed byte is a new version, never
-  silent.
-- **Layer 2 (pages read from the dump) also takes the table form.** A
-  section with a table re-cuts from the table's start; the unchanged
-  chunks keep their vectors by text hash (06 §6.3, `embeddings.py`).
+Which articles stay in layer 1: only those unchanged since June 2024
+with no table and no infobox. Run 1 bounds them: 6.5 % unrevised, 67 %
+with an infobox.
+
+## What this changes in the specification
+
+- **No wire-format change.** Each record has one origin, the dump.
+- **A cleaning version for the table form** (invariant 3). Layer 2's
+  pages with a table re-embed their table chunks; the unchanged chunks
+  keep their vectors by text hash.
 
 ## What is measured first
 
@@ -78,13 +77,10 @@ It took 173 s on 8 threads, with no errors.
 | not revised since June 2024 | 6.5 % |
 | with a table | 16.4 % |
 
-How to read it:
-- The loose comparison gains only 3.8 points over the strict one. The
-  archive's different cleaning is therefore not what makes most paragraphs
-  look changed; two years of edits are.
-- About half of the current text keeps its vector. The other half,
-  tables included, is embedded.
-- Only 6.5 % of these articles are unchanged since June 2024.
+How to read it, after the correction above: the row counts measure how
+much of the archive's prose is still current, not what is reused. Under
+the move nothing carries; the cost is the whole current prose of the moved
+articles.
 
 Scaled to the whole layer (6,614,232 articles; 99 % found and not a
 redirect), from the sums over the 495 articles:
@@ -92,11 +88,13 @@ redirect), from the sums over the 495 articles:
 | per article, mean | chars | whole layer |
 |---|---|---|
 | current prose | 3,138 | 20.5 G chars |
-| kept with its vector | 1,634 | 10.7 G chars |
-| to embed | 1,505 | 9.9 G chars |
 
-The means are about three times the medians: the long articles carry
-most of the text.
+The mean is about twice the median: the long articles carry most of the
+text. The move embeds ~20.5 G characters of English once. The withdrawn
+plan would have embedded 9.9 G, and kept two cuts and two origins per
+article for good.
 
-Pending: the deployed bge-m3 throughput, which turns 9.9 G chars into
-days.
+Pending: the deployed bge-m3 throughput (München's
+/root/measure/kin/0e72efa/bgetp.py, suspended with the testing), which
+turns 20.5 G characters into days. The other 10 languages are not
+sampled.
