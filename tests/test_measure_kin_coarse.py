@@ -144,7 +144,11 @@ def test_a_search_that_withheld_a_leg_is_refused(monkeypatch):
     class C:
         name = "met"
     monkeypatch.setattr(collections_mod, "reranker_for", lambda c: object())
-    assert kc.withheld({"legs_withheld": [{"collection": "met"}]}, [C()])
-    assert kc.withheld({"rerank_withheld": [{"collection": "met", "reason": "timeout"}]}, [C()])
-    assert kc.withheld({}, [C()]) is None
+    ok = {"lists": {"met": {}}}
+    assert kc.withheld({**ok, "legs_withheld": [{"collection": "met"}]}, [C()])
+    assert kc.withheld({**ok, "rerank_withheld": [{"collection": "met", "reason": "timeout"}]}, [C()])
+    assert kc.withheld(ok, [C()]) is None
+    # a collection of the pair not searched at all (quarantined: not even resolved) is refused
+    assert "met-described" in kc.withheld(ok, [C()], ["met", "met-described"])
+    assert "met" in kc.withheld({"lists": {}}, [C()])
     json.dumps(kc.DEFAULT_COLLECTIONS)

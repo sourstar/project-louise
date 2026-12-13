@@ -402,8 +402,17 @@ class SearchWithheld(RuntimeError):
     """measuring.md §13: a search that withheld a leg or a reranker is never recorded."""
 
 
-def withheld(result: dict, participants: list) -> str | None:
+def withheld(result: dict, participants: list, asked: list[str] | None = None) -> str | None:
+    """Why this search may not be recorded (measuring.md §13), or None. A
+    pair one of whose collections is not searched at all — not resolved
+    (quarantined, hidden), or with no list in the answer — is refused too:
+    an absent collection is a withheld one (2026-12-13, met-described in
+    quarantine gave met rows with The Met's list alone, exit 0)."""
     from app import collections as collections_mod
+    searched = set((result.get("lists") or {}))
+    missing = sorted((set(asked or ()) | {c.name for c in participants}) - searched)
+    if missing:
+        return f"not searched: {missing}"
     if result.get("legs_withheld"):
         return f"legs withheld: {result['legs_withheld']}"
     has = {c.name for c in participants if collections_mod.reranker_for(c) is not None}
@@ -426,7 +435,7 @@ def capture(queries: list[dict], out: Path, pairs: dict[str, list[str]], *, k: i
             continue
         participants = query_service.resolve_collections(pairs[q["pair"]])
         result = retrieval.federated_search(participants, q["query"], k=k, keep_lists=True)
-        why = withheld(result, participants)
+        why = withheld(result, participants, pairs[q["pair"]])
         if why:
             print(f"[{n}] {q['query']!r}: {why}; nothing written, stop (measuring.md §13)", file=sys.stderr)
             return 3

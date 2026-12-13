@@ -127,13 +127,87 @@ All of it is read-only, as any search is. The reranker and encoders are
 named from the deploy (measuring.md §6).
 
 The capture refuses, with exit 3, a search that withheld a leg or a
-configured reranker (§13).
+configured reranker (§13). Since the run below, it also refuses a pair one
+of whose collections was not searched at all.
 
-## 4. Results
+## 4. Results (run 1, 2026-12-13, München)
 
-*Not measured yet.*
+**Measured on the node:**
+- deployed commit 894f582;
+- the reranker louise-rerank-nemotron-1b, and the encoders
+  vega-nemotron-3-embed-1b and vega-bge-m3, all f16 on
+  louise-sycl-f16-llama-cpp-2e4a80fb0fc3-stack-7c301a7ba437;
+- node mode acquire-only (query mode); no measurement window on the card
+  meanwhile;
+- the capture on c3a9a50, through the product's `federated_search`, 8–19 s
+  a query.
 
-## 5. The two questions, and what the numbers will decide
+**met: not measured.**
+- met-described is in QUARANTINE on the node (its vectors-sample check
+  passed 0), so it was not searched, and every met row holds The Met's list
+  alone.
+- The Met's own list was not reranked either (`rerank_model` null).
+- The capture then exited 0. That hole is now closed: a missing collection
+  is refused.
+- München stopped after the 6-row pilot. A = B = R there by construction,
+  so no number is reported.
+- The accuracy arms (Ba, Ra) wait with it.
+- What it needs: met-described out of quarantine, then the met capture run
+  again.
+
+**wiki, 17 known-item queries** (reciprocal rank at 10; won–lost–tied
+against A):
+
+| kind | arm | R@1 | R@10 | MRR@10 | vs A |
+|---|---|---:|---:|---:|---|
+| all (17) | A, merged + one hit per entity | **0.53** | 0.88 | **0.667** | |
+| | B, legs RRF over entities | 0.35 | **0.94** | 0.543 | 3–8–6 |
+| | R, reranked lists RRF over entities | 0.47 | **0.94** | 0.608 | 2–4–11 |
+| | C, R + coarse graph leg | 0.12 | 0.88 | 0.303 | 2–12–3 |
+| descriptive (7) | A | 0.71 | 0.86 | 0.786 | |
+| | R | 0.71 | 1.00 | 0.790 | 1–1–5 |
+| | C | 0.14 | 1.00 | 0.398 | 1–5–1 |
+| relational (10) | A | 0.40 | 0.90 | 0.583 | |
+| | B | 0.20 | 0.90 | 0.398 | 1–6–3 |
+| | R | 0.30 | 0.90 | 0.480 | 1–3–6 |
+| | C | 0.10 | 0.80 | 0.236 | 1–7–2 |
+
+**Reading (coarse: 17 queries, no significance claimed):**
+
+1. **One hit per entity, at its best-placed record (A), is the best arm.**
+   - Product state: today's product does NOT do it for Wikipedia and
+     Wikidata. A is today's merged order with the article and its item
+     folded into one, as `pictures.collapse` already does for The Met.
+   - Cost: cheap, and it changes no rank but the folded ones.
+2. **Summing votes over the entity (B, R) costs the first place.**
+   - The gain: it gains one query in the top 10 (0.88 → 0.94).
+   - The cost: it moves the right entity down from 1 more often than up
+     (R: 2–4).
+   - Why: an entity both collections half-match outvotes the one a single
+     list places first. On this set the item's list mostly echoes the
+     article's, so its votes add noise, not evidence.
+3. **The coarse graph leg hurts badly (C: 2–12–3).**
+   - Seeding on Wikidata's first five entities and voting for their
+     neighbours floods the top with places, countries and categories that
+     the query's entities link to.
+   - What it says: an unweighted 1-hop vote is not a graph leg, so it says
+     nothing about Personalized PageRank. It does say that a graph signal
+     fused as a VOTE is dangerous.
+   - The relational queries, where a graph should help, lost the most.
+
+## 4a. What the numbers say about the two questions
+
+- **Kin as one entity: yes, as a FOLD, not as a fusion.** One hit per
+  entity at its best place, every member's content shown and labelled, is
+  what pays on wiki. That is the step-sister collapse extended to a key join
+  (an article and its item). The Met pair's own test is still owed.
+- **A graph leg: not as a vote.** The next step, if any, is the graph as a
+  FILTER the reader asks for, or as facts shown beside the hit. A real
+  Personalized-PageRank leg would need its own measured design, and this run
+  gives no reason to expect it to win on known-item questions.
+- **A "graph collection" type:** nothing here argues for a new kind (§5).
+
+## 5. The two questions, as first framed (before run 1)
 
 - **A graph leg?** If C beats R on relational queries, the real leg is
   Personalized PageRank. It is seeded from the names list and runs over an
