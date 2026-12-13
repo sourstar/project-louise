@@ -60,3 +60,34 @@ articles against the collection's dump. It reports:
 
 Together with the encoder's measured throughput, this gives the run's
 length.
+
+### Run 1 (2026-12-13, München, at 9ee2d64)
+
+500 English layer-1 articles drawn with seed `tables-1`, read against the
+20261101 dump. 495 were found, 2 were not found and 3 are now redirects.
+It took 173 s on 8 threads, with no errors.
+
+| measure | value |
+|---|---|
+| archive rows kept, strict | 61.8 % (of 3,347) |
+| archive rows kept, loose (bound) | 65.6 % |
+| articles kept whole, strict | 18.6 % |
+| articles with nothing kept | 14.5 % |
+| characters to embed, share of the current prose | 47.9 % |
+| median characters to embed, per article | 452 (prose median 1,586) |
+| not revised since June 2024 | 6.5 % |
+| with a table | 16.4 % |
+
+How to read it:
+- The loose comparison gains only 3.8 points over the strict one. The
+  archive's different cleaning is therefore not what makes most paragraphs
+  look changed; two years of edits are.
+- About half of the current text keeps its vector. The other half,
+  tables included, is embedded.
+- Only 6.5 % of these articles are unchanged since June 2024.
+
+Pending:
+- The totals, to scale the sample to the whole layer of 6,614,232
+  articles.
+- The deployed bge-m3 throughput. The two together give the run's length
+  in days.
