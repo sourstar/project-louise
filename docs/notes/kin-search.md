@@ -1,0 +1,115 @@
+# Kin collections searched as one entity: a coarse estimate
+
+*Operator, 2026-12-13: "the general idea is that sister and step-sister
+should be considered as one entity; currently the search finds results in
+each one. For instance, the description of a painting may lead to a painting
+through The Met described, but the result should aggregate both … Same for
+wikipedia and wikidata: wikidata provides a structure to guide the search
+through the wikipedia articles." Then: "I also wonder if the search through a
+graph provided by a wikidata like step-sister should be another search leg,
+and if a 'data' collection should be a new type (graph collection?)". On the
+test: "Use only wikipedia/wikidata and The Met and the described step-sister
+… Keep the testing very simple; we need some coarse estimation before
+proceeding further." Nothing in `app/` changes until the numbers below
+exist and the operator decides.*
+
+## 1. What the search does today
+
+| pair | how the two collections meet | what is lost |
+|---|---|---|
+| The Met + The Met described | Two lists, each reranked alone, merged across collections (calibrated, else RRF; 05 §5.6). The hits naming one Met record then fold into the best-ranked one (`app/ask/pictures.py` `collapse`, `found_by`). | A painting found moderately by both lists gets the place of its better one, not credit for both. No reranker reads the record and its description together. |
+| Wikipedia + Wikidata | Never. They are two lists, merged, and nothing joins an article to its item. Wikipedia's records hold the join in their own corpus (`extra.wikidata`, page_props; wikipedia-qids.md). | The item's statements (who, where, what kind) never help find the article. A relational question ("a painter born in Florence who trained under Verrocchio") rests on the article's words alone. |
+
+The spec says so explicitly:
+- 05 §5.1: "the sister of §2.7 is a different list, never merged";
+- 02 §2.7 and 05 §5.3: a step-sister "is searched and ranked as her own
+  list".
+
+Making kin one entity amends those three places.
+
+**What stays as it is:**
+- Invariant 4: the kin's legs answer one question, the relevance of the
+  entity, so they fuse by RRF.
+- The fundamental rule: they meet at ask time only. Each field is shown from
+  its own collection and labelled, and nothing is written into another
+  collection.
+
+## 2. The estimate (`tools/measure/kin_coarse.py`)
+
+**Known-item queries, about 20 per pair, by hand** (`kin_queries.tsv`):
+
+| pair | where the targets come from | query kinds |
+|---|---|---|
+| met | Met records that have a description, drawn by seed | half `content` (what the picture shows), half `catalogue` (subject, artist, period) |
+| wiki | English articles over 8 kB whose item this node holds, drawn by seed | half `descriptive` (the lead, paraphrased), half `relational` (two of the item's statements) |
+
+`draw` gives the query writer the material. The queries are written by
+Claude, a model that is neither of the node's: no node model writes the
+queries it is tested on.
+
+Content queries come from the description, so they favour the description
+side. That is the case kin search is meant for, and it is said here so the
+number is not read as general.
+
+**The arms**, each ranking ENTITIES: the Met record's uid, or the QID.
+
+| arm | what it is |
+|---|---|
+| A | today: the product's merged order, one hit per entity. For wiki this is generous to today, which never folds an article with its item. |
+| B | the six legs (text, vector, catalogue of each collection) fused by RRF over entities, with no reranker |
+| R | the two collections' reranked lists fused by RRF over entities |
+| C | (wiki) R plus a coarse GRAPH leg. The seeds are Wikidata's first 5 entities. An entity scores the seeds it links to, or is linked from, by an item-valued statement. It stands in for Personalized PageRank (Haveliwala 2002; HippoRAG, Gutiérrez et al. 2024), with no graph index built. |
+
+**Metrics:** R@1, R@10 and MRR@10, and won–lost–tied against A. At about 20
+queries per pair this is an estimate, not a test: no significance is
+claimed.
+
+**What it cannot show:**
+- A reranker reading a record and its description together. That needs a
+  new rerank call, and it is the next step if B or R pays.
+- The legs below each collection's own list cut (`--k`).
+
+## 3. How it is run (München, on the node)
+
+```
+python -m tools.measure.kin_coarse draw met  OUT/met-draw.jsonl  --collections <met>,<met described>
+python -m tools.measure.kin_coarse draw wiki OUT/wiki-draw.jsonl --collections <wikipedia>,<wikidata>
+#   → the draws come back; the queries are written into tools/measure/kin_queries.tsv
+python -m tools.measure.kin_coarse capture tools/measure/kin_queries.tsv OUT/kin.jsonl \
+       --met <met>,<met described> --wiki <wikipedia>,<wikidata> --pilot 3
+#   → the pilot read (measuring.md §12), then the same line without --pilot
+python -m tools.measure.kin_coarse score OUT/kin.jsonl
+```
+
+All of it is read-only, as any search is. The reranker and encoders are
+named from the deploy (measuring.md §6).
+
+The capture refuses, with exit 3, a search that withheld a leg or a
+configured reranker (§13).
+
+## 4. Results
+
+*Not measured yet.*
+
+## 5. The two questions, and what the numbers will decide
+
+- **A graph leg?** If C beats R on relational queries, the real leg is
+  Personalized PageRank. It is seeded from the names list and runs over an
+  index-only graph, bounded and timed per query (the per-round-cost rule).
+  If C does not beat R, structure helps only as facts shown beside the hit.
+- **A "graph collection" type?** My lean is no new kind. "Graph" would be a
+  CAPABILITY of any collection whose records state typed links:
+  - Wikidata's statements;
+  - Normattiva's `eli:amends`;
+  - PubMed's citations;
+  - gutenberg-data's claims.
+
+  The capability gets an INDEX-ONLY graph, rebuilt from the records as
+  names are (05 §5.1), kept as derived data under `LOUISE_CACHE_DIR`
+  (invariant 6). Pros: no new Codex or SHARD bytes, and every graph-shaped
+  collection gains the leg. Cons: Wikidata's statements make a large derived
+  index on the fast drive.
+
+  THE STANDARD ALTERNATIVE: an embedded graph database (Kùzu, DuckDB-PGQ),
+  or SPARQL over the truthy RDF. That is a new dependency, worth it once
+  questions need more than two hops.
