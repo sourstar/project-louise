@@ -1314,9 +1314,33 @@ image retrieval capabilities". The technical report (arXiv 2612.02850) says the 
   types, so the engine runs the same graph. Values do not change a kernel's time. A timing would measure the live
   model twice.
 - **Vectors: close to the live ones, but not the same bytes.** RMSNorm hides the 0.75 % scale from each layer's input,
-  but not from the first residual. The cosine between the two models' text vectors is not measured: it needs the two
-  GGUFs side by side (one book per language would do). The weights digest differs, so a 3.5 collection is a different
-  `space_id` (09 §9.3) whatever that cosine is.
+  but not from the first residual. **Measured** (below): cosine 0.99998–0.999999 between the two models' vectors of
+  the same text. The weights digest differs, so a 3.5 collection is a different `space_id` (09 §9.3) whatever that
+  cosine is.
+
+**The two models' vectors of the same text** (2026-12-13, the operator: "Beyond the vision part, is the text embedding
+space equivalent?"). Here, on the CPU: the 3-Embed text weights streamed into RAM from the Hub, run in float32 through
+transformers 5.27.1's `Ministral3Model` with the mask removed (bidirectional, checked: changing the last token moves the
+first token's state), mean pooling and L2 norm, once with 3's `embed_tokens` and once with 3.5's. Each model's own
+`tokenizer.json` gave the same ids for every text. 24 passages of 303–498 tokens, three from one Gutenberg book in each
+of en (2701), it (1012), de (2229), fr (17489), es (2000), nl (18066), pt (3333), fi (7000), with the `passage: `
+prompt, and for each a sentence of it as the query, with `query: `.
+
+| | min | median | max |
+|---|---|---|---|
+| cosine 3 vs 3.5, passages | 0.999984 | 0.999997 | 0.999999 |
+| cosine 3 vs 3.5, queries | 0.999978 | 0.999997 | 0.999999 |
+
+- Lowest language: nl (0.999984); the others 0.999993 or more.
+- Query-to-passage scores: at most 0.0021 apart, whether 3.5's queries are scored against 3's passages or 3.5 against
+  3.5.
+- Top-1 of each query among the 24 passages: the same in all three cases (20 of 24 right).
+- The full order of the 24 is identical for 16 of 24 queries (3.5 queries on 3 passages) and for 10 of 24 (3.5 on
+  3.5). The others swap passages whose scores are within ~0.004.
+
+So the text space is the same in practice: the difference is smaller than the 0.999 a run must reach to the CPU
+reference, though not within 0.99999, the bound a run must keep with itself (invariant 12). It is still a different
+`space_id`, so a 3 collection does not take 3.5 vectors.
 - **For our text collections, nothing to gain**, apart from the escape (literal `[INST]` or `<s>` in a document read as
   text, not as a control token), which a template-free path does not use anyway. The gain is images, page images,
   charts and tables, which no collection embeds today. Answers legal-embedders-fr-de-eu.md item (3).
