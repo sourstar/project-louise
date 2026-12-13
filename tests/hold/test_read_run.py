@@ -233,8 +233,15 @@ def test_a_whole_pass_prunes_what_the_source_dropped_and_opens_the_gate(node, mo
     state["figs"] = figs[:2]
     out = read_run.read(node["root"], "met-described", **kw)
     assert out["removed"] == 1 and out["carried"] == 2
-    gone = step_source.reading_path(step_source.native_id("met:2", figs[2].figure_sha256))
-    assert not (corpus / gone).exists()
+    n = step_source.native_id("met:2", figs[2].figure_sha256)
+    assert not (corpus / step_source.reading_path(n)).exists()
+    # ... leaving its mark: discovery yields it as a DELETION, so it leaves
+    # her indexes (27 of met-described's stayed as "origin missing")
+    assert (corpus / step_source.gone_path(n)).exists()
+    from types import SimpleNamespace as NS
+    refs = {r.native_id: r for r in step_source.StepSource().discover(NS(corpus_root=corpus))}
+    assert refs[str(n)].deleted and refs[str(n)].error == step_source.GONE_ERROR
+    assert sum(1 for r in refs.values() if not r.error) == 2
 
 
 def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):
@@ -333,6 +340,8 @@ def test_her_slices_are_counted_in_processes_and_offered_on_view_first_then_by_d
     assert got["snapshot"] == "2026-12" and read_run.counted_slices(tmp_path, "met-described") == got
     eg = got["slices"]["view=off/department=Egyptian_Art/photo=first"]
     assert (eg["figures"], eg["records"], eg["label"]) == (2, 2, "Egyptian Art")
+    # an on-view slice spans departments: no department names it
+    assert {got["slices"][k]["label"] for k in got["slices"] if k.startswith("view=on")} == {None}
     opts = read_run.grow_options(got)
     assert [o["label"] for o in opts] == [
         "On view — 1 photo each", "On view — all photos",

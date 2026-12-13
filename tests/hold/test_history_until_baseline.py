@@ -384,3 +384,31 @@ def test_a_deleted_citation_leaves_its_part_and_its_year_leaves_at_the_next_base
     after = _held(shard_dir)
     assert sn.create(root, "pubmed", snapshot_id="2026-10", log=lambda *_: None).hash == octo.hash
     assert _held(shard_dir) == after, "the rollover applied twice changes nothing"
+
+
+def test_a_deleted_record_errored_at_one_stage_still_leaves_the_index_another_wrote(
+        tmp_path, pubmed_root, monkeypatch):
+    """met-described, 2026-12-13: a row with `embed: origin missing` was in
+    the text index (fts_done); its deletion must withdraw it from there too,
+    whatever its error."""
+    from app import db, unindexable
+    from app.plugins.pubmed.source import UPDATES_SUBDIR
+    from tests.test_pubmed_updatefiles import _article, _container, _delete
+    root, corpus = pubmed_root, tmp_path / "corpus"
+    withdrawn: list[str] = []
+    monkeypatch.setattr(unindexable, "withdraw_many",
+                        lambda con, coll, uids: (withdrawn.extend(uids), len(uids))[1])
+    _container(corpus / "pubmed26n0001.xml.gz", _article(31000001, "Widgets."),
+               _article(31000002, "A duplicate citation."))
+    _build_and_freeze(root, corpus, "2026-08")
+    _index_everything(root, corpus)
+    con = db.connect(_source(root, corpus))
+    try:
+        con.execute("UPDATE documents SET embed_done=0, error='embed: origin missing: /x' "
+                    "WHERE uid='pubmed:31000002'")
+        con.commit()
+    finally:
+        con.close()
+    _container(corpus / UPDATES_SUBDIR / "pubmed26n0002.xml.gz", _delete(31000002))
+    _scan(root, corpus)
+    assert "pubmed:31000002" in withdrawn
