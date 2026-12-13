@@ -44,6 +44,12 @@ measured (published figures disagree).
       and date, which the dump record keeps in `extra` (wikipedia/source.py `_parse_archive` against the dump
       parse).
     - The other 10 languages are not sampled.
+  - **DECIDED (operator, 2026-12-13): "A. 'Smart embedding'".**
+    - Every archive-covered article is read from the dump.
+    - A chunk whose text is byte-identical to an archive row's keeps that vector (RULE 1); the rest are embedded.
+    - Open before it runs: the dump parser flattens a table it parses ("No. Governor … 61 J. Caleb Boggs 1953 1960
+      62 …"), while one it cannot parse becomes a line per row, cells " | " (`_untable`). Proposed: one rendering
+      for both, a new cleaning version, built before the re-read, so each article is embedded once.
 
 ### 2026-12-12
 
