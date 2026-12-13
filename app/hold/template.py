@@ -442,6 +442,9 @@ def _space_from_recipe(block: dict[str, Any],
         if b.get("evaluation") in ([], {}):
             b["evaluation"] = None
         return space_from_dict(b)
+    if "figures" in b:
+        b["figures"] = _figures_from_recipe(b["figures"],
+                                            calibration[3] if len(calibration) > 3 else None)
     # present and null in a symmetric space: every field is present (§9.3)
     cal_block["query_vectors"] = (calibration[2] if len(calibration) > 2 else None) \
         if q.get("encoder") is not None else None
@@ -452,6 +455,43 @@ def _space_from_recipe(block: dict[str, Any],
     if b.get("evaluation") in ([], {}):
         b["evaluation"] = None
     return space_from_dict(b)
+
+
+def _figures_from_recipe(block: Any, vectors: str | None) -> dict[str, Any]:
+    """`[space.figures]` as 09 §9.3's object (Codex 16): the projector, the
+    engine, the input rule and the figure set are the recipe's; the figure
+    reference vectors' hash is `create`'s OUTPUT, as `space.calibration.vectors`
+    is (06 §6.6). The resizer is this platform's where the recipe names none
+    (as a step-sister's, step_create.py): it is what the reference is made
+    with, and nothing a person could know better."""
+    from .describer import resizer_name
+    if not isinstance(block, dict):
+        raise TemplateError("recipe: space.figures is a table {projector, engine, input, "
+                            "calibration} (09 §9.3)")
+    f = dict(block)
+    fc = dict(f.get("calibration") or {})
+    if "vectors" in fc:
+        raise TemplateError(
+            "recipe: space.figures.calibration.vectors is written by `hold collection "
+            "create`, which embeds the figure set with the figure run (09 §9.12): a "
+            "recipe cannot carry the hash of vectors it never computed")
+    if "set" not in fc:
+        raise TemplateError(
+            "recipe: space.figures.calibration.set names the figure set the figure "
+            "reference vectors are produced over (09 §9.12)")
+    if vectors is None:
+        raise TemplateError(
+            "recipe: this space embeds figures, and `hold collection create` was given "
+            "no figure reference vectors for it (09 §9.12, figure_vectors)")
+    fc["vectors"] = vectors
+    f["calibration"] = fc
+    ip = dict(f.get("input") or {})
+    ip.setdefault("format", "png")
+    ip.setdefault("resizer", resizer_name())
+    f["input"] = ip
+    if "engine" in f:
+        f["engine"] = _engine_from_recipe(f["engine"], "space.figures.engine")
+    return f
 
 
 def _origin_from_recipe(block: dict[str, Any]) -> Origin:

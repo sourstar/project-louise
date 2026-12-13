@@ -719,12 +719,16 @@ def canonical_safetensors(raw: bytes) -> bytes:
 
 QUERY_VECTORS = "query_vectors"
 
+#: the headers of a member carrying `figure_vectors` (09 §9.12)
+FIGURE_HEADERS = ("figures_set", "figures_engine", "figures_weights")
+
 
 def write_member(path, vectors, envelope_, *, set_id_: str,
                  encoder_weights: str, key: str,
                  encoder_image: str | None = None,
                  encoder_engine: str | None = None,
-                 query_vectors=None, pairs: bytes | None = None) -> None:
+                 query_vectors=None, pairs: bytes | None = None,
+                 figure_vectors=None, figures: dict[str, str] | None = None) -> None:
     """`calibration/<set>.safetensors` at the SHARD root, with 09 §9.12's
     headers. A member of every snapshot (`files`, §9.4), so its bytes
     are made deterministic before they land.
@@ -743,10 +747,22 @@ def write_member(path, vectors, envelope_, *, set_id_: str,
     texts, in an asymmetric space from version 3 — what its query runs are
     validated against (03 §3.3).
 
+    `figure_vectors`: the FIGURE reference vectors of a space that embeds
+    figures (09 §9.12, amended 2026-12-13), with `figures` the headers that
+    say what they were produced over and by: `figures_set` (the figure set's
+    id), `figures_engine` (the `engine_id` of `space.figures.engine`) and
+    `figures_weights` (the figure load's weights digest). Both or neither: a
+    member of a space without figures is byte for byte what it was.
+
     `key` is the CREATOR'S key and §9.12 marks it required, so it may not be
     empty: the member records who produced this reference, and a reference
     nobody is named for is one no peer can weigh.
     """
+    if (figure_vectors is None) != (figures is None) or (
+            figures is not None and set(figures) != set(FIGURE_HEADERS)):
+        raise CalibrationError(
+            f"a member carries figure reference vectors with exactly their headers "
+            f"{list(FIGURE_HEADERS)}, or neither (09 §9.12)")
     if (encoder_image is None) == (encoder_engine is None):
         raise CalibrationError(
             "the calibration member names the run its vectors came from by "
@@ -776,11 +792,14 @@ def write_member(path, vectors, envelope_, *, set_id_: str,
         if pairs is not None:
             import numpy as np
             tensors[PAIRS] = np.frombuffer(pairs, dtype=np.uint8).copy()
+        if figure_vectors is not None:
+            tensors[FIGURE_VECTORS] = figure_vectors
         run = ({"encoder_engine": encoder_engine} if encoder_engine is not None
                else {"encoder_image": encoder_image})
         save_file(tensors, str(staged),
                   metadata={"set": set_id_, **run,
-                            "encoder_weights": encoder_weights, "key": key})
+                            "encoder_weights": encoder_weights, "key": key,
+                            **(figures or {})})
         p.write_bytes(canonical_safetensors(staged.read_bytes()))
 
 
@@ -943,3 +962,79 @@ def verify_images(expected_id: str, root: Path | None = None) -> list[bytes]:
             f"this platform's figure calibration set is {got}, the Codex names "
             f"{expected_id}: the reference vectors were produced over another set")
     return figures
+
+
+#: the member's tensor of the figure reference vectors (09 §9.12, amended
+#: 2026-12-13): `[32, dim]` f32, the figure set in set order as the space's
+#: figure run embedded it
+FIGURE_VECTORS = "figure_vectors"
+
+
+def figure_inputs(figures: Sequence[bytes], rule: dict) -> list:
+    """The figure set as a space's figure run receives it: each figure
+    prepared by `rule` (`space.figures.input`, 09 §9.3) — the stage's own
+    function (`describer.prepare`), so the gate asks what the stage asks.
+
+    The resize is pinned by version (`resizer`): another Pillow may round a
+    pixel otherwise, and a run fed other pixels is measured on other inputs.
+    A platform whose Pillow is not the one the Codex names refuses rather
+    than calibrating something else."""
+    from . import describer
+    if rule.get("resizer") != describer.resizer_name():
+        raise CalibrationError(
+            f"the space prepares its figures with {rule.get('resizer')!r} and this "
+            f"platform resizes with {describer.resizer_name()!r}: other pixels are "
+            f"other inputs (09 §9.3 `figures.input`)")
+    return [describer.prepare(raw, max_side=int(rule["max_side"]),
+                              format=rule.get("format", "png")) for raw in figures]
+
+
+def reference_of(got, *, count: int, normalise: bool, dim: int, what: str):
+    """`[count, dim]` f32 reference vectors from an encoder's answers,
+    unit-normalised where the space normalises (09 §9.12), and their hash."""
+    import numpy as np
+    if len(got) != count:
+        raise CalibrationError(f"the encoder returned {len(got)} vectors for "
+                               f"{count} {what}")
+    v = np.asarray(got, dtype=np.float32)
+    if v.shape != (count, dim):
+        raise CalibrationError(f"the encoder returned {v.shape} vectors, the "
+                               f"space is ({count}, {dim})")
+    if normalise:
+        norms = np.linalg.norm(v, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        v = v / norms
+    v = np.ascontiguousarray(v, dtype=np.float32)
+    return v, tensor_hash(v)
+
+
+def build_figure_member(figures: Sequence[bytes], embed_figures, *, rule: dict,
+                        normalise: bool, dim: int):
+    """The FIGURE reference vectors and their hash (09 §9.12): the figure
+    set prepared by `rule` and embedded by the space's figure run —
+    `embed_figures` takes the prepared figures (`describer.Prepared`) and
+    answers one vector each, `space.document.instruction` before each image
+    where the space declares one, as every figure of the collection is
+    embedded (09 §9.3). An OUTPUT of `create`, as `vectors` is: the Codex's
+    `space.figures.calibration.vectors` is this hash, never a recipe's."""
+    if len(figures) != IMAGE_SIZE:
+        raise CalibrationError(f"a figure set is {IMAGE_SIZE} figures, got {len(figures)}")
+    return reference_of(embed_figures(figure_inputs(figures, rule)), count=IMAGE_SIZE,
+                        normalise=normalise, dim=dim, what="calibration figures")
+
+
+def read_figure_vectors(path, *, expect: str):
+    """The figure reference vectors, refused when they hash otherwise than
+    `space.figures.calibration.vectors` says (09 §9.12)."""
+    from safetensors.numpy import load_file
+    tensors = load_file(str(path))
+    if FIGURE_VECTORS not in tensors:
+        raise CalibrationError(
+            f"{path}: no `{FIGURE_VECTORS}` tensor, and the Codex pins one: a space "
+            f"that embeds figures validates its figure runs against it (09 §9.12)")
+    got = tensor_hash(tensors[FIGURE_VECTORS])
+    if got != expect:
+        raise CalibrationError(
+            f"{path}: the `{FIGURE_VECTORS}` tensor hashes to {got}, the Codex says "
+            f"{expect}")
+    return tensors[FIGURE_VECTORS]

@@ -198,3 +198,16 @@ def test_the_shipped_figure_sets_id_is_stable():
     sid, _, _ = _shipped()
     assert sid == ("sha256:2922d3dd6328a7326c09c75df34c574c"
                    "2120553777ba049c1acc84ba217b69fa")
+
+
+def test_the_figure_set_is_no_text_sets_candidate():
+    """`hold embedder calibrate` finds a text set among the platform's
+    `*.jsonl`; the figure set lives beside them and is not one (it broke the
+    re-creation path once, 2026-12-13: "keys are exactly i and text")."""
+    from app.hold import calibrate
+    from app.hold.codex import CodexError
+    sid, texts = calibrate.load_set(None)
+    assert len(texts) == cal.SIZE and sid == cal.load("text")[0]
+    image_id, _, _ = _shipped()
+    with pytest.raises(CodexError, match="ships no calibration set"):
+        calibrate.load_set(image_id)

@@ -1973,6 +1973,8 @@ snapshot (`files`, §9.4):
 | `query_vectors` | `[512, dim]` f32 | when `space.query.encoder` is not null | the query encoder's reference vectors for the same texts, `space.query.instruction` prefixed — a pair set's as `<first>\n\n<second>` (*amended 2026-10-08*): what an asymmetric space's query runs are validated against (03 §3.3) |
 | `envelope` | `[2, dim]` f32 | yes | row 0 the per-dimension mean of `vectors`, row 1 the per-dimension standard deviation |
 | `pairs` | `[bytes]` u8 | exactly when the space's layers feed pairs | the pair set, the bytes of its file (above) (*amended 2026-10-08*) |
+| `figure_vectors` | `[32, dim]` f32 | exactly when the space declares `figures` (§9.3) | the figure reference vectors, the figure set (above) in set order, each figure prepared by `space.figures.input` and embedded by the figure load, `space.document.instruction` before it where declared, unit-normalised when `space.normalise` (*amended 2026-12-13*): what the space's figure runs are validated against (03 §3.3) |
+| `figures_set`, `figures_engine`, `figures_weights` | header | with `figure_vectors` | the figure set's id, the `engine_id` of `space.figures.engine`, and the figure load's weights digest (§9.3) |
 | `set` | header | yes | the set's id |
 | `encoder_engine`, `encoder_weights` | header | yes | the run the vectors came from: `engine_id` of `space.encoder.engine` (§9.3), and the weights |
 | `key` | header | yes | the creator's key |
@@ -1981,7 +1983,9 @@ snapshot (`files`, §9.4):
 tensor; `space.calibration.query_vectors` = `H` over the bytes of the
 `query_vectors` tensor, `null` in a symmetric space; `space.envelope` =
 `H` over the bytes of the `envelope` tensor; `space.calibration.set` =
-`H` over the bytes of the `pairs` tensor, in a pair space; a member whose
+`H` over the bytes of the `pairs` tensor, in a pair space;
+`space.figures.calibration.vectors` = `H` over the bytes of the
+`figure_vectors` tensor, in a space that embeds figures; a member whose
 tensors hash otherwise is refused. Beside it,
 `calibration/<set>.sig.json` is an envelope signed under
 `louise/calibration/v1` with body `{kind: "louise-calibration", version:
@@ -1992,7 +1996,12 @@ Version 1 of that body carried `encoder_image`, the engine's image
 digest alone, in place of `encoder_engine`. Version 3 is the same body
 signing a member that carries `pairs`, and is written for such a member
 alone: a text space's member and body are what they were, at version 2,
-so no text space's calibration moves (*amended 2026-10-08*).
+so no text space's calibration moves (*amended 2026-10-08*). Version 4 is
+the body signing a member that carries `figure_vectors`, with `figures:
+{set, vectors, engine, weights}` more — the figure set's id, the
+`figure_vectors` hash, the figure engine's `engine_id` and the figure
+load's weights digest — and is written for such a member alone, with or
+without `pairs` (*amended 2026-12-13*).
 
 **Three uses, one file.** `hold embedder check` embeds the 512 texts
 (on a node whose exact run another collection's gate already asked, the
@@ -2840,7 +2849,7 @@ names one schema, the one its section fixes:
 | `louise-digest` | 2 | §9.9 |
 | `louise-event`, `louise-pull` | 1 | §9.9 |
 | `louise-certifier`, `louise-pointer` | 1 | §9.11 |
-| `louise-calibration` | 3 | §9.12 (3 since 2026-10-08: a pair space's member carries its set, `pairs`; every other member's body is still written at 2) |
+| `louise-calibration` | 4 | §9.12 (3 since 2026-10-08: a pair space's member carries its set, `pairs`; 4 since 2026-12-13: a member carrying `figure_vectors`, with `figures`; every other member's body is still written at 2) |
 | `louise-calibration-run` | 4 | §9.12 (4 since 2026-10-08: a backend engine's run; every other run is stated at 3) |
 | `louise-ack`, `louise-trust` | 1 | §9.13, §9.2 |
 | `louise-seals` | 1 | §9.15 |

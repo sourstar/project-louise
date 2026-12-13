@@ -174,3 +174,14 @@ VEGA tag form `image` (09's tag section).
   app/hold/calibration.py `load_images`/`verify_images`; tests/hold/
   test_calibration_images.py (every figure through `prepare` at 1,120 and 560).
   Amended: 09 §9.12 "The figure set". Limit: one plate past 1,120 px.
+- 2026-12-13, step 4b: the figure reference. `create` embeds the figure set
+  prepared by `figures.input` (the stage's own `describer.prepare`; another
+  Pillow than the Codex's `resizer` is refused) with the figure run
+  (`embed_figures`), writes `space.figures.calibration.vectors`, and the member
+  carries `figure_vectors` [32, dim] with `figures_set/engine/weights`; the
+  signature is body version 4 with `figures`. A recipe's `[space.figures]` names
+  projector, engine, input (`max_side`) and the set; the resizer is the
+  platform's. A space without figures: member and body byte-identical. Fixed on
+  the way: `hold embedder calibrate`'s set lookup read `image.jsonl` as a text
+  set. Tests: tests/hold/test_calibration_figures.py (10). Amended: 09 §9.12
+  (`figure_vectors`, its headers, body 4), §9.18.
