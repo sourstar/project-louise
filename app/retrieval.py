@@ -2326,6 +2326,16 @@ ANSWER_SYSTEM = (
 #: answers, once a yearless citation pinned many acts)
 FACT_HEAD = "REFERENCE FACT:"
 
+
+def facts_withheld_said(w: dict) -> str:
+    """What one link's bound left out (`_entity_facts`' `facts_withheld`
+    entry), in the words the page, the answer and the chat model read
+    (2026-12-13: the answer named it and nothing showed it — the model
+    answered from 25 ClinVar variants as if BRCA2 had no others)."""
+    left = int(w.get("reached") or 0) - int(w.get("pinned") or 0)
+    return (f"{w.get('entity_id')}: {w.get('pinned')} of {w.get('reached')} {w.get('table')} "
+            f"rows reached are pinned here; {left} more are not shown")
+
 #: A SOURCE IS A WORK OF ITS TIME (operator, 2026-11-26: "the AI summary
 #: makes no distinction between facts and fiction; it happens that a
 #: historical character is mentioned in a book, and the content of the book
@@ -2672,6 +2682,10 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
         reached = (f"\nreached from {via['from']} through {via['link']} ({via['on']})"
                    if via else "")
         blocks.append(f"{FACT_HEAD} {label} — {fact['entity_id']}{reached}\n{field_lines}")
+    withheld_facts = [facts_withheld_said(w) for w in result.get("facts_withheld") or []]
+    if withheld_facts:
+        blocks.append("REFERENCE FACTS NOT SHOWN (the facts above are not all there are):\n"
+                      + "\n".join(withheld_facts))
     shown_hits = result["hits"][:answer_hits_shown(result["hits"], source_chars)]
     for i, h in enumerate(shown_hits, 1):
         # numbered by position on the page, so [n] still opens hit n
