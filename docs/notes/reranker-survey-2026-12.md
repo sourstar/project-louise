@@ -148,13 +148,22 @@ calibration fitted for another rerank_model, and the merge falls back to RRF).
 
 ### Why gutenberg (the operator: "Why the reranker is that bad with Gutenberg?"; München, `tools/measure/rerank_why.py` at d6e14f1b, file-only)
 
-- **The ordering of languages: about a quarter.** Gutenberg judges each record against the question translated into the
-  record's language, then orders all languages by the raw score (`RERANK_LANGUAGE_ORDER = "score"`). Keeping each
-  language's records in their fused places ("slots") shrinks 3.5's loss from −0.119 to −0.086 (p 0.0001 both).
-  3.5's English records sit higher, relative to the others, than 1b-v2's. Of the records it put above the first
-  relevant one, 52 % are in another language. Jurifindit, one language and one query, is the same in every order
-  (+0.043).
-- **The reading itself: the rest.** Within-list AUC (relevant against not-relevant chunks; 0.5 = no separation),
+- **The ordering of languages: none of it** (corrected; a first reading called it a quarter from the deltas alone).
+  Gutenberg judges each record against the question translated into the record's language, then orders all
+  languages by the raw score (`RERANK_LANGUAGE_ORDER = "score"`, chosen in October on bge-reranker-v2-m3). The
+  operator asked whether that rule is what costs 3.5. MRR@10 per order, 1b-v2 / 3.5 (490 queries):
+
+  | order | 1b-v2 | 3.5 | Δ |
+  |---|---|---|---|
+  | shipped ("score", then CATALOG_FIRST) | 0.626 | 0.507 | −0.119 |
+  | raw ("score", no CATALOG_FIRST) | 0.631 | 0.502 | −0.130 |
+  | slots (each language in its fused places) | 0.591 | 0.505 | −0.086 |
+
+  3.5 stays within 0.502–0.507 under every order. Slots narrows the gap only because it costs 1b-v2 0.035. Each
+  model under its own best order: 0.631 against 0.507, −0.124. Of the records 3.5 put above the first relevant one,
+  52 % are in another language, but ranking each language apart does not bring the relevant one back. Jurifindit,
+  one language and one query, is the same in every order (+0.043).
+- **The reading itself: all of it.** Within-list AUC (relevant against not-relevant chunks; 0.5 = no separation),
   1b-v2 / 3.5:
 
   | relevant chunk | gutenberg | jurifindit |
