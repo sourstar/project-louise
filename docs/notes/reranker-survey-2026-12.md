@@ -79,6 +79,47 @@ terms.
 included), convert at f16 (the text tower's 1.14 B parameters: ~2.3 GB by count) with the patched tree, build the engine, run parity on the real weights against NVIDIA's code (`--variant 3.5`;
 its `model.py` needs transformers ≥ 5.12), then A3's `rerank_bench` against L16 (protocol below).
 
+### On the card (München, 2026-12-13; the operator: "a quick 10 questions per Gutenberg and juryfindit each for speed comparison")
+
+GGUF `nemotron-3.5-rerank-1b-f16.gguf`: 2,289,850,528 B, sha256 `18a10153105bb2acef6b99f074740d4eeaed85399ccd076145c3eeb58427270d`.
+It was converted with transformers 5.27.1. The converter's own pinned 4.x fails ("TokenizersBackend does not exist"):
+the checkpoint's tokenizer needs >= 5.12. Engine `9af7dde4f77e-stack-7c301a7ba437`. The node was in query mode, with the
+35B chat model loaded.
+
+**Parity on the card** (`--variant 3.5`, f16 against NVIDIA's float32):
+
+| pairs | queries | same top 1 | median tau (min) | max \|Δ\| | reproduces | verdict |
+|---|---|---|---|---|---|---|
+| tool's defaults | 4 | 1.0 | 1.0 | 0.0023 | yes | pass |
+| gutenberg capture | 20 | 1.0 | 0.9944 (0.9545) | 0.0052 | yes | pass |
+
+**Speed, live 1b-v2 against 3.5** (same lists, warm):
+
+| measure | 1b-v2 | 3.5 |
+|---|---|---|
+| ms per document, 22 lists / 250 documents | 46.8 | 42.8 (−8.5 %) |
+| median list, ms | 364 | 334 |
+| one document at 76 / 268 / 1,036 tokens, ms | 10.0 / 20.8 / 63.7 | 10.0 / 21.9 / 60.2 |
+| size_vram at rest | 3.31 GB | 3.03 GB |
+| host RSS | 695 MiB | 428 MiB |
+
+Missing: the 2,060-token single document and the p95. That step got HTTP 503 because the card was full (32.6 GB at the
+end, with the 35B loaded). To make room, vega-qwen3-embedding-4b was unloaded; it reloads on demand. The orders of the
+two models differ (tau median 0.838, min 0.600; the same top 1 in 18 of 22 lists): they are different models, so this is
+not parity.
+
+**rerank_bench, 10 queries per set** (L16 = live 1b-v2, N35 = 3.5):
+
+| set | MRR@10 | nDCG@10 | R@1 | R@10 | list ms p50 / p95 | ΔMRR N35 − L16 [95 % CI], p |
+|---|---|---|---|---|---|---|
+| gutenberg 10 | 0.531 / 0.492 | 0.596 / 0.569 | 0.40 / 0.30 | 0.80 / 0.80 | 4,804 / 6,601 vs 4,327 / 5,790 | −0.039 [−0.258, +0.171], p 0.875 |
+| jurifindit 10 | 0.625 / 0.614 | 0.588 / 0.582 | 0.60 / 0.60 | 0.70 / 0.70 | 2,226 / 4,537 vs 2,356 / 4,185 | −0.011 [−0.032, +0.000], p 1.0 |
+
+No NaN and no errors. **Reading:** the port is right on the card. 3.5 is about 9 % faster per document, and smaller on
+the card and in host memory. On 10 + 10 queries its quality ties with 1b-v2: both differences are inside their intervals,
+and both point slightly down. Ten queries cannot show a difference of the size that matters. Only the full A3 lists
+(gutenberg 490, jurifindit 175) can decide a switch. The test entry was removed afterwards; no live YAML changed.
+
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
 The operator chose B, then said: "Use the query mode", and in München's session: "Run now in query mode and just 10
