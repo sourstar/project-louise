@@ -1052,3 +1052,16 @@ to 12 compiles. Off by default. On the CPU SYCL device with oneDNN admitted (a l
 test-backend-ops `FLASH_ATTN_EXT` F16 at 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, unset, 64
 and 256. Asked of München: the same checks with N = 256 (and 64), and the 2,060-token loss, which the padding does not
 cure: `GGML_SYCL_FA_ONEDNN_MAX_KV` already sends KV lengths above a cap to the TILE kernel, to be measured with it.
+
+Stopped by the operator at 13:53Z ("Stop here", München's session), before the bucket arms ran. What the stopped
+quality run gave (München, `rerank_bench` gutenberg, 245 of 490 paired queries, live f16 against fa1 on 2e4a80,
+`/root/measure/fa1/runs/gutenberg-speed.{L16,FA1}.jsonl`): MRR@10 0.579 against 0.581 (Δ +0.002 [+0.000, +0.006]),
+nDCG@10 0.644 / 0.645, R@1 0.449 / 0.453, R@10 0.845 / 0.845, so quality unchanged. List ms p50 4678 / 4937 and p95
+5863 / 9745. The fa1 / f16 ratio of median list ms falls with position, as lengths repeat in the process: 1.43 for
+lists 1-50, 1.15 for 51-100, 1.00 for 101-150 and 0.99 for 151-245. So the slowdown is the per-length compile, as read in
+the code, and it wears off. But once warm, fused attention is no faster than f16 on the lists the reranker serves: the
+one-document gain at 268-1,036 tokens is cancelled by the loss on longer documents. The bucket switch removes only
+the warm-up, so it cannot make C faster than A. Result: the reranker stays f16 with `GGML_SYCL_FA_ONEDNN` "0" (live,
+unchanged), and `engine-520-fa-bucket` is not proposed. Its build (`sycl_f16-ff7e15f1e2d0`, 478 s) exists on the node
+but is not installed. Not measured: bucket plus `GGML_SYCL_FA_ONEDNN_MAX_KV`, which keeps long documents on TILE. By
+the single-document figures, it would gain at most the 10-18 % of the documents under about 1,000 tokens.

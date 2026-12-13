@@ -567,3 +567,8 @@ path is never taken there; with a local switch admitting it (not in the patch), 
 128 / 256, 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, with the switch unset, 64 and 256. The
 cases that fall to the TILE or VEC kernel end in SIGFPE on that device whatever the switch (`nsm` = compute units / 16
 = 0 there), as before this patch. Swapping engines and any model's `env` need the operator's own word.
+
+On the card it was built (München, 478 s) but never measured: the operator stopped the run (2026-12-13 13:53Z). The
+unbucketed fused attention's quality run had already shown that the per-length compile wears off as lengths repeat,
+and that warm it is no faster than f16 on the reranker's lists (fa1 / f16 median list ms 0.99 after 150 lists). The
+bucket removes only the warm-up, so it is not proposed (`docs/notes/translator-choice.md`, "The reranker's choice").
