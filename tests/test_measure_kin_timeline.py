@@ -133,7 +133,7 @@ def test_score_and_table_read_both_arms_and_their_union():
     assert (s["A_cov"], s["A_dated"], s["G_cov"], s["G_dated"]) == (2 / 3, 1 / 3, 1 / 3, 1 / 3)
     assert s["AG_dated"] == 2 / 3, "the union: Carvel 1949 from A, Boggs 1953 from G"
     t = kt.table([row, dict(_row("person"), id="p", passages=[], walk=[])])
-    assert "| x | office | 3 | 0.67 | 0.33 | 0.33 | 0.33 | 0.67 | 0 |" in t
+    assert "| x | office | 3 | 0.67 | 0.33 | 0.00 | 0.00 | 0.33 | 0.33 | 0.67 | 0 | 0/0 |" in t
     assert "**all** (mean)" in t and "**person** (mean)" in t
 
 
@@ -176,3 +176,11 @@ def test_gold_fails_on_an_unconfirmed_row_unless_told_the_lists_lack_their_table
                           "unchecked": "the held 'List of governors of Delaware' lacks the name and year"}]
     spec[0]["gold"].append({"name": "Nobody Held", "start": 1960})
     assert kt.gold(spec, out, ["wikipedia", "wikidata"], lists_unchecked=True) == 2, "an unresolved holder still fails"
+
+
+def test_arm_a_splits_by_the_collection_each_passage_came_from():
+    row = dict(_row(), passages=["Carvel took office in 1949.", "Boggs (1953–1960), Carvel (1961–1965)"],
+               final=[{"uid": "wikipedia:5"}, {"uid": "wikidata:100"}], walk=[])
+    s = kt.score_row(row)
+    assert (s["A_dated"], s["Awp_dated"], s["Awd_dated"]) == (1.0, 1 / 3, 2 / 3)
+    assert (s["wp_passages"], s["wd_passages"]) == (1, 1)

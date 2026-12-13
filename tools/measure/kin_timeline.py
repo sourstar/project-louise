@@ -35,7 +35,8 @@ part of the estimate.
 Verbs:
   gold SPEC OUT                     (node, read-only) resolve and check the gold
   capture GOLD OUT [--k 20]         (node, read-only) A and G per query; resumable
-  score CAPTURE                     (offline) the table
+  score CAPTURE                     (offline) the table, A split by collection
+  probe GOLD IDS                    (node, read-only) why the walk reached what it did
 """
 from __future__ import annotations
 
@@ -210,8 +211,16 @@ def extra_g(query: dict, rows: list[dict]) -> int:
     return sum(1 for r in rows if in_window(r["start"], query["window"]) and (r["qid"], r["start"]) not in gold)
 
 
+def passages_of(row: dict, prefix: str) -> list[str]:
+    """A's passages whose record's uid starts with `prefix` ("wikipedia:",
+    "wikidata:"): `passages` and `final` are the same hits, in order."""
+    final = row.get("final") or []
+    return [t for t, f in zip(row.get("passages") or [], final) if (f.get("uid") or "").startswith(prefix)]
+
+
 def score_row(row: dict) -> dict:
     a, g = cover_a(row, row.get("passages") or []), cover_g(row, row.get("walk") or [])
+    wp, wd = cover_a(row, passages_of(row, "wikipedia:")), cover_a(row, passages_of(row, "wikidata:"))
     n = len(row["gold"])
     both = [{"covered": x["covered"] or y["covered"], "dated": x["dated"] or y["dated"]} for x, y in zip(a, g)]
 
@@ -219,20 +228,23 @@ def score_row(row: dict) -> dict:
         return sum(r[key] for r in rows) / n if n else 0.0
     return {"id": row["id"], "kind": row["kind"], "n": n,
             "A_cov": share(a, "covered"), "A_dated": share(a, "dated"),
+            "Awp_dated": share(wp, "dated"), "Awd_dated": share(wd, "dated"),
+            "wp_passages": len(passages_of(row, "wikipedia:")), "wd_passages": len(passages_of(row, "wikidata:")),
             "G_cov": share(g, "covered"), "G_dated": share(g, "dated"),
             "AG_dated": share(both, "dated"), "G_extra": extra_g(row, row.get("walk") or [])}
 
 
-COLUMNS = ("A_cov", "A_dated", "G_cov", "G_dated", "AG_dated")
+COLUMNS = ("A_cov", "A_dated", "Awp_dated", "Awd_dated", "G_cov", "G_dated", "AG_dated")
 
 
 def table(rows: list[dict]) -> str:
     scored = [score_row(r) for r in rows]
-    lines = ["| query | kind | rows | " + " | ".join(COLUMNS) + " | G extra |",
-             "|---|---|---:|" + "---:|" * (len(COLUMNS) + 1)]
+    lines = ["| query | kind | rows | " + " | ".join(COLUMNS) + " | G extra | passages wp/wd |",
+             "|---|---|---:|" + "---:|" * (len(COLUMNS) + 2)]
     for s in scored:
         lines.append(f"| {s['id']} | {s['kind']} | {s['n']} | "
-                     + " | ".join(f"{s[c]:.2f}" for c in COLUMNS) + f" | {s['G_extra']} |")
+                     + " | ".join(f"{s[c]:.2f}" for c in COLUMNS)
+                     + f" | {s['G_extra']} | {s['wp_passages']}/{s['wd_passages']} |")
     by: dict[str, list[dict]] = defaultdict(list)
     for s in scored:
         by[s["kind"]].append(s)
@@ -243,7 +255,8 @@ def table(rows: list[dict]) -> str:
             continue
         lines.append(f"| **{kind}** (mean) | | {sum(s['n'] for s in ss)} | "
                      + " | ".join(f"{sum(s[c] for s in ss) / len(ss):.2f}" for c in COLUMNS)
-                     + f" | {sum(s['G_extra'] for s in ss)} |")
+                     + f" | {sum(s['G_extra'] for s in ss)} | "
+                     + f"{sum(s['wp_passages'] for s in ss)}/{sum(s['wd_passages'] for s in ss)} |")
     return "\n".join(lines)
 
 
@@ -423,6 +436,32 @@ def capture(queries: list[dict], out: Path, names: list[str], *, k: int) -> int:
     return 0
 
 
+def probe(queries: list[dict], ids: list[str], names: list[str]) -> int:
+    """Why the walk reached what it did (read-only): per query, the anchor's
+    P31 and P1308 count, and per gold holder its P39 values, labelled, with
+    whether one is the anchor."""
+    _, wd = _collections(names)
+    for q in queries:
+        if q["id"] not in ids:
+            continue
+        anchor = q["anchor"].get("office") or q["anchor"].get("person")
+        holders = [g["qid"] for g in q["gold"] if g.get("qid")]
+        objs = kc.entities(wd, [anchor, *holders])
+        a = objs.get(anchor) or {}
+        p31 = [st["value"] for st in statements(a, "P31")]
+        seen = sorted({st["value"] for h in holders for st in statements(objs.get(h) or {}, OFFICE) if st["value"]})
+        labels = kc._labels(wd, sorted(set(p31 + seen + [anchor])))
+        print(f"{q['id']}: anchor {anchor} {labels.get(anchor)!r} held={anchor in objs} "
+              f"P31={[labels.get(x, x) for x in p31]} P1308={len(statements(a, HOLDER))}")
+        for g in q["gold"]:
+            h = g.get("qid")
+            vals = [st for st in statements(objs.get(h) or {}, OFFICE) if st["value"]]
+            print(f"  {g['name']} {h} held={h in objs}: " + "; ".join(
+                f"{st['value']} {labels.get(st['value'])!r} {st['start']}-{st['end']}"
+                + (" = anchor" if st["value"] == anchor else "") for st in vals[:12]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="kin_timeline", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="verb", required=True)
@@ -437,6 +476,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("out", type=Path)
     c.add_argument("--k", type=int, default=K)
     c.add_argument("--collections", default="wikipedia,wikidata")
+    pr = sub.add_parser("probe")
+    pr.add_argument("gold", type=Path)
+    pr.add_argument("ids", help="query ids, comma-separated")
+    pr.add_argument("--collections", default="wikipedia,wikidata")
     s = sub.add_parser("score")
     s.add_argument("capture", type=Path)
     a = ap.parse_args(argv)
@@ -445,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
                     lists_unchecked=a.lists_unchecked)
     if a.verb == "capture":
         return capture(json.loads(a.gold.read_text(encoding="utf-8")), a.out, a.collections.split(","), k=a.k)
+    if a.verb == "probe":
+        return probe(json.loads(a.gold.read_text(encoding="utf-8")), a.ids.split(","), a.collections.split(","))
     print(table(kc.read_jsonl(a.capture)))
     return 0
 
