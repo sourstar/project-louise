@@ -56,7 +56,7 @@ if __package__ in (None, ""):
 from tools.measure import kin_coarse as kc  # noqa: E402
 
 K = 20
-MAX_READ = 120            # entities the walk may read per query
+MAX_READ = 300            # entities the walk may read per query
 OFFICE, HOLDER, REPLACES, REPLACED_BY, HEAD = "P39", "P1308", "P1365", "P1366", "P6"
 START, END = "P580", "P582"
 OFFICE_OF_HEAD = "P1313"  # a city's "office held by head of government"
@@ -112,6 +112,56 @@ def statements(obj: dict, prop: str) -> list[dict]:
     return out
 
 
+#: a list article's "is a list of" (its qualifiers name the position)
+IS_LIST_OF = "P360"
+#: a position item's own links that make it the anchor's office: subclass
+#: of, part of, said to be the same as, instance of
+SAME_OFFICE = ("P279", "P361", "P460", "P31")
+
+
+def qualifier_items(obj: dict, prop: str) -> list[str]:
+    """Every item the qualifiers of `prop`'s statements name."""
+    out = []
+    for st in ((obj or {}).get("claims") or {}).get(prop) or ():
+        for snaks in ((st or {}).get("qualifiers") or {}).values():
+            out += [i for i in map(item_id, snaks or ()) if i]
+    return list(dict.fromkeys(out))
+
+
+class Bounded:
+    """`read`, cached, reading at most `budget` distinct entities: a QID past
+    the budget reads as absent."""
+    def __init__(self, read: "Read", budget: int) -> None:
+        self.read, self.budget, self.got = read, budget, {}
+        self.asked: set[str] = set()
+
+    def __call__(self, qids: Iterable[str]) -> dict[str, dict]:
+        new = [q for q in dict.fromkeys(qids) if q not in self.asked]
+        new = new[: max(0, self.budget - len(self.asked))]
+        self.asked.update(new)
+        if new:
+            self.got.update(self.read(new))
+        return {q: self.got[q] for q in qids if q in self.got}
+
+
+def offices_of(anchor: str, anchor_obj: dict, read: "Read", seeds: list[str]) -> set[str]:
+    """The positions that ARE the anchor's office, reading outgoing statements
+    only (2026-12-13, München's probe: Wikipedia's "Governor of Delaware"
+    maps to the list article Q887210 and "Chancellor of Germany" to Q56022,
+    while the holders' P39 name Q20801656 and Q4970706): the anchor; what
+    its "is a list of" qualifiers name; and every position the seeds hold
+    whose own P279 / P361 / P460 / P31 names one of those."""
+    offices = {anchor, *qualifier_items(anchor_obj, IS_LIST_OF)}
+    held = read([q for q in seeds if q.startswith("Q")])
+    cand = list(dict.fromkeys(v for obj in held.values() for st in statements(obj, OFFICE)
+                              if (v := st["value"]) and v not in offices))
+    for c, obj in read(cand).items():
+        links = {st["value"] for prop in SAME_OFFICE for st in statements(obj, prop) if st["value"]}
+        if links & offices:
+            offices.add(c)
+    return offices
+
+
 def in_window(start: int | None, window: list[int]) -> bool:
     return start is not None and window[0] <= start <= window[1]
 
@@ -123,33 +173,38 @@ Read = Callable[[Iterable[str]], dict[str, dict]]
 
 
 def walk_office(office: str, read: Read, seeds: Iterable[str] = (), budget: int = MAX_READ) -> list[dict]:
-    """Every (holder, start, end) the office's own P1308 and its holders' P39 =
-    office statements give, following replaces / replaced by. Rows dedup on
-    (holder, start); `via` says where each was read."""
+    """Every (holder, start, end) the office's own P1308 and its holders' P39
+    statements give, for the anchor's offices (`offices_of`), following
+    replaces / replaced by, within `budget` entities read. Rows dedup on
+    (holder, start); `via` says where each was read, `office` which position."""
+    read = read if isinstance(read, Bounded) else Bounded(read, budget)
     rows: dict[tuple[str, int | None], dict] = {}
-    seen: set[str] = set()
-    frontier: list[str] = []
     off = read([office]).get(office) or {}
+    seeds = [q for q in seeds if q.startswith("Q")]
+    offices = offices_of(office, off, read, seeds)
+    frontier: list[str] = []
     for st in statements(off, HOLDER):
         if st["value"]:
             rows.setdefault((st["value"], st["start"]), {"qid": st["value"], "start": st["start"],
-                                                         "end": st["end"], "via": "office P1308"})
+                                                         "end": st["end"], "via": "office P1308", "office": office})
             frontier.append(st["value"])
-    frontier += [s for s in seeds if s.startswith("Q")]
-    while frontier and len(seen) < budget:
-        batch = [q for q in dict.fromkeys(frontier) if q not in seen][: budget - len(seen)]
+    frontier += seeds
+    walked: set[str] = set()
+    while frontier:
+        batch = [q for q in dict.fromkeys(frontier) if q not in walked]
         frontier = []
         if not batch:
             break
-        seen.update(batch)
+        walked.update(batch)
         for q, obj in read(batch).items():
             for st in statements(obj, OFFICE):
-                if st["value"] != office:
+                if st["value"] not in offices:
                     continue
                 key = (q, st["start"])
                 row = rows.get(key)
                 if row is None or row["via"] != "holder P39":
-                    rows[key] = {"qid": q, "start": st["start"], "end": st["end"], "via": "holder P39"}
+                    rows[key] = {"qid": q, "start": st["start"], "end": st["end"], "via": "holder P39",
+                                 "office": st["value"]}
                 frontier += st["replaces"] + st["replaced_by"]
     return sorted(rows.values(), key=lambda r: (r["start"] is None, r["start"] or 0, r["qid"]))
 

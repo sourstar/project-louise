@@ -79,8 +79,11 @@ def test_the_office_walk_follows_officeholders_and_the_succession_chain():
     assert ("Q4", 1961) in [(r["qid"], r["start"]) for r in seeded] and ("Q1", 1949) not in \
         [(r["qid"], r["start"]) for r in seeded], "the chain is followed forward from the seed only as written"
     assert kt.walk_office(office, _reader(bare)) == [], "nothing to start from: no rows"
-    budget = kt.walk_office(office, _reader(world), budget=1)
-    assert len({r["qid"] for r in budget if r["via"] == "holder P39"}) == 1, "the read budget bounds the walk"
+    budget = kt.walk_office(office, _reader(world), budget=2)
+    assert len({r["qid"] for r in budget if r["via"] == "holder P39"}) == 1, \
+        "the read budget bounds the walk: the office and one holder"
+    assert kt.walk_office(office, _reader(world), budget=1) == [
+        {"qid": "Q2", "start": 1953, "end": 1960, "via": "office P1308", "office": office}]
 
 
 def test_the_city_walk_reads_its_head_and_the_office_it_names():
@@ -184,3 +187,26 @@ def test_arm_a_splits_by_the_collection_each_passage_came_from():
     s = kt.score_row(row)
     assert (s["A_dated"], s["Awp_dated"], s["Awd_dated"]) == (1.0, 1 / 3, 2 / 3)
     assert (s["wp_passages"], s["wd_passages"]) == (1, 1)
+
+
+def test_the_anchors_office_includes_what_its_list_names_and_positions_that_name_it():
+    """München's probe, 2026-12-13: the article's item is not the position
+    the holders' P39 name. Outgoing statements only: a list article's "is a
+    list of" qualifiers; a position whose P279/P361/P460/P31 names the anchor."""
+    listing = {"claims": {"P360": [{"mainsnak": _i("Q5"), "qualifiers": {"P39": [_i("Q20801656")]}}]}}
+    world = {"Q887210": listing,
+             "Q887153": {"claims": {"P39": [_st("Q20801656", 1953, 1960, replaced_by=["Q881864"]),
+                                            _st("Q4416090", 1961, 1973)]}},
+             "Q881864": {"claims": {"P39": [_st("Q20801656", 1960, 1961)]}}}
+    rows = kt.walk_office("Q887210", _reader(world), seeds=["Q887153"])
+    assert [(r["qid"], r["start"], r["office"]) for r in rows] == [("Q887153", 1953, "Q20801656"),
+                                                                    ("Q881864", 1960, "Q20801656")]
+    chan = {"Q56022": {"claims": {"P31": [{"mainsnak": _i("Q294414")}]}},
+            "Q4970706": {"claims": {"P279": [{"mainsnak": _i("Q56022")}]}},
+            "Q1939555": {"claims": {"P279": [{"mainsnak": _i("Q486839")}]}},
+            "Q2492": {"claims": {"P39": [_st("Q4970706", 1949, 1963, replaced_by=["Q2496"]), _st("Q1939555", 1949)]}},
+            "Q2496": {"claims": {"P39": [_st("Q4970706", 1963, 1966)]}}}
+    rows = kt.walk_office("Q56022", _reader(chan), seeds=["Q2492"])
+    assert [(r["qid"], r["start"]) for r in rows] == [("Q2492", 1949), ("Q2496", 1963)], \
+        "the Bundestag seat names no chancellor's office: not a row"
+    assert kt.walk_office("Q56022", _reader(chan)) == [], "no seed: the position is not found from the anchor alone"

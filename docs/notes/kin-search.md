@@ -435,3 +435,34 @@ the held record keeps it until the next dump.
   recorded. They were hand-written from the live list articles; the holders'
   QIDs still resolve from the held articles.
 - **The finding and the choice it needs:** STATUS 2026-12-13.
+
+### 6a. Timeline results, run 1 (2026-12-13, München, 0e72efa/b8e1af2)
+
+Setup: app 584a5f6, k 20, reranker louise-rerank-nemotron-1b f16. 73 gold
+rows over 10 timelines; jsonl at `/root/measure/kin/0e72efa/out/timeline.jsonl`.
+"Dated" means the holder's name and start year appear in one passage.
+
+| | A, all passages | A, Wikipedia's 10 | A, Wikidata's 10 | G, walk | A∪G |
+|---|---:|---:|---:|---:|---:|
+| office (43) | 0.97 | 0.60 | 0.97 | 0.60 | 0.97 |
+| city (24) | 0.90 | 0.77 | 0.80 | 1.00 | 1.00 |
+| person (6) | 1.00 | 0.50 | 1.00 | 1.00 | 1.00 |
+| all (73) | 0.96 | 0.63 | 0.93 | 0.80 | 0.99 |
+
+- **The data sister already pays, as text.** Today's search finds
+  timelines mostly in Wikidata's own passages (0.93), whose text renders
+  dated statements (the history section). Wikipedia's passages give 0.63,
+  without the list tables it does not hold (STATUS 2026-12-13). Contrast
+  §4: for a known-item question, Wikidata's text votes hurt.
+- **The walk is complete where it starts from the right item:** 1.00 on 8
+  of 10 timelines, with 5 rows outside the gold. It got 0 on Delaware's
+  governors and Germany's chancellors, where Wikipedia's article maps to
+  another item than the holders' P39 name:
+  - Q887210, the list article, against Q20801656 "Governor of Delaware";
+  - Q56022 against Q4970706 "Federal Chancellor of Germany".
+  Run 2 widens the anchor by outgoing statements only:
+  - the list's P360 qualifiers;
+  - a seed-held position whose P279/P361/P460/P31 names the anchor.
+- **Not measured:** whether an answer rebuilds the ordered timeline from
+  20 passages. The walk returns it as a table; the passages need the model
+  to assemble it.
