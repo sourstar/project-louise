@@ -504,7 +504,10 @@ not 0054's** (its core: `__kmp_register_library_startup`, writing into `/dev/shm
 bind-mounted the host's whole `/dev/shm` into both containers for the lock file, both servers were pid 1, and libomp
 names its registration file by pid and uid, so the second server truncated the file the first was writing into. Not
 LocalAI's case (its backends share one pid namespace). Processes in different containers share the lock through ONE
-directory bind-mounted for it and named by `GGML_SYCL_HOST_OVERFLOW_LOCK`, never through the whole `/dev/shm`; check
-7 is repeated that way. Margin 31000 was the weak variant of check 2 (bge fit in what was left), to repeat at
-65536. No startup line: this llama-server shows ggml's INFO lines only at verbosity 4, and the on-the-card lines,
+directory bind-mounted for it and named by `GGML_SYCL_HOST_OVERFLOW_LOCK`, never through the whole `/dev/shm`.
+Repeated that way (10:22–10:27Z, `card-c7r/`, each container its own `/dev/shm`, the lock in
+`/run/ggml-sycl-lock/b70.lock`): both 35Bs up, every buffer of the first on the card, the second "2008.35 MiB: 454.00
+MiB on the card, 1556.00 MiB on the host" and then the host, the same text (27.25 and 5.20 tg t/s). Check 2 at margin
+65536: bge-m3 all on the host ("0.00 MiB on the card, 578.00 MiB on the host", 418 and the pool's likewise), the same
+bytes as off. **Every check passes.** No startup line: this llama-server shows ggml's INFO lines only at verbosity 4, and the on-the-card lines,
 printed only with the switch on, were there. Swapping engines and any model's `env` need the operator's own word.
