@@ -2083,6 +2083,9 @@ text-pair input is sent as a tagged pair, never in another field.
 "\x1eVEGA/1\x1e" + canonical JSON (§9.1) of
       {"form": "text", "id": "<id>", "text": "<the text>"}
    or {"form": "pair", "id": "<id>", "pair": ["<first>", "<second>"]}
+   or {"form": "image", "id": "<id>",
+       "image": {"png": "<the PNG, base64>", "sha256": "sha256:<hex of the PNG>"},
+       "text": "<what goes before the image>"}
 ```
 
 The marker is the eight characters U+001E, `VEGA/1`, U+001E — bytes
@@ -2097,7 +2100,22 @@ otherwise — a text carrying the pair marker of the backend's own pair
 form, which only the wrapper writes, a pair sent to a backend loaded
 without `pairs:true`, and a request that carries token ids, which no
 tag can bind. It strips the tag and forwards the bare text, or the pair
-in the form the backend reads. `VEGA/1` is the version of this protocol
+in the form the backend reads.
+
+*The image form* (*amended 2026-12-13*, operator: "adapt VeGa to certify
+the image embedding"; docs/notes/figure-embeddings.md D4) carries a figure
+as §9.3's `space.figures.input` prepares it, a PNG — base64 in the canonical
+alphabet with its padding (RFC 4648 §4), at most 16 MiB of PNG — and its
+SHA-256, and `text`, the space's `document.instruction` or `""`. It has no
+`window`: an image's tokens are fixed by its size. The wrapper refuses an
+image whose bytes are not the SHA-256 its tag names, or not a PNG, an image
+to a backend whose load names no projector (`MMProj`, a second file of its
+weights, below), and media in a request's own fields (`Images`, `Videos`,
+`Audios`) beside a tag, which no tag binds; it forwards `text` as the input
+and the PNG as the request's one image, which the engine places after the
+text as llama.cpp's server places an OAI content array `[text, image]`. A
+wrapper that predates the form refuses it as an unknown form, never misreads
+it, so the form joins `VEGA/1` as `window` did. `VEGA/1` is the version of this protocol
 — the tag, the receipt and the routes together — and a change to any of
 them is `VEGA/2`.
 
@@ -2120,8 +2138,9 @@ this, as it refuses a tag; it still accepts `VEGA/1` inputs.
 
 *The two digests.* The **input digest** is `H` of the canonical JSON of
 the tag's object without its `id` — `{"form": "text", "text": "…"}` or
-`{"form": "pair", "pair": ["…", "…"]}` — what was asked, independent of
-who asked. The **vector digest** is `H` over the vector as IEEE-754
+`{"form": "pair", "pair": ["…", "…"]}`, or for an image
+`{"form": "image", "image": {"sha256": "…"}, "text": "…"}`, the PNG named by
+its SHA-256 alone — what was asked, independent of who asked. The **vector digest** is `H` over the vector as IEEE-754
 binary32, little-endian, its components concatenated in order: the bytes
 the backend produced. Both are written `sha256:<hex>`.
 
@@ -2803,7 +2822,7 @@ names one schema, the one its section fixes:
 | `louise-ack`, `louise-trust` | 1 | §9.13, §9.2 |
 | `louise-seals` | 1 | §9.15 |
 | `louise-rage-settings` | 1 | §9.19 |
-| VeGa tag (`\x1eVEGA/1\x1e`), receipt, receipts route | 1 | §9.12 (the version is in the tag's marker; neither the receipt nor the routes carry `kind` or `version`) |
+| VeGa tag (`\x1eVEGA/1\x1e`), receipt, receipts route | 1 | §9.12 (the version is in the tag's marker; neither the receipt nor the routes carry `kind` or `version`; *amended 2026-12-13*: the `image` form, refused by a wrapper that predates it) |
 | VeGa batch (`\x1eVEGA/2\x1e`), the intake's `receipts` line | 2 | §9.12 (*amended 2026-11-16*: items are `VEGA/1` objects; their receipts are unchanged) |
 
 Two rows above were one row each until the figures amendment, and the

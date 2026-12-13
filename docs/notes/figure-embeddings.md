@@ -147,3 +147,9 @@ VEGA tag form `image` (09's tag section).
   `figures_load_weights`, `_validate_figures`; tests/hold/test_codex_figures.py).
   Amended: 09 §9.3 (`version`, `figures`, `space_id`), §9.18; 02 §2.4. The
   Louvre's case is covered: 16 carries `license.origin_only` where declared.
+- 2026-12-13, step 2: VeGa's `image` form (app/vega/tag.py `Image`, client
+  batching under a 40 MiB bound, deploy/vega/vega_wrapper.py: a load with
+  `${WEIGHTS:MMProj}` embeds it, the PNG checked against its SHA-256 and
+  forwarded as `Images`; media beside a tag refused). Tests:
+  tests/vega/test_tag_image.py, four in tests/vega/test_wrapper_grpc.py.
+  Amended: 09 §9.12 (the form, its input digest), §9.18.

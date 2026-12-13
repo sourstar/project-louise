@@ -30,6 +30,23 @@ binds the text and the cut it was embedded under. THE VECTOR DIGEST is SHA-256 o
 the vector as little-endian float32, concatenated — the bytes the backend
 produced, written `sha256:<hex>` like every identity (09 §9.1).
 
+THE IMAGE FORM (operator, 2026-12-13: "adapt VeGa to certify the image
+embedding"; docs/notes/figure-embeddings.md D4):
+
+     {"form": "image", "id": <one-time id>,
+      "image": {"png": <the PNG, base64>, "sha256": "sha256:<hex of the PNG>"},
+      "text": <what goes before it: the space's document instruction, or "">}
+
+a figure prepared by the describer's rule (09 §9.3 `space.figures.input`),
+embedded by a load that carries its projector. Its INPUT DIGEST is the tag's
+object without its id AND without the PNG's base64: the PNG enters by its
+SHA-256, which the wrapper checks against the bytes before anything else, so
+a receipt binds the image without its digest object weighing megabytes. It
+has no window: an image's tokens are fixed by its size. The wrapper sends the
+text and the PNG to the engine as two fields (`Embeddings`, `Images`); the
+engine puts the image after the text, as llama.cpp's server does for an OAI
+content array `[text, image]`.
+
 THE BATCH, VEGA/2 (operator, 2026-11-16, "W"; docs/notes/vega-batch.md): one
 input carries a whole request, so LocalAI calls the wrapper once per request
 instead of once per text:
@@ -46,10 +63,14 @@ by the operator, the bytes get their own review.
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import re
 import secrets
 import struct
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 from ..hold.codex import CodexError, canonical_json, digest
@@ -61,8 +82,14 @@ BATCH = "batch"
 #: most items one batch carries: the receipts route's own bound
 #: (`service.MAX_IDS`), so one read fetches a batch's receipts
 MAX_ITEMS = 1024
-TEXT, PAIR = "text", "pair"
-FORMS = (TEXT, PAIR)
+TEXT, PAIR, IMAGE = "text", "pair", "image"
+FORMS = (TEXT, PAIR, IMAGE)
+#: the image form's PNG, as its tag carries it: the first bytes of every PNG
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+#: most bytes one image's PNG may hold: a figure prepared at `max_side` 1,120
+#: is 3.8 MB of RGB at most before PNG's compression, and the tag's base64
+#: makes it 4/3; well inside both hops' 50 MB message bound (`MAX_MESSAGE`)
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
 #: the optional key of either form: the tokens the encoder embeds at most
 WINDOW = "window"
 #: how VeGa's wrapper begins a refusal of the INPUT itself (it cannot be cut at
@@ -85,7 +112,15 @@ PAIR_MARK = "\x1eLOUISE-PAIR\x1e"
 #: Keyed by the double Python reads; the value is the float32 Go wrote.
 _HALFWAY = {float("7.038531e-26"): 0x15AE43FD, float("-7.038531e-26"): 0x95AE43FD}
 
-Item = str | tuple[str, str]
+@dataclass(frozen=True)
+class Image:
+    """An image input: the text before it — the space's document instruction,
+    or "" — and the figure as the PNG the describer's rule made of it."""
+    text: str
+    png: bytes
+
+
+Item = str | tuple[str, str] | Image
 
 
 class TagError(ValueError):
@@ -100,7 +135,54 @@ def new_id() -> str:
 def _key(form: str) -> str:
     if form not in FORMS:
         raise TagError(f"the form is one of {', '.join(FORMS)}, not {form!r}")
-    return TEXT if form == TEXT else PAIR
+    return form
+
+
+def png_sha256(png: bytes) -> str:
+    return "sha256:" + hashlib.sha256(png).hexdigest()
+
+
+def _png(png: Any) -> bytes:
+    if not isinstance(png, (bytes, bytearray)):
+        raise TagError("an image input's PNG is bytes")
+    png = bytes(png)
+    if not png.startswith(PNG_SIGNATURE):
+        raise TagError("an image input is a PNG (the figure prepared by 09 §9.3's rule)")
+    if len(png) > MAX_IMAGE_BYTES:
+        raise TagError(f"an image input's PNG holds at most {MAX_IMAGE_BYTES} bytes, "
+                       f"not {len(png)}")
+    return png
+
+
+def _image(content: Any) -> Image:
+    if not isinstance(content, Image) or not isinstance(content.text, str):
+        raise TagError("an image input is Image(text, png)")
+    return Image(content.text, _png(content.png))
+
+
+def _image_from(obj: dict[str, Any]) -> Image:
+    """The image of a parsed tag: its base64 canonical, its bytes a PNG, and
+    the SHA-256 it names the SHA-256 of those bytes — checked before anything
+    else is done with it."""
+    im = obj["image"]
+    if not isinstance(im, dict) or set(im) != {"png", "sha256"}:
+        raise TagError("an image tag's image is exactly {\"png\", \"sha256\"}")
+    b64, named = im["png"], im["sha256"]
+    if not isinstance(b64, str) or not isinstance(named, str) or not DIGEST.fullmatch(named):
+        raise TagError("an image's png is base64 text and its sha256 sha256:<64 hex>")
+    try:
+        png = base64.b64decode(b64.encode("ascii"), validate=True)
+    except (binascii.Error, UnicodeEncodeError, ValueError):
+        raise TagError("an image's png is not base64") from None
+    if base64.b64encode(png).decode("ascii") != b64:
+        raise TagError("an image's png is not in canonical base64 (RFC 4648, padded)")
+    png = _png(png)
+    if png_sha256(png) != named:
+        raise TagError("an image's bytes are not the SHA-256 its tag names")
+    text = obj["text"]
+    if not isinstance(text, str):
+        raise TagError("an image tag's text is a string, \"\" where nothing goes before it")
+    return Image(text, png)
 
 
 def _content(form: str, content: Any) -> str | list[str]:
@@ -131,7 +213,18 @@ def _window(window: Any) -> int | None:
     return window
 
 
-def _object(form: str, content: Item | list[str], window: int | None) -> dict[str, Any]:
+def _object(form: str, content: Item | list[str], window: int | None,
+            *, png: bool = True) -> dict[str, Any]:
+    """The tag's object without its id; an image's PNG left out where
+    `png` is False (the input digest names it by its SHA-256 alone)."""
+    if _key(form) == IMAGE:
+        if window is not None:
+            raise TagError("an image input has no window: its tokens are fixed by its size")
+        im = _image(content)
+        image: dict[str, str] = {"sha256": png_sha256(im.png)}
+        if png:
+            image["png"] = base64.b64encode(im.png).decode("ascii")
+        return {"form": IMAGE, IMAGE: image, "text": im.text}
     obj: dict[str, Any] = {"form": form, _key(form): _content(form, content)}
     if _window(window) is not None:
         obj[WINDOW] = window
@@ -206,6 +299,13 @@ def _item(obj: Any) -> tuple[str, str, Item, int | None]:
     if form not in FORMS:
         raise TagError(f"the tag's form is one of {', '.join(FORMS)}")
     key = _key(form)
+    if form == IMAGE:
+        if set(obj) != {"form", "id", IMAGE, "text"}:
+            raise TagError("an image tag has exactly the keys form, id, image and text")
+        tid = obj["id"]
+        if not isinstance(tid, str) or not _ID.fullmatch(tid):
+            raise TagError("the tag's id is 32 lowercase hexadecimal digits")
+        return tid, form, _image_from(obj), None
     if set(obj) - {WINDOW} != {"form", "id", key}:
         raise TagError(f"a {form} tag has exactly the keys form, id and {key}, and "
                        f"{WINDOW} where it is cut")
@@ -264,7 +364,8 @@ def parse_batch(s: str) -> list[tuple[str, str, Item, int | None]]:
 
 
 def input_digest(form: str, content: Item | list[str], window: int | None = None) -> str:
-    return digest(_canonical(_object(form, content, window)))
+    """`H` of the tag's object without its id — an image's PNG by its SHA-256."""
+    return digest(_canonical(_object(form, content, window, png=False)))
 
 
 def f32_bytes(values: Sequence[float] | bytes) -> bytes:

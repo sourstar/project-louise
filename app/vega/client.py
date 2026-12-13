@@ -76,8 +76,10 @@ class TaggedBatch:
 def tag_batch(items: Sequence[vtag.Item], *, window: int | None = None,
               batched: bool = False) -> TaggedBatch:
     """Each item tagged with a fresh id: a text as `text`, a (first, second)
-    tuple as `pair` (09 §9.3's input forms) — and `window`, the space's `ctx`,
-    for the encoder to cut it to (docs/notes/char-cut-truncation.md).
+    tuple as `pair` (09 §9.3's input forms), a `vtag.Image` as `image` (a
+    figure, docs/notes/figure-embeddings.md D4) — and `window`, the space's
+    `ctx`, for the encoder to cut a text or a pair to
+    (docs/notes/char-cut-truncation.md).
 
     `batched`: the items go as VEGA/2 batches, one input per `vtag.MAX_ITEMS`,
     so LocalAI calls the wrapper once per batch, not once per item; the ids,
@@ -85,23 +87,58 @@ def tag_batch(items: Sequence[vtag.Item], *, window: int | None = None,
     ids, inputs, digests, groups = [], [], [], []
     shaped = []
     for item in items:
-        form = vtag.TEXT if isinstance(item, str) else vtag.PAIR
-        shaped.append((form, item, window))
-        digests.append(vtag.input_digest(form, item, window))
+        if isinstance(item, vtag.Image):
+            # an image has no window: its tokens are fixed by its size
+            form, w = vtag.IMAGE, None
+        else:
+            form, w = (vtag.TEXT if isinstance(item, str) else vtag.PAIR), window
+        shaped.append((form, item, w))
+        digests.append(vtag.input_digest(form, item, w))
     if not batched:
-        for form, item, _ in shaped:
-            tid, tagged = vtag.tag(form, item, window=window)
+        for form, item, w in shaped:
+            tid, tagged = vtag.tag(form, item, window=w)
             ids.append(tid)
             inputs.append(tagged)
             groups.append(1)
     else:
-        for i in range(0, len(shaped), vtag.MAX_ITEMS):
-            part = shaped[i:i + vtag.MAX_ITEMS]
+        for part in _parts(shaped):
             tids, tagged = vtag.tag_batch(part)
             ids.extend(tids)
             inputs.append(tagged)
             groups.append(len(part))
     return TaggedBatch(tuple(ids), tuple(inputs), tuple(digests), tuple(groups), batched)
+
+
+#: most bytes one VEGA/2 input carries: under both hops' 50 MB message bound
+#: (`MAX_MESSAGE`), which a batch of figures reaches long before MAX_ITEMS
+MAX_BATCH_BYTES = 40 * 1024 * 1024
+
+
+def _weight(item: tuple[str, Any, int | None]) -> int:
+    """About how many bytes an item takes in its batch: an image's base64."""
+    form, content, _ = item
+    if form == vtag.IMAGE:
+        return (len(content.png) + 2) // 3 * 4 + len(content.text.encode("utf-8")) + 160
+    parts = (content,) if form == vtag.TEXT else content
+    return sum(len(p.encode("utf-8", "surrogatepass")) for p in parts) + 96
+
+
+def _parts(shaped: list[tuple[str, Any, int | None]]) -> list[list[tuple[str, Any, int | None]]]:
+    """The items in VEGA/2 inputs of at most MAX_ITEMS items and about
+    MAX_BATCH_BYTES bytes each, in order (one item alone may be larger)."""
+    out: list[list[tuple[str, Any, int | None]]] = []
+    part: list[tuple[str, Any, int | None]] = []
+    size = 0
+    for it in shaped:
+        n = _weight(it)
+        if part and (len(part) == vtag.MAX_ITEMS or size + n > MAX_BATCH_BYTES):
+            out.append(part)
+            part, size = [], 0
+        part.append(it)
+        size += n
+    if part:
+        out.append(part)
+    return out
 
 
 def unpack(batch: TaggedBatch, vectors: Sequence[list[float] | bytes]) -> list[list[float] | bytes]:
