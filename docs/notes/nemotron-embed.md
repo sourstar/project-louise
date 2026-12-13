@@ -1279,3 +1279,44 @@ are removed from the install body, which now names the Q4_0 alone. Their node co
 parsed by then: a YAML `concurrency_groups` tail had been appended after the JSON on 11-29, so
 LocalAI skipped them. The plain arm, the Q4_0 and the three draft GGUFs on the node are
 outside that word.
+
+## Nemotron-3.5-Embed-1B: for text, the same model with its token embeddings rescaled (2026-12-13)
+
+The operator, 2026-12-13: "Do a quick speed test for 3.5-Embed-1B and Gutenberg, just one book per main language. Check
+online the comparison from Nvidia". The speed test was not run, because the weights answer it (below).
+
+**NVIDIA's comparison.** The card (nvidia/Nemotron-3.5-Embed-1B-BF16, released 2026-10-20) compares it only on visual
+documents. On ViDoRe v3 (nDCG@10, image / text / image+text) it scores 58.02 / 57.80 / 58.82, and on MIRACL-VISION 68.93,
+against Qwen3-VL-Embedding-2B and -8B. It gives no text-only comparison with Nemotron-3-Embed-1B, because "its
+language-model component was initialized from Nemotron-3-Embed-1B-BF16 and kept frozen during distillation.
+Consequently, Nemotron-3.5-Embed-1B-BF16 shares the same text embedding space as Nemotron-3-Embed-1B-BF16 while adding
+image retrieval capabilities". The technical report (arXiv 2612.02850) says the same: "frozen language backbones". What
+3.5 adds is the Pixtral vision tower and its projector (1.55 B parameters in all).
+
+**What the weights say** (here, by HTTP range reads of both Hub checkpoints, nothing downloaded to disk):
+- the text tensors: 146 in Nemotron-3-Embed-1B against `language_model.*` in 3.5, with the same names, shapes and
+  dtypes. **145 are byte-identical** (sha256 of each tensor's bytes; 2.28 GB a side), every layer and the final norm
+  included;
+- the one that differs is `embed_tokens.weight` (131,072 × 2,048, bf16), in every row. Sampled on 4,096 rows (16
+  blocks of 256 across the table), each 3.5 row is the 3 row scaled: cosine 0.999999 (min = max), norm ratio
+  0.9921 – 0.9928 (median 0.9925), relative L2 difference 0.74 – 0.81 %. So it is a near-uniform rescale by ~0.9925, not
+  retraining.
+- the text config: the same apart from bookkeeping fields. The 1_Pooling config (mean) and the sentence-transformers
+  prompts (`query: ` / `passage: `) are the same.
+- the tokenizer: the same BPE apart from two reserved names (ids 34 and 35, `<SPECIAL_34/35>` in 3.5 and
+  `[THINK]` / `[/THINK]` in 3). 3.5 adds what the 3.5 reranker has: a chat template that puts U+200C after every `[`
+  and `<` of the text, and a normalizer that removes it before BPE, so a text never forms a control token
+  (`nemo_control_token_escape_policy = mistral_retrieval_zwnj_prefix_v1`). Through sentence-transformers' prompts
+  (no chat template) nothing is escaped, as in 3.
+
+**What follows.**
+- **Speed: the same as the live embedder, by construction.** The text GGUF would have the same tensors, shapes and
+  types, so the engine runs the same graph. Values do not change a kernel's time. A timing would measure the live
+  model twice.
+- **Vectors: close to the live ones, but not the same bytes.** RMSNorm hides the 0.75 % scale from each layer's input,
+  but not from the first residual. The cosine between the two models' text vectors is not measured: it needs the two
+  GGUFs side by side (one book per language would do). The weights digest differs, so a 3.5 collection is a different
+  `space_id` (09 §9.3) whatever that cosine is.
+- **For our text collections, nothing to gain**, apart from the escape (literal `[INST]` or `<s>` in a document read as
+  text, not as a control token), which a template-free path does not use anyway. The gain is images, page images,
+  charts and tables, which no collection embeds today. Answers legal-embedders-fr-de-eu.md item (3).
