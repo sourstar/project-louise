@@ -1,5 +1,8 @@
 # Rerankers: a survey for a universal default (2026-11-10)
 
+*Update 2026-12-13: what was released since (Nemotron-3.5-Rerank-1B, KaLM-Reranker-V1-R2) is in
+[reranker-survey-2026-12.md](reranker-survey-2026-12.md).*
+
 *The operator, 2026-11-10: "As for the embedders, it would be beneficial to find universal re-ranker or almost
 universal re-ranker … evaluate alternatives to BGE. What I'm looking for is both quality and speed." A desk survey
 (public model cards, papers, leaderboards; read-only), then a benchmark on the node's own judged sets (below).*
