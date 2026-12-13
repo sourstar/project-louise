@@ -1,7 +1,10 @@
-"""Under the reader's SPEED a collection reranked by Nemotron-1B is reranked
-by bge (operator, 2026-12-13: "use bge reranker in speed mode"; 05 §5.6,
-platform.toml `[ask] speed_rerank`). A model the table does not name keeps
-its own, a collection with no reranker gets none, and the rerank queue's
+"""Under the reader's SPEED a collection is reranked by the stand-in
+platform.toml `[ask] speed_rerank` names for its reranker (05 §5.6). By
+default it names none: Speed reranks as Quality does (operator, 2026-12-13,
+B, after bge was measured against Nemotron-1B on the node; the morning's
+"use bge reranker in speed mode" had made bge the default). The tests of
+the mechanism name the mapping themselves. A model the table does not name
+keeps its own, a collection with no reranker gets none, and the rerank queue's
 threads see the request's choice (`cancel.carry`: before 2026-12-13 they
 read every Speed list as Quality's)."""
 from __future__ import annotations
@@ -21,7 +24,24 @@ MEDCPT = collections_mod.RerankRecipe(url="http://gpu:30447/v1/rerank", api="jin
 CAL = collections_mod.Calibration(a=1.0, b=0.0, rerank_model="louise-rerank-nemotron-1b")
 
 
-def test_speed_reranks_a_nemotron_collection_with_bge_on_the_same_server(isolated_config, tmp_path):
+@pytest.fixture
+def mapped(monkeypatch):
+    """A node whose platform.toml maps Nemotron-1B to bge under Speed."""
+    pc = dataclasses.replace(platform_config.PlatformConfig(), ask=platform_config.AskConfig(
+        speed_rerank=(("louise-rerank-nemotron-1b", "louise-rerank-bge"),)))
+    monkeypatch.setattr(platform_config, "seen", lambda: pc)
+
+
+def test_by_default_speed_reranks_as_quality_does(isolated_config, tmp_path):
+    """Operator, 2026-12-13, B: no stand-in unless the node names one."""
+    assert platform_config.AskConfig().speed_rerank == ()
+    c = _col(tmp_path, "gutenberg", NEMO)
+    assert collections_mod.reranker_used(c, speed=True) is c.reranker
+    with reading.quality(False):
+        assert collections_mod.reranker_used(c) is c.reranker
+
+
+def test_speed_reranks_a_nemotron_collection_with_bge_on_the_same_server(mapped, isolated_config, tmp_path):
     c = _col(tmp_path, "gutenberg", dataclasses.replace(NEMO, calibration=CAL))
     assert collections_mod.reranker_used(c, speed=False) is c.reranker, "Quality: its own"
     got = collections_mod.reranker_used(c, speed=True)
@@ -30,14 +50,14 @@ def test_speed_reranks_a_nemotron_collection_with_bge_on_the_same_server(isolate
     assert got.calibration is CAL, "kept: it names Nemotron, so the merge withholds it and says why"
 
 
-def test_a_model_the_table_does_not_name_keeps_its_own_and_none_stays_none(isolated_config, tmp_path):
+def test_a_model_the_table_does_not_name_keeps_its_own_and_none_stays_none(mapped, isolated_config, tmp_path):
     pubmed = _col(tmp_path, "pubmed", MEDCPT)
     assert collections_mod.reranker_used(pubmed, speed=True) is MEDCPT, "MedCPT is lighter than bge already"
     bare = _col(tmp_path, "bare")
     assert collections_mod.reranker_used(bare, speed=True) is None, "Speed never adds a reranker"
 
 
-def test_the_request_s_choice_decides_where_none_is_passed(isolated_config, tmp_path):
+def test_the_request_s_choice_decides_where_none_is_passed(mapped, isolated_config, tmp_path):
     c = _col(tmp_path, "gutenberg", NEMO)
     assert collections_mod.reranker_used(c).model == NEMO.model, "no choice: the Ask path's default, Quality"
     with reading.quality(False):
@@ -46,7 +66,7 @@ def test_the_request_s_choice_decides_where_none_is_passed(isolated_config, tmp_
         assert collections_mod.reranker_used(c).model == NEMO.model
 
 
-def test_a_model_container_url_names_the_stand_in(isolated_config, tmp_path):
+def test_a_model_container_url_names_the_stand_in(mapped, isolated_config, tmp_path):
     own = collections_mod.RerankRecipe(url="http://nas:8080/upstream/louise-rerank-nemotron-1b/v1/rerank",
                                        api="jina", model="louise-rerank-nemotron-1b")
     got = collections_mod.reranker_used(_col(tmp_path, "c", own), speed=True)
@@ -56,11 +76,11 @@ def test_a_model_container_url_names_the_stand_in(isolated_config, tmp_path):
 def test_platform_toml_names_the_stand_ins(tmp_path):
     p = tmp_path / "platform.toml"
     p.write_text("", encoding="utf-8")
-    assert platform_config._load_one(p).ask.speed_stand_in("louise-rerank-nemotron-1b") == "louise-rerank-bge"
+    assert platform_config._load_one(p).ask.speed_stand_in("louise-rerank-nemotron-1b") is None, "none by default"
     p.write_text('[ask.speed_rerank]\n"louise-rerank-lamar" = "louise-rerank-bge"\n', encoding="utf-8")
     ask = platform_config._load_one(p).ask
     assert ask.speed_stand_in("louise-rerank-lamar") == "louise-rerank-bge"
-    assert ask.speed_stand_in("louise-rerank-nemotron-1b") is None, "the file's table replaces the default"
+    assert ask.speed_stand_in("louise-rerank-nemotron-1b") is None, "only what the file's table names"
     p.write_text("[ask]\nspeed_rerank = {}\n", encoding="utf-8")
     assert platform_config._load_one(p).ask.speed_stand_in("louise-rerank-nemotron-1b") is None, "{} swaps nothing"
     p.write_text('[ask]\nspeed_rerank = "louise-rerank-bge"\n', encoding="utf-8")
@@ -77,7 +97,7 @@ def test_a_pool_thread_sees_the_request_s_speed_and_quick():
             == (True, False), "and Quality's where the request chose nothing"
 
 
-def test_a_federated_speed_search_asks_bge_and_merges_by_rank(isolated_config, monkeypatch, tmp_path):
+def test_a_federated_speed_search_asks_bge_and_merges_by_rank(mapped, isolated_config, monkeypatch, tmp_path):
     a = _col(tmp_path, "a", dataclasses.replace(NEMO, url="http://a/v1/rerank", calibration=CAL))
     b = _col(tmp_path, "b", dataclasses.replace(NEMO, url="http://b/v1/rerank", calibration=CAL))
     _stub_pipeline(monkeypatch, {"a": _hits("a", 4), "b": _hits("b", 4)})
@@ -98,7 +118,7 @@ def test_a_federated_speed_search_asks_bge_and_merges_by_rank(isolated_config, m
         {"calibrated for louise-rerank-nemotron-1b, its reranker is louise-rerank-bge"}
 
 
-def test_the_answer_loads_speed_s_reranker_ahead(isolated_config, monkeypatch, tmp_path):
+def test_the_answer_loads_speed_s_reranker_ahead(mapped, isolated_config, monkeypatch, tmp_path):
     from app import config, question_card
     monkeypatch.setattr(config, "CHAT_URL", "")
     monkeypatch.setattr(config, "TRANSLATE_URL", "")
@@ -110,7 +130,7 @@ def test_the_answer_loads_speed_s_reranker_ahead(isolated_config, monkeypatch, t
     assert models(True) == ["louise-rerank-bge", "louise-rerank-medcpt"]
 
 
-def test_the_config_views_say_speed_s_reranker(isolated_config, tmp_path):
+def test_the_config_views_say_speed_s_reranker(mapped, isolated_config, tmp_path):
     from app import effective_config, web
     c = _col(tmp_path, "gutenberg", NEMO)
     shown = effective_config._reranker(c)
