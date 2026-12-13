@@ -61,15 +61,16 @@
        the text search reads only the question's language and English
        instead of every main language of the collections; an older source
        is not read with its period's help (app/historical.py, operator
-       2026-11-16); and a collection reranked by Nemotron-1B is reranked by
-       bge (platform.toml [ask] speed_rerank, operator 2026-12-13). The
+       2026-11-16). The reranker is Quality's (operator 2026-12-13, B: bge
+       under Speed saved 0.18 s a median list and lost 40 % of MRR@10;
+       platform.toml [ask] speed_rerank can still name a stand-in). The
        translation model translates under both (operator, 2026-12-12; the
        chat model translated under Speed from 2026-11-09). The request
        still carries the two apart (`speed`, `quick`) for the API and the
        measurements. Remembered in the browser. #}
     <span class="seg" role="radiogroup" aria-label="quality or speed">
       <label title="the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
-      <label title="quicker: the text search reads only the question's language and English (where the collections hold it), and a lighter reranker orders the results"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
+      <label title="quicker: the text search reads only the question's language and English (where the collections hold it)"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
     </span>
     {# "show results in": CONTENT only — the answer and every entry IN
        FULL, its title and headings included, are translated into this

@@ -918,13 +918,16 @@ the result says `merged_by: "relevance"` or `"rank"`, and under
 and why. A collection without a reranker has no calibration, so a search
 that includes one is merged by rank.
 
-**Under the reader's Speed, a lighter reranker** (*amended 2026-12-13*,
-operator: "use bge reranker in speed mode"). A collection reranked by a
-model the node's `[ask] speed_rerank` names (07 §7.8; by default
-Nemotron-1B, to bge-reranker-v2-m3) is reranked under Speed by the model
-it maps to, on the same server and API, in that model's own window (2,048
+**Under the reader's Speed, the same reranker unless the node names a
+stand-in** (*amended 2026-12-13*: "use bge reranker in speed mode", then
+the operator's B the same day, after the node measured bge against
+Nemotron-1B — a list's median 504 against 686 ms, its p95 3,199 against
+2,813 ms, MRR@10 0.314 against 0.531 on ten gutenberg questions). A
+collection reranked by a model the node's `[ask] speed_rerank` names (07
+§7.8; by default it names none) is reranked under Speed by the model it
+maps to, on the same server and API, in that model's own window (2,048
 of its tokens). A model the table does not name keeps its own (pubmed's
-MedCPT is lighter than bge already), and Speed never reranks a collection
+MedCPT is lighter than bge), and Speed never reranks a collection
 that has no reranker. A calibration names the model it was fitted for, so
 a list the stand-in reranked is merged by rank and `merge_withheld` says
 so.

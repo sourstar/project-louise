@@ -157,17 +157,19 @@ class AskConfig:
     reader's EXTENDED scope; 0.99 leaves out the languages that together
     hold the last 1 % of a collection's documents.
 
-    `speed_rerank` (added 2026-12-13, operator: "use bge reranker in speed
-    mode"): under the reader's SPEED, a collection reranked by a model this
-    table names is reranked by the model it maps to, on the same server and
-    API (`collections.reranker_used`). The default undoes the trade of
-    2026-11-11 for Speed alone: Nemotron-1B was chosen over bge for its
-    quality at +0.3–0.7 s a list. A model it does not name keeps its own
-    (pubmed's MedCPT is faster than bge already); `{}` swaps nothing."""
+    `speed_rerank` (added 2026-12-13): under the reader's SPEED, a
+    collection reranked by a model this table names is reranked by the model
+    it maps to, on the same server and API (`collections.reranker_used`). A
+    model it does not name keeps its own. The default names none: Speed
+    reranks as Quality does (operator, 2026-12-13, B, after München's #88 on
+    the node: bge against Nemotron-1B, a list's median 504 against 686 ms but
+    its p95 3,199 against 2,813 ms, slower on documents past ~1,000 tokens,
+    and MRR@10 0.314 against 0.531 on ten gutenberg questions — the morning's
+    "use bge reranker in speed mode" had made bge the default)."""
     latency_budget_ms: int = 8000
     translate_share: float = 0.90
     extended_share: float = 0.99
-    speed_rerank: tuple[tuple[str, str], ...] = (("louise-rerank-nemotron-1b", "louise-rerank-bge"),)
+    speed_rerank: tuple[tuple[str, str], ...] = ()
 
     def speed_stand_in(self, model: str | None) -> str | None:
         """The model Speed reranks with in `model`'s place; None: its own."""
