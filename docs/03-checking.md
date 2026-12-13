@@ -282,6 +282,18 @@ for it in full. The statement is the one a full gate writes, key for key
 the node (`state/gate-carried.json`) and said by `hold embedder check`. A
 later refusal of the run's cycles withdraws what was carried from them.
 `hold embedder check --remeasure` carries and serves nothing.
+`hold check`'s `calibration` (§3.2: the background check's, every cadence)
+is this gate's light pass again, and is served the same way (*amended
+2026-12-13*, RULE 1): where the run that answers now holds an exact
+statement of this node's for the collection's set — its own or another
+collection's, as above — the 512 answers are the run's kept bytes, after a
+tripwire asked of the encoder now: the probe names that run, and the sixteen
+fingerprint texts, each alone, give back the kept bytes exactly. Anything
+else — a card that drifted under the same run, a run not exact, answers
+nobody kept — asks the set in full, as before, and keeps what it got. The
+verdict is the same arithmetic on the same bytes; the check sends 17 texts
+where it sent 512 (`run_check.check_answers`,
+tests/test_check_calibration_kept.py).
 
 **A peer that DERIVES rather than embeds passes no gate, because there
 is no encoder to gate.** Where a space declares a `derivation` (02

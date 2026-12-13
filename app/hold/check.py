@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import re
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -287,6 +288,10 @@ class Ctx:
     #: records-vs-origin (München, 2026-11-14: NeuRIS "passed", 339 of 339,
     #: while its origin re-renders every law nightly)
     origin_is_copy: bool = False
+    #: `calibration`: the context its gate is asked under — the run's kept
+    #: answers where its exact statement and a tripwire allow
+    #: (`run_check.check_answers`). None: every answer asked of the encoder.
+    calibration_answers: Callable[[], Any] | None = None
 
     @property
     def shard_tree(self) -> Path:
@@ -805,9 +810,11 @@ def check_calibration(ctx: Ctx) -> Outcome:
     # checker that could not run — `run` makes it inconclusive, as ever.
     items = cal.items(ctx.codex, ctx.shard_tree / shard_mod.calibration_paths(
         ctx.codex.space.calibration.set)[0])
+    kept = ctx.calibration_answers() if ctx.calibration_answers is not None else contextlib.nullcontext()
     try:
-        run = emb.run_gate(ctx.codex, reference=ctx.reference, embed=ctx.embed,
-                           seed=ctx.seed, items=items)
+        with kept:
+            run = emb.run_gate(ctx.codex, reference=ctx.reference, embed=ctx.embed,
+                               seed=ctx.seed, items=items)
     except emb.GateDeferred as e:
         return Outcome("calibration", INCONCLUSIVE, why=str(e))
     return Outcome("calibration", PASS if run.ok else FAIL,
@@ -1549,7 +1556,8 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
         against: dict | None = None,
         only_shards: Sequence[str] | None = None,
         live: Path | None = None,
-        log=None, reparse_many=None, origin_is_copy: bool = False) -> Report:
+        log=None, reparse_many=None, origin_is_copy: bool = False,
+        calibration_answers=None) -> Report:
     """Run the plan and report. Writes nothing — `attest` does that.
 
     `origin_bytes` RAISES what `records-vs-origin` may read of the origin for
@@ -1576,7 +1584,7 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
               vectors_for, reference, reparse, origin_unit,
               max(ORIGIN_BYTES, int(origin_bytes or 0)), against, tuple(only_shards) if only_shards else None,
               Path(live) if live else None, weigh_unit, reparse_many=reparse_many,
-              origin_is_copy=bool(origin_is_copy))
+              origin_is_copy=bool(origin_is_copy), calibration_answers=calibration_answers)
     outcomes = []
     for c in want:
         began = time.monotonic()
