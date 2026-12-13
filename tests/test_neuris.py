@@ -559,9 +559,11 @@ def test_the_recipe_carries_the_shared_space_block_byte_for_byte():
     assert "--space-from legi --cpu-model vega-nemotron-3-embed-1b-cpu" in text and "case e" in text.lower()
 
 
-def test_the_recipe_loads_through_the_real_loader_as_a_version_11_codex():
-    """With an engine as `hold embedder run` reads one (a dummy) and the
-    tolerance `new` writes before its dry Codex: the block as it stands."""
+def test_the_recipe_loads_through_the_real_loader_as_a_version_16_codex():
+    """With an engine as `hold embedder run` reads one (a dummy), the figure
+    load's as `new` reads it (`_figures_engine`) and the tolerance `new`
+    writes before its dry Codex: the block as it stands. A figures side makes
+    it a Codex 16 (parser 6, docs/notes/figure-embeddings.md step 8)."""
     from app.hold import codex as cx
     from app.hold import collection as col
     r = tomllib.loads((ROOT / "docs" / "notes" / "neuris-recipe.toml").read_text(encoding="utf-8"))
@@ -570,9 +572,11 @@ def test_the_recipe_loads_through_the_real_loader_as_a_version_11_codex():
         "args": ["${BACKEND}/run.sh", "--addr", "127.0.0.1:${PORT}"],
         "env": {"GGML_SYCL_ENABLE_DNN": "0"}, "device": "Intel(R) Arc(TM) Pro B70 Graphics",
         "options": {"ContextSize": 8192, "Embeddings": True, "ModelFile": "${WEIGHTS}"}}
+    r["space"]["figures"]["engine"] = dict(r["space"]["encoder"]["engine"], options={
+        "Model": "${WEIGHTS}", "MMProj": "${WEIGHTS:MMProj}", "Embeddings": True})
     r["space"].setdefault("tolerance", "0.99")
     c = col.dry_codex("neuris", r, platform_image="sha256:" + "1f" * 32)
-    assert c.version == cx.DOCUMENT_VERSION == 11
+    assert cx.DOCUMENT_VERSION == 11 and c.version == cx.FIGURES_VERSION == 16
     assert (c.space.dim, c.space.dtype, c.space.ctx, c.space.cut, c.space.exactness) == \
         (2048, "f16", 8191, "tokens", "exact")
     assert c.space.document_instruction == "passage: " and c.space.query.instruction == "query: "
