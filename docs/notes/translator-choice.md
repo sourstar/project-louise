@@ -1023,3 +1023,14 @@ document (München's profile above), so expect roughly −10 % a document, by ar
   - **Against the alternatives measured:** oneDNN's fused attention gave +29–48 % tokens a second at 268–2,060 tokens
     (above, 2026-12-13), larger than W8A8's −8 to −14 %, with a score change of at most 0.017 where it was measured on
     other rerankers. Not proposed: W8A8 as it stands. The engine stays staged.
+
+### The reranker's choice: f16 plus fused attention (operator, 2026-12-13)
+
+The operator: "I agree f16 plus fused attention" (choice C of the four: A f16, B Q8_0 with the oneDNN route, C f16 with
+`GGML_SYCL_FA_ONEDNN=1`, D both). The live engine already carries the switch. As a reranker exception to the exact
+mode (approved-encoders.md, "oneDNN switched on, measured"), it goes live after its checks, asked of München: exact
+over 3 fresh loads on the 22 lists; 0 NaN in requests of 40 / 56 / 72 (the SDPA path gave the 10-21 NaN on qwen3);
+speed on the served path; the judged sets (gutenberg 490, jurifindit 175) through `rerank_bench` on identical
+candidates, MRR@10 and R@10 with no significant loss. No collection carries a reranker calibration (STATUS,
+2026-11-11), so none is refitted. Then the EXCEPTIONS entry in tests/vega/test_engine_settings.py, the staged YAML and
+the live switch, with the operator's word in München's session.
