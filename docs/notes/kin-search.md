@@ -406,3 +406,19 @@ LOUISE_CACHE_DIR.
 - **Arm G:** a statement walk from the entity the query names (P39 with
   its qualifiers, P1308, P1365/P1366), then each holder's article.
 - **Measured:** row recall, and order correctness (Kendall τ).
+
+**The Boggs/Boogs typo (2026-12-13, München).** Q887153's en/tr/ast labels
+read "J. Caleb Boogs". The operator fixed it on Wikidata (rev 2581991990);
+the held record keeps it until the next dump.
+- **Setup:** two name queries. Capture e002e7d, deployed 894f582, file
+  /root/measure/kin/e002e7d/out/boogs.jsonl. "Boogs" stands in for the
+  fixed label.
+- **Result:** the target is first in every arm (A, B, R, C) for both
+  spellings. Wikidata's text leg ranks it first either way: its aliases and
+  its enwiki sitelink carry "Boggs".
+- **The only difference:** "Boggs" also hits Wikipedia's catalogue leg at
+  rank 1.
+- **Cost of the typo:** none measurable.
+- **A side finding:** neither list's vector leg ranked the target in its
+  top 50 for a bare name. Names are found by the text and catalogue legs,
+  not by the encoders.
