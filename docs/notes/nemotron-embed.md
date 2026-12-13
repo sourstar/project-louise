@@ -1344,3 +1344,20 @@ reference, though not within 0.99999, the bound a run must keep with itself (inv
 - **For our text collections, nothing to gain**, apart from the escape (literal `[INST]` or `<s>` in a document read as
   text, not as a control token), which a template-free path does not use anyway. The gain is images, page images,
   charts and tables, which no collection embeds today. Answers legal-embedders-fr-de-eu.md item (3).
+
+**The image encoder on our engine** (2026-12-13, the operator: "Check if the image encoder runs on the B70").
+3.5's image encoder is Pixtral: 24 layers, hidden 1024, 16 heads, D 64, 14 px patches, images cut to 1120 px on the
+longest edge (processor_config.json; at most 80 × 80 = 6,400 patches, 1,600 tokens after the 2 × 2 merger), then a
+GELU projector to the text tower's 2,048.
+- **Code read** (engine line, `ggml-sycl.cpp` `supports_op`): every op of the graph (`tools/mtmd/models/pixtral.cpp`)
+  is taken by SYCL. They are IM2COL + MUL_MAT for the patches, RMS_NORM, MUL/ADD, MUL_MAT, ROPE with the 2D offset
+  (`rope.cpp` reads `n_offs`), FLASH_ATTN_EXT (no mask, GQA 1, D 64), SWIGLU, PERMUTE/CONT, IM2COL for the merger,
+  GELU, and REPEAT + CONCAT for `[IMG_BREAK]`.
+- **The path, on the CPU** (a tiny random model of 3.5's shape, converted by the engine's converter to a text GGUF and an
+  mmproj; a CPU llama-server of the engine line): `POST /embeddings` with `{"input": [{"content": [{"type":
+  "image_url", ...}]}]}` gives a unit-norm, finite vector for an image, a text, and an image with text, the same bytes
+  when asked twice. A bare top-level `content` is refused (400). The converter maps the projector's `linear_2` only
+  for an encoder of 3 layers or more (a tiny-model trap, not a defect: the real one has 24).
+- **Not here:** the run on the B70 (München: the unsupported-ops warning at load, the time of one image at its own size
+  and at the cap, the same bytes twice and after a restart); the vectors against NVIDIA's own code for an image (its
+  template puts the image first: `passage: ` + `[IMG]` + text); LocalAI and VeGa, which take text only.
