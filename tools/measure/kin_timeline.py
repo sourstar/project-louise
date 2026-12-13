@@ -40,6 +40,7 @@ Verbs:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import sys
@@ -271,7 +272,12 @@ def _held_titles(wp: Any, titles: list[str]) -> dict[str, Any]:
                 return {}
             rows = con.execute(f"SELECT uid, native_id, path, title FROM documents WHERE lang = 'en' "
                                f"AND error IS NULL AND title IN ({','.join('?' * len(ts))})", ts).fetchall()
-            return {r["title"]: r for r in rows}
+            # a title held in both layers: the dump's page (the archive's
+            # text is wikivec's, docs/notes/wikipedia-two-layers.md)
+            out: dict[str, Any] = {}
+            for r in sorted(rows, key=lambda r: layer_of(r["native_id"]) == "dump"):
+                out[r["title"]] = r
+            return out
         got = look(titles)
         targets = {}
         for t, r in got.items():
@@ -288,6 +294,19 @@ def _held_titles(wp: Any, titles: list[str]) -> dict[str, Any]:
         return got
     finally:
         con.close()
+
+
+def layer_of(native_id: Any) -> str:
+    from app.plugins.wikipedia import ids
+    return "archive" if ids.decode_native_id(int(native_id))[2] else "dump"
+
+
+def held_check(text: str, name: str, start: int, person: bool) -> str | None:
+    """None where the held list article names the row's holder and its year;
+    else what it lacks: "name", "year" or "name and year"."""
+    key = fold(name) if person else surname(name)
+    lacks = [w for w, ok in (("name", key in text), ("year", str(start) in text)) if not ok]
+    return " and ".join(lacks) or None
 
 
 def _article_text(wp: Any, row: Any) -> str:
@@ -317,9 +336,14 @@ def gold(spec: list[dict], out: Path, names: list[str]) -> int:
     problems, result = [], []
     for q in spec:
         lr = held.get(q["list"])
-        text = fold(_article_text(wp, lr)) if lr is not None else ""
+        text = fold(html.unescape(_article_text(wp, lr))) if lr is not None else ""
         if lr is None:
             problems.append(f"{q['id']}: list article {q['list']!r} not held")
+        else:
+            years = sum(str(g["start"]) in text for g in q["gold"])
+            print(f"gold: {q['id']}: list {q['list']!r} held as {lr['title']!r} {lr['uid']} "
+                  f"({layer_of(lr['native_id'])}), {len(text)} chars, wikitext tables {text.count('{|')}, "
+                  f"{years}/{len(q['gold'])} gold years present; starts {text[:160]!r}", file=sys.stderr)
         item = {k: q[k] for k in ("id", "kind", "text", "window")}
         item["anchor"] = {k: qid(v) for k, v in (q.get("anchor_names") or {}).items()}
         item["anchor_names"] = dict(q.get("anchor_names") or {})
@@ -327,10 +351,10 @@ def gold(spec: list[dict], out: Path, names: list[str]) -> int:
         item["gold"] = []
         for g in q["gold"]:
             row = {"name": g["name"], "start": g["start"]}
-            key = fold(g["name"]) if q["kind"] == "person" else surname(g["name"])
-            row["checked"] = bool(text) and key in text and str(g["start"]) in text
-            if not row["checked"]:
-                problems.append(f"{q['id']}: {g['name']} {g['start']} not both in {q['list']!r}")
+            lacks = held_check(text, g["name"], g["start"], q["kind"] == "person") if text else "the article"
+            row["checked"] = lacks is None
+            if lacks:
+                problems.append(f"{q['id']}: {g['name']} {g['start']}: the held {q['list']!r} lacks the {lacks}")
             if q["kind"] != "person":
                 row["qid"] = qid(g["name"])
                 if row["qid"] is None:

@@ -145,3 +145,13 @@ def test_the_spec_is_wikipedias_gold_and_names_what_the_walk_starts_from():
         assert need <= set(q["anchor_names"]), q["id"]
         assert q["list"] and q["gold"] and all(isinstance(g["start"], int) for g in q["gold"])
         assert all(g["start"] <= q["window"][1] for g in q["gold"]), q["id"]
+
+
+def test_the_gold_check_says_what_the_held_list_lacks_and_the_layer_reads_off_the_id():
+    from app.plugins.wikipedia import ids
+    text = kt.fold("Konrad Adenauer took office in 1949. Ludwig Erhard followed.")
+    assert kt.held_check(text, "Konrad Adenauer", 1949, False) is None
+    assert kt.held_check(text, "Ludwig Erhard", 1963, False) == "year"
+    assert kt.held_check(text, "Helmut Kohl", 1982, False) == "name and year"
+    assert kt.layer_of(ids.native_id_of("en", 5, archive=True)) == "archive"
+    assert kt.layer_of(ids.native_id_of("en", 5)) == "dump"
