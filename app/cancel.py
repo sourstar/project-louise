@@ -153,9 +153,17 @@ def carry(fn: Callable[..., Any]) -> Callable[..., Any]:
     # the models a pool thread asks are noted in that question's line
     from app import query_trace
     traced = query_trace.now()
+    # and the reader's Quality/Speed and Quick (app/reading.py, app/
+    # language_plan.py): the rerank queue's threads read them — the word
+    # replacement, the reranker Speed uses (`collections.reranker_used`) —
+    # and before 2026-12-13 a Speed search's lists were reranked there as
+    # Quality's, reader included
+    from app import language_plan, reading
+    quality, quick = reading.quality_on(), language_plan.quick_on()
 
     def carried(*args: Any, **kwargs: Any) -> Any:
-        with viewing.restored(seen), query_trace.current(traced):
+        with viewing.restored(seen), query_trace.current(traced), \
+                reading.quality(quality), language_plan.quick(quick):
             if made_ahead is None:
                 return run(token, fn, *args, **kwargs)
             with dispatch.ahead(made_ahead):

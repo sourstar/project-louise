@@ -6067,10 +6067,13 @@ def set_bandwidth_override(body: BandwidthOverrideBody):
 
 # ---------------- System ----------------
 
-def _reranker_label(recipe) -> str:
+def _reranker_label(recipe, speed=None) -> str:
     if recipe is None:
         return "(none — fused order)"
-    return f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    label = f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    if speed is not None and speed.model != recipe.model:
+        label += f"; under Speed {speed.model}"
+    return label
 
 
 def _encoder_label(c) -> str:
@@ -6122,8 +6125,10 @@ def _effective_config() -> dict:
         "license_ack": "(recorded)" if c.license_ack else "(none)",
         "embed_recipe": _encoder_label(c),
         # THE resolution search uses (collections.reranker_for): the
-        # collection's [reranker], else RERANK_URL, else none
-        "reranker": _reranker_label(collections_mod.reranker_for(c)),
+        # collection's [reranker], else RERANK_URL, else none — and under
+        # the reader's Speed, its stand-in (collections.reranker_used)
+        "reranker": _reranker_label(collections_mod.reranker_for(c),
+                                    collections_mod.reranker_used(c, speed=True)),
     } for c in cols]
 
     # platform.toml is the OTHER Tier-2 file (architecture-v2.md §14). Shown

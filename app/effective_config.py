@@ -74,7 +74,14 @@ def _reranker(collection) -> dict[str, Any]:
     if r is None:
         return _v(None, None, note="no [reranker] and no RERANK_URL: lists keep their fused order")
     tier = FILES if getattr(collection, "reranker", None) is not None else ENV
-    return _v({"url": r.url, "api": r.api, "rerank_model": r.model, "window": r.window}, tier)
+    more = {}
+    # the one the reader's SPEED reranks with, where platform.toml's [ask]
+    # speed_rerank names a stand-in (the resolution search uses)
+    speed = collections_mod.reranker_used(collection, speed=True)
+    if speed is not None and speed.model != r.model:
+        more["speed"] = {"rerank_model": speed.model, "window": speed.window,
+                         "from": "platform.toml [ask] speed_rerank"}
+    return _v({"url": r.url, "api": r.api, "rerank_model": r.model, "window": r.window}, tier, **more)
 
 
 def _acquisition(collection) -> dict[str, Any]:
