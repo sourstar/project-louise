@@ -146,6 +146,37 @@ collection names its `rerank_model`): 3.5 for jurifindit alone would put a secon
 search that spans both kinds, and needs jurifindit's calibration refitted (09 §9.3; app/retrieval.py withholds a
 calibration fitted for another rerank_model, and the merge falls back to RRF).
 
+### Why gutenberg (the operator: "Why the reranker is that bad with Gutenberg?"; München, `tools/measure/rerank_why.py` at d6e14f1b, file-only)
+
+- **The ordering of languages: about a quarter.** Gutenberg judges each record against the question translated into the
+  record's language, then orders all languages by the raw score (`RERANK_LANGUAGE_ORDER = "score"`). Keeping each
+  language's records in their fused places ("slots") shrinks 3.5's loss from −0.119 to −0.086 (p 0.0001 both).
+  3.5's English records sit higher, relative to the others, than 1b-v2's. Of the records it put above the first
+  relevant one, 52 % are in another language. Jurifindit, one language and one query, is the same in every order
+  (+0.043).
+- **The reading itself: the rest.** Within-list AUC (relevant against not-relevant chunks; 0.5 = no separation),
+  1b-v2 / 3.5:
+
+  | relevant chunk | gutenberg | jurifindit |
+  |---|---|---|
+  | < 1k chars | 0.911 / 0.828 | 0.987 / 0.991 |
+  | 1k – 2k | 0.910 / 0.815 | 0.880 / 0.909 |
+  | 2k – 3k | 0.921 / 0.867 | 0.834 / 0.844 |
+  | 3k – 4.5k | 0.905 / 0.853 | 0.917 / 0.939 |
+  | ≥ 4.5k | – | 0.876 / 0.872 |
+
+  The gap is the same at every length, so length is not the cause (a shorter window was not tried). It is there in
+  every gutenberg language: en 0.912 / 0.863, fr 0.939 / 0.862, de 0.943 / 0.895, la 0.915 / 0.787, el 0.842 / 0.713,
+  fi 0.833 / 0.748. On the worst lists 3.5's first five scores sit in a band of 0.05 around −3.4 to −3.6, while 1b-v2
+  spreads from +11 to −8.
+- **What fits.** NVIDIA trained 3.5 for question answering ("multilingual and multimodal question-answering
+  retrieval"), its 1B text tower distilled from the 8B on text, then a second stage on images. Gutenberg's set is
+  book-level: any passage of the right work is relevant, though most of them do not answer the description. 3.5 scores
+  such a passage as "does not answer" (the flat band), where 1b-v2 still grades topic and style. Jurifindit's gold
+  articles do answer their questions. This is a reading, not a measurement.
+- **Open:** the parity on the 8 worst lists (NVIDIA's float32 code against ours). The earlier parity on 20 gutenberg
+  queries passed (median tau 0.994), so a defect of the port is unlikely, but it was not checked on these lists.
+
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
 The operator chose B, then said: "Use the query mode", and in München's session: "Run now in query mode and just 10
