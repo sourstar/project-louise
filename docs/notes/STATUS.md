@@ -31,6 +31,14 @@ measured (published figures disagree).
   - Both are new score functions for the reranker: the judged set and the calibrated merge are measured again
     before either is used (approved-encoders.md, the reranker's exception rule). The operator's choice.
     [translator-choice.md](translator-choice.md).
+- **No driver-level VRAM pin on this kernel (München, read-only).** Linux's pin for VRAM is the cgroup v2 dmem
+  controller: xe registers its VRAM as a dmem region (6.18 `xe_ttm_vram_mgr.c`), and TTM's eviction skips a
+  cgroup's buffers under its `dmem.min` (under `dmem.low` only as a last resort; `ttm_bo.c`, `kernel/cgroup/dmem.c`).
+  The node's kernel 6.18.65-production+truenas is built without it (`# CONFIG_CGROUP_DMEM is not set`;
+  `cgroup.controllers`: cpuset cpu io memory hugetlb pids rdma misc), and the LocalAI container sees its cgroup
+  tree read-only, every backend in its root (`0::/`). Using it would take a TrueNAS kernel built with it, a
+  writable cgroup per backend and a LocalAI patch mapping pin to `dmem.min`. Without it, the only way the driver
+  evicts nothing is a set that fits: the search lacks ~0.5 GiB, and the reranker at Q8_0 (#83) frees 1,061 MB.
 
 ### 2026-12-12
 
