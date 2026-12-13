@@ -65,6 +65,10 @@ measured (published figures disagree).
     - parser 6 kept for the held collection.
     Applied by re-creating `wikipedia` at 7. The deletion of the superseded archive vectors waits for the
     operator's yes with its size. [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md).
+  - **DECIDED (operator, the same day): "Re-create".** Runbook:
+    [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md), sent to München. The superseded archive
+    documents are removed by `tools/wikipedia_supersede.py`, whose dry run gives the deletion's size before
+    `--apply`.
 
 ### 2026-12-12
 
