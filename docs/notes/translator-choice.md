@@ -932,3 +932,35 @@ layers, 32 query heads on 8 KV heads, head size 64) with VTune: llama-bench buil
   p90 1,258, max 1,958. So most take the oneMKL path today, and all the long ones.
 - Not measured yet: whether it reproduces itself over fresh loads on this model (it did on louise-rerank-bge and
   -lamar, 2026-11-07), NaN in batches, and its scores against today's.
+
+### Both at 8 bits in a search: the card still does not fit (München, 2026-12-13)
+
+The operator: "Measure before the performance with both MADLAD and reranker at 8 bit. Use gutenberg nemo instead of
+qwen and do not load any other embedder." München, 10:14–10:22Z, the live engine 2e4a80, node paused; raw
+/root/measure/q8b/. Loaded in every arm: the 35B chat, MADLAD Q8_0, the nemotron reranker, the nemotron embedder, and
+nothing else. Arms: A the reranker f16 (live), B its Q8_0 file in the live entry (same options; f16 restored after), A2
+f16 again. Six real gutenberg-nemo searches (main, Quality) and their answers; the first search after each change left
+out.
+
+| ms, per search | q0 | q1 | q2 | q3 | q4 | q5 |
+|---|---|---|---|---|---|---|
+| rerank, A (f16) | 4,622 | 5,830 | 3,687 | 5,269 | 5,401 | 5,646 |
+| rerank, B (Q8_0) | 4,971 | 6,335 | 4,162 | 5,729 | 5,374 | 5,590 |
+| rerank, A2 (f16) | 4,511 | 5,793 | 3,660 | | | |
+| the whole search, A | 6,315 | 7,119 | 7,065 | 7,978 | 10,590 | 12,070 |
+| the whole search, B | 6,277 | 8,197 | 6,891 | 8,196 | 7,204 | 8,442 |
+
+- **Q8_0 costs the rerank 0.35–0.5 s a search (+8–10 %)** where the f16 reranker stayed on the card (q0–q3; A2 within
+  0.1 s of A). At q4 and q5 the two are level only because in A a translation pushed the f16 reranker off the card
+  (3,277 → 636 MiB) and its page-in was paid in the rerank.
+- **B does not show the card fitting.** The language step and its translation are served from a cache per query
+  (`languages_reading` 1,936.1 ms in every arm): MADLAD ran only in A's q4 and q5. Through B, MADLAD stayed half on the
+  host (2,498 MiB of its 4,852 on the card), so B's quiet card (the chat flat at 23,733 MiB, 17 moves, all the
+  embedder's own) is MADLAD never being asked, not room. A: 51 moves over 300 MiB, the same rotation as 2026-12-12.
+- **Measured residency, MADLAD whole:** chat 23,734 + MADLAD 4,852 + reranker Q8_0 2,212 + embedder 2,233 = 33,031 MiB
+  against 32,656: **~0.4 GiB over at rest with the reranker at 8 bits**, and ~1.7 GiB over at each search's peak, when
+  the embedder's compute grows by 1,355 MiB for about a second (its entry runs `ubatch:8192`, sized for documents). The
+  "0.5 GiB missing" of 2026-12-12 counted the chat at 23,102 and not the embedder's peak.
+
+So the reranker at Q8_0 alone does not stop the rotation. The ~1.7 GiB must come from somewhere else as well; the
+cheapest is not known yet (what MADLAD's 4,852 and the embedder's 1,355 are made of: weights, KV cache, compute).
