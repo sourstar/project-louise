@@ -255,6 +255,9 @@ better (+0.043). 1b-v2 stays.
 
 **Dropped** (operator, 2026-12-13: "Drop it"): no more work on Nemotron-3.5-Rerank. The port (#89, staged
 engine series) and `deploy/vega/stage/models/louise-rerank-nemotron35-1b.yaml` stay as written, not live.
+On the node (operator: "Delete them, keep the information we collected"; München, 2026-12-13): the 3.5 GGUF,
+its HF checkpoint, engine 9af7dde4f77e (backend, image, build output) deleted, 8.37 GB; `/root/measure/n35`
+(runs and scores, 119 MB) kept. Rebuilding the engine needs the staged series and the converter again.
 
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
