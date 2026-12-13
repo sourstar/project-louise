@@ -34,11 +34,13 @@ def indices(texts: Sequence) -> list[int]:
     smaller than 512) stays taken twice: the rule is the spec's, not ours.
 
     A pair space's items are ordered by their two segments' UTF-8 bytes
-    together (09 §9.12, amended 2026-10-08); a text's by its own, as ever."""
-    from .calibration import item_bytes
+    together (09 §9.12, amended 2026-10-08); a text's by its own, as ever; a
+    figure's by its pixels after `figures.input` (amended 2026-12-13): of the
+    figure set's 32, ranks ⌊k × 31 / 15⌋."""
+    from .calibration import item_size
     if not texts:
         raise ValueError("an empty set has no fingerprint texts")
-    order = sorted(range(len(texts)), key=lambda i: (item_bytes(texts[i]), i))
+    order = sorted(range(len(texts)), key=lambda i: (item_size(texts[i]), i))
     last = len(order) - 1
     return [order[(k * last) // (COUNT - 1)] for k in range(COUNT)]
 

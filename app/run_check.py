@@ -1927,8 +1927,10 @@ def answering(collection) -> dict[str, str | None]:
         recipe = collections_mod.recipe_for(collection)
     except Exception:                                   # noqa: BLE001
         return {}
+    # the text sides: a figure run is heard and gated by the figure stage,
+    # whose model is a load of its own (docs/notes/figure-embeddings.md D8)
     return {role: _last_heard((_who(recipe, role == "query"), role))
-            for role in runs_mod.ROLES}
+            for role in (emb.DOCUMENT, emb.QUERY)}
 
 
 def _models(collection) -> list[tuple[str, str]]:

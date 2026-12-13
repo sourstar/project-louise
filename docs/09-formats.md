@@ -2318,7 +2318,11 @@ when the bytes are equal (03 §3.3, *amended 2026-10-25*; the band of
 time a second time, in reverse order; bytes that differ fail the run
 (invariant 12). An asymmetric space's query run has its own
 fingerprint, over the same texts with `space.query.instruction`
-prefixed.
+prefixed. A figure run's (*amended 2026-12-13*) is over the figure set's
+32, each prepared by `space.figures.input`, ordered by its pixels after
+that rule (width × height), ties broken by `i`, the figures at ranks
+⌊k × 31 / 15⌋ for k = 0 … 15 taken; its batches carry the largest
+figures as a text run's carry the longest texts.
 
 **The peer's calibration statement.** The member above is the space
 author's reference. What a contributing peer produces when it passes
@@ -2329,7 +2333,7 @@ peer's digest (§9.9), with body
 
 ```
 {kind: "louise-calibration-run", version: 3 · 4,
- space_id, collection_id, set, role: "document" | "query",
+ space_id, collection_id, set, role: "document" | "query" | "figures",
  run: <run_id>, engine: <engine, §9.3>, encoder_weights, driver: <string>,
  fingerprint: <id>, batch_invariant: <boolean>,
  seed, sampled: [<integer 0…511>…], passed: <integer>,
@@ -2349,7 +2353,10 @@ rendezvous by.
 and `driver` are what it stands for, written out as the Codex writes its
 own engine (§9.3). The engine's `engine_id` is what the peer's bundles,
 attestations and benchmarks carry. `role` says whether the run embedded
-documents (against `vectors`) or queries (against `query_vectors`).
+documents (against `vectors`), queries (against `query_vectors`) or
+figures (against `figure_vectors`, *amended 2026-12-13*: `set` is then
+the figure set's id, `sampled` indexes it, 0…31, and `encoder_weights`
+is the figure load's weights digest, §9.3).
 `fingerprint` and `batch_invariant` are the gate's own measurements
 (03 §3.3); a run that is not batch-invariant is validated for
 single-text, one-at-a-time work only.

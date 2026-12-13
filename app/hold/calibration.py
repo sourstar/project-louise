@@ -252,8 +252,45 @@ def item_bytes(item: Item) -> int:
 
 
 def item_chars(item: Item) -> int:
-    """Characters, for the benchmark's token estimate (03 §3.3)."""
-    return len(item) if isinstance(item, str) else len(item[0]) + len(item[1])
+    """Characters, for the benchmark's token estimate (03 §3.3). A figure
+    (`vega.tag.Image`) counts its text and four per image token
+    (`image_tokens`), so the same `// 4` gives its tokens."""
+    if isinstance(item, str):
+        return len(item)
+    if isinstance(item, tuple):
+        return len(item[0]) + len(item[1])
+    return len(item.text) + 4 * image_tokens(item.png)
+
+
+def png_size(png: bytes) -> tuple[int, int]:
+    """(width, height) from a PNG's IHDR, the chunk every PNG starts with."""
+    if len(png) < 24 or png[12:16] != b"IHDR":
+        raise CalibrationError("a figure input is a PNG (09 §9.3 figures.input)")
+    return int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+
+
+#: the side, in pixels, of the square an image token covers in the encoders a
+#: space's figures side runs today: a 14-pixel patch, merged 2 × 2 (Pixtral,
+#: Nemotron-3.5-Embed's projector). An ESTIMATE for the benchmark only, as a
+#: text's four characters a token are: nothing is decided by it
+IMAGE_TOKEN_SIDE = 28
+
+
+def image_tokens(png: bytes) -> int:
+    """An image's tokens, estimated: the grid of `IMAGE_TOKEN_SIDE` squares."""
+    w, h = png_size(png)
+    return -(-w // IMAGE_TOKEN_SIDE) * -(-h // IMAGE_TOKEN_SIDE)
+
+
+def item_size(item) -> int:
+    """What a set's items are ordered by for the fingerprint and the long
+    probes (09 §9.12): a text's UTF-8 bytes, a pair's two segments' together
+    (`item_bytes`), a figure's pixels after `figures.input` — what its
+    tokens grow with, as a text's grow with its bytes."""
+    if isinstance(item, (str, tuple)):
+        return item_bytes(item)
+    w, h = png_size(item.png)
+    return w * h
 
 
 def pair_line(i: int, first: str, second: str) -> bytes:

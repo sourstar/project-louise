@@ -1061,14 +1061,21 @@ def _documents(texts: list[Item], recipe: "collections_mod.EmbedRecipe") -> list
 
     A pair is refused: its documents are pairs (09 §9.3, input forms), and a
     prefix on one half is a function no space names (`validate` refuses such
-    a Codex)."""
+    a Codex).
+
+    A FIGURE (`vega.tag.Image`, 09 §9.3 `space.figures`, amended 2026-12-13)
+    is a document too: the instruction is the text before its image, so a
+    figure's input is `"passage: "` + the image, as the figure reference was
+    made (09 §9.12)."""
     instruction = getattr(recipe, "document_instruction", None)
     if not instruction:
         return texts
-    if any(not isinstance(t, str) for t in texts):
-        raise InputFormError("a document instruction prefixes a text; a pair is a "
-                             "document of a pair layer (09 §9.3, input forms)")
-    return [f"{instruction}{t}" for t in texts]
+    from app.vega import tag as vtag
+    if any(not isinstance(t, (str, vtag.Image)) for t in texts):
+        raise InputFormError("a document instruction prefixes a text or a figure; a pair "
+                             "is a document of a pair layer (09 §9.3, input forms)")
+    return [vtag.Image(text=f"{instruction}{t.text}", png=t.png) if isinstance(t, vtag.Image)
+            else f"{instruction}{t}" for t in texts]
 
 
 def _sent(texts: list[Item], recipe: "collections_mod.EmbedRecipe", query: bool,

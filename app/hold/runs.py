@@ -65,7 +65,7 @@ from . import embedder as emb
 from .codex import ENGINE_VERSION, Codex, CodexError, canonical_json, digest
 
 RUN_HEADER = "Louise-Run"
-ROLES = ("document", "query")
+ROLES = emb.ROLES          # document, query, and figures (09 §9.12, 2026-12-13)
 
 
 class RunRefused(CodexError):
@@ -105,7 +105,7 @@ def directory(root: Path, name: str) -> Path:
 
 def path_for(root: Path, name: str, run_id: str, role: str = "document") -> Path:
     if role not in ROLES:
-        raise CodexError(f"role is document or query, got {role!r}")
+        raise CodexError(f"role is one of {', '.join(ROLES)}, got {role!r}")
     return directory(root, name) / f"{role}-{run_id.split(':', 1)[-1][:16]}.json"
 
 
@@ -468,7 +468,7 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
             body = emb.read_statement(json.loads(p.read_bytes()))
             if (key() is None or body.get("key") != key() or body.get("run") != run_id
                     or body.get("role", "document") != role or int(body.get("version", 1)) < 5
-                    or body.get("set") != codex.space.calibration.set
+                    or body.get("set") != emb.gate_set(codex, role)
                     or int(body["max_input_tokens"]) < int(codex.space.ctx)
                     or body.get("exactness") != emb.EXACT
                     or Decimal(body["load_variation"]) != 1

@@ -190,3 +190,14 @@ VEGA tag form `image` (09's tag section).
   the way: `hold embedder calibrate`'s set lookup read `image.jsonl` as a text
   set. Tests: tests/hold/test_calibration_figures.py (10). Amended: 09 §9.12
   (`figure_vectors`, its headers, body 4), §9.18.
+- 2026-12-13, step 4c: the gate's `figures` role (app/hold/embedder.py
+  `ROLES`, `gate_set`, `figure_items`; `run_gate` over the set's own size):
+  the 32 prepared by `figures.input` as `vtag.Image(text="")`, the client
+  prefixing `document.instruction` (`embeddings._documents` now takes a
+  figure); quorum 16 of 32; fingerprint by pixels (`calibration.item_size`);
+  batches carry the largest figures; fresh loads sweep no prefixes; benchmark
+  tokens estimated as 28-px squares. Statements `figures-<run>.json`, `set` the
+  figure set (runs.py `ROLES`, `carrier`). Tests: tests/hold/test_gate_figures.py
+  (9). Amended: 03 §3.3, 09 §9.12 (fingerprint, `role`). Not yet: the figure
+  model entry and recipe (`figures_model`), `hold embedder check` and the
+  worker asking the figure run, the CPU figure reference — with step 5.
