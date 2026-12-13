@@ -333,6 +333,8 @@ def test_her_slices_are_counted_in_processes_and_offered_on_view_first_then_by_d
     assert got["snapshot"] == "2026-12" and read_run.counted_slices(tmp_path, "met-described") == got
     eg = got["slices"]["view=off/department=Egyptian_Art/photo=first"]
     assert (eg["figures"], eg["records"], eg["label"]) == (2, 2, "Egyptian Art")
+    # an on-view slice spans departments: no department names it
+    assert {got["slices"][k]["label"] for k in got["slices"] if k.startswith("view=on")} == {None}
     opts = read_run.grow_options(got)
     assert [o["label"] for o in opts] == [
         "On view — 1 photo each", "On view — all photos",
