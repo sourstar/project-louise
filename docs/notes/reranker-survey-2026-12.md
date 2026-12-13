@@ -146,6 +146,8 @@ collection names its `rerank_model`): 3.5 for jurifindit alone would put a secon
 search that spans both kinds, and needs jurifindit's calibration refitted (09 §9.3; app/retrieval.py withholds a
 calibration fitted for another rerank_model, and the merge falls back to RRF).
 
+**Decision** (operator, 2026-12-13): "Keep 1b-v2". No collection changes reranker.
+
 ### Why gutenberg (the operator: "Why the reranker is that bad with Gutenberg?"; München, `tools/measure/rerank_why.py` at d6e14f1b, file-only)
 
 - **The ordering of languages: none of it** (corrected; a first reading called it a quarter from the deltas alone).
@@ -180,9 +182,10 @@ calibration fitted for another rerank_model, and the merge falls back to RRF).
   spreads from +11 to −8.
 - **What fits.** NVIDIA trained 3.5 for question answering ("multilingual and multimodal question-answering
   retrieval"), its 1B text tower distilled from the 8B on text, then a second stage on images. Gutenberg's set is
-  book-level: any passage of the right work is relevant, though most of them do not answer the description. 3.5 scores
-  such a passage as "does not answer" (the flat band), where 1b-v2 still grades topic and style. Jurifindit's gold
-  articles do answer their questions. This is a reading, not a measurement.
+  book-level: any passage of the right work is relevant, though most of them do not answer the description. 3.5
+  separates such passages less well (the AUC above), where 1b-v2 still grades topic and style. Jurifindit's gold
+  articles do answer their questions. This is a reading, not a measurement. (The narrow band of 3.5's scores is its
+  scale, not a verdict: see below.)
 - **The flat band is the model's, not the port's** (München, `tools/measure/nemotron_rerank_parity.py --variant 3.5`
   on the 8 worst keys of `rerank_why`: WQ120115671:el, WQ152267:fr, WQ624852:en, WQ624852:it, WQ639493:es,
   WQ82442:fr, WQ1217245:en, WQ86440:it; query mode; the 3.5 entry added for the run and removed after). NVIDIA's
@@ -190,6 +193,39 @@ calibration fitted for another rerank_model, and the merge falls back to RRF).
   between −3.48 and −3.81. Ours matches it: same top-1 8/8, median tau 0.983 (min 0.887), largest score difference
   0.0045, the engine reproduces its own bytes, pass. The tool takes each list's first translation and its first 10
   chunks cut at 6000 chars, not the bench's whole list; the band is the bench's.
+
+### How NVIDIA means 3.5 to be used (the operator: "Keep 1b-v2, dig further how reranker 3.5 is supposed to be used")
+
+Sources: the model card `nvidia/Nemotron-3.5-Rerank-1B-BF16` (its README, `chat_template.jinja`, `model.py`, read
+2026-12-13) and the technical report, arXiv 2612.02850 (its HTML, §3.3, §4.3, §5, §6, Tables 6–8).
+
+| what | NVIDIA | ours (bench and #89 port) |
+|---|---|---|
+| input | `chat_template.jinja`: "query: {q}\n\npassage: {d}", `[` and `<` followed by U+200C, no BOS/EOS, no title field, no instruction | the same (parity against `apply_chat_template`, pass) |
+| score | mean over all tokens, a linear head without bias, the raw logit; "not a normalized probability, but rather a monotonically increasing score" (§3.3) | the same; ranked by the raw logit |
+| candidates | "the top-50 candidates retrieved by" Nemotron-3.5-Embed-1B (card, Table 6) | gutenberg's own leg is Nemotron-3-Embed-1B, the same text space (nemotron-embed.md: cosine 0.99999) |
+| length | context 32,768; 8B fine-tuned at 4,096 (Table 8); 1B not stated | 2,048 of its tokens |
+| task | "how strongly it predicts that the passage or document contains the information required to answer the question" (card, Explainability) | gutenberg: a description of a book, every passage of it relevant |
+
+What the sources add:
+- **The narrow band is the model's scale, by design.** NVIDIA's own example scores the relevant text −3.53 and an
+  unrelated biology text −3.75 (the 8B: −2.11 and −2.97); 1b-v2's card example spans +20.6 to −23.1. The 1B is
+  distilled from the 8B with a listwise loss on a temperature and the teacher's scores scaled by α = 0.2 (§4.3.2,
+  λKL 0.8, λCE 0.2): only the order is trained, not the spread. So the band says nothing by itself; the AUC above, which
+  ignores scale, is the measure. A calibration fitted on 1b-v2's logits cannot carry over (09 §9.3 already withholds it).
+- **Its training queries are questions.** Natural Questions, SQuAD, HotpotQA, Stack Exchange, MIRACL, MLQA, MLDR,
+  FinQA, TAT-QA, PubMedQA, MedQuAD and code sets, plus synthetic queries generated from documents (§5.1, §5.3). Nothing
+  says titles, descriptions of a work or literary text. 1b-v2's card also says question answering, but names
+  "multilingual, cross-lingual" and documents up to 8,192 tokens; 3.5's card does not say cross-lingual.
+- **Its text quality as a reranker is not published.** The report evaluates the rerankers only on page retrieval
+  (ViDoRe v3.1 and v3, MIRACL-VISION; Table 7's "Text" row is the text of document pages, 70.75 for the 1B). No
+  text-only reranking benchmark, no comparison with the text 1b-v2 (only with the vision `llama-nemotron-rerank-vl-1b-v2`,
+  53.72 against 58.35 in Table 6), and no measure of text quality before and after the image stage (§4.3.3).
+- **The 1B starts from Nemotron-3.5-Embed-1B** with a randomly initialised score head (§3.3).
+
+So we already use 3.5 as NVIDIA does, apart from one thing: our gutenberg queries are not questions. The one test left
+is a gutenberg arm whose queries are phrased as a question (a form per language around the translated query;
+`rerank_bench --instruction-form` takes a single form, so a per-language form is a small change). Not run.
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
