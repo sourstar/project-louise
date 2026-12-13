@@ -2885,7 +2885,13 @@ def _write_held_file(root, codex, encoder: str | None = None,
                    + recreate.display_lines(root, col.name_of(root, codex.collection_id),
                                             lambda m: print(f"note: {m}", file=sys.stderr))
                    # a case-J sister's: her sister's selection (`_sister_selection`)
-                   + (selection if selection is not None else "slices = []\n")
+                   + (selection if selection is not None
+                      # a step-sister reads EVERY figure of her source (RULE 2;
+                      # the operator, 2026-12-13: "the step-sisters still are
+                      # not showing all the elements"): `[]` read nothing until
+                      # a hand grew her, and nobody did
+                      else 'slices = "all"\n' if cx.is_step(codex)
+                      else "slices = []\n")
                    # an annotations collection has relations and no vectors (02 §2.10)
                    + ('kinds = ["records", "relations"]\n' if cx.is_annotations(codex)
                       else 'kinds = ["records", "vectors"]\n')

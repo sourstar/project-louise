@@ -603,3 +603,18 @@ def test_an_unreadable_collection_file_is_a_wait_and_begins_no_pass(stage, monke
     assert read_run.progress(stage["root"], NAME)["snapshot"] == before["snapshot"]
     ok, why = read_run.ready_to_snapshot(stage["root"], NAME)
     assert not ok and "could not be read" in why
+
+
+def test_a_new_step_sister_s_file_reads_every_figure(stage, monkeypatch, tmp_path):
+    """RULE 2 (the operator, 2026-12-13: "the step-sisters still are not
+    showing all the elements"): `slices = "all"`, never the `[]` that read
+    nothing until a hand grew her."""
+    import tomllib
+    from app import louise
+    from app.hold import recreate
+    monkeypatch.setattr(louise.col, "name_of", lambda root, cid: NAME)
+    monkeypatch.setattr(louise, "_held_file", lambda root, name: tmp_path / f"{name}.toml")
+    monkeypatch.setattr(recreate, "display_lines", lambda *a, **k: "")
+    path = louise._write_held_file(tmp_path, stage["codex"], None)
+    with open(path, "rb") as f:
+        assert tomllib.load(f)["slices"] == "all"
