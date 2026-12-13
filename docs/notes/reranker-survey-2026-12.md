@@ -174,8 +174,13 @@ calibration fitted for another rerank_model, and the merge falls back to RRF).
   book-level: any passage of the right work is relevant, though most of them do not answer the description. 3.5 scores
   such a passage as "does not answer" (the flat band), where 1b-v2 still grades topic and style. Jurifindit's gold
   articles do answer their questions. This is a reading, not a measurement.
-- **Open:** the parity on the 8 worst lists (NVIDIA's float32 code against ours). The earlier parity on 20 gutenberg
-  queries passed (median tau 0.994), so a defect of the port is unlikely, but it was not checked on these lists.
+- **The flat band is the model's, not the port's** (München, `tools/measure/nemotron_rerank_parity.py --variant 3.5`
+  on the 8 worst keys of `rerank_why`: WQ120115671:el, WQ152267:fr, WQ624852:en, WQ624852:it, WQ639493:es,
+  WQ82442:fr, WQ1217245:en, WQ86440:it; query mode; the 3.5 entry added for the run and removed after). NVIDIA's
+  float32 CPU code scores these lists just as flat: each list's 10 scores lie within 0.1–0.3 of one another, all
+  between −3.48 and −3.81. Ours matches it: same top-1 8/8, median tau 0.983 (min 0.887), largest score difference
+  0.0045, the engine reproduces its own bytes, pass. The tool takes each list's first translation and its first 10
+  chunks cut at 6000 chars, not the bench's whole list; the band is the bench's.
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
