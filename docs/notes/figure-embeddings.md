@@ -300,6 +300,7 @@ VEGA tag form `image` (09's tag section).
   Tests: tests/test_neuris_figures.py (11), one in tests/hold/
   test_default_space.py; the token's separator is a private-use character
   (U+E002), not EUR-Lex's U+001E, which XML cannot carry through akn.py's
-  re-serialized tree. Owed from the node: how many real zips hold images, and
-  of which types. Not yet: `hold collection new` giving the figures side by
+  re-serialized tree. On the node (München, 2026-12-13, central directories
+  read): 446 of 5,679 zips hold image members, 2,518 jpg (in 441) and 39 gif
+  (in 6); no png, svg, tif, bmp or webp, so every one decodes (no fault). Not yet: `hold collection new` giving the figures side by
   itself (D8's 06 §6.6 amendment).
