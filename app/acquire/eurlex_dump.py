@@ -943,7 +943,13 @@ def build_chunk(mtd_paths: tuple[str, ...], uuids: list[str], langs: list[tuple[
             held_note = package_lacked(at, code, celex) if uuid in zipped else None
             reform = held_note is not None
             judged = _judge_held(at, lang, code, celex, tree) if at is not None and not reform else None
-            if judged is not None and not judged[1]["whole"]:
+            # A NEWER DUMP RE-FORMS A HELD UNIT NOT WHOLE (2026-12-10, review of
+            # a16acea1, bulk first): the dump this build reads dates the unit
+            # LATER than the copy held, so its bytes are not the held ones —
+            # the unit is landed from it (as a refresh), never sent to the API
+            # while the bulk may give it whole; judged again once landed
+            renew = judged is not None and not judged[1]["whole"] and _older(at, judged[0], code, celex)
+            if judged is not None and not judged[1]["whole"] and not renew:
                 # A HELD UNIT NOT WHOLE (2026-11-19: the dump's 9 acts of
                 # 2014–15, files not their names'; review B4, 2026-11-28: one
                 # its wrapper names a file it lacks): the dump gives the same
@@ -953,7 +959,7 @@ def build_chunk(mtd_paths: tuple[str, ...], uuids: list[str], langs: list[tuple[
                 c["dump-not-its-name" if "not its name" in (judged[1]["why"] or "") else "dump-lacks-a-part"] += 1
                 record(lang, celex, judged[0], True, at)
                 continue
-            if at is not None and not refresh and not reform:
+            if at is not None and not refresh and not reform and not renew:
                 c["held"] += 1
                 continue
             scoped = rdf.scope(tree, code)

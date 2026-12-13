@@ -1,0 +1,320 @@
+The Louvre's collections database (https://collections.louvre.fr), published by the
+établissement public du musée du Louvre, is under two texts, both below.
+
+1. THE NOTICES (the records) are public information under the Licence Ouverte 2.0
+   (Etalab), as article 4.1.2 of the site's CGU states; reuse requires naming the
+   Musée du Louvre as their source and the date of their last update. Its French
+   text follows byte for byte: LO.md of github.com/etalab/licence-ouverte at 48b983e6 (as app/plugins/legi/TERMS.txt).
+
+2. THE PICTURES and the site are under the site's CGU (article 4.1.1 for the
+   photographs). They are ORIGIN-ONLY in this collection (04 §4.4): each node fetches
+   the ones it may for itself and none hands them on. The CGU are published only as
+   an HTML page, https://collections.louvre.fr/page/cgu; its text follows, taken from the page's
+   bytes (sha256 899c5d19ee4c5b03d098135cc3679bfff5a5a981913d59790955818e63fe109b, CGU last updated 19 mars 2026)
+   by app/plugins/louvre/terms.py `cgu_text`.
+
+==== 1. LICENCE OUVERTE 2.0 (Etalab) ====
+
+# LICENCE OUVERTE 2.0/OPEN LICENCE 2.0
+
+## Réutilisation de l’« Information » sous  cette licence
+
+Le « Concédant » concède au « Réutilisateur » un droit non exclusif et gratuit de libre  « Réutilisation » de l’« Information » objet de la présente licence, à des fins commerciales ou non, dans le monde entier et pour une durée illimitée, dans les conditions exprimées ci-dessous.
+
+**Le « Réutilisateur » est libre de réutiliser l’« Information » :**
+
+-   de la communiquer, la reproduire, la copier ;
+-   de l’adapter, la modifier, l’extraire et la transformer, notamment pour créer des « Informations dérivées » ;
+-   de la diffuser, la redistribuer, la publier et la transmettre, de l’exploiter à titre commercial, par exemple en la combinant avec d’autres informations, ou en l’incluant dans votre propre produit ou application.
+
+**Sous réserve de :**
+
+-   mentionner la paternité de l’«Information» : sa source (a minima le nom du  « Concédant ») et la date de la dernière mise à jour de l’« Information » réutilisée.
+
+Le « Réutilisateur » peut notamment s’ acquitter de cette condition en indiquant l’adresse (URL) renvoyant vers « l’Information » et assurant une mention effective de sa paternité.
+
+**Par exemple :**
+
+Dans le cas d’une réutilisation de la base SIRENE de l’INSEE, mentionner l’URL du « Concédant » : www.insee.fr + la date de dernière mise à jour de l’Information réutilisée.
+
+Cette mention de paternité ne doit ni conférer un caractère officiel à la « Réutilisation » de l’« Information », ni suggérer une quelconque reconnaissance ou caution par le « Concédant », ou par toute autre entité publique, du « Réutilisateur » ou de sa « Réutilisation ».
+
+## Données à caractère personnel
+
+L’« Information » mise à disposition peut contenir des « Données à caractère personnel » pouvant faire l’objet d’une « Réutilisation ». Alors, le « Concédant » informe le « Réutilisateur » (par tous moyens) de leur présence, l’ « Information » peut être librement réutilisée, sans faire obstacle aux libertés accordées par la présente licence, à condition de respecter le cadre légal relatif à la protection des données à caractère personnel.
+
+## Droits de propriété intellectuelle
+
+Il est garanti au « Réutilisateur » que l’ « Information » ne contient pas de « Droits de propriété intellectuelle »  appartenant à des tiers qui pourraient faire obstacle aux libertés qui lui sont accordées par la présente licence.
+
+Les éventuels « Droits de propriété intellectuelle » détenus par le « Concédant » sur l’ « Information » ne font pas obstacle aux libertés qui sont accordées par la présente licence. Lorsque le « Concédant » détient des « Droits de propriété intellectuelle » » sur l’ « Information », il les cède au « Réutilisateur » de façon non exclusive, à titre gracieux, pour le monde entier, pour toute la durée des « Droits de propriété intellectuelle », et le « Réutilisateur »  peut en faire tout usage conformément aux libertés et aux conditions définies par la présente licence.
+
+## Responsabilité
+
+L’ «Information» est mise à disposition telle que produite ou reçue, sans autre garantie expresse ou tacite qui n’est pas prévue par la présente licence. L’absence de défauts ou d’erreurs éventuellement contenues dans l’ «Information», comme la fourniture continue de l’ « Information » n’est pas garantie par le «Concédant». Il ne peut être tenu pour responsable de toute perte, préjudice ou dommage de quelque sorte causé à des tiers du fait de la « Réutilisation ».
+
+Le « Réutilisateur » est seul responsable de la « Réutilisation » de l’« Information ».
+
+La « Réutilisation » ne doit pas induire en erreur des tiers quant au contenu de l’« Information », sa source et sa date de mise à jour.
+
+## Droit applicable
+
+La présente licence est régie par le droit français.
+
+### Compatibilité de la présente licence
+
+Elle a été conçue pour être compatible avec toute licence libre qui exige _a minima_ la mention de paternité. Elle est notamment compatible avec la version antérieure de la présente licence ainsi qu’avec les licences « Open Government Licence » (OGL) du Royaume-Uni, « Creative Commons Attribution » (CC-BY) de Creative Commons et « Open Data Commons Attribution » (ODC-BY) de l’Open Knowledge Foundation.
+
+## Définitions
+
+Sont considérés, au sens de la présente licence comme :
+
+-   Le « **Concédant** » : toute personne concédant un droit de « Réutilisation » sur l’« Information » dans les libertés et les conditions prévues par la présente licence.
+-   L’« **Information** » :
+    -   toute information publique figurant dans des documents communiqués ou publiés par une administration mentionnée au premier alinéa de l’article L.300-2 du CRPA ;
+    -   toute information mise à disposition par toute personne selon les termes et conditions de la présente licence.
+-   La « **Réutilisation** » : l’utilisation de l’« Information » à d’autres fins que celles pour lesquelles elle a été produite ou reçue.
+-   Le « **Réutilisateur** » : toute personne qui réutilise les « Informations »  conformément aux conditions de la présente licence.
+-   Des « **Données à caractère personnel** » : toute information se rapportant à une personne physique identifiée ou identifiable, pouvant être identifiée directement ou indirectement. Leur « Réutilisation » est subordonnée au respect du cadre juridique en vigueur.
+-   Une « **Information dérivée** » : toute nouvelle donnée ou information créées directement à partir de l’« Information » ou à partir d’une combinaison  de l’ « Information » et d’autres données ou informations non  soumises à cette licence.
+-   Les « **Droits de propriété intellectuelle** » : tous droits identifiés comme tels par le Code de la propriété intellectuelle (droit d’auteur, droits voisins au droit d’auteur, droit sui generis des producteurs de bases de données).
+
+## À propos de cette licence
+
+La présente licence a vocation à être utilisée par les administrations pour la réutilisation de leurs informations publiques. Elle peut également être utilisée par toute personne souhaitant mettre à disposition de l’« Information » dans les conditions définies par la présente licence.
+
+La France est dotée d’un cadre juridique global visant à une diffusion spontanée par les administrations de leurs informations publiques afin d’en permettre la plus large réutilisation.
+
+Le droit de la « Réutilisation » de l’« Information » des administrations est régi par le code des relations entre le public et l’administration (CRPA) et, le cas échéant, le code du patrimoine (livre II relatif aux archives).
+
+Cette licence facilite la réutilisation libre et gratuite des informations publiques et figure parmi les licences qui peuvent être utilisées par l’administration en vertu du décret pris en application de l’article L.323-2 du CRPA.
+
+Etalab est la mission chargée, sous l’autorité du Premier ministre, d’ouvrir le plus grand nombre de données publiques des administrations de l’État et de ses établissements publics. Elle a réalisé la Licence Ouverte pour faciliter la réutilisation libre et gratuite de ces informations publiques, telles que définies par l’article L321-1 du CRPA.
+
+Cette licence est une version 2.0 de la Licence Ouverte.
+
+Etalab se réserve la faculté de proposer de nouvelles versions de la Licence Ouverte. Cependant, les « Réutilisateurs » pourront continuer à réutiliser les informations disponibles sous cette licence s’ils le souhaitent.
+
+==== 2. CONDITIONS GÉNÉRALES D'UTILISATION, collections.louvre.fr ====
+
+Conditions générales d'utilisation
+
+Avertissement
+
+Tout utilisateur qui accède au site internet des collections ou services associés (ci-après l’ « Utilisateur ») accepte et s’engage à respecter, sans restriction ni réserve, les présentes conditions générales d’utilisation (ci-après les « CGU »).
+
+Les CGU applicables sont celles qui sont accessibles en ligne sur le site internet des collections au moment de la connexion de l’Utilisateur audit site. Elles sont applicables pour chaque accès et pour la durée de celui-ci, et, le cas échéant, pendant toute la durée de réutilisation des contenus du site internet des collections par l’Utilisateur.
+
+Le musée du Louvre se réserve le droit de modifier les CGU à tout moment, sans préavis, notamment pour les adapter aux évolutions législatives et règlementaires ou aux nouvelles fonctionnalités du site internet des collections qui pourraient être proposées à l’Utilisateur. La nouvelle version des CGU sera mise en ligne sur le site internet des collections. La date de dernière mise à jour est indiquée à la fin de la présente page. Il est conseillé à l’Utilisateur de consulter régulièrement la dernière version des CGU disponible sur le site internet des collections.
+
+- ARTICLE 1 : Objet
+
+- ARTICLE 2 : Description du site internet des collections
+
+- ARTICLE 3 : Modalités d’accès
+
+- ARTICLE 4 : Propriété Intellectuelle – Réutilisation des contenus
+
+- ARTICLE 5 : Liens hypertextes
+
+- ARTICLE 6 : Respect de l’image du musée du Louvre
+
+- ARTICLE 7 : Responsabilité
+
+- ARTICLE 8 : Mentions légales
+
+- ARTICLE 9 : Protection des données personnelles
+
+- ARTICLE 10 : Invalidité d'une clause
+
+- ARTICLE 11 : Droit applicable – litiges
+
+ARTICLE 1 : Objet
+
+Les présentes CGU ont pour objet de définir :
+
+- les modalités d’accès par l’Utilisateur au site internet des collections et aux contenus et données figurant sur celui-ci ;
+
+- les modalités de réutilisation par l’Utilisateur des contenus et données figurant sur le site internet des collections.
+
+ARTICLE 2 : Description du site internet des collections
+
+L’établissement public du musée du Louvre (ci-après le « musée du Louvre ») est chargé de la conservation, de l’étude et de la présentation au public des collections nationales confiées à sa garde. Le musée national Eugène-Delacroix lui est également rattaché, ainsi que les jardins des Tuileries et du Carrousel.
+
+L’établissement public du musée du Louvre a la responsabilité d'œuvres relevant de domaines scientifiques distincts : Antiquités orientales, Antiquités égyptiennes, Antiquités grecques, étrusques et romaines, Arts de l’Islam, Peintures, Sculptures du Moyen Âge, de la Renaissance et des Temps modernes, Objets d'art du Moyen Âge, de la Renaissance et des Temps modernes, Arts graphiques, Histoire du Louvre, Sculptures des jardins ainsi que les œuvres dites « MNR » récupérées à la fin de la Seconde Guerre mondiale, déposées par l'office des biens privés et en attente de restitution à leurs légitimes propriétaires. Le musée du Louvre accueille en outre des œuvres d’autres institutions qui lui sont confiées en dépôt.
+
+Le site internet des collections vise à rendre accessibles au public, sur Internet, les notices des œuvres des collections gérées par le musée du Louvre. Il fédère des données en provenance de deux bases de gestion et de documentation des collections alimentées par le personnel scientifique de l’établissement.
+
+ARTICLE 3 : Modalités d’accès
+
+L’utilisation du site internet des collections nécessite une connexion à Internet et tout appareil permettant d’accéder à internet. Il est précisé que cette connexion n’est pas prise en charge par le musée du Louvre. L’accès au site Internet des collections et à ses contenus est libre, sous réserve de l’acceptation et du respect des présentes CGU.
+
+ARTICLE 4 : Propriété Intellectuelle – Réutilisation des contenus
+
+4.1 Contenus figurant sur le site internet des collections
+
+Les contenus figurant sur le site internet des collections (photographies, textes, etc.) sont susceptibles d’être protégés au titre du droit de la propriété intellectuelle. L’accès libre au site internet et les éventuels droits de réutilisation accordés à l’Utilisateur ne confèrent aucun droit de propriété intellectuelle au profit de l’Utilisateur sur la structure générale du site internet des collections ou sur ses contenus.
+
+- Par principe, le téléchargement et la réutilisation par l’Utilisateur des contenus est possible aux conditions fixées aux articles 4.1.1 et 4.1.2 ci-après.
+
+- Par exception, les photographies créditées « GrandPalaisRmn » réalisées pour le compte d’autres institutions que le musée du Louvre doivent faire l’objet d’un accord préalable de l’institution figurant dans le crédit de la photographie avant toute réutilisation de celle-ci. A titre d’exemple, sont concernées les photographies créditées comme suit : « © GrandPalaisRmn (Musée d’Orsay) », « © GrandPalaisRmn (Château de Fontainebleau) ».
+
+4.1.1 Réutilisation des photographies
+
+4.1.1.1 Photographies représentant des œuvres protégées au titre du droit d’auteur
+
+La reproduction et/ou représentation des œuvres figurant sur les photographies, notamment graphiques et/ou plastiques, protégées par le droit d’auteur nécessite l’autorisation préalable des ayants droit, que l’Utilisateur devra se charger d’obtenir.
+
+A titre d’exemple, sont concernées les œuvres d’Anselm Kiefer, d’Elias Crespin, de Cy Twombly, de François Morellet, de Georges Braque, de Jean-Michel Othoniel, de Joseph Kosuth, et d’I. M. Pei, ainsi que les œuvres dont les clichés photographies portent la mention « Adagp ». Cette liste n’est pas exhaustive.
+
+Les œuvres du répertoire de l’ADAGP (www.adagp.fr) publiées sur ce site ne peuvent faire l’objet d’aucune reproduction ou communication au public, en tout ou partie, sans l’autorisation préalable de cette dernière. L’ADAGP interdit expressément toute reproduction des œuvres de son répertoire et des données qui s’y rapportent, tels que le titre ou le nom de l’auteur, en vue de fouilles de textes et de données, en particulier celles destinées à alimenter ou entraîner des dispositifs d’intelligence artificielle conçus ou adaptés pour générer des créations, telles que des images ou des contenus audiovisuels, destinées à une diffusion publique.
+
+4.1.1.2 Photographies représentant des œuvres non protégées au titre du droit d’auteur
+
+a. Réutilisation à titre gratuit
+
+Le téléchargement et la réutilisation des photographies en moyenne définition figurant sur le site internet des collections et représentant des œuvres non protégées au titre du droit d’auteur (ci-après les « Photographies ») sont autorisés, à titre gratuit, pour toute utilisation non collective dans un cadre strictement privé, ainsi que pour les usages à vocation muséographique, scientifique et pédagogique suivants, limitativement listés :
+
+- la projection et diffusion dans le cadre d’activités muséographiques, pédagogiques et scientifiques, telles que la reproduction sur des cartels, panneaux d’expositions, la présentation de visites conférences, l’animation d’ateliers pédagogiques, la délivrance d’enseignements et de formations et la tenue de colloques et séminaires ;
+
+- l’édition de catalogues d’expositions ou de collections permanentes, de publications scientifiques et de thèses pour les éditeurs ayant leur siège dans l’Union européenne, dans la limite d’un seuil de tirage de mille cinq cents (1 500) exemplaires, rééditions comprises ;
+
+- les publications numériques à vocation scientifique ou pédagogique.
+
+Toute utilisation d’une ou plusieurs Photographie(s) doit impérativement être accompagnée du crédit photographique tel que figurant sur le site internet des collections, ainsi que du permalien de la notice d’œuvre où a été téléchargée la Photographie.
+
+b. Réutilisation à titre onéreux
+
+Toute utilisation autre que celles limitativement listées à l’article 4.1.1.2 a. ci-avant, et notamment toute utilisation commerciale telle que la fabrication et la distribution de produits dérivés, la production audiovisuelle et multimédia et les éditions sur support papier autres que celles visées à l’article 4.1.1.2 a. , doit faire l’objet d’une demande écrite adressée par l’Utilisateur au GrandPalaisRmn via le site internet de son agence photographique https://photo.grandpalaisrmn.fr/. La demande doit préciser l’utilisation ou les utilisations envisagée(s). De telles utilisations sont consenties à titre onéreux, aux tarifs pratiqués par le GrandPalaisRmn.
+
+4.1.2 Contenus textuels
+
+Les contenus textuels des notices d’œuvres et des albums thématiques présentés sur le site internet des collections sont des informations publiques mises à disposition sous licence Ouverte « Etalab » (ci-après les « Informations »). L’Utilisateur dispose d’un droit non exclusif et gratuit de libre réutilisation des Informations, à des fins commerciales ou non, dans le monde entier et pour une durée illimitée, dans les conditions prévues par ladite licence.
+
+L’Utilisateur est notamment libre de :
+
+- réutiliser les Informations, de les reproduire, copier, adapter, modifier, extraire et transformer, pour créer des informations dérivées, des produits ou des services;
+
+- communiquer, diffuser, redistribuer, publier et transmettre les Informations;
+
+- exploiter les Informations à titre commercial, par exemple en les combinant avec d’autres informations, ou en les incluant dans son propre produit ou application.
+
+L’Utilisateur dispose des droits suscités sous réserve de mentionner la paternité des Informations, leur source (au minimum en citant le musée du Louvre) et la date de leur dernière mise à jour. L’Utilisateur peut notamment s’acquitter de cette condition en renvoyant, par un lien hypertexte, vers la source de l’Information concernée et en assurant une mention effective de paternité.
+
+Toute mention de paternité ne confère aucun caractère officiel à la réutilisation de l’Information, et ne doit pas suggérer une quelconque reconnaissance ou caution par le musée du Louvre ou par toute autre entité publique, de l’Utilisateur ou de la réutilisation qu’il réalise. Il est précisé que la licence Etalab est compatible avec toute licence libre qui exige au moins la mention de paternité et notamment avec sa version antérieure 1.0, ainsi qu’avec les licences « Open Government Licence » (OGL) du Royaume-Uni, « Creative Commons Attribution » (CC-BY) de Creative Commons et « Open Data Commons Attribution » (ODC-BY) de l’Open Knowledge Foundation.
+
+4.2 Structure générale du site internet des collections
+
+La structure générale du site Internet des collections est la propriété exclusive du musée du Louvre. Toute reproduction, toute représentation totale ou partielle, toute utilisation, toute adaptation, toute mise à disposition ou modification de la structure générale du site Internet des collections par quelque procédé que ce soit, par quelque personne que ce soit et par quelque moyen que ce soit (notamment la vente, la commercialisation, la location, etc.) sans l’autorisation expresse du musée, des éventuels auteurs ou de leurs ayant droits est strictement interdite et constitue un délit de contrefaçon au sens du code de la propriété intellectuelle.
+
+Nonobstant, l’utilisation de capture(s) de page(s) du site internet des collections à titre de courte citation est autorisée, sous réserve d’en mentionner l’origine par tout moyen approprié, par exemple au moyen d’un lien vers la page citée (ou, à défaut, la page d’accueil) ou, dans le cas d’une reproduction sur support physique, au moyen de la mention du musée du Louvre et de l’adresse URL de la page citée.
+
+4.3 Marques et logos
+
+Les marques du musée du Louvre et de ses partenaires ainsi que les logos figurant sur le site internet des collections sont enregistrés à titre de marque et sont, à ce titre, protégés par un droit de propriété industrielle. Toute reproduction totale ou partielle de ces marques et/ou de ces logos effectués à partir des éléments du site, à quelque fin que ce soit, sans l’autorisation expresse et écrite de leurs propriétaires est strictement interdite et constitue un délit de contrefaçon au sens du code de la propriété intellectuelle.
+
+ARTICLE 5 : Liens hypertextes
+
+Le site internet des collections autorise la mise en place d'un lien hypertexte pointant vers son contenu dès lors qu'il ne crée pas de confusion sur la source des services et/ou contenus produits et/ou détenus par le musée du Louvre et sous réserve de :
+
+- ne pas utiliser la technique du lien profond ("deep linking"), c'est-à-dire que les pages et/ou les contenus du site internet des collections ne doivent pas être imbriquées à l'intérieur des pages d'un autre site, mais accessibles par l'ouverture d'une fenêtre.
+
+- mentionner la source qui pointera grâce à un lien hypertexte directement sur le contenu visé.
+
+Les informations utilisées doivent l'être dans les conditions prévues aux présentes CGU et notamment dans leur article 4. « Propriété Intellectuelle ».
+
+Cette autorisation ne s'applique pas aux sites internet diffusant des informations à caractère polémique, pornographique, xénophobe ou pouvant, dans une plus large mesure porter atteinte à la sensibilité du plus grand nombre ; et aux sites internet portant atteinte aux intérêts matériels ou moraux du musée du Louvre.
+
+ARTICLE 6 : Respect de l’image du musée du Louvre
+
+L’Utilisateur s’engage à respecter l’identité, l’image et la notoriété du musée du Louvre et s’interdit toute action ou communication susceptible de porter atteinte, directement ou indirectement, auxdites identité, image et notoriété du musée ou à ses intérêts.
+
+ARTICLE 7 : Responsabilité
+
+7.1 Responsabilité relative aux contenus
+
+Les contenus figurant sur le site internet des collections sont mis à disposition tels que produits ou reçus par le musée du Louvre, sans garantie expresse ou tacite d’aucune sorte. Le musée du Louvre ne garantit pas l’exactitude des contenus. Il ne saurait être tenu responsable d’éventuels défauts ou erreurs figurant dans ces contenus. Le musée du Louvre ne saurait être tenu responsable de toute perte, préjudice ou dommage de quelque sorte causé à des tiers du fait de la réutilisation des contenus figurant sur le site internet des collections. L’Utilisateur est seul responsable de la réutilisation qu’il fait de ces contenus.
+
+7.2 Responsabilité relative aux liens hypertextes renvoyant à des sites internet tiers
+
+Le site internet des collections peut contenir des liens hypertextes vers des sites existants et gérés par des tiers. Ces pages web ne font pas partie du site internet des collections. Le musée du Louvre ne saurait être tenu responsable quant aux conditions d’accès, aux contenus, aux publicités et/ou aux services proposés par ces sites, ni de l’usage qui peut en être fait par l’Utilisateur. Il ne sera tenu responsable d'aucun dommage ou préjudice découlant de l’accès par l’Utilisateur à ces sites ou de l’utilisation qu’il en fait.
+
+7.3 Responsabilité relative à l’accès au site internet des collections
+
+Le musée du Louvre ne saurait être tenu responsable d’éventuelles difficultés ou impossibilités d’accès au site internet des collections liées à des perturbations du réseau de télécommunication, aux limites du réseau internet et des connexions électroniques, à des circonstances extérieures, ou à des cas constitutifs de force majeure au sens du code civil et de la jurisprudence.
+
+L’Utilisateur est par ailleurs informé que le site internet des collections est susceptible de connaître des interruptions de service liées notamment à des nécessités de maintenance.
+
+Le musée du Louvre ne pourra en aucun cas être tenu responsable des dommages techniques de quelque nature qu’ils soient résultants de l’accès par l’Utilisateur au site internet des collections. La responsabilité du musée du Louvre ne saurait notamment être engagée en cas de contamination par virus des données et/ou systèmes informatiques de l’Utilisateur ou intrusion dans ses systèmes informatiques. Cependant, le musée du Louvre met en œuvre les moyens utiles afin de prévenir les intrusions illicites et d’assurer une disponibilité maximale du service.
+
+ARTICLE 8 : Mentions légales
+
+8.1 Editeur du site internet des collections
+
+Musée du Louvre
+
+75058 PARIS CEDEX 01
+
+Siret 180 046 237 00012 APE 9103Z
+
+Tel : +33(0)1 40 20 50 50
+
+Directeur de Publication : Christophe Leribault, Président-Directeur
+
+Le musée du Louvre est un établissement public à caractère administratif, regroupant le musée national du Louvre et le musée national Eugène Delacroix, conformément aux dispositions du décret n° 92-1338 du 22 décembre 1992 modifié portant création de l'Etablissement public du musée du Louvre.
+
+8.2 Hébergeur du site internet des collections
+
+Société CLARANET SAS
+
+2 rue Bréguet
+
+75011 Paris
+
+Tel: 01 85 65 32 52
+
+Email: info@fr.clara.net
+
+8.3 Rédaction du site internet des collections
+
+Musée du Louvre
+
+75058 Paris cedex 01
+
+France
+
+ARTICLE 9 : Protection des données personnelles
+
+Le musée du Louvre, agissant en ce cas en qualité de responsable de traitement au sens du Règlement (UE) 2016/679 du 27 avril 2016 dit « Règlement Général sur la Protection des Données » (ci-après RGPD), peut être amené à collecter et traiter des données à caractère personnel concernant l’Utilisateur, dans le cadre de demandes formulées par celui-ci au moyen du formulaire de contact.
+
+Les données personnelles concernant l’Utilisateur sont alors recueillies sur la base de son consentement et aux seules fins de répondre à sa demande. A défaut de fourniture de ces données, le musée du Louvre ne pourra pas adresser de réponse à l’Utilisateur.
+
+Ces données sont conservées par les services du musée du Louvre compétents pour répondre à la demande de l’Utilisateur, jusqu'au traitement complet de celle-ci.
+
+Conformément à la loi du 6 janvier 1978 modifiée dite « Informatique et Libertés » et au RGPD, l’Utilisateur dispose sur les données personnelles qui le concernent d’un droit d’accès, de rectification, de portabilité et d’effacement. Il dispose également de droits de limitation et d’opposition au traitement de ses données. Enfin, l’Utilisateur dispose du droit de définir des directives relatives à la conservation, à l’effacement et à la communication de ses données à caractère personnel après son décès.
+
+Pour exercer ses droits, l’Utilisateur peut, à tout moment, adresser une demande par courrier postal au Musée du Louvre, 75058 Paris Cedex 01, ou par courriel à l’adresse suivante : donneespersonnelles@louvre.fr.
+
+Cette demande doit comprendre les coordonnées de l’Utilisateur et justifier, par tous moyens, de son identité. En cas de doute sur l’identité de l’Utilisateur, le musée du Louvre pourra demander des informations supplémentaires apparaissant nécessaires, y compris la photocopie d’un titre d’identité portant la signature de l'Utilisateur.
+
+L’Utilisateur dispose également, le cas échéant, d’un droit de recours auprès de la Commission Nationale de l’Informatique et des Libertés (CNIL), 3 Place de Fontenoy – TSA 80715 – 75334 PARIS CEDEX 07, autorité de contrôle du respect des obligations en matière de données à caractère personnel.
+
+L’Utilisateur est informé que le délégué à la protection des données (DPO) du musée du Louvre est, depuis le 13 mars 2019, le cabinet d’avocats Alain Bensoussan Selas, 58 boulevard Gouvion-Saint-Cyr, 75017 Paris.
+
+Pour en savoir plus sur les engagements du Musée du Louvre en matière de protection des données personnelles, l’Utilisateur peut consulter la politique de protection des données personnelles du musée du Louvre, accessible en ligne sur le site www.louvre.fr.
+
+ARTICLE 10 : Invalidité d'une clause
+
+La nullité, l’illégalité ou l’inapplicabilité d’une ou plusieurs stipulations des présentes CGU n’affectera pas la validité, la légalité ou l’applicabilité de toute autre stipulation.
+
+ARTICLE 11 : Droit applicable – litiges
+
+11.1 Droit applicable et langue
+
+Les présentes CGU sont soumises au droit français. Dans l’hypothèse où elles seraient traduites en plusieurs langues, seul le texte français fera foi.
+
+11.2 Litiges
+
+En cas de difficulté sur l’interprétation ou l’exécution des présentes CGU l’Utilisateur et le musée du Louvre s’efforceront de résoudre le différend à l’amiable. En cas de désaccord persistant, les Tribunaux de Paris seront compétents. Cette clause s’applique même en cas de référé, de pluralité de défendeurs ou d’appel en garantie.
+
+Date de dernière mise à jour des CGU du site internet des collections : 19 mars 2026.

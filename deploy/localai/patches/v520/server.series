@@ -13,6 +13,9 @@
 # 0015 (2026-12-09): B31, a "token" cookie of another web app on the same host (Open WebUI's sign-in) no longer
 # refuses the administrator's own tab: the studio add-on could not be installed from the UI.
 # The tree after 0015 is 53b00359.
+# 0016 (2026-12-09): llama-cpp answers speaker diarization: its capability lists the Diarize method and the
+# diarization usecase, for parakeet.cpp's Nemotron-3-Diarization GGUF on an engine that reads it (engine-520-speech,
+# inner 1046). Default usecase still chat. The tree after 0016 is 89fbd5e8.
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
@@ -29,3 +32,4 @@ v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch
 v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch
 v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch
 v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch
+v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch

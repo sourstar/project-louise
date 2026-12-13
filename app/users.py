@@ -560,8 +560,13 @@ def voice_of(name: str | None) -> str | None:
 
 
 def remove(name: str) -> None:
+    """The entry deleted, and with it the account's voiceprint
+    (app/voiceprints.py; docs/notes/speechbrain-stt-and-speaker-id.md §3.3
+    item 4). `revoke` keeps it: the account stays."""
     with _editing() as users:
         del users[_index(users, name)]
+    from app import voiceprints
+    voiceprints.forget(name)
 
 
 # ---- who is asking --------------------------------------------------------------
@@ -615,6 +620,21 @@ def seen() -> dict[str, str]:
         return dict(json.loads(_seen_path().read_bytes()))
     except (OSError, ValueError):
         return {}
+
+
+def sweep_voiceprints() -> list[str]:
+    """At each start (app/api.py): the voiceprints whose account is gone,
+    deleted (app/voiceprints.py `sweep`). A users file that does not read,
+    or is not there (a CONFIG_DIR mounted wrong), deletes nothing: an unread
+    file is never taken for "nobody"."""
+    from app import voiceprints
+    if not path().is_file():
+        return []
+    try:
+        accounts = {u.name for u in load()}
+    except UserError:
+        return []
+    return voiceprints.sweep(accounts)
 
 
 def listing() -> list[dict]:

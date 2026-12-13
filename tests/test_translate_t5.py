@@ -311,3 +311,35 @@ def test_the_placement_follows_the_stop_and_a_text_without_citations_is_cut_as_b
     # close_after on the shared cut: a cited sentence closes its segment, the rest pack as before
     assert mt.split_segments("A [1]. B. C [2]. D.", 96, len, close_after=mt._cited) == [["A [1].", "B. C [2].", "D."]]
     assert mt.split_segments("A [1]. B. C [2]. D.", 96, len) == [["A [1]. B. C [2]. D."]]
+
+
+def test_an_expired_list_is_refreshed_behind_the_question(monkeypatch):
+    """2026-12-12: every 600 s the next translation scanned the vocabulary
+    first (~70 /v1/detokenize requests) on a reader's search. Now the
+    question takes the list it has and the scan runs behind it, once."""
+    calls = []
+    _t5_server(monkeypatch, calls=calls)
+    assert mt.shape() == mt.SHAPE_T5 and set(CODES) <= mt.languages()
+    first_scan = len([c for c in calls if c[0] == "detokenize"])
+    gate = threading.Event()
+    real_post = mt.httpx.post
+
+    def slow(url, json=None, timeout=None, headers=None):
+        if url.endswith("/v1/detokenize") or url.endswith("/v1/tokenize"):
+            gate.wait(5)
+        return real_post(url, json=json, timeout=timeout, headers=headers)
+    monkeypatch.setattr(mt.httpx, "post", slow)
+    old = time.monotonic() - 10_000
+    with mt._lock:
+        mt._shape_cache = (old, mt._shape_cache[1])
+        mt._languages = (old, mt._languages[1])
+    t0 = time.monotonic()
+    assert mt.shape() == mt.SHAPE_T5 and set(CODES) <= mt.languages()
+    assert mt.shape() == mt.SHAPE_T5, "asked again while refreshing: no second refresh"
+    assert time.monotonic() - t0 < 0.5, "the question never waits for the scan"
+    gate.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and (mt._refreshing or mt._shape_cache[0] == old):
+        time.sleep(0.02)
+    assert mt._shape_cache[0] > old and mt._languages[0] > old, "refreshed behind it"
+    assert len([c for c in calls if c[0] == "detokenize"]) > first_scan

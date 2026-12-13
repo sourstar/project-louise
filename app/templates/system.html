@@ -52,7 +52,8 @@
       {% endif %}</tr>
     {% endfor %}
   </table>
-  <button type="submit">save</button> <span class="note">a budget is a rate as [budget]'s: <code>50MB</code>, <code>400Mbit</code>; empty, [budget]'s own. Embedding is embed mode's: who embeds the backlog of the collections set to all local or all p2p — each as it is set, every part here, or the parts the network gives this node (a collection that is not shared stays all local; off and on-demand are not touched). Written into platform.toml [modes]; the two chat models are set under Models, below. A cron job switches with <code>POST /api/mode {"mode": "embed"}</code> or <code>louise node mode chat</code>.</span>
+  <div class="actions"><button type="submit">save</button></div>
+  <div class="note">a budget is a rate as [budget]'s: <code>50MB</code>, <code>400Mbit</code>; empty, [budget]'s own. Embedding is embed mode's: who embeds the backlog of the collections set to all local or all p2p — each as it is set, every part here, or the parts the network gives this node (a collection that is not shared stays all local; off and on-demand are not touched). Written into platform.toml [modes]; the two chat models are set under Models, below. A cron job switches with <code>POST /api/mode {"mode": "embed"}</code> or <code>louise node mode chat</code>.</div>
   </form>
   </details>
 </div>
@@ -111,7 +112,8 @@
       <td>{{ m.server or '—' }}</td><td>{{ m.set_in }}</td></tr>
     {% endfor %}
   </table>
-  <button type="submit">save</button> <span class="note">written into platform.toml, read back before it replaces the file; in force from the next request. Each change goes to the worker log.</span>
+  <div class="actions"><button type="submit">save</button></div>
+  <div class="note">written into platform.toml, read back before it replaces the file; in force from the next request. Each change goes to the worker log.</div>
   </form>
 </details></div>
 

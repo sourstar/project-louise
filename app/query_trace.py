@@ -29,6 +29,31 @@ answer) and its `/ask/query`, `/v1/chat/completions`, `ask` over HTTP
 - `model_events`: the node's `models` lines written meanwhile, by the web and
   by the worker (cold starts, loads, evictions, parks and returns, pins:
   db.NODE_STAGES `models`, read from the events table they are written to);
+- `models_used`: ONE ENTRY PER MODEL THE QUESTION ASKED (operator,
+  2026-12-10, through München: "For moe model paging might be preferable,
+  however it's your call, do some logging of only augusto and admin to collect
+  some evidence and decide in some days"): when it was first asked
+  (`model_load.ensure_loaded`, or the call itself for speech) and first
+  answered (`model_use.touch`; for the chat model the first word), the state
+  it was met in — `resident`, `paged`, `parked`, `cold` — and how it
+  got there (paged: at least the floor of what it holds on the card at rest,
+  `rest_bytes`, missing from it — `_state`), and the bytes its process took
+  back on the card between the
+  sample before the ask and the first after the answer. A load made AHEAD
+  of its stage (question_card's loads ahead and after the search,
+  model_load's load behind its caller: `ahead`) is the question's first ask
+  of the model: the state and the reading "before" are taken there, its
+  time is `ahead_ms` beside the stage's own `asked_ms`, and when that load
+  returned is `ahead_ready_ms` (null where it raised): what the load cost,
+  hidden from the stage. From what is already
+  read: model_load's cache and this trace's own samples of the GPU probe —
+  no request of its own;
+- `room_decisions`: each room the question's loads met before going
+  (`model_load` → `model_evict.before_load`): the model, whether the load was
+  made ahead of its stage, the seconds waited,
+  the outcome's own fields as it gives them (`fits`, `why`, what it unloaded,
+  parked, paged, the work beside, the host's reason, deferred), and the host's
+  MemAvailable when it was decided;
 - `results`: the hits as ranked — collection, id, title, the fused and the
   reranker's score, `moved_by`, language and the first characters of the
   passage — and, for an answer, `answer`: its text as written, and why it
@@ -54,12 +79,14 @@ admin's questions; the JSON lines map onto spans one to one if it is adopted.
 """
 from __future__ import annotations
 
+import contextvars
 import datetime as _dt
 import json
 import sys
 import threading
 import time
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -139,7 +166,8 @@ def _gpus() -> list[dict] | dict:
         return {"state": got.get("state"), "error": got.get("error")}
     return [{"card": d.card, "name": d.name, "vram_total": d.vram_total, "vram_used": d.vram_used,
              "processes": [{"label": p.label, "container": p.container, "vram": p.vram, "host": p.host,
-                            "ram": p.ram} for p in d.processes]}
+                            "ram": p.ram, "ns_pid": p.ns_pid, "ns_ancestors": list(p.ns_ancestors)}
+                           for p in d.processes]}
             for d in got.get("devices") or ()]
 
 
@@ -301,6 +329,13 @@ class Trace:
         self._servers = _safe(_servers, cols)
         self._events_of = cols[0] if cols else None
         self._cards: dict[str, Any] = {}
+        #: the models this question asked (`model_asked`, `model_answered`),
+        #: and every card's processes at each sample — kept for `models_used`,
+        #: never written as they are
+        self._uses: dict[tuple[str, str], dict[str, Any]] = {}
+        self._uses_lock = threading.Lock()
+        self._procs: list[tuple[float, list[dict]]] = []
+        self._rooms: list[dict] = []
         self._sample_s = SAMPLE_S if sample_s is None else sample_s
         self._cpu = _cpu_times()
         self._thread = threading.Thread(target=self._run, name=f"query-trace-{job}", daemon=True)
@@ -309,7 +344,13 @@ class Trace:
         self._thread.start()
 
     def ms(self) -> float:
-        return round((time.monotonic() - self._m0) * 1000, 1)
+        return round(self._at(), 1)
+
+    def _at(self) -> float:
+        """The question's time in ms, unrounded: what orders an ask, its
+        answer and the card's readings — rounded, three of them can share
+        one tick and a reading taken after the answer reads as before the ask."""
+        return (time.monotonic() - self._m0) * 1000
 
     def mark(self, name: str) -> None:
         self.marks.append([name, self.ms()])
@@ -320,6 +361,80 @@ class Trace:
             self.data.update({k: json.loads(json.dumps(v, default=str)) for k, v in data.items()})
         except Exception as e:   # noqa: BLE001
             self.data.setdefault("note_errors", []).append(f"{type(e).__name__}: {e}"[:200])
+
+    def model_asked(self, url: str, model: str, *, ahead: bool = False) -> None:
+        """The question asks `model`: its stage's first ask, or (`ahead`) a
+        load made ahead of that stage. The question's FIRST ask of it, either
+        kind, takes its state as model_load's cache knows it then (loaded,
+        parked, the process LocalAI gave it) and dates the card's reading
+        "before". The caches only — never a request."""
+        from app import model_load
+        server = model_load.server_of(url)
+        key = (server, model)
+        at = self._at()
+        with self._uses_lock:
+            u = self._uses.get(key)
+            first = u is None
+            if first:
+                u = self._uses[key] = {"asked": None, "at_asked": None, "ahead": None, "at_first": at,
+                                       "t_first": time.time(), "answered": None}
+            if ahead:
+                if u["ahead"] is None and u["asked"] is None:     # ahead of the stage only
+                    u["ahead"] = round(at, 1)
+            elif u["asked"] is None:
+                u["asked"], u["at_asked"] = round(at, 1), at
+        if not first:
+            return
+        got = model_load.cached_models(server)
+        loaded = None if got is None or got[0] is None else model in got[0]
+        parked = model_load.parked(server).get(model)
+        anchor = model_load._anchor.get(key)
+        with self._uses_lock:
+            self._uses[key].update(loaded=loaded, cache_age_s=None if got is None else got[1],
+                                   parked=parked, pid=anchor[0] if anchor else None)
+
+    def model_ready(self, url: str, model: str) -> None:
+        """A load of `model` made ahead of its stage returned (the first only):
+        what the stage's wait would have been is from its ask to here."""
+        from app import model_load
+        key = (model_load.server_of(url), model)
+        at = self._at()
+        with self._uses_lock:
+            u = self._uses.get(key)
+            if u is not None and u.get("ahead") is not None and u.get("ahead_ready") is None:
+                u["ahead_ready"] = round(at, 1)
+
+    def model_answered(self, url: str, model: str) -> None:
+        """`model` gave the question its first useful answer (the first only)."""
+        from app import model_load
+        key = (model_load.server_of(url), model)
+        anchor = model_load._anchor.get(key)
+        with self._uses_lock:
+            u = self._uses.setdefault(key, {"asked": None, "at_asked": None, "ahead": None, "at_first": None,
+                                            "t_first": None, "answered": None})
+            if u["answered"] is None:
+                at = self._at()
+                u["answered"], u["at_answered"] = round(at, 1), at
+                # a cold model has its process only now
+                u["pid_after"] = anchor[0] if anchor else None
+
+    def model_room(self, url: str, model: str, outcome: Any, waited_s: float, *, ahead: bool = False) -> None:
+        """The room `model`'s load met (`model_evict.before_load`'s outcome,
+        None: none was made), how long deciding it took, and whether the load
+        was made ahead of its stage."""
+        import dataclasses
+
+        from app import model_load
+        e: dict[str, Any] = {"ms": self.ms(), "server": model_load.server_of(url), "model": model,
+                             "waited_s": round(waited_s, 3), "ahead": ahead}
+        if outcome is None:
+            e["outcome"] = None
+        else:
+            got = dataclasses.asdict(outcome) if dataclasses.is_dataclass(outcome) else dict(vars(outcome))
+            got["deferred"] = bool(getattr(outcome, "deferred", False))
+            e["outcome"] = json.loads(json.dumps(got, default=str))
+        e["mem_available"] = _meminfo().get("MemAvailable")
+        self._rooms.append(e)
 
     def word(self, text: str) -> None:
         """A delta of the answer: its first and last times, and its text."""
@@ -347,7 +462,8 @@ class Trace:
 
     # -- the sampler's thread --
     def _sample(self, with_models: bool) -> dict:
-        s: dict[str, Any] = {"ms": self.ms()}
+        at = self._at()
+        s: dict[str, Any] = {"ms": round(at, 1)}
         now = _cpu_times()
         if now and self._cpu and now[1] > self._cpu[1]:
             s["cpu_pct"] = round(100.0 * (now[0] - self._cpu[0]) / (now[1] - self._cpu[1]), 1)
@@ -357,7 +473,10 @@ class Trace:
         if mem:
             s["ram"] = {"total": mem.get("MemTotal"), "available": mem.get("MemAvailable"),
                         "swap_used": (mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) or 0}
-        s["gpus"] = _changed_only(_safe(_gpus), self._cards)
+        cards = _safe(_gpus)
+        if isinstance(cards, list):
+            self._procs.append((at, [p for c in cards for p in (c.get("processes") or ())]))
+        s["gpus"] = _changed_only(cards, self._cards)
         if with_models:
             s["models"] = (_safe(_models, self._servers) if isinstance(self._servers, list)
                            else {"error": self._servers})
@@ -392,12 +511,228 @@ class Trace:
                 "ended": _iso(t1) if t1 is not None else None,
                 "ms": round((t1 - self.t0) * 1000, 1) if t1 is not None else None,
                 # in time order: `last_word` is the last delta's time, put in at the end
-                "marks": sorted(list(self.marks), key=lambda m: m[1]), **dict(self.data), "samples": self.samples,
+                "marks": sorted(list(self.marks), key=lambda m: m[1]), **dict(self.data),
+                "models_used": _safe(self._models_used), "room_decisions": list(self._rooms),
+                "samples": self.samples,
                 "model_events": (_safe(_model_events, self.t0 - 1, t1 if t1 is not None else time.time(),
                                        self._events_of) if self._events_of is not None else [])}
 
     def join(self, timeout: float | None = None) -> None:
         self._thread.join(timeout)
+
+    def _models_used(self) -> list[dict]:
+        """`models_used`, one entry per model asked (the module's docstring)."""
+        with self._uses_lock:
+            uses = {k: dict(v) for k, v in self._uses.items()}
+        first_word = next((m[1] for m in self.marks if m[0] == "first_word"), None)
+        out = []
+        for (server, model), u in uses.items():
+            asked, answered = u.get("asked"), u.get("answered")
+            at_first, at_answered = u.get("at_first"), u.get("at_answered")
+            pids = {p for p in (u.get("pid"), u.get("pid_after")) if p is not None}
+            before = _reading(self._procs, at_first, before=True) if at_first is not None else None
+            after = _reading(self._procs, at_answered, before=False) if at_answered is not None else None
+            b, a = _held(before, pids), _held(after, pids)
+            rest = _safe(_rest_of, server, model) if b is not None else None
+            state = _state(u, b, rest)
+            done = first_word if model == config.CHAT_MODEL and first_word is not None else answered
+            e = {"server": server, "model": model, "ahead_ms": u.get("ahead"),
+                 "ahead_ready_ms": u.get("ahead_ready"), "asked_ms": asked,
+                 "answered_ms": answered,
+                 "first_output_ms": round(done - asked, 1) if done is not None and asked is not None else None,
+                 "state": state, "how": None, "cache_age_s": u.get("cache_age_s")}
+            if state == "parked":
+                e["how"] = "parked"
+                e["parked_bytes"] = (u.get("parked") or (None,))[0]
+            elif state == "paged":
+                e["how"] = "paged by the driver"
+            elif state == "cold" and u.get("t_first") is not None and self._events_of is not None:
+                e["how"] = _safe(_last_event_of, model, u["t_first"], self._events_of)
+            if before is not None:
+                e["reading_before_ms"] = round(before[0], 1)
+            if b is not None:
+                e["card_bytes_before"], e["host_bytes_before"] = b
+                e["rest_bytes"] = rest
+            if after is not None:
+                e["reading_after_ms"] = round(after[0], 1)
+            if a is not None:
+                e["card_bytes_after"], e["host_bytes_after"] = a
+                e["moved_back_bytes"] = max(0, a[0] - (b[0] if b is not None else 0))
+            out.append(e)
+        return out
+
+
+def _reading(procs: list[tuple[float, list[dict]]], ms: float, *, before: bool):
+    """The probe's reading last taken at or before `ms` (`before`; the first
+    reading where none was) or first taken at or after it."""
+    if not procs:
+        return None
+    if before:
+        at = [r for r in procs if r[0] <= ms]
+        return at[-1] if at else procs[0]
+    return next((r for r in procs if r[0] >= ms), None)
+
+
+def _held(reading, pids: set) -> tuple[int, int] | None:
+    """(bytes on the card, bytes in host memory) of the processes `pids` name
+    — LocalAI's pid of a backend, or of the wrapper above it — in `reading`."""
+    if reading is None or not pids:
+        return None
+    mine = [p for p in reading[1]
+            if p.get("ns_pid") in pids or pids.intersection(p.get("ns_ancestors") or ())]
+    if not mine:
+        return None
+    return sum(int(p.get("vram") or 0) for p in mine), sum(int(p.get("host") or 0) for p in mine)
+
+
+def _rest_of(server: str, model: str) -> int | None:
+    """What `model` holds on the card AT REST, where this node knows it: the
+    figure the eviction judges "in host memory" against
+    (`resident.rest_known`, `model_evict.host_leftovers`)."""
+    from app import resident
+    return resident.rest_known(server, model, resident._memory_now())
+
+
+def _state(use: dict, held: tuple[int, int] | None, rest: int | None = None) -> str | None:
+    """How the question met the model: parked, cold (not loaded), paged,
+    resident; None unread.
+
+    PAGED IS WHAT IS MISSING FROM THE CARD, NEVER WHAT IS IN HOST MEMORY
+    (München's rows of 2026-12-11). A model holds host buffers by design: the
+    9B chat held 680.9 MB there before and after each of three answers, with
+    9,993 MB on the card, unmoved: llama.cpp's input layer, kept in the
+    card's pinned host buffer type (its token table, Q4_K [4096, 248320],
+    545.6 MiB by the GGUF header), and 103.8 MiB more, not read (most
+    likely the host-side compute buffer). Judged by its host bytes (at least PUSHED_OUT_FLOOR), every
+    resident chat read "paged", and paging's cost bucket held resident answers.
+    So, where its rest is known (`rest`), a model is paged when at least the
+    floor of it is missing from the card (half its rest for a model smaller
+    than twice the floor). Where the rest is unknown, it is paged as the
+    panel says a process is pushed out (`gpu.GpuProcess.pushed_out`): more
+    of it in host memory than on the card."""
+    from app import gpu
+    if use.get("parked"):
+        return "parked"
+    if use.get("loaded") is False:
+        return "cold"
+    if held is None:
+        return None
+    card, host = held
+    floor = gpu.GpuProcess.PUSHED_OUT_FLOOR
+    if rest:
+        return "paged" if rest - card >= min(floor, rest // 2) else "resident"
+    return "paged" if host >= floor and host > card else "resident"
+
+
+def _last_event_of(model: str, before: float, collection: Any) -> list | None:
+    """The node's last `models` line naming `model` before `before` (epoch
+    seconds): what stopped it — the evictor, the reclaimer, a stop."""
+    from app import db
+    with closing(db.connect(collection)) as con:
+        row = con.execute("SELECT ts, level, message FROM events WHERE stage = 'models' AND ts <= ? "
+                          "AND instr(message, ?) > 0 ORDER BY id DESC LIMIT 1",
+                          (int(before) + 1, model)).fetchone()
+    return [_iso(row[0]), row[1], row[2]] if row else None
+
+
+#: THE ADMIN'S QUESTION THIS THREAD WORKS FOR (`current`): the models it asks
+#: are noted in its line (`asking`, `answered`). A pool thread gets it through
+#: app/cancel.py `carry`, as it gets the cancel token.
+_current: contextvars.ContextVar[Trace | None] = contextvars.ContextVar("query_trace", default=None)
+
+
+@contextmanager
+def current(trace: Trace | None) -> Iterator[None]:
+    """`trace` is the question this block works for (None: none)."""
+    token = _current.set(trace)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
+def now() -> Trace | None:
+    return _current.get()
+
+
+def within(trace: Trace | None, fn, /, *args: Any, **kw: Any) -> Any:
+    """`fn(*args, **kw)` working for `trace` — for a pool thread's callable."""
+    with current(trace):
+        return fn(*args, **kw)
+
+
+#: the block loads AHEAD of the stage that will ask (`ahead`)
+_ahead: contextvars.ContextVar[bool] = contextvars.ContextVar("query_trace_ahead", default=False)
+
+
+def ahead(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """`fn` for a thread that loads AHEAD of a stage (question_card's loads
+    ahead and after the search, model_load's load behind its caller): it runs
+    working for the question current where `ahead` is called, and its asks are
+    noted as made ahead. A plain thread does not inherit a ContextVar, so
+    without it those loads were never noted, and the stage's own ask then met
+    the model resident (architecture, 2026-12-10). `fn` itself where no
+    question is traced."""
+    trace = _current.get()
+    if trace is None:
+        return fn
+
+    def carried(*args: Any, **kw: Any) -> Any:
+        token = _ahead.set(True)
+        try:
+            with current(trace):
+                return fn(*args, **kw)
+        finally:
+            _ahead.reset(token)
+    return carried
+
+
+def asking(url: str | None, model: str | None) -> None:
+    """The current question asks `model` at `url` (its first ask is kept).
+    Nothing without an admin's question; never raises."""
+    t = _current.get()
+    if t is None or not url or not model:
+        return
+    try:
+        t.model_asked(url, model, ahead=_ahead.get())
+    except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
+        pass
+
+
+def room(url: str | None, model: str | None, outcome: Any, waited_s: float) -> None:
+    """The current question's load of `model` met this room decision. Nothing
+    without an admin's question; never raises."""
+    t = _current.get()
+    if t is None or not url or not model:
+        return
+    try:
+        t.model_room(url, model, outcome, waited_s, ahead=_ahead.get())
+    except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
+        pass
+
+
+def ready(url: str | None, model: str | None) -> None:
+    """A load made AHEAD of its stage returned: `model` is ready
+    (`ahead_ready_ms`). Nothing outside a load ahead; never raises."""
+    t = _current.get()
+    if t is None or not url or not model or not _ahead.get():
+        return
+    try:
+        t.model_ready(url, model)
+    except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
+        pass
+
+
+def answered(url: str | None, model: str | None) -> None:
+    """`model` at `url` answered the current question (its first answer is
+    kept). Nothing without an admin's question; never raises."""
+    t = _current.get()
+    if t is None or not url or not model:
+        return
+    try:
+        t.model_answered(url, model)
+    except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
+        pass
 
 
 #: the traces whose line is not written yet: a process that ends (`ask serve`
@@ -445,7 +780,7 @@ def run(kind: str, who: str, admin: bool, query: str, fn, /, *args: Any, **kw: A
     if trace is None:
         return fn(*args, **kw)
     try:
-        out = fn(*args, **kw)
+        out = within(trace, fn, *args, **kw)
     except BaseException as e:
         trace.end(error=f"{type(e).__name__}: {e}")
         raise

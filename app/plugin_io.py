@@ -116,6 +116,18 @@ def _origin_one(plugin, locator: str, base) -> str:
     return (url or rel) + (DEFAULT_MEMBER_SEP + member if member else "")
 
 
+def carried_keys(plugin, keys, version: int) -> list[str] | None:
+    """The `keys` `plugin` writes for a record line parser `version` wrote:
+    its `carried_keys` hook's answer (wikidata 3 -> 4: sorted by bytes, 09
+    §9.5), the line's own where the plugin declares none, None where the
+    line is not carried and is parsed again."""
+    fn = getattr(plugin, "carried_keys", None)
+    if not callable(fn):
+        return list(keys or [])
+    got = fn(list(keys or []), int(version))
+    return None if got is None else list(got)
+
+
 class OriginOutsideBase(ValueError):
     """A document's origin bytes are not under the collection's origin base
     by any path that reaches it: no 09 §9.5 `origin` can be written for it."""

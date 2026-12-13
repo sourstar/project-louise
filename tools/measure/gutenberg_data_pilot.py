@@ -1922,30 +1922,52 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
 
 # ---- the node -----------------------------------------------------------------
 
-#: every prompt the pilot sends, by name: part of its method (`method_block`)
+#: every prompt the model answers, by name: together they are the AUTHOR's
+#: `prompt` (app/hold/reliability.py `prompts_digest`; architecture, 2026-12-12:
+#: a change in ANY of them is a new author, with no index until its campaign)
 PROMPT_NAMES = ("EXTRACT", "COMPOUND", "WHEN", "RESOLVE", "LISTS", "PRONOUNS", "EVENTS", "DISPUTED", "ITEM_WHEN",
                 "LINK", "EXTRACT_B", "PICK", "PICK_MARKS", "READS", "MERGED", "SECOND", "QUOTE")
 #: the decoding `_chat` asks for
 DECODING = {"temperature": 0, "seed": 0}
+#: THE PILOT'S VERSION: the code around the model (its corrections, checks and
+#: drops), bumped by hand whenever that code changes what a run keeps
+#: (invariant 3's discipline). It is the claim method's `version`: a verifier
+#: re-runs it, and it is NOT in the author (a code change keeps the index;
+#: architecture, 2026-12-12, replacing its earlier "whole method block")
+PILOT_VERSION = 1
 
 
-def method_block(model: str) -> dict:
-    """THE METHOD a run's facts are made by, whole (the reliability index's
-    key, tools/measure/gdata_index.py; architecture, 2026-12-07): the model
-    as served (its name carries the quantisation), every prompt, the
-    decoding, max_tokens, and the code that corrects the model's answers —
-    the pilot and its steps, the book's structure and notes, by their bytes."""
-    from tools.measure import gdata_index
-    here = Path(__file__).resolve()
-    app_g = here.parents[2] / "app" / "plugins" / "gutenberg"
-    code = [here, *here.parent.glob("pilot_*.py"), here.parent / "periods.py",
-            here.parent / "wikidata_constraints.py", app_g / "structure.py", app_g / "notes.py"]
-    prompts = {n: globals()[n] for n in PROMPT_NAMES}
-    return {"model": model,
-            "prompts": "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False)
-                                                  .encode()).hexdigest(),
-            "decoding": dict(DECODING), "max_tokens": MAX_TOKENS,
-            "corrections": gdata_index.sources_digest((p for p in code if p.is_file()), here.parents[2])}
+def prompt_hashes() -> dict[str, str]:
+    """{name: hex sha256 of its text}, every prompt the model answers: what a
+    verifier recomputes the author's `prompt` from (the texts are here)."""
+    return {n: hashlib.sha256(globals()[n].encode("utf-8")).hexdigest() for n in PROMPT_NAMES}
+
+
+def claim_method(label: str, weights: str) -> dict:
+    """The claims' METHOD (09 §9.5, a model method; app/hold/annotations.py
+    `MODEL_METHOD_KEYS`): the model by its weights' digest and its label, every
+    prompt as one digest, the pilot's version, temperature 0. Its author
+    (`reliability.claim_author`: kind, id, model, prompt) keys the
+    reliability index (tools/measure/gdata_index.py)."""
+    from app.hold import reliability
+    return {"kind": "model", "id": label, "version": PILOT_VERSION, "model": weights,
+            "prompt": reliability.prompts_digest(prompt_hashes()), "temperature": "0"}
+
+
+def author_of_model(model: str) -> tuple[dict | None, str | None]:
+    """(the claim method, None), or (None, why) where the model's weights
+    cannot be named: its LOAD IN FORCE as VeGa states it (app/hold/step_create.py
+    `load_in_force`, the step-sisters' own route: the served name never names
+    the weights) and its label, the weights file its model file loads. A run
+    whose author is not named has counts and NO index."""
+    from app import config
+    from app.hold import step_create
+    try:
+        run = step_create.load_in_force(config.CHAT_URL, model, config.VEGA_URL)
+        label = step_create.describer_label(config.CHAT_URL, model)
+    except Exception as e:                       # noqa: BLE001 — said in the book, the run goes on
+        return None, f"{type(e).__name__}: {e}"
+    return claim_method(label, run.weights), None
 
 
 def _chat(model: str) -> Callable[[list[dict]], Call]:
@@ -2540,6 +2562,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     readback = _readback(name)
     loads: list[dict] = []
     current = None
+    author: dict | None = None
+    author_unread: str | None = None
     for lang, b in round_robin(chosen, langs):
         record = pack_records.read_fields(Path(b["part"]), b["uid"],
                                           ("uid", "native_id", "title", "sections", "lang", "subjects", "extra"))
@@ -2552,6 +2576,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         if model != current:
             loads.append({"model": model, "s": round(_load(model), 1)})
             current = model
+            author, author_unread = author_of_model(model)
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
@@ -2626,7 +2651,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         if resumed:
             say(f"{lang} {record['uid']}: {resumed} chunk(s) resumed from {saved.name}, read before")
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
-                "method": method_block(model),
+                "method": author, **({"author_unread": author_unread} if author_unread else {}),
+                "prompts": prompt_hashes(),
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
                 "resumed_chunks": resumed, "chunks_asked": wanted,

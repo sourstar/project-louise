@@ -18,8 +18,44 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-12
+
+- **Wikidata parser 4: `keys` sorted by bytes** (operator: "B", collection-fields.md D1). Parser 3 wrote an
+  entity's own id first, against 09 §9.5. The re-creation is a line carry: `keys` is outside `content_hash`,
+  so no chunk or vector moves and nothing is embedded again. A build at the image's parser now stops on unsorted
+  keys (every plugin). Runbook: [wikidata-keys-sorted.md](wikidata-keys-sorted.md); it waits for the operator's
+  word and for wikidata's current update to freeze.
+
+### 2026-12-10
+
+- **The voice engine is ours: `2e4a80fb0fc3` live since 07:00:27Z** (the operator: "Build step 2 and switch the
+  voice engine"). It serves VeGa and every B70 voice entry: diarization, speech to text, VAD as
+  `audio-cpp-silero-vad` answers. Its embedders are exact and byte-equal to `12008e68e3f4`'s fingerprints, which
+  stays installed for rollback. Speech to text matches parakeet.cpp's CPU path, 67/67 over gRPC and 64/64 over HTTP.
+  Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr` (parakeet-on-our-backend.md §11.2).
+- **`parakeet-cpp-nemotron-3-diarization-asr` needs no engine work** (parakeet-on-our-backend.md §11.3). Its recognizer,
+  `tdt_ctc-110m`, is read as shipped. In the entry's shape, 40/40 gRPC checks pass on the CPU. On 2 of 17 clips (not
+  English, and the model is English-only) a near-tie differs from parakeet.cpp. There the float64 reference agrees
+  with ours. Our encoder is within 5e-7 of float64 and parakeet.cpp's within 3e-4, on the 0.6B too.
+- **DECIDED (operator, 2026-12-10, "A"): that entry's `asr_model` becomes the multilingual `tdt-0.6b-v3`, and the
+  entry moves to our engine in the same step.** It happens after München's card pass, where a copy of the entry must
+  answer identically to the live STT entry: same file, engine and card. `tdt_ctc-110m` stays on disk until the
+  operator says otherwise.
+- **DONE (München, 2026-12-10): every speech entry runs on our engine.** `parakeet-cpp-nemotron-3-diarization-asr`
+  is live on `2e4a80fb0fc3` with the multilingual 0.6B (before: the B70 through Vulkan). The copy matched the live STT
+  entry on 88 of 88 answers, and the parked answer is identical. The old YAML is kept for rollback
+  (parakeet-on-our-backend.md §11.3).
+
 ### 2026-12-09
 
+- **The node's LocalAI clone reset** (operator, "Reset" / "Yes, reset to live-p19"). `core-p1-v5/src-clone` on
+  `live-p19` (`3ee38c799`) held what an interrupted server step left: 1,791 entries (985 modified, 140 deleted, 666
+  untracked), 1,125 files and +64,554/-32,249 lines changed, 7.2 MiB untracked. None of it was patch work, which
+  is all in the repository's patch files. München ran `git reset --hard` and `git clean -fd`, so ignored build
+  outputs were kept; the tree is now clean.
+- **What cost time:** wikidata 2026-11 update stopped 4 days (12-05..12-09): a resumable first-sight pack
+  build counted as a failed try ("container not enumerable: pack build stopped before the end; resumes next
+  scan" scored as a strike, three strikes to the human stop). Fixed in 12739145 (+3dea7166 names the files).
 - **#64, nemotron slower after the 20:19Z update: the update is cleared.** Measured by München on 2,000
   wikidata chunks (~174 tokens), 16 × 4, two loads, forward and reverse:
   - Raw engines: old `54b5ded537bc` 73.8-75.6 texts/s, new `9aac1aeea700` 74.5-75.6, the same with
@@ -27,7 +63,46 @@ measured (published figures disagree).
   - Through the VeGa wrapper: the new wrapper (417a731) and the old one (d4e1419) are equal, 62-77 texts/s.
   - What is left predates the update: in both wrappers, some passes lose ~15-18 % (36-45 ms per request
     outside the engine, engine busy ~83 %). Each coincides with a VeGa context re-created after living
-    only 18-27 s under load (München's reading: a keep expiring while in use). Not yet taken up.
+    only 18-27 s under load (München's reading: a keep expiring while in use).
+  - **Taken up 2026-12-09 (the operator: "Investigate").** Ruled out on the CPU (our backend at `2e4a80`,
+    context_on_demand, 16 callers, a keep of 50 ms): a re-created context is not slower (29.8 texts/s before a
+    forced re-creation, 30.6 after); VeGa's receipts intake is not the limit (~7,300 receipts/s from 16 clients,
+    p99.9 6.4 ms, the node needs ~76/s). W0's one idle gap of 64 ms or more was under 256 ms: it let the 50 ms keep
+    run out, so the re-creation is a symptom. The ~5 s lost per bad pass goes while calls are in flight, and the bad
+    passes fall at different positions in W0 and W1, so the suspect is the host at that time. Asked of München:
+    pass and context timestamps, and one W0 repeat with per-second host CPU, pressure and card busy.
+  - **2026-12-10, a 44 s gap on `2e4a80`** (11:04:16-11:05:00Z): no `/v1/embeddings` answer; one call in flight;
+    the B70's ccs at 0 %; no backend restart, load or park. Ruled out: VeGa's receipts. Their delivery fails a call
+    after 2 s (`RECEIPT_TIMEOUT_S`) and holds none for 44 s.
+    - **Where the engine's lines are:** its "context created/freed" lines are `SRV_INF`, printed at the default
+      verbosity. LocalAI v5.2.0 writes each backend's stderr to a file and copies it into its own log only at debug
+      (`pkg/model/process.go`). Read it at `/proc/<backend pid>/fd/2` or `GET /api/backend-logs/<model>`: no
+      restart and no `LOCALAI_LOG_LEVEL` needed.
+    - **This gap's files are lost:** München's 11:08Z redeploy replaced the backends.
+    - **The next gap is captured at its start by gapwatch** (`/root/measure/gapwatch/`):
+      - every `2e4a80` backend's stderr, wchan, stat and gdb stacks;
+      - py-spy of the wrappers and the worker;
+      - `/vega/loads`.
+  - **11:22:41-11:23:13Z, caught** (gap-20261210T112308). The time goes in gRPC, not in the engine:
+    - three calls sat in the wrapper's `with_call` (grpcio 1.84 `next_event`), and the engine's handler started none
+      of them for 32 s;
+    - no engine thread was running;
+    - nothing in the handler waits before its first log line;
+    - its context was then created in 73 ms. The context freed at the gap's start is its effect, not its cause.
+    - Next: gapwatch samples `ss` on the wrapper↔engine connection every 2 s, and the nemotron entry runs with
+      `GRPC_TRACE=connectivity_state,subchannel`.
+  - **Two LocalAI v5.2.0 facts this cost** (11:51-11:57Z):
+    - a model YAML edited on disk is not re-read when the model reloads; only a restart or a config route re-reads
+      it;
+    - `PATCH /api/models/config-json/<name>` REPLACES map fields, `env` among them, wholesale
+      (`modeladmin/config.go` `mapLeafFieldPaths`). Send the whole map. My advice said "merges", and München's PATCH
+      left only the two trace keys: a 153 s gap until all five were back.
+    - The trace keys also change nemotron's VeGa run, since env is part of it: run `83908ad1…`, gated anew.
+      Removing them should bring back `8529031c`.
+    - **Dropped at 12:09Z.** The new run was gated space by space on the `--gate` twin (7 spaces), about an hour of no
+      nemotron embedding. With the env back to its three keys, every space re-validated `8529031c` by 12:10:32Z.
+    - **A diagnostic env key costs a run change.** Taking such keys out of the run's identity would amend docs/09
+      (the operator's call). It is not proposed unless gapwatch's `ss` samples leave the side undecided.
 - **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
   `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
   - On SYCL's OpenCL CPU device, every case they add that the device can run passes
@@ -36,6 +111,70 @@ measured (published figures disagree).
     quantizer are the card's to run.
   - Needed by the 35B (graphs on) and Qwen4, not by nemotron. München builds and gates it; the swap needs
     the operator's own word.
+- **#69, #70, parakeet's diarizer on our engine** (the operator: "unknown model architecture: 'parakeet'", "I want to
+  use our engine"). `engine-520-speech.series`, engine `12008e68e3f4` = launches + v520/engine `0042`-`0044`
+  (inner 1046 the architecture, 1047 the archs test), server `0016` (llama-cpp lists Diarize).
+  - parakeet.cpp's Nemotron-3-Diarization GGUF loads as shipped. Against parakeet.cpp on the CPU: the mel identical,
+    f16 segments identical, q8_0 one 10 ms edge, the same speed on 4 threads.
+  - The backend answers Diarize as parakeet-cpp does, with a context per request so the weights can park. Checked
+    end to end over gRPC on the CPU and on SYCL's CPU device (docs/notes/parakeet-on-our-backend.md §4-§5).
+  - Found on the way: `test-llama-archs` stopped at OmniVoice (exit 255) and tested nothing after it; 1047 fixes it.
+  - Not run here: the B70, the park cycle, the full fixture on SYCL. München builds and gates.
+  - **The operator, choice A ("I want to patch our default backend"; one backend for every llama.cpp model and the
+    diarizer):** the armed swap installs `12008e68e3f4` with server 0016 instead of `23c894a110b0` if its card rows
+    and gates pass before the wikipedia update ends; otherwise `23c894` as armed, then `12008e` once it passes. A
+    failed gate moves nothing to `12008e`. The diarization model's file needs `known_usecases: [diarization]`.
+  - **München's card rows on `12008e`, B70:** the whole fixture gives parakeet.cpp's 5 segments (its 10.81 edge
+    too), 83 ms warm (63 ms flash attention off); park 108.5 MB, Diarize while parked 173 ms; the other RPCs
+    `UNIMPLEMENTED`. Every row passed: the swap is ARMED (after the wikipedia update and deploy-90a19d2).
+- **#72, the speaker encoder beside the diarizer** (the live entry's `speaker_model`, voice-detect's WeSpeaker
+  ResNet34). `engine-520-speaker.series`, engine `2447394608c5` = speech + v520/engine `0045` (inner 1048, the
+  architecture `voicedetect`) + `0046` (the backend: names in Diarize, profiles, VoiceEmbed, VoiceVerify, any audio
+  format through ffmpeg); server `server-speaker.series` = armed + `0017` (llama-cpp lists speaker recognition).
+  - Against voice-detect.cpp: FBank byte-identical, embedding cosine 1.00000000. The naming against parakeet.cpp's
+    own code: 3,000 random recordings, no difference. End to end against parakeet.cpp's C API (f16): identical
+    embeddings, distances, profiles and names (docs/notes/parakeet-on-our-backend.md §7).
+  - A later engine than the armed one, which is untouched. The swap and the live entry's move off parakeet-cpp
+    need the operator's word.
+  - **München's B70 rows on `2447394608c5`:** names, profiles, VoiceEmbed and VoiceVerify equal to parakeet-cpp's
+    to the 4th decimal or better; the pair parks; MP3 through the container's ffmpeg. Found: the live
+    `vulkan-parakeet-cpp` aborts in VoiceEmbed on the iGPU (the live `-igpu` entries cannot embed a voice).
+  - **#73, second cut `engine-520-speaker-im2col` (`35690b244979`):** im2col by default (B70 15.6 ms against
+    100.0 ms a 3 s clip; compute buffer ~2.5x; VoiceVerify distances within 1e-4 of parakeet's, names unchanged),
+    VoiceEmbed's fingerprint, `UNKNOWN` for a failed diarization (parakeet-on-our-backend.md §8).
+    **München's B70 rows on it:** names and scores equal, cosines ≥ 0.9999993, VoiceVerify within 1.7e-4; Diarize
+    with voices 81-85 ms against ~1,775 ms, VoiceEmbed 11-28 ms against ~280-300 ms (§9).
+- **#74, speech to text on our engine** (route C; the operator's goal relayed by München: "VAD, STT and ASR, running
+  on llama.cpp and if possible in a single model"). `engine-520-stt.series`, engine `8806d90cd2f7` = speaker-im2col
+  + v520/engine `0049` (inner 1050: the live file `tdt-0.6b-v3-f16.gguf` as shipped, encoder on any backend, decoder
+  on the CPU) + `0050` (the backend: AudioTranscription as parakeet-cpp, the diarizer and speaker encoder beside it,
+  `asr_model` beside a diarizer, Diarize `include_text`). Server: `server-speaker.series`, unchanged.
+  - Against parakeet.cpp on the CPU, 18 clips from 2 s to 700 s, 8 languages: text, token ids, token times and word
+    times identical. The decoder alone is within 2e-4 of parakeet.cpp's confidences; end to end, the encoder's
+    rounding (median 3e-4) moves one token of 2,701 by 0.0024. 2.2 s against parakeet.cpp's 3.6 s on 19.3 s of audio
+    (parakeet-on-our-backend.md §10).
+  - Found: `ggml_conv_2d` builds its im2col in F16 (6e-4 on the input, three times parakeet.cpp's); the recognizer
+    uses an F32 one, and §8's im2col explanation is corrected to this.
+  - **München's B70 rows on `8806d90cd2f7`:** over 21 clips and a 799.9 s file, text, segments and words identical
+    to the live parakeet-cpp, three repeats identical; 799.9 s in 6.4 s against 106.3 s, short clips 195-459 ms
+    against 179-3,172 ms; the three models park at 1,480,186,624 B (§10.4). The swap and the live STT entry's move
+    need the operator's word.
+  - **VAD** (step 2): `engine-520-vad.series`, engine `99eabaac03b9` = engine-520-stt + `0051` (inner 1051:
+    `common/vad`, Silero VAD in parakeet.cpp's GGUF layout) + `0052` (`VAD` as silero-vad answers it); server
+    `server-vad.series` = server-speaker + `0018`. The live ONNX goes through `tools/silero_vad_gguf.py`. On 22 clips
+    the segments are identical to silero-vad's, probabilities within 2.5e-6; 700 s takes 1.3 s on the CPU
+    (parakeet-on-our-backend.md §11). Weights: A, today's converted (operator, 2026-12-09).
+    **Wrong reference** (München, 2026-12-09): the live VAD entry is `audio-cpp-silero-vad`, audio.cpp's bundled
+    Silero 6.2 cut as `get_speech_timestamps`, not silero-vad on the v5 ONNX. No VAD rows on `99eabaac`/`e7ef0648`.
+  - **One model** (step 3): `engine-520-speech-one.series`, engine `e7ef06488d15` = engine-520-vad + `0053`. A speech
+    model's `vad_model` answers `VAD` beside it, so one entry answers transcript, diarization and vad. The
+    transcription is not cut by it, unlike parakeet-cpp's, and the load's log says so (§11.1).
+  - **VAD as the live entry answers it:** `engine-520-speech-vad62.series`, engine `2e4a80fb0fc3` = speech-one +
+    `0054` (inner 1052: the cut of `get_speech_timestamps`; the backend reads audio-cpp's eight options). Against
+    audio.cpp's own runtime on its bundled weights: 22 clips, 962 s, 287 segments identical in samples,
+    probabilities within 4.83e-6 (§11.2). Weights: silero-vad 6.2.0's ONNX through `tools/silero_vad_gguf.py`, or
+    parakeet.cpp's published `silero-vad-f32.gguf`, whose 16 kHz tensors are equal (RULE 1: nothing to convert).
+    Open: München's rows; moving the live entries needs the operator's word.
 
 ### 2026-12-08
 
@@ -76,7 +215,11 @@ measured (published figures disagree).
   - **B31, the studio add-on refused, carried as server `0015`.** Open WebUI keeps its sign-in in a cookie named
     `token`; cookies ignore ports, so it reached LocalAI's add-on check, which took any `token` cookie for a key.
     Now it refuses only a cookie that is a key of this server, or when that cannot be checked. Tree `53b00359`;
-    14 new Go specs. München reviews, builds 0001-0015 on ssd4 and installs it (standing word). For the operator to file.
+    14 new Go specs. For the operator to file.
+    **Live 2026-12-09 01:13Z** (München: image `04120e838a91`, v5.2.0-15-g4c45e87ef; auth 58/58, addons 138/138,
+    xsysinfo 200/200, pkg/model 342/342, core/config 1191 + 1 skipped). `Cookie: token=x` now meets the sign-in-off
+    lock, not `not_human_surface`. The lock still admits an install that names no host access, which studio's
+    manifest declares none of. The last check is the operator's own studio install from the browser.
 
 ### 2026-12-07
 
@@ -432,6 +575,17 @@ measured (published figures disagree).
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
   The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
+- **LIVE since 2026-12-11 07:47Z: LocalAI server 0019, THE CARD GATE RESTORED** (`v520/server-card-gate.series`, tree
+  `fdbfa5d1`; image `88e0fc20de50`, `v5.2.0-19-gb356875e7`; the operator approved restoring it). The v5.2.0 port had
+  dropped staged/0053, so from that switch until this one a load that Louise does not make could page a model that
+  was computing (v520/README.md, "The card gate restored").
+  - München: `pkg/model` 360 of 360 under `-race`, vet clean, `core/config` passes; the embedding check before and
+    after the swap was OK.
+  - Card check 3 passed. While the resident decoded, the twin waited 1 m 56 s at the gate, then loaded and answered
+    200. The decode and the rerank answered 200. No GT reset.
+  - Runs 1 and 2 failed on the test script, not on 0019: the test server's host floor stayed at 12,288 MiB, so the
+    twin was refused cleanly with `no_room_on_device` after the gate.
+  - Rollback: image `27a992072e6e` (server 0018), kept.
 - **LIVE since 2026-12-06 08:12:42Z: engine `54b5ded537bc` (`engine-qwen4-launches.series`) FOR EVERY LLAMA.CPP MODEL,
   GRAPHS ON FOR THE 35B, WITH LOCALAI 0053: A LOAD WAITS FOR THE CARD** (qwen4.md, "Both done"; the operator: "Both,
   0053 then the swap").
@@ -2001,7 +2155,8 @@ measured (published figures disagree).
   how to proceed": installed, no bench.
 - **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
   11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
-  word, R1 again, the 0036 card test.
+  word, R1 again, the 0036 card test. (2026-12-09: the operator's "B", 14 → 6 GiB, for gutenberg's scan — scheduling-log.md;
+  R1 again with it.)
 - **LIVE since 2026-11-29 13:59Z: engine `2730aa92d06d` (`engine-memory.series`: engine-pace + 0041), OUT OF DEVICE MEMORY IS
   A REFUSAL** (docs/notes/out-of-memory-refusal.md; the operator: "Yes to all three"). München's swap pass ended 14:31:44Z:
   "engine louise-sycl-f16-llama-cpp-2730aa92d06d-stack-7c301a7ba437 live with the vega-louise-llama-cpp package at 1ac1ecc;

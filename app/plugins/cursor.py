@@ -25,6 +25,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from .base import ScanStopped
+
 
 def load(state_dir: Path | None, plugin: str) -> dict:
     if state_dir is None:
@@ -549,6 +551,13 @@ class Progress:
     def _stop(self):
         return getattr(self.state, "stop", None)
 
+    def _heard(self) -> None:
+        """The scan's stop, heard per unchanged container (`unchanged`,
+        `DiscoverState.stopped`): a walk over them yields no ref to hear it at."""
+        stop = self._stop()
+        if stop is not None and stop.is_set():
+            raise ScanStopped()
+
     def _entry(self, k: str, path: Path):
         entry = self.cursor.get(k)
         return entry if entry is not None else self.cursor.get(path.name)
@@ -721,7 +730,19 @@ class Progress:
     def unchanged(self, path: Path) -> bool:
         """Whether `path` holds the bytes the cursor recorded (above, "THE
         CONTENT RULE"): its stat and stamp say when to look, its digest
-        whether it changed, and the scrub looks again within VERIFY_S."""
+        whether it changed, and the scrub looks again within VERIFY_S.
+
+        A container found unchanged yields no ref, and the orchestrator hears
+        the scan's stop only at a ref: so an unchanged one raises
+        `ScanStopped` once the stop is set (`_heard`). A changed one is left to
+        its refs, where the stop is heard as before (2026-12-12: gutenberg's
+        scan of 79k unchanged books walked on 90 s past SIGTERM)."""
+        same = self._unchanged(path)
+        if same:
+            self._heard()
+        return same
+
+    def _unchanged(self, path: Path) -> bool:
         k = key(path, self.root)
         entry = self._entry(k, path)
         if entry is None:

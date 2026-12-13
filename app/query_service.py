@@ -250,7 +250,7 @@ def book_ids_for(filters: dict | None):
 def run_search(collection_names: list[str] | None, query: str, k: int, mode: str,
                translate: bool, verify: bool = False,
                rerank_depth: int = retrieval.RERANK_TOP_N,
-               all_languages: bool = False, private: bool = False,
+               all_languages: bool | str = False, private: bool = False,
                filters: dict | None = None, show_in: str | None = None,
                as_of: int | None = None, annotations: list[str] | None = None,
                kind: str = "all") -> dict:

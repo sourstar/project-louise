@@ -544,11 +544,10 @@ def _predecessor_hashes(root: Path, pid: str, sid: str, records: Sequence[dict])
     per-part cache (`possession.part_records`, once per part root). None
     when the predecessor is not held here (nothing can say what changed).
     Asked only for a part a predecessor's fileless row overlaps."""
-    from app.hold import seed
     from app.share import possession
     try:
         pname, _pcodex = col.resolve(Path(root), pid)
-        snap = seed.latest_snapshot(Path(root), pname)
+        snap = possession.newest_snapshot(root, pname)
     except Exception:   # noqa: BLE001 — not held, or no snapshot: unknown
         return None
     keys = sorted(_uid_key(r["uid"]) for r in records)

@@ -89,14 +89,14 @@ def current_snapshot(shard_dir: Path) -> sn.Snapshot | None:
 
 #: shard tree -> (newest snapshot file, its stamp, the Snapshot: its header,
 #: the delta never read in it)
-_SNAPS: "OrderedDict[str, tuple[str, tuple[int, int, int], sn.Snapshot]]" = OrderedDict()
+_SNAPS: "OrderedDict[str, tuple[str, tuple[int, int, int, int], sn.Snapshot]]" = OrderedDict()
 _SNAPS_MAX = 32
 _snaps_lock = threading.Lock()
 #: (shard tree, file, stamp) -> the lock its one loader holds (single flight)
 _loading: dict[tuple, threading.Lock] = {}
 
 
-def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int]] | None:
+def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int, int]] | None:
     d = Path(shard_dir) / "snapshots"
     try:
         ids = sorted(p.name[:-5] for p in d.glob("*.json") if not p.name.endswith(".sig.json"))
@@ -106,7 +106,7 @@ def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int]] | None:
         st = path.stat()
     except OSError:
         return None
-    return path, (st.st_ino, st.st_size, st.st_mtime_ns)
+    return path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)   # `cursor.full_stat`
 
 
 def _held(key: str, path: Path, stamp) -> sn.Snapshot | None:
@@ -124,7 +124,7 @@ def _covers(entry, path: Path, stamp) -> bool:
     the caller's stat was taken before a re-stamp, and loading what it saw
     would put an older entry over a newer one, and the next caller would
     load the newer again (measured: 5–7 loads for 3 re-stamps)."""
-    held_path, (ino, size, mtime), _snap = entry
+    held_path, (ino, size, mtime, _ctime), _snap = entry
     return held_path == str(path) and (entry[1] == stamp or (ino == stamp[0] and mtime > stamp[2]))
 
 
@@ -296,6 +296,9 @@ def serves(collection, member_name: str) -> bool:
     member — terms, validation, the slicing map, calibration, seals — is always served: it is
     what any fetcher needs before a slice is of use to it."""
     from app.share import holdings
+    from app.rage import origin_only
+    if origin_only.refusal(collection, member_name) is not None:
+        return False                     # RAGE's gate: never handed on, whatever the narrowing (04 §4.4)
     kind = holdings.kind_of(member_name)
     if kind in holdings.WHOLE_KINDS:
         return True
@@ -632,6 +635,42 @@ def wants_serving(collection) -> bool:
     if getattr(codex, "privacy", "public") != "public":
         return False
     return copy_state.of(collection).in_use
+
+
+def refusal(collection, member_name: str | None = None) -> str | None:
+    """Why this peer does not give `collection` — or, with `member_name`,
+    that member of it — to another peer; None when it does. THE resolution
+    the paths that hand a collection's content out ask: the digest (what is
+    announced, app/share/gossip.py) and the pull answer (a part patch,
+    app/share/messages.py), beside the worker's live seeding set
+    (app/acquire/seeding.py), so what is announced, seeded and answered
+    cannot differ (04 §4.2: "announcing what you do not serve would be a
+    lie"). In order: the share itself (`wants_serving`: share = true, half
+    precision or better, public, in use); this peer's acknowledgement of a
+    yellow or red collection's terms (04 §4.4: "a sharer without one does
+    not announce or serve the gated members"; invariant 9, resolved by
+    app/licensing.py and nowhere else); the narrowing of `share
+    --slices/--kinds` for a member (`serves`). Found 2026-12-11: a pull for
+    a part patch was answered with a red collection's record lines whatever
+    the sharer's acknowledgement, `share` flag or narrowing, and the digest
+    named an unacknowledged collection's members the seeder withheld."""
+    from app import licensing
+    if not wants_serving(collection):
+        return "not shared from this peer (share, precision, privacy or copy not in use)"
+    try:
+        missing = licensing.state_for(collection) == licensing.MISSING
+    except Exception:   # noqa: BLE001 — a gate error withholds, never serves
+        missing = True
+    if missing:
+        return "its terms are not acknowledged on this peer (04 §4.4)"
+    if member_name is not None:
+        from app.rage import origin_only
+        why = origin_only.refusal(collection, member_name)   # RAGE's gate (04 §4.4)
+        if why is not None:
+            return why
+    if member_name is not None and not serves(collection, member_name):
+        return f"{member_name} is narrowed out by share --slices/--kinds (04 §4.3)"
+    return None
 
 
 #: (thread, manifest path) -> the connection this thread keeps for an

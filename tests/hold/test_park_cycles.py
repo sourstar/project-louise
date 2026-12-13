@@ -936,6 +936,9 @@ def test_the_request_itself_brings_a_parked_model_back_for_the_gate(localai, mon
     monkeypatch.setattr(model_evict, "load_ended", lambda server, model, ok: ended.append((model, ok)))
     with model_load.returns_on_request():
         assert model_load.ensure_loaded(S, M, lambda bound: warmed.append(bound), caller="gate") is None
+        assert ended == [], "its room is held until the request that brings it back has been answered " \
+                            "(München's review of dc32926a, A: a second return read the host with this one's " \
+                            "page not counted)"
     assert (roomed, warmed) == ([M], []), "room as for its load, and no warm"
     assert ended == [(M, True)], "a room made by paging is not kept for a load nobody ends"
     model_load.ensure_loaded(S, M, lambda bound: warmed.append(bound) or SimpleNamespace(status_code=200),

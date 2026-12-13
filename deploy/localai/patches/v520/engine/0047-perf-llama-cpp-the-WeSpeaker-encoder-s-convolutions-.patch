@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 14:15:46 +0000
+Subject: [PATCH] perf(llama-cpp): the WeSpeaker encoder's convolutions as
+ im2col by default, 6.4 times faster on an Arc B70
+
+Carried as a llama.cpp patch beside the others
+(patches/1049-voicedetect-im2col-default.patch), after 1048.
+
+The speaker encoder (1048) used the direct convolution and offered
+im2col + mul_mat behind LLAMA_VOICEDETECT_IM2COL=1. On an Intel Arc B70
+(SYCL), a 3 s clip: im2col 15.6 ms, direct 100.0 ms, the embeddings at
+cosine 0.9999995. im2col is the default now; LLAMA_VOICEDETECT_IM2COL=0
+takes the direct convolution, which reproduces voice-detect.cpp's
+arithmetic.
+
+The price: the compute buffer is about 2.5 times the direct one's (both
+grow with the clip: 172.9 MiB against 68.7 for 23 s), and a verification
+distance moves by about 1e-4 from voice-detect.cpp's (0.197163 against
+0.197081). The names and the profiles of a diarization do not change.
+
+Checked on a CPU (4 threads): 149 ms against 183 for 3 s, 1,112 against
+1,431 for 23 s; test-speaker passes with either path. The inner patch
+says each measurement.
+
+Assisted-by: Claude Code
+---
+ .../1049-voicedetect-im2col-default.patch     | 60 +++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1049-voicedetect-im2col-default.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1049-voicedetect-im2col-default.patch b/backend/cpp/llama-cpp/patches/1049-voicedetect-im2col-default.patch
+new file mode 100644
+index 0000000..91517f2
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1049-voicedetect-im2col-default.patch
+@@ -0,0 +1,60 @@
++model: voicedetect - im2col by default, the direct convolution kept as a switch
++
++The WeSpeaker ResNet34 encoder (1048) computed its convolutions with
++ggml_conv_2d_direct and offered im2col + mul_mat behind
++LLAMA_VOICEDETECT_IM2COL=1. Measured on an Intel Arc B70 (SYCL), a 3 s
++clip, warm, median of 5: im2col 15.6 ms, direct 100.0 ms, the two
++embeddings at cosine 0.9999995. im2col is now the default;
++LLAMA_VOICEDETECT_IM2COL=0 takes the direct convolution.
++
++The price is memory and the last digits. Both compute buffers grow with
++the clip, im2col's about 2.5 times the direct one's (CPU: 22.4 MiB
++against 8.9 MiB for 3 s, 172.9 against 68.7 for 23 s, 451.2 against
++179.4 for 60 s). The direct convolution reproduces voice-detect.cpp's
++arithmetic (cosine 1.00000000); im2col reorders the sums, and the
++embedding minus the model's mean embedding carries the difference to
++cosine 0.9999989, so a verification distance moves by about 1e-4
++(0.197163 against 0.197081 on voice-detect's clips).
++
++Checked: CPU build (g++, Release), 4 threads, best of 3: 3 s 149 ms
++against 183 ms direct, 23 s 1,112 against 1,431, 60 s 3,426 against
++3,660; each path gives the same bytes on every run. test-speaker
++passes with either path.
++The inner patch applies with patch -p1 after 1048.
++---
++diff --git a/src/models/voicedetect.cpp b/src/models/voicedetect.cpp
++index 74806bd5..bd0943a4 100644
++--- a/src/models/voicedetect.cpp
+++++ b/src/models/voicedetect.cpp
++@@ -15,8 +15,8 @@
++ // - temporal statistics pooling: per (channel, frequency) the mean and the unbiased standard deviation over time;
++ // - the embedding: seg_1 (a linear map with a bias) minus the mean embedding. The L2 normalisation is the host's.
++ //
++-// The convolutions are ggml_conv_2d_direct (GGML_OP_CONV_2D): its memory is the activations', where an im2col's
++-// grows with the clip by nine times the input channels.
+++// The convolutions are ggml_conv_2d (im2col + mul_mat), which every backend runs as its matrix multiplication; see
+++// voicedetect_im2col below for the direct convolution kept beside it.
++ 
++ static ggml_tensor * voicedetect_meta(const llama_model_loader & ml, const std::string & name) {
++     ggml_tensor * t = ml.get_tensor_meta(name.c_str());
++@@ -115,13 +115,16 @@ std::unique_ptr<llm_graph_context> llama_model_voicedetect::build_arch_graph(con
++     return std::make_unique<graph>(params, *this);
++ }
++ 
++-// LLAMA_VOICEDETECT_IM2COL=1 takes ggml_conv_2d (im2col + mul_mat) instead: on 4 CPU threads it is 24 % faster
++-// (134 ms against 176 ms for a 3 s clip) at cosine 0.9999989 to voice-detect.cpp, where the direct conv gives
++-// 1.0000000, and its scratch grows with the clip. Which one a card runs faster is measured there.
+++// im2col + mul_mat by default; LLAMA_VOICEDETECT_IM2COL=0 takes ggml_conv_2d_direct (GGML_OP_CONV_2D) instead.
+++// Measured, a 3 s clip, warm, median: on an Intel Arc B70 (SYCL) 15.6 ms against 100.0 ms direct, the two at cosine
+++// 0.9999995 to each other; on 4 CPU threads 149 ms against 183 ms (1,112 against 1,431 for 23 s), at cosine
+++// 0.9999989 to voice-detect.cpp where the direct conv gives 1.0000000. The price is memory: both compute buffers grow
+++// with the clip, im2col's about 2.5 times the direct one's (CPU: 22.4 MiB against 8.9 MiB for 3 s, 172.9 against
+++// 68.7 for 23 s, 451.2 against 179.4 for 60 s).
++ static bool voicedetect_im2col() {
++     static const bool on = [] {
++         const char * e = getenv("LLAMA_VOICEDETECT_IM2COL");
++-        return e != nullptr && e[0] == '1';
+++        return e == nullptr || e[0] != '0';
++     }();
++     return on;
++ }
+-- 
+2.43.0
+

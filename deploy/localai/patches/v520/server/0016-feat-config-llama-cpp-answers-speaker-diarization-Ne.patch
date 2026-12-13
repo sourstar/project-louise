@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 12:09:49 +0000
+Subject: [PATCH] feat(config): llama-cpp answers speaker diarization
+ (Nemotron-3-Diarization)
+
+A llama-cpp build whose llama.cpp reads parakeet.cpp's
+Nemotron-3-Diarization GGUF (architecture "parakeet") serves the Diarize
+RPC for it. The backend's capability entry now lists MethodDiarize and
+UsecaseDiarization, so a model with
+
+    backend: llama-cpp
+    known_usecases: [diarization]
+
+is offered by /v1/audio/diarization and the UI. The default usecase stays
+chat: a llama-cpp model that does not declare diarization is never picked
+for it. A build without the architecture refuses the file at load, as an
+unknown architecture.
+
+Tests (core/config/backend_capabilities_test.go, "llama-cpp
+diarization"): the backend advertises the usecase and the method, and
+IsValidUsecaseForBackend accepts it; the defaults are still chat; a model
+that declares known_usecases: [diarization] has the diarization usecase
+and not chat.
+go test -tags nosqlite,purego_utp ./core/config/ passes.
+
+Assisted-by: Claude Code
+---
+ core/config/backend_capabilities.go      | 11 ++++++++---
+ core/config/backend_capabilities_test.go | 25 ++++++++++++++++++++++++
+ 2 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/core/config/backend_capabilities.go b/core/config/backend_capabilities.go
+index 313b91fa5..2fc63014c 100644
+--- a/core/config/backend_capabilities.go
++++ b/core/config/backend_capabilities.go
+@@ -333,16 +333,21 @@ var BackendCapabilities = map[string]BackendCapability{
+ 	// the TTS models declare known_usecases: [tts]. VoiceCloning is likewise
+ 	// narrowed per model in VoiceCloningForModel, since the vast majority of
+ 	// llama-cpp models in the gallery are text LLMs that clone nothing.
++	// Diarization: a build whose llama.cpp reads parakeet.cpp's
++	// Nemotron-3-Diarization GGUF (architecture "parakeet") answers Diarize for
++	// it, and only Diarize; such a model declares known_usecases:
++	// [diarization]. A build without it refuses the file at load, as an
++	// unknown architecture.
+ 	"llama-cpp": {
+ 		LoadsLocalModelFile: true,
+ 		GRPCMethods: []GRPCMethod{MethodPredict, MethodPredictStream, MethodEmbedding, MethodTokenizeString, MethodScore, MethodTTS, MethodTTSStream,
+-			MethodAudioTranscription, MethodAudioToAudioStream},
++			MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize},
+ 		PossibleUsecases: []string{UsecaseChat, UsecaseCompletion, UsecaseEdit, UsecaseEmbeddings, UsecaseTokenize, UsecaseVision, UsecaseScore, UsecaseDecisions, UsecaseTTS,
+-			UsecaseTranscript, UsecaseRealtimeAudio},
++			UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization},
+ 		DefaultUsecases: []string{UsecaseChat},
+ 		AcceptsImages:   true, // requires mmproj
+ 		VoiceCloning:    referenceVoiceCloning(),
+-		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, and LFM3-Audio speech recognition, text-to-speech and speech-to-speech",
++		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, LFM3-Audio speech recognition, text-to-speech and speech-to-speech, and Nemotron-3-Diarization speaker diarization",
+ 	},
+ 	// privacy-filter is the standalone GGML engine (backend/cpp/privacy-filter,
+ 	// wrapping privacy-filter.cpp) for the openai-privacy-filter PII/NER token
+diff --git a/core/config/backend_capabilities_test.go b/core/config/backend_capabilities_test.go
+index bc8e5ce51..6c0feda64 100644
+--- a/core/config/backend_capabilities_test.go
++++ b/core/config/backend_capabilities_test.go
+@@ -163,6 +163,31 @@ var _ = Describe("nemo-speech-cpp capabilities", func() {
+ 	})
+ })
+ 
++// llama-cpp serves parakeet.cpp's Nemotron-3-Diarization GGUF on a build whose
++// llama.cpp reads it (architecture "parakeet"): the model declares
++// known_usecases: [diarization] and the route's model filter, the usecase
++// filters of the UI and the Diarize RPC must all see it. Defaults stay chat.
++var _ = Describe("llama-cpp diarization", func() {
++	It("advertises the diarization usecase and the Diarize RPC that serves it", func() {
++		capability := GetBackendCapability("llama-cpp")
++		Expect(capability).NotTo(BeNil())
++		Expect(capability.PossibleUsecases).To(ContainElement(UsecaseDiarization))
++		Expect(capability.GRPCMethods).To(ContainElement(MethodDiarize))
++		Expect(IsValidUsecaseForBackend("llama-cpp", UsecaseDiarization)).To(BeTrue())
++	})
++
++	It("still defaults to chat", func() {
++		Expect(DefaultUsecasesForBackendCap("llama-cpp")).To(Equal([]string{UsecaseChat}))
++	})
++
++	It("answers a diarization request for a model that declares it", func() {
++		flags := FLAG_DIARIZATION
++		cfg := &ModelConfig{Backend: "llama-cpp", KnownUsecases: &flags}
++		Expect(cfg.HasUsecases(FLAG_DIARIZATION)).To(BeTrue())
++		Expect(cfg.HasUsecases(FLAG_CHAT)).To(BeFalse())
++	})
++})
++
+ var _ = Describe("MLX embedding capabilities", func() {
+ 	It("does not advertise RPCs that the backends return as unimplemented", func() {
+ 		for _, name := range []string{"mlx", "mlx-distributed", "mlx-vlm"} {
+-- 
+2.43.0
+

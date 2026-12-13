@@ -190,3 +190,32 @@ def test_the_dump_build_lands_a_unit_lacking_a_named_part_and_leaves_it_to_the_a
     assert [c for _l, c, _f in eurlex_dump.incomplete_due(corpus, {"it"})] == [CELEX]
     # (the fixture's tree lists neither annex, so the build lands neither)
     assert {"part": A2, "why": "absent"} in _record(corpus).origin_gaps
+
+
+def test_a_newer_dump_re_forms_a_held_unit_not_whole_instead_of_the_api(tmp_path, serial):
+    """Review of a16acea1, bulk first: a held unit NOT WHOLE (here its body a
+    TIFF under the body's name) was always left to Cellar's API, even when the
+    dump read now dates it LATER than the copy held and gives it right. It is
+    landed from that dump (as a refresh), and is then whole."""
+    import json
+    import re
+    import zipfile
+    from tests.test_eurlex_package import UUID
+    held_tree = (FX / MTD).read_bytes()
+    newer_mtd = re.sub(rb"2014-04-18T20:51:32\.\d+\+02:00", b"2026-11-20T10:00:00.000+01:00", held_tree)
+    corpus = tmp_path / "corpus"
+    unit = _unit(corpus, {**_items(FX), BODY: b"II*\x00" + b"\x00" * 64,
+                          rdf.TREE_FILE: _scoped(held_tree)})
+    assert not eurlex_dump.judge_unit(unit, "it", CELEX)["whole"]
+    folder = tmp_path / "dump" / "datadump-it"
+    folder.mkdir(parents=True)
+    (folder / "datadump.json").write_text(json.dumps({"language": "it", "created": "2026-11-25T01:00:00+01:00"}))
+    with zipfile.ZipFile(folder / "LEG_IT_FMX.zip", "w") as z:
+        for n, b in _items(FX).items():
+            z.writestr(f"{UUID}/fmx4/{n}", b)
+    with zipfile.ZipFile(folder / "LEG_MTD.zip", "w") as z:
+        z.writestr(f"{UUID}/tree_non_inferred.rdf", newer_mtd)
+    got = eurlex_dump.build(tmp_path / "dump", corpus, ["it"], log=lambda m: None)["it"]
+    assert got["refreshed"] == 1 and not got.get("dump-not-its-name"), got
+    assert eurlex_dump.judge_unit(unit, "it", CELEX)["whole"], "landed whole from the newer dump"
+    assert [c for _l, c, _f in eurlex_dump.incomplete_due(corpus, {"it"})] == [], "nothing left to the API"

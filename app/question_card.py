@@ -25,9 +25,10 @@ module is what the card does about it, on both sides:
   text-to-speech model goes only if the query encoders cannot fit even with
   what the question does not use given back (spec 3). After it the answer's
   missing models are loaded behind, in the order the answer meets them —
-  chat, the translation model (not for a reader who chose Speed), text to
-  speech, the rerankers — and a query encoder goes only if they need its
-  room, the largest first (spec 4).
+  chat, the translation model (under Speed too since 2026-12-12), text to
+  speech, the rerankers (under Speed, Speed's own:
+  `collections.reranker_used`) — and a query encoder goes only if they
+  need its room, the largest first (spec 4).
 
 THE OLDEST REAL USE GOES FIRST (operator, 2026-11-16: "some embedders have
 not been used in a long time; those ones shall always be evincted instead of
@@ -78,7 +79,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-from app import model_load, model_pins
+from app import model_load, model_pins, query_trace, question_chain
 
 #: a busy encoder LocalAI refused to stop is asked again this many times …
 UNLOAD_TRIES = 4
@@ -301,8 +302,11 @@ def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
         from app import model_evict
         # a busy model the question does not use gives way too (operator, 2026-12-07:
         # "the query should have the highest priority"; model_evict.make_room `preempt`)
-        # (and every model this process's questions asked for: a second person's busy one stays)
-        keep = set(protect) | (model_evict.question_asked(server, None) or set())
+        # (and every model this process's questions asked for: a second person's busy one stays;
+        # and every model of a question's chain: a finished stage's gives way to a LOAD, parked or
+        # paged as it orders, never stopped by this room, which stops what it takes — item 3)
+        keep = (set(protect) | (model_evict.question_asked(server, None) or set())
+                | question_chain.models())
         return bool(model_evict.make_room(server, need=need, horizon=time.time(), for_what=for_what,
                                           protect=keep, preempt=True).fits)
     except Exception:   # noqa: BLE001 — the spec's order then
@@ -312,13 +316,15 @@ def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
 def _answer_models(collections: Iterable[Any], *, speed: bool
                    ) -> list[tuple[str, tuple[str, str], Callable[[], object]]]:
     """(role, (server, model), warm) of what the answer meets, in that order:
-    chat, the translation model (not under Speed), text to speech, the
-    rerankers of the question's collections."""
+    chat, the translation model, text to speech, the
+    rerankers of the question's collections — under Speed, the ones Speed
+    reranks with (`collections.reranker_used`)."""
     from app import collections as collections_mod, config, llm, retrieval, translate
     out: list[tuple[str, tuple[str, str], Callable[[], object]]] = []
     if config.CHAT_URL and config.CHAT_MODEL:
         out.append(("chat", (model_load.server_of(config.CHAT_URL), config.CHAT_MODEL), llm.warm))
-    if not speed and config.TRANSLATE_URL and config.TRANSLATE_MODEL:
+    # the translation model under Speed too (operator, 2026-12-12)
+    if config.TRANSLATE_URL and config.TRANSLATE_MODEL:
         out.append(("translation", (model_load.server_of(config.TRANSLATE_URL), config.TRANSLATE_MODEL),
                     translate.warm))
     tts = _tts()
@@ -328,7 +334,7 @@ def _answer_models(collections: Iterable[Any], *, speed: bool
     seen: set[tuple[str, str]] = {key for _r, key, _w in out}
     for c in collections:
         try:
-            r = collections_mod.reranker_for(c)
+            r = collections_mod.reranker_used(c, speed=speed)
         except Exception:   # noqa: BLE001 — none declared
             continue
         if r is not None and r.url and r.model:
@@ -337,6 +343,76 @@ def _answer_models(collections: Iterable[Any], *, speed: bool
                 seen.add(key)
                 out.append(("reranker", key, lambda r=r: retrieval._warm_reranker(r)))
     return out
+
+
+def _park(server: str, model: str) -> int | None:
+    """A FINISHED STAGE'S MODEL PARKED, where LocalAI says it parks, it is
+    not parked already, and its run is admitted to park
+    (`model_evict._may_park`): the bytes that left the card. None: left
+    loaded, for the driver to page when a load needs the room."""
+    from app import model_evict
+    if model not in model_load.parks(server) or model in model_load.parked(server):
+        return None
+    if not model_evict._may_park(server, model):
+        return None
+    how, moved = model_load.park(server, model)
+    if how != model_load.PARKED:
+        return None
+    return moved or model_load.size_vram(server, model) or 0
+
+
+# ---- the question's chain (app/question_chain.py) --------------------------------
+
+def heard_models() -> list[tuple[tuple[str, str], Callable[[], object]]]:
+    """((server, model), warm) of a spoken question's first stage: the
+    microphone's voice activity model, then speech to text."""
+    try:
+        from app import resident, voice
+        s, url = voice.settings_or_none(), voice.server()
+    except Exception:   # noqa: BLE001 — no speech configured
+        return []
+    if s is None or not url:
+        return []
+    return [((model_load.server_of(url), m), resident._speech_warm(url, m, kind, role))
+            for m, kind, role in ((s.vad_model, "vad", "voice activity"), (s.stt_model, "stt", "speech to text"))
+            if m]
+
+
+def chain_search(owner: str, collections: Iterable[Any], *, speed: bool = False) -> None:
+    """The question of `owner` is at its search (app/question_chain.py): the
+    search's models in the order it meets them (`_plan`, the answer's and
+    the voice's left for their stages), the answer's chat and the voice
+    ahead. Never raises."""
+    try:
+        cols = list(collections)
+        plan = _plan(cols, speed=speed)
+        search = [(key, warm) for role, key, warm in plan if role in ("chat", "translation", "query encoder",
+                                                                      "reranker")]
+        ahead = {"answer": [(key, warm) for role, key, warm in plan if role == "chat"],
+                 "voice": [(key, warm) for role, key, warm in plan if role == "text to speech"]}
+        question_chain.step(owner, "search", search, ahead)
+    except Exception:   # noqa: BLE001, S110 — no chain: today's protection
+        pass
+
+
+def chain_answer(owner: str) -> None:
+    """The question of `owner` is writing its answer (chat), the voice next."""
+    try:
+        from app import config, llm
+        chat = ([((model_load.server_of(config.CHAT_URL), config.CHAT_MODEL), llm.warm)]
+                if config.CHAT_URL and config.CHAT_MODEL else [])
+        tts = _tts()
+        voice = [(tts, None)] if tts is not None else []
+        question_chain.step(owner, "answer", chat, {"voice": voice})
+    except Exception:   # noqa: BLE001, S110 — no chain: today's protection
+        pass
+
+
+def chain_voice(owner: str) -> None:
+    """The question of `owner` is read aloud (text to speech)."""
+    tts = _tts()
+    if tts is not None:
+        question_chain.step(owner, "voice", [(tts, None)])
 
 
 # ---- ahead of the stage ----------------------------------------------------------
@@ -553,8 +629,9 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
                     _ahead_flying[key] = size
                 room -= size                  # this beat's own, in flight or already done
                 now.add(key)
-                t = threading.Thread(target=_warm_ahead, args=(key, warm), name=f"question-ahead-{key[1]}",
-                                     daemon=True)
+                # the admin's question it loads for, its asks noted as made ahead (app/query_trace.py)
+                t = threading.Thread(target=query_trace.ahead(_warm_ahead), args=(key, warm),
+                                     name=f"question-ahead-{key[1]}", daemon=True)
                 mine.append(t)
                 ahead.loads.append(t)
                 todo.pop(0)
@@ -569,6 +646,7 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
             if todo and ahead.wait(every):
                 break
 
+    run = query_trace.ahead(run)      # ahead of the stages, in this thread or its own
     if not background:
         run()
         return ahead
@@ -674,24 +752,33 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
                 if one:
                     encoders = [one[-1]]
             gone = []
+            # A FINISHED STAGE'S MODEL IS NEVER STOPPED FOR BEING DONE (operator, 2026-12-10, item 3: "Both:
+            # parked where possible, else paged"; app/question_chain.py): with a person's question's chain
+            # live, a query encoder is parked where its run is admitted, else left loaded, unprotected, for
+            # the answer's own load to page (or, where the mode does not page, to stop as any load of it)
+            chained = question_chain.live()
             for s, m in encoders:
                 if need is not None and need <= 0:
                     break
                 try:
-                    if model_load.unload(s, m):
+                    gave = _park(s, m) if chained else (
+                        (model_load.size_vram(s, m) or 0) if model_load.unload(s, m) else None)
+                    if gave is not None:
                         gone.append(m)
                         if need is not None:
-                            need -= model_load.size_vram(s, m) or 0
+                            need -= gave
                 except Exception:   # noqa: BLE001 — left to the reclaimer
                     pass
             if gone:
-                _say("info", f"question: query encoder(s) {', '.join(gone)} unloaded after the search — "
+                _say("info", f"question: query encoder(s) {', '.join(gone)} "
+                             f"{'parked' if chained else 'unloaded'} after the search — "
                              f"the answer's {', '.join(k[1] for _r, k, _w in missing)} need the room")
         for _role, _key, warm in missing:
             try:
                 warm()
             except Exception:   # noqa: BLE001 — loaded at its first request instead
                 pass
+    run = query_trace.ahead(run)      # the answer's models, ahead of the answer
     if not background:
         run()
         return None

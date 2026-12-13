@@ -1,0 +1,922 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:47:59 +0000
+Subject: [PATCH] feat(llama-cpp): VAD answers as audio-cpp's bundled
+ silero_vad
+
+The gallery's VAD model that needs no download, audio-cpp-silero-vad,
+runs audio.cpp's Silero VAD: silero-vad 6.2's weights (its
+silero_vad_16k.safetensors holds the same 16 kHz tensors as silero-vad
+6.2.0's silero_vad.onnx) and the cut of silero-vad's
+get_speech_timestamps. The previous commits answered as the silero-vad
+backend does (silero-vad-go's Detector), which reads no partial window,
+keeps speech of any length and leaves the end of speech still going on
+at 0.
+
+This makes VAD answer as audio-cpp does:
+- llama.cpp patch 1052: every window, the last completed with zeros,
+  and the cut of get_speech_timestamps (speech of 250 ms or less
+  dropped, speech past max_speech_duration_s split at its longest
+  silence, padding shared between close segments and kept within the
+  audio, speech still going on ending at the audio's end), in samples;
+- the options read as audio-cpp reads them, with or without "session.":
+  threshold, min_speech_duration_ms, max_speech_duration_s,
+  min_silence_duration_ms, speech_pad_ms, neg_threshold,
+  min_silence_at_max_speech_ms, use_max_poss_sil_at_max_speech. A value
+  that does not parse fails the load; other keys (family, backend) are
+  ignored;
+- short audio is answered, not refused, as audio.cpp answers it;
+- the segments in seconds as audio-cpp gives them (samples / 16000 as a
+  float).
+
+Checked against audio.cpp's own Silero runtime (f7698a7c, CPU) on 22
+clips (962 s, 287 segments): every segment identical in samples,
+probabilities within 4.8e-6. End to end through the gRPC server: the
+defaults on every clip, short audio (0 to 8037 samples), options with a
+3 s max speech (292 segments on 700 s), and a vad_model beside a speech
+recognizer, whose transcription and Diarize answers are unchanged.
+
+Tests: vad_reply_test (the options, the seconds); test-vad (the cut on
+hand-made probabilities, the window completed with zeros).
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/diarize_model.h         |   6 +-
+ backend/cpp/llama-cpp/grpc-server.cpp         |  41 +-
+ .../patches/1052-vad-speech-timestamps.patch  | 410 ++++++++++++++++++
+ backend/cpp/llama-cpp/prepare.sh              |   4 +-
+ backend/cpp/llama-cpp/transcribe_reply.h      |   4 +-
+ backend/cpp/llama-cpp/vad_reply.h             | 116 +++--
+ backend/cpp/llama-cpp/vad_reply_test.cpp      |  79 ++--
+ 7 files changed, 556 insertions(+), 104 deletions(-)
+ create mode 100644 backend/cpp/llama-cpp/patches/1052-vad-speech-timestamps.patch
+
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+index 1067677..9fe4ece 100644
+--- a/backend/cpp/llama-cpp/diarize_model.h
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -261,7 +261,7 @@ public:
+         return vad_ != nullptr ? diarize_outcome::ok : diarize_outcome::failed;
+     }
+ 
+-    // The speech segments of 16 kHz mono audio, cut as silero-vad-go cuts them, under hold()
++    // The speech segments of 16 kHz mono audio (in samples), cut as get_speech_timestamps cuts them, under hold()
+     diarize_outcome vad_locked(const float * pcm16k, size_t n, const common_vad_params & params,
+                                std::vector<common_vad_segment> & segs, std::string & err) {
+         if (vad_ == nullptr) {
+@@ -269,10 +269,10 @@ public:
+             return diarize_outcome::failed;
+         }
+         std::vector<float> probs;
+-        if (!common_vad_probs(vad_, pcm16k, common_vad_n_windows(n), probs, err)) {
++        if (!common_vad_probs(vad_, pcm16k, n, probs, err)) {
+             return diarize_outcome::failed;
+         }
+-        segs = common_vad_segments(probs, params);
++        segs = common_vad_segments(probs, n, params);
+         return diarize_outcome::ok;
+     }
+ #else
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index ac27761..54755c5 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -4268,8 +4268,8 @@ public:
+         }, &error_capture_data);
+ 
+ #if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_VAD
+-        // A Silero VAD model (general.architecture "silero_vad": the weights LocalAI's silero-vad backend runs, as a
+-        // GGUF) is held here too, alone (diarize_model.h), and answers VAD as silero-vad answers it (vad_reply.h).
++        // A Silero VAD model (general.architecture "silero_vad": the weights audio-cpp's bundled silero_vad runs, as a
++        // GGUF) is held here too, alone (diarize_model.h), and answers VAD as audio-cpp answers it (vad_reply.h).
+         if (common_vad_is_silero(params.model.path)) {
+             const std::vector<std::string> options(request->options().begin(), request->options().end());
+             std::string err = llama_grpc::vad_options_parse(options, vad_opts);
+@@ -4286,9 +4286,10 @@ public:
+                 result->set_success(false);
+                 return grpc::Status(code, err);
+             }
+-            LOG_INF("voice activity model loaded: %s (threshold %.3g, min_silence_duration_ms %d, speech_pad_ms %d): "
+-                    "it answers VAD\n", params.model.path.c_str(), vad_opts.threshold, vad_opts.min_silence_ms,
+-                    vad_opts.speech_pad_ms);
++            LOG_INF("voice activity model loaded: %s (threshold %.3g, min_speech_duration_ms %d, "
++                    "min_silence_duration_ms %d, speech_pad_ms %d, max_speech_duration_s %g): it answers VAD\n",
++                    params.model.path.c_str(), vad_opts.threshold, vad_opts.min_speech_ms, vad_opts.min_silence_ms,
++                    vad_opts.speech_pad_ms, vad_opts.max_speech_s);
+             load_progress.finish();
+             result->set_message("Loading succeeded");
+             result->set_success(true);
+@@ -4372,7 +4373,7 @@ public:
+             }
+             if (loaded == llama_grpc::diarize_outcome::ok && !vad_path.empty()) {
+ #if LOCALAI_HAS_VAD
+-                vad_opts = llama_grpc::vad_options(); // silero-vad's defaults
++                vad_opts = llama_grpc::vad_options(); // get_speech_timestamps' defaults
+                 loaded = diarizer.load_vad(vad_path, params.cpuparams.n_threads, err);
+                 if (loaded != llama_grpc::diarize_outcome::ok) {
+                     err = "vad_model " + vad_path + ": " + err;
+@@ -4423,7 +4424,7 @@ public:
+             }
+             if (diarizer.has_vad()) {
+                 with += ", with the voice activity model " + vad_path;
+-                answers += ", VAD (silero-vad's cut at its defaults; the transcription is not cut by it)";
++                answers += ", VAD (get_speech_timestamps' cut at its defaults; the transcription is not cut by it)";
+             }
+             LOG_INF("%s loaded: %s%s: it answers %s\n", recognizer ? "speech recognition model" : "speaker diarization model",
+                     params.model.path.c_str(), with.c_str(), answers.c_str());
+@@ -7772,10 +7773,10 @@ public:
+ #endif
+     }
+ 
+-    // VAD: the speech segments of 16 kHz mono samples, by a Silero VAD model, answered as LocalAI's silero-vad
+-    // backend answers for the same weights: silero-vad-go's windows and cut, the load's threshold,
+-    // min_silence_duration_ms and speech_pad_ms (silero-vad's defaults beside a speech model), the segments in
+-    // seconds, an end of 0 for speech still open when the audio ends. Requests run one at a time.
++    // VAD: the speech segments of 16 kHz mono samples, by a Silero VAD model, answered as LocalAI's audio-cpp
++    // backend answers for its bundled silero_vad: every window, the last completed with zeros, cut as silero-vad's
++    // get_speech_timestamps cuts (the load's options; its defaults beside a speech model), the segments in seconds,
++    // speech still open when the audio ends ending at its last sample. Requests run one at a time.
+     grpc::Status VAD(ServerContext* context, const backend::VADRequest* request, backend::VADResponse* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
+@@ -7787,13 +7788,15 @@ public:
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_VAD);
+         }
+         const size_t n = (size_t) request->audio_size();
+-        if (n < llama_grpc::VAD_MIN_SAMPLES) {
+-            return grpc::Status(grpc::StatusCode::UNKNOWN, llama_grpc::VAD_TOO_SHORT);
+-        }
+         common_vad_params params;
+-        params.threshold      = vad_opts.threshold;
+-        params.min_silence_ms = vad_opts.min_silence_ms;
+-        params.speech_pad_ms  = vad_opts.speech_pad_ms;
++        params.threshold                      = vad_opts.threshold;
++        params.min_speech_ms                  = vad_opts.min_speech_ms;
++        params.max_speech_s                   = vad_opts.max_speech_s;
++        params.min_silence_ms                 = vad_opts.min_silence_ms;
++        params.speech_pad_ms                  = vad_opts.speech_pad_ms;
++        params.neg_threshold                  = vad_opts.neg_threshold;
++        params.min_silence_at_max_speech_ms   = vad_opts.min_silence_at_max_speech_ms;
++        params.use_max_poss_sil_at_max_speech = vad_opts.use_max_poss_sil_at_max_speech;
+         std::vector<common_vad_segment> segs;
+         std::string err;
+         {
+@@ -7804,8 +7807,8 @@ public:
+         }
+         for (const common_vad_segment & seg : segs) {
+             backend::VADSegment * out = response->add_segments();
+-            out->set_start((float) seg.start);
+-            out->set_end((float) seg.end);
++            out->set_start(llama_grpc::vad_seconds(seg.start));
++            out->set_end(llama_grpc::vad_seconds(seg.end));
+         }
+         return grpc::Status::OK;
+ #else
+diff --git a/backend/cpp/llama-cpp/patches/1052-vad-speech-timestamps.patch b/backend/cpp/llama-cpp/patches/1052-vad-speech-timestamps.patch
+new file mode 100644
+index 0000000..3607cd9
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1052-vad-speech-timestamps.patch
+@@ -0,0 +1,410 @@
++common: vad - the cut of silero-vad's get_speech_timestamps
++
++Reads every window of the audio, the last one completed with zeros, and
++cuts speech as silero-vad's get_speech_timestamps does (silero-vad 6.x,
++src/silero_vad/utils_vad.py): speech of min_speech_ms or less dropped
++(250), speech longer than max_speech_s split at its longest silence,
++padding shared between close segments and kept within the audio, and
++speech still going on at the end ending at the audio's last sample.
++Segments are given in samples.
++
++common_vad_probs takes the audio's length in samples; common_vad_n_windows
++is gone.
++
++Checked against an independent C++ implementation of Silero VAD 6.2 at
++16 kHz on 22 clips (962 s, 287 segments): every segment identical in
++samples, probabilities within 4.8e-6.
++
++The inner patch applies with patch -p1 after 1051.
++---
++diff --git a/common/vad.cpp b/common/vad.cpp
++index 1ba12215..a13e7185 100644
++--- a/common/vad.cpp
+++++ b/common/vad.cpp
++@@ -12,6 +12,7 @@
++ #include <cstdio>
++ #include <cstring>
++ #include <memory>
+++#include <utility>
++ 
++ // Silero's 16 kHz geometry (src/silero_vad/utils_vad.py): a window of 512 new samples read with the 64 before it and
++ // reflect-padded by 64 on the right, a windowed DFT of 256 points every 128 samples (4 frames, 129 bins), four
++@@ -189,11 +190,8 @@ void common_vad_free(common_vad * vad) {
++     delete vad;
++ }
++ 
++-size_t common_vad_n_windows(size_t n) {
++-    return n > (size_t) VAD_CHUNK ? (n - VAD_CHUNK + VAD_CHUNK - 1)/VAD_CHUNK : 0;
++-}
++-
++-bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std::vector<float> & probs, std::string & err) {
+++bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_samples, std::vector<float> & probs, std::string & err) {
+++    const size_t n_windows = (n_samples + VAD_CHUNK - 1)/VAD_CHUNK;
++     probs.clear();
++     probs.reserve(n_windows);
++     std::vector<float> h(VAD_H, 0.0f), c(VAD_H, 0.0f), gates(4*VAD_H), gx, in;
++@@ -207,7 +205,7 @@ bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std
++             for (int k = 0; k < VAD_CTX; ++k) {
++                 x[k] = s >= (size_t) (VAD_CTX - k) ? pcm[s - VAD_CTX + k] : 0.0f;
++             }
++-            std::memcpy(x + VAD_CTX, pcm + s, VAD_CHUNK*sizeof(float));
+++            std::memcpy(x + VAD_CTX, pcm + s, std::min((size_t) VAD_CHUNK, n_samples - s)*sizeof(float)); // zeros after
++             for (int k = 0; k < VAD_RPAD; ++k) {
++                 x[VAD_CTX + VAD_CHUNK + k] = x[VAD_CTX + VAD_CHUNK - 2 - k]; // torch's reflect: the edge sample not repeated
++             }
++@@ -266,34 +264,123 @@ bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std
++     return true;
++ }
++ 
++-std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, const common_vad_params & p) {
++-    const int SR = 16000, W = VAD_CHUNK;
++-    const int min_silence = p.min_silence_ms*SR/1000;
++-    const int pad         = p.speech_pad_ms*SR/1000;
++-    const float low = p.threshold - 0.15f;
++-    std::vector<common_vad_segment> segs;
++-    int  curr = 0, temp_end = 0;
+++std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, size_t n_samples,
+++                                                    const common_vad_params & p) {
+++    // get_speech_timestamps' loop, line for line, in samples of 16 kHz (every duration below is a whole number of them)
+++    const int64_t SR = 16000, W = VAD_CHUNK, n = (int64_t) n_samples;
+++    const float neg = p.neg_threshold < 0.0f ? std::max(p.threshold - 0.15f, 0.01f) : p.neg_threshold;
+++    const int64_t min_speech  = SR*p.min_speech_ms/1000;
+++    const int64_t pad         = SR*p.speech_pad_ms/1000;
+++    const double  max_speech  = (double) SR*p.max_speech_s - W - 2*pad;
+++    const int64_t min_silence = SR*p.min_silence_ms/1000;
+++    const int64_t min_silence_at_max = SR*p.min_silence_at_max_speech_ms/1000;
+++
+++    std::vector<common_vad_segment> speeches;
+++    common_vad_segment cur;
++     bool triggered = false;
++-    for (float prob : probs) {
++-        curr += W;
++-        if (prob >= p.threshold && temp_end != 0) {
+++    int64_t temp_end = 0, prev_end = 0, next_start = 0;
+++    std::vector<std::pair<int64_t, int64_t>> possible_ends; // (where a silence started, how long it lasted)
+++    for (size_t i = 0; i < probs.size(); ++i) {
+++        const float   prob   = probs[i];
+++        const int64_t sample = (int64_t) i*W;
+++        if (prob >= p.threshold && temp_end) {
+++            const int64_t sil = sample - temp_end;
+++            if (sil > min_silence_at_max) {
+++                possible_ends.emplace_back(temp_end, sil);
+++            }
++             temp_end = 0;
+++            if (next_start < prev_end) {
+++                next_start = sample;
+++            }
++         }
++         if (prob >= p.threshold && !triggered) {
++             triggered = true;
++-            segs.push_back({ std::max(0.0, (double) (curr - W - pad)/SR), 0.0 });
+++            cur = { sample, 0 };
+++            continue;
+++        }
+++        if (triggered && (double) (sample - cur.start) > max_speech) {
+++            if (p.use_max_poss_sil_at_max_speech && !possible_ends.empty()) {
+++                // the longest silence seen in this speech (the first of equals)
+++                auto best = possible_ends.front();
+++                for (const auto & e : possible_ends) {
+++                    if (e.second > best.second) {
+++                        best = e;
+++                    }
+++                }
+++                prev_end = best.first;
+++                cur.end  = prev_end;
+++                speeches.push_back(cur);
+++                cur = {};
+++                next_start = prev_end + best.second;
+++                if (next_start < prev_end + sample) {
+++                    cur.start = next_start;
+++                } else {
+++                    triggered = false;
+++                }
+++                prev_end = next_start = temp_end = 0;
+++                possible_ends.clear();
+++            } else if (prev_end) {
+++                cur.end = prev_end;
+++                speeches.push_back(cur);
+++                cur = {};
+++                if (next_start < prev_end) {
+++                    triggered = false;
+++                } else {
+++                    cur.start = next_start;
+++                }
+++                prev_end = next_start = temp_end = 0;
+++                possible_ends.clear();
+++            } else {
+++                cur.end = sample;
+++                speeches.push_back(cur);
+++                cur = {};
+++                prev_end = next_start = temp_end = 0;
+++                triggered = false;
+++                possible_ends.clear();
+++                continue;
+++            }
++         }
++-        if (prob < low && triggered) {
++-            if (temp_end == 0) {
++-                temp_end = curr;
+++        if (prob < neg && triggered) {
+++            if (!temp_end) {
+++                temp_end = sample;
+++            }
+++            const int64_t sil = sample - temp_end;
+++            if (!p.use_max_poss_sil_at_max_speech && sil > min_silence_at_max) {
+++                prev_end = temp_end;
++             }
++-            if (curr - temp_end < min_silence) {
+++            if (sil < min_silence) {
++                 continue;
++             }
++-            segs.back().end = (double) (temp_end + pad)/SR;
++-            temp_end  = 0;
+++            cur.end = temp_end;
+++            if (cur.end - cur.start > min_speech) {
+++                speeches.push_back(cur);
+++            }
+++            cur = {};
+++            prev_end = next_start = temp_end = 0;
++             triggered = false;
+++            possible_ends.clear();
+++        }
+++    }
+++    if (triggered && n - cur.start > min_speech) {
+++        cur.end = n;
+++        speeches.push_back(cur);
+++    }
+++    for (size_t i = 0; i < speeches.size(); ++i) {
+++        if (i == 0) {
+++            speeches[i].start = std::max<int64_t>(0, speeches[i].start - pad);
+++        }
+++        if (i + 1 < speeches.size()) {
+++            const int64_t gap = speeches[i + 1].start - speeches[i].end;
+++            if (gap < 2*pad) {
+++                speeches[i].end += gap/2;
+++                speeches[i + 1].start = std::max<int64_t>(0, speeches[i + 1].start - gap/2);
+++            } else {
+++                speeches[i].end = std::min(n, speeches[i].end + pad);
+++                speeches[i + 1].start = std::max<int64_t>(0, speeches[i + 1].start - pad);
+++            }
+++        } else {
+++            speeches[i].end = std::min(n, speeches[i].end + pad);
++         }
++     }
++-    return segs;
+++    return speeches;
++ }
++diff --git a/common/vad.h b/common/vad.h
++index 8df7a041..cf385edd 100644
++--- a/common/vad.h
+++++ b/common/vad.h
++@@ -1,13 +1,16 @@
++ #pragma once
++ 
++-// Voice activity detection with Silero VAD v5 (snakers4/silero-vad, MIT) at 16 kHz, from a GGUF in the layout
++-// parakeet.cpp ships (general.architecture "silero_vad", F32): the weights of a Silero ONNX model, converted.
+++// Voice activity detection with Silero VAD (snakers4/silero-vad, MIT; v5 and v6 share the network) at 16 kHz, from a
+++// GGUF in the layout parakeet.cpp ships (general.architecture "silero_vad", F32): the weights of a Silero ONNX model,
+++// converted.
++ //
++ // The model is ~300k parameters, run on the CPU: the windowed DFT, the four convolutions and the LSTM's input
++ // projection as one ggml graph over many windows at once (each window's input depends only on the audio), then the
++ // LSTM's recurrence and the output layer window by window. Port of parakeet.cpp's src/silero_vad.cpp (MIT).
++ 
+++#include <cmath>
++ #include <cstddef>
+++#include <cstdint>
++ #include <string>
++ #include <vector>
++ 
++@@ -21,29 +24,35 @@ void common_vad_free(common_vad * vad);
++ // True when the GGUF's general.architecture is "silero_vad" (any other file, or none: false)
++ bool common_vad_is_silero(const std::string & path);
++ 
++-// One speech probability for each of the first n_windows windows of 512 samples of 16 kHz mono audio (32 ms each):
++-// window i is pcm[512 i, 512 (i + 1)), read with the 64 samples before it (zeros before the clip), as Silero's own
++-// loop gives the model its input. pcm must hold 512 n_windows samples. False, with err, on a compute failure.
++-bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std::vector<float> & probs,
+++// One speech probability per window of 512 samples of 16 kHz mono audio (32 ms each), as silero-vad's
+++// get_speech_timestamps reads the audio: window i is pcm[512 i, 512 (i + 1)), the last one completed with zeros, read
+++// with the 64 samples before it (zeros before the clip). ceil(n_samples / 512) probabilities. False, with err, on a
+++// compute failure.
+++bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_samples, std::vector<float> & probs,
++                       std::string & err);
++ 
++-// The cut of silero-vad-go's Detector (github.com/streamer45/silero-vad-go, speech/detector.go), the one LocalAI's
++-// silero-vad backend runs: speech starts at a window whose probability reaches the threshold and ends once it stays
++-// below threshold - 0.15 for min_silence_ms, padded by speech_pad_ms on both sides (a start never before 0).
+++// The cut of silero-vad's get_speech_timestamps (snakers4/silero-vad 6.x, src/silero_vad/utils_vad.py), with its
+++// defaults: speech starts at a window whose probability reaches the threshold and ends once it stays below
+++// neg_threshold for min_silence_ms; speech of min_speech_ms or less is dropped; speech longer than max_speech_s is
+++// split at its longest silence; each segment is padded by speech_pad_ms (half the gap when two are closer than twice
+++// that), within the audio.
++ struct common_vad_params {
++-    float threshold      = 0.5f;
++-    int   min_silence_ms = 100;
++-    int   speech_pad_ms  = 30;
+++    float  threshold                      = 0.5f;
+++    int    min_speech_ms                  = 250;
+++    double max_speech_s                   = INFINITY;
+++    int    min_silence_ms                 = 100;
+++    int    speech_pad_ms                  = 30;
+++    float  neg_threshold                  = -1.0f; // below 0: max(threshold - 0.15, 0.01)
+++    int    min_silence_at_max_speech_ms   = 98;
+++    bool   use_max_poss_sil_at_max_speech = true;
++ };
++ 
++-// seconds; end is 0 for speech still going on when the audio ends (silero-vad-go leaves it unset)
+++// in samples of the 16 kHz audio; speech still going on when the audio ends ends at its last sample
++ struct common_vad_segment {
++-    double start = 0.0;
++-    double end   = 0.0;
+++    int64_t start = 0;
+++    int64_t end   = 0;
++ };
++ 
++-// The windows silero-vad-go reads from n samples: one per 512 before the last 512 (the last full window and any
++-// partial one are not read). 0 below 513 samples.
++-size_t common_vad_n_windows(size_t n_samples);
++-
++-std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, const common_vad_params & params);
+++// probs: one per window of 512 samples (common_vad_probs); n_samples: the audio's length
+++std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, size_t n_samples,
+++                                                    const common_vad_params & params);
++diff --git a/tests/test-vad.cpp b/tests/test-vad.cpp
++index e3609560..f31ce6ae 100644
++--- a/tests/test-vad.cpp
+++++ b/tests/test-vad.cpp
++@@ -1,5 +1,6 @@
++ // Tests for common/vad.h (Silero VAD at 16 kHz):
++-// - the windows silero-vad-go reads, and its cut (silero-vad-go's speech/detector.go) on hand-made probabilities;
+++// - the cut of silero-vad's get_speech_timestamps on hand-made probabilities (min speech, min silence, a dip bridged,
+++//   speech still on at the end, the padding of close segments, a split at max speech);
++ // - a random model of Silero's shapes, written as parakeet.cpp writes its GGUF, against a float64 reference of the
++ //   model (PyTorch's ops: the windowed DFT as a strided convolution, the magnitude, four convolutions, the LSTM cell),
++ //   over more windows than one graph batch;
++@@ -26,31 +27,58 @@ static std::string tmp_path(const char * name) {
++     return std::string(d ? d : "/tmp") + "/test-vad-" + name + ".gguf";
++ }
++ 
++-static void test_windows_and_cut() {
++-    CHECK(common_vad_n_windows(0) == 0 && common_vad_n_windows(512) == 0, "no window below 513 samples");
++-    CHECK(common_vad_n_windows(513) == 1 && common_vad_n_windows(1024) == 1 && common_vad_n_windows(1025) == 2,
++-          "one window per 512 before the last 512");
+++static bool same(const std::vector<common_vad_segment> & s, const std::vector<std::pair<int64_t, int64_t>> & want) {
+++    if (s.size() != want.size()) {
+++        return false;
+++    }
+++    for (size_t i = 0; i < s.size(); ++i) {
+++        if (s[i].start != want[i].first || s[i].end != want[i].second) {
+++            return false;
+++        }
+++    }
+++    return true;
+++}
+++
+++static std::vector<float> run(std::initializer_list<std::pair<float, int>> parts) {
+++    std::vector<float> pr;
+++    for (const auto & p : parts) {
+++        pr.insert(pr.end(), (size_t) p.second, p.first);
+++    }
+++    return pr;
+++}
++ 
++-    common_vad_params p; // 0.5, 100 ms, 30 ms: min silence 1600 samples (3.125 windows), pad 480
++-    // speech from window 2 to window 5, then silence: the end is the first quiet window's end + pad, once the quiet
++-    // lasts 1600 samples (4 windows: 4*512 - 512 = 1536 < 1600, the 5th is the first at 2048 >= 1600)
++-    std::vector<float> pr = { 0.1f, 0.2f, 0.9f, 0.8f, 0.6f, 0.4f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f };
++-    auto s = common_vad_segments(pr, p);
++-    CHECK(s.size() == 1, "one segment");
++-    CHECK(s.size() == 1 && std::fabs(s[0].start - (2*512 - 480)/16000.0) < 1e-12, "start = window start - pad");
++-    CHECK(s.size() == 1 && std::fabs(s[0].end - (7*512 + 480)/16000.0) < 1e-12, "end = first window below 0.35 + pad: %f", s.empty() ? 0.0 : s[0].end);
++-    // 0.4 is not below threshold - 0.15 (0.35): it neither ends nor restarts the speech
++-    pr = { 0.9f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f };
++-    s = common_vad_segments(pr, p);
++-    CHECK(s.size() == 1 && s[0].start == 0.0 && s[0].end == 0.0, "a start before 0 is 0; speech still on at the end has end 0");
++-    // a short dip is bridged: quiet for 3 windows, then speech again, resets the pending end
++-    pr = { 0.9f, 0.1f, 0.1f, 0.1f, 0.9f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f };
++-    s = common_vad_segments(pr, p);
++-    CHECK(s.size() == 1 && std::fabs(s[0].end - (6*512 + 480)/16000.0) < 1e-12, "a dip shorter than min silence is bridged");
++-    p.min_silence_ms = 0;
++-    pr = { 0.9f, 0.1f, 0.9f, 0.1f };
++-    s = common_vad_segments(pr, p);
++-    CHECK(s.size() == 2 && std::fabs(s[0].end - (2*512 + 480)/16000.0) < 1e-12, "min silence 0 ends at the first quiet window");
+++static void test_cut() {
+++    common_vad_params p; // 0.5 (0.35 to end), 250 ms, 100 ms, 30 ms: min speech 4000 samples, min silence 1600, pad 480
+++    CHECK(common_vad_segments({}, 0, p).empty(), "no windows, no speech");
+++    // speech from window 2 to 11 (5120 samples), quiet from 12: it ends at 12's start once quiet for 1600 samples
+++    auto s = common_vad_segments(run({ { 0.1f, 2 }, { 0.9f, 10 }, { 0.1f, 6 } }), 18*512, p);
+++    CHECK(same(s, { { 1024 - 480, 6144 + 480 } }), "start and end padded by 480");
+++    // the same, 2048 samples long: not more than min speech, dropped
+++    s = common_vad_segments(run({ { 0.1f, 2 }, { 0.9f, 4 }, { 0.1f, 6 } }), 12*512, p);
+++    CHECK(s.empty(), "speech of 250 ms or less is dropped");
+++    // 0.4 is not below 0.35: speech still on when the audio ends ends at its last sample, padding kept within it
+++    s = common_vad_segments(run({ { 0.9f, 1 }, { 0.4f, 9 } }), 10*512 - 100, p);
+++    CHECK(same(s, { { 0, 10*512 - 100 } }), "a start before 0 is 0; open speech ends at the audio's end");
+++    // a dip of 3 windows (1536 < 1600) is bridged
+++    s = common_vad_segments(run({ { 0.9f, 8 }, { 0.1f, 3 }, { 0.9f, 4 }, { 0.1f, 5 } }), 20*512, p);
+++    CHECK(same(s, { { 0, 7680 + 480 } }), "a dip shorter than min silence is bridged");
+++    // two segments closer than twice the pad share the gap
+++    common_vad_params q = p;
+++    q.min_silence_ms = 0;
+++    q.min_speech_ms  = 0;
+++    s = common_vad_segments(run({ { 0.9f, 1 }, { 0.1f, 1 }, { 0.9f, 1 }, { 0.1f, 1 } }), 4*512, q);
+++    CHECK(same(s, { { 0, 768 }, { 768, 1536 + 480 } }), "close segments split their gap");
+++    // max speech 0.5 s (8000 - 512 - 960 = 6528 samples): split at the longest silence seen, the rest goes on
+++    q = p;
+++    q.max_speech_s   = 0.5;
+++    q.min_silence_ms = 1000;
+++    s = common_vad_segments(run({ { 0.9f, 6 }, { 0.1f, 4 }, { 0.9f, 10 } }), 20*512, q);
+++    CHECK(same(s, { { 0, 3072 + 480 }, { 5120 - 480, 20*512 } }), "split at max speech");
+++    // neg_threshold given: 0.4 ends speech under 0.45
+++    q = p;
+++    q.neg_threshold = 0.45f;
+++    s = common_vad_segments(run({ { 0.9f, 10 }, { 0.4f, 6 } }), 16*512, q);
+++    CHECK(same(s, { { 0, 5120 + 480 } }), "neg_threshold given");
++ }
++ 
++ //
++@@ -219,10 +247,12 @@ static void test_model() {
++     for (size_t i = 0; i < n; ++i) {
++         pcm[i] = (i > 300000 && i < 330000) ? 0.0f : nd(rng);
++     }
++-    const size_t nw = common_vad_n_windows(n);
+++    const size_t nw = (n + 511)/512; // the last window completed with zeros
++     std::vector<float> probs;
++-    CHECK(common_vad_probs(vad, pcm.data(), nw, probs, err), "probs: %s", err.c_str());
++-    const auto ref = reference(m, pcm, nw);
+++    CHECK(common_vad_probs(vad, pcm.data(), n, probs, err), "probs: %s", err.c_str());
+++    std::vector<float> padded = pcm;
+++    padded.resize(nw*512, 0.0f);
+++    const auto ref = reference(m, padded, nw);
++     double worst = 0.0, lo = 1.0, hi = 0.0;
++     for (size_t i = 0; i < nw && i < probs.size(); ++i) {
++         worst = std::max(worst, std::fabs(probs[i] - ref[i]));
++@@ -232,6 +262,16 @@ static void test_model() {
++     CHECK(probs.size() == nw && worst < 2e-6, "%zu windows, max |ours - float64| %.3g", probs.size(), worst);
++     CHECK(hi - lo > 0.05, "the probabilities move (%.3f .. %.3f)", lo, hi);
++     std::printf("random model: %zu windows, max |ours - float64| %.3g\n", nw, worst);
+++    // the windows: one per 512 samples begun, none for no audio
+++    std::vector<float> few;
+++    CHECK(common_vad_probs(vad, pcm.data(), 0, few, err) && few.empty(), "no audio, no window");
+++    CHECK(common_vad_probs(vad, pcm.data(), 1, few, err) && few.size() == 1, "one sample, one window");
+++    std::vector<float> p513(pcm.begin(), pcm.begin() + 513);
+++    p513.resize(1024, 0.0f);
+++    const auto r513 = reference(m, p513, 2);
+++    CHECK(common_vad_probs(vad, pcm.data(), 513, few, err) && few.size() == 2 && std::fabs(few[0] - r513[0]) < 2e-6 &&
+++          std::fabs(few[1] - r513[1]) < 2e-6 && std::fabs(r513[1] - ref[1]) > 1e-4,
+++          "513 samples: two windows, the second completed with zeros");
++     common_vad_free(vad);
++ 
++     // refusals
++@@ -246,7 +286,7 @@ static void test_model() {
++ }
++ 
++ int main() {
++-    test_windows_and_cut();
+++    test_cut();
++     test_model();
++     if (n_failed) {
++         std::fprintf(stderr, "%d failed\n", n_failed);
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index 0cd4fff..e04a0c7 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -173,7 +173,7 @@ cp -r diarize_model.h llama.cpp/tools/grpc-server/
+ cp -r transcribe_reply.h llama.cpp/tools/grpc-server/
+ cp -r transcribe_reply_test.cpp llama.cpp/tools/grpc-server/
+ # Voice activity detection (vad_reply.h: a Silero VAD model's options and
+-# answers, as LocalAI's silero-vad backend's).
++# answers, as LocalAI's audio-cpp backend's for its bundled silero_vad).
+ cp -r vad_reply.h llama.cpp/tools/grpc-server/
+ cp -r vad_reply_test.cpp llama.cpp/tools/grpc-server/
+ # Speaker naming (speaker_naming.h: the registry, the names, the profiles and
+@@ -516,7 +516,7 @@ fi
+ # A voice activity detector (common/vad.h: Silero VAD, a GGUF of architecture
+ # silero_vad). Without it such a file fails its load as an unknown architecture,
+ # and VAD answers Unimplemented.
+-if grep -q "common_vad_probs" llama.cpp/common/vad.h 2>/dev/null; then
++if grep -q "min_speech_ms" llama.cpp/common/vad.h 2>/dev/null; then
+     HAS_VAD=1
+ else
+     HAS_VAD=0
+diff --git a/backend/cpp/llama-cpp/transcribe_reply.h b/backend/cpp/llama-cpp/transcribe_reply.h
+index 9393ca5..6c9fa75 100644
+--- a/backend/cpp/llama-cpp/transcribe_reply.h
++++ b/backend/cpp/llama-cpp/transcribe_reply.h
+@@ -481,8 +481,8 @@ inline bool has_prefix(const std::vector<std::string> & opts, const std::string
+ // Reads the speech options of a "parakeet" model's load (the speaker ones are
+ // speaker_naming.h's). recognizer: the loaded file is a speech recognizer, else
+ // a diarizer. vad_model names a Silero VAD model held beside it, which answers
+-// VAD as silero-vad does; unlike parakeet-cpp's, it does not cut the
+-// transcription. What this backend does not compute yet is refused by name,
++// VAD as audio-cpp's bundled silero_vad does; unlike parakeet-cpp's, it does
++// not cut the transcription. What this backend does not compute yet is refused by name,
+ // never dropped: the transcription cut by voice activity (vad: true,
+ // vad_component), the word filter (guard_*), the bundle GGUF's components and a
+ // sound-event model.
+diff --git a/backend/cpp/llama-cpp/vad_reply.h b/backend/cpp/llama-cpp/vad_reply.h
+index 3b3ab88..a227378 100644
+--- a/backend/cpp/llama-cpp/vad_reply.h
++++ b/backend/cpp/llama-cpp/vad_reply.h
+@@ -1,13 +1,15 @@
+ // VAD for a Silero VAD model (common/vad.h): its options and its answers, as
+-// LocalAI's silero-vad backend reads and gives them (backend/go/silero-vad,
+-// over silero-vad-go v0.2.1's Detector). Standard library only: grpc-server.cpp
+-// runs the model and maps the outcomes to codes.
++// LocalAI's audio-cpp backend reads and gives them for its bundled silero_vad
++// (audio.cpp's SileroVADConfig: the defaults of silero-vad's
++// get_speech_timestamps). Standard library only: grpc-server.cpp runs the
++// model and maps the outcomes to codes.
+ #pragma once
+ 
+ #include <cctype>
+ #include <cerrno>
+-#include <cmath>
+ #include <climits>
++#include <cmath>
++#include <cstdint>
+ #include <cstdlib>
+ #include <string>
+ #include <vector>
+@@ -19,17 +21,24 @@ inline constexpr const char * VAD_ONLY =
+     "llama-cpp: the loaded model is a voice activity model (Silero VAD): it answers VAD only";
+ // VAD on a process holding anything else
+ inline constexpr const char * NOT_A_VAD = "llama-cpp: the loaded model is not a voice activity model";
+-// silero-vad-go's Detect below one window: silero-vad answers it as "detect: not enough samples"
+-inline constexpr const char * VAD_TOO_SHORT = "llama-cpp: detect: not enough samples";
+-// the samples one window reads: fewer is refused, as Detect refuses them
+-inline constexpr size_t VAD_MIN_SAMPLES = 512;
+ 
++// get_speech_timestamps' parameters and defaults (common_vad_params)
+ struct vad_options {
+-    float threshold      = 0.5f;
+-    int   min_silence_ms = 100;
+-    int   speech_pad_ms  = 30;
++    float  threshold                      = 0.5f;
++    int    min_speech_ms                  = 250;
++    double max_speech_s                   = INFINITY;
++    int    min_silence_ms                 = 100;
++    int    speech_pad_ms                  = 30;
++    float  neg_threshold                  = -1.0f; // below 0: max(threshold - 0.15, 0.01)
++    int    min_silence_at_max_speech_ms   = 98;
++    bool   use_max_poss_sil_at_max_speech = true;
+ };
+ 
++// A segment's bound in seconds, from samples at 16 kHz, as audio-cpp gives it
++inline float vad_seconds(int64_t samples) {
++    return (float) ((double) samples / 16000.0);
++}
++
+ namespace vad_detail {
+ 
+ inline std::string trim(const std::string & s) {
+@@ -41,77 +50,100 @@ inline std::string trim(const std::string & s) {
+     return s.substr(b, s.find_last_not_of(ws) - b + 1);
+ }
+ 
+-// strconv.ParseFloat(s, 32): the whole string; past float32's range is an error (the default kept), below it is
+-// zero, as Go gives it
+-inline bool parse_f32(const std::string & s, float & out) {
++// a number, the whole string
++inline bool parse_f64(const std::string & s, double & out) {
+     if (s.empty()) {
+         return false;
+     }
+     errno = 0;
+     char * end = nullptr;
+-    const float v = std::strtof(s.c_str(), &end);
+-    if (end != s.c_str() + s.size() || (errno == ERANGE && std::isinf(v))) {
++    const double v = std::strtod(s.c_str(), &end);
++    if (end != s.c_str() + s.size() || std::isnan(v) || (errno == ERANGE && std::isinf(v))) {
+         return false;
+     }
+     out = v;
+     return true;
+ }
+ 
+-// strconv.Atoi: a decimal integer, the whole string. Durations past INT_MAX / 16 (37 hours) are taken as not
+-// parsed: in samples at 16 kHz they would overflow.
+-inline bool parse_int(const std::string & s, int & out) {
++// a decimal integer, the whole string; durations past INT_MAX / 16 (37 hours) would overflow in samples
++inline bool parse_ms(const std::string & s, int & out) {
+     if (s.empty()) {
+         return false;
+     }
+     errno = 0;
+     char * end = nullptr;
+     const long long v = std::strtoll(s.c_str(), &end, 10);
+-    if (end != s.c_str() + s.size() || errno == ERANGE || v > INT_MAX / 16 || v < INT_MIN) {
++    if (end != s.c_str() + s.size() || errno == ERANGE || v > INT_MAX / 16 || v < 0) {
+         return false;
+     }
+     out = (int) v;
+     return true;
+ }
+ 
++inline bool parse_bool(const std::string & s, bool & out) {
++    if (s == "true" || s == "1" || s == "yes" || s == "on") {
++        out = true;
++        return true;
++    }
++    if (s == "false" || s == "0" || s == "no" || s == "off") {
++        out = false;
++        return true;
++    }
++    return false;
++}
++
+ } // namespace vad_detail
+ 
+-// silero-vad's reading of a model's options: "key:value", the key trimmed and
+-// lower-cased, an option with no ":" or an empty value skipped; threshold,
+-// min_silence_duration_ms and speech_pad_ms read, a value that does not parse
+-// (or a negative duration, or a NaN threshold) leaving the default; any other key
+-// ignored. A threshold outside (0, 1) fails the load, as silero-vad-go's
+-// detector refuses it. Returns "" or why the load fails.
++// A model's options: "key:value", the key trimmed and lower-cased and read
++// with or without the "session." prefix audio-cpp's model options give it.
++// threshold, min_speech_duration_ms, max_speech_duration_s (or _sec),
++// min_silence_duration_ms, speech_pad_ms, neg_threshold,
++// min_silence_at_max_speech_ms and use_max_poss_sil_at_max_speech are read;
++// any other key is not this model's (family, backend, ...) and is ignored. A
++// value that does not parse fails the load, naming it, as audio.cpp refuses
++// it. Returns "" or why the load fails.
+ inline std::string vad_options_parse(const std::vector<std::string> & options, vad_options & out) {
+     out = vad_options();
+     for (const std::string & opt : options) {
+         const size_t colon = opt.find(':');
+-        if (colon == std::string::npos || colon + 1 == opt.size()) {
++        if (colon == std::string::npos) {
+             continue;
+         }
+         std::string key = vad_detail::trim(opt.substr(0, colon));
+         for (char & c : key) {
+             c = (char) std::tolower((unsigned char) c);
+         }
++        if (key.rfind("session.", 0) == 0) {
++            key = key.substr(8);
++        }
+         const std::string value = vad_detail::trim(opt.substr(colon + 1));
++        bool ok = true;
++        double f = 0.0;
+         if (key == "threshold") {
+-            float v = 0.0f;
+-            if (vad_detail::parse_f32(value, v) && !std::isnan(v)) {
+-                out.threshold = v;
+-            }
++            ok = vad_detail::parse_f64(value, f) && std::isfinite(f);
++            out.threshold = ok ? (float) f : out.threshold;
++        } else if (key == "neg_threshold") {
++            ok = vad_detail::parse_f64(value, f) && std::isfinite(f);
++            out.neg_threshold = ok ? (float) f : out.neg_threshold;
++        } else if (key == "max_speech_duration_s" || key == "max_speech_duration_sec") {
++            ok = vad_detail::parse_f64(value, f) && f > 0.0;
++            out.max_speech_s = ok ? f : out.max_speech_s;
++        } else if (key == "min_speech_duration_ms") {
++            ok = vad_detail::parse_ms(value, out.min_speech_ms);
+         } else if (key == "min_silence_duration_ms") {
+-            int v = 0;
+-            if (vad_detail::parse_int(value, v) && v >= 0) {
+-                out.min_silence_ms = v;
+-            }
++            ok = vad_detail::parse_ms(value, out.min_silence_ms);
+         } else if (key == "speech_pad_ms") {
+-            int v = 0;
+-            if (vad_detail::parse_int(value, v) && v >= 0) {
+-                out.speech_pad_ms = v;
+-            }
++            ok = vad_detail::parse_ms(value, out.speech_pad_ms);
++        } else if (key == "min_silence_at_max_speech_ms") {
++            ok = vad_detail::parse_ms(value, out.min_silence_at_max_speech_ms);
++        } else if (key == "use_max_poss_sil_at_max_speech") {
++            ok = vad_detail::parse_bool(value, out.use_max_poss_sil_at_max_speech);
++        } else {
++            continue;
++        }
++        if (!ok) {
++            return "llama-cpp: vad option " + key + ": cannot read '" + value + "'";
+         }
+-    }
+-    if (!(out.threshold > 0.0f && out.threshold < 1.0f)) {
+-        return "llama-cpp: create silero detector: invalid Threshold: should be in range (0, 1)";
+     }
+     return "";
+ }
+diff --git a/backend/cpp/llama-cpp/vad_reply_test.cpp b/backend/cpp/llama-cpp/vad_reply_test.cpp
+index f53249b..d6fb784 100644
+--- a/backend/cpp/llama-cpp/vad_reply_test.cpp
++++ b/backend/cpp/llama-cpp/vad_reply_test.cpp
+@@ -1,8 +1,9 @@
+-// Tests of vad_reply.h: a VAD model's options as LocalAI's silero-vad backend
+-// reads them (backend/go/silero-vad/vad.go, detectorConfigFromOptions and its
+-// vad_test.go) and the threshold silero-vad-go's detector refuses.
++// Tests of vad_reply.h: a VAD model's options as LocalAI's audio-cpp backend
++// reads them for its bundled silero_vad (audio.cpp's SileroVADConfig and its
++// session options), and a segment's bound in seconds as it gives it.
+ #include "vad_reply.h"
+ 
++#include <cmath>
+ #include <cstdio>
+ #include <string>
+ #include <vector>
+@@ -31,47 +32,53 @@ static vad_options parsed(const std::vector<std::string> & opts, std::string * e
+ }
+ 
+ int main() {
+-    // the defaults: silero-vad's 0.5, 100 ms, 30 ms
++    // the defaults: get_speech_timestamps' 0.5, 250 ms, no max, 100 ms, 30 ms, 0.35 below, 98 ms, longest silence
+     vad_options o = parsed({});
+-    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "defaults");
++    CHECK(o.threshold == 0.5f && o.min_speech_ms == 250 && std::isinf(o.max_speech_s) && o.min_silence_ms == 100 &&
++              o.speech_pad_ms == 30 && o.neg_threshold < 0.0f && o.min_silence_at_max_speech_ms == 98 &&
++              o.use_max_poss_sil_at_max_speech,
++          "defaults");
+ 
+-    // each option read; the key trimmed and lower-cased, the value trimmed
+-    o = parsed({ "threshold:0.3", " Min_Silence_Duration_Ms : 250", "SPEECH_PAD_MS: 0" });
+-    CHECK(o.threshold == 0.3f && o.min_silence_ms == 250 && o.speech_pad_ms == 0, "read: %g %d %d", o.threshold,
+-          o.min_silence_ms, o.speech_pad_ms);
++    // each option read, with or without "session."; the key trimmed and lower-cased, the value trimmed
++    o = parsed({ "session.threshold:0.3", " Min_Speech_Duration_Ms : 100", "max_speech_duration_s:20",
++                 "session.min_silence_duration_ms:250", "SPEECH_PAD_MS: 0", "neg_threshold:0.2",
++                 "min_silence_at_max_speech_ms:50", "use_max_poss_sil_at_max_speech:off" });
++    CHECK(o.threshold == 0.3f && o.min_speech_ms == 100 && o.max_speech_s == 20.0 && o.min_silence_ms == 250 &&
++              o.speech_pad_ms == 0 && o.neg_threshold == 0.2f && o.min_silence_at_max_speech_ms == 50 &&
++              !o.use_max_poss_sil_at_max_speech,
++          "read: %g %d %g %d %d %g %d %d", o.threshold, o.min_speech_ms, o.max_speech_s, o.min_silence_ms,
++          o.speech_pad_ms, o.neg_threshold, o.min_silence_at_max_speech_ms, (int) o.use_max_poss_sil_at_max_speech);
++    o = parsed({ "max_speech_duration_sec:7.5" });
++    CHECK(o.max_speech_s == 7.5, "max_speech_duration_sec: %g", o.max_speech_s);
+ 
+-    // a value that does not parse, a negative duration, a NaN threshold, an empty value, no colon: the default kept
+-    o = parsed({ "threshold:abc", "min_silence_duration_ms:-1", "speech_pad_ms:1.5" });
+-    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "bad values keep the defaults");
+-    o = parsed({ "threshold:NaN", "min_silence_duration_ms:", "speech_pad_ms" });
+-    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "NaN, empty, no colon");
+-    // a value out of float32's range is a parse error in Go: the default kept
+-    o = parsed({ "threshold:1e39" });
+-    CHECK(o.threshold == 0.5f, "out of float32 range: %g", o.threshold);
+-    // the last of a repeated key wins, as Go's loop leaves it; other keys are ignored
+-    o = parsed({ "threshold:0.2", "threshold:0.7", "use_gpu:true", "diarization_model:x.gguf" });
+-    CHECK(o.threshold == 0.7f, "last wins: %g", o.threshold);
+-    // only the first colon splits
+-    o = parsed({ "speech_pad_ms:4:5" });
+-    CHECK(o.speech_pad_ms == 30, "a second colon is part of the value");
++    // the last of a repeated key wins; other keys are not this model's and are ignored, as is an entry with no colon
++    o = parsed({ "threshold:0.2", "threshold:0.7", "family:silero_vad", "backend:best", "speech_pad_ms" });
++    CHECK(o.threshold == 0.7f && o.speech_pad_ms == 30, "last wins, others ignored: %g", o.threshold);
+ 
+-    // a threshold outside (0, 1) fails the load, as NewDetector refuses it
++    // a value that does not parse fails the load, naming the key and the value
+     std::string err;
++    parsed({ "threshold:abc" }, &err);
++    CHECK(err == "llama-cpp: vad option threshold: cannot read 'abc'", "not a number: %s", err.c_str());
++    for (const char * bad : { "threshold:NaN", "threshold:inf", "threshold:1e999", "threshold:", "neg_threshold:x",
++                              "min_speech_duration_ms:-1", "min_silence_duration_ms:1.5", "speech_pad_ms:4:5",
++                              "min_silence_at_max_speech_ms:", "speech_pad_ms:999999999", "max_speech_duration_s:0",
++                              "max_speech_duration_s:-3", "use_max_poss_sil_at_max_speech:maybe" }) {
++        err.clear();
++        parsed({ bad }, &err);
++        CHECK(err.rfind("llama-cpp: vad option ", 0) == 0, "%s refused: '%s'", bad, err.c_str());
++    }
++    // a threshold of 1 or 0 is not refused (audio.cpp has no range check)
++    err = "x";
+     parsed({ "threshold:1" }, &err);
+-    CHECK(err.find("invalid Threshold") != std::string::npos, "threshold 1: %s", err.c_str());
+-    parsed({ "threshold:0" }, &err);
+-    CHECK(!err.empty(), "threshold 0");
+-    parsed({ "threshold:-0.2" }, &err);
+-    CHECK(!err.empty(), "negative threshold");
+-    parsed({ "threshold:inf" }, &err);
+-    CHECK(!err.empty(), "infinite threshold");
+-    parsed({ "threshold:1e-50" }, &err);
+-    CHECK(!err.empty(), "a threshold below float32's range is 0 in Go, and refused");
+-    parsed({ "threshold:0.99" }, &err);
+-    CHECK(err.empty(), "0.99 is valid: %s", err.c_str());
++    CHECK(err.empty(), "threshold 1 taken: %s", err.c_str());
++
++    // seconds as audio-cpp gives them: float(double(samples) / 16000)
++    CHECK(vad_seconds(0) == 0.0f && vad_seconds(16000) == 1.0f && vad_seconds(544) == (float) (544 / 16000.0),
++          "seconds");
++    CHECK(vad_seconds(11200000) == 700.0f, "700 s");
+ 
+     if (failures) {
+-        std::fprintf(stderr, "%d failure(s)\n", failures);
++        std::fprintf(stderr, "%d failed\n", failures);
+         return 1;
+     }
+     std::printf("vad_reply_test: all passed\n");
+-- 
+2.43.0
+

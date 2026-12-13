@@ -163,6 +163,14 @@ def image_to_text_model() -> str | None:
     return (getattr(m, "image_to_text", None) or None) if m is not None else None
 
 
+def speaker_model() -> str | None:
+    """`[models] speaker` (added 2026-12-09): the speaker encoder speaker
+    recognition embeds with (app/speaker.py), or None — speaker recognition
+    is off. Read on every call, no restart."""
+    m = _file_models()
+    return (getattr(m, "speaker", None) or None) if m is not None else None
+
+
 def chat_model_for(mode: str) -> str:
     """The chat model of one of the node's two modes (app/node_mode.py;
     operator, 2026-11-25: "The current chat model setting becomes 2 chat
@@ -413,6 +421,9 @@ UPDATE_HOURS = os.getenv("UPDATE_HOURS", "00:00-06:00")
 UPDATE_BEAT_S = float(os.getenv("UPDATE_BEAT_S", "300"))
 UPDATE_RECHECK_S = float(os.getenv("UPDATE_RECHECK_S", "3600"))
 UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
+# how long the update keeper waits for room for its child in the worker's
+# budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
+UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
 
 # ---- model work by priority (app/rage/dispatch.py; docs/notes/scheduling.md §12)
 # How long a reading of the node's interactive claim is reused in-process.

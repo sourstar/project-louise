@@ -1014,6 +1014,9 @@ def derive(root: Path, sister_id: str, *,
         # version 6 for a space carrying a backend engine, and for it alone
         # (09 §9.3, amended 2026-10-08; 02 §2.7 for `--space-from`)
         version = cx.written_version(new_space, version)
+        # the origin-only mark is a term of the ORIGIN: every space the
+        # collection takes carries it (09 §9.3, Architecture 2026-12-11)
+        version = cx.keeps_origin_only(her_sister, version)
     elif her_sister.version >= cx.ENGINE_VERSION:
         raise CodexError(
             "derive: a space is written with the ENGINE its reference vectors are "

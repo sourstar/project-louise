@@ -20,7 +20,18 @@ from pathlib import Path
 import uvicorn
 
 from .store import RunStore
+from .. import httpc
 from .service import Intake, Keeps, Loads, Passes, ReceiptStore, Runs, create_app
+
+
+#: how long the service keeps an idle connection open: ABOVE the client's own
+#: bound (`httpc.LIMITS`), so the client always closes an idle connection
+#: first and never sends a request on one the server is closing (the rule of
+#: every proxy and load balancer: the upstream's idle timeout exceeds the
+#: downstream's; RFC 9112 §9.6). uvicorn's default is 5 s, under the client's,
+#: and a receipts read met the closing connection 25 min into the Louvre's
+#: calibration (2026-12-12; app/vega/client.py `stale_connection`).
+KEEPALIVE_S = int(httpc.KEEPALIVE_S) + 15
 
 
 def main() -> int:
@@ -41,7 +52,8 @@ def main() -> int:
     passes, keeps, loads = Passes(), Keeps(), Loads()
     app = create_app(receipts, runs, Intake(Path(socket_path), receipts, runs, passes=passes,
                                             keeps=keeps, loads=loads), passes, keeps, loads)
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning",
+                timeout_keep_alive=KEEPALIVE_S)
     return 0
 
 

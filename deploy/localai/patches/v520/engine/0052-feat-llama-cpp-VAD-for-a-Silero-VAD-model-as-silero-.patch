@@ -1,0 +1,564 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 17:55:16 +0000
+Subject: [PATCH] feat(llama-cpp): VAD for a Silero VAD model, as silero-vad
+ answers it
+
+A llama-cpp build whose llama.cpp has common/vad.h (inner 1051) loads a
+GGUF of architecture "silero_vad" and answers VAD as the silero-vad
+backend answers it for the same weights: silero-vad-go's windows and cut,
+the segments in seconds as float, an end of 0 for speech still open when
+the audio ends. Such a model is held as the speech models are
+(diarize_model.h), alone, in CPU memory: it neither parks nor makes a
+context, and one request runs at a time.
+
+- Its options are read as silero-vad reads them (vad_reply.h):
+  threshold, min_silence_duration_ms and speech_pad_ms, the key trimmed
+  and lower-cased, a value that does not parse leaving the default, any
+  other key ignored; a threshold outside (0, 1) fails the load with
+  silero-vad-go's words.
+- Fewer than 512 samples: UNKNOWN "detect: not enough samples", as
+  silero-vad answers.
+- Every other RPC on such a process answers Unimplemented and says the
+  model answers VAD only; VAD on any other model answers Unimplemented.
+  Status and Free answer as for a model that cannot park.
+
+Checked end to end over gRPC, CPU, against onnxruntime running the ONNX
+model silero-vad loads in silero-vad-go's loop: the same segments on
+two speakers, 700 s, an MLS clip, a TTS clip, silence and noise, with
+the defaults and with every option set; the refusals above; a second
+identical LoadModel. vad_reply_test passes.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/CMakeLists.txt     |   5 +
+ backend/cpp/llama-cpp/diarize_model.h    |  45 ++++++++-
+ backend/cpp/llama-cpp/grpc-server.cpp    |  89 ++++++++++++++++-
+ backend/cpp/llama-cpp/prepare.sh         |  13 +++
+ backend/cpp/llama-cpp/vad_reply.h        | 119 +++++++++++++++++++++++
+ backend/cpp/llama-cpp/vad_reply_test.cpp |  79 +++++++++++++++
+ 6 files changed, 347 insertions(+), 3 deletions(-)
+ create mode 100644 backend/cpp/llama-cpp/vad_reply.h
+ create mode 100644 backend/cpp/llama-cpp/vad_reply_test.cpp
+
+diff --git a/backend/cpp/llama-cpp/CMakeLists.txt b/backend/cpp/llama-cpp/CMakeLists.txt
+index 168d3a8..ce0be48 100644
+--- a/backend/cpp/llama-cpp/CMakeLists.txt
++++ b/backend/cpp/llama-cpp/CMakeLists.txt
+@@ -146,6 +146,11 @@ if(LLAMA_GRPC_BUILD_TESTS)
+     target_include_directories(transcribe_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+     target_compile_features(transcribe_reply_test PRIVATE cxx_std_17)
+     add_test(NAME transcribe_reply_test COMMAND transcribe_reply_test)
++    # A voice activity model's options (vad_reply.h) — standard library only.
++    add_executable(vad_reply_test vad_reply_test.cpp vad_reply.h)
++    target_include_directories(vad_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++    target_compile_features(vad_reply_test PRIVATE cxx_std_17)
++    add_test(NAME vad_reply_test COMMAND vad_reply_test)
+     # Speaker naming (speaker_naming.h) and the speech RPCs' audio input (audio_input.h) — standard library and POSIX.
+     add_executable(speaker_naming_test speaker_naming_test.cpp speaker_naming.h)
+     target_include_directories(speaker_naming_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+index dc06d6e..9c4beac 100644
+--- a/backend/cpp/llama-cpp/diarize_model.h
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -23,6 +23,10 @@
+ // Diarize its text. Every model held parks and comes back together, and a
+ // request holds them all under the one lock; a model may be absent.
+ //
++// Or a Silero VAD model (common/vad.h, a GGUF of architecture "silero_vad"),
++// held alone: its weights are small and stay in CPU memory, so it neither
++// parks nor needs a context; it answers VAD.
++//
+ // No gRPC here: grpc-server.cpp maps the outcomes to codes.
+ #pragma once
+ 
+@@ -30,6 +34,9 @@
+ #if LOCALAI_HAS_TRANSCRIBE
+ #include "transcribe.h" // common/transcribe.h
+ #endif
++#if LOCALAI_HAS_VAD
++#include "vad.h"       // common/vad.h
++#endif
+ #if LOCALAI_HAS_SPEAKER
+ #include "speaker.h"   // common/speaker.h
+ #include "slot_cache.h" // slot_sha256_hex
+@@ -105,7 +112,7 @@ public:
+         free_all();
+     }
+ 
+-    bool loaded() const { return model_ != nullptr || asr_ != nullptr; }
++    bool loaded() const { return model_ != nullptr || asr_ != nullptr || has_vad(); }
+     bool has_diarizer() const { return model_ != nullptr; }
+     bool has_asr() const { return asr_ != nullptr; }
+ 
+@@ -243,6 +250,35 @@ public:
+     }
+ #endif
+ 
++    // Voice activity detection
++
++#if LOCALAI_HAS_VAD
++    bool has_vad() const { return vad_ != nullptr; }
++
++    // Loads a Silero VAD model into CPU memory (n_threads for its graph)
++    diarize_outcome load_vad(const std::string & path, int n_threads, std::string & err) {
++        vad_ = common_vad_init(path, n_threads, err);
++        return vad_ != nullptr ? diarize_outcome::ok : diarize_outcome::failed;
++    }
++
++    // The speech segments of 16 kHz mono audio, cut as silero-vad-go cuts them, under hold()
++    diarize_outcome vad_locked(const float * pcm16k, size_t n, const common_vad_params & params,
++                               std::vector<common_vad_segment> & segs, std::string & err) {
++        if (vad_ == nullptr) {
++            err = "no voice activity model is loaded";
++            return diarize_outcome::failed;
++        }
++        std::vector<float> probs;
++        if (!common_vad_probs(vad_, pcm16k, common_vad_n_windows(n), probs, err)) {
++            return diarize_outcome::failed;
++        }
++        segs = common_vad_segments(probs, params);
++        return diarize_outcome::ok;
++    }
++#else
++    bool has_vad() const { return false; }
++#endif
++
+     // Speaker encoder
+ 
+ #if LOCALAI_HAS_SPEAKER
+@@ -455,6 +491,10 @@ private:
+     std::array<llama_model *, 3> held() const { return { asr_, model_, speaker_ }; }
+ 
+     void free_all() {
++#if LOCALAI_HAS_VAD
++        common_vad_free(vad_);
++        vad_ = nullptr;
++#endif
+ #if LOCALAI_HAS_TRANSCRIBE
+         if (tr_ != nullptr) {
+             common_transcribe_free(tr_);
+@@ -483,6 +523,9 @@ private:
+     llama_context_params  speaker_cbase_ = {};
+ #endif
+     speaker_encoder_info  speaker_info_;
++#if LOCALAI_HAS_VAD
++    common_vad *          vad_ = nullptr;
++#endif
+     std::mutex            mu_;
+     uint64_t              n_park_ = 0, n_unpark_ = 0, n_no_room_ = 0;
+ };
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 9514ba4..a8ae05e 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -108,6 +108,7 @@
+ #include "transcribe_reply.h"
+ #include "speaker_naming.h"
+ #include "audio_input.h"
++#include "vad_reply.h"
+ #if LOCALAI_HAS_DIARIZE
+ #include "diarize_model.h"
+ #endif
+@@ -358,6 +359,8 @@ std::atomic<bool> loaded_model{false};
+ std::atomic<bool> loaded_diarizer{false};
+ // ... and the speech model is a recognizer (it answers AudioTranscription). Set with loaded_diarizer.
+ std::atomic<bool> loaded_recognizer{false};
++// ... or a voice activity model (it answers VAD only). Set with loaded_diarizer.
++std::atomic<bool> loaded_vad{false};
+ 
+ // Set when start_loop() returns, so Free() knows the server loop no longer
+ // touches the slots and the prompt cache.
+@@ -3642,6 +3645,8 @@ private:
+     llama_grpc::speaker_options speaker_opts;
+     // Its speech options (diarization_model, asr_model, segment_gap_threshold: transcribe_reply.h)
+     llama_grpc::speech_options speech_opts;
++    // A voice activity model's options (threshold, min_silence_duration_ms, speech_pad_ms: vad_reply.h)
++    llama_grpc::vad_options vad_opts;
+ #endif
+ 
+ public:
+@@ -3651,8 +3656,9 @@ public:
+     // vocabulary for a prompt, no server loop to post to), so each says so at once instead of waiting on a loop
+     // that never runs.
+     static grpc::Status diarizer_only() {
+-        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+-                            loaded_recognizer ? llama_grpc::RECOGNIZER_ONLY : llama_grpc::DIARIZER_ONLY);
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, loaded_vad          ? llama_grpc::VAD_ONLY
++                                                             : loaded_recognizer ? llama_grpc::RECOGNIZER_ONLY
++                                                                                 : llama_grpc::DIARIZER_ONLY);
+     }
+ 
+ #if LOCALAI_HAS_DIARIZE
+@@ -4261,6 +4267,39 @@ public:
+             }
+         }, &error_capture_data);
+ 
++#if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_VAD
++        // A Silero VAD model (general.architecture "silero_vad": the weights LocalAI's silero-vad backend runs, as a
++        // GGUF) is held here too, alone (diarize_model.h), and answers VAD as silero-vad answers it (vad_reply.h).
++        if (common_vad_is_silero(params.model.path)) {
++            const std::vector<std::string> options(request->options().begin(), request->options().end());
++            std::string err = llama_grpc::vad_options_parse(options, vad_opts);
++            grpc::StatusCode code = grpc::StatusCode::INVALID_ARGUMENT;
++            if (err.empty() && diarizer.load_vad(params.model.path, params.cpuparams.n_threads, err) !=
++                                   llama_grpc::diarize_outcome::ok) {
++                err  = "Failed to load model: " + params.model.path + ". Error: " + err;
++                code = grpc::StatusCode::INTERNAL;
++                diarizer.reset();
++            }
++            llama_log_set(error_capture_data.original_callback, error_capture_data.original_user_data);
++            if (!err.empty()) {
++                result->set_message(err);
++                result->set_success(false);
++                return grpc::Status(code, err);
++            }
++            LOG_INF("voice activity model loaded: %s (threshold %.3g, min_silence_duration_ms %d, speech_pad_ms %d): "
++                    "it answers VAD\n", params.model.path.c_str(), vad_opts.threshold, vad_opts.min_silence_ms,
++                    vad_opts.speech_pad_ms);
++            load_progress.finish();
++            result->set_message("Loading succeeded");
++            result->set_success(true);
++            loaded_options.CopyFrom(*request);
++            loaded_model_identity = request->model();
++            loaded_vad = true;
++            loaded_diarizer = true;
++            loaded_model = true;
++            return Status::OK;
++        }
++#endif
+ #if LOCALAI_HAS_DIARIZE
+         // A speech model (general.architecture "parakeet": parakeet.cpp's GGUFs, read as shipped) is not a
+         // server_context model: it is held here (diarize_model.h). Its parakeet.arch says which: a speaker diarizer
+@@ -7293,6 +7332,7 @@ public:
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
+         if (loaded_diarizer) {
++            if (loaded_vad) return diarizer_only();
+ #if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_TRANSCRIBE
+             if (!loaded_recognizer) {
+                 return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NO_RECOGNIZER);
+@@ -7416,6 +7456,7 @@ public:
+         if (!loaded_diarizer) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_DIARIZER);
+         }
++        if (loaded_vad) return diarizer_only();
+         if (!diarizer.has_diarizer()) {
+             // a recognizer loaded without a diarization_model: FAILED_PRECONDITION, as parakeet-cpp answers it
+             return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, llama_grpc::NO_DIARIZATION_MODEL);
+@@ -7644,6 +7685,7 @@ public:
+         if (!loaded_diarizer) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
+         }
++        if (loaded_vad) return diarizer_only();
+         std::vector<float> emb;
+         const grpc::Status st = embedFile(request->audio(), 0, emb);
+         if (!st.ok()) {
+@@ -7679,6 +7721,7 @@ public:
+         if (!loaded_diarizer) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
+         }
++        if (loaded_vad) return diarizer_only();
+         if (request->anti_spoofing()) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: anti-spoofing is not supported");
+         }
+@@ -7712,6 +7755,48 @@ public:
+ #endif
+     }
+ 
++    // VAD: the speech segments of 16 kHz mono samples, by a Silero VAD model, answered as LocalAI's silero-vad
++    // backend answers for the same weights: silero-vad-go's windows and cut, the load's threshold,
++    // min_silence_duration_ms and speech_pad_ms, the segments in seconds, an end of 0 for speech still open when the
++    // audio ends. Requests run one at a time.
++    grpc::Status VAD(ServerContext* context, const backend::VADRequest* request, backend::VADResponse* response) override {
++        auto auth = checkAuth(context);
++        if (!auth.ok()) return auth;
++        auto identity = checkModelIdentity(request);
++        if (!identity.ok()) return identity;
++#if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_VAD
++        if (!loaded_vad) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_VAD);
++        }
++        const size_t n = (size_t) request->audio_size();
++        if (n < llama_grpc::VAD_MIN_SAMPLES) {
++            return grpc::Status(grpc::StatusCode::UNKNOWN, llama_grpc::VAD_TOO_SHORT);
++        }
++        common_vad_params params;
++        params.threshold      = vad_opts.threshold;
++        params.min_silence_ms = vad_opts.min_silence_ms;
++        params.speech_pad_ms  = vad_opts.speech_pad_ms;
++        std::vector<common_vad_segment> segs;
++        std::string err;
++        {
++            auto hold = diarizer.hold();
++            if (diarizer.vad_locked(request->audio().data(), n, params, segs, err) != llama_grpc::diarize_outcome::ok) {
++                return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: detect: " + err);
++            }
++        }
++        for (const common_vad_segment & seg : segs) {
++            backend::VADSegment * out = response->add_segments();
++            out->set_start((float) seg.start);
++            out->set_end((float) seg.end);
++        }
++        return grpc::Status::OK;
++#else
++        (void) request;
++        (void) response;
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_VAD);
++#endif
++    }
++
+     grpc::Status AudioTranscriptionStream(ServerContext* context,
+                                           const backend::TranscriptRequest* request,
+                                           grpc::ServerWriter<backend::TranscriptStreamResponse>* writer) override {
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index fb16f0d..0cd4fff 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -172,6 +172,10 @@ cp -r diarize_model.h llama.cpp/tools/grpc-server/
+ # words and speakers, and the speech options, as parakeet-cpp's).
+ cp -r transcribe_reply.h llama.cpp/tools/grpc-server/
+ cp -r transcribe_reply_test.cpp llama.cpp/tools/grpc-server/
++# Voice activity detection (vad_reply.h: a Silero VAD model's options and
++# answers, as LocalAI's silero-vad backend's).
++cp -r vad_reply.h llama.cpp/tools/grpc-server/
++cp -r vad_reply_test.cpp llama.cpp/tools/grpc-server/
+ # Speaker naming (speaker_naming.h: the registry, the names, the profiles and
+ # VoiceVerify, as parakeet-cpp's; audio_input.h: the request's audio, through
+ # ffmpeg unless it is a 16 kHz mono 16-bit WAV).
+@@ -509,6 +513,14 @@ if grep -q "common_transcribe_pcm" llama.cpp/common/transcribe.h 2>/dev/null; th
+ else
+     HAS_TRANSCRIBE=0
+ fi
++# A voice activity detector (common/vad.h: Silero VAD, a GGUF of architecture
++# silero_vad). Without it such a file fails its load as an unknown architecture,
++# and VAD answers Unimplemented.
++if grep -q "common_vad_probs" llama.cpp/common/vad.h 2>/dev/null; then
++    HAS_VAD=1
++else
++    HAS_VAD=0
++fi
+ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ // Generated by backend/cpp/llama-cpp/prepare.sh. Do not edit.
+ #pragma once
+@@ -557,6 +569,7 @@ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ #define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}
+ #define LOCALAI_HAS_SPEAKER ${HAS_SPEAKER}
+ #define LOCALAI_HAS_TRANSCRIBE ${HAS_TRANSCRIBE}
++#define LOCALAI_HAS_VAD ${HAS_VAD}
+ EOF
+ 
+ set +e
+diff --git a/backend/cpp/llama-cpp/vad_reply.h b/backend/cpp/llama-cpp/vad_reply.h
+new file mode 100644
+index 0000000..3b3ab88
+--- /dev/null
++++ b/backend/cpp/llama-cpp/vad_reply.h
+@@ -0,0 +1,119 @@
++// VAD for a Silero VAD model (common/vad.h): its options and its answers, as
++// LocalAI's silero-vad backend reads and gives them (backend/go/silero-vad,
++// over silero-vad-go v0.2.1's Detector). Standard library only: grpc-server.cpp
++// runs the model and maps the outcomes to codes.
++#pragma once
++
++#include <cctype>
++#include <cerrno>
++#include <cmath>
++#include <climits>
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++namespace llama_grpc {
++
++// What a process holding a VAD model answers to anything but VAD
++inline constexpr const char * VAD_ONLY =
++    "llama-cpp: the loaded model is a voice activity model (Silero VAD): it answers VAD only";
++// VAD on a process holding anything else
++inline constexpr const char * NOT_A_VAD = "llama-cpp: the loaded model is not a voice activity model";
++// silero-vad-go's Detect below one window: silero-vad answers it as "detect: not enough samples"
++inline constexpr const char * VAD_TOO_SHORT = "llama-cpp: detect: not enough samples";
++// the samples one window reads: fewer is refused, as Detect refuses them
++inline constexpr size_t VAD_MIN_SAMPLES = 512;
++
++struct vad_options {
++    float threshold      = 0.5f;
++    int   min_silence_ms = 100;
++    int   speech_pad_ms  = 30;
++};
++
++namespace vad_detail {
++
++inline std::string trim(const std::string & s) {
++    const char * ws = " \t\n\r\f\v";
++    const size_t b = s.find_first_not_of(ws);
++    if (b == std::string::npos) {
++        return "";
++    }
++    return s.substr(b, s.find_last_not_of(ws) - b + 1);
++}
++
++// strconv.ParseFloat(s, 32): the whole string; past float32's range is an error (the default kept), below it is
++// zero, as Go gives it
++inline bool parse_f32(const std::string & s, float & out) {
++    if (s.empty()) {
++        return false;
++    }
++    errno = 0;
++    char * end = nullptr;
++    const float v = std::strtof(s.c_str(), &end);
++    if (end != s.c_str() + s.size() || (errno == ERANGE && std::isinf(v))) {
++        return false;
++    }
++    out = v;
++    return true;
++}
++
++// strconv.Atoi: a decimal integer, the whole string. Durations past INT_MAX / 16 (37 hours) are taken as not
++// parsed: in samples at 16 kHz they would overflow.
++inline bool parse_int(const std::string & s, int & out) {
++    if (s.empty()) {
++        return false;
++    }
++    errno = 0;
++    char * end = nullptr;
++    const long long v = std::strtoll(s.c_str(), &end, 10);
++    if (end != s.c_str() + s.size() || errno == ERANGE || v > INT_MAX / 16 || v < INT_MIN) {
++        return false;
++    }
++    out = (int) v;
++    return true;
++}
++
++} // namespace vad_detail
++
++// silero-vad's reading of a model's options: "key:value", the key trimmed and
++// lower-cased, an option with no ":" or an empty value skipped; threshold,
++// min_silence_duration_ms and speech_pad_ms read, a value that does not parse
++// (or a negative duration, or a NaN threshold) leaving the default; any other key
++// ignored. A threshold outside (0, 1) fails the load, as silero-vad-go's
++// detector refuses it. Returns "" or why the load fails.
++inline std::string vad_options_parse(const std::vector<std::string> & options, vad_options & out) {
++    out = vad_options();
++    for (const std::string & opt : options) {
++        const size_t colon = opt.find(':');
++        if (colon == std::string::npos || colon + 1 == opt.size()) {
++            continue;
++        }
++        std::string key = vad_detail::trim(opt.substr(0, colon));
++        for (char & c : key) {
++            c = (char) std::tolower((unsigned char) c);
++        }
++        const std::string value = vad_detail::trim(opt.substr(colon + 1));
++        if (key == "threshold") {
++            float v = 0.0f;
++            if (vad_detail::parse_f32(value, v) && !std::isnan(v)) {
++                out.threshold = v;
++            }
++        } else if (key == "min_silence_duration_ms") {
++            int v = 0;
++            if (vad_detail::parse_int(value, v) && v >= 0) {
++                out.min_silence_ms = v;
++            }
++        } else if (key == "speech_pad_ms") {
++            int v = 0;
++            if (vad_detail::parse_int(value, v) && v >= 0) {
++                out.speech_pad_ms = v;
++            }
++        }
++    }
++    if (!(out.threshold > 0.0f && out.threshold < 1.0f)) {
++        return "llama-cpp: create silero detector: invalid Threshold: should be in range (0, 1)";
++    }
++    return "";
++}
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/vad_reply_test.cpp b/backend/cpp/llama-cpp/vad_reply_test.cpp
+new file mode 100644
+index 0000000..f53249b
+--- /dev/null
++++ b/backend/cpp/llama-cpp/vad_reply_test.cpp
+@@ -0,0 +1,79 @@
++// Tests of vad_reply.h: a VAD model's options as LocalAI's silero-vad backend
++// reads them (backend/go/silero-vad/vad.go, detectorConfigFromOptions and its
++// vad_test.go) and the threshold silero-vad-go's detector refuses.
++#include "vad_reply.h"
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++using namespace llama_grpc;
++
++static int failures = 0;
++
++#define CHECK(cond, ...)                                              \
++    do {                                                              \
++        if (!(cond)) {                                                \
++            std::fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
++            std::fprintf(stderr, __VA_ARGS__);                        \
++            std::fprintf(stderr, "\n");                               \
++            failures++;                                               \
++        }                                                             \
++    } while (0)
++
++static vad_options parsed(const std::vector<std::string> & opts, std::string * err = nullptr) {
++    vad_options o;
++    const std::string e = vad_options_parse(opts, o);
++    if (err) {
++        *err = e;
++    }
++    return o;
++}
++
++int main() {
++    // the defaults: silero-vad's 0.5, 100 ms, 30 ms
++    vad_options o = parsed({});
++    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "defaults");
++
++    // each option read; the key trimmed and lower-cased, the value trimmed
++    o = parsed({ "threshold:0.3", " Min_Silence_Duration_Ms : 250", "SPEECH_PAD_MS: 0" });
++    CHECK(o.threshold == 0.3f && o.min_silence_ms == 250 && o.speech_pad_ms == 0, "read: %g %d %d", o.threshold,
++          o.min_silence_ms, o.speech_pad_ms);
++
++    // a value that does not parse, a negative duration, a NaN threshold, an empty value, no colon: the default kept
++    o = parsed({ "threshold:abc", "min_silence_duration_ms:-1", "speech_pad_ms:1.5" });
++    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "bad values keep the defaults");
++    o = parsed({ "threshold:NaN", "min_silence_duration_ms:", "speech_pad_ms" });
++    CHECK(o.threshold == 0.5f && o.min_silence_ms == 100 && o.speech_pad_ms == 30, "NaN, empty, no colon");
++    // a value out of float32's range is a parse error in Go: the default kept
++    o = parsed({ "threshold:1e39" });
++    CHECK(o.threshold == 0.5f, "out of float32 range: %g", o.threshold);
++    // the last of a repeated key wins, as Go's loop leaves it; other keys are ignored
++    o = parsed({ "threshold:0.2", "threshold:0.7", "use_gpu:true", "diarization_model:x.gguf" });
++    CHECK(o.threshold == 0.7f, "last wins: %g", o.threshold);
++    // only the first colon splits
++    o = parsed({ "speech_pad_ms:4:5" });
++    CHECK(o.speech_pad_ms == 30, "a second colon is part of the value");
++
++    // a threshold outside (0, 1) fails the load, as NewDetector refuses it
++    std::string err;
++    parsed({ "threshold:1" }, &err);
++    CHECK(err.find("invalid Threshold") != std::string::npos, "threshold 1: %s", err.c_str());
++    parsed({ "threshold:0" }, &err);
++    CHECK(!err.empty(), "threshold 0");
++    parsed({ "threshold:-0.2" }, &err);
++    CHECK(!err.empty(), "negative threshold");
++    parsed({ "threshold:inf" }, &err);
++    CHECK(!err.empty(), "infinite threshold");
++    parsed({ "threshold:1e-50" }, &err);
++    CHECK(!err.empty(), "a threshold below float32's range is 0 in Go, and refused");
++    parsed({ "threshold:0.99" }, &err);
++    CHECK(err.empty(), "0.99 is valid: %s", err.c_str());
++
++    if (failures) {
++        std::fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    std::printf("vad_reply_test: all passed\n");
++    return 0;
++}
+-- 
+2.43.0
+

@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015, `db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
+| server (`server.series`) | the same | P1 + 15 | `89fbd5e8` (`53b00359` before 0016, `bf476753` before 0015, `db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -103,7 +103,7 @@ key in the account database, usable or not); where the auth middleware did not r
 it counts as one, as before. The same check guards Studio's share and consent routes, and does the same with sign-in
 on, so turning sign-in on would not have cured it. `core/http/endpoints/addons` and `core/http/auth` pass, 14 new
 specs among them (`token_cookie_test.go`). Written out for upstream as
-`../../upstream/localai-token-cookie-other-app/`.
+`../../upstream/localai-token-cookie-other-app/`. Live since 2026-12-09 01:13Z (München, image `04120e838a91`).
 
 ## Not done here
 
@@ -211,3 +211,233 @@ Checked here: the 73 inner patches apply to `7c02357` with no fuzz; the changed 
 | FLASH_ATTN_EXT | SIGFPE in its host launcher on that device (rc 136), f16 and q4_0 K alike: not runnable there |
 
 Not checked here: flash attention, graph update and the switch between kept executables, and the reorder layout's q4_0 quantizer. These run only on a card. München builds it, then every gate, as for a new engine. The swap needs the operator's own word.
+
+## Speaker diarization on our engine (`engine-520-speech`, 2026-12-09)
+
+The operator, 2026-12-09: "I want to load a parakeet model in localai with our llama.cpp engine but there is an error:
+… unknown model architecture: 'parakeet'", then "I want to use our engine because of the many memory management and
+performance improvements".
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine with diarization (`../staged/engine-520-speech.series`) | the same | P1 + 43 | `b91bef7c` (`e89f2589` before 0042) |
+
+`engine-520-speech.series` is `engine-520-launches.series` plus three commits:
+
+| commit | inner | what it does |
+|---|---|---|
+| `0042` | 1046 | the architecture `parakeet`: parakeet.cpp's Nemotron-3-Diarization GGUF read as shipped, its graph, the host side (`common/diarize.{h,cpp}`), `llama-diarize`, `test-diarize` |
+| `0043` | 1047 | `test-llama-archs` skips OmniVoice (1012): it stopped there, exit 255, and tested nothing after it |
+| `0044` | — | the backend's `Diarize` RPC: a context per request, so the weights can park; every other RPC answers "Diarize only" |
+
+Server `0016` lists `Diarize` and the `diarization` usecase for llama-cpp. A model file declares `backend: llama-cpp` and
+`known_usecases: [diarization]`; the backend's default usecase stays chat, and no other model changes.
+
+Engine name `12008e68e3f4` (`NAME_ONLY=1`): `sycl_f16-12008e68e3f4`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` has every row): the 75 inner patches apply to `7c02357` with no
+fuzz and give the tested tree. Against parakeet.cpp on its fixture, on the CPU: the same segments (f16), one 10 ms edge
+(q8_0), the same speed on 4 threads. `test-diarize` passes, and `test-llama-archs` passes all 162 tests. End to end over
+gRPC: the `Diarize` answers, the refusals and the other RPCs' answers, on the CPU and with the weights on SYCL's OpenCL
+CPU device (a 4 s cut). The server's `core/config` passes.
+
+Not checked here: the park cycle (that device has no virtual memory), the whole fixture on SYCL (it did not finish in
+30 minutes on that device), and anything on a card. München builds it and runs the gates as for a new engine. The swap
+needs the operator's own word, and so does the card that runs speech.
+
+## A speaker encoder beside the diarizer (`engine-520-speaker`, 2026-12-09)
+
+The live diarization entry (`parakeet-cpp-nemotron-3-diarization-speakers`) names voice-detect's WeSpeaker ResNet34
+GGUF as its `speaker_model`: parakeet-cpp names known voices with it, gives speaker profiles and answers `VoiceEmbed`
+and `VoiceVerify`. This engine does the same. It is a later engine than the armed `12008e68e3f4`, which is not touched.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine with a speaker encoder (`../staged/engine-520-speaker.series`) | the same | P1 + 45 | `a75dc8c7` (`b91bef7c` before 0045) |
+| its server (`server-speaker.series`) | the same | P1 + 16 | `feb41561` (`89fbd5e8` before 0017) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0045` | 1048 | the architecture `voicedetect`: voice-detect.cpp's WeSpeaker ResNet34 GGUF read as shipped (any other voice-detect model refused by name), its graph (direct conv; `LLAMA_VOICEDETECT_IM2COL=1` for im2col), the host side (`common/speaker.{h,cpp}`: the Kaldi FBank, an embedding per clip), `test-speaker` |
+| `0046` | — | the backend: a diarizer's `speaker_model` loaded beside it and parked with it; `Diarize` names known voices and gives profiles; `VoiceEmbed`, `VoiceVerify`; the request's audio through ffmpeg unless it is a 16 kHz mono 16-bit WAV |
+| server `0017` | — | llama-cpp lists `VoiceEmbed`, `VoiceVerify` and the `speaker_recognition` usecase (not `VoiceAnalyze`); default still chat |
+
+A model file: `backend: llama-cpp`, `known_usecases: [diarization, speaker_recognition]`,
+`options: [speaker_model:<voice-detect GGUF>]`, with parakeet-cpp's `speaker_threshold`, `speaker_margin`,
+`voice_verify_threshold` and `speaker_strict` read as it reads them.
+
+Engine name `2447394608c5` (`NAME_ONLY=1`): `sycl_f16-2447394608c5`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §7): the 76 inner patches apply to `7c02357` with no fuzz. Against
+voice-detect.cpp on the CPU: the FBank identical byte for byte, the embedding at cosine 1.00000000. The naming against
+parakeet.cpp's own code on 3,000 random recordings: no difference. End to end over gRPC against parakeet.cpp's C API
+(f16 diarizer): embeddings, distances, profiles and names identical; MP3 input. `speaker_naming_test`,
+`audio_input_test`, `diarize_reply_test`, `test-speaker`, `test-llama-archs` (162) and the server's `core/config` pass.
+
+Not checked here: anything on a card (the direct conv against im2col, the pair's park, the MP3 path in the container).
+München builds it and runs the gates as for a new engine. The swap needs the operator's own word.
+
+München's card rows on `sycl_f16-2447394608c5` (B70, 2026-12-09, q8_0 diarizer): the encoder's family and identity;
+names (Ada 0.9417, Bob 0.9796), profiles (cosine 1.000000), VoiceEmbed (cosine 1.000000) and VoiceVerify (0.22521344
+against 0.2252134) equal to parakeet-cpp's; the pair parks (135,032,832 bytes) and comes back once; an MP3 through the
+container's ffmpeg; the refusals. A 3 s clip: direct 100.0 ms, `LLAMA_VOICEDETECT_IM2COL=1` 15.6 ms.
+
+### The second cut (`engine-520-speaker-im2col`)
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speaker engine, second cut (`../staged/engine-520-speaker-im2col.series`) | the same | P1 + 47 | `4926a734` (`a75dc8c7` before 0047) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0047` | 1049 | im2col by default (B70 6.4 times faster); `LLAMA_VOICEDETECT_IM2COL=0` keeps the direct convolution, voice-detect.cpp's arithmetic. The compute buffer is about 2.5 times the direct one's; a verification distance moves by about 1e-4 |
+| `0048` | — | VoiceEmbed reports `encoder_family` and `encoder_weights` (LocalAI's registry keeps them: registered voices are checked, and pass `speaker_strict`); a failed diarization is `UNKNOWN`, as parakeet-cpp's |
+
+Engine name `35690b244979` (`NAME_ONLY=1`): `sycl_f16-35690b244979`. Server: `server-speaker.series`, unchanged.
+
+Checked here: the 77 inner patches apply to `7c02357` with no fuzz. End to end against parakeet.cpp's C API (f16), with
+im2col and with the direct convolution: names and profiles identical; VoiceVerify within 1e-4 (im2col) and 1e-7
+(direct) of parakeet.cpp's distances; the fingerprint; `speaker_strict` with and without it; `UNKNOWN`.
+`test-speaker` passes with either path. The swap needs the operator's own word.
+
+## Speech to text on our engine (`engine-520-stt`, 2026-12-09)
+
+The live STT entry's file, `parakeet-cpp/tdt-0.6b-v3-f16.gguf` (Parakeet TDT 0.6B v3), read as shipped and served by
+the llama-cpp backend as parakeet-cpp serves it, with the diarizer and the speaker encoder beside it as the live
+diarization entry has them. A later engine than `35690b244979`, which is not touched.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speech-to-text engine (`../staged/engine-520-stt.series`) | the same | P1 + 49 | `6803eeeb` (`bb000614` before 0050) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0049` | 1050 | Parakeet TDT as a libllama model (`parakeet.arch` `tdt` or `hybrid_tdt_ctc`; streaming, prompted and ternary files refused by name): the encoder as a graph on any backend (local attention past 8,192 frames, the subsampling tiled past 82 s, an F32 im2col), the decoder on the CPU (`common/transcribe`), `llama-transcribe`, `test-transcribe` |
+| `0050` | — | the backend: `AudioTranscription` as parakeet-cpp answers it offline (text, NeMo segments, tokens, words on request, speakers with `diarize`); `diarization_model` and `speaker_model` beside a recognizer, `asr_model` beside a diarizer; `Diarize` `include_text`; the stream `UNIMPLEMENTED`; VAD, the word filter, bundles and sounds refused by name |
+
+A model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization]`,
+`options: [diarization_model:<diarizer GGUF>]`. `speaker_model` stays optional: the operator took WeSpeaker out of the
+live speech entries on 2026-12-09 ("for now"). The server is
+`server-speaker.series`, unchanged: llama-cpp already lists `AudioTranscription` and the transcript usecase.
+
+Engine name `8806d90cd2f7` (`NAME_ONLY=1`): `sycl_f16-8806d90cd2f7`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §10): the 78 inner patches apply to `7c02357` with no fuzz.
+Against parakeet.cpp on the CPU, 18 clips from 2 s to 700 s in 8 languages: the same text, token ids, token times and
+word times. End to end over gRPC against parakeet.cpp's C API and parakeet-cpp's own reply code: every
+`AudioTranscription` and `Diarize` answer equal, but the q8_0 diarizer's known 10 ms edge (§3). `transcribe_reply_test`,
+`diarize_reply_test`, `speaker_naming_test`, `audio_input_test` and `test-transcribe` pass.
+
+Not checked here: anything on a card. München builds it and runs the gates as for a new engine. The swap, and moving the
+live STT entry, need the operator's own word.
+
+## Voice activity detection on our engine (`engine-520-vad`, 2026-12-09)
+
+The live VAD entry's model (`silero-vad`: onnx-community's Silero VAD ONNX, sha256 `a4a068cd…`) run by the llama-cpp
+backend as LocalAI's silero-vad backend runs it. A later engine than `8806d90cd2f7`, which is not touched.
+
+**Wrong reference (found 2026-12-09):** the node's live VAD entry is `audio-cpp-silero-vad` (audio.cpp's bundled Silero
+VAD 6.2, cut as silero-vad's `get_speech_timestamps`), not the silero-vad backend this engine answers as. Kept as
+written; `engine-520-speech-vad62` below answers as the live entry does.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| VAD engine (`../staged/engine-520-vad.series`) | the same | P1 + 51 | `67272d47` (`988a7249` before 0052) |
+| its server (`server-vad.series`) | the same | P1 + 17 | `c5750f12` (`feb41561` before 0018) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0051` | 1051 | `common/vad`: Silero VAD v5 at 16 kHz from a GGUF in parakeet.cpp's layout (architecture `silero_vad`, F32), the DFT, convolutions and LSTM input as one CPU graph over up to 1,024 windows; the cut of silero-vad-go's Detector; `test-vad` |
+| `0052` | — | the backend: `VAD` as silero-vad answers it (threshold, `min_silence_duration_ms`, `speech_pad_ms` read as it reads them; a threshold outside (0, 1) fails the load; under 512 samples `UNKNOWN`), the model held alone on the CPU; every other RPC `UNIMPLEMENTED` |
+| server `0018` | — | llama-cpp's capability lists `VAD` and the `vad` usecase; the default stays chat |
+
+The model file: `tools/silero_vad_gguf.py <the ONNX> silero-vad-f32.gguf --gguf-py <llama.cpp>/gguf-py` (numpy and onnx,
+in a throwaway venv), then `backend: llama-cpp`, `known_usecases: [vad]`, the same `options` as today.
+
+Engine name `99eabaac03b9` (`NAME_ONLY=1`): `sycl_f16-99eabaac03b9`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §11): the 79 inner patches apply to `7c02357` with no fuzz.
+Against onnxruntime running the ONNX model in silero-vad-go's loop, 22 clips from 32 ms to 700 s: the same segments,
+probabilities within 2.5e-6. End to end over gRPC: the same segments with the defaults and with every option set, and
+each refusal. `vad_reply_test`, `test-vad`, and the server's `go test ./core/config/` pass.
+
+Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.
+
+## One model for speech (`engine-520-speech-one`, 2026-12-09)
+
+`engine-520-vad` plus `0053`: a speech model's `vad_model` answers `VAD` beside it. Then one model answers
+`AudioTranscription`, `Diarize` and `VAD` from one process. The transcription is not cut by it; the load's log says so,
+since parakeet-cpp's `vad_model` would cut it.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| one-model engine (`../staged/engine-520-speech-one.series`) | the same | P1 + 52 | `6ef227aa` (`67272d47` before 0053) |
+
+The model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization, vad]`,
+`options: [diarization_model:<diarizer GGUF>, vad_model:<Silero VAD GGUF>]`; the server is `server-vad.series`.
+
+Engine name `e7ef06488d15` (`NAME_ONLY=1`): `sycl_f16-e7ef06488d15`.
+
+Checked here, end to end over gRPC: `VAD` gives silero-vad's segments with `vad_model`, and `AudioTranscription` and
+`Diarize` give the same answers as without it; the speech-to-text end-to-end checks (40) still pass.
+
+## Speech as the live entries answer it (`engine-520-speech-vad62`, 2026-12-09)
+
+`engine-520-speech-one` plus `0054`: `VAD` answers as the live VAD entry (`audio-cpp-silero-vad`, LocalAI's audio-cpp
+backend with its bundled `silero_vad`): silero-vad 6.2's weights and the cut of silero-vad's `get_speech_timestamps`.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speech engine (`../staged/engine-520-speech-vad62.series`) | the same | P1 + 53 | `41946810` (`6ef227aa` before 0054) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0054` | 1052 | `common/vad`: every window, the last completed with zeros; the cut of `get_speech_timestamps` (250 ms minimum speech, a split at `max_speech_duration_s`, the padding kept within the audio, open speech ending at the audio's end), in samples. The backend reads audio-cpp's options (`threshold`, `min_speech_duration_ms`, `max_speech_duration_s`, `min_silence_duration_ms`, `speech_pad_ms`, `neg_threshold`, `min_silence_at_max_speech_ms`, `use_max_poss_sil_at_max_speech`, with or without `session.`); a value that does not parse fails the load; short audio is answered |
+
+The model file: `tools/silero_vad_gguf.py silero_vad.onnx silero-vad-6.2-f32.gguf --gguf-py <llama.cpp>/gguf-py
+--version "silero-vad 6.2.0"`, the ONNX from silero-vad 6.2.0's wheel (`silero_vad/data/silero_vad.onnx`, sha256
+`1a153a22…`), whose 16 kHz weights are byte-equal to audio.cpp's `silero_vad_16k.safetensors`. Then `backend:
+llama-cpp`, `known_usecases: [vad]`, or `vad_model:` beside a speech model; the server is `server-vad.series`.
+
+Engine name `2e4a80fb0fc3` (`NAME_ONLY=1`): `sycl_f16-2e4a80fb0fc3`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §11.2): the 80 inner patches apply to `7c02357` with no fuzz.
+Against audio.cpp's own Silero runtime (`f7698a7c`, CPU), 22 clips, 962 s, 287 segments: every segment identical in
+samples, probabilities within 4.8e-6. End to end over gRPC: the defaults on every clip, audio of 0 to 8,037 samples,
+options with a 3 s maximum (292 segments on 700 s), and `vad_model` beside the recognizer, whose transcription and
+`Diarize` answers are unchanged.
+
+Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.
+
+## The card gate restored: server 0019 (2026-12-11)
+
+The card gate is staged/0053: a load waits until no other model computes. The operator chose it ("B") on 2026-12-06,
+and it was live on v5.0.1-11-g1c20602cb from that day. The v5.2.0 port (77daa3e5) carried "P1 + 8" of that tree and
+left the gate out. The live binary, v5.2.0-18-g52726ec6f, has none of the gate's strings, and no gate line appears in
+its log (München, 2026-12-10). Since the v5.2.0 switch, a load that Louise does not make could therefore page a model
+that is computing: the DEVICE_LOST case of 2026-11-30. The operator approved restoring the gate.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| server (`server-card-gate.series`) | the same | P1 + 19 | `fdbfa5d1` (`c5750f12` before 0019) |
+
+| commit | what it does |
+|---|---|
+| server `0019` | staged/0053 on v5.2.0. Three hunks moved: the loader's and the model's struct fields, and `cardGatedModel()` after `SetParks`, because v5.2.0 rewrote the size registration that followed it. The gated client wraps all 28 of v5.2.0's inference methods. |
+
+Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
+- `pkg/model`: 360 of 360 specs pass under `-race`, the gate's 18 among them;
+- `go vet` is clean on `pkg/model`;
+- `core/application` type-checks. Its vet findings are upstream's copylocks warnings, in files 0019 does not touch.
+
+**On the node (München, 2026-12-11): live since 07:47Z**, image `88e0fc20de50`, `--version` `v5.2.0-19-gb356875e7`.
+The rollback is `27a992072e6e` (server 0018).
+- Tests: `pkg/model` 360 of 360 under `-race`, vet clean, `core/config` passes. The embedding check before and after
+  the swap was OK.
+- Card check 3 passed (the 12-06 recipe, on a temporary second LocalAI). While the resident decoded, the twin waited
+  1 m 56 s at the gate ("A load waited for the device's other models to be idle"), then loaded and answered 200. The
+  decode and the rerank answered 200. No GT reset.
+- Runs 1 and 2 failed on the check's own setup: the test server's host floor stayed at 12,288 MiB, so the twin was
+  refused cleanly with `no_room_on_device` after the gate.
+- Build from a standalone clone. In a git worktree, `--version` reads `dev`, because the Dockerfile's
+  `COPY ./.git` copies only the gitlink file.

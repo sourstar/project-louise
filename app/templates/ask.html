@@ -30,7 +30,7 @@
      browser that will open a microphone for this page. #}
   <div class="q-row">
   <textarea id="q" rows="2" placeholder="Ask across every collection in scope… Ctrl/Cmd+Enter to ask"
-    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();go()}"></textarea>
+    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();askOrAbort()}"></textarea>
   {% if voice.input.available %}
   <button id="mic" class="voice-btn" type="button" hidden aria-pressed="false" aria-label="speak the question"
           title="speak the question"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none"
@@ -57,20 +57,19 @@
       <label><input type="radio" name="how" value="summary" onchange="rememberHow()" checked> <span>Search + AI summary</span></label>
     </span>
     {# QUALITY OR SPEED, ONE CHOICE (operator, 2026-11-12: "Quality/Speed"
-       and "Quick/Quality" side by side were "totally confusing"). Speed is
-       both shortcuts of 2026-11-09 at once: the chat model already on the
-       card translates instead of the translation model, and the text
-       search reads only the question's language and English instead of
-       every main language of the collections. Quality is neither. The
-       request still carries the two apart (`speed`, `quick`) for the API
-       and the measurements. Remembered in the browser. Quality also reads
-       an older source by its language's reader — named, its spelling
-       modernised for the model, its translation pointed at — where the
-       passage or the question calls for it (app/historical.py, operator
-       2026-11-16); Speed skips it. #}
+       and "Quick/Quality" side by side were "totally confusing"). Speed:
+       the text search reads only the question's language and English
+       instead of every main language of the collections; an older source
+       is not read with its period's help (app/historical.py, operator
+       2026-11-16); and a collection reranked by Nemotron-1B is reranked by
+       bge (platform.toml [ask] speed_rerank, operator 2026-12-13). The
+       translation model translates under both (operator, 2026-12-12; the
+       chat model translated under Speed from 2026-11-09). The request
+       still carries the two apart (`speed`, `quick`) for the API and the
+       measurements. Remembered in the browser. #}
     <span class="seg" role="radiogroup" aria-label="quality or speed">
-      <label title="the best results: the translation model translates, the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
-      <label title="quicker: the chat model translates, and the text search reads only the question's language and English"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
+      <label title="the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
+      <label title="quicker: the text search reads only the question's language and English (where the collections hold it), and a lighter reranker orders the results"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
     </span>
     {# "show results in": CONTENT only — the answer and every entry IN
        FULL, its title and headings included, are translated into this
@@ -99,7 +98,16 @@
        (operator, 2026-11-25: "while a query is in processing I want the Ask
        button to switch to Abort to be able to abort the query in case I
        change my mind or I want to change the query") #}
-    <button class="ask" id="ask-btn" onclick="askOrAbort()">Ask</button>
+    {# ASK OR FOLLOW UP (operator, 2026-12-12: "next to 'Ask' shall be shown
+       'Follow up' instead, for a new ask or a follow up ask"): Ask is a new
+       question, standing alone - the conversation before it is forgotten;
+       Follow up, shown while the page holds a conversation and no question
+       runs, asks it with the questions and answers before it. Replaces the
+       answer's "new conversation" button (docs/notes/hands-free-voice.md §10.1) #}
+    <button class="ask" id="ask-btn" onclick="askOrAbort()"
+            title="a new question, standing alone: the questions and answers before it are forgotten">Ask</button>
+    <button class="ask follow" id="follow-btn" type="button" hidden onclick="followUp()"
+            title="ask this question as a follow-up: the questions and answers before it are read with it">Follow up</button>
   </div>
   <details class="settings">
   <summary>Settings</summary>
@@ -118,12 +126,18 @@
     <label class="inline" title="candidates per list the reranker orders, before reranking (default {{ default_rerank_depth }})">reranked from
       <input id="rerank-depth" type="number" min="1" max="{{ max_rerank_depth }}" value="{{ default_rerank_depth }}"
              data-default="{{ default_rerank_depth }}" style="width:4.5em" onchange="rememberCounts()"></label>
-    {# EVERY LANGUAGE ONLY WHEN ASKED (operator, 2026-09-18): a search goes
-       out in the main languages; this, or `lang:all` in the question, adds
-       every other language the collections hold. Not remembered: it is a
-       request, made each time. #}
-    <label class="inline" title="translate the question into every language the collections hold, not only the main ones">
-      <input id="all-langs" type="checkbox"> all languages</label>
+    {# THE LANGUAGE SCOPE (operator, 2026-12-12, replacing 2026-09-18's
+       "all languages" box): main only (the default), extended main (every
+       language but the very rare ones, `[ask] extended_share`), or every
+       language the collections hold (also `lang:all` in the question).
+       Each translates only into languages the selected collections hold.
+       Not remembered: it is a request, made each time. #}
+    <label class="inline" title="which languages the question is translated into and searched in: the collections' main languages, those and all but the very rare ones, or every language they hold">languages
+      <select id="lang-scope" style="width:auto">
+        <option value="main" selected>main only</option>
+        <option value="extended">extended main</option>
+        <option value="all">all</option>
+      </select></label>
     {# THE VOICE THAT READS THE ANSWER (operator, 2026-11-11: a configuration
        tab to choose the voice): for an admin, the node's recorded voices by
        name (GET /ask/voices), the choice kept with the account (POST
@@ -157,6 +171,51 @@
     {# the name hands-free is called by, every reader's own; empty, the node's #}
     <label class="inline" id="wake-choice" hidden title="the name you call hands-free by; empty: the node's">name
       <input id="wake-name" maxlength="32" style="width:8em" autocomplete="off" spellcheck="false"></label>
+    {% endif %}
+    {% if speaker_offered %}
+    {# SPEAKER RECOGNITION (docs/notes/speechbrain-stt-and-speaker-id.md §3.3):
+       the reader's own voiceprint, opt-in, the consent text first; only where
+       the node names a speaker model and the reader has an account of their
+       own. A greeting, a voice and the reader's own settings — never access.
+       Filled by /static/voiceprint.js #}
+    <div id="voiceprint-choice" hidden style="flex-basis:100%">
+      {# ONE GUIDED FLOW, one step on screen at a time (operator, 2026-12-10:
+         "It's not understood how the several steps have to be done"): the
+         entry; the consent, whose one button agrees AND starts; one screen
+         per recording with the sentence to read; the end #}
+      <div id="vp-entry">
+        <b>Voice recognition</b> <span id="voiceprint-state" class="note"></span>
+        <div class="actions"><button type="button" id="voiceprint-setup">Set up voice recognition</button>
+        <button type="button" id="voiceprint-forget" hidden>delete my voiceprint</button></div>
+        <div class="note" id="vp-what">Louise learns your voice from a few sentences you read aloud, so that a question you speak is known to be yours: it greets you, reads in your voice and applies your settings.</div>
+      </div>
+      <div id="vp-flow" hidden>
+        <div class="vp-step" data-step="consent" hidden>
+          <p id="voiceprint-consent"></p>
+          <div class="actions"><button type="button" id="vp-agree">I agree and start</button>
+          <button type="button" class="vp-cancel">Cancel</button></div>
+        </div>
+        <div class="vp-step" data-step="record" hidden>
+          <div><b id="vp-count">Recording 1 of 5</b></div>
+          <div class="note">Press Record, wait for the beep, then read this sentence aloud at a calm pace; it stops by itself when you finish:</div>
+          <p id="vp-sentence" dir="auto" style="font-size:1.4em;line-height:1.4;margin:8px 0"></p>
+          <div id="vp-live" hidden><span id="vp-meter" style="display:inline-block;width:12em;height:.6em;border:1px solid var(--line);vertical-align:middle"><span id="vp-level" style="display:block;height:100%;width:0;background:var(--accent,#c33)"></span></span>
+            <span id="vp-clock" class="note"></span></div>
+          <div id="vp-msg" class="note" role="status" aria-live="polite"></div>
+          <div class="actions"><button type="button" id="vp-record">Record</button>
+          <button type="button" id="vp-stop" hidden>Stop</button>
+          <button type="button" id="vp-redo" hidden>Redo</button>
+          <button type="button" id="vp-next" hidden>Next</button>
+          <button type="button" class="vp-cancel">Cancel</button></div>
+        </div>
+        <div class="vp-step" data-step="saving" hidden><p>Making your voiceprint…</p></div>
+        <div class="vp-step" data-step="done" hidden>
+          <p><b>Louise will now recognise your voice.</b></p>
+          <p class="note">To delete it, come back here (Settings, Voice recognition) and press "delete my voiceprint".</p>
+          <button type="button" id="vp-close">Close</button>
+        </div>
+      </div>
+    </div>
     {% endif %}
   </div>
   </details>
@@ -194,11 +253,6 @@
           viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path
           d="M14 3v6h6"/><path d="M12 12v6M9 15l3 3 3-3"/></svg> <span class="pdf-label">save pdf</span></button>
-  {# THE CONVERSATION ENDS HERE, and only here (docs/notes/hands-free-voice.md
-     §10.1): shown while the page holds one. Beside the answer's own buttons,
-     not the question's: the form keeps ONE button (operator, 2026-10-30) #}
-  <button id="new-convo" class="voice-btn" type="button" hidden onclick="newConversation()"
-          title="forget the questions and answers before: the next question stands alone">new conversation</button>
   </span>
   </div>
   <div id="answer" class="md" style="line-height:1.6"></div>
@@ -377,7 +431,7 @@ function count(id){
 let searchKind={q:null,kind:'auto'};
 function kindFor(q){return searchKind.q===q?searchKind.kind:'auto'}
 function counts(){return {limit:count('limit'),rerank_depth:count('rerank-depth'),
-                         all_languages:document.getElementById('all-langs').checked,
+                         all_languages:(document.getElementById('lang-scope')||{}).value||'main',
                          kind:kindFor(document.getElementById('q').value.trim())}}
 document.addEventListener('click',e=>{
   const b=e.target.closest&&e.target.closest('.kind-tap'); if(!b)return;
@@ -413,12 +467,13 @@ function rememberCounts(){try{localStorage.setItem('ask.counts',JSON.stringify(c
 // and its answer send the last CONVO_TURNS, so the node searches a follow-up
 // rewritten to stand alone (app/condense.py) and answers it with the
 // conversation before it. Kept per tab, so a reload keeps it; "new
-// conversation" empties it, and nothing else does. A question asked with
+// conversation" empties it, and nothing else does. Since 2026-12-12 that is
+// the Ask button (a new question); Follow up keeps it (`followUp`). A question asked with
 // nothing before it costs what it always did.
 const CONVO_STORE='ask.convo', CONVO_TURNS=6, CONVO_CHARS=20000;
 let convo=[];
 try{const c=JSON.parse(sessionStorage.getItem(CONVO_STORE)||'[]'); if(Array.isArray(c))convo=c}catch(e){}
-function convoButton(){const b=document.getElementById('new-convo'); if(b)b.hidden=!convo.length}
+function convoButton(){const b=document.getElementById('follow-btn'); if(b)b.hidden=!convo.length||asking}
 function convoSave(){try{sessionStorage.setItem(CONVO_STORE,JSON.stringify(convo))}catch(e){} convoButton()}
 function convoTail(){return convo.slice(-CONVO_TURNS)}
 function convoAdd(q,a){
@@ -430,9 +485,7 @@ function convoAdd(q,a){
   convo.push({role:'user',content:q},{role:'assistant',content:a});
   convo=convo.slice(-2*CONVO_TURNS); convoSave();
 }
-function newConversation(){convo=[]; convoSave(); followupsDrop(followupsClear());
-  const q=document.getElementById('q'); if(q)q.focus()}
-convoButton();                                // the button stands above this script
+function newConversation(){convo=[]; convoSave(); followupsDrop(followupsClear())}
 const RELAY_STORE='ask.relay';
 const relays={search:null,answer:null};       // {id, es, ended}
 let relayState={};                            // what a reload needs, saved per tab
@@ -651,9 +704,15 @@ function askButton(){
   const b=document.getElementById('ask-btn'); if(!b)return;
   b.textContent=asking?'Abort':'Ask';
   b.classList.toggle('abort',asking);
-  b.title=asking?'stop this question: nothing more of it is searched or written':'';
+  b.title=asking?'stop this question: nothing more of it is searched or written'
+                :'a new question, standing alone: the questions and answers before it are forgotten';
+  convoButton();                             // Follow up only while no question runs
 }
-function askOrAbort(){return asking?abortAsk():go()}
+// Ask: a new question. Follow up: the same, with the conversation before it.
+// Hands-free speech keeps the conversation (the voice script calls go()).
+function askOrAbort(){if(asking)return abortAsk(); newConversation(); return go()}
+function followUp(){if(!asking)return go()}
+convoButton();                                // the buttons stand above this script
 async function running(fn){
   const mine=++goSeq;
   asking=true; askButton();
@@ -761,6 +820,9 @@ let followAccount=null, followMine=null;   // the account's name, its choice (nu
 let follows=[];                            // [{text, job}] showing under the answer
 let lastSearchBody=null;                   // the last question's search, without its words
 function followupsOn(){
+  // the reader a spoken question was recognised as: their own choice (`heardSpeaker`, the voice script)
+  const sp=window.louiseSpeaker;
+  if(sp&&typeof sp.followups==='boolean')return sp.followups;
   if(followAccount)return followMine===true;
   try{return localStorage.getItem(FOLLOW_KEY)==='on'}catch(e){return false}
 }
@@ -805,18 +867,37 @@ function showFollowups(){
     b.textContent=f.text; b.title='ask this question'; b.onclick=()=>pickFollowup(i+1);
     list.appendChild(b);
   });
+  // the node's own question (a law named without its year) is first and
+  // said so; the rest are the model's (operator, 2026-12-11, A)
+  const node=follows.filter(f=>f.node).length, model=follows.length-node;
+  box.querySelector('.followups-by').textContent=
+    !node?'suggested by the model'
+    :!model?'asked by the node: the law was named without its year'
+    :'the first asked by the node (the law was named without its year), the others suggested by the model';
   box.hidden=!follows.length;
+}
+function followupsNone(why){
+  const box=document.getElementById('followups'); if(!box)return;
+  box.querySelector('.followup-list').replaceChildren();
+  box.querySelector('.followups-by').textContent='no follow-up questions: '+why;
+  box.hidden=false;
 }
 async function offerFollowups(q,answer,want,me){
   if(!followupsOn()||!answer.trim())return;
-  let d=null;
+  let d=null, why='';
   try{
     const r=await fetch('/ask/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({question:q.slice(0,4000),answer:answer.slice(-20000),lang:want})});
-    if(r.ok)d=await r.json();
-  }catch(e){}
-  if(me!==goSeq||!d||!(d.suggestions||[]).length)return;   // another question since, or none
-  const shown=d.suggestions.map(text=>({text,job:null}));
+    if(r.ok)d=await r.json(); else why='the node did not answer (HTTP '+r.status+')';
+  }catch(e){why='the node could not be reached'}
+  if(me!==goSeq)return;                                      // another question since
+  if(!d||!(d.suggestions||[]).length){
+    // NONE IS SAID, never silence (RULE 2; operator, 2026-12-10: "despite
+    // selected, I did not get the follow up questions"): `by` names why
+    why=why||String((d&&d.by)||'none').replace(/^none:\s*/,'');
+    followupsNone(why); return;
+  }
+  const shown=d.suggestions.map((text,i)=>({text,job:null,node:i<(d.node||0)}));
   follows=shown; showFollowups();
   // HANDS-FREE: the offer is the reading's last sentence, while it reads
   if(d.spoken&&window.louiseVoice&&louiseVoice.handsFree.on()&&answerShown===want){
@@ -1508,8 +1589,12 @@ let answerSrc='';
 // the speaker's text, never the page's, and gone with the answer it follows
 let followSpoken='';
 window.answerSource=()=>answerSrc+(followSpoken?'\n\n'+followSpoken:'');
+// A FACT IS CITED BY NO NUMBER (2026-12-12: "[reference][1]" in Normattiva's
+// answers): a "[reference]" the model writes all the same is taken out,
+// a number after it kept
+function uncitedFacts(t){return t.replace(/\[reference\](?=\s*\[\d)/gi,'').replace(/[ \t]?\[reference\]/gi,'')}
 function setAnswer(text){
-  const t=String(text||''); if(t!==answerSrc)followSpoken='';
+  const t=uncitedFacts(String(text||'')); if(t!==answerSrc)followSpoken='';
   answerSrc=t; document.getElementById('answer').innerHTML=md(answerSrc);
 }
 function mdEsc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1657,6 +1742,15 @@ function linkCitations(){
 placeReport();
 wireHits();
 relayRestore();
+// THE TRANSLATOR LOADED AS A QUESTION IS TYPED (operator, 2026-12-12): the
+// first keystroke tells the node a question is coming, so its translator
+// (MADLAD) loads while the question is written, not after it is asked
+// (app/web.py `ask_active`, app/warmup.py `translator_ahead`) — one a minute at most
+const AHEAD_EVERY_MS=60000; let aheadAt=0;
+document.getElementById('q').addEventListener('input',e=>{
+  const now=Date.now(); if(now-aheadAt<AHEAD_EVERY_MS||!e.target.value.trim())return; aheadAt=now;
+  fetch('/ask/active?starting=typing',{method:'POST'}).catch(()=>{});
+});
 // the question box's height, where the browser has no `field-sizing: content`
 // (the CSS above): grown to its text, within its min-height and max-height
 function fitQuestion(){
@@ -1669,5 +1763,8 @@ fitQuestion();
 </script>
 {% if voice.input.available or voice.output.available %}
 <script src="/static/voice.js?v={{ asset_v }}"></script>
+{% endif %}
+{% if speaker_offered %}
+<script src="/static/voiceprint.js?v={{ asset_v }}"></script>
 {% endif %}
 {% endblock %}

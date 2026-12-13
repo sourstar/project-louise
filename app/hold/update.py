@@ -41,6 +41,26 @@ THE STEPS, each committed and only then recorded in the marker
             snapshot is published and the annotations cascade it triggers has
             started (app/hold/cascade.py) — never before (06 §6.2)
 
+THE LIVE CHAIN (operator, 2026-12-12: "B, build the fixes and the weekly
+snapshots"). An origin that replaces a record in place and dates it by its
+last change (the Met, the Louvre: app/acquire/cutoff_hold.py `subject`) has
+no run to fetch: the acquisition engine keeps its corpus current. Its pass
+only FREEZES it, in three steps (LIVE_STEPS):
+
+  due       the snapshot to make (`live_target`): the period that closed,
+            once its cutoff passed (its fetch is held meanwhile,
+            cutoff_hold.py); or, the period held, a snapshot within the next
+            one (`2026-11.01`, 09 §9.4) every WITHIN_EVERY
+  records   `records build --snapshot <id>` carrying every unchanged line,
+            cut at the period's cutoff — a record past it refuses the build
+            (`PastCutoff`), and the period is recorded MISSED, never retried
+  snapshot  `snapshot create`; a snapshot within the period whose parts are
+            exactly the newest snapshot's is not made ("nothing changed")
+
+The worker's update keeper runs it as it runs the dated chain: at night,
+one collection at a time, its writers paused for the records and the
+snapshot. What changed is embedded by the node's own embed stage.
+
 A crash resumes at the step the marker names; under deploy/supervise-pass.sh
 or the worker's update keeper (app/worker.py) the pass is simply run again.
 A stop finishes the current unit and exits 130. A step that FAILS is said in
@@ -62,7 +82,9 @@ into each other — which is the annotations cascade's graph (§4), not this.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -75,6 +97,13 @@ from typing import Any
 from . import origin_run, update_state
 
 STEPS = ("due", "fetch", "run", "records", "snapshot", "embed", "old-run")
+#: the live chain's steps (the module's docstring): the marker says
+#: `"chain": "live"`
+LIVE_STEPS = ("due", "records", "snapshot")
+LIVE = "live"
+#: how often a snapshot within the period is made, when records changed
+#: (operator, 2026-12-12, B: "the weekly snapshots")
+WITHIN_EVERY = timedelta(days=7)
 #: the steps that write what the node's worker writes (the manifest's index
 #: marks, the text index, the SHARD): they take the collection's write lock
 #: (07 §7.7), which the node holds while it runs the collection
@@ -137,6 +166,8 @@ def not_updated(codex) -> str | None:
         return "an annotations collection is updated by its method or its claims, not by its origin"
     if getattr(codex, "update", None) is None:
         return "its Codex declares no `update`"
+    if live(codex):
+        return None
     if not origin_run.is_dated(codex):
         return (f"its origin ({codex.plugin}) is not an origin of dated dumps; the update by "
                 f"cadence follows dated runs (09 §9.17 `delta`)")
@@ -144,6 +175,71 @@ def not_updated(codex) -> str | None:
         return (f"the {codex.plugin} plugin declares no completion check (`update_completion`), "
                 f"so this pass cannot tell when the origin's run is complete")
     return None
+
+
+def live(codex) -> bool:
+    """A collection of the LIVE chain (the module's docstring)."""
+    from app.acquire import cutoff_hold
+    return getattr(codex, "update", None) is not None and cutoff_hold.subject(codex)
+
+
+def live_target(root, name: str, codex, *, now: datetime | None = None,
+                mk: dict | None = None) -> tuple[str | None, str]:
+    """(the snapshot the live chain makes now, why) — (None, why) where none
+    is due. Local reads only: the held ids, the clock, the marker.
+
+    The period that closed (`cutoff_hold.closed_period`) first: its
+    snapshot is what the held fetch waits for. One recorded MISSED is not
+    asked again: the next period's follows. With the closed period held,
+    one within the next period (`sn.next_within_id`) once WITHIN_EVERY has
+    passed since the newest snapshot was made or the last pass found
+    nothing changed."""
+    from zoneinfo import ZoneInfo
+
+    from app.acquire import cutoff_hold
+
+    from . import snapshot as sn
+    from .codex import CodexError
+    now = now or datetime.now(timezone.utc)
+    clock = ZoneInfo(codex.origin.clock)
+    shard = Path(root) / name / "shard"
+    held = sn.held_ids(shard)
+    if not held:
+        return None, "holds no snapshot yet: its first is made when the collection is created"
+    closed = cutoff_hold.closed_period(codex, now)
+    last = held[-1]
+    if sn.period_of(last) < closed:
+        missed = (mk or {}).get("missed") or {}
+        if missed.get("period") == closed:
+            nxt = sn.next_snapshot_id(closed)
+            return None, (f"{closed} was missed ({missed.get('says')}); the next snapshot is {nxt}, made "
+                          f"after {cutoff_hold._cutoff(codex, nxt):%Y-%m-%d %H:%M} {codex.origin.clock}")
+        return closed, (f"{closed} closed at {cutoff_hold._cutoff(codex, closed):%Y-%m-%d %H:%M} "
+                        f"{codex.origin.clock}")
+    if sn.period_of(last) > closed:
+        return None, f"{last} is held, after {closed}, the period the clock says closed last"
+    due = _made_at(shard, last, mk) + WITHIN_EVERY
+    if now < due:
+        return None, (f"the next snapshot within {sn.next_snapshot_id(closed)} after "
+                      f"{due.astimezone(clock):%Y-%m-%d %H:%M} {codex.origin.clock}")
+    try:
+        sid = sn.next_within_id(last)
+    except CodexError as e:
+        return None, str(e)
+    return sid, f"{WITHIN_EVERY.days} days since {last}"
+
+
+def _made_at(shard: Path, last: str, mk: dict | None) -> datetime:
+    """When the newest snapshot was made — its file's time, which decides
+    only WHEN to look again — or when the live chain last found nothing
+    changed, whichever is later."""
+    at = datetime.fromtimestamp((shard / "snapshots" / f"{last}.json").stat().st_mtime, timezone.utc)
+    if mk and mk.get("chain") == LIVE and mk.get("step") == "done" and mk.get("finished"):
+        try:
+            at = max(at, datetime.strptime(mk["finished"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc))
+        except ValueError:
+            pass
+    return at
 
 
 def _plugin_at_codex(codex):
@@ -430,6 +526,12 @@ def run(root, name: str, *, now: datetime | None = None, stop: threading.Event |
 
 def _run(ctx: _Ctx, *, retry: bool) -> Outcome:
     mk = update_state.read(ctx.root, ctx.name)
+    held = (mk or {}).get(MEMORY_HOLD)
+    if held:
+        # HELD FOR MEMORY (`note_child`): not by --retry either — only its
+        # release, which says the cause or the diagnostic added
+        return Outcome("refused", str(held.get("says") or "held for memory"), EXIT_REFUSED,
+                       period=mk.get("period"), run=mk.get("run"), step=mk.get("step"))
     failure = (mk or {}).get("failure")
     if failure and not retry:
         tries = int(failure.get("tries") or 0)
@@ -448,7 +550,7 @@ def _run(ctx: _Ctx, *, retry: bool) -> Outcome:
     in_progress = mk is not None and mk.get("step") not in (None, "due", "done")
     if not in_progress:
         try:
-            out = _due(ctx, mk)
+            out = _live_due(ctx, mk) if live(ctx.codex) else _due(ctx, mk)
         except Exception as e:   # noqa: BLE001 — said and counted like any step's failure
             tries = _note_failure(ctx, "due", f"{type(e).__name__}: {e}")
             return Outcome("failed", f"step due failed ({tries} of {MAX_TRIES}): {type(e).__name__}: {e}",
@@ -504,7 +606,8 @@ def _note_failure(ctx: _Ctx, step: str, error: str) -> int:
 
 def _done(ctx: _Ctx, mk: dict, step: str, started: str, counts: dict, **fields) -> dict:
     """The step's record, written AFTER its durable commit; the next step."""
-    nxt = STEPS[STEPS.index(step) + 1] if step != STEPS[-1] else "done"
+    chain = LIVE_STEPS if mk.get("chain") == LIVE else STEPS
+    nxt = chain[chain.index(step) + 1] if step != chain[-1] else "done"
     steps = dict(mk.get("steps") or {})
     steps[step] = {"start": (steps.get(step) or {}).get("start", started), "end": _iso(), "counts": counts}
     mk = {**mk, **fields, "steps": steps, "step": nxt, "failure": None}
@@ -566,6 +669,62 @@ def _write_due_waiting(ctx: _Ctx, mk: dict | None, period: str, says: str) -> No
         "collection_id": ctx.codex.collection_id, "period": period, "step": "due",
         "moved": False, "waiting": {"step": "due", "says": says, "at": _iso()},
         "last": _last_of(mk)})
+
+
+def _live_due(ctx: _Ctx, mk: dict | None, *, write: bool = True) -> Outcome | None:
+    """The live chain's due: None when a snapshot is to be made (the marker
+    then names step `records`); else what the pass says instead."""
+    from . import snapshot as sn
+    sid, why = live_target(ctx.root, ctx.name, ctx.codex, now=ctx.now, mk=mk)
+    if sid is None:
+        return Outcome("not-due", f"up to date: {why}", EXIT_DONE)
+    if not write:
+        return Outcome("due", f"due: snapshot {sid} ({why})", EXIT_DONE, period=sid)
+    doc = {"collection_id": ctx.codex.collection_id, "chain": LIVE, "period": sid, "run": None,
+           "snapshot_kind": "within" if sn.is_within(sid) else "period", "step": "due", "moved": False,
+           "steps": {}, "failure": None, "last": _last_of(mk), "missed": (mk or {}).get("missed")}
+    _done(ctx, doc, "due", _iso(), {"snapshot": sid, "why": why})
+    return None
+
+
+def _live_missed(ctx: _Ctx, mk: dict, started: str, error: Exception) -> dict:
+    """A period the live chain cannot make (`PastCutoff`): recorded MISSED,
+    its staged build cleared, the chain done — never retried, the next
+    period's snapshot follows (cutoff_hold.py, BOUNDED)."""
+    from app.pack import build as pack_build
+
+    from . import records as rec
+    pack_build.clean_build_state(ctx.root / ctx.name / rec.STATE / rec.BUILD)
+    steps = dict(mk.get("steps") or {})
+    steps["records"] = {"start": started, "end": _iso(), "counts": {"missed": True}}
+    mk = {**mk, "steps": steps, "step": "done", "finished": _iso(), "failure": None,
+          "missed": {"period": mk["period"], "says": str(error)[:500], "at": _iso()}}
+    mk.pop("waiting", None)
+    update_state.write(ctx.root, ctx.name, mk)
+    ctx.log(f"snapshot {mk['period']} MISSED — {error}")
+    return mk
+
+
+def _live_unchanged(ctx: _Ctx) -> str | None:
+    """The newest snapshot's id when the staged build's parts are exactly
+    its parts (slice, number, root): a snapshot within the period would
+    freeze nothing new. None otherwise."""
+    import sqlite3
+
+    from . import records as rec
+    from . import snapshot as sn
+    base = ctx.root / ctx.name
+    held = sn.held_ids(base / "shard")
+    if not held:
+        return None
+    prev = sn.load(base / "shard" / "snapshots" / f"{held[-1]}.json")
+    db_path = base / rec.STATE / rec.BUILD / ".build" / "build.db"
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        built = {(r[0], int(r[1]), r[2]) for r in con.execute("SELECT slice, n, root FROM shards")}
+    finally:
+        con.close()
+    return held[-1] if built == {(x.slice, x.n, x.root) for x in prev.shards} else None
 
 
 def _last_of(mk: dict | None) -> dict | None:
@@ -754,10 +913,28 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
         mk = update_state.read(ctx.root, ctx.name) or mk
     if not _scanned(mk, run_):
         scan = mk.get("scan") or {}
-        raise _Failed(f"the scan of run {run_} met {((scan.get('counts') or {}).get('container_errors') or '?')} "
-                      f"file(s) it could not enumerate (the collection's log names them); nothing "
-                      f"is built from a run read in part")
+        waits_on = scan.get("again") or scan.get("busy")
+        if waits_on and scan.get("run") == run_:
+            # a container the scan is still building (wikidata's bounded,
+            # resuming pack build: its scan says "again") is not one it
+            # could not read — a deferral, spending no try; the strikes of
+            # 2026-12-03..05 were this; nor is one another process is
+            # writing (its `busy`: deferral is not failure)
+            raise _Waiting(f"the scan of run {run_} resumes a container still being built "
+                           f"({waits_on})")
+        raise _Failed(read_in_part(run_, scan))
     return _done(ctx, mk, "run", started, dict((mk.get("scan") or {}).get("counts") or {}))
+
+
+def read_in_part(run_: str, scan: dict) -> str:
+    """Why a run read in part is refused, naming the files the scan could not
+    enumerate (`note_scan` keeps them): the log that also names them
+    rotates, and wikidata's failure of 2026-12-05 outlived it."""
+    named = scan.get("unenumerable") or []
+    where = "; ".join(named) if named else "the collection's log names them"
+    count = (scan.get("counts") or {}).get("container_errors") or "?"
+    return (f"the scan of run {run_} met {count} file(s) it could not enumerate "
+            f"({where}); nothing is built from a run read in part")
 
 
 def _scanned(mk: dict, run_: str) -> bool:
@@ -784,7 +961,15 @@ def note_scan(collection, stats: dict) -> None:
     update_state.write_at(p, {**mk, "scan": {
         "run": run_, "complete": errors == 0, "at": _iso(),
         "counts": {k: stats.get(k, 0) for k in ("seen", "added", "changed", "missing_txt", "relocated",
-                                                 "withdrawn", "container_errors")}}})
+                                                 "withdrawn", "container_errors")},
+        # which files, so the failure names them after the log rotated away
+        "unenumerable": list(stats.get("unenumerable") or []),
+        # the scan resumes a container next round (a pack still building):
+        # the run step defers instead of counting a failure
+        "again": stats.get("again"),
+        # another process writes a container (a pack under derived.Busy):
+        # the run step waits on it as on `again`
+        "busy": stats.get("busy")}})
 
 
 # ---- records, snapshot --------------------------------------------------------
@@ -806,8 +991,14 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
         equivalence.require_reference(ctx.root, ctx.name, ctx.codex, use="build its records")
     except equivalence.NotEquivalent as e:
         raise _Refused(str(e)) from None
-    got = rec.build(ctx.root, ctx.name, corpus_dir=ctx.collection.corpus_dir, snapshot_id=mk["period"],
-                    records_from=ctx.name, stop=ctx.stop, log=ctx.log)
+    from app.pack import build as pack_build
+    try:
+        got = rec.build(ctx.root, ctx.name, corpus_dir=ctx.collection.corpus_dir, snapshot_id=mk["period"],
+                        records_from=ctx.name, stop=ctx.stop, log=ctx.log)
+    except pack_build.PastCutoff as e:
+        if mk.get("chain") != LIVE:
+            raise
+        return _live_missed(ctx, mk, started, e)
     if got.interrupted:
         raise _Stopped("the records build, staged and resumable")
     return _done(ctx, mk, "records", started, {"records": got.records, "parts": got.shards,
@@ -817,7 +1008,25 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
 def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
     from . import snapshot as sn
     _locked(ctx, "the snapshot")
-    snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log)
+    if mk.get("chain") == LIVE and sn.is_within(mk["period"]):
+        same = _live_unchanged(ctx)
+        if same is not None:
+            # NOTHING CHANGED since the newest snapshot: none is made, the
+            # staged build is cleared (a later build plans afresh), and the
+            # chain looks again in WITHIN_EVERY
+            from app.pack import build as pack_build
+
+            from . import records as rec
+            pack_build.clean_build_state(ctx.root / ctx.name / rec.STATE / rec.BUILD)
+            ctx.release_lock()
+            ctx.log(f"snapshot {mk['period']} not made: every part is {same}'s, nothing changed")
+            return _done(ctx, mk, "snapshot", started, {"unchanged": same})
+    try:
+        snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log,
+                         stated=lambda b: state_peak(ctx.root, ctx.name, "snapshot", b),
+                         stop=ctx.stop.is_set)
+    except sn.Stopped as e:
+        raise _Stopped(str(e)) from None
     if snap.origin_run != mk["run"]:
         raise _Failed(f"snapshot {snap.snapshot_id} names run {snap.origin_run}, the update {mk['run']}")
     prev = sn._previous(ctx.root / ctx.name / "shard", snap.snapshot_id)
@@ -971,6 +1180,12 @@ def _dry_run(ctx: _Ctx) -> Outcome:
     from app.acquire import spec as acquire_spec
     mk = update_state.read(ctx.root, ctx.name)
     in_progress = mk is not None and mk.get("step") not in (None, "due", "done")
+    if live(ctx.codex):
+        if in_progress:
+            return Outcome("dry-run", f"snapshot {mk['period']}, resuming at step {mk['step']}", EXIT_DONE,
+                           period=mk["period"], step=mk["step"])
+        out = _live_due(ctx, mk, write=False)
+        return dataclasses.replace(out, state="dry-run")
     if in_progress:
         period, run_, step = mk["period"], mk["run"], mk["step"]
     else:
@@ -1022,6 +1237,8 @@ def describe(root, name: str, codex=None) -> dict[str, Any]:
     if origin_names_run(codex):
         return {"state": "waits-recreation", "says": origin_form_wait(root, name, codex)}
     mk = update_state.read(root, name)
+    if live(codex):
+        return _describe_live(root, name, codex, mk)
     period = next_period(root, name, codex)
     if mk is None:
         if period is None:
@@ -1064,6 +1281,39 @@ def describe(root, name: str, codex=None) -> dict[str, Any]:
              "embed": lambda: "embedding what changed",
              "old-run": lambda: f"deleting run {(mk.get('from') or {}).get('run')} from the corpus"}
     out["says"] = f"{head}: " + words.get(step, lambda: str(step))()
+    return out
+
+
+def _describe_live(root: Path, name: str, codex, mk: dict | None) -> dict[str, Any]:
+    """The live chain's state in plain words (`describe`)."""
+    sid, why = live_target(root, name, codex, mk=mk)
+    nxt = f"snapshot {sid} is due ({why})" if sid is not None else why
+    if mk is None or mk.get("chain") != LIVE:
+        return {"state": "idle", "says": nxt}
+    step = mk.get("step")
+    out = {"state": step, "period": mk.get("period"), "step": step, "failure": mk.get("failure"),
+           "waiting": (mk.get("waiting") or {}).get("says"), "missed": mk.get("missed")}
+    head = f"snapshot {mk.get('period')}"
+    failure = mk.get("failure")
+    if failure:
+        tries = int(failure.get("tries") or 0)
+        tail = ("waits for a human (`hold collection update --retry`)" if tries >= MAX_TRIES
+                else f"tried again next night ({tries} of {MAX_TRIES})")
+        out["says"] = f"{head}: step {failure.get('step')} failed — {failure.get('error')}; {tail}"
+    elif step == "done":
+        counts = ((mk.get("steps") or {}).get("snapshot") or {}).get("counts") or {}
+        fin = _local_hhmm(mk.get("finished"))
+        did = ("MISSED: a record changed after its cutoff" if (mk.get("missed") or {}).get("period")
+               == mk.get("period") else
+               f"not made, nothing changed since {counts['unchanged']}" if counts.get("unchanged") else
+               f"made, {_count(sum(int(counts.get(k) or 0) for k in ('added', 'changed', 'tombstoned')))} "
+               f"records changed")
+        out["says"] = f"{head}: {did} ({fin}); {nxt}"
+    elif mk.get("waiting"):
+        out["says"] = f"{head}: {mk['waiting']['says']}"
+    else:
+        out["says"] = f"{head}: " + {"records": "building its records",
+                                     "snapshot": "freezing it"}.get(step, str(step))
     return out
 
 
@@ -1183,6 +1433,8 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
         return Next(None, f"re-create at parser {current_parser(codex)} first (each record's origin names "
                           f"the run)")
     mk = update_state.read(root, name)
+    if (mk or {}).get(MEMORY_HOLD):
+        return Next(None, "held for memory until deploy/release-oom.sh releases it")
     failure = (mk or {}).get("failure")
     if failure:
         if int(failure.get("tries") or 0) >= MAX_TRIES:
@@ -1191,6 +1443,10 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
             return Next(None, "failed tonight; tried again next night")
     if mk is not None and mk.get("step") not in (None, "due", "done"):
         return Next(mk["step"], f"resumes {mk['period']} at {mk['step']}")
+    if live(codex):
+        sid, why = live_target(root, name, codex, now=now, mk=mk)
+        # straight to the records: the keeper pauses the collection for them
+        return Next(None, why) if sid is None else Next("records", f"snapshot {sid}: {why}")
     period = next_period(root, name, codex)
     if period is None:
         return Next(None, "no snapshot yet")
@@ -1200,36 +1456,153 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
 
 
 def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, poll_s: float = 1.0,
-              argv_extra: tuple[str, ...] = ()) -> tuple[int, dict | None]:
+              argv_extra: tuple[str, ...] = (),
+              on_poll: Callable[[int], None] | None = None,
+              cmd: list[str] | None = None) -> tuple[int, dict | None]:
     """`louise hold collection update <name> --json` in a process of its
     own (what deploy/supervise-pass.sh runs too): its stderr is the
     worker's log, its last stdout line the outcome. `stop()` true: SIGTERM —
     it ends its unit and exits 130 — then SIGKILL after `grace_s`. The child
     goes first in line for the kernel's OOM killer (`oom_score_adj`), so an
-    out-of-memory takes the pass and never the worker."""
+    out-of-memory takes the pass and never the worker. `on_poll(pid)` is
+    called at each poll (the keeper measures the child there); never let
+    raise."""
     import json
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
-    proc = subprocess.Popen([sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
-                             "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
+    proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
+                                    "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
                             stdout=subprocess.PIPE, stderr=None, text=True, env=env)
     signalled_at = None
+    killed = False
     while True:
         try:
             out, _ = proc.communicate(timeout=poll_s)
             break
         except subprocess.TimeoutExpired:
+            if on_poll is not None:
+                try:
+                    on_poll(proc.pid)
+                except Exception:   # noqa: BLE001 — a measurement never ends the pass
+                    pass
             if signalled_at is None and stop():
                 proc.terminate()
                 signalled_at = time.monotonic()
-            elif signalled_at is not None and time.monotonic() - signalled_at > grace_s:
+            elif signalled_at is not None and time.monotonic() - signalled_at > grace_s and not killed:
                 proc.kill()
+                killed = True
     last = [ln for ln in (out or "").splitlines() if ln.strip()]
     try:
         doc = json.loads(last[-1]) if last else None
     except ValueError:
         doc = None
-    return proc.returncode, doc if isinstance(doc, dict) else None
+    doc = doc if isinstance(doc, dict) else None
+    if killed:
+        # ITS OWN KILL, SAID (architecture, B1): a SIGKILL the keeper sent
+        # after the grace is a stop, not a memory kill (`note_child`)
+        doc = {**(doc or {}), "killed_by": "keeper"}
+    return proc.returncode, doc
+
+
+#: what an update child is expected to reach before one of the collection's
+#: was measured (`child_expected`): the largest a step of wikidata's reached
+#: in the worker's cgroup before its kill, 7.6 GB (2026-12-10 04:08Z), rounded up
+UPDATE_CHILD_GUESS_BYTES = 8 * 2 ** 30
+
+
+def state_peak(root: Path, name: str, step: str, n: int) -> None:
+    """A step says what it will reach, before it starts (D3): the keeper
+    reads it at its next poll and reserves it for the child (worker
+    `_ChildMemory`)."""
+    mk = update_state.read(root, name)
+    if mk is None:
+        return
+    mk["stated_peak"] = {"step": step, "bytes": int(n), "at": _iso()}
+    update_state.write(root, name, mk)
+
+
+def child_expected(root: Path, name: str) -> int:
+    """What `name`'s update child is expected to reach: the largest peak a
+    step of it was measured at (`note_child`), else UPDATE_CHILD_GUESS_BYTES."""
+    peaks = (update_state.read(root, name) or {}).get("child_peaks") or {}
+    measured = [int(v) for v in peaks.values() if isinstance(v, (int, float))]
+    return max(measured) if measured else UPDATE_CHILD_GUESS_BYTES
+
+
+#: the marker's MEMORY HOLD (architecture, D1 of 2026-12-10's OOM): a pass
+#: whose child a memory kill ended is not run again, by the keeper or by
+#: `--retry`, until `deploy/release-oom.sh <name>` releases it
+#: (`release_memory_hold`) — not one of MAX_TRIES ordinary tries
+MEMORY_HOLD = "held_for_memory"
+
+
+def note_child(root: Path, name: str, code: int, peaks: dict[str, int], *,
+               oom_kills: tuple[int, int] | None = None, samples: list[str] | None = None,
+               keeper_killed: bool = False) -> str | None:
+    """The keeper's word on a child that ended: each step's measured peak
+    (the largest of every run, for `child_expected`); and a child a MEMORY
+    KILL ended — SIGKILL, or the cgroup's `oom_kill` rose while it ran
+    (`oom_kills`, before and after) — HELD FOR MEMORY (MEMORY_HOLD): it
+    never wrote its own end, and the next beat would run the step again into
+    the same peak (2026-12-10 04:08Z: "update exit -9", nothing recorded).
+    Another signal — the keeper's own SIGKILL after a stop's grace
+    (`keeper_killed`) included — counts one ordinary try. Returns what it
+    noted."""
+    mk = update_state.read(root, name)
+    if mk is None:
+        return None
+    kept = dict(mk.get("child_peaks") or {})
+    for step, b in peaks.items():
+        kept[step] = max(int(kept.get(step) or 0), int(b))
+    mk["child_peaks"] = kept
+    said = None
+    step = mk.get("step") or "?"
+    peak = peaks.get(step)
+    at = f", its process tree at {peak / 2 ** 30:.2f} GiB anon at most" if peak else ""
+    rose = oom_kills is not None and oom_kills[1] > oom_kills[0]
+    # a SIGKILL is a memory kill unless the keeper sent it itself after the
+    # stop's grace (`run_child`'s "killed_by"); a rise of oom_kill holds,
+    # whoever sent the signal
+    if (code == -signal.SIGKILL and not keeper_killed) or (code != 0 and rose):
+        how = (f"the cgroup's oom_kill rose {oom_kills[0]} -> {oom_kills[1]}" if rose
+               else "SIGKILL, a memory kill until shown otherwise")
+        said = (f"held for memory: the pass's child ended in step {step} ({how}){at}; not run again "
+                f"until `deploy/release-oom.sh {name} --cause TEXT | --diagnostic TEXT`")
+        mk[MEMORY_HOLD] = {"step": step, "code": code, "at": _iso(), "peak": peak,
+                           "oom_kill": list(oom_kills) if oom_kills else None, "says": said,
+                           # the last of the keeper's samples (state/update.mem.log)
+                           "samples": list(samples or [])}
+        mk.pop("waiting", None)
+    elif code < 0:
+        prev = mk.get("failure") or {}
+        tries = int(prev.get("tries") or 0) + 1 if prev.get("step") == step else 1
+        said = f"the pass was killed by signal {-code} in step {step}{at}"
+        mk["failure"] = {"step": step, "error": said[:1000], "tries": tries, "at": _iso(),
+                         "night": night_of(datetime.now(timezone.utc))}
+        mk.pop("waiting", None)
+    update_state.write(root, name, mk)
+    return said
+
+
+def release_memory_hold(root: Path, name: str, *, cause: str | None = None,
+                        diagnostic: str | None = None) -> dict | None:
+    """The memory hold lifted, in words (`deploy/release-oom.sh`): kept with
+    its release in the collection's `state/oom-holds.log`. None: none held."""
+    if not (cause or diagnostic):
+        raise ValueError("a release says its cause or the diagnostic added")
+    mk = update_state.read(root, name)
+    held = (mk or {}).get(MEMORY_HOLD)
+    if not held:
+        return None
+    entry = {**held, "released": _iso(), **({"cause": cause} if cause else {}),
+             **({"diagnostic": diagnostic} if diagnostic else {})}
+    log = Path(root) / name / "state" / "oom-holds.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    mk.pop(MEMORY_HOLD, None)
+    update_state.write(root, name, mk)
+    return entry
 
 
 def raise_oom_score() -> None:

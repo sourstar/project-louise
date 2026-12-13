@@ -80,6 +80,9 @@ def touch(url: str | None, model: str | None, *, now: float | None = None) -> No
     and a request inside `not_work()` writes nothing."""
     if not url or not model or not counts():
         return
+    # the admin's question it answered, where one is traced (app/query_trace.py)
+    from . import query_trace
+    query_trace.answered(url, model)
     from . import model_load, node_state
     try:
         key = (model_load.server_of(url), model)

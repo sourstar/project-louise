@@ -42,71 +42,74 @@ VERDICTS = [{"id": "r1", "verdict": "right"}, {"id": "r2", "verdict": "wrong"}, 
             {"id": "zz", "verdict": "right"}]
 
 
+KEY = "sha256:" + "a" * 64
+W = "sha256:" + "1" * 64
+
+
 def test_an_entry_is_09_s_shape_units_per_book_and_r_is_computed_never_written():
-    es = gi.entries(_keyed(), VERDICTS, "sha256:m", "a", sample={"id": "gdata-blind-1 n=100", "seed": None},
+    es = gi.entries(_keyed(), VERDICTS, KEY, "a", sample={"id": "gdata-blind-1 n=100", "seed": None},
                     rubric="Judge…", scored="2026-12-07")
     assert [e["stratum"] for e in es] == [EN18, IT19], "sorted by the canonical stratum"
     it = es[1]
     assert set(it) == {"method", "stratum", "units", "sample", "rubric", "scored", "carried_from"}
     assert it["units"] == [[1, 1, 0], [1, 0, 1]], "[good, wrong, unsure] per book, in the sample's order"
     assert it["rubric"]["text"] == "Judge…" and len(it["rubric"]["sha256"]) == 64 and it["carried_from"] is None
+    from app.hold import reliability
+    reliability.validate(es)                     # the shared code accepts them as a Codex's list
     got = gi.computed(it)
     assert got["R"] == 0.5 and got["good_of_judged"] == pytest.approx(2 / 3), "correct over TOTAL, unsure in it"
     assert got["books"] == 2 and "R" not in it
     assert gi.computed(es[0])["ci95"] is None, "one book: no interval"
 
 
-def test_the_interval_is_over_books_wider_than_one_over_facts_and_the_same_each_time():
-    # ten books, each all right or all wrong: the facts are not independent
+def test_the_interval_is_the_shared_reader_s_over_books():
+    """The figures are the shared reader's (app/hold/reliability.py), so this
+    tool and every page agree; over books, wider than one over facts."""
+    from app.hold import reliability
     books = [[10, 0, 0]] * 7 + [[0, 10, 0]] * 3
-    seed = gi.interval_seed("sha256:m", IT19, books)
-    assert len(seed) == 32
-    lo, hi = gi.bootstrap(books, seed)
-    assert gi.bootstrap(books, seed) == (lo, hi), "seeded: the same counts, the same interval"
+    e = reliability.entry(KEY, books, sample_id="s", rubric=b"r", scored="2026-12-12", stratum=IT19)
+    got = gi.computed(e)
+    assert got["ci95"] == [float(x) for x in reliability.interval(e)]
     from tools.measure import gdata_blind
     wlo, whi = gdata_blind.wilson(70, 100)
+    lo, hi = got["ci95"]
     assert lo < 0.7 < hi and (hi - lo) > 1.5 * (whi - wlo), "an interval over 100 facts would claim too much"
-    assert gi.bootstrap([[5, 0, 0]], seed) is None
-    assert gi.bootstrap([[5, 0, 0], [0, 0, 0]], seed) is None, "a unit with no claims is left out"
-    assert gi.interval_seed("sha256:m", EN18, books) != seed
 
 
-def test_the_draws_are_09_s_hmac_counter_stream_byte_for_byte():
-    """09 §9.3 `reliability` (#1279): draw j of resample r is the j-th 8-byte
-    big-endian word of HMAC-SHA256(seed, u32be(r) ‖ u32be(b)), mod m; the
-    seed is the raw H(method ‖ C(stratum) ‖ C(units))."""
-    import hashlib
-    import hmac
-    us = [[2, 1, 0], [0, 1, 1], [3, 0, 0]]
-    # §9.1's one concatenation: SHA-256 over the canonical JSON ARRAY of the strings
-    seed = hashlib.sha256(b'["sha256:m","{\\"lang\\":\\"it\\"}","[[2,1,0],[0,1,1],[3,0,0]]"]').digest()
-    assert gi.interval_seed("sha256:m", {"lang": "it"}, us) == seed
-    from app.hold.codex import digest
-    assert "sha256:" + seed.hex() == digest(b'["sha256:m","{\\"lang\\":\\"it\\"}","[[2,1,0],[0,1,1],[3,0,0]]"]')
-    assert seed != hashlib.sha256(b'sha256:m{"lang":"it"}[[2,1,0],[0,1,1],[3,0,0]]').digest(), \
-        "never the bytes joined end to end"
-    want = []
-    for b in range(2):
-        block = hmac.new(seed, (7).to_bytes(4, "big") + b.to_bytes(4, "big"), hashlib.sha256).digest()
-        want += [int.from_bytes(block[k:k + 8], "big") % 3 for k in range(0, 32, 8)]
-    assert gi._draws(seed, 7, 3) == want[:3]
-    assert gi._draws(seed, 7, 6) == [int.from_bytes(hmac.new(seed, (7).to_bytes(4, "big") + (b).to_bytes(4, "big"),
-                                                             hashlib.sha256).digest()[k:k + 8], "big") % 6
-                                     for b in range(2) for k in range(0, 32, 8)][:6]
-
-
-def test_the_key_is_the_whole_method_block_and_a_run_without_one_has_no_index(tmp_path):
+def test_the_key_is_the_author_model_weights_and_every_prompt_never_the_pilot_s_code(tmp_path, monkeypatch):
+    """Architecture, 2026-12-12: the key is H of the claim's author (kind, id,
+    model, prompt); the pilot's version and temperature stay in the claim."""
+    from app.hold import annotations, reliability
     from tools.measure import gutenberg_data_pilot as pilot
-    m = pilot.method_block("qwen3.6-35b-a3b-q4_k_m")
-    assert set(m) == {"model", "prompts", "decoding", "max_tokens", "corrections"}
-    assert gi.method_digest(m) == gi.method_digest(json.loads(json.dumps(m)))
-    assert gi.method_digest({**m, "max_tokens": 1}) != gi.method_digest(m), "any part of the block moves the key"
-    assert pilot.method_block("another-model") != m
+    m = pilot.claim_method("Qwen3.6-35B-A3B-Q4_K_M", W)
+    assert set(m) == set(annotations.MODEL_METHOD_KEYS) and m["temperature"] == "0"
+    assert m["prompt"] == reliability.prompts_digest(pilot.prompt_hashes())
+    assert len(pilot.prompt_hashes()) == len(pilot.PROMPT_NAMES) == 17
+    key = gi.author_key(m)
+    assert key == reliability.method_digest({k: m[k] for k in ("kind", "id", "model", "prompt")})
+    assert gi.author_key({**m, "version": m["version"] + 1}) == key, "the pilot's code is not the author"
+    assert gi.author_key(pilot.claim_method("Qwen3.6-35B-A3B-Q4_K_M", "sha256:" + "2" * 64)) != key
+    monkeypatch.setattr(pilot, "EXTRACT", pilot.EXTRACT + " ")
+    assert gi.author_key(pilot.claim_method("Qwen3.6-35B-A3B-Q4_K_M", W)) != key, "any prompt: a new author"
     idx = gi.index(_keyed(), VERDICTS, {"a": m, "b": None}, sample={"id": "s", "seed": None}, rubric="r",
                    scored="2026-12-07")
-    assert idx["a"]["method_digest"] == gi.method_digest(m)
-    assert all(e["method"] == gi.method_digest(m) for e in idx["a"]["entries"])
+    assert idx["a"]["method_digest"] == key and all(e["method"] == key for e in idx["a"]["entries"])
     assert idx["b"]["method_digest"] is None and idx["b"]["entries"][0]["stratum"][gi.WORK_CENTURY] == gi.UNPLACED
     gi.write(tmp_path, idx)
     assert "NO KEY" in (tmp_path / "index.md").read_text(encoding="utf-8")
     assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["a"]["method"] == m
+
+
+def test_a_model_whose_weights_cannot_be_named_has_no_author(monkeypatch):
+    from app.hold import step_create
+    from tools.measure import gutenberg_data_pilot as pilot
+
+    def away(*a, **k):
+        raise step_create.CodexError("VeGa names no load of m")
+    monkeypatch.setattr(step_create, "load_in_force", away)
+    method, why = pilot.author_of_model("m")
+    assert method is None and "VeGa names no load" in why
+    monkeypatch.setattr(step_create, "load_in_force", lambda *a, **k: type("Run", (), {"weights": W})())
+    monkeypatch.setattr(step_create, "describer_label", lambda *a, **k: "Qwen3.6-35B-A3B-Q4_K_M")
+    method, why = pilot.author_of_model("m")
+    assert why is None and method["model"] == W and method["id"] == "Qwen3.6-35B-A3B-Q4_K_M"

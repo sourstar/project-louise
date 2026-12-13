@@ -1,0 +1,3189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 17:27:46 +0000
+Subject: [PATCH 49/50] feat(llama-cpp): Parakeet TDT speech recognition as a
+ llama.cpp model, parakeet.cpp's GGUF as shipped
+
+Carried as a llama.cpp patch beside the others
+(patches/1050-parakeet-tdt-asr.patch), after 1049.
+
+llama.cpp reads parakeet.cpp's GGUF of Parakeet TDT 0.6B v3 unchanged
+(parakeet.arch "tdt" or "hybrid_tdt_ctc") and transcribes 16 kHz mono
+audio: the FastConformer encoder and the joint's encoder projection as a
+libllama graph (any backend; local attention past 8192 frames and a
+tiled subsampling past 82 s, as parakeet.cpp's), the front end, the
+prediction network, the joint and the greedy TDT search on the CPU
+(common/transcribe), a llama-transcribe tool that prints parakeet.cpp's
+JSON, and test-transcribe. The diarizer's front end is shared with it.
+
+Checked against parakeet.cpp on the CPU, 18 clips from 2 s to 700 s in
+8 languages: the same text, token ids, token times and word times on
+every clip. The confidences differ by at most 2e-4 given parakeet.cpp's
+own encoder output; end to end the encoder's rounding (a median 3e-4
+relative) moves one low-confidence token of the 700 s clip by 0.0024.
+
+Assisted-by: Claude Code
+---
+ .../patches/1050-parakeet-tdt-asr.patch       | 3150 +++++++++++++++++
+ 1 file changed, 3150 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1050-parakeet-tdt-asr.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1050-parakeet-tdt-asr.patch b/backend/cpp/llama-cpp/patches/1050-parakeet-tdt-asr.patch
+new file mode 100644
+index 0000000..32053fc
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1050-parakeet-tdt-asr.patch
+@@ -0,0 +1,3150 @@
++model: parakeet - TDT speech recognition (parakeet.cpp's GGUF as-is)
++
++Reads parakeet.cpp's GGUF of Parakeet TDT 0.6B v3 unchanged
++(parakeet.arch "tdt" or "hybrid_tdt_ctc"; the CTC head of a hybrid file
++is not read) and transcribes 16 kHz mono audio. A streaming, prompted or
++ternary file is refused by name.
++
++The encoder is a libllama graph (src/models/parakeet-asr.cpp): the
++FastConformer of parakeet.cpp's batched path at one clip, then the
++joint's encoder projection, so it runs on any backend. Its input rows
++are 8 mel frames and a flag. The subsampling's 3x3 convolutions build
++their im2col in F32: ggml_conv_2d's F16 im2col rounds the input to about
++6e-4 relative, three times parakeet.cpp's error. Past 8192 encoder
++frames the attention is local, (128, 128), as parakeet.cpp's; a clip
++past 1024 encoder frames (82 s) is subsampled in tiles with a halo of 64
++mel frames, bit-identical to one pass. LLAMA_PARAKEET_ATT_CONTEXT and
++LLAMA_PARAKEET_SUB_TILE force either for testing.
++
++The decoder is common/transcribe: the front end (log-mel, shared with
++the diarizer through common_diarize_load_frontend), the prediction
++network and the joint as small CPU graphs with the file's weight types,
++parakeet.cpp's greedy TDT loop, NeMo's word grouping and the max-prob
++confidence. tools/transcribe (llama-transcribe) prints parakeet.cpp's
++JSON; --dump writes the mel and the encoder output for a parity check.
++
++Checked against parakeet.cpp (CPU, 4 threads), 18 clips from 2 s to
++700 s in 8 languages: the same text, token ids, token times and word
++times on every clip (2,701 tokens on the 700 s clip). The encoder output
++differs by a median 2.5e-4 to 3.1e-4 relative, the same on short and
++long clips; given parakeet.cpp's own encoder output, the decoder gives
++the same decisions and confidences within 2e-4. End to end, one
++low-confidence token of the 700 s clip moves by 0.0024. test-transcribe
++checks a small random model against a float64 reference of the encoder
++(global, local, tiled) and of the greedy search. On 19.3 s of audio,
++whole process with the model's load: 2.2-2.3 s against parakeet.cpp's
++3.6-4.0 s.
++The inner patch applies with patch -p1 after 1049.
++---
++diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
++index 80d65288..e74dc12d 100644
++--- a/common/CMakeLists.txt
+++++ b/common/CMakeLists.txt
++@@ -82,6 +82,8 @@ add_library(${TARGET}
++     diarize.h
++     speaker.cpp
++     speaker.h
+++    transcribe.cpp
+++    transcribe.h
++     download.cpp
++     download.h
++     fit.cpp
++diff --git a/common/diarize.cpp b/common/diarize.cpp
++index cbf39f51..eec81459 100644
++--- a/common/diarize.cpp
+++++ b/common/diarize.cpp
++@@ -139,6 +139,63 @@ bool read_f32_tensor(const std::string & path, const gguf_context * g, const ggm
++ 
++ } // namespace
++ 
+++// the front end's keys and tensors (the preprocessor parakeet.cpp's mel reads), into cfg's front-end fields
+++static bool load_frontend(const std::string & path, const gguf_context * g, const ggml_context * meta,
+++                          common_diarize_config & c, std::string & err) {
+++    const bool ok =
+++        kv_int  (g, "parakeet.preprocessor.sample_rate",    c.sample_rate,  err) &&
+++        kv_int  (g, "parakeet.preprocessor.n_mels",         c.n_mels,       err) &&
+++        kv_int  (g, "parakeet.preprocessor.n_fft",          c.n_fft,        err) &&
+++        kv_int  (g, "parakeet.preprocessor.win_length",     c.win_length,   err) &&
+++        kv_int  (g, "parakeet.preprocessor.hop_length",     c.hop_length,   err) &&
+++        kv_float(g, "parakeet.preprocessor.preemph",        c.preemph,      err) &&
+++        kv_float(g, "parakeet.preprocessor.mag_power",      c.mag_power,    err) &&
+++        kv_float(g, "parakeet.preprocessor.log_zero_guard", c.log_guard,    err) &&
+++        kv_str  (g, "parakeet.preprocessor.normalize",      c.normalize,    err);
+++    if (!ok) {
+++        return false;
+++    }
+++    if (c.n_fft <= 0 || (c.n_fft & (c.n_fft - 1)) != 0 || c.hop_length <= 0 || c.n_mels <= 0) {
+++        err = "invalid front end configuration";
+++        return false;
+++    }
+++
+++    // the Hann window, zero-padded to n_fft and centred (torch.stft with win_length < n_fft)
+++    std::vector<float> w;
+++    if (!read_f32_tensor(path, g, meta, "preprocessor.featurizer.window", w, err)) {
+++        return false;
+++    }
+++    if ((int) w.size() > c.n_fft) {
+++        err = "the window is wider than n_fft";
+++        return false;
+++    }
+++    c.window.assign(c.n_fft, 0.0f);
+++    const int left = (c.n_fft - (int) w.size())/2;
+++    std::copy(w.begin(), w.end(), c.window.begin() + left);
+++
+++    // the filter bank, ggml [n_bins, n_mels, 1]: fb[m*n_bins + b]
+++    if (!read_f32_tensor(path, g, meta, "preprocessor.featurizer.fb", c.fb, err)) {
+++        return false;
+++    }
+++    if (c.fb.size() != (size_t) c.n_mels*(c.n_fft/2 + 1)) {
+++        err = "the filter bank's shape is not [n_fft/2 + 1, n_mels]";
+++        return false;
+++    }
+++    return true;
+++}
+++
+++bool common_diarize_load_frontend(const std::string & path, common_diarize_config & cfg, std::string & err) {
+++    ggml_context * meta_raw = nullptr;
+++    gguf_init_params params = { /*.no_alloc =*/ true, /*.ctx =*/ &meta_raw };
+++    std::unique_ptr<gguf_context, gguf_closer> g(gguf_init_from_file(path.c_str(), params));
+++    std::unique_ptr<ggml_context, ggml_closer> meta(meta_raw);
+++    if (!g) {
+++        err = "cannot read " + path + " as GGUF";
+++        return false;
+++    }
+++    return load_frontend(path, g.get(), meta.get(), cfg, err);
+++}
+++
++ bool common_diarize_load_config(const std::string & path, common_diarize_config & cfg, std::string & err) {
++     ggml_context * meta_raw = nullptr;
++     gguf_init_params params = { /*.no_alloc =*/ true, /*.ctx =*/ &meta_raw };
++@@ -161,15 +218,7 @@ bool common_diarize_load_config(const std::string & path, common_diarize_config
++     common_diarize_config c;
++     bool use_learnable_sil = false;
++     const bool ok =
++-        kv_int  (g.get(), "parakeet.preprocessor.sample_rate",    c.sample_rate,  err) &&
++-        kv_int  (g.get(), "parakeet.preprocessor.n_mels",         c.n_mels,       err) &&
++-        kv_int  (g.get(), "parakeet.preprocessor.n_fft",          c.n_fft,        err) &&
++-        kv_int  (g.get(), "parakeet.preprocessor.win_length",     c.win_length,   err) &&
++-        kv_int  (g.get(), "parakeet.preprocessor.hop_length",     c.hop_length,   err) &&
++-        kv_float(g.get(), "parakeet.preprocessor.preemph",        c.preemph,      err) &&
++-        kv_float(g.get(), "parakeet.preprocessor.mag_power",      c.mag_power,    err) &&
++-        kv_float(g.get(), "parakeet.preprocessor.log_zero_guard", c.log_guard,    err) &&
++-        kv_str  (g.get(), "parakeet.preprocessor.normalize",      c.normalize,    err) &&
+++        load_frontend(path, g.get(), meta.get(), c, err) &&
++         kv_int  (g.get(), "parakeet.encoder.subsampling_factor",  c.subsampling,  err) &&
++         kv_int  (g.get(), "parakeet.diar.n_speakers",             c.n_spk,        err) &&
++         kv_int  (g.get(), "parakeet.diar.upsample_factor",        c.upsample,     err) &&
++@@ -212,28 +261,6 @@ bool common_diarize_load_config(const std::string & path, common_diarize_config
++         return false;
++     }
++ 
++-    // the Hann window, zero-padded to n_fft and centred (torch.stft with win_length < n_fft)
++-    std::vector<float> w;
++-    if (!read_f32_tensor(path, g.get(), meta.get(), "preprocessor.featurizer.window", w, err)) {
++-        return false;
++-    }
++-    if ((int) w.size() > c.n_fft) {
++-        err = "the window is wider than n_fft";
++-        return false;
++-    }
++-    c.window.assign(c.n_fft, 0.0f);
++-    const int left = (c.n_fft - (int) w.size())/2;
++-    std::copy(w.begin(), w.end(), c.window.begin() + left);
++-
++-    // the filter bank, ggml [n_bins, n_mels, 1]: fb[m*n_bins + b]
++-    if (!read_f32_tensor(path, g.get(), meta.get(), "preprocessor.featurizer.fb", c.fb, err)) {
++-        return false;
++-    }
++-    if (c.fb.size() != (size_t) c.n_mels*(c.n_fft/2 + 1)) {
++-        err = "the filter bank's shape is not [n_fft/2 + 1, n_mels]";
++-        return false;
++-    }
++-
++     cfg = std::move(c);
++     return true;
++ }
++diff --git a/common/diarize.h b/common/diarize.h
++index c11d529d..20aa9dce 100644
++--- a/common/diarize.h
+++++ b/common/diarize.h
++@@ -66,6 +66,10 @@ struct common_diarize_result {
++     int32_t process_rc = 0;   // llama_process's code when a step was refused (LLAMA_PROCESS_NO_MEMORY: no room)
++ };
++ 
+++// Reads the front end of a parakeet GGUF of any kind (the parakeet.preprocessor.* keys, the window and the filter
+++// bank) into cfg's front-end fields, the rest untouched. False, with err, when one is missing or invalid.
+++bool common_diarize_load_frontend(const std::string & path, common_diarize_config & cfg, std::string & err);
+++
++ // Reads the diarization settings of a parakeet GGUF. False, with err, when the file is not a diarization model or it
++ // asks for something this port does not compute.
++ bool common_diarize_load_config(const std::string & path, common_diarize_config & cfg, std::string & err);
++diff --git a/common/transcribe.cpp b/common/transcribe.cpp
++new file mode 100644
++index 00000000..1c67dca7
++--- /dev/null
+++++ b/common/transcribe.cpp
++@@ -0,0 +1,953 @@
+++// Speech recognition's host side (transcribe.h). A port of mudler/parakeet.cpp at 01abde80 (MIT, Copyright (c) the
+++// parakeet.cpp authors): src/mel.cpp (normalize_per_feature), src/transducer_batch.cpp (transducer_greedy_batch at
+++// one clip), src/prediction.cpp (step), src/joint.cpp (step_logits), src/decode_common.hpp, src/tokenizer.cpp,
+++// src/transcription.cpp (group_words) and src/transcription_json.cpp. The arithmetic is kept as it is there, type
+++// for type: the mel's statistics in double, the decoder's step graphs the same ggml ops on the CPU backend.
+++
+++#include "transcribe.h"
+++
+++#include "diarize.h"
+++
+++#include "ggml.h"
+++#include "ggml-alloc.h"
+++#include "ggml-backend.h"
+++#include "gguf.h"
+++
+++#include <algorithm>
+++#include <cctype>
+++#include <cmath>
+++#include <cstdio>
+++#include <cstring>
+++#include <functional>
+++#include <memory>
+++#include <set>
+++
+++//
+++// config
+++//
+++
+++namespace {
+++
+++struct gguf_closer {
+++    void operator()(gguf_context * g) const { gguf_free(g); }
+++};
+++struct ggml_closer {
+++    void operator()(ggml_context * c) const { ggml_free(c); }
+++};
+++
+++bool kv_int(const gguf_context * g, const char * key, int & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0) {
+++        err = std::string("missing key ") + key;
+++        return false;
+++    }
+++    switch (gguf_get_kv_type(g, id)) {
+++        case GGUF_TYPE_UINT32: out = (int) gguf_get_val_u32(g, id); return true;
+++        case GGUF_TYPE_INT32:  out = (int) gguf_get_val_i32(g, id); return true;
+++        case GGUF_TYPE_UINT64: out = (int) gguf_get_val_u64(g, id); return true;
+++        case GGUF_TYPE_INT64:  out = (int) gguf_get_val_i64(g, id); return true;
+++        default: break;
+++    }
+++    err = std::string("key ") + key + " is not an integer";
+++    return false;
+++}
+++
+++bool kv_str(const gguf_context * g, const char * key, std::string & out) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0 || gguf_get_kv_type(g, id) != GGUF_TYPE_STRING) {
+++        return false;
+++    }
+++    out = gguf_get_val_str(g, id);
+++    return true;
+++}
+++
+++bool kv_int_array(const gguf_context * g, const char * key, std::vector<int32_t> & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0 || gguf_get_kv_type(g, id) != GGUF_TYPE_ARRAY) {
+++        err = std::string("missing array ") + key;
+++        return false;
+++    }
+++    const size_t n = gguf_get_arr_n(g, id);
+++    const void * d = gguf_get_arr_data(g, id);
+++    out.resize(n);
+++    switch (gguf_get_arr_type(g, id)) {
+++        case GGUF_TYPE_INT32:  for (size_t i = 0; i < n; ++i) { out[i] = ((const int32_t  *) d)[i]; } return true;
+++        case GGUF_TYPE_UINT32: for (size_t i = 0; i < n; ++i) { out[i] = (int32_t) ((const uint32_t *) d)[i]; } return true;
+++        case GGUF_TYPE_INT64:  for (size_t i = 0; i < n; ++i) { out[i] = (int32_t) ((const int64_t  *) d)[i]; } return true;
+++        case GGUF_TYPE_UINT64: for (size_t i = 0; i < n; ++i) { out[i] = (int32_t) ((const uint64_t *) d)[i]; } return true;
+++        default: break;
+++    }
+++    err = std::string("array ") + key + " is not of integers";
+++    return false;
+++}
+++
+++// a tensor's bytes, read from the file at its offset
+++bool read_tensor(const std::string & path, const gguf_context * g, const char * name, void * dst, size_t nbytes, std::string & err) {
+++    const int64_t id = gguf_find_tensor(g, name);
+++    if (id < 0) {
+++        err = std::string("missing tensor ") + name;
+++        return false;
+++    }
+++    std::unique_ptr<FILE, int (*)(FILE *)> f(std::fopen(path.c_str(), "rb"), &std::fclose);
+++    if (!f) {
+++        err = "cannot open " + path;
+++        return false;
+++    }
+++    const size_t off = gguf_get_data_offset(g) + gguf_get_tensor_offset(g, id);
+++#ifdef _WIN32
+++    const int seek = _fseeki64(f.get(), (long long) off, SEEK_SET);
+++#else
+++    const int seek = fseeko(f.get(), (off_t) off, SEEK_SET);
+++#endif
+++    if (seek != 0 || std::fread(dst, 1, nbytes, f.get()) != nbytes) {
+++        err = std::string("cannot read tensor ") + name;
+++        return false;
+++    }
+++    return true;
+++}
+++
+++} // namespace
+++
+++struct common_transcriber {
+++    common_diarize_config fe;   // the front end (its mel and its normalisation)
+++    int   n_sub        = 0;     // mel frames per encoder frame
+++    int   vocab        = 0;
+++    int   blank        = 0;
+++    int   max_symbols  = 0;
+++    int   Hp           = 0;     // the prediction network's width
+++    int   L            = 0;     // its LSTM layers
+++    int   Hj           = 0;     // the joint's width
+++    int   Vp           = 0;     // the joint's outputs: vocab + blank + durations
+++    float frame_sec    = 0.0f;
+++    std::vector<int32_t>     durations;
+++    std::vector<std::string> pieces;
+++
+++    ggml_backend_t        cpu  = nullptr;
+++    ggml_context        * wctx = nullptr;
+++    ggml_backend_buffer_t wbuf = nullptr;
+++    std::vector<float>    embed;  // [vocab + 1][Hp]
+++    std::vector<ggml_tensor *> w_ih, w_hh, b_ih, b_hh;
+++    ggml_tensor * jp_w = nullptr, * jp_b = nullptr, * jo_w = nullptr, * jo_b = nullptr;
+++
+++    // the prediction network's step: x [Hp], h/c per layer in; h/c per layer out, g = the top layer's h
+++    ggml_context * pctx = nullptr;
+++    ggml_cgraph  * pgf  = nullptr;
+++    ggml_gallocr_t palloc = nullptr;
+++    ggml_tensor  * p_x  = nullptr;
+++    std::vector<ggml_tensor *> p_h, p_c, p_hout, p_cout;
+++
+++    // the joint's step: ep [Hj], g [Hp] in; logits [Vp] out
+++    ggml_context * jctx = nullptr;
+++    ggml_cgraph  * jgf  = nullptr;
+++    ggml_gallocr_t jalloc = nullptr;
+++    ggml_tensor  * j_ep = nullptr, * j_g = nullptr, * j_out = nullptr;
+++
+++    ~common_transcriber() {
+++        ggml_gallocr_free(palloc);
+++        ggml_gallocr_free(jalloc);
+++        if (pctx) { ggml_free(pctx); }
+++        if (jctx) { ggml_free(jctx); }
+++        ggml_backend_buffer_free(wbuf);
+++        if (wctx) { ggml_free(wctx); }
+++        ggml_backend_free(cpu);
+++    }
+++};
+++
+++static bool transcribe_load(common_transcriber & tr, const std::string & path, int n_threads, std::string & err) {
+++    ggml_context * meta_raw = nullptr;
+++    gguf_init_params params = { /*.no_alloc =*/ true, /*.ctx =*/ &meta_raw };
+++    std::unique_ptr<gguf_context, gguf_closer> g(gguf_init_from_file(path.c_str(), params));
+++    std::unique_ptr<ggml_context, ggml_closer> meta(meta_raw);
+++    if (!g) {
+++        err = "cannot read " + path + " as GGUF";
+++        return false;
+++    }
+++    std::string arch, kind;
+++    if (!kv_str(g.get(), "general.architecture", arch) || arch != "parakeet" || !kv_str(g.get(), "parakeet.arch", kind) ||
+++        (kind != "tdt" && kind != "hybrid_tdt_ctc")) {
+++        err = path + " is not a parakeet TDT speech recognition model";
+++        return false;
+++    }
+++
+++    if (!common_diarize_load_frontend(path, tr.fe, err)) {
+++        return false;
+++    }
+++    if (tr.fe.normalize != "per_feature") {
+++        err = "feature normalization '" + tr.fe.normalize + "' is not ported (only per_feature)";
+++        return false;
+++    }
+++    int n_mels = 0;
+++    const bool ok =
+++        kv_int(g.get(), "parakeet.encoder.feat_in",            n_mels,         err) &&
+++        kv_int(g.get(), "parakeet.encoder.subsampling_factor", tr.n_sub,       err) &&
+++        kv_int(g.get(), "parakeet.vocab_size",                 tr.vocab,       err) &&
+++        kv_int(g.get(), "parakeet.blank_id",                   tr.blank,       err) &&
+++        kv_int(g.get(), "parakeet.decoding.max_symbols",       tr.max_symbols, err) &&
+++        kv_int(g.get(), "parakeet.decoder.pred_hidden",        tr.Hp,          err) &&
+++        kv_int(g.get(), "parakeet.decoder.pred_rnn_layers",    tr.L,           err) &&
+++        kv_int(g.get(), "parakeet.joint.joint_hidden",         tr.Hj,          err) &&
+++        kv_int_array(g.get(), "parakeet.tdt.durations",        tr.durations,   err);
+++    if (!ok) {
+++        return false;
+++    }
+++    std::string act;
+++    if (kv_str(g.get(), "parakeet.joint.activation", act) && act != "relu") {
+++        err = "the joint's activation '" + act + "' is not ported (only relu)";
+++        return false;
+++    }
+++    if (n_mels != tr.fe.n_mels || tr.n_sub != 8 || tr.vocab <= 0 || tr.blank != tr.vocab || tr.max_symbols <= 0 ||
+++        tr.Hp <= 0 || tr.L <= 0 || tr.Hj <= 0 || tr.durations.empty()) {
+++        err = "invalid TDT configuration";
+++        return false;
+++    }
+++    for (int32_t d : tr.durations) {
+++        if (d < 0) {
+++            err = "a TDT duration is negative";
+++            return false;
+++        }
+++    }
+++    tr.Vp        = tr.vocab + 1 + (int) tr.durations.size();
+++    tr.frame_sec = (float) tr.fe.hop_length*(float) tr.n_sub/(float) tr.fe.sample_rate;
+++
+++    {
+++        const int64_t id = gguf_find_key(g.get(), "parakeet.tokenizer.pieces");
+++        if (id < 0 || gguf_get_kv_type(g.get(), id) != GGUF_TYPE_ARRAY || gguf_get_arr_type(g.get(), id) != GGUF_TYPE_STRING) {
+++            err = "missing parakeet.tokenizer.pieces";
+++            return false;
+++        }
+++        const size_t n = gguf_get_arr_n(g.get(), id);
+++        tr.pieces.reserve(n);
+++        for (size_t i = 0; i < n; ++i) {
+++            tr.pieces.emplace_back(gguf_get_arr_str(g.get(), id, i));
+++        }
+++        if ((int) n != tr.vocab) {
+++            err = "the tokenizer's pieces are not vocab_size";
+++            return false;
+++        }
+++    }
+++
+++    // the decoder's tensors, of the file's types and shapes, into CPU memory
+++    auto expect = [&](const char * name, ggml_type type, int64_t ne0, int64_t ne1) -> const ggml_tensor * {
+++        const ggml_tensor * t = ggml_get_tensor(meta.get(), name);
+++        if (!t) {
+++            err = std::string("missing tensor ") + name;
+++            return nullptr;
+++        }
+++        if ((type != GGML_TYPE_COUNT && t->type != type) || t->ne[0] != ne0 || t->ne[1] != ne1 || t->ne[2] != 1 || t->ne[3] != 1) {
+++            err = std::string("tensor ") + name + " has an unexpected type or shape";
+++            return nullptr;
+++        }
+++        return t;
+++    };
+++    const ggml_tensor * emb = expect("decoder.prediction.embed.weight", GGML_TYPE_F32, tr.Hp, tr.vocab + 1);
+++    if (!emb) {
+++        return false;
+++    }
+++    tr.embed.resize((size_t) tr.Hp*(tr.vocab + 1));
+++    if (!read_tensor(path, g.get(), "decoder.prediction.embed.weight", tr.embed.data(), tr.embed.size()*sizeof(float), err)) {
+++        return false;
+++    }
+++
+++    struct wspec { std::string name; ggml_type type; int64_t ne0, ne1; ggml_tensor ** dst; };
+++    std::vector<wspec> specs;
+++    tr.w_ih.assign(tr.L, nullptr);
+++    tr.w_hh.assign(tr.L, nullptr);
+++    tr.b_ih.assign(tr.L, nullptr);
+++    tr.b_hh.assign(tr.L, nullptr);
+++    for (int l = 0; l < tr.L; ++l) {
+++        const std::string s = "_l" + std::to_string(l);
+++        specs.push_back({ "decoder.prediction.dec_rnn.lstm.weight_ih" + s, GGML_TYPE_COUNT, tr.Hp, 4*tr.Hp, &tr.w_ih[l] });
+++        specs.push_back({ "decoder.prediction.dec_rnn.lstm.weight_hh" + s, GGML_TYPE_COUNT, tr.Hp, 4*tr.Hp, &tr.w_hh[l] });
+++        specs.push_back({ "decoder.prediction.dec_rnn.lstm.bias_ih"   + s, GGML_TYPE_F32,   4*tr.Hp, 1,     &tr.b_ih[l] });
+++        specs.push_back({ "decoder.prediction.dec_rnn.lstm.bias_hh"   + s, GGML_TYPE_F32,   4*tr.Hp, 1,     &tr.b_hh[l] });
+++    }
+++    specs.push_back({ "joint.pred.weight",        GGML_TYPE_COUNT, tr.Hp, tr.Hj, &tr.jp_w });
+++    specs.push_back({ "joint.pred.bias",          GGML_TYPE_F32,   tr.Hj, 1,     &tr.jp_b });
+++    specs.push_back({ "joint.joint_net.2.weight", GGML_TYPE_COUNT, tr.Hj, tr.Vp, &tr.jo_w });
+++    specs.push_back({ "joint.joint_net.2.bias",   GGML_TYPE_F32,   tr.Vp, 1,     &tr.jo_b });
+++
+++    ggml_init_params wp = { /*.mem_size =*/ ggml_tensor_overhead()*(specs.size() + 1), /*.mem_buffer =*/ nullptr, /*.no_alloc =*/ true };
+++    tr.wctx = ggml_init(wp);
+++    for (auto & sp : specs) {
+++        const ggml_tensor * t = expect(sp.name.c_str(), sp.type, sp.ne0, sp.ne1);
+++        if (!t) {
+++            return false;
+++        }
+++        *sp.dst = sp.ne1 == 1 ? ggml_new_tensor_1d(tr.wctx, t->type, sp.ne0) : ggml_new_tensor_2d(tr.wctx, t->type, sp.ne0, sp.ne1);
+++        ggml_set_name(*sp.dst, sp.name.c_str());
+++    }
+++
+++    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+++    tr.cpu = dev ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+++    if (!tr.cpu) {
+++        err = "no CPU backend";
+++        return false;
+++    }
+++    if (n_threads > 0) {
+++        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+++        auto set_threads = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads");
+++        if (set_threads) {
+++            set_threads(tr.cpu, n_threads);
+++        }
+++    }
+++    tr.wbuf = ggml_backend_alloc_ctx_tensors(tr.wctx, tr.cpu);
+++    if (!tr.wbuf) {
+++        err = "cannot allocate the decoder's weights";
+++        return false;
+++    }
+++    std::vector<uint8_t> tmp;
+++    for (auto & sp : specs) {
+++        tmp.resize(ggml_nbytes(*sp.dst));
+++        if (!read_tensor(path, g.get(), sp.name.c_str(), tmp.data(), tmp.size(), err)) {
+++            return false;
+++        }
+++        ggml_backend_tensor_set(*sp.dst, tmp.data(), 0, tmp.size());
+++    }
+++
+++    // the step graphs, built once (parakeet.cpp builds the same ops per step)
+++    {
+++        ggml_init_params gp = { /*.mem_size =*/ ggml_tensor_overhead()*(32*(size_t) tr.L + 16) + ggml_graph_overhead(), nullptr, true };
+++        tr.pctx = ggml_init(gp);
+++        ggml_context * ctx = tr.pctx;
+++        const int64_t H = tr.Hp;
+++        tr.p_x = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, H);
+++        ggml_set_input(tr.p_x);
+++        ggml_tensor * layer_in = tr.p_x;
+++        tr.pgf = ggml_new_graph(ctx);
+++        for (int l = 0; l < tr.L; ++l) {
+++            ggml_tensor * h_in = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, H);
+++            ggml_tensor * c_in = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, H);
+++            ggml_set_input(h_in);
+++            ggml_set_input(c_in);
+++            ggml_tensor * z = ggml_add(ctx,
+++                ggml_add(ctx, ggml_mul_mat(ctx, tr.w_ih[l], layer_in), tr.b_ih[l]),
+++                ggml_add(ctx, ggml_mul_mat(ctx, tr.w_hh[l], h_in),     tr.b_hh[l]));
+++            // PyTorch's gate order: input, forget, cell, output
+++            ggml_tensor * i  = ggml_sigmoid(ctx, ggml_cont(ctx, ggml_view_1d(ctx, z, H, 0)));
+++            ggml_tensor * f  = ggml_sigmoid(ctx, ggml_cont(ctx, ggml_view_1d(ctx, z, H, (size_t) H*sizeof(float))));
+++            ggml_tensor * gg = ggml_tanh   (ctx, ggml_cont(ctx, ggml_view_1d(ctx, z, H, (size_t) 2*H*sizeof(float))));
+++            ggml_tensor * o  = ggml_sigmoid(ctx, ggml_cont(ctx, ggml_view_1d(ctx, z, H, (size_t) 3*H*sizeof(float))));
+++            ggml_tensor * c_out = ggml_add(ctx, ggml_mul(ctx, f, c_in), ggml_mul(ctx, i, gg));
+++            ggml_tensor * h_out = ggml_mul(ctx, o, ggml_tanh(ctx, c_out));
+++            ggml_set_output(c_out);
+++            ggml_set_output(h_out);
+++            ggml_build_forward_expand(tr.pgf, c_out);
+++            ggml_build_forward_expand(tr.pgf, h_out);
+++            tr.p_h.push_back(h_in);
+++            tr.p_c.push_back(c_in);
+++            tr.p_hout.push_back(h_out);
+++            tr.p_cout.push_back(c_out);
+++            layer_in = h_out;
+++        }
+++        tr.palloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(tr.cpu));
+++        if (!ggml_gallocr_alloc_graph(tr.palloc, tr.pgf)) {
+++            err = "cannot allocate the prediction network's graph";
+++            return false;
+++        }
+++    }
+++    {
+++        ggml_init_params gp = { /*.mem_size =*/ ggml_tensor_overhead()*16 + ggml_graph_overhead(), nullptr, true };
+++        tr.jctx = ggml_init(gp);
+++        ggml_context * ctx = tr.jctx;
+++        tr.j_ep = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, tr.Hj);
+++        tr.j_g  = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, tr.Hp);
+++        ggml_set_input(tr.j_ep);
+++        ggml_set_input(tr.j_g);
+++        ggml_tensor * pp = ggml_add(ctx, ggml_mul_mat(ctx, tr.jp_w, tr.j_g), tr.jp_b);   // [Hj]
+++        ggml_tensor * f  = ggml_relu(ctx, ggml_add(ctx, tr.j_ep, pp));
+++        tr.j_out = ggml_add(ctx, ggml_mul_mat(ctx, tr.jo_w, f), tr.jo_b);                // [Vp]
+++        ggml_set_output(tr.j_out);
+++        tr.jgf = ggml_new_graph(ctx);
+++        ggml_build_forward_expand(tr.jgf, tr.j_out);
+++        tr.jalloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(tr.cpu));
+++        if (!ggml_gallocr_alloc_graph(tr.jalloc, tr.jgf)) {
+++            err = "cannot allocate the joint's graph";
+++            return false;
+++        }
+++    }
+++    return true;
+++}
+++
+++common_transcriber * common_transcribe_init(const std::string & path, int n_threads, std::string & err) {
+++    auto tr = std::make_unique<common_transcriber>();
+++    if (!transcribe_load(*tr, path, n_threads, err)) {
+++        return nullptr;
+++    }
+++    return tr.release();
+++}
+++
+++void common_transcribe_free(common_transcriber * tr) {
+++    delete tr;
+++}
+++
+++//
+++// front end (parakeet.cpp src/mel.cpp: MelFrontend::compute, normalize_per_feature)
+++//
+++
+++void common_transcribe_mel(const common_transcriber * tr, const std::vector<float> & pcm, std::vector<float> & mel, int & L) {
+++    // the valid frames, floor(S / hop) (the centred STFT's last frame is masked by the normalisation and never read)
+++    common_diarize_mel(tr->fe, pcm, mel, L);
+++    // per mel bin: mean over the frames, unbiased std (ddof 1) + 1e-5 (NeMo's normalize_batch), in double
+++    const double eps = 1e-5;
+++    for (int m = 0; m < tr->fe.n_mels; ++m) {
+++        float * row = mel.data() + (size_t) m*L;
+++        double mean = 0.0;
+++        if (L > 0) {
+++            for (int t = 0; t < L; ++t) {
+++                mean += row[t];
+++            }
+++            mean /= (double) L;
+++        }
+++        double var = 0.0;
+++        if (L > 1) {
+++            for (int t = 0; t < L; ++t) {
+++                const double d = (double) row[t] - mean;
+++                var += d*d;
+++            }
+++            var /= (double) (L - 1);
+++        }
+++        double sd = std::sqrt(var);
+++        sd += eps;
+++        for (int t = 0; t < L; ++t) {
+++            row[t] = (float) (((double) row[t] - mean)/sd);
+++        }
+++    }
+++}
+++
+++//
+++// encoder (libllama)
+++//
+++
+++bool common_transcribe_encode(const common_transcriber * tr, llama_model * model, const llama_context_params & cbase,
+++                              const std::vector<float> & pcm, std::vector<float> & enc_proj, int & T,
+++                              std::string & err, int32_t * rc) {
+++    enc_proj.clear();
+++    T = 0;
+++    if (rc) {
+++        *rc = 0;
+++    }
+++    const int nm  = tr->fe.n_mels;
+++    const int sub = tr->n_sub;
+++    const int rw  = sub*(nm + 1);
+++    if (llama_model_n_embd_inp(model) != rw || llama_model_n_embd_out(model) != tr->Hj) {
+++        err = "the model's input or output size is not its front end's or joint's";
+++        return false;
+++    }
+++
+++    std::vector<float> mel;
+++    int L = 0;
+++    common_transcribe_mel(tr, pcm, mel, L);
+++    if (L == 0) {
+++        return true; // shorter than one hop: no frame to transcribe
+++    }
+++    T = (L + sub - 1)/sub; // past 8192 the model attends locally (src/models/parakeet-asr.cpp)
+++
+++    // one row per encoder frame: its mel frames, each followed by its flag (zeros past the clip's end)
+++    std::vector<float> rows((size_t) T*rw, 0.0f);
+++    for (int f = 0; f < L; ++f) {
+++        float * dst = rows.data() + (size_t) (f/sub)*rw + (size_t) (f%sub)*(nm + 1);
+++        for (int m = 0; m < nm; ++m) {
+++            dst[m] = mel[(size_t) m*L + f];
+++        }
+++        dst[nm] = 1.0f;
+++    }
+++
+++    // the clip is one non-causal ubatch: the context is made for its frames
+++    llama_context_params cp = cbase;
+++    cp.embeddings   = true;
+++    cp.pooling_type = LLAMA_POOLING_TYPE_NONE;
+++    cp.n_ctx        = (uint32_t) T;
+++    cp.n_batch      = (uint32_t) T;
+++    cp.n_ubatch     = (uint32_t) T;
+++    cp.n_seq_max    = 1;
+++    llama_context * ctx = llama_init_from_model(model, cp);
+++    if (!ctx) {
+++        err = "no context could be made for " + std::to_string(T) + " frames";
+++        if (rc) {
+++            *rc = LLAMA_PROCESS_NO_MEMORY;
+++        }
+++        T = 0;
+++        return false;
+++    }
+++    std::unique_ptr<llama_context, void (*)(llama_context *)> ctx_guard(ctx, llama_free);
+++    std::unique_ptr<llama_batch_ext, void (*)(llama_batch_ext *)> batch(llama_batch_ext_init(ctx), llama_batch_ext_free);
+++    for (int t = 0; t < T; ++t) {
+++        const llama_embd row = { rows.data() + (size_t) t*rw, 1, (size_t) rw };
+++        const int32_t idx = llama_batch_ext_add_embd(batch.get(), 0, row);
+++        if (idx < 0) {
+++            err = "the clip does not fit the batch (" + std::to_string(idx) + ")";
+++            T = 0;
+++            return false;
+++        }
+++        const llama_pos pos = t;
+++        llama_batch_ext_set_pos(batch.get(), idx, &pos);
+++        llama_batch_ext_set_output_embd(batch.get(), idx, true);
+++    }
+++    const int32_t r = llama_process(ctx, LLAMA_PROCESS_TYPE_ENCODE, batch.get());
+++    if (r != 0) {
+++        if (rc) {
+++            *rc = r;
+++        }
+++        err = "llama_process failed (" + std::to_string(r) + ")";
+++        T = 0;
+++        return false;
+++    }
+++    const float * e = llama_get_embeddings(ctx);
+++    if (!e) {
+++        err = "the context gave no embeddings";
+++        T = 0;
+++        return false;
+++    }
+++    enc_proj.assign(e, e + (size_t) T*tr->Hj);
+++    return true;
+++}
+++
+++//
+++// decoder (parakeet.cpp src/transducer_batch.cpp at one clip, src/prediction.cpp, src/joint.cpp)
+++//
+++
+++float common_transcribe_max_prob_conf(const float * a, int n, int k) {
+++    float mx = a[0];
+++    for (int i = 1; i < n; ++i) {
+++        if (a[i] > mx) {
+++            mx = a[i];
+++        }
+++    }
+++    double denom = 0.0;
+++    for (int i = 0; i < n; ++i) {
+++        denom += std::exp((double) a[i] - (double) mx);
+++    }
+++    const double p_max = std::exp((double) a[k] - (double) mx)/denom;
+++    const double N = (double) n;
+++    return (float) ((N*p_max - 1.0)/(N - 1.0));
+++}
+++
+++static int transcribe_argmax(const float * a, int n) {
+++    int best = 0;
+++    float bv = a[0];
+++    for (int i = 1; i < n; ++i) {
+++        if (a[i] > bv) {
+++            bv = a[i];
+++            best = i;
+++        }
+++    }
+++    return best;
+++}
+++
+++void common_transcribe_decode(common_transcriber * tr, const std::vector<float> & enc_proj, int T, common_transcribe_result & res) {
+++    res.text.clear();
+++    res.words.clear();
+++    res.tokens.clear();
+++    res.frame_sec = tr->frame_sec;
+++    if (T <= 0) {
+++        return;
+++    }
+++    GGML_ASSERT(enc_proj.size() == (size_t) T*tr->Hj);
+++
+++    const int H  = tr->Hp;
+++    const int Lr = tr->L;
+++    const int n_dur = (int) tr->durations.size();
+++    const int token_count = tr->Vp - n_dur;
+++
+++    // the committed prediction state (after the last emitted token's predecessor) and the step's output on it
+++    std::vector<std::vector<float>> h(Lr, std::vector<float>(H, 0.0f)), c(Lr, std::vector<float>(H, 0.0f));
+++    std::vector<std::vector<float>> h_new(Lr, std::vector<float>(H)), c_new(Lr, std::vector<float>(H));
+++    std::vector<float> g(H), logits(tr->Vp), x0(H);
+++
+++    auto pred_step = [&](int32_t token, bool sos) {
+++        if (sos) {
+++            std::fill(x0.begin(), x0.end(), 0.0f);
+++        } else {
+++            std::memcpy(x0.data(), tr->embed.data() + (size_t) token*H, (size_t) H*sizeof(float));
+++        }
+++        ggml_backend_tensor_set(tr->p_x, x0.data(), 0, (size_t) H*sizeof(float));
+++        for (int l = 0; l < Lr; ++l) {
+++            ggml_backend_tensor_set(tr->p_h[l], h[l].data(), 0, (size_t) H*sizeof(float));
+++            ggml_backend_tensor_set(tr->p_c[l], c[l].data(), 0, (size_t) H*sizeof(float));
+++        }
+++        ggml_backend_graph_compute(tr->cpu, tr->pgf);
+++        for (int l = 0; l < Lr; ++l) {
+++            ggml_backend_tensor_get(tr->p_hout[l], h_new[l].data(), 0, (size_t) H*sizeof(float));
+++            ggml_backend_tensor_get(tr->p_cout[l], c_new[l].data(), 0, (size_t) H*sizeof(float));
+++        }
+++        g = h_new[Lr - 1];
+++    };
+++    auto joint_step = [&](int t) {
+++        ggml_backend_tensor_set(tr->j_ep, enc_proj.data() + (size_t) t*tr->Hj, 0, (size_t) tr->Hj*sizeof(float));
+++        ggml_backend_tensor_set(tr->j_g, g.data(), 0, (size_t) H*sizeof(float));
+++        ggml_backend_graph_compute(tr->cpu, tr->jgf);
+++        ggml_backend_tensor_get(tr->j_out, logits.data(), 0, (size_t) tr->Vp*sizeof(float));
+++    };
+++
+++    std::vector<int32_t> ids;
+++    int  t          = 0;
+++    int  sym        = 0;
+++    int32_t last    = -1;
+++    bool have_token = false;
+++    bool g_valid    = false;
+++    while (t < T) {
+++        if (!g_valid) {
+++            pred_step(have_token ? last : (int32_t) tr->blank, !have_token);
+++            g_valid = true;
+++        }
+++        joint_step(t);
+++        const float * lz = logits.data();
+++        const int k    = transcribe_argmax(lz, token_count);
+++        const int d_k  = transcribe_argmax(lz + token_count, n_dur);
+++        const int skip = tr->durations[d_k];
+++        if (k != tr->blank) {
+++            ids.push_back(k);
+++            res.tokens.push_back({ (int32_t) k, (int32_t) t, common_transcribe_max_prob_conf(lz, token_count, k), (int32_t) skip });
+++            last = k;
+++            have_token = true;
+++            h.swap(h_new);
+++            c.swap(c_new);
+++            g_valid = false;
+++        } else if (skip == 0 && sym + 1 < tr->max_symbols) {
+++            // a blank that stays on its frame repeats the same joint call (no state moved) until the frame's symbols
+++            // are spent, then the frame advances by one: the same outcome, without the repeats
+++            sym = tr->max_symbols - 1;
+++        }
+++        sym += 1;
+++        t += skip;
+++        const bool frame_done = !(skip == 0 && sym < tr->max_symbols);
+++        if (frame_done) {
+++            if (sym == tr->max_symbols) {
+++                t += 1;
+++            }
+++            sym = 0;
+++        }
+++    }
+++
+++    res.text  = common_transcribe_detokenize(tr->pieces, common_transcribe_strip_special(tr->pieces, ids));
+++    res.words = common_transcribe_group_words(res.tokens, tr->pieces, tr->frame_sec);
+++}
+++
+++bool common_transcribe_pcm(common_transcriber * tr, llama_model * model, const llama_context_params & cbase,
+++                           const std::vector<float> & pcm, common_transcribe_result & res, std::string & err) {
+++    res = common_transcribe_result();
+++    res.frame_sec = tr->frame_sec;
+++    std::vector<float> enc_proj;
+++    int T = 0;
+++    if (!common_transcribe_encode(tr, model, cbase, pcm, enc_proj, T, err, &res.process_rc)) {
+++        return false;
+++    }
+++    common_transcribe_decode(tr, enc_proj, T, res);
+++    return true;
+++}
+++
+++//
+++// text (parakeet.cpp src/tokenizer.cpp, src/transcription.cpp, src/transcription_json.cpp)
+++//
+++
+++namespace {
+++
+++const char   META_SPACE[]   = "\xe2\x96\x81"; // U+2581, sentencepiece's word boundary
+++const size_t META_SPACE_LEN = 3;
+++
+++bool starts_with_meta(const std::string & piece) {
+++    return piece.size() >= META_SPACE_LEN && (unsigned char) piece[0] == 0xE2 && (unsigned char) piece[1] == 0x96 &&
+++           (unsigned char) piece[2] == 0x81;
+++}
+++
+++// the boundary marks as spaces, a leading space dropped
+++std::string meta_to_spaces(const std::string & in) {
+++    std::string out;
+++    out.reserve(in.size());
+++    for (size_t i = 0; i < in.size();) {
+++        if (i + META_SPACE_LEN <= in.size() && (unsigned char) in[i] == 0xE2 && (unsigned char) in[i + 1] == 0x96 &&
+++            (unsigned char) in[i + 2] == 0x81) {
+++            out += ' ';
+++            i += META_SPACE_LEN;
+++        } else {
+++            out += in[i++];
+++        }
+++    }
+++    if (!out.empty() && out[0] == ' ') {
+++        out.erase(0, 1);
+++    }
+++    return out;
+++}
+++
+++bool is_special_piece(const std::string & piece) {
+++    return !piece.empty() && ((piece.front() == '<' && piece.back() == '>') || (piece.front() == '[' && piece.back() == ']'));
+++}
+++
+++bool is_ascii_punct(unsigned char c) {
+++    switch (c) {
+++        case '!': case '"': case '#': case '%': case '&': case '\'':
+++        case '(': case ')': case '*': case ',': case '-': case '.':
+++        case '/': case ':': case ';': case '?': case '@': case '[':
+++        case '\\': case ']': case '_': case '{': case '}':
+++            return true;
+++        default:
+++            return false;
+++    }
+++}
+++
+++// NeMo's special-token test for the punctuation table: empty, bracketed, "##", boundary-prefixed or blank pieces
+++bool is_special_token(const std::string & tok) {
+++    if (tok.empty()) {
+++        return true;
+++    }
+++    if ((tok.front() == '[' && tok.back() == ']') || (tok.front() == '<' && tok.back() == '>')) {
+++        return true;
+++    }
+++    if (tok.size() >= 2 && tok[0] == '#' && tok[1] == '#') {
+++        return true;
+++    }
+++    if (starts_with_meta(tok)) {
+++        return true;
+++    }
+++    return std::all_of(tok.begin(), tok.end(), [](char ch) { return std::isspace((unsigned char) ch); });
+++}
+++
+++std::set<std::string> extract_punctuation(const std::vector<std::string> & pieces) {
+++    std::set<std::string> punct;
+++    for (const std::string & tok : pieces) {
+++        if (is_special_token(tok)) {
+++            continue;
+++        }
+++        for (unsigned char c : tok) {
+++            if (is_ascii_punct(c)) {
+++                punct.insert(std::string(1, (char) c));
+++            }
+++        }
+++    }
+++    return punct;
+++}
+++
+++} // namespace
+++
+++std::string common_transcribe_detokenize(const std::vector<std::string> & pieces, const std::vector<int32_t> & ids) {
+++    std::string joined;
+++    joined.reserve(ids.size()*4);
+++    for (int32_t id : ids) {
+++        if (id >= 0 && (size_t) id < pieces.size()) {
+++            joined += pieces[(size_t) id];
+++        }
+++    }
+++    return meta_to_spaces(joined);
+++}
+++
+++std::vector<int32_t> common_transcribe_strip_special(const std::vector<std::string> & pieces, const std::vector<int32_t> & ids) {
+++    std::vector<int32_t> out;
+++    out.reserve(ids.size());
+++    for (int32_t id : ids) {
+++        if (id >= 0 && (size_t) id < pieces.size() && is_special_piece(pieces[(size_t) id])) {
+++            if (!out.empty() && (size_t) out.back() < pieces.size() && pieces[(size_t) out.back()] == META_SPACE) {
+++                out.pop_back();
+++            }
+++            continue;
+++        }
+++        out.push_back(id);
+++    }
+++    return out;
+++}
+++
+++std::vector<common_transcribe_word> common_transcribe_group_words(const std::vector<common_transcribe_token> & tokens_in,
+++                                                                   const std::vector<std::string> & pieces, float frame_sec) {
+++    auto piece_at = [&](const common_transcribe_token & t) -> const std::string * {
+++        return t.id >= 0 && (size_t) t.id < pieces.size() ? &pieces[(size_t) t.id] : nullptr;
+++    };
+++    // the special tokens out, each with a lone boundary before it
+++    std::vector<common_transcribe_token> tokens;
+++    tokens.reserve(tokens_in.size());
+++    for (const auto & t : tokens_in) {
+++        const std::string * pc = piece_at(t);
+++        if (pc && is_special_piece(*pc)) {
+++            const std::string * prev = tokens.empty() ? nullptr : piece_at(tokens.back());
+++            if (prev && *prev == META_SPACE) {
+++                tokens.pop_back();
+++            }
+++            continue;
+++        }
+++        tokens.push_back(t);
+++    }
+++
+++    std::vector<common_transcribe_word> words;
+++    const int n = (int) tokens.size();
+++    if (n == 0) {
+++        return words;
+++    }
+++    const std::set<std::string> punct = extract_punctuation(pieces);
+++    const std::string DELIM = " ";
+++    static const std::string empty;
+++    auto piece_of = [&](int i) -> const std::string & {
+++        const int id = tokens[i].id;
+++        return id >= 0 && (size_t) id < pieces.size() ? pieces[(size_t) id] : empty;
+++    };
+++    auto is_punct = [&](const std::string & s) { return !s.empty() && s != DELIM && punct.count(s) > 0; };
+++
+++    std::vector<std::string> text(n), tok(n);
+++    std::vector<int32_t> start(n), end(n);
+++    std::vector<float> conf(n);
+++    for (int i = 0; i < n; ++i) {
+++        tok[i]   = piece_of(i);
+++        text[i]  = meta_to_spaces(tok[i]);
+++        start[i] = tokens[i].frame;
+++        end[i]   = tokens[i].frame + tokens[i].span;
+++        conf[i]  = tokens[i].conf;
+++    }
+++    // NeMo's refined timestamps: a token starting with punctuation takes the previous token's end, and lasts nothing
+++    for (int i = 0; i < n; ++i) {
+++        if (!text[i].empty() && i > 0 && is_punct(std::string(1, text[i][0]))) {
+++            start[i] = end[i - 1];
+++            end[i]   = start[i];
+++        }
+++    }
+++
+++    std::vector<int> built;
+++    int prev = 0;
+++    auto detok_built = [&](const std::vector<int> & idxs) {
+++        std::vector<int32_t> ids;
+++        ids.reserve(idxs.size());
+++        for (int k : idxs) {
+++            ids.push_back(tokens[k].id);
+++        }
+++        return common_transcribe_detokenize(pieces, ids);
+++    };
+++    auto min_conf = [&](const std::vector<int> & idxs) {
+++        float m = 1.0f;
+++        for (int k : idxs) {
+++            m = std::min(m, conf[k]);
+++        }
+++        return m;
+++    };
+++    auto push_word = [&](float s) {
+++        common_transcribe_word w;
+++        w.text  = detok_built(built);
+++        w.start = s;
+++        w.end   = (float) end[built.back()]*frame_sec;
+++        w.conf  = min_conf(built);
+++        words.push_back(std::move(w));
+++    };
+++    for (int i = 0; i < n; ++i) {
+++        const std::string & ct = text[i];
+++        const std::string & tk = tok[i];
+++        const bool curr_punct = is_punct(ct);
+++        std::string next_non_delim;
+++        int j = i;
+++        while (next_non_delim.empty() && j < n - 1) {
+++            ++j;
+++            if (text[j] != DELIM) {
+++                next_non_delim = text[j];
+++            }
+++        }
+++        const bool next_is_punct = !next_non_delim.empty() && is_punct(next_non_delim);
+++        const bool word_start = (tk != ct) || (ct == DELIM && !next_is_punct);
+++        if (word_start && !curr_punct) {
+++            if (!built.empty()) {
+++                push_word((float) start[prev]*frame_sec);
+++            }
+++            built.clear();
+++            if (ct != DELIM) {
+++                built.push_back(i);
+++                prev = i;
+++            }
+++        } else if (curr_punct && built.empty() && !words.empty()) {
+++            auto & lw = words.back();
+++            lw.end = (float) end[i]*frame_sec;
+++            if (!lw.text.empty() && lw.text.back() == ' ') {
+++                lw.text.pop_back();
+++            }
+++            lw.text += ct;
+++            lw.conf = std::min(lw.conf, conf[i]);
+++        } else if (curr_punct && !built.empty()) {
+++            const std::string & last = tok[built.back()];
+++            if (last == " " || last == "_" || last == META_SPACE) {
+++                built.pop_back();
+++            }
+++            built.push_back(i);
+++        } else {
+++            if (built.empty()) {
+++                prev = i;
+++            }
+++            built.push_back(i);
+++        }
+++    }
+++    if (!words.empty()) {
+++        words[0].start = (float) start[0]*frame_sec;
+++        if (!built.empty()) {
+++            push_word((float) start[prev]*frame_sec);
+++        }
+++    } else if (!built.empty()) {
+++        push_word((float) start[0]*frame_sec);
+++    }
+++    return words;
+++}
+++
+++namespace {
+++
+++void json_string(std::string & out, const std::string & s) {
+++    out += '"';
+++    char esc[8];
+++    for (unsigned char c : s) {
+++        switch (c) {
+++            case '"':  out += "\\\""; break;
+++            case '\\': out += "\\\\"; break;
+++            case '\b': out += "\\b";  break;
+++            case '\f': out += "\\f";  break;
+++            case '\n': out += "\\n";  break;
+++            case '\r': out += "\\r";  break;
+++            case '\t': out += "\\t";  break;
+++            default:
+++                if (c < 0x20) {
+++                    std::snprintf(esc, sizeof(esc), "\\u%04x", (unsigned) c);
+++                    out += esc;
+++                } else {
+++                    out += (char) c;
+++                }
+++        }
+++    }
+++    out += '"';
+++}
+++
+++void json_float(std::string & out, const char * fmt, float v) {
+++    if (!(v == v) || v > 1e30f || v < -1e30f) { // NaN or huge: 0
+++        out += '0';
+++        return;
+++    }
+++    char buf[32];
+++    std::snprintf(buf, sizeof(buf), fmt, v);
+++    out += buf;
+++}
+++
+++} // namespace
+++
+++std::string common_transcribe_to_json(const common_transcribe_result & res) {
+++    std::string out;
+++    out.reserve(80 + res.words.size()*48 + res.tokens.size()*40);
+++    out += "{\"text\":";
+++    json_string(out, res.text);
+++    out += ",\"frame_sec\":";
+++    json_float(out, "%.6f", res.frame_sec);
+++    out += ",\"words\":[";
+++    for (size_t i = 0; i < res.words.size(); ++i) {
+++        if (i) {
+++            out += ',';
+++        }
+++        out += "{\"w\":";
+++        json_string(out, res.words[i].text);
+++        out += ",\"start\":";
+++        json_float(out, "%.3f", res.words[i].start);
+++        out += ",\"end\":";
+++        json_float(out, "%.3f", res.words[i].end);
+++        out += ",\"conf\":";
+++        json_float(out, "%.4f", res.words[i].conf);
+++        out += '}';
+++    }
+++    out += "],\"tokens\":[";
+++    for (size_t i = 0; i < res.tokens.size(); ++i) {
+++        if (i) {
+++            out += ',';
+++        }
+++        out += "{\"id\":" + std::to_string(res.tokens[i].id) + ",\"t\":";
+++        json_float(out, "%.3f", (float) res.tokens[i].frame*res.frame_sec);
+++        out += ",\"conf\":";
+++        json_float(out, "%.4f", res.tokens[i].conf);
+++        out += '}';
+++    }
+++    out += "]}";
+++    return out;
+++}
++diff --git a/common/transcribe.h b/common/transcribe.h
++new file mode 100644
++index 00000000..8b636232
++--- /dev/null
+++++ b/common/transcribe.h
++@@ -0,0 +1,82 @@
+++#pragma once
+++
+++// Speech recognition with parakeet.cpp's offline TDT models (nvidia/parakeet-tdt-0.6b-v3) run by libllama (arch
+++// "parakeet", src/models/parakeet-asr.cpp), from the GGUF parakeet.cpp ships.
+++//
+++// libllama runs the FastConformer encoder and the joint's encoder projection over a whole clip, one ubatch in a
+++// context made for the clip. The host side here is a port of mudler/parakeet.cpp (MIT): the per-feature normalised
+++// log-mel (src/mel.cpp, on the diarizer's front end, common/diarize.cpp), the greedy TDT transducer on the CPU as
+++// parakeet.cpp runs it (src/transducer_batch.cpp at one clip, src/prediction.cpp, src/joint.cpp), and the text:
+++// detokenization, NeMo's word grouping and the JSON parakeet.cpp's C API returns (src/tokenizer.cpp,
+++// src/transcription.cpp, src/transcription_json.cpp).
+++
+++#include "llama.h"
+++
+++#include <cstdint>
+++#include <string>
+++#include <vector>
+++
+++// one emitted token: its id, the encoder frame it was emitted at, its confidence and the frames it covers
+++struct common_transcribe_token {
+++    int32_t id    = 0;
+++    int32_t frame = 0;
+++    float   conf  = 0.0f;
+++    int32_t span  = 0;
+++};
+++
+++struct common_transcribe_word {
+++    std::string text;
+++    float start = 0.0f; // seconds
+++    float end   = 0.0f;
+++    float conf  = 0.0f; // the lowest of its tokens'
+++};
+++
+++struct common_transcribe_result {
+++    std::string text;
+++    std::vector<common_transcribe_word>  words;
+++    std::vector<common_transcribe_token> tokens;  // every emitted token, special ones included
+++    float   frame_sec  = 0.0f;                    // one encoder frame, in seconds (0.08)
+++    int32_t process_rc = 0;                       // llama_process's code when the encode was refused
+++};
+++
+++// The decoder side of one model file: its settings, the prediction network and the joint's other layers (read from
+++// the file into CPU memory), and their step graphs. One per model; not shared between threads.
+++struct common_transcriber;
+++
+++// Reads a parakeet TDT GGUF's decoder side. nullptr, with err, when the file is not one or asks for something this
+++// port does not compute. n_threads: the CPU threads the decoder's step graphs use (0: the default).
+++common_transcriber * common_transcribe_init(const std::string & path, int n_threads, std::string & err);
+++void common_transcribe_free(common_transcriber * tr);
+++
+++// Log-mel features of 16 kHz mono audio, per-feature normalised over the clip: [n_mels][L], L = samples / hop
+++void common_transcribe_mel(const common_transcriber * tr, const std::vector<float> & pcm, std::vector<float> & mel, int & L);
+++
+++// The encoder's output for 16 kHz mono audio: joint.enc of each encoder frame, [T][joint_hidden]. The context is
+++// made for the clip and freed, so the weights can park between calls; cbase carries the caller's threads and device
+++// choices. False, with err, when the context refuses the encode (its code in rc: LLAMA_PROCESS_NO_MEMORY means no
+++// room).
+++bool common_transcribe_encode(const common_transcriber * tr, llama_model * model, const llama_context_params & cbase,
+++                              const std::vector<float> & pcm, std::vector<float> & enc_proj, int & T,
+++                              std::string & err, int32_t * rc = nullptr);
+++
+++// The greedy TDT search over an encoder output, then the text, the words and the tokens
+++void common_transcribe_decode(common_transcriber * tr, const std::vector<float> & enc_proj, int T,
+++                              common_transcribe_result & res);
+++
+++// Transcribes 16 kHz mono audio: encode, then decode. False, with err, when the encode is refused (its code in
+++// res.process_rc).
+++bool common_transcribe_pcm(common_transcriber * tr, llama_model * model, const llama_context_params & cbase,
+++                           const std::vector<float> & pcm, common_transcribe_result & res, std::string & err);
+++
+++// parakeet.cpp's JSON for one transcription: {"text","frame_sec","words":[{"w","start","end","conf"}],
+++// "tokens":[{"id","t","conf"}]}
+++std::string common_transcribe_to_json(const common_transcribe_result & res);
+++
+++// the text helpers, exposed for the tests: sentencepiece pieces to text, special pieces (<...>, [...]) dropped with
+++// the lone word boundary before each, and NeMo's word grouping of timed tokens
+++std::string common_transcribe_detokenize(const std::vector<std::string> & pieces, const std::vector<int32_t> & ids);
+++std::vector<int32_t> common_transcribe_strip_special(const std::vector<std::string> & pieces, const std::vector<int32_t> & ids);
+++std::vector<common_transcribe_word> common_transcribe_group_words(const std::vector<common_transcribe_token> & tokens,
+++                                                                   const std::vector<std::string> & pieces, float frame_sec);
+++// a token's confidence: (n p_max - 1)/(n - 1) over the n token logits (blank included), parakeet.cpp's max_prob
+++float common_transcribe_max_prob_conf(const float * logits, int n, int k);
++diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
++index 041b392e..093c59ef 100644
++--- a/src/llama-arch.cpp
+++++ b/src/llama-arch.cpp
++@@ -887,6 +887,24 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
++     { LLM_TENSOR_SPK_HEAD_UP,                            "spk_head_up" },
++     { LLM_TENSOR_SPK_HEAD_FC1,                           "spk_head_fc1" },
++     { LLM_TENSOR_SPK_HEAD_FC2,                           "spk_head_fc2" },
+++    { LLM_TENSOR_ASR_SUB_CONV0,                          "asr_sub_conv0" },
+++    { LLM_TENSOR_ASR_SUB_DW1,                            "asr_sub_dw1" },
+++    { LLM_TENSOR_ASR_SUB_PW1,                            "asr_sub_pw1" },
+++    { LLM_TENSOR_ASR_SUB_DW2,                            "asr_sub_dw2" },
+++    { LLM_TENSOR_ASR_SUB_PW2,                            "asr_sub_pw2" },
+++    { LLM_TENSOR_ASR_SUB_OUT,                            "asr_sub_out" },
+++    { LLM_TENSOR_ASR_JOINT_ENC,                          "asr_joint_enc" },
+++    { LLM_TENSOR_ASR_ATTN_POS,                           "blk.%d.attn_pos" },
+++    { LLM_TENSOR_ASR_POS_BIAS_U,                         "blk.%d.attn_pos_bias_u" },
+++    { LLM_TENSOR_ASR_POS_BIAS_V,                         "blk.%d.attn_pos_bias_v" },
+++    { LLM_TENSOR_ASR_CONV_NORM,                          "blk.%d.conv_norm" },
+++    { LLM_TENSOR_ASR_CONV_PW1,                           "blk.%d.conv_pw1" },
+++    { LLM_TENSOR_ASR_CONV_DW,                            "blk.%d.conv_dw" },
+++    { LLM_TENSOR_ASR_CONV_BN,                            "blk.%d.conv_bn" },
+++    { LLM_TENSOR_ASR_CONV_PW2,                           "blk.%d.conv_pw2" },
+++    { LLM_TENSOR_ASR_FFN2_NORM,                          "blk.%d.ffn2_norm" },
+++    { LLM_TENSOR_ASR_FFN2_UP,                            "blk.%d.ffn2_up" },
+++    { LLM_TENSOR_ASR_FFN2_DOWN,                          "blk.%d.ffn2_down" },
++     { LLM_TENSOR_SPKENC_STEM,                            "spkenc_stem" },
++     { LLM_TENSOR_SPKENC_CONV1,                           "blk.%d.spkenc_conv1" },
++     { LLM_TENSOR_SPKENC_CONV2,                           "blk.%d.spkenc_conv2" },
++@@ -1288,6 +1306,26 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
++     {LLM_TENSOR_SPK_HEAD_UP,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_SPK_HEAD_FC1,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_SPK_HEAD_FC2,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    // parakeet ASR: the subsampling and the joint's encoder projection on the output layer's device, never the input
+++    // layer's; the full convolutions are ggml_conv_2d's im2col and mat-mul, so the mat-mul is the op that reads them
+++    {LLM_TENSOR_ASR_SUB_CONV0,              {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_SUB_DW1,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_CONV_2D_DW}},
+++    {LLM_TENSOR_ASR_SUB_PW1,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_SUB_DW2,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_CONV_2D_DW}},
+++    {LLM_TENSOR_ASR_SUB_PW2,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_SUB_OUT,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_JOINT_ENC,              {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_ATTN_POS,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_POS_BIAS_U,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_ADD}},
+++    {LLM_TENSOR_ASR_POS_BIAS_V,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_ADD}},
+++    {LLM_TENSOR_ASR_CONV_NORM,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+++    {LLM_TENSOR_ASR_CONV_PW1,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_CONV_DW,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_IM2COL}},
+++    {LLM_TENSOR_ASR_CONV_BN,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+++    {LLM_TENSOR_ASR_CONV_PW2,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_FFN2_NORM,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+++    {LLM_TENSOR_ASR_FFN2_UP,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_ASR_FFN2_DOWN,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++     // voicedetect: the stem and the embedding beside the blocks (the output layer's device), never on the input layer's
++     {LLM_TENSOR_SPKENC_STEM,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_CONV_2D}},
++     {LLM_TENSOR_SPKENC_CONV1,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_CONV_2D}},
++diff --git a/src/llama-arch.h b/src/llama-arch.h
++index de650c5c..4f97ffbf 100644
++--- a/src/llama-arch.h
+++++ b/src/llama-arch.h
++@@ -883,6 +883,24 @@ enum llm_tensor {
++     LLM_TENSOR_SPK_HEAD_UP,     // parakeet: the subpixel conv back to 10 ms frames
++     LLM_TENSOR_SPK_HEAD_FC1,
++     LLM_TENSOR_SPK_HEAD_FC2,
+++    LLM_TENSOR_ASR_SUB_CONV0,   // parakeet (FastConformer ASR): the subsampling's first conv, 1 to C channels
+++    LLM_TENSOR_ASR_SUB_DW1,     // parakeet ASR: the subsampling's depthwise convs and their pointwise convs
+++    LLM_TENSOR_ASR_SUB_PW1,
+++    LLM_TENSOR_ASR_SUB_DW2,
+++    LLM_TENSOR_ASR_SUB_PW2,
+++    LLM_TENSOR_ASR_SUB_OUT,     // parakeet ASR: the subsampling's linear map to d_model
+++    LLM_TENSOR_ASR_JOINT_ENC,   // parakeet ASR: the transducer joint's encoder projection
+++    LLM_TENSOR_ASR_ATTN_POS,    // parakeet ASR: a block's relative-position projection (linear_pos)
+++    LLM_TENSOR_ASR_POS_BIAS_U,  // parakeet ASR: a block's content bias (pos_bias_u)
+++    LLM_TENSOR_ASR_POS_BIAS_V,  // parakeet ASR: a block's position bias (pos_bias_v)
+++    LLM_TENSOR_ASR_CONV_NORM,   // parakeet ASR: the norm before a block's convolution module
+++    LLM_TENSOR_ASR_CONV_PW1,    // parakeet ASR: the module's pointwise conv to the GLU
+++    LLM_TENSOR_ASR_CONV_DW,     // parakeet ASR: the module's depthwise conv
+++    LLM_TENSOR_ASR_CONV_BN,     // parakeet ASR: the module's batch norm (weight, bias, mean, var) or layer norm
+++    LLM_TENSOR_ASR_CONV_PW2,    // parakeet ASR: the module's last pointwise conv
+++    LLM_TENSOR_ASR_FFN2_NORM,   // parakeet ASR: the block's second (macaron) feed-forward
+++    LLM_TENSOR_ASR_FFN2_UP,
+++    LLM_TENSOR_ASR_FFN2_DOWN,
++     LLM_TENSOR_SPKENC_STEM,     // voicedetect (WeSpeaker ResNet34): the 3x3 stem conv
++     LLM_TENSOR_SPKENC_CONV1,    // voicedetect: a basic block's first 3x3 conv
++     LLM_TENSOR_SPKENC_CONV2,    // voicedetect: a basic block's second 3x3 conv
++diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
++index a4107661..82436b7c 100644
++--- a/src/llama-model-loader.cpp
+++++ b/src/llama-model-loader.cpp
++@@ -537,12 +537,19 @@ namespace GGUFMeta {
++ 
++ 
++ // parakeet.cpp (github.com/mudler/parakeet.cpp, MIT) writes its GGUF with its own keys and tensor names.
++-// Only its diarization model (parakeet.arch "diarization": Sortformer, Nemotron-3-Diarization) is read
++-// here; a file of another kind, or one whose encoder is not the RoPE transformer that model has, is
++-// refused by name. The keys libllama reads are added from parakeet's own, the tensors are renamed, and
++-// the three groups the model's graph does not use are dropped from the index: the mel window and filter
++-// bank (the host's mel reads them from the file, common/diarize.cpp) and the activity head, which
++-// parakeet.cpp does not run either.
+++// Two kinds are read here, and a file of another kind is refused by name:
+++//
+++// - its diarization model (parakeet.arch "diarization": Sortformer, Nemotron-3-Diarization), whose encoder must be
+++//   the RoPE transformer that model has. The groups the graph does not use are dropped from the index: the mel
+++//   window and filter bank (the host's mel reads them from the file, common/diarize.cpp) and the activity head,
+++//   which parakeet.cpp does not run either.
+++// - its offline TDT speech recognition models (parakeet.arch "tdt" or "hybrid_tdt_ctc": FastConformer and a TDT
+++//   transducer, parakeet-tdt-0.6b-v3), whose FastConformer encoder libllama runs. The mel window and filter bank,
+++//   the prediction network and the joint's other layers stay in the file for the host (common/transcribe.cpp: the
+++//   decoder runs on the CPU), and a hybrid's CTC head is dropped (the TDT head decodes). A streaming (cache-aware,
+++//   causal or chunked attention), prompted or packed-ternary file is refused: its encoder is another graph.
+++//
+++// The keys libllama reads are added from parakeet's own and the tensors are renamed.
++ //
++ // The standard alternative is a converted file (convert_hf_to_gguf.py writing llama.cpp's names). It would
++ // hold the same bytes under other names, and a second file of the same model for every operator to make;
++@@ -582,13 +589,151 @@ void llama_model_loader::parakeet_adapt() {
++     };
++     auto key_bool = [&](const char * k, bool dflt) -> bool {
++         const int64_t id = gguf_find_key(meta, k);
++-        return id < 0 ? dflt : gguf_get_val_bool(meta, id);
+++        if (id < 0) {
+++            return dflt;
+++        }
+++        if (gguf_get_kv_type(meta, id) != GGUF_TYPE_BOOL) {
+++            throw std::runtime_error(format("parakeet: '%s' is not a boolean", k));
+++        }
+++        return gguf_get_val_bool(meta, id);
+++    };
+++    auto key_i32 = [&](const char * k, int32_t dflt) -> int32_t {
+++        const int64_t id = gguf_find_key(meta, k);
+++        if (id < 0) {
+++            return dflt;
+++        }
+++        switch (gguf_get_kv_type(meta, id)) {
+++            case GGUF_TYPE_INT32:  return gguf_get_val_i32(meta, id);
+++            case GGUF_TYPE_UINT32: return (int32_t) gguf_get_val_u32(meta, id);
+++            case GGUF_TYPE_INT64:  return (int32_t) gguf_get_val_i64(meta, id);
+++            case GGUF_TYPE_UINT64: return (int32_t) gguf_get_val_u64(meta, id);
+++            default: throw std::runtime_error(format("parakeet: '%s' is not an integer", k));
+++        }
+++    };
+++
+++    // the index without the dropped groups, the rest under the new names; a tensor neither names is refused, so a
+++    // file is read whole or not at all
+++    auto rename_all = [&](const std::vector<std::pair<std::regex, std::string>> & renames, const std::regex & dropped,
+++                          const char * what) {
+++        std::vector<std::string> names;
+++        for (const auto & it : weights_map) {
+++            names.push_back(it.first);
+++        }
+++        for (const std::string & name : names) {
+++            auto it = weights_map.find(name);
+++            if (std::regex_match(name, dropped)) {
+++                n_elements -= ggml_nelements(it->second.tensor);
+++                n_bytes    -= ggml_nbytes(it->second.tensor);
+++                weights_map.erase(it);
+++                continue;
+++            }
+++            std::string to;
+++            for (const auto & r : renames) {
+++                if (std::regex_match(name, r.first)) {
+++                    to = std::regex_replace(name, r.first, r.second);
+++                    break;
+++                }
+++            }
+++            if (to.empty()) {
+++                throw std::runtime_error(format("parakeet: tensor '%s' is not one of the %s model's", name.c_str(), what));
+++            }
+++            llama_tensor_weight w = it->second;
+++            weights_map.erase(it);
+++            ggml_set_name(w.tensor, to.c_str());
+++            if (!weights_map.emplace(to, w).second) {
+++                throw std::runtime_error(format("parakeet: tensor '%s' is duplicated", to.c_str()));
+++            }
+++        }
++     };
++ 
++     const std::string kind = key_str("parakeet.arch");
+++    if (kind == "tdt" || kind == "hybrid_tdt_ctc") {
+++        // the FastConformer offline encoder only: parakeet.cpp's other encoders are other graphs
+++        const std::string attn = key_str("parakeet.encoder.self_attention_model");
+++        if (!attn.empty() && attn != "rel_pos") {
+++            throw std::runtime_error(format("parakeet: the encoder's attention is '%s'; only 'rel_pos' is read", attn.c_str()));
+++        }
+++        const std::string style = key_str("parakeet.encoder.att_context_style");
+++        if ((!style.empty() && style != "regular") || key_i32("parakeet.encoder.att_context_left", -1) != -1 ||
+++            key_i32("parakeet.encoder.att_context_right", -1) != -1 || key_bool("parakeet.encoder.causal_downsampling", false) ||
+++            key_bool("parakeet.encoder.conv_causal", false)) {
+++            throw std::runtime_error("parakeet: a streaming encoder (limited or chunked attention, causal convolutions) "
+++                                     "is not read, only the offline FastConformer");
+++        }
+++        if (key_bool("parakeet.prompt.present", false) || key_bool("parakeet.unified.present", false) ||
+++            key_bool("parakeet.speechlm.present", false) || key_bool("parakeet.vad.present", false)) {
+++            throw std::runtime_error("parakeet: a prompted, unified, speech-LLM or VAD model is not read");
+++        }
+++        if (key_bool("parakeet.ternary.present", false) || key_bool("parakeet.fivevalue.present", false)) {
+++            throw std::runtime_error("parakeet: packed ternary weights are not read (parakeet.cpp's --ternary dequant "
+++                                     "writes them as plain tensors)");
+++        }
+++        const std::string norm = key_str("parakeet.encoder.conv_norm_type");
+++        if (!norm.empty() && norm != "batch_norm" && norm != "layer_norm") {
+++            throw std::runtime_error(format("parakeet: the conv module's norm '%s' is not batch_norm or layer_norm", norm.c_str()));
+++        }
+++        const uint32_t d_model = key_u32("parakeet.encoder.d_model");
+++        const uint32_t n_head  = key_u32("parakeet.encoder.n_heads");
+++        const uint32_t kernel  = key_u32("parakeet.encoder.conv_kernel");
+++        if (n_head == 0 || d_model % n_head != 0 || d_model % 2 != 0 || kernel % 2 == 0 ||
+++            key_u32("parakeet.encoder.subsampling_factor") != 8 || key_u32("parakeet.encoder.subsampling_conv_channels") == 0 ||
+++            key_u32("parakeet.encoder.feat_in") == 0) {
+++            throw std::runtime_error("parakeet: invalid FastConformer config (heads, an even kernel, a subsampling other "
+++                                     "than 8x dw_striding, or no features)");
+++        }
+++
+++        // the keys llama_model_base::load_hparams reads, under the arch's prefix "parakeet."
+++        // context_length: the encoder frames (80 ms each) full attention covers; parakeet.cpp attends locally above it
+++        gguf_set_val_u32 (meta, "parakeet.context_length",              8192);
+++        gguf_set_val_u32 (meta, "parakeet.embedding_length",            d_model);
+++        gguf_set_val_u32 (meta, "parakeet.embedding_length_out",        key_u32("parakeet.joint.joint_hidden")); // joint.enc's output
+++        gguf_set_val_u32 (meta, "parakeet.block_count",                 key_u32("parakeet.encoder.n_layers"));
+++        gguf_set_val_u32 (meta, "parakeet.feed_forward_length",         key_u32("parakeet.encoder.ff_dim"));
+++        gguf_set_val_u32 (meta, "parakeet.attention.head_count",        n_head);
+++        gguf_set_val_f32 (meta, "parakeet.attention.layer_norm_epsilon", 1e-5f);
+++        gguf_set_val_bool(meta, "parakeet.attention.causal",            false);
+++        gguf_set_val_u32 (meta, "parakeet.pooling_type",                0); // LLAMA_POOLING_TYPE_NONE: one output per 80 ms frame
+++        if (gguf_find_key(meta, "tokenizer.ggml.model") < 0) {
+++            gguf_set_val_str(meta, "tokenizer.ggml.model", "no_vocab");
+++        }
+++
+++        static const std::vector<std::pair<std::regex, std::string>> renames = {
+++            { std::regex(R"(^encoder\.pre_encode\.conv\.0\.(weight|bias)$)"),                         "asr_sub_conv0.$1" },
+++            { std::regex(R"(^encoder\.pre_encode\.conv\.2\.(weight|bias)$)"),                         "asr_sub_dw1.$1" },
+++            { std::regex(R"(^encoder\.pre_encode\.conv\.3\.(weight|bias)$)"),                         "asr_sub_pw1.$1" },
+++            { std::regex(R"(^encoder\.pre_encode\.conv\.5\.(weight|bias)$)"),                         "asr_sub_dw2.$1" },
+++            { std::regex(R"(^encoder\.pre_encode\.conv\.6\.(weight|bias)$)"),                         "asr_sub_pw2.$1" },
+++            { std::regex(R"(^encoder\.pre_encode\.out\.(weight|bias)$)"),                              "asr_sub_out.$1" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.norm_feed_forward1\.(weight|bias)$)"),            "blk.$1.ffn_norm.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.feed_forward1\.linear1\.(weight|bias)$)"),        "blk.$1.ffn_up.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.feed_forward1\.linear2\.(weight|bias)$)"),        "blk.$1.ffn_down.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.norm_self_att\.(weight|bias)$)"),                 "blk.$1.attn_norm.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.linear_q\.(weight|bias)$)"),           "blk.$1.attn_q.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.linear_k\.(weight|bias)$)"),           "blk.$1.attn_k.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.linear_v\.(weight|bias)$)"),           "blk.$1.attn_v.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.linear_out\.(weight|bias)$)"),         "blk.$1.attn_output.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.linear_pos\.weight$)"),               "blk.$1.attn_pos.weight" }, // NeMo's has no bias
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.pos_bias_u$)"),                       "blk.$1.attn_pos_bias_u.weight" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.self_attn\.pos_bias_v$)"),                       "blk.$1.attn_pos_bias_v.weight" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.norm_conv\.(weight|bias)$)"),                     "blk.$1.conv_norm.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.conv\.pointwise_conv1\.(weight|bias)$)"),         "blk.$1.conv_pw1.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.conv\.depthwise_conv\.(weight|bias)$)"),          "blk.$1.conv_dw.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.conv\.batch_norm\.(weight|bias|running_mean|running_var)$)"), "blk.$1.conv_bn.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.conv\.pointwise_conv2\.(weight|bias)$)"),         "blk.$1.conv_pw2.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.norm_feed_forward2\.(weight|bias)$)"),            "blk.$1.ffn2_norm.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.feed_forward2\.linear1\.(weight|bias)$)"),        "blk.$1.ffn2_up.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.feed_forward2\.linear2\.(weight|bias)$)"),        "blk.$1.ffn2_down.$2" },
+++            { std::regex(R"(^encoder\.layers\.(\d+)\.norm_out\.(weight|bias)$)"),                      "blk.$1.layer_output_norm.$2" },
+++            { std::regex(R"(^joint\.enc\.(weight|bias)$)"),                                            "asr_joint_enc.$1" },
+++        };
+++        static const std::regex dropped(R"(^(preprocessor\.featurizer\.(window|fb)|decoder\..*|joint\.(pred|joint_net)\..*|ctc_decoder\..*)$)");
+++        rename_all(renames, dropped, "TDT speech recognition");
+++        return;
+++    }
++     if (kind != "diarization") {
++         throw std::runtime_error(format("parakeet: this file is a parakeet '%s' model; this engine runs parakeet's "
++-                                        "diarization model only (parakeet.arch \"diarization\")", kind.c_str()));
+++                                        "diarization model (parakeet.arch \"diarization\") and its offline TDT speech "
+++                                        "recognition models (\"tdt\", \"hybrid_tdt_ctc\")", kind.c_str()));
++     }
++     const std::string attn = key_str("parakeet.encoder.self_attention_model");
++     if (!attn.empty() && attn != "rope") {
++@@ -645,35 +790,7 @@ void llama_model_loader::parakeet_adapt() {
++     };
++     static const std::regex dropped(R"(^(preprocessor\.featurizer\.(window|fb)|sortformer_modules\.activity_head\..*)$)");
++ 
++-    std::vector<std::string> names;
++-    for (const auto & it : weights_map) {
++-        names.push_back(it.first);
++-    }
++-    for (const std::string & name : names) {
++-        auto it = weights_map.find(name);
++-        if (std::regex_match(name, dropped)) {
++-            n_elements -= ggml_nelements(it->second.tensor);
++-            n_bytes    -= ggml_nbytes(it->second.tensor);
++-            weights_map.erase(it);
++-            continue;
++-        }
++-        std::string to;
++-        for (const auto & r : renames) {
++-            if (std::regex_match(name, r.first)) {
++-                to = std::regex_replace(name, r.first, r.second);
++-                break;
++-            }
++-        }
++-        if (to.empty()) {
++-            throw std::runtime_error(format("parakeet: tensor '%s' is not one of the diarization model's", name.c_str()));
++-        }
++-        llama_tensor_weight w = it->second;
++-        weights_map.erase(it);
++-        ggml_set_name(w.tensor, to.c_str());
++-        if (!weights_map.emplace(to, w).second) {
++-            throw std::runtime_error(format("parakeet: tensor '%s' is duplicated", to.c_str()));
++-        }
++-    }
+++    rename_all(renames, dropped, "diarization");
++ }
++ 
++ // voice-detect.cpp (github.com/localai-org/voice-detect.cpp, MIT) writes its speaker encoders' GGUF with its own
++@@ -1426,6 +1543,12 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
++                 ggml_tensor * b = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 16, 16, w->ne[2], 1);
++                 op_tensor = ggml_conv_2d_direct(ctx, w, b, 1, 1, 1, 1, 1, 1);
++             } break;
+++        case GGML_OP_CONV_2D_DW:
+++            {
+++                // w is a [KW, KH, 1, C] depthwise kernel over a [W, H, C, 1] input
+++                ggml_tensor * b = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 16, 16, w->ne[3], 1);
+++                op_tensor = ggml_conv_2d_dw_direct(ctx, w, b, 2, 2, 1, 1, 1, 1);
+++            } break;
++         default:
++             GGML_ABORT("%s: missing test for op %s for tensor %s", __func__, ggml_op_name(op), w->name);
++     }
++diff --git a/src/models/models.h b/src/models/models.h
++index d5257bf2..01f64228 100644
++--- a/src/models/models.h
+++++ b/src/models/models.h
++@@ -915,10 +915,66 @@ struct llama_model_parakeet : public llama_model_base {
++     ggml_tensor * spk_head_fc2    = nullptr;
++     ggml_tensor * spk_head_fc2_b  = nullptr;
++ 
+++    // the TDT speech recognition kind (parakeet.arch "tdt" / "hybrid_tdt_ctc", src/models/parakeet-asr.cpp): the
+++    // FastConformer encoder and the joint's encoder projection. Input: per 80 ms encoder frame, its `n_sub` mel frames
+++    // each followed by a 1/0 flag (a real frame / past the clip's end). Output, per frame: joint.enc(encoder), the
+++    // decoder's input (the TDT decoder and the mel are the host's, common/transcribe.cpp).
+++    bool     asr      = false;
+++    uint32_t n_mels   = 0;
+++    uint32_t n_sub    = 0;     // mel frames per encoder frame (8: three stride-2 convolutions)
+++    uint32_t sub_ch   = 0;     // the subsampling's channels
+++    uint32_t conv_k   = 0;     // the conv module's depthwise kernel
+++    bool     conv_ln  = false; // the conv module's norm is a layer norm (else an inference batch norm)
+++    bool     xscaling = true;  // the subsampled frames are scaled by sqrt(d_model) (parakeet.cpp's default)
+++
+++    ggml_tensor * asr_sub_conv0   = nullptr;
+++    ggml_tensor * asr_sub_conv0_b = nullptr;
+++    ggml_tensor * asr_sub_dw[2]   = {};
+++    ggml_tensor * asr_sub_dw_b[2] = {};
+++    ggml_tensor * asr_sub_pw[2]   = {};
+++    ggml_tensor * asr_sub_pw_b[2] = {};
+++    ggml_tensor * asr_sub_out     = nullptr;
+++    ggml_tensor * asr_sub_out_b   = nullptr;
+++    ggml_tensor * asr_joint_enc   = nullptr;
+++    ggml_tensor * asr_joint_enc_b = nullptr;
+++
+++    // a conformer block's tensors llama_layer has no field for (its FFN1, attention and output norm are llama_layer's)
+++    struct asr_layer {
+++        ggml_tensor * attn_pos    = nullptr;
+++        ggml_tensor * pos_bias_u  = nullptr;
+++        ggml_tensor * pos_bias_v  = nullptr;
+++        ggml_tensor * conv_norm   = nullptr;
+++        ggml_tensor * conv_norm_b = nullptr;
+++        ggml_tensor * conv_pw1    = nullptr;
+++        ggml_tensor * conv_pw1_b  = nullptr;
+++        ggml_tensor * conv_dw     = nullptr;
+++        ggml_tensor * conv_dw_b   = nullptr;
+++        ggml_tensor * bn_w        = nullptr;
+++        ggml_tensor * bn_b        = nullptr;
+++        ggml_tensor * bn_mean     = nullptr;
+++        ggml_tensor * bn_var      = nullptr;
+++        ggml_tensor * conv_pw2    = nullptr;
+++        ggml_tensor * conv_pw2_b  = nullptr;
+++        ggml_tensor * ffn2_norm   = nullptr;
+++        ggml_tensor * ffn2_norm_b = nullptr;
+++        ggml_tensor * ffn2_up     = nullptr;
+++        ggml_tensor * ffn2_up_b   = nullptr;
+++        ggml_tensor * ffn2_down   = nullptr;
+++        ggml_tensor * ffn2_down_b = nullptr;
+++    };
+++    std::vector<asr_layer> asr_layers;
+++
+++    void load_asr_hparams(llama_model_loader & ml);
+++    void load_asr_tensors(llama_model_loader & ml);
+++
++     struct graph : public llm_graph_context {
++         graph(const llm_graph_params & params, const llama_model_parakeet & m);
++     };
++ 
+++    struct graph_asr : public llm_graph_context {
+++        graph_asr(const llm_graph_params & params, const llama_model_parakeet & m);
+++    };
+++
++     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
++ };
++ 
++diff --git a/src/models/parakeet-asr.cpp b/src/models/parakeet-asr.cpp
++new file mode 100644
++index 00000000..4c4b9558
++--- /dev/null
+++++ b/src/models/parakeet-asr.cpp
++@@ -0,0 +1,537 @@
+++#include "models.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <cstdlib>
+++
+++// parakeet.cpp's offline TDT speech recognition models (parakeet.arch "tdt" / "hybrid_tdt_ctc": nvidia/parakeet-tdt-0.6b-v3),
+++// read from the GGUF parakeet.cpp ships (llama_model_loader::parakeet_adapt renames its tensors and states its hparams).
+++//
+++// The graph is the FastConformer encoder of parakeet.cpp's batched path at B = 1, the one its C API transcribes with
+++// (mudler/parakeet.cpp, MIT: src/subsampling.cpp build_graph_batched, src/conformer.cpp build_graph_batched,
+++// src/relpos_attention.cpp build_graph_batched, src/pos_enc.cpp), followed by the joint's encoder projection:
+++//
+++// - input, per 80 ms encoder frame: its 8 mel frames (per-feature normalised by the host), each followed by a flag,
+++//   1 for a frame of the clip and 0 past its end (the host writes zeros there). The flags are the valid-length masks
+++//   parakeet.cpp applies before each stride-2 stage: frame r of stage s's input is valid iff mel frame r*2^s is.
+++//   The three stages take the valid length L to ceil(L/8), so the encoder frames are exactly the ubatch's rows: the
+++//   conformer runs on valid frames only and needs no attention or convolution mask. That is parakeet.cpp's masked
+++//   result (its masked keys weigh 0, its masked frames are zero before the depthwise convolution) up to the order of
+++//   the softmax's and the context's sums.
+++// - output, per frame: joint.enc(encoder) [joint_hidden], the transducer's input. The prediction network, the joint
+++//   and the greedy TDT search are the host's (common/transcribe.cpp), on the CPU as parakeet.cpp runs them.
+++//
+++// A clip is one ubatch (non-causal, no cache): the context is made for the clip's frames. Above 8192 frames
+++// (~11 min) the attention is NeMo's rel_pos_local_attn with a [128, 128] window, as parakeet.cpp switches to it
+++// (src/encoder.cpp local_attn_window, src/relpos_attention.cpp build_graph_local_chunked, src/pos_enc.cpp
+++// local_rel_pos_encoding). LLAMA_PARAKEET_ATT_CONTEXT, as parakeet.cpp's PARAKEET_ATT_CONTEXT, forces it for testing:
+++// a window of that many frames (at most 128) at any length, or 0 for full attention at any length.
+++
+++static uint32_t parakeet_asr_u32(const llama_model_loader & ml, const char * key) {
+++    const int64_t id = gguf_find_key(ml.metadata, key);
+++    if (id < 0) {
+++        throw std::runtime_error(std::string("parakeet: missing key ") + key);
+++    }
+++    switch (gguf_get_kv_type(ml.metadata, id)) {
+++        case GGUF_TYPE_UINT32: return gguf_get_val_u32(ml.metadata, id);
+++        case GGUF_TYPE_INT32:  return (uint32_t) gguf_get_val_i32(ml.metadata, id);
+++        case GGUF_TYPE_UINT64: return (uint32_t) gguf_get_val_u64(ml.metadata, id);
+++        case GGUF_TYPE_INT64:  return (uint32_t) gguf_get_val_i64(ml.metadata, id);
+++        default: throw std::runtime_error(std::string("parakeet: key ") + key + " is not an integer");
+++    }
+++}
+++
+++void llama_model_parakeet::load_asr_hparams(llama_model_loader & ml) {
+++    ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
+++
+++    asr    = true;
+++    n_mels = parakeet_asr_u32(ml, "parakeet.encoder.feat_in");
+++    n_sub  = parakeet_asr_u32(ml, "parakeet.encoder.subsampling_factor");
+++    sub_ch = parakeet_asr_u32(ml, "parakeet.encoder.subsampling_conv_channels");
+++    conv_k = parakeet_asr_u32(ml, "parakeet.encoder.conv_kernel");
+++
+++    const int64_t norm = gguf_find_key(ml.metadata, "parakeet.encoder.conv_norm_type");
+++    conv_ln = norm >= 0 && gguf_get_kv_type(ml.metadata, norm) == GGUF_TYPE_STRING &&
+++              std::string(gguf_get_val_str(ml.metadata, norm)) == "layer_norm";
+++    // parakeet.cpp's reading: scaled unless the file says otherwise (parakeet-tdt-0.6b-v3 says false)
+++    const int64_t xs = gguf_find_key(ml.metadata, "parakeet.encoder.xscaling");
+++    if (xs >= 0 && gguf_get_kv_type(ml.metadata, xs) != GGUF_TYPE_BOOL) {
+++        throw std::runtime_error("parakeet: parakeet.encoder.xscaling is not a boolean");
+++    }
+++    xscaling = xs < 0 || gguf_get_val_bool(ml.metadata, xs);
+++
+++    if (n_mels == 0 || n_sub != 8 || sub_ch == 0 || conv_k % 2 == 0) {
+++        throw std::runtime_error("parakeet: a FastConformer size is not one this graph computes");
+++    }
+++    // the input row: per encoder frame, its mel frames each followed by its flag
+++    hparams.n_embd_inp_impl = n_sub*(n_mels + 1);
+++    if (hparams.n_embd_out() != parakeet_asr_u32(ml, "parakeet.joint.joint_hidden")) {
+++        throw std::runtime_error("parakeet: the output width is not the joint's hidden size");
+++    }
+++
+++    hparams.causal_attn = false;
+++    type = LLM_TYPE_UNKNOWN;
+++}
+++
+++void llama_model_parakeet::load_asr_tensors(llama_model_loader &) {
+++    LLAMA_LOAD_LOCALS;
+++
+++    const int64_t C  = sub_ch;
+++    const int64_t K  = conv_k;
+++    const int64_t dk = n_embd/n_head;
+++    // the frequency width after the three stride-2 convolutions (k 3, pad 1)
+++    int64_t fw = n_mels;
+++    for (int s = 0; s < 3; ++s) {
+++        fw = (fw - 1)/2 + 1;
+++    }
+++    const int64_t n_out = hparams.n_embd_out();
+++
+++    // PyTorch's Conv2d weight [out, in, kh, kw] is ggml's [kw, kh, in, out]
+++    asr_sub_conv0   = create_tensor(tn(LLM_TENSOR_ASR_SUB_CONV0, "weight"), {3, 3, 1, C}, 0);
+++    asr_sub_conv0_b = create_tensor(tn(LLM_TENSOR_ASR_SUB_CONV0, "bias"),   {C}, 0);
+++    const llm_tensor dws[2] = { LLM_TENSOR_ASR_SUB_DW1, LLM_TENSOR_ASR_SUB_DW2 };
+++    const llm_tensor pws[2] = { LLM_TENSOR_ASR_SUB_PW1, LLM_TENSOR_ASR_SUB_PW2 };
+++    for (int s = 0; s < 2; ++s) {
+++        asr_sub_dw[s]   = create_tensor(tn(dws[s], "weight"), {3, 3, 1, C}, 0);
+++        asr_sub_dw_b[s] = create_tensor(tn(dws[s], "bias"),   {C}, 0);
+++        asr_sub_pw[s]   = create_tensor(tn(pws[s], "weight"), {1, 1, C, C}, 0);
+++        asr_sub_pw_b[s] = create_tensor(tn(pws[s], "bias"),   {C}, 0);
+++    }
+++    asr_sub_out     = create_tensor(tn(LLM_TENSOR_ASR_SUB_OUT,   "weight"), {C*fw, n_embd}, 0);
+++    asr_sub_out_b   = create_tensor(tn(LLM_TENSOR_ASR_SUB_OUT,   "bias"),   {n_embd}, 0);
+++    asr_joint_enc   = create_tensor(tn(LLM_TENSOR_ASR_JOINT_ENC, "weight"), {n_embd, n_out}, 0);
+++    asr_joint_enc_b = create_tensor(tn(LLM_TENSOR_ASR_JOINT_ENC, "bias"),   {n_out}, TENSOR_NOT_REQUIRED);
+++
+++    asr_layers.resize(n_layer);
+++    for (int i = 0; i < n_layer; ++i) {
+++        auto & layer = layers[i];
+++        auto & a     = asr_layers[i];
+++
+++        layer.ffn_norm   = create_tensor(tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0);
+++        layer.ffn_norm_b = create_tensor(tn(LLM_TENSOR_FFN_NORM, "bias",   i), {n_embd}, 0);
+++        layer.ffn_up     = create_tensor(tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0);
+++        layer.ffn_up_b   = create_tensor(tn(LLM_TENSOR_FFN_UP,   "bias",   i), {n_ff}, TENSOR_NOT_REQUIRED);
+++        layer.ffn_down   = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0);
+++        layer.ffn_down_b = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++
+++        layer.attn_norm   = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0);
+++        layer.attn_norm_b = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "bias",   i), {n_embd}, 0);
+++        layer.wq   = create_tensor(tn(LLM_TENSOR_ATTN_Q,   "weight", i), {n_embd, n_embd}, 0);
+++        layer.wq_b = create_tensor(tn(LLM_TENSOR_ATTN_Q,   "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++        layer.wk   = create_tensor(tn(LLM_TENSOR_ATTN_K,   "weight", i), {n_embd, n_embd}, 0);
+++        layer.wk_b = create_tensor(tn(LLM_TENSOR_ATTN_K,   "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++        layer.wv   = create_tensor(tn(LLM_TENSOR_ATTN_V,   "weight", i), {n_embd, n_embd}, 0);
+++        layer.wv_b = create_tensor(tn(LLM_TENSOR_ATTN_V,   "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++        layer.wo   = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd, n_embd}, 0);
+++        layer.wo_b = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++        a.attn_pos   = create_tensor(tn(LLM_TENSOR_ASR_ATTN_POS,   "weight", i), {n_embd, n_embd}, 0);
+++        a.pos_bias_u = create_tensor(tn(LLM_TENSOR_ASR_POS_BIAS_U, "weight", i), {dk, n_head}, 0);
+++        a.pos_bias_v = create_tensor(tn(LLM_TENSOR_ASR_POS_BIAS_V, "weight", i), {dk, n_head}, 0);
+++
+++        a.conv_norm   = create_tensor(tn(LLM_TENSOR_ASR_CONV_NORM, "weight", i), {n_embd}, 0);
+++        a.conv_norm_b = create_tensor(tn(LLM_TENSOR_ASR_CONV_NORM, "bias",   i), {n_embd}, 0);
+++        // Conv1d weights [out, in, k] are ggml's [k, in, out]
+++        a.conv_pw1    = create_tensor(tn(LLM_TENSOR_ASR_CONV_PW1, "weight", i), {1, n_embd, 2*n_embd}, 0);
+++        a.conv_pw1_b  = create_tensor(tn(LLM_TENSOR_ASR_CONV_PW1, "bias",   i), {2*n_embd}, TENSOR_NOT_REQUIRED);
+++        a.conv_dw     = create_tensor(tn(LLM_TENSOR_ASR_CONV_DW,  "weight", i), {K, 1, n_embd}, 0);
+++        a.conv_dw_b   = create_tensor(tn(LLM_TENSOR_ASR_CONV_DW,  "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++        a.bn_w        = create_tensor(tn(LLM_TENSOR_ASR_CONV_BN,  "weight", i), {n_embd}, 0);
+++        a.bn_b        = create_tensor(tn(LLM_TENSOR_ASR_CONV_BN,  "bias",   i), {n_embd}, 0);
+++        if (!conv_ln) {
+++            a.bn_mean = create_tensor(tn(LLM_TENSOR_ASR_CONV_BN, "running_mean", i), {n_embd}, 0);
+++            a.bn_var  = create_tensor(tn(LLM_TENSOR_ASR_CONV_BN, "running_var",  i), {n_embd}, 0);
+++        }
+++        a.conv_pw2    = create_tensor(tn(LLM_TENSOR_ASR_CONV_PW2, "weight", i), {1, n_embd, n_embd}, 0);
+++        a.conv_pw2_b  = create_tensor(tn(LLM_TENSOR_ASR_CONV_PW2, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++
+++        a.ffn2_norm   = create_tensor(tn(LLM_TENSOR_ASR_FFN2_NORM, "weight", i), {n_embd}, 0);
+++        a.ffn2_norm_b = create_tensor(tn(LLM_TENSOR_ASR_FFN2_NORM, "bias",   i), {n_embd}, 0);
+++        a.ffn2_up     = create_tensor(tn(LLM_TENSOR_ASR_FFN2_UP,   "weight", i), {n_embd, n_ff}, 0);
+++        a.ffn2_up_b   = create_tensor(tn(LLM_TENSOR_ASR_FFN2_UP,   "bias",   i), {n_ff}, TENSOR_NOT_REQUIRED);
+++        a.ffn2_down   = create_tensor(tn(LLM_TENSOR_ASR_FFN2_DOWN, "weight", i), {n_ff, n_embd}, 0);
+++        a.ffn2_down_b = create_tensor(tn(LLM_TENSOR_ASR_FFN2_DOWN, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++
+++        layer.layer_out_norm   = create_tensor(tn(LLM_TENSOR_LAYER_OUT_NORM, "weight", i), {n_embd}, 0);
+++        layer.layer_out_norm_b = create_tensor(tn(LLM_TENSOR_LAYER_OUT_NORM, "bias",   i), {n_embd}, 0);
+++    }
+++}
+++
+++// The attention window for T encoder frames: -1 for full attention, else W for the [W, W] local window
+++static int64_t parakeet_asr_att_window(int64_t T) {
+++    static constexpr int64_t max_window = 128;
+++    static constexpr int64_t local_from = 8192; // frames past which parakeet.cpp attends locally
+++    if (const char * e = getenv("LLAMA_PARAKEET_ATT_CONTEXT")) {
+++        const int64_t forced = atoi(e);
+++        return forced <= 0 ? -1 : std::min(forced, max_window);
+++    }
+++    return T > local_from ? max_window : -1;
+++}
+++
+++// The subsampling's tile, in encoder frames, for T of them: 0 for one pass. LLAMA_PARAKEET_SUB_TILE forces a tile of
+++// that many frames (testing). At most 64 tiles, so the graph's size is bounded.
+++static int64_t parakeet_asr_sub_tile(int64_t T) {
+++    static constexpr int64_t tile      = 1024; // 82 s; the first convolution's output is then 268 MiB
+++    static constexpr int64_t max_tiles = 64;
+++    const char *  e = getenv("LLAMA_PARAKEET_SUB_TILE");
+++    const int64_t t = e != nullptr && atoi(e) > 0 ? (int64_t) atoi(e) : tile;
+++    if (T <= t) {
+++        return 0;
+++    }
+++    return std::max(t, (T + max_tiles - 1)/max_tiles);
+++}
+++
+++// NeMo's RelPositionalEncoding, as parakeet.cpp's rel_pos_encoding computes it (in double), over n relative positions
+++// on each side: row p is relative position (n-1) - p, its even dims sin(pos*div_i) and its odd dims cos(pos*div_i),
+++// div_i = 10000^(-2i/d). Full attention takes n = T, the [W, W] window n = W + 1 (local_rel_pos_encoding(W, W)).
+++// The window's inputs: the band mask [P = 2W+1, T] (0 where the key t - W + c is a frame of the clip, -inf past its
+++// ends) and the 0/1 band [C+P-1, C] that keeps a chunk's diagonal band (C = 2W, build_graph_local_chunked's).
+++// All depend on the ubatch's size only, so a reused graph keeps the values it set.
+++class llm_graph_input_asr_pos : public llm_graph_input_i {
+++public:
+++    llm_graph_input_asr_pos(int64_t n_embd, int64_t window) : n_embd(n_embd), window(window) {}
+++    virtual ~llm_graph_input_asr_pos() = default;
+++
+++    void set_input(const llama_ubatch * ubatch) override {
+++        const int64_t T = ubatch->n_tokens;
+++        const int64_t n = window < 0 ? T : window + 1;
+++        GGML_ASSERT(pe->ne[0] == n_embd && pe->ne[1] == 2*n - 1);
+++        if (n != host_n) {
+++            const int64_t P    = 2*n - 1;
+++            const int64_t half = n_embd/2;
+++            std::vector<double> div((size_t) half);
+++            const double factor = -(std::log(10000.0)/(double) n_embd);
+++            for (int64_t i = 0; i < half; ++i) {
+++                div[i] = std::exp((double) (2*i)*factor);
+++            }
+++            host.assign((size_t) (P*n_embd), 0.0f);
+++            for (int64_t p = 0; p < P; ++p) {
+++                const double pos = (double) ((n - 1) - p);
+++                float * row = host.data() + (size_t) (p*n_embd);
+++                for (int64_t i = 0; i < half; ++i) {
+++                    const double arg = pos*div[i];
+++                    row[2*i]     = (float) std::sin(arg);
+++                    row[2*i + 1] = (float) std::cos(arg);
+++                }
+++            }
+++            host_n = n;
+++        }
+++        ggml_backend_tensor_set(pe, host.data(), 0, ggml_nbytes(pe));
+++        if (window < 0) {
+++            return;
+++        }
+++        const int64_t W = window, P = 2*W + 1, C = 2*W;
+++        GGML_ASSERT(mask->ne[0] == P && mask->ne[1] == T && band->ne[0] == C + P - 1 && band->ne[1] == C);
+++        std::vector<float> m((size_t) (P*T));
+++        for (int64_t t = 0; t < T; ++t) {
+++            for (int64_t c = 0; c < P; ++c) {
+++                const int64_t key = t - W + c;
+++                m[(size_t) (t*P + c)] = key >= 0 && key < T ? 0.0f : -INFINITY;
+++            }
+++        }
+++        ggml_backend_tensor_set(mask, m.data(), 0, ggml_nbytes(mask));
+++        std::vector<float> b01((size_t) ((C + P - 1)*C));
+++        for (int64_t i = 0; i < C; ++i) {
+++            for (int64_t j = 0; j < C + P - 1; ++j) {
+++                b01[(size_t) (i*(C + P - 1) + j)] = j - i >= 0 && j - i < P ? 1.0f : 0.0f;
+++            }
+++        }
+++        ggml_backend_tensor_set(band, b01.data(), 0, ggml_nbytes(band));
+++    }
+++
+++    bool can_reuse(const llm_graph_params & params) override {
+++        const int64_t T = params.ubatch.n_tokens;
+++        if (parakeet_asr_att_window(T) != window) {
+++            return false;
+++        }
+++        return window < 0 ? pe->ne[1] == 2*T - 1 : mask->ne[1] == T;
+++    }
+++
+++    ggml_tensor * pe   = nullptr; // F32 [n_embd, 2*n - 1]
+++    ggml_tensor * mask = nullptr; // F32 [P, T], the window only
+++    ggml_tensor * band = nullptr; // F32 [C + P - 1, C], the window only
+++
+++    const int64_t n_embd;
+++    const int64_t window;
+++
+++private:
+++    std::vector<float> host;
+++    int64_t host_n = -1;
+++};
+++
+++static ggml_tensor * parakeet_asr_add_opt(ggml_context * ctx, ggml_tensor * x, ggml_tensor * b) {
+++    return b ? ggml_add(ctx, x, b) : x;
+++}
+++
+++// ggml_conv_2d with an F32 im2col. ggml_conv_2d builds its im2col in F16 (unless the kernel is BF16), which rounds the
+++// input and, through the mat-mul, the F32 kernel to F16: about 6e-4 relative error at the subsampling's output, three
+++// times parakeet.cpp's (its ggml takes the kernel's type) against a float64 NeMo reference.
+++static ggml_tensor * asr_conv_2d(ggml_context * ctx, ggml_tensor * a, ggml_tensor * b, int s, int p) {
+++    ggml_tensor * im = ggml_im2col(ctx, a, b, s, s, p, p, 1, 1, true, GGML_TYPE_F32); // [N, OH, OW, IC*KH*KW]
+++    ggml_tensor * r  = ggml_mul_mat(ctx,
+++            ggml_reshape_2d(ctx, im, im->ne[0], im->ne[3]*im->ne[2]*im->ne[1]),
+++            ggml_reshape_2d(ctx, a, a->ne[0]*a->ne[1]*a->ne[2], a->ne[3]));
+++    r = ggml_reshape_4d(ctx, r, im->ne[1], im->ne[2], im->ne[3], a->ne[3]);              // [OW, OH, N, OC]
+++    return ggml_cont(ctx, ggml_permute(ctx, r, 0, 1, 3, 2));                             // [OW, OH, OC, N]
+++}
+++
+++llama_model_parakeet::graph_asr::graph_asr(const llm_graph_params & params, const llama_model_parakeet & m) : llm_graph_context(params) {
+++    const int64_t D   = n_embd;
+++    const int64_t H   = n_head;
+++    const int64_t dk  = D/H;
+++    const int64_t nm  = m.n_mels;
+++    const int64_t C   = m.sub_ch;
+++    const int64_t K   = m.conv_k;
+++    const int64_t T   = n_tokens;     // encoder frames
+++    const int64_t nf  = T*m.n_sub;    // mel frames
+++
+++    GGML_ASSERT(hparams.n_embd_inp() == m.n_sub*(nm + 1));
+++
+++    // the input rows: no token table, so the plain embd input (llm_graph_input_embd without its token path); a token
+++    // batch never gets here, the model has no vocabulary (the graph reserve's token ubatch only sizes it)
+++    auto inp = std::make_unique<llm_graph_input_embd>(hparams.n_embd_inp());
+++    inp->embd = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd_inp(), n_tokens);
+++    cb(inp->embd, "inp_embd", -1);
+++    ggml_set_input(inp->embd);
+++    ggml_tensor * rows = inp->embd;
+++    res->add_input(std::move(inp));
+++
+++    // [n_mels + 1, mel frames]: each frame's mels, then its flag
+++    ggml_tensor * frames = ggml_reshape_2d(ctx0, rows, nm + 1, nf);
+++
+++    // subsampling (NeMo's dw_striding) of n mel frames (n a multiple of 8) to n/8 frames of d_model: Conv2d(1->C, 3x3,
+++    // s2), relu, then twice a depthwise Conv2d(3x3, s2) and a pointwise Conv2d(1x1), relu; NeMo's channels-major
+++    // flatten and the output linear. The image is [W = mels, H = frames].
+++    auto subsample = [&](ggml_tensor * fr) {
+++        const int64_t n = fr->ne[1];
+++        ggml_tensor * mel  = ggml_cont(ctx0, ggml_view_2d(ctx0, fr, nm, n, fr->nb[1], 0));
+++        ggml_tensor * flag = ggml_cont(ctx0, ggml_view_2d(ctx0, fr, 1, n, fr->nb[1], nm*ggml_element_size(fr)));
+++        ggml_tensor * x = ggml_reshape_4d(ctx0, mel, nm, n, 1, 1);
+++        x = asr_conv_2d(ctx0, m.asr_sub_conv0, x, 2, 1);
+++        x = ggml_add(ctx0, x, ggml_reshape_4d(ctx0, m.asr_sub_conv0_b, 1, 1, C, 1));
+++        x = ggml_relu(ctx0, x);
+++        for (int s = 0; s < 2; ++s) {
+++            // the stage's input frames past the valid length are zero, as parakeet.cpp's mask makes them: frame r is
+++            // valid iff mel frame r*2^(s+1) is
+++            const int64_t h = x->ne[1];
+++            ggml_tensor * mask = ggml_view_2d(ctx0, flag, 1, h, (size_t) (1 << (s + 1))*flag->nb[1], 0);
+++            mask = ggml_reshape_4d(ctx0, ggml_cont(ctx0, mask), 1, h, 1, 1);
+++            x = ggml_mul(ctx0, x, mask);
+++
+++            x = ggml_conv_2d_dw_direct(ctx0, m.asr_sub_dw[s], x, 2, 2, 1, 1, 1, 1);
+++            x = ggml_cont(ctx0, x);
+++            x = ggml_add(ctx0, x, ggml_reshape_4d(ctx0, m.asr_sub_dw_b[s], 1, 1, C, 1));
+++            x = asr_conv_2d(ctx0, m.asr_sub_pw[s], x, 1, 0);
+++            x = ggml_add(ctx0, x, ggml_reshape_4d(ctx0, m.asr_sub_pw_b[s], 1, 1, C, 1));
+++            x = ggml_relu(ctx0, x);
+++        }
+++        GGML_ASSERT(x->ne[1]*8 == n);
+++        // [F', n/8, C] -> [F', C, n/8] -> one row of C*F' per frame, projected to d_model
+++        const int64_t fw = x->ne[0];
+++        x = ggml_cont(ctx0, ggml_permute(ctx0, x, 0, 2, 1, 3));
+++        x = ggml_reshape_2d(ctx0, x, C*fw, n/8);
+++        return ggml_add(ctx0, build_lora_mm(m.asr_sub_out, x), m.asr_sub_out_b);
+++    };
+++
+++    // A long clip is subsampled in tiles of encoder frames, each from its mel frames and a halo of 64 on each side
+++    // (beyond the stack's reach of 7; the tiles start on multiples of 8, so the stages' grids and masks are the clip's):
+++    // every frame is the sum the whole clip's subsampling makes, and the subsampling's memory is a tile's (parakeet.cpp's
+++    // Subsampling::forward_tiled, which it takes past ggml's 2^31 elements). A backend whose matrix kernel picks its
+++    // summation order by the row count may round a tile's frame differently; with 128 mels every stage's row count is a
+++    // multiple of 16 and the CPU's tiles give the one pass's bits.
+++    ggml_tensor * cur = nullptr;
+++    const int64_t tile = parakeet_asr_sub_tile(T);
+++    if (tile == 0) {
+++        cur = subsample(frames);
+++    } else {
+++        static constexpr int64_t halo = 64;
+++        for (int64_t os = 0; os < T; os += tile) {
+++            const int64_t oe = std::min(T, os + tile);
+++            const int64_t ws = std::max<int64_t>(0, 8*os - halo);
+++            const int64_t we = std::min(nf, 8*oe + halo);
+++            ggml_tensor * y = subsample(ggml_view_2d(ctx0, frames, nm + 1, we - ws, frames->nb[1], ws*frames->nb[1]));
+++            y = ggml_view_2d(ctx0, y, D, oe - os, y->nb[1], (os - ws/8)*y->nb[1]);
+++            if (cur == nullptr) {
+++                cur = ggml_pad(ctx0, y, 0, T - (oe - os), 0, 0); // [D, T]: the first tile, then room for the others
+++            } else {
+++                cur = ggml_set_2d_inplace(ctx0, cur, y, cur->nb[1], os*cur->nb[1]);
+++            }
+++        }
+++    }
+++    if (m.xscaling) {
+++        cur = ggml_scale(ctx0, cur, sqrtf((float) D));
+++    }
+++    cb(cur, "pre_encode", -1);
+++
+++    const int64_t W  = parakeet_asr_att_window(T); // -1: full attention
+++    const int64_t np = W < 0 ? 2*T - 1 : 2*W + 1;  // relative positions
+++    auto inp_pos = std::make_unique<llm_graph_input_asr_pos>(D, W);
+++    inp_pos->pe = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, D, np);
+++    ggml_set_input(inp_pos->pe);
+++    if (W >= 0) {
+++        inp_pos->mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, np, T);
+++        inp_pos->band = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 2*W + np - 1, 2*W);
+++        ggml_set_input(inp_pos->mask);
+++        ggml_set_input(inp_pos->band);
+++    }
+++    ggml_tensor * pe        = inp_pos->pe;
+++    ggml_tensor * band_mask = inp_pos->mask;
+++    ggml_tensor * band01    = inp_pos->band;
+++    res->add_input(std::move(inp_pos));
+++
+++    // nn.Linear: y = W x (+ b)
+++    auto linear = [&](ggml_tensor * w, ggml_tensor * b, ggml_tensor * in) {
+++        return parakeet_asr_add_opt(ctx0, build_lora_mm(w, in), b);
+++    };
+++    // ConformerFeedForward: linear1, SiLU, linear2
+++    auto feed_forward = [&](ggml_tensor * in, ggml_tensor * up, ggml_tensor * up_b, ggml_tensor * down, ggml_tensor * down_b) {
+++        return linear(down, down_b, ggml_silu(ctx0, linear(up, up_b, in)));
+++    };
+++    // [D, n] -> [dk, n, H]
+++    auto heads = [&](ggml_tensor * t, int64_t n) {
+++        return ggml_cont(ctx0, ggml_permute(ctx0, ggml_reshape_3d(ctx0, t, dk, H, n), 0, 2, 1, 3));
+++    };
+++
+++    const float kq_scale = 1.0f/sqrtf((float) dk);
+++    const float bn_eps   = 1e-5f;
+++
+++    for (int il = 0; il < n_layer; ++il) {
+++        const auto & layer = model.layers[il];
+++        const auto & a     = m.asr_layers[il];
+++
+++        // r = x + 0.5 FFN1(LN(x))
+++        ggml_tensor * h = build_norm(cur, layer.ffn_norm, layer.ffn_norm_b, LLM_NORM, il);
+++        h = feed_forward(h, layer.ffn_up, layer.ffn_up_b, layer.ffn_down, layer.ffn_down_b);
+++        ggml_tensor * r = ggml_add(ctx0, cur, ggml_scale(ctx0, h, 0.5f));
+++        cb(r, "ffn1_out", il);
+++
+++        // r += RelPositionMultiHeadAttention(LN(r)): Transformer-XL's scores (q + u)k + rel_shift((q + v)p)
+++        {
+++            ggml_tensor * in = build_norm(r, layer.attn_norm, layer.attn_norm_b, LLM_NORM, il);
+++            ggml_tensor * qh = heads(linear(layer.wq, layer.wq_b, in), T);   // [dk, T, H]
+++            ggml_tensor * kh = heads(linear(layer.wk, layer.wk_b, in), T);
+++            ggml_tensor * vh = heads(linear(layer.wv, layer.wv_b, in), T);
+++            ggml_tensor * ph = heads(build_lora_mm(a.attn_pos, pe), np);     // [dk, np, H]
+++
+++            ggml_tensor * qu = ggml_add(ctx0, qh, ggml_reshape_3d(ctx0, a.pos_bias_u, dk, 1, H));
+++            ggml_tensor * qv = ggml_add(ctx0, qh, ggml_reshape_3d(ctx0, a.pos_bias_v, dk, 1, H));
+++
+++            ggml_tensor * kqv = nullptr;
+++            if (W < 0) {
+++                ggml_tensor * ac = ggml_mul_mat(ctx0, kh, qu);               // [T(key), T(query), H]
+++                ggml_tensor * bd = ggml_mul_mat(ctx0, ph, qv);               // [2T-1, T, H]
+++                // rel_shift: query i reads relative position i - j at row (T-1) - (i - j)
+++                bd = ggml_pad_ext(ctx0, bd, 1, 0, 0, 0, 0, 0, 0, 0);         // [2T, T, H]
+++                bd = ggml_reshape_3d(ctx0, bd, T, 2*T, H);
+++                bd = ggml_view_3d(ctx0, bd, T, 2*T - 1, H, bd->nb[1], bd->nb[2], bd->nb[1]);
+++                bd = ggml_cont(ctx0, bd);
+++                bd = ggml_reshape_3d(ctx0, bd, 2*T - 1, T, H);
+++                bd = ggml_view_3d(ctx0, bd, T, T, H, bd->nb[1], bd->nb[2], 0);
+++                bd = ggml_cont(ctx0, bd);
+++
+++                ggml_tensor * kq = ggml_soft_max_ext(ctx0, ggml_add(ctx0, ac, bd), nullptr, kq_scale, 0.0f);
+++                cb(kq, "kq_soft_max", il);
+++
+++                ggml_tensor * vt = ggml_cont(ctx0, ggml_permute(ctx0, vh, 1, 0, 2, 3)); // [T, dk, H]
+++                kqv = ggml_mul_mat(ctx0, vt, kq);                                     // [dk, T, H]
+++            } else {
+++                // the [W, W] window, build_graph_local_chunked's: time in G chunks of C = 2W queries, each with its
+++                // C + P - 1 keys (a halo of P - 1 into the next chunk); score c of query t is key t - W + c
+++                const int64_t P  = np, C = 2*W;
+++                const int64_t G  = (T + C - 1)/C;
+++                const int64_t Tp = G*C;
+++                const int64_t Lk = (C + P - 1)*G; // the keys the overlapping chunk view spans
+++
+++                ggml_tensor * qu_c = ggml_reshape_4d(ctx0, Tp > T ? ggml_pad_ext(ctx0, qu, 0, 0, 0, Tp - T, 0, 0, 0, 0) : qu, dk, C, G, H);
+++                ggml_tensor * kpad = ggml_pad_ext(ctx0, kh, 0, 0, W, W, 0, 0, 0, 0);          // [dk, T+P-1, H]
+++                if (Lk > kpad->ne[1]) {
+++                    kpad = ggml_pad_ext(ctx0, kpad, 0, 0, 0, Lk - kpad->ne[1], 0, 0, 0, 0);
+++                }
+++                ggml_tensor * kc = ggml_cont(ctx0, ggml_view_4d(ctx0, kpad, dk, C + P - 1, G, H,
+++                                                                kpad->nb[1], C*kpad->nb[1], kpad->nb[2], 0));
+++                ggml_tensor * sc = ggml_mul_mat(ctx0, kc, qu_c);                            // [C+P-1, C, G, H]
+++                // the diagonal: ac[c, i, g] = sc[i + c, i, g]
+++                ggml_tensor * ac = ggml_cont(ctx0, ggml_view_4d(ctx0, sc, P, C, G, H, (C + P)*sc->nb[0], sc->nb[2], sc->nb[3], 0));
+++                ac = ggml_reshape_3d(ctx0, ac, P, Tp, H);
+++                if (Tp > T) {
+++                    ac = ggml_view_3d(ctx0, ac, P, T, H, ac->nb[1], ac->nb[2], 0);
+++                }
+++                ggml_tensor * bd = ggml_mul_mat(ctx0, ph, qv);                              // [P, T, H]
+++
+++                ggml_tensor * kq = ggml_soft_max_ext(ctx0, ggml_add(ctx0, ac, bd), band_mask, kq_scale, 0.0f);
+++                cb(kq, "kq_soft_max", il);
+++
+++                // context = sum_c kq[c, t] v[t - W + c]: the inverse skew to a banded [C+P-1, C] per chunk, then a mat-mul
+++                ggml_tensor * kq_c = ggml_reshape_4d(ctx0, Tp > T ? ggml_pad_ext(ctx0, kq, 0, 0, 0, Tp - T, 0, 0, 0, 0) : kq, P, C, G, H);
+++                kq_c = ggml_pad_ext(ctx0, kq_c, 0, C, 0, 0, 0, 0, 0, 0);                   // [C+P, C, G, H]
+++                ggml_tensor * pf = ggml_cont(ctx0, ggml_view_4d(ctx0, kq_c, C + P - 1, C, G, H,
+++                                                                (C + P - 1)*kq_c->nb[0], kq_c->nb[2], kq_c->nb[3], 0));
+++                pf = ggml_mul(ctx0, pf, band01);                                            // the lower off-band
+++                ggml_tensor * vpad = ggml_pad_ext(ctx0, vh, 0, 0, W, W, 0, 0, 0, 0);         // [dk, T+P-1, H]
+++                if (Lk > vpad->ne[1]) {
+++                    vpad = ggml_pad_ext(ctx0, vpad, 0, 0, 0, Lk - vpad->ne[1], 0, 0, 0, 0);
+++                }
+++                ggml_tensor * vpt = ggml_cont(ctx0, ggml_permute(ctx0, vpad, 1, 0, 2, 3));  // [Lk, dk, H]
+++                ggml_tensor * vc  = ggml_cont(ctx0, ggml_view_4d(ctx0, vpt, C + P - 1, dk, G, H,
+++                                                                 vpt->nb[1], C*vpt->nb[0], vpt->nb[2], 0));
+++                kqv = ggml_reshape_3d(ctx0, ggml_mul_mat(ctx0, vc, pf), dk, Tp, H);         // [dk, Tp, H]
+++                if (Tp > T) {
+++                    kqv = ggml_view_3d(ctx0, kqv, dk, T, H, kqv->nb[1], kqv->nb[2], 0);
+++                }
+++            }
+++            kqv = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));             // [dk, H, T]
+++            kqv = ggml_reshape_2d(ctx0, kqv, D, T);
+++            r = ggml_add(ctx0, r, linear(layer.wo, layer.wo_b, kqv));
+++            cb(r, "attn_out", il);
+++        }
+++
+++        // r += ConformerConvolution(LN(r)): pointwise 1->2, GLU, depthwise (k, same padding), norm, SiLU, pointwise
+++        {
+++            ggml_tensor * c = build_norm(r, a.conv_norm, a.conv_norm_b, LLM_NORM, il);
+++            ggml_tensor * y = parakeet_asr_add_opt(ctx0, ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, a.conv_pw1, D, 2*D), c), a.conv_pw1_b);
+++            ggml_tensor * ga = ggml_view_2d(ctx0, y, D, T, y->nb[1], 0);
+++            ggml_tensor * gb = ggml_view_2d(ctx0, y, D, T, y->nb[1], D*ggml_element_size(y));
+++            ggml_tensor * glu = ggml_mul(ctx0, ggml_cont(ctx0, ga), ggml_sigmoid(ctx0, ggml_cont(ctx0, gb))); // [D, T]
+++
+++            // depthwise as an F32 im2col over each channel's time row and a batched mat-mul, as parakeet.cpp does
+++            ggml_tensor * tc = ggml_cont(ctx0, ggml_permute(ctx0, glu, 1, 0, 2, 3));  // [T, D]
+++            tc = ggml_reshape_4d(ctx0, tc, T, 1, D, 1);
+++            ggml_tensor * ic = ggml_im2col(ctx0, a.conv_dw, tc, 1, 0, (int) (K - 1)/2, 0, 1, 0, false, GGML_TYPE_F32);
+++            ggml_tensor * dw = ggml_mul_mat(ctx0, ic, a.conv_dw);                    // [T, 1, D]
+++            dw = ggml_reshape_2d(ctx0, dw, T, D);
+++            dw = ggml_cont(ctx0, ggml_permute(ctx0, dw, 1, 0, 2, 3));                // [D, T]
+++            dw = parakeet_asr_add_opt(ctx0, dw, a.conv_dw_b);
+++
+++            if (m.conv_ln) {
+++                dw = ggml_add(ctx0, ggml_mul(ctx0, ggml_norm(ctx0, dw, hparams.f_norm_eps), a.bn_w), a.bn_b);
+++            } else {
+++                // inference batch norm folded as parakeet.cpp folds it: scale = w/sqrt(var + eps), shift = b - mean*scale
+++                ggml_tensor * sc = ggml_div(ctx0, a.bn_w, ggml_sqrt(ctx0, ggml_scale_bias(ctx0, a.bn_var, 1.0f, bn_eps)));
+++                ggml_tensor * sh = ggml_sub(ctx0, a.bn_b, ggml_mul(ctx0, a.bn_mean, sc));
+++                dw = ggml_add(ctx0, ggml_mul(ctx0, dw, sc), sh);
+++            }
+++            dw = ggml_silu(ctx0, dw);
+++            ggml_tensor * co = parakeet_asr_add_opt(ctx0, ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, a.conv_pw2, D, D), dw), a.conv_pw2_b);
+++            r = ggml_add(ctx0, r, co);
+++            cb(r, "conv_out", il);
+++        }
+++
+++        // r += 0.5 FFN2(LN(r)); out = LN(r)
+++        h = build_norm(r, a.ffn2_norm, a.ffn2_norm_b, LLM_NORM, il);
+++        h = feed_forward(h, a.ffn2_up, a.ffn2_up_b, a.ffn2_down, a.ffn2_down_b);
+++        r = ggml_add(ctx0, r, ggml_scale(ctx0, h, 0.5f));
+++        cur = build_norm(r, layer.layer_out_norm, layer.layer_out_norm_b, LLM_NORM, il);
+++        cb(cur, "l_out", il);
+++    }
+++
+++    // the joint's encoder projection: the transducer reads joint.enc(encoder) at every frame it visits
+++    cur = parakeet_asr_add_opt(ctx0, build_lora_mm(m.asr_joint_enc, cur), m.asr_joint_enc_b); // [joint_hidden, T]
+++    cb(cur, "enc_proj", -1);
+++
+++    ggml_tensor * inp_out_ids = build_inp_out_ids();
+++    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
+++
+++    cb(cur, "result_embd", -1);
+++    res->t_embd = cur;
+++
+++    ggml_build_forward_expand(gf, cur);
+++}
++diff --git a/src/models/parakeet.cpp b/src/models/parakeet.cpp
++index 33eab3ea..339de286 100644
++--- a/src/models/parakeet.cpp
+++++ b/src/models/parakeet.cpp
++@@ -29,7 +29,20 @@ static uint32_t parakeet_u32(const llama_model_loader & ml, const char * key) {
++     }
++ }
++ 
+++static bool parakeet_is_asr(const llama_model_loader & ml) {
+++    const int64_t id = gguf_find_key(ml.metadata, "parakeet.arch");
+++    if (id < 0 || gguf_get_kv_type(ml.metadata, id) != GGUF_TYPE_STRING) {
+++        return false;
+++    }
+++    const std::string kind = gguf_get_val_str(ml.metadata, id);
+++    return kind == "tdt" || kind == "hybrid_tdt_ctc";
+++}
+++
++ void llama_model_parakeet::load_arch_hparams(llama_model_loader & ml) {
+++    if (parakeet_is_asr(ml)) {
+++        load_asr_hparams(ml);
+++        return;
+++    }
++     ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
++ 
++     const uint32_t n_mels = parakeet_u32(ml, "parakeet.encoder.feat_in");
++@@ -62,7 +75,11 @@ void llama_model_parakeet::load_arch_hparams(llama_model_loader & ml) {
++     type = LLM_TYPE_UNKNOWN;
++ }
++ 
++-void llama_model_parakeet::load_arch_tensors(llama_model_loader &) {
+++void llama_model_parakeet::load_arch_tensors(llama_model_loader & ml) {
+++    if (asr) {
+++        load_asr_tensors(ml);
+++        return;
+++    }
++     LLAMA_LOAD_LOCALS;
++ 
++     const int64_t n_mel_rows = hparams.n_embd_inp() - 1;
++@@ -108,6 +125,9 @@ void llama_model_parakeet::load_arch_tensors(llama_model_loader &) {
++ }
++ 
++ std::unique_ptr<llm_graph_context> llama_model_parakeet::build_arch_graph(const llm_graph_params & params) const {
+++    if (asr) {
+++        return std::make_unique<graph_asr>(params, *this);
+++    }
++     return std::make_unique<graph>(params, *this);
++ }
++ 
++diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
++index cb8d8e1e..3532854d 100644
++--- a/tests/CMakeLists.txt
+++++ b/tests/CMakeLists.txt
++@@ -199,6 +199,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
++     llama_build_and_test(test-diarize.cpp LABEL behavior)
++     # a speaker embedding's host side (common/speaker.h) and the voicedetect arch on a small random model
++     llama_build_and_test(test-speaker.cpp LABEL behavior)
+++    # speech recognition's host side (common/transcribe.h) and the parakeet TDT encoder on a small random model
+++    llama_build_and_test(test-transcribe.cpp LABEL behavior)
++     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
++     target_include_directories(test-chat PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
++     target_link_libraries(test-chat PRIVATE server-context)
++diff --git a/tests/test-transcribe.cpp b/tests/test-transcribe.cpp
++new file mode 100644
++index 00000000..daa74e0e
++--- /dev/null
+++++ b/tests/test-transcribe.cpp
++@@ -0,0 +1,764 @@
+++// Speech recognition with parakeet TDT models (common/transcribe.h, src/models/parakeet-asr.cpp):
+++//
+++// - the text helpers on hand-made pieces: detokenization, special pieces, NeMo's word grouping, the confidence, the JSON;
+++// - the files refused, by the host (common_transcribe_init) and by the model loader;
+++// - a small random model written as parakeet.cpp writes its GGUF, against a float64 reference of NeMo's encoder
+++//   (subsampling with its length masks, the conformer with relative-position attention, full or in a [W, W] window)
+++//   and of the greedy TDT search (parakeet.cpp's loop, every repeated joint call made): the encoder at full
+++//   attention, at a forced window of 3 frames, past 8192 frames (the window of 128 the model takes by itself), with
+++//   the subsampling tiled (bit-identical to one pass), and the decoded tokens.
+++
+++#include "transcribe.h"
+++#include "llama.h"
+++#include "ggml.h"
+++#include "gguf.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <cstring>
+++#include <random>
+++#include <string>
+++#include <vector>
+++
+++static int n_failed = 0;
+++
+++#define CHECK(cond, ...) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); std::fprintf(stderr, __VA_ARGS__); std::fprintf(stderr, "\n"); ++n_failed; } } while (0)
+++
+++static std::string tmp_path(const char * name) {
+++    const char * d = getenv("TMPDIR");
+++    return std::string(d ? d : "/tmp") + "/test-transcribe-" + name + ".gguf";
+++}
+++
+++static void set_env(const char * name, const char * value) {
+++#ifdef _WIN32
+++    _putenv_s(name, value ? value : "");
+++#else
+++    if (value) {
+++        setenv(name, value, 1);
+++    } else {
+++        unsetenv(name);
+++    }
+++#endif
+++}
+++
+++//
+++// the text helpers
+++//
+++
+++static const char * SP_ = "\xe2\x96\x81"; // U+2581, sentencepiece's word boundary
+++
+++static std::string sp(const std::string & s) { return std::string(SP_) + s; }
+++
+++static void test_text() {
+++    // 0 "_Hel", 1 "lo", 2 "_wor", 3 "ld", 4 ",", 5 "_", 6 "<unk>", 7 "_again", 8 "."
+++    const std::vector<std::string> pieces = { sp("Hel"), "lo", sp("wor"), "ld", ",", SP_, "<unk>", sp("again"), "." };
+++
+++    const std::vector<int32_t> ids = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+++    const std::vector<int32_t> kept = common_transcribe_strip_special(pieces, ids);
+++    CHECK(kept == std::vector<int32_t>({ 0, 1, 2, 3, 4, 7, 8 }), "a special piece goes with the lone boundary before it");
+++    CHECK(common_transcribe_detokenize(pieces, kept) == "Hello world, again.", "detokenized: '%s'",
+++          common_transcribe_detokenize(pieces, kept).c_str());
+++    CHECK(common_transcribe_detokenize(pieces, { 1, 99, -1 }) == "lo", "ids outside the pieces are skipped");
+++    CHECK(common_transcribe_strip_special(pieces, { 6, 0 }) == std::vector<int32_t>({ 0 }), "a leading special piece");
+++
+++    // id, frame, conf, span
+++    const std::vector<common_transcribe_token> toks = {
+++        { 0, 0, 0.90f, 1 }, { 1, 1, 0.80f, 1 }, { 2, 3, 0.95f, 1 }, { 3, 4, 0.70f, 2 }, { 4, 6, 0.99f, 1 },
+++        { 5, 7, 0.50f, 1 }, { 6, 7, 0.40f, 1 }, { 7, 8, 0.85f, 2 }, { 8, 10, 0.60f, 1 },
+++    };
+++    const std::vector<common_transcribe_word> w = common_transcribe_group_words(toks, pieces, 0.08f);
+++    CHECK(w.size() == 3, "three words, got %zu", w.size());
+++    if (w.size() == 3) {
+++        // a word starts at its first token's frame and ends at its last token's end; punctuation takes the end of
+++        // the token before it and lasts nothing; a word's confidence is its tokens' lowest
+++        CHECK(w[0].text == "Hello"  && std::fabs(w[0].start - 0.00f) < 1e-6f && std::fabs(w[0].end - 0.16f) < 1e-6f && w[0].conf == 0.80f, "word 0");
+++        CHECK(w[1].text == "world," && std::fabs(w[1].start - 0.24f) < 1e-6f && std::fabs(w[1].end - 0.48f) < 1e-6f && w[1].conf == 0.70f, "word 1");
+++        CHECK(w[2].text == "again." && std::fabs(w[2].start - 0.64f) < 1e-6f && std::fabs(w[2].end - 0.80f) < 1e-6f && w[2].conf == 0.60f, "word 2");
+++    }
+++
+++    // (n p_max - 1)/(n - 1) over the softmax
+++    const float lg[3] = { 1.0f, 2.0f, 3.0f };
+++    const double p = std::exp(3.0)/(std::exp(1.0) + std::exp(2.0) + std::exp(3.0));
+++    CHECK(std::fabs(common_transcribe_max_prob_conf(lg, 3, 2) - (float) ((3*p - 1)/2)) < 1e-6f, "the confidence");
+++
+++    common_transcribe_result r;
+++    r.text = "a \"b\"\\";
+++    r.frame_sec = 0.08f;
+++    r.words  = { { "a", 0.0f, 0.08f, 0.5f } };
+++    r.tokens = { { 1, 2, 0.25f, 1 } };
+++    const std::string js = common_transcribe_to_json(r);
+++    const std::string want = "{\"text\":\"a \\\"b\\\"\\\\\",\"frame_sec\":0.080000,\"words\":[{\"w\":\"a\",\"start\":0.000,"
+++                             "\"end\":0.080,\"conf\":0.5000}],\"tokens\":[{\"id\":1,\"t\":0.160,\"conf\":0.2500}]}";
+++    CHECK(js == want, "the JSON:\n  %s\n  %s", js.c_str(), want.c_str());
+++}
+++
+++//
+++// a small random model
+++//
+++
+++static const int SR = 16000, NFFT = 64, WIN = 40, HOP = 16, NM = 8;      // front end
+++static const int D = 16, NH = 2, DK = D/NH, FF = 32, KC = 3, CH = 4, NL = 2; // encoder
+++static const int V = 7, HP = 6, LR = 2, HJ = 10, MAXSYM = 3;                // decoder
+++static const std::vector<int32_t> DUR = { 0, 1, 2, 4 };
+++static const int ND = 4, VP = V + 1 + ND, FW = 1;                          // 8 mels -> 4 -> 2 -> 1
+++
+++struct tensor_def {
+++    std::string name;
+++    std::vector<int64_t> ne;   // ggml order (the torch shape reversed)
+++    std::vector<float>   data; // row-major in the torch shape
+++};
+++
+++struct ref_model {
+++    std::vector<tensor_def> t;
+++    const tensor_def & get(const std::string & n) const {
+++        for (const auto & d : t) {
+++            if (d.name == n) {
+++                return d;
+++            }
+++        }
+++        std::fprintf(stderr, "no tensor %s\n", n.c_str());
+++        std::abort();
+++    }
+++    double at(const std::string & n, size_t i) const { return get(n).data[i]; }
+++};
+++
+++static ref_model make_model(std::mt19937 & rng) {
+++    ref_model m;
+++    std::normal_distribution<float>       nd(0.0f, 1.0f);
+++    std::uniform_real_distribution<float> ud(0.0f, 1.0f);
+++    auto add = [&](const std::string & name, std::vector<int64_t> ne, float scale, float offset = 0.0f, bool uniform = false) {
+++        size_t n = 1;
+++        for (int64_t e : ne) {
+++            n *= (size_t) e;
+++        }
+++        tensor_def d{ name, ne, std::vector<float>(n) };
+++        for (auto & v : d.data) {
+++            v = offset + scale*(uniform ? ud(rng) : nd(rng));
+++        }
+++        m.t.push_back(std::move(d));
+++    };
+++    // the front end: a Hann window and a non-negative filter bank [n_bins, n_mels]
+++    {
+++        tensor_def w{ "preprocessor.featurizer.window", { WIN }, std::vector<float>(WIN) };
+++        for (int i = 0; i < WIN; ++i) {
+++            w.data[i] = 0.5f - 0.5f*std::cos(2.0f*3.14159265358979f*i/WIN);
+++        }
+++        m.t.push_back(std::move(w));
+++        add("preprocessor.featurizer.fb", { NFFT/2 + 1, NM, 1 }, 1.0f, 0.0f, true);
+++    }
+++    const float s_in = 1.0f/std::sqrt((float) D);
+++    add("encoder.pre_encode.conv.0.weight", { 3, 3, 1, CH }, 0.4f);
+++    add("encoder.pre_encode.conv.0.bias",   { CH }, 0.1f);
+++    add("encoder.pre_encode.conv.2.weight", { 3, 3, 1, CH }, 0.4f);
+++    add("encoder.pre_encode.conv.2.bias",   { CH }, 0.1f);
+++    add("encoder.pre_encode.conv.3.weight", { 1, 1, CH, CH }, 0.5f);
+++    add("encoder.pre_encode.conv.3.bias",   { CH }, 0.1f);
+++    add("encoder.pre_encode.conv.5.weight", { 3, 3, 1, CH }, 0.4f);
+++    add("encoder.pre_encode.conv.5.bias",   { CH }, 0.1f);
+++    add("encoder.pre_encode.conv.6.weight", { 1, 1, CH, CH }, 0.5f);
+++    add("encoder.pre_encode.conv.6.bias",   { CH }, 0.1f);
+++    add("encoder.pre_encode.out.weight",    { CH*FW, D }, 0.5f);
+++    add("encoder.pre_encode.out.bias",      { D }, 0.1f);
+++    for (int i = 0; i < NL; ++i) {
+++        const std::string p = "encoder.layers." + std::to_string(i) + ".";
+++        for (const char * n : { "norm_feed_forward1", "norm_self_att", "norm_conv", "norm_feed_forward2", "norm_out" }) {
+++            add(p + n + ".weight", { D }, 0.1f, 1.0f);
+++            add(p + n + ".bias",   { D }, 0.1f);
+++        }
+++        add(p + "feed_forward1.linear1.weight", { D, FF }, s_in);
+++        add(p + "feed_forward1.linear2.weight", { FF, D }, 1.0f/std::sqrt((float) FF));
+++        add(p + "feed_forward2.linear1.weight", { D, FF }, s_in);
+++        add(p + "feed_forward2.linear2.weight", { FF, D }, 1.0f/std::sqrt((float) FF));
+++        for (const char * n : { "linear_q", "linear_k", "linear_v", "linear_out", "linear_pos" }) {
+++            add(p + "self_attn." + n + ".weight", { D, D }, s_in);
+++        }
+++        add(p + "self_attn.pos_bias_u", { DK, NH }, 0.2f);
+++        add(p + "self_attn.pos_bias_v", { DK, NH }, 0.2f);
+++        add(p + "conv.pointwise_conv1.weight", { 1, D, 2*D }, s_in);
+++        add(p + "conv.depthwise_conv.weight",  { KC, 1, D }, 0.4f);
+++        add(p + "conv.batch_norm.weight",       { D }, 0.1f, 1.0f);
+++        add(p + "conv.batch_norm.bias",         { D }, 0.1f);
+++        add(p + "conv.batch_norm.running_mean", { D }, 0.1f);
+++        add(p + "conv.batch_norm.running_var",  { D }, 1.0f, 0.5f, true);
+++        add(p + "conv.pointwise_conv2.weight", { 1, D, D }, s_in);
+++    }
+++    add("joint.enc.weight", { D, HJ }, s_in);
+++    add("joint.enc.bias",   { HJ }, 0.1f);
+++    add("decoder.prediction.embed.weight", { HP, V + 1 }, 0.5f);
+++    for (int l = 0; l < LR; ++l) {
+++        const std::string s = "_l" + std::to_string(l);
+++        add("decoder.prediction.dec_rnn.lstm.weight_ih" + s, { HP, 4*HP }, 0.4f);
+++        add("decoder.prediction.dec_rnn.lstm.weight_hh" + s, { HP, 4*HP }, 0.4f);
+++        add("decoder.prediction.dec_rnn.lstm.bias_ih"   + s, { 4*HP }, 0.1f);
+++        add("decoder.prediction.dec_rnn.lstm.bias_hh"   + s, { 4*HP }, 0.1f);
+++    }
+++    add("joint.pred.weight",        { HP, HJ }, 0.4f);
+++    add("joint.pred.bias",          { HJ }, 0.1f);
+++    add("joint.joint_net.2.weight", { HJ, VP }, 0.6f);
+++    add("joint.joint_net.2.bias",   { VP }, 0.1f);
+++    return m;
+++}
+++
+++static const std::vector<std::string> PIECES = { sp("a"), "b", sp("c"), "d", ",", "<unk>", "." };
+++
+++// the keys parakeet.cpp writes for a TDT model; `edit` changes one before the file is written
+++static void set_keys(gguf_context * g) {
+++    gguf_set_val_str (g, "general.architecture", "parakeet");
+++    gguf_set_val_str (g, "parakeet.arch", "tdt");
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.sample_rate", SR);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.n_mels", NM);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.n_fft", NFFT);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.win_length", WIN);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.hop_length", HOP);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.preemph", 0.97f);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.mag_power", 2.0f);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.log_zero_guard", 5.960464477539063e-08f);
+++    gguf_set_val_str (g, "parakeet.preprocessor.normalize", "per_feature");
+++    gguf_set_val_u32 (g, "parakeet.encoder.feat_in", NM);
+++    gguf_set_val_u32 (g, "parakeet.encoder.d_model", D);
+++    gguf_set_val_u32 (g, "parakeet.encoder.n_layers", NL);
+++    gguf_set_val_u32 (g, "parakeet.encoder.n_heads", NH);
+++    gguf_set_val_u32 (g, "parakeet.encoder.ff_dim", FF);
+++    gguf_set_val_u32 (g, "parakeet.encoder.conv_kernel", KC);
+++    gguf_set_val_u32 (g, "parakeet.encoder.subsampling_factor", 8);
+++    gguf_set_val_u32 (g, "parakeet.encoder.subsampling_conv_channels", CH);
+++    gguf_set_val_str (g, "parakeet.encoder.self_attention_model", "rel_pos");
+++    gguf_set_val_str (g, "parakeet.encoder.conv_norm_type", "batch_norm");
+++    gguf_set_val_bool(g, "parakeet.encoder.xscaling", false);
+++    gguf_set_val_u32 (g, "parakeet.vocab_size", V);
+++    gguf_set_val_u32 (g, "parakeet.blank_id", V);
+++    gguf_set_val_u32 (g, "parakeet.decoding.max_symbols", MAXSYM);
+++    gguf_set_val_u32 (g, "parakeet.decoder.pred_hidden", HP);
+++    gguf_set_val_u32 (g, "parakeet.decoder.pred_rnn_layers", LR);
+++    gguf_set_val_u32 (g, "parakeet.joint.joint_hidden", HJ);
+++    gguf_set_val_str (g, "parakeet.joint.activation", "relu");
+++    gguf_set_arr_data(g, "parakeet.tdt.durations", GGUF_TYPE_INT32, DUR.data(), DUR.size());
+++    std::vector<const char *> pc;
+++    for (const auto & p : PIECES) {
+++        pc.push_back(p.c_str());
+++    }
+++    gguf_set_arr_str(g, "parakeet.tokenizer.pieces", pc.data(), pc.size());
+++}
+++
+++static std::string write_model(const char * name, const ref_model & m, void (*edit)(gguf_context *) = nullptr) {
+++    gguf_context * g = gguf_init_empty();
+++    set_keys(g);
+++    if (edit) {
+++        edit(g);
+++    }
+++    size_t bytes = 0;
+++    for (const auto & d : m.t) {
+++        bytes += d.data.size()*sizeof(float) + 1024;
+++    }
+++    ggml_init_params ip = { /*.mem_size =*/ bytes + 1024*1024, /*.mem_buffer =*/ nullptr, /*.no_alloc =*/ false };
+++    ggml_context * ctx = ggml_init(ip);
+++    for (const auto & d : m.t) {
+++        ggml_tensor * t = ggml_new_tensor(ctx, GGML_TYPE_F32, (int) d.ne.size(), d.ne.data());
+++        ggml_set_name(t, d.name.c_str());
+++        std::memcpy(t->data, d.data.data(), d.data.size()*sizeof(float));
+++        gguf_add_tensor(g, t);
+++    }
+++    const std::string path = tmp_path(name);
+++    gguf_write_to_file(g, path.c_str(), false);
+++    gguf_free(g);
+++    ggml_free(ctx);
+++    return path;
+++}
+++
+++//
+++// the float64 reference (NeMo's ConformerEncoder, parakeet.cpp's transducer loop)
+++//
+++
+++using mat = std::vector<std::vector<double>>; // [rows][cols]
+++
+++static mat zeros(size_t r, size_t c) { return mat(r, std::vector<double>(c, 0.0)); }
+++
+++static const float * W_(const ref_model & m, const std::string & n) { return m.get(n).data.data(); }
+++
+++// y[t][o] = sum_i W[o][i] x[t][i] (+ b[o]); W torch [out, in]
+++static mat linear(const ref_model & m, const std::string & w, const std::string & b, const mat & x, int out) {
+++    const int in = (int) x[0].size();
+++    const float * wd = W_(m, w);
+++    const float * bd = b.empty() ? nullptr : W_(m, b);
+++    mat y = zeros(x.size(), out);
+++    for (size_t t = 0; t < x.size(); ++t) {
+++        for (int o = 0; o < out; ++o) {
+++            double s = bd ? bd[o] : 0.0;
+++            const float * wr = wd + (size_t) o*in;
+++            for (int i = 0; i < in; ++i) {
+++                s += wr[i]*x[t][i];
+++            }
+++            y[t][o] = s;
+++        }
+++    }
+++    return y;
+++}
+++
+++static mat layer_norm(const ref_model & m, const std::string & n, const mat & x) {
+++    const float * g = W_(m, n + ".weight");
+++    const float * b = W_(m, n + ".bias");
+++    mat y = x;
+++    for (auto & r : y) {
+++        double mu = 0, var = 0;
+++        for (double v : r) mu += v;
+++        mu /= r.size();
+++        for (double v : r) var += (v - mu)*(v - mu);
+++        var /= r.size();
+++        for (size_t i = 0; i < r.size(); ++i) {
+++            r[i] = (r[i] - mu)/std::sqrt(var + 1e-5)*g[i] + b[i];
+++        }
+++    }
+++    return y;
+++}
+++
+++static double silu(double v) { return v/(1.0 + std::exp(-v)); }
+++
+++// [c][t][f] images
+++using img = std::vector<std::vector<std::vector<double>>>;
+++
+++static img conv2d(const img & x, const ref_model & m, const std::string & w, const std::string & b, int oc, int k, int s, int p, bool depthwise) {
+++    const float * wd = W_(m, w);
+++    const float * bd = W_(m, b);
+++    const int ic = (int) x.size(), H = (int) x[0].size(), Wd = (int) x[0][0].size();
+++    const int Ho = (H + 2*p - k)/s + 1, Wo = (Wd + 2*p - k)/s + 1;
+++    img y(oc, std::vector<std::vector<double>>(Ho, std::vector<double>(Wo, 0.0)));
+++    for (int o = 0; o < oc; ++o) {
+++        for (int i = 0; i < Ho; ++i) {
+++            for (int j = 0; j < Wo; ++j) {
+++                double acc = bd[o];
+++                for (int c = depthwise ? o : 0; c < (depthwise ? o + 1 : ic); ++c) {
+++                    for (int a = 0; a < k; ++a) {
+++                        for (int e = 0; e < k; ++e) {
+++                            const int hi = i*s - p + a, wj = j*s - p + e;
+++                            if (hi < 0 || hi >= H || wj < 0 || wj >= Wd) {
+++                                continue;
+++                            }
+++                            const size_t wi = depthwise ? ((size_t) o*k + a)*k + e : (((size_t) o*ic + c)*k + a)*k + e;
+++                            acc += wd[wi]*x[c][hi][wj];
+++                        }
+++                    }
+++                }
+++                y[o][i][j] = acc;
+++            }
+++        }
+++    }
+++    return y;
+++}
+++
+++static void mask_time(img & x, int valid) {
+++    for (auto & ch : x) {
+++        for (size_t t = (size_t) valid; t < ch.size(); ++t) {
+++            std::fill(ch[t].begin(), ch[t].end(), 0.0);
+++        }
+++    }
+++}
+++
+++static void relu(img & x) {
+++    for (auto & ch : x) for (auto & r : ch) for (auto & v : r) v = std::max(v, 0.0);
+++}
+++
+++// mel [NM][L] -> joint.enc of each encoder frame [T][HJ]; window < 0: full attention
+++static mat ref_encode(const ref_model & m, const std::vector<float> & mel, int L, int window) {
+++    img x(1, std::vector<std::vector<double>>(L, std::vector<double>(NM)));
+++    for (int f = 0; f < NM; ++f) {
+++        for (int t = 0; t < L; ++t) {
+++            x[0][t][f] = mel[(size_t) f*L + t];
+++        }
+++    }
+++    const std::string pre = "encoder.pre_encode.";
+++    int v = L;
+++    mask_time(x, v);
+++    x = conv2d(x, m, pre + "conv.0.weight", pre + "conv.0.bias", CH, 3, 2, 1, false);
+++    relu(x);
+++    v = (v + 2 - 3)/2 + 1;
+++    for (const auto & st : { std::make_pair("conv.2", "conv.3"), std::make_pair("conv.5", "conv.6") }) {
+++        mask_time(x, v);
+++        x = conv2d(x, m, pre + st.first + ".weight", pre + st.first + ".bias", CH, 3, 2, 1, true);
+++        v = (v + 2 - 3)/2 + 1;
+++        mask_time(x, v);
+++        x = conv2d(x, m, pre + st.second + ".weight", pre + st.second + ".bias", CH, 1, 1, 0, false);
+++        relu(x);
+++    }
+++    const int T = (int) x[0].size();
+++    mat h = zeros(T, CH*FW);
+++    for (int t = 0; t < T; ++t) {
+++        for (int c = 0; c < CH; ++c) {
+++            for (int f = 0; f < FW; ++f) {
+++                h[t][c*FW + f] = x[c][t][f];
+++            }
+++        }
+++    }
+++    mat cur = linear(m, pre + "out.weight", pre + "out.bias", h, D);
+++    for (int t = v; t < T; ++t) {
+++        std::fill(cur[t].begin(), cur[t].end(), 0.0);
+++    }
+++
+++    // RelPositionalEncoding's row of relative position pos = query - key (float sinusoids, as the graph's input)
+++    const int R = window < 0 ? T - 1 : window;
+++    mat pe = zeros(2*R + 1, D);
+++    for (int r = 0; r < 2*R + 1; ++r) {
+++        const double pos = (double) (r - R);
+++        for (int i = 0; i < D/2; ++i) {
+++            const double div = std::exp((double) (2*i)*-(std::log(10000.0)/D));
+++            pe[r][2*i]     = (double) (float) std::sin(pos*div);
+++            pe[r][2*i + 1] = (double) (float) std::cos(pos*div);
+++        }
+++    }
+++    for (int il = 0; il < NL; ++il) {
+++        const std::string p = "encoder.layers." + std::to_string(il) + ".";
+++        mat r = cur;
+++        mat f = linear(m, p + "feed_forward1.linear1.weight", "", layer_norm(m, p + "norm_feed_forward1", r), FF);
+++        for (auto & row : f) for (auto & e : row) e = silu(e);
+++        f = linear(m, p + "feed_forward1.linear2.weight", "", f, D);
+++        for (int t = 0; t < T; ++t) for (int i = 0; i < D; ++i) r[t][i] += 0.5*f[t][i];
+++
+++        const mat a  = layer_norm(m, p + "norm_self_att", r);
+++        const mat q  = linear(m, p + "self_attn.linear_q.weight", "", a, D);
+++        const mat k  = linear(m, p + "self_attn.linear_k.weight", "", a, D);
+++        const mat vv = linear(m, p + "self_attn.linear_v.weight", "", a, D);
+++        const mat pp = linear(m, p + "self_attn.linear_pos.weight", "", pe, D); // row R + (query - key)
+++        const float * bu = W_(m, p + "self_attn.pos_bias_u");
+++        const float * bv = W_(m, p + "self_attn.pos_bias_v");
+++        mat ctxv = zeros(T, D);
+++        for (int hd = 0; hd < NH; ++hd) {
+++            for (int tq = 0; tq < T; ++tq) {
+++                const int k0 = window < 0 ? 0 : std::max(0, tq - window);
+++                const int k1 = window < 0 ? T - 1 : std::min(T - 1, tq + window);
+++                std::vector<double> sc(k1 - k0 + 1);
+++                for (int tk = k0; tk <= k1; ++tk) {
+++                    const std::vector<double> & prow = pp[R + tq - tk];
+++                    double ac = 0, bd = 0;
+++                    for (int d = 0; d < DK; ++d) {
+++                        const int i = hd*DK + d;
+++                        ac += (q[tq][i] + bu[(size_t) hd*DK + d])*k[tk][i];
+++                        bd += (q[tq][i] + bv[(size_t) hd*DK + d])*prow[i];
+++                    }
+++                    sc[tk - k0] = (ac + bd)/std::sqrt((double) DK);
+++                }
+++                const double mx = *std::max_element(sc.begin(), sc.end());
+++                double z = 0;
+++                for (auto & e : sc) { e = std::exp(e - mx); z += e; }
+++                for (int tk = k0; tk <= k1; ++tk) {
+++                    for (int d = 0; d < DK; ++d) {
+++                        ctxv[tq][hd*DK + d] += sc[tk - k0]/z*vv[tk][hd*DK + d];
+++                    }
+++                }
+++            }
+++        }
+++        const mat o = linear(m, p + "self_attn.linear_out.weight", "", ctxv, D);
+++        for (int t = 0; t < T; ++t) for (int i = 0; i < D; ++i) r[t][i] += o[t][i];
+++
+++        mat c = linear(m, p + "conv.pointwise_conv1.weight", "", layer_norm(m, p + "norm_conv", r), 2*D);
+++        mat g = zeros(T, D);
+++        for (int t = 0; t < T; ++t) for (int i = 0; i < D; ++i) g[t][i] = c[t][i]/(1.0 + std::exp(-c[t][D + i]));
+++        const float * dk  = W_(m, p + "conv.depthwise_conv.weight");
+++        const float * bmu = W_(m, p + "conv.batch_norm.running_mean");
+++        const float * bva = W_(m, p + "conv.batch_norm.running_var");
+++        const float * bw  = W_(m, p + "conv.batch_norm.weight");
+++        const float * bb  = W_(m, p + "conv.batch_norm.bias");
+++        mat dw = zeros(T, D);
+++        for (int t = 0; t < T; ++t) {
+++            for (int i = 0; i < D; ++i) {
+++                double s = 0;
+++                for (int j = 0; j < KC; ++j) {
+++                    const int tt = t - KC/2 + j;
+++                    if (tt >= 0 && tt < T) {
+++                        s += dk[(size_t) i*KC + j]*g[tt][i];
+++                    }
+++                }
+++                dw[t][i] = silu((s - bmu[i])/std::sqrt(bva[i] + 1e-5)*bw[i] + bb[i]);
+++            }
+++        }
+++        c = linear(m, p + "conv.pointwise_conv2.weight", "", dw, D);
+++        for (int t = 0; t < T; ++t) for (int i = 0; i < D; ++i) r[t][i] += c[t][i];
+++
+++        f = linear(m, p + "feed_forward2.linear1.weight", "", layer_norm(m, p + "norm_feed_forward2", r), FF);
+++        for (auto & row : f) for (auto & e : row) e = silu(e);
+++        f = linear(m, p + "feed_forward2.linear2.weight", "", f, D);
+++        for (int t = 0; t < T; ++t) for (int i = 0; i < D; ++i) r[t][i] += 0.5*f[t][i];
+++        cur = layer_norm(m, p + "norm_out", r);
+++    }
+++    return linear(m, "joint.enc.weight", "joint.enc.bias", cur, HJ);
+++}
+++
+++struct ref_token { int id, frame, span; double conf; };
+++
+++// parakeet.cpp's greedy TDT loop at one clip, every joint call made; `gap`: the smallest top-1/top-2 margin seen
+++static std::vector<ref_token> ref_decode(const ref_model & m, const std::vector<float> & enc, int T, double & gap) {
+++    std::vector<std::vector<double>> h(LR, std::vector<double>(HP, 0.0)), c = h, hn = h, cn = h;
+++    std::vector<double> g(HP);
+++    auto step = [&](int token, bool sos) {
+++        std::vector<double> x(HP, 0.0);
+++        if (!sos) {
+++            for (int i = 0; i < HP; ++i) x[i] = m.at("decoder.prediction.embed.weight", (size_t) token*HP + i);
+++        }
+++        for (int l = 0; l < LR; ++l) {
+++            const std::string s = "_l" + std::to_string(l);
+++            std::vector<double> z(4*HP);
+++            for (int o = 0; o < 4*HP; ++o) {
+++                double a = m.at("decoder.prediction.dec_rnn.lstm.bias_ih" + s, o) + m.at("decoder.prediction.dec_rnn.lstm.bias_hh" + s, o);
+++                for (int i = 0; i < HP; ++i) {
+++                    a += m.at("decoder.prediction.dec_rnn.lstm.weight_ih" + s, (size_t) o*HP + i)*x[i];
+++                    a += m.at("decoder.prediction.dec_rnn.lstm.weight_hh" + s, (size_t) o*HP + i)*h[l][i];
+++                }
+++                z[o] = a;
+++            }
+++            for (int i = 0; i < HP; ++i) {
+++                const double ig = 1/(1 + std::exp(-z[i])), fg = 1/(1 + std::exp(-z[HP + i]));
+++                const double gg = std::tanh(z[2*HP + i]),  og = 1/(1 + std::exp(-z[3*HP + i]));
+++                cn[l][i] = fg*c[l][i] + ig*gg;
+++                hn[l][i] = og*std::tanh(cn[l][i]);
+++            }
+++            x = hn[l];
+++        }
+++        g = hn[LR - 1];
+++    };
+++    auto argmax = [&](const std::vector<double> & v, int off, int n, double & margin) {
+++        int best = off;
+++        for (int i = off + 1; i < off + n; ++i) if (v[i] > v[best]) best = i;
+++        double second = -INFINITY;
+++        for (int i = off; i < off + n; ++i) if (i != best) second = std::max(second, v[i]);
+++        margin = std::min(margin, v[best] - second);
+++        return best - off;
+++    };
+++    std::vector<ref_token> out;
+++    gap = INFINITY;
+++    int t = 0, last = -1;
+++    step(V, true);
+++    while (t < T) {
+++        int sym = 0;
+++        bool again = true;
+++        while (again && sym < MAXSYM && t < T) {
+++            std::vector<double> f(HJ);
+++            for (int j = 0; j < HJ; ++j) {
+++                double a = m.at("joint.pred.bias", j);
+++                for (int i = 0; i < HP; ++i) a += m.at("joint.pred.weight", (size_t) j*HP + i)*g[i];
+++                f[j] = std::max(0.0, enc[(size_t) t*HJ + j] + a);
+++            }
+++            std::vector<double> lz(VP);
+++            for (int o = 0; o < VP; ++o) {
+++                double a = m.at("joint.joint_net.2.bias", o);
+++                for (int j = 0; j < HJ; ++j) a += m.at("joint.joint_net.2.weight", (size_t) o*HJ + j)*f[j];
+++                lz[o] = a;
+++            }
+++            const int k    = argmax(lz, 0, V + 1, gap);
+++            const int skip = DUR[argmax(lz, V + 1, ND, gap)];
+++            if (k != V) {
+++                double mx = -INFINITY, z = 0;
+++                for (int i = 0; i <= V; ++i) mx = std::max(mx, lz[i]);
+++                for (int i = 0; i <= V; ++i) z += std::exp(lz[i] - mx);
+++                const double pm = std::exp(lz[k] - mx)/z;
+++                out.push_back({ k, t, skip, ((V + 1)*pm - 1)/V });
+++                h = hn; c = cn;
+++                last = k;
+++                step(last, false);
+++            }
+++            sym += 1;
+++            t += skip;
+++            again = skip == 0;
+++        }
+++        if (sym == MAXSYM) {
+++            t += 1;
+++        }
+++    }
+++    return out;
+++}
+++
+++//
+++// the model tests
+++//
+++
+++static std::vector<float> random_pcm(std::mt19937 & rng, size_t n) {
+++    std::normal_distribution<float> nd(0.0f, 0.3f);
+++    std::vector<float> pcm(n);
+++    for (size_t i = 0; i < n; ++i) {
+++        pcm[i] = nd(rng) + 0.5f*std::sin(0.01f*(float) i)*std::sin(0.0007f*(float) i);
+++    }
+++    return pcm;
+++}
+++
+++static double rel_err(const std::vector<float> & got, const mat & ref) {
+++    double num = 0, den = 0;
+++    for (size_t t = 0; t < ref.size(); ++t) {
+++        for (size_t i = 0; i < ref[t].size(); ++i) {
+++            num = std::max(num, std::fabs(got[t*ref[t].size() + i] - ref[t][i]));
+++            den = std::max(den, std::fabs(ref[t][i]));
+++        }
+++    }
+++    return num/den;
+++}
+++
+++// the largest difference relative to the largest value
+++static double rel_diff(const std::vector<float> & a, const std::vector<float> & b) {
+++    if (a.size() != b.size()) {
+++        return 1e30;
+++    }
+++    double d = 0, n = 0;
+++    for (size_t i = 0; i < a.size(); ++i) {
+++        d = std::max(d, (double) std::fabs(a[i] - b[i]));
+++        n = std::max(n, (double) std::fabs(b[i]));
+++    }
+++    return n > 0 ? d/n : d;
+++}
+++
+++static bool encode(common_transcriber * tr, llama_model * model, const std::vector<float> & pcm, std::vector<float> & enc, int & T) {
+++    llama_context_params cp = llama_context_default_params();
+++    cp.n_threads = cp.n_threads_batch = 2;
+++    std::string err;
+++    if (!common_transcribe_encode(tr, model, cp, pcm, enc, T, err)) {
+++        std::fprintf(stderr, "encode: %s\n", err.c_str());
+++        return false;
+++    }
+++    return true;
+++}
+++
+++static void test_model() {
+++    std::mt19937 rng(6); // a seed whose decode has no near tie (the margin is checked below)
+++    const ref_model m = make_model(rng);
+++    const std::string path = write_model("model", m);
+++
+++    std::string err;
+++    common_transcriber * tr = common_transcribe_init(path, 2, err);
+++    CHECK(tr != nullptr, "init: %s", err.c_str());
+++    llama_model_params mp = llama_model_default_params();
+++    mp.n_gpu_layers = 0;
+++    llama_model * model = llama_model_load_from_file(path.c_str(), mp);
+++    CHECK(model != nullptr, "the model loads");
+++    if (!tr || !model) {
+++        common_transcribe_free(tr);
+++        llama_model_free(model);
+++        return;
+++    }
+++
+++    // 37 encoder frames; the last mel frames past the clip's end are masked (L = 293 is not a multiple of 8)
+++    const std::vector<float> pcm = random_pcm(rng, 293*HOP + 7);
+++    std::vector<float> mel;
+++    int L = 0;
+++    common_transcribe_mel(tr, pcm, mel, L);
+++    CHECK(L == 293, "mel frames: %d", L);
+++
+++    std::vector<float> enc;
+++    int T = 0;
+++    CHECK(encode(tr, model, pcm, enc, T) && T == 37, "encoded %d frames", T);
+++    const mat ref = ref_encode(m, mel, L, -1);
+++    const double e_full = rel_err(enc, ref);
+++    CHECK(e_full < 1e-5, "full attention: relative error %.3g", e_full);
+++
+++    // the subsampling in tiles of 5 frames makes the one pass's sums; the CPU's matrix kernel picks its summation order by
+++    // the row count (tinyBLAS takes a multiple of 4, 20 rows here, the dot product 37), so equal to float rounding
+++    set_env("LLAMA_PARAKEET_SUB_TILE", "5");
+++    std::vector<float> enc_tiled;
+++    int Tt = 0;
+++    CHECK(encode(tr, model, pcm, enc_tiled, Tt) && Tt == T, "tiled encode");
+++    const double e_tile = rel_diff(enc_tiled, enc);
+++    CHECK(e_tile < 1e-6, "the tiled subsampling differs: %.3g", e_tile);
+++    set_env("LLAMA_PARAKEET_SUB_TILE", nullptr);
+++
+++    // a window of 3 frames: chunks of 6 queries, the last one padded
+++    set_env("LLAMA_PARAKEET_ATT_CONTEXT", "3");
+++    std::vector<float> enc_w;
+++    int Tw = 0;
+++    CHECK(encode(tr, model, pcm, enc_w, Tw) && Tw == T, "windowed encode");
+++    set_env("LLAMA_PARAKEET_ATT_CONTEXT", nullptr);
+++    const double e_win = rel_err(enc_w, ref_encode(m, mel, L, 3));
+++    CHECK(e_win < 1e-5, "window 3: relative error %.3g", e_win);
+++    CHECK(rel_err(enc_w, ref) > 1e-3, "the window changes the result");
+++
+++    // the decoder: parakeet.cpp's loop with every repeated call, against ours
+++    double gap = 0;
+++    const std::vector<ref_token> rt = ref_decode(m, enc, T, gap);
+++    common_transcribe_result res;
+++    common_transcribe_decode(tr, enc, T, res);
+++    CHECK(gap > 1e-4, "the reference has a near tie (%.3g): pick another seed", gap);
+++    CHECK(rt.size() == res.tokens.size(), "tokens: %zu against %zu", res.tokens.size(), rt.size());
+++    bool same = rt.size() == res.tokens.size();
+++    for (size_t i = 0; same && i < rt.size(); ++i) {
+++        same = rt[i].id == res.tokens[i].id && rt[i].frame == res.tokens[i].frame && rt[i].span == res.tokens[i].span &&
+++               std::fabs(rt[i].conf - res.tokens[i].conf) < 1e-4;
+++    }
+++    CHECK(same, "the decoded tokens differ from the reference");
+++    CHECK(rt.size() >= 5, "the random model emits tokens (%zu)", rt.size());
+++    std::vector<int32_t> ids;
+++    for (const auto & t : res.tokens) ids.push_back(t.id);
+++    CHECK(res.text == common_transcribe_detokenize(PIECES, common_transcribe_strip_special(PIECES, ids)), "the text");
+++    std::fprintf(stderr, "random model: T %d, full %.2g, window %.2g, %zu tokens, margin %.3g\n", T, e_full, e_win, rt.size(), gap);
+++
+++    // past 8192 encoder frames the model attends within 128 frames by itself (and subsamples in tiles)
+++    {
+++        const std::vector<float> lpcm = random_pcm(rng, (size_t) 8200*8*HOP + 3*HOP);
+++        std::vector<float> lmel;
+++        int LL = 0;
+++        common_transcribe_mel(tr, lpcm, lmel, LL);
+++        std::vector<float> lenc;
+++        int LT = 0;
+++        CHECK(encode(tr, model, lpcm, lenc, LT) && LT == 8201, "long clip: %d frames", LT);
+++        if (LT == 8201) {
+++            const double e_long = rel_err(lenc, ref_encode(m, lmel, LL, 128));
+++            CHECK(e_long < 1e-5, "past 8192 frames: relative error %.3g", e_long);
+++            std::fprintf(stderr, "long clip: T %d, window 128 %.2g\n", LT, e_long);
+++        }
+++    }
+++
+++    llama_model_free(model);
+++    common_transcribe_free(tr);
+++}
+++
+++//
+++// refused files
+++//
+++
+++static void test_refusals() {
+++    std::mt19937 rng(7);
+++    const ref_model m = make_model(rng);
+++    struct host_case { const char * name; void (*edit)(gguf_context *); };
+++    const host_case host[] = {
+++        { "ctc",       [](gguf_context * g) { gguf_set_val_str(g, "parakeet.arch", "ctc"); } },
+++        { "norm",      [](gguf_context * g) { gguf_set_val_str(g, "parakeet.preprocessor.normalize", "all_features"); } },
+++        { "act",       [](gguf_context * g) { gguf_set_val_str(g, "parakeet.joint.activation", "tanh"); } },
+++        { "blank",     [](gguf_context * g) { gguf_set_val_u32(g, "parakeet.blank_id", 0); } },
+++        { "pieces",    [](gguf_context * g) { const char * p[] = { "a" }; gguf_set_arr_str(g, "parakeet.tokenizer.pieces", p, 1); } },
+++        { "durations", [](gguf_context * g) { gguf_remove_key(g, "parakeet.tdt.durations"); } },
+++    };
+++    for (const auto & c : host) {
+++        std::string err;
+++        common_transcriber * tr = common_transcribe_init(write_model(c.name, m, c.edit), 1, err);
+++        CHECK(tr == nullptr && !err.empty(), "the host takes a file with %s changed", c.name);
+++        common_transcribe_free(tr);
+++    }
+++    const host_case loader[] = {
+++        { "local",     [](gguf_context * g) { gguf_set_val_str(g, "parakeet.encoder.self_attention_model", "rel_pos_local_attn"); } },
+++        { "causal",    [](gguf_context * g) { gguf_set_val_bool(g, "parakeet.encoder.conv_causal", true); } },
+++        { "sub4",      [](gguf_context * g) { gguf_set_val_u32(g, "parakeet.encoder.subsampling_factor", 4); } },
+++        { "xscaling",  [](gguf_context * g) { gguf_set_val_u32(g, "parakeet.encoder.xscaling", 1); } },
+++        { "ternary",   [](gguf_context * g) { gguf_set_val_bool(g, "parakeet.ternary.present", true); } },
+++        { "streaming", [](gguf_context * g) { gguf_set_val_i32(g, "parakeet.encoder.att_context_right", 2); } },
+++    };
+++    for (const auto & c : loader) {
+++        llama_model_params mp = llama_model_default_params();
+++        mp.n_gpu_layers = 0;
+++        llama_model * model = llama_model_load_from_file(write_model(c.name, m, c.edit).c_str(), mp);
+++        CHECK(model == nullptr, "the model loader takes a file with %s changed", c.name);
+++        llama_model_free(model);
+++    }
+++}
+++
+++int main() {
+++    llama_log_set([](ggml_log_level level, const char * text, void *) {
+++        if (level >= GGML_LOG_LEVEL_ERROR) {
+++            std::fputs(text, stderr);
+++        }
+++    }, nullptr);
+++    llama_backend_init();
+++    test_text();
+++    test_refusals();
+++    test_model();
+++    llama_backend_free();
+++    if (n_failed) {
+++        std::fprintf(stderr, "%d failed\n", n_failed);
+++        return 1;
+++    }
+++    std::fprintf(stderr, "all passed\n");
+++    return 0;
+++}
++diff --git a/tools/CMakeLists.txt b/tools/CMakeLists.txt
++index 1cedb635..0ed188af 100644
++--- a/tools/CMakeLists.txt
+++++ b/tools/CMakeLists.txt
++@@ -16,6 +16,7 @@ if (EMSCRIPTEN)
++ else()
++     add_subdirectory(batched-bench)
++     add_subdirectory(diarize)
+++    add_subdirectory(transcribe)
++     add_subdirectory(gguf-split)
++     add_subdirectory(imatrix)
++     add_subdirectory(llama-bench)
++diff --git a/tools/transcribe/CMakeLists.txt b/tools/transcribe/CMakeLists.txt
++new file mode 100644
++index 00000000..ccd9c812
++--- /dev/null
+++++ b/tools/transcribe/CMakeLists.txt
++@@ -0,0 +1,7 @@
+++set(TARGET llama-transcribe)
+++add_executable(${TARGET} transcribe.cpp)
+++if(LLAMA_TOOLS_INSTALL)
+++    install(TARGETS ${TARGET} RUNTIME)
+++endif()
+++target_link_libraries(${TARGET} PRIVATE llama-common llama ${CMAKE_THREAD_LIBS_INIT})
+++target_compile_features(${TARGET} PRIVATE cxx_std_17)
++diff --git a/tools/transcribe/transcribe.cpp b/tools/transcribe/transcribe.cpp
++new file mode 100644
++index 00000000..841abc50
++--- /dev/null
+++++ b/tools/transcribe/transcribe.cpp
++@@ -0,0 +1,128 @@
+++// Speech recognition of a WAV file with a parakeet.cpp TDT model (parakeet-tdt-0.6b-v3's GGUF), common/transcribe.h.
+++// Prints the JSON parakeet.cpp's C API returns for one clip: {"text","frame_sec","words":[...],"tokens":[...]}.
+++//
+++// usage: llama-transcribe -m model.gguf -f audio.wav [-t threads] [-ngl n] [--dump prefix]
+++//   --dump writes prefix.mel (f32 [n_mels][L], normalised) and prefix.enc (f32 [T][joint_hidden]) for a parity check
+++
+++#include "diarize.h"
+++#include "transcribe.h"
+++#include "llama.h"
+++
+++#include <chrono>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <cstring>
+++#include <string>
+++#include <vector>
+++
+++static void usage(const char * argv0) {
+++    std::fprintf(stderr, "usage: %s -m model.gguf -f audio.wav [-t threads] [-ngl n] [--dump prefix]\n", argv0);
+++}
+++
+++static bool write_f32(const std::string & path, const std::vector<float> & v) {
+++    FILE * f = std::fopen(path.c_str(), "wb");
+++    if (!f) {
+++        return false;
+++    }
+++    const bool ok = std::fwrite(v.data(), sizeof(float), v.size(), f) == v.size();
+++    return std::fclose(f) == 0 && ok;
+++}
+++
+++int main(int argc, char ** argv) {
+++    std::string model_path, wav_path, dump;
+++    int n_threads = 0;
+++    int n_gpu_layers = -1;
+++
+++    for (int i = 1; i < argc; ++i) {
+++        const std::string a = argv[i];
+++        auto next = [&]() -> const char * {
+++            if (i + 1 >= argc) {
+++                usage(argv[0]);
+++                std::exit(1);
+++            }
+++            return argv[++i];
+++        };
+++        if (a == "-m" || a == "--model") {
+++            model_path = next();
+++        } else if (a == "-f" || a == "--file") {
+++            wav_path = next();
+++        } else if (a == "-t" || a == "--threads") {
+++            n_threads = std::atoi(next());
+++        } else if (a == "-ngl" || a == "--n-gpu-layers") {
+++            n_gpu_layers = std::atoi(next());
+++        } else if (a == "--dump") {
+++            dump = next();
+++        } else {
+++            usage(argv[0]);
+++            return 1;
+++        }
+++    }
+++    if (model_path.empty() || wav_path.empty()) {
+++        usage(argv[0]);
+++        return 1;
+++    }
+++
+++    std::string err;
+++    common_transcriber * tr = common_transcribe_init(model_path, n_threads, err);
+++    if (!tr) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        return 1;
+++    }
+++    std::vector<float> pcm;
+++    if (!common_diarize_read_wav(wav_path, pcm, err)) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        common_transcribe_free(tr);
+++        return 1;
+++    }
+++
+++    llama_backend_init();
+++
+++    llama_model_params mparams = llama_model_default_params();
+++    mparams.n_gpu_layers = n_gpu_layers;
+++    llama_model * model = llama_model_load_from_file(model_path.c_str(), mparams);
+++    if (!model) {
+++        std::fprintf(stderr, "error: cannot load %s\n", model_path.c_str());
+++        common_transcribe_free(tr);
+++        return 1;
+++    }
+++    llama_context_params cparams = llama_context_default_params();
+++    if (n_threads > 0) {
+++        cparams.n_threads = n_threads;
+++        cparams.n_threads_batch = n_threads;
+++    }
+++
+++    const auto t0 = std::chrono::steady_clock::now();
+++    std::vector<float> enc;
+++    int T = 0;
+++    int32_t rc = 0;
+++    if (!common_transcribe_encode(tr, model, cparams, pcm, enc, T, err, &rc)) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        llama_model_free(model);
+++        common_transcribe_free(tr);
+++        return 1;
+++    }
+++    const auto t1 = std::chrono::steady_clock::now();
+++    common_transcribe_result res;
+++    common_transcribe_decode(tr, enc, T, res);
+++    const auto t2 = std::chrono::steady_clock::now();
+++    const double ms_enc = std::chrono::duration<double, std::milli>(t1 - t0).count();
+++    const double ms_dec = std::chrono::duration<double, std::milli>(t2 - t1).count();
+++    std::fprintf(stderr, "transcribed %.2f s of audio: encode %.1f ms (%d frames), decode %.1f ms (%zu tokens)\n",
+++                 pcm.size()/16000.0, ms_enc, T, ms_dec, res.tokens.size());
+++
+++    if (!dump.empty()) {
+++        std::vector<float> mel;
+++        int L = 0;
+++        common_transcribe_mel(tr, pcm, mel, L);
+++        if (!write_f32(dump + ".mel", mel) || !write_f32(dump + ".enc", enc)) {
+++            std::fprintf(stderr, "error: cannot write %s.*\n", dump.c_str());
+++        }
+++    }
+++
+++    std::printf("%s\n", common_transcribe_to_json(res).c_str());
+++
+++    llama_model_free(model);
+++    common_transcribe_free(tr);
+++    llama_backend_free();
+++    return 0;
+++}
+-- 
+2.43.0
+

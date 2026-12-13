@@ -1,6 +1,7 @@
 {% if not fragment %}{% extends "base.html" %}{% endif %}
 {% block title %}{{ doc.header.title }} — {{ site_title() }}{% endblock %}
 {% block content %}
+{% from "_fragments/attribution.html" import attribution_line %}
 {# The document behind a hit (STATUS 5j). Rendered twice from one file:
    standalone (a tab of its own) and as the inner HTML of the Ask page's
    reader panel (?fragment=1). The text comes from the index stores, never
@@ -12,6 +13,8 @@
       <span class="badge lapis">{{ plugin_label }}</span>
     </div>
     <div class="note reader-ref">{{ doc.header.reference }}</div>
+    {# what the licence makes a condition (D2), as on the hit #}
+    {{ attribution_line(doc.header.attribution) }}
     <div class="note">
       {% if doc.header.origin_url %}<a href="{{ doc.header.origin_url }}" target="_blank" rel="noopener">open at the source ↗</a> · {% endif %}
       <a href="/read/{{ collection }}/{{ book_id }}{% if highlights %}?hl={{ highlights|join(',') }}{% endif %}" target="_blank" rel="noopener">open in its own tab ↗</a>

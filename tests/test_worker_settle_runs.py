@@ -156,3 +156,101 @@ def test_a_quiet_profile_still_settles_for_search(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "_stop", Stop())
     worker._settle_runs_for_search()
     assert settled == ["a"]
+
+
+def test_query_mode_s_download_only_settles_and_fills_the_record_search_reads(tmp_path, monkeypatch):
+    """The node, 2026-12-09 19:47Z (deploy 656832ab): restarted in query mode
+    (download only), the worker emptied its re-check record and nothing
+    re-checked — the settle was held to EMBED — so the web withheld the vector
+    leg of pubmed and wikidata for the whole of query mode. Download only is
+    not the node's pause (16138515): the settle runs, and what it re-checks is
+    in the record the web reads."""
+    from app import collections as collections_mod, node_state
+    monkeypatch.setattr(collections_mod, "louise_root", lambda: tmp_path)
+    held = tmp_path / "held"
+    (held / "lance" / "chunks.lance").mkdir(parents=True)
+    a = SimpleNamespace(name="a", manifest_path=held / "manifest.sqlite", lance_dir=held / "lance")
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [a])
+    monkeypatch.setattr(run_check, "applies", lambda c: True)
+    monkeypatch.setattr(worker.db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(worker, "_settled_for_search", set())
+    monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
+    monkeypatch.setattr(worker, "_release_embedder", lambda *a, **k: None)
+    monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
+    codex = SimpleNamespace(space_id="sha256:space")
+    body = {"run": "sha256:095dbeec", "verdict": "pass"}
+    monkeypatch.setattr(run_check, "_publishing", [])
+    monkeypatch.setattr(run_check, "_rechecked", set())
+    run_check.publish_rechecks()                    # the worker's start: the record, empty
+    assert not run_check.worker_rechecked(codex, "query", "sha256:095dbeec", body)
+
+    def recheck_by_the_settle(con, collection, *, stop=None):
+        run_check._mark(codex, "query", "sha256:095dbeec", body)   # what a held re-check marks
+        return True
+    monkeypatch.setattr(run_check, "embed_allowed", recheck_by_the_settle)
+
+    class Stop:
+        n = 0
+
+        def wait(self, s):
+            Stop.n += 1
+            return Stop.n > 1
+
+        def is_set(self):
+            return False
+    monkeypatch.setattr(worker, "_stop", Stop())
+    worker._settle_runs_for_search()
+    assert run_check.worker_rechecked(codex, "query", "sha256:095dbeec", body), \
+        "query mode's start re-checks, and search relies on the kept statement"
+
+
+def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, monkeypatch):
+    """A collection pause stops its work, not its readers (wikidata, paused
+    for its update --retry, 2026-12-09: vector leg withheld throughout)."""
+    from app import node_state
+    held = tmp_path / "held"
+    (held / "lance" / "chunks.lance").mkdir(parents=True)
+    p = SimpleNamespace(name="p", manifest_path=held / "manifest.sqlite", lance_dir=held / "lance")
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [p])
+    monkeypatch.setattr(run_check, "applies", lambda c: True)
+    monkeypatch.setattr(worker, "_settled_for_search", set())
+    monkeypatch.setattr(worker, "_rechecked_paused", {})
+    monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
+    monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a: {"p"})
+    gated, rechecked = [], []
+    monkeypatch.setattr(run_check, "embed_allowed",
+                        lambda con, collection, *, stop=None: gated.append(collection.name) or True)
+    answers = [RuntimeError("encoder away"), {"document": "sha256:r1"}]
+    heard = {"document": "sha256:r1"}
+    monkeypatch.setattr(run_check, "answering", lambda c: dict(heard))
+
+    def read_only(c, *, stop=None, log=None):
+        rechecked.append(c.name)
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(run_check, "recheck_paused", read_only)
+
+    class Stop:
+        n = 0
+
+        def wait(self, s):
+            Stop.n += 1
+            return Stop.n > 6
+
+        def is_set(self):
+            return False
+    monkeypatch.setattr(worker, "_stop", Stop())
+    worker._settle_runs_for_search()
+    assert gated == [], "a paused collection is never gated"
+    assert rechecked == ["p", "p"], \
+        "the encoder away once, asked again; the verdict then kept across the beats"
+    # an engine swapped: another run heard, a new verdict due
+    heard["document"] = "sha256:r2"
+    answers.append({"document": "sha256:r2"})
+    Stop.n = 0
+    worker._settle_runs_for_search()
+    assert rechecked == ["p", "p", "p"]

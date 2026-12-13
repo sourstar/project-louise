@@ -520,3 +520,120 @@ def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch
         return next(answers)
     model_evict.ask_once_more("http://x", "m", call)
     assert said == ["asked", "closed", "asked"]
+
+
+# ---- a spoken question: the voice gives way (operator, 2026-12-10) ----------------
+
+def test_a_spoken_question_on_a_full_card_loads_its_query_encoder_without_a_deferral(card, monkeypatch):
+    """München's trace of "Parlami della Repubblica di Weimar." (2026-12-10,
+    70.6 s): the microphone's VAD and STT, and the last answer's TTS, stayed
+    pinned speech.IDLE_S (120 s) after their last call, through the whole
+    search; the question's query encoder found "the models that may give way
+    to it hold 1 MiB — silero-vad, louise-tts-omnivoice, parakeet…-b70 pinned
+    by work in flight" and waited ~30 s, its reranker as long. Once the
+    transcript is back the question takes those pins (speech.release_idle,
+    at dispatch.question): its encoder's room is made of the idle voice."""
+    from app import speech
+    from app.rage import dispatch
+    voice = {"silero-vad": 60, "parakeet-b70": 2_600, "tts-omnivoice": 3_300}
+    r = card(dict(voice), extra_mib=25_000)
+    _used(silero_vad=0.001, parakeet_b70=0.001, tts_omnivoice=0.01)
+    _known(vega_qwen3_embedding_4b=5_685)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    monkeypatch.setattr(dispatch, "_harness", False)
+    for h in list(speech._timers):
+        speech._timers.pop(h).cancel()
+    # the last answer read aloud, then the reader's clip: VAD and STT
+    with speech.pinned(S, ["tts-omnivoice"]):
+        pass
+    with speech.pinned(S, ["silero-vad", "parakeet-b70"], "speech-input"):
+        pass
+    before = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=time.time(), preempt=True)
+    assert before.fits is False and "pinned by work in flight" in before.why, "the defect, as traced"
+    # the question starts: the voice with nothing running gives way
+    with dispatch.question(linger=0.0):
+        assert model_pins.recorded() == set() or not any(m in voice for _s, m in model_pins.recorded())
+        got = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=time.time(), preempt=True)
+    assert got.fits is True and not got.deferred, got.why
+    assert set(r.unloaded) <= set(voice) and r.unloaded, r.unloaded
+    assert speech._timers == {}, "no voice release left to come IDLE_S later"
+
+
+def test_a_question_keeps_the_pin_of_a_voice_call_running_and_a_sentence_takes_none(card, monkeypatch):
+    """A clip or a sentence RUNNING keeps its pin; a sentence read aloud is a
+    step of the question (dispatch.question(voice=True)) and takes no pin."""
+    from app import speech
+    from app.rage import dispatch
+    card({"tts-omnivoice": 3_300, "parakeet-b70": 2_600}, extra_mib=1_000)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    monkeypatch.setattr(dispatch, "_harness", False)
+    released: list[str] = []
+    real = model_pins.release
+    monkeypatch.setattr(model_pins, "release", lambda h, *a, **k: (released.append(h), real(h, *a, **k)))
+    for h in list(speech._timers):
+        speech._timers.pop(h).cancel()
+    with speech.pinned(S, ["parakeet-b70"], "speech-input"):          # the clip is being transcribed
+        with dispatch.question(linger=0.0):
+            assert "speech-input" not in released, "a call running keeps its pin"
+    with speech.pinned(S, ["tts-omnivoice"]):
+        pass
+    with dispatch.question(linger=0.0, voice=True):
+        assert "speech" not in released, "the next sentence's claim takes no voice pin"
+    with dispatch.question(linger=0.0):
+        assert {"speech", "speech-input"} <= set(released)
+
+
+def test_with_a_question_s_chain_only_its_running_and_next_stages_stay(card, monkeypatch):
+    """Item 3 (operator, 2026-12-10; app/question_chain.py): a finished stage's model is no longer the
+    question's — it gives way, parked where admitted, else paged, in Belady's order over the chain's
+    next use. A model asked outside any chain stays as before."""
+    from app import question_chain
+    from app.rage import dispatch
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    card({})
+    question_chain.reset()
+    try:
+        enc, rr, chat, tts = ((S, m) for m in ("vega-qwen3-embedding-4b", "louise-rerank-nemotron-1b",
+                                               "louise-chat-35b", "tts-omnivoice"))
+        question_chain.step("user:augusto", "search", [(chat, None), (enc, None), (rr, None)],
+                            {"answer": [(chat, None)], "voice": [(tts, None)]})
+        question_chain.step("user:augusto", "answer", [(chat, None)], {"voice": [(tts, None)]})
+        with dispatch.searching():
+            for m in (enc, rr, (S, "a-model-of-no-chain")):
+                model_evict.question_asked(*m)
+            model_evict.before_load(S, "tts-omnivoice")
+        kw = got[-1]
+        assert kw["question"] is True and kw["preempt"] is True
+        assert set(kw["protect"]) == {chat, tts, (S, "a-model-of-no-chain")}, "the encoder and reranker are done"
+        assert kw["next_use"](enc) is None and kw["next_use"](tts) == 1
+    finally:
+        question_chain.reset()
+
+
+def test_the_chain_s_end_reload_keeps_the_voice_an_earlier_question_loaded(card, monkeypatch):
+    """Architecture's review of 71e8478e: the end's reload is Louise's own load (protect=()), and could stop
+    the text-to-speech model an earlier question loaded and this one meets next — a 13.6 s cold load for
+    the voice (#60). While a chain is live, a load that is no question's keeps its running and next stages."""
+    from app import question_chain
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 600 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    card({})
+    question_chain.reset()
+    try:
+        chat, tts, stt = ((S, m) for m in ("louise-chat-35b", "tts-omnivoice", "stt-tdt"))
+        question_chain.step("user:augusto", "heard", [(stt, None)])
+        question_chain.step("user:augusto", "answer", [(chat, None)], {"voice": [(tts, None)]})
+        with model_use.not_work():
+            model_evict.before_load(S, "stt-tdt")
+        assert got[-1]["question"] is False and got[-1]["preempt"] is False
+        assert tts in set(got[-1]["protect"]) and chat in set(got[-1]["protect"]), "the voice stays"
+    finally:
+        question_chain.reset()
+    with model_use.not_work():
+        model_evict.before_load(S, "stt-tdt")
+    assert not got[-1]["protect"], "no chain: Louise's own load keeps today's rule"

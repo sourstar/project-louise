@@ -19,7 +19,18 @@ case "$KIND" in --cause|--diagnostic) ;; *) echo "release-oom: --cause TEXT or -
 [ -n "$TEXT" ] || { echo "release-oom: say it in words"; exit 2; }
 HOLD=${HOLD:-/root/supervise/$NAME.hold}
 OOM_HOLD=${OOM_HOLD:-$(dirname "$HOLD")/$NAME.oom-hold}
-[ -e "$OOM_HOLD" ] || { echo "release-oom: no memory hold for $NAME ($OOM_HOLD)"; exit 2; }
+if [ ! -e "$OOM_HOLD" ]; then
+    # THE WORKER'S UPDATE KEEPER holds a pass in the collection's update.json
+    # (app/hold/update.py MEMORY_HOLD; 2026-12-10 04:08Z): lifted inside the
+    # worker's container, which holds the collection's state
+    WORKER=${WORKER_CONTAINER:-ix-louise-rag-worker-1}
+    if command -v docker >/dev/null 2>&1 && docker inspect "$WORKER" >/dev/null 2>&1; then
+        exec docker exec "$WORKER" python -m app.louise hold collection update "$NAME" \
+            --release-oom "${KIND#--}" --text "$TEXT"
+    fi
+    echo "release-oom: no memory hold for $NAME ($OOM_HOLD), and no worker container $WORKER to ask"
+    exit 2
+fi
 LOG=$(dirname "$OOM_HOLD")/oom-holds.log
 { echo "== released $(date -u +%FT%TZ) $NAME ${KIND#--}: $TEXT"; cat "$OOM_HOLD"; } >> "$LOG"
 rm -f "$OOM_HOLD"

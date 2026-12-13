@@ -28,8 +28,12 @@ def test_the_main_languages_are_the_largest_groups_holding_the_share():
         "the measured big4: en+fr+fi is 89 %, de takes it past 90 %"
     assert language_plan.main_of(GUTENBERG, 0.80) == ("en", "fr")
     assert language_plan.main_of(GUTENBERG, 1.0) == tuple(
-        g for g, _ in sorted(GUTENBERG.items(), key=lambda kv: -kv[1])
-        if g not in ("cjk", "other")), "1.0: every one-language group, as before"
+        x for g, _ in sorted(GUTENBERG.items(), key=lambda kv: -kv[1])
+        for x in (("ja", "ko", "zh") if g == "cjk" else () if g == "other" else (g,))), \
+        "1.0: every one-language group, and CJK's three where the cjk group is in the walk"
+    assert language_plan.main_of(GUTENBERG, 0.99) == (
+        "en", "fr", "fi", "de", "nl", "it", "es", "hu", "pt", "ja", "ko", "zh"), \
+        "extended (0.99, 2026-12-12): sv, el, da, no, ru — the very rare ones — left out"
 
 
 def test_a_mixed_group_counts_in_the_walk_and_is_never_a_main_language():
@@ -186,9 +190,13 @@ def test_an_unchanged_index_is_never_recounted(isolated_config, monkeypatch):
     assert language_plan.main_languages(c, 0.9) == ("en", "de")
     assert counted == [], "the cache holds while no index changed"
     monkeypatch.setattr(language_plan, "_MAIN_TTL_S", 0.0)
+    monkeypatch.setattr(language_plan, "_quiet_s", lambda: float("inf"))
     fts.index_books([("fr", 40 + n, _chunks(40 + n)) for n in range(40)], c)
+    assert language_plan.main_languages(c, 0.9) == ("en", "de"), \
+        "a changed index's count is served as it is (a question never counts it)"
+    assert language_plan.drain(10.0)
+    assert counted == [1], "and counted again off the question's path once its bound has passed"
     assert language_plan.main_languages(c, 0.9) == ("fr", "en")
-    assert counted == [1], "a changed index is recounted once its bound has passed"
 
 
 def test_quick_searches_only_the_query_s_language_and_english(isolated_config, monkeypatch):
@@ -210,3 +218,185 @@ def test_quick_searches_only_the_query_s_language_and_english(isolated_config, m
     with language_plan.quick(True):
         ran, asked = _search(monkeypatch, c, "whale hunt", "en")
     assert asked == [] and ran == [("en", "whale hunt")], "an English question: English alone, no translation"
+
+
+def test_quick_translates_into_no_language_the_collections_do_not_hold(isolated_config, monkeypatch):
+    """Operator, 2026-12-12: an Italian question to Normattiva (Italian
+    alone) waited 1-2 s for its English translation, which no index read —
+    "the useless translations shall be avoided"."""
+    c = collections_mod.default_collection()
+    fts.index_books([("it", n, _chunks(n, text="legge quadro")) for n in range(1, 6)], c)
+    with language_plan.quick(True):
+        ran, asked = _search(monkeypatch, c, "Parlami della legge n. 104", "it")
+    assert asked == [], "no translation: English is held by no index searched"
+    assert ran == [("it", "Parlami della legge n. 104")], "the Italian index, as typed"
+    language_plan.reset()
+    ran, asked = _search(monkeypatch, c, "Parlami della legge n. 104", "it")
+    assert asked == [] and ran == [("it", "Parlami della legge n. 104")], "Quality: the same"
+
+
+# ---- 2026-12-12: the language scope, CJK only where main, nothing not held ----
+
+class _Col:
+    def __init__(self, root, name, groups):
+        self.name, self.fts_dir, self.groups = name, root / name, groups
+        for g in groups:
+            (self.fts_dir / g).mkdir(parents=True, exist_ok=True)
+            (self.fts_dir / g / "meta.json").write_text("{}", encoding="utf-8")
+
+
+@pytest.fixture
+def scoped(isolated_config, tmp_path, monkeypatch):
+    counts = {"en": 900, "fr": 60, "de": 30, "sv": 4, "cjk": 5, "other": 1}
+    col = _Col(tmp_path, "g", list(counts))
+    monkeypatch.setattr(fts, "existing_groups", lambda c=None: list(counts))
+    monkeypatch.setattr(fts, "group_documents", lambda c=None: dict(counts))
+    monkeypatch.setattr(fts, "base_of", lambda c=None: c.fts_dir)
+    monkeypatch.setattr(fts, "group_languages", lambda g, c=None: {"cjk": ["zh"], "other": ["la"]}.get(g, [g]))
+    monkeypatch.setattr(language_plan, "_quiet_s", lambda: float("inf"))
+    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "it"))
+    asked: list = []
+    monkeypatch.setattr(language_plan, "_translations",
+                        lambda core, ask: (asked.append(sorted(ask)) or {t: core for t in ask}, "t"))
+    language_plan.reset()
+    yield col, asked
+    language_plan.reset()
+
+
+def test_the_scopes_main_extended_and_all(scoped):
+    """Operator, 2026-12-12: "main only, extended main (exclude only the very
+    rare languages), and all languages; limit the translations anyway to the
+    languages present in the selected collections". 1000 documents: en 90 %
+    is main; to 99 % fr and de join; sv (0.4 %), cjk (0.5 %, zh alone held)
+    and other (la) only under all."""
+    col, asked = scoped
+    for scope, want in (("main", ["en"]), ("extended", ["de", "en", "fr"]),
+                        ("all", ["de", "en", "fr", "la", "sv", "zh"]), (True, ["de", "en", "fr", "la", "sv", "zh"]),
+                        (False, ["en"])):
+        language_plan.reset()
+        asked.clear()
+        p = language_plan.plan("Chi era Garibaldi?", [col], True, every=scope)
+        assert asked == [want], (scope, asked)
+        assert p.scope == language_plan.scope_of(scope)
+    assert "ja" not in asked[0] and "ko" not in asked[0], "CJK's three never: zh alone is held"
+
+
+def test_cjk_is_translated_into_only_where_it_is_main(scoped, monkeypatch):
+    col, asked = scoped
+    monkeypatch.setattr(fts, "group_documents", lambda c=None: {"en": 50, "cjk": 45, "fr": 5,
+                                                                "de": 0, "sv": 0, "other": 0})
+    language_plan.reset()
+    language_plan.plan("Chi era Garibaldi?", [col], True)
+    assert asked == [["en", "zh"]], "the cjk group in the walk: its languages held, ja and ko not"
+
+
+def test_api_search_carries_speed_quick_and_the_scope(isolated_config, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import api, reading
+    seen = []
+    monkeypatch.setattr(api, "_run_search", lambda *a, **kw: seen.append(
+        (reading.quality_on(), language_plan._quick.get(), kw["all_languages"])) or {"hits": [], "timings": {}})
+    c = TestClient(api.app)
+    c.post("/api/search", json={"query": "q"})
+    c.post("/api/search", json={"query": "q", "speed": True, "quick": True, "all_languages": "extended"})
+    c.post("/api/search", json={"query": "q", "all_languages": True})
+    assert seen == [(True, False, False), (False, True, "extended"), (True, False, True)]
+    assert c.post("/api/search", json={"query": "q", "all_languages": "rare"}).status_code == 422
+
+
+def test_the_translation_model_translates_under_speed_too(isolated_config, monkeypatch):
+    """Operator, 2026-12-12: "The translation model is faster than the chat
+    model's translation thus it shall be used in both profiles"."""
+    from app import translate as mt
+    monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://mt")
+    with mt.speed(True):
+        assert mt.available()
+    with mt.speed(False):
+        assert mt.available()
+
+
+def test_the_plan_says_where_its_time_went(isolated_config, monkeypatch):
+    """München, 2026-12-12: "languages" was one number for the reading and
+    the translation in a row; each is now its own (`reading_ms`,
+    `translate_ms`, and the search's `languages_reading`/`_translation`)."""
+    import time as time_
+    c = collections_mod.default_collection()
+    _dominant(c)
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: time_.sleep(0.15) or llm.Reading([], q, "fr"))
+    monkeypatch.setattr(llm, "translate_query",
+                        lambda q, langs: time_.sleep(0.05) or {l: q for l in langs})
+    p = language_plan.plan("la baleine blanche", [c], True)
+    assert p.reading_ms >= 100 and 40 <= p.translate_ms < p.reading_ms, (p.reading_ms, p.translate_ms)
+    assert retrieval._plan_split(p) == {"languages_reading": p.reading_ms,
+                                        "languages_translation": p.translate_ms}
+    assert retrieval._plan_split(language_plan.plan("la baleine blanche", [c], False)) == {}
+
+
+def _fake_mt(monkeypatch, delay: float) -> list:
+    """The translation model, faked: every call it gets, and `delay` each."""
+    import time as time_
+    from app import translate as mt
+    calls: list = []
+    monkeypatch.setattr(mt, "available", lambda: True)
+    monkeypatch.setattr(mt, "languages", lambda: frozenset({"de", "en", "fr", "hu", "la"}))
+
+    def translate(items):
+        calls.append(sorted(code for _, code in items))
+        time_.sleep(delay)
+        return [f"[{code}] {text}" for text, code in items]
+    monkeypatch.setattr(mt, "translate", translate)
+    return calls
+
+
+@pytest.mark.parametrize("scope", ["main", "extended", "all"])
+@pytest.mark.parametrize("ahead", [False, True], ids=["chat model", "translation model"])
+def test_nothing_is_translated_into_a_language_no_selected_collection_holds(
+        isolated_config, monkeypatch, scope, ahead):
+    """Operator, 2026-12-12: "Translate only into languages the selected
+    collections hold" — in every scope, through the translation model or the
+    chat model, and a restriction naming a
+    language none holds asks for no translation at all."""
+    c = collections_mod.default_collection()
+    _dominant(c)
+    held = {"en", "de", "fr", "hu", "la"}
+    asked: list = []
+    if ahead:
+        calls = _fake_mt(monkeypatch, 0.0)
+    else:
+        calls = []
+        monkeypatch.setattr(llm, "translate_query",
+                            lambda q, langs: asked.append(sorted(langs)) or {l: q for l in langs})
+    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "it"))
+    language_plan._cache.clear()
+    p = language_plan.plan("la caccia alla balena", [c], True, every=scope)
+    every_asked = {l for call in calls + asked for l in call}
+    assert every_asked and every_asked <= held, every_asked
+    assert set(p.translations) <= held
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: llm.Reading(["ja"], q, "it"))
+    language_plan._cache.clear()
+    before = len(calls + asked)
+    p = language_plan.plan("la caccia alla balena, in giapponese", [c], True, every=scope)
+    assert p.translations == {}, p.translations
+    assert (calls + asked)[before:] == [], "nothing asked, not even a held language"
+
+
+def test_the_translation_is_asked_after_the_reading(isolated_config, monkeypatch):
+    """München, 2026-12-12 (node paused): beside MADLAD the chat model read
+    in 2.0 s where alone it reads in 0.9 (6.3 with MADLAD paged), and MADLAD
+    on the card translates a query in ~0.3 s: one after the other wins."""
+    import time as time_
+    from app import translate as mt
+    c = collections_mod.default_collection()
+    _dominant(c)
+    calls = _fake_mt(monkeypatch, 0.0)
+    order: list[str] = []
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: time_.sleep(0.05) or order.append("read") or llm.Reading([], q, "fr"))
+    real = mt.translate
+    monkeypatch.setattr(mt, "translate", lambda items: order.append("translate") or real(items))
+    p = language_plan.plan("la chasse à la baleine", [c], True)
+    assert order == ["read", "translate"] and calls == [["de", "en"]]
+    assert set(p.translations) == {"de", "en"}

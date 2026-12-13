@@ -44,6 +44,16 @@ MULTI-CORE: the parts are rewritten in the parse pool's spawned processes
 (`parallel.each_part`, the node profile's processes; a child the kernel
 kills does not end the pass); the build's thread only commits.
 
+AND `keys` (wikidata parser 4, the operator's "B", 2026-12-12;
+docs/notes/collection-fields.md D1): 09 §9.5 sorts a record's keys by
+bytes, and wikidata 3 wrote its own id first, then its classes in statement
+order. Parser 4 writes 3's line with its keys sorted (`carried_keys(keys,
+version)`, the plugin's), a pure function of the line. `keys` is outside
+`content_hash`, so the proof below is unchanged: the same uids, records_root
+and counts, every chunk and vector the predecessor's. The keys are found
+by walking the members before them (`_keys_span`), never by decoding a
+Wikidata entity's `extra`.
+
 THE STANDARD, NOT ADOPTED: a part rebuilt from a delta of its lines is 09
 §9.9's patch (app/share/patch.py), which a PEER applies to bytes it holds;
 the predecessor is not a peer's copy of this collection, and a patch per
@@ -88,7 +98,7 @@ class Result:
     carried: int = 0             # parts written by this run
     present: int = 0             # parts a run before this one wrote
     records: int = 0
-    rewritten: int = 0           # lines whose origin changed
+    rewritten: int = 0           # lines whose origin or keys changed
     bytes_before: int = 0
     bytes_after: int = 0
     seconds: float = 0.0
@@ -102,38 +112,87 @@ class Result:
 
 # ---- one line ---------------------------------------------------------------
 
-def rewrite_line(line: bytes, carry: Callable[[str, str], str]) -> tuple[bytes, str, str, bool]:
-    """`(the line with its origin replaced by carry(origin, native_id), its
-    uid, its content_hash, whether the origin changed)` — the value replaced
-    in the BYTES, every other byte as it was. Equal, by construction and by
-    test, to `canonical_line` of the decoded line with that origin: a JSON
-    string's encoding is its own whatever surrounds it. A line not in the
-    record line's fixed shape is decoded and re-encoded instead (the same
-    answer, slower)."""
+def rewrite_line(line: bytes, carry: Callable[[str, str], str],
+                 carry_keys: Callable[[list[str]], list[str]] | None = None) -> tuple[bytes, str, str, bool]:
+    """`(the line with its origin replaced by carry(origin, native_id) and
+    its keys by carry_keys(keys), its uid, its content_hash, whether either
+    changed)` — each value replaced in the BYTES, every other byte as it
+    was. Equal, by construction and by test, to `canonical_line` of the
+    decoded line with those values: a JSON value's compact encoding is its
+    own whatever surrounds it. A line not in the record line's fixed shape
+    is decoded and re-encoded instead (the same answer, slower)."""
     line = bytes(line).rstrip(b"\n")
     head = _HEAD.match(line)
     tail = _TAIL.search(line, max(0, len(line) - _TAIL_LEN))
-    at = line.rfind(_ORIGIN_KEY + b'"', 0, len(line) - _TAIL_LEN) if tail is not None else -1
-    if head is not None and tail is not None and at > 0:
-        enc = line[at + len(_ORIGIN_KEY):len(line) - _TAIL_LEN]
+    keys_at = _keys_span(line) if carry_keys is not None and head is not None else None
+    if head is not None and tail is not None and (carry_keys is None or keys_at is not None):
+        out, moved = line, False
+        if keys_at is not None:
+            a, b, old_keys = keys_at
+            new_keys = carry_keys(old_keys)
+            if new_keys != old_keys:
+                out, moved = line[:a] + _compact(new_keys) + line[b:], True
+        at = out.rfind(_ORIGIN_KEY + b'"', 0, len(out) - _TAIL_LEN)
+        enc = out[at + len(_ORIGIN_KEY):len(out) - _TAIL_LEN] if at > 0 else b""
         try:
-            origin = json.loads(enc)
+            origin = json.loads(enc) if at > 0 else None
         except ValueError:
             origin = None
         if isinstance(origin, str) and _enc(origin) == enc:
             uid, native_id = json.loads(head.group(1)), json.loads(head.group(2))
             new = carry(origin, native_id)
-            if new == origin:
-                return line, uid, tail.group(1).decode("ascii"), False
-            return (line[:at] + _ORIGIN_KEY + _enc(new) + line[len(line) - _TAIL_LEN:], uid,
-                    tail.group(1).decode("ascii"), True)
+            if new != origin:
+                out, moved = out[:at] + _ORIGIN_KEY + _enc(new) + out[len(out) - _TAIL_LEN:], True
+            return out, uid, tail.group(1).decode("ascii"), moved
+    # the slower road, from the line as it was read
     from app.pack import records as pack_records
     rec = pack_records.loads_line(line)
-    keys = list(rec)
+    names = list(rec)
     new = carry(rec["origin"], rec["native_id"])
-    out = json.dumps({k: (new if k == "origin" else rec[k]) for k in keys}, ensure_ascii=False,
-                     separators=(",", ":")).encode("utf-8")
-    return out, rec["uid"], rec["content_hash"], new != rec["origin"]
+    keys = carry_keys(list(rec["keys"] or [])) if carry_keys is not None else rec["keys"]
+    out = json.dumps({k: (new if k == "origin" else keys if k == "keys" else rec[k]) for k in names},
+                     ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return out, rec["uid"], rec["content_hash"], (new != rec["origin"] or keys != rec["keys"])
+
+
+#: what follows `keys` in every record line's shape (09 §9.5's order)
+_SECTIONS_KEY = b',"sections":'
+_DECODER = json.JSONDecoder()
+
+
+def _keys_span(line: bytes) -> tuple[int, int, list[str]] | None:
+    """`(start, end, value)` of the line's top-level `keys` in its bytes,
+    found by walking the members before it (09 §9.5: uid … subjects, keys,
+    then sections) — never decoding `sections` or `extra`, a Wikidata
+    entity's whole JSON. None where the line is not in that shape or the
+    value's compact encoding is not its bytes: the caller then decodes the
+    whole line."""
+    cut = line.find(_SECTIONS_KEY)
+    if cut < 0 or not line.startswith(b"{"):
+        return None
+    try:
+        head = line[:cut].decode("utf-8")
+        i = 1
+        while i < len(head) and head[i] == '"':
+            name, j = json.decoder.scanstring(head, i + 1)
+            if j >= len(head) or head[j] != ":":
+                return None
+            value, k = _DECODER.raw_decode(head, j + 1)
+            if name == "keys":
+                if k != len(head) or not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                    return None
+                start = len(head[:j + 1].encode("utf-8"))
+                return (start, cut, value) if _compact(value) == line[start:cut] else None
+            if k >= len(head) or head[k] != ",":
+                return None
+            i = k + 1
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return None
+
+
+def _compact(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def _enc(s: str) -> bytes:
@@ -146,18 +205,24 @@ _carriers: dict[tuple[str, int, int], Any] = {}
 
 
 def _carrier(plugin_id: str, to_version: int, from_version: int):
+    """`(origin carry, keys carry or None)` for the plugin at `to_version`
+    taking lines `from_version` wrote: `carried_origin`, and `carried_keys`
+    where the plugin declares it (wikidata 3 -> 4 sorts them, 09 §9.5)."""
     key = (plugin_id, int(to_version), int(from_version))
     if key not in _carriers:
         from app import collections as collections_mod
         plugin = collections_mod.plugin_at(collections_mod.PLUGIN_REGISTRY[plugin_id], int(to_version))
         fn = getattr(plugin, "carried_origin", None)
-        _carriers[key] = lambda origin, native_id: _checked(fn(origin, native_id, int(from_version)), origin)
+        fk = getattr(plugin, "carried_keys", None)
+        _carriers[key] = (
+            lambda origin, native_id: _checked(fn(origin, native_id, int(from_version)), "origin", origin),
+            (lambda keys: _checked(fk(keys, int(from_version)), "keys", keys)) if callable(fk) else None)
     return _carriers[key]
 
 
-def _checked(got: str | None, origin: str) -> str:
+def _checked(got, what: str, old):
     if got is None:
-        raise CarryRefused(f"the plugin does not carry the origin {origin!r}: its line is parsed, not carried")
+        raise CarryRefused(f"the plugin does not carry the {what} {old!r}: its line is parsed, not carried")
     return got
 
 
@@ -171,7 +236,7 @@ def carry_part(src: str, dst: str, plugin_id: str, to_version: int, from_version
     from . import records as hold_records
     from . import shard as shard_mod
     t0 = time.monotonic()
-    carried = _carrier(plugin_id, to_version, from_version)
+    carried, carried_keys = _carrier(plugin_id, to_version, from_version)
     # THE RUNS THE SOURCE'S LINES NAME (a dated origin's `<…>/<run>/…`; a
     # keyed one names none): the parent holds each part to the run the
     # target's Codex names, so a part read in another run never takes its place
@@ -191,14 +256,16 @@ def carry_part(src: str, dst: str, plugin_id: str, to_version: int, from_version
     changed, example = 0, None
     for k in range(len(index.frames)):
         for line in pack_records.read_frame(Path(src), index, k):
-            new, uid, ch, moved = rewrite_line(line, carry)
+            new, uid, ch, moved = rewrite_line(line, carry, carried_keys)
             lines.append(new)
             uids.append(uid)
             hashes.append(ch)
             if moved:
                 changed += 1
                 if example is None:
-                    example = (uid, pack_records.loads_line(line)["origin"], pack_records.loads_line(new)["origin"])
+                    a, b = pack_records.loads_line(line), pack_records.loads_line(new)
+                    example = (uid, *next(((a[k], b[k]) for k in ("origin", "keys") if a[k] != b[k]),
+                                          (a["origin"], b["origin"])))
     if uids != list(index.uids):
         raise CarryRefused(f"{src}: its lines' uids are not its index's, in order")
     if len(set(uids)) != len(uids):
@@ -389,7 +456,8 @@ def carry(root, to_ref: str, from_ref: str, *, workers: int | None = None, dry_r
         free = shutil.disk_usage(dst_dir if dst_dir.exists() else dst_dir.parent).free
         log(f"[records carry] {to_name}: would carry {len(tasks):,} part(s), {out.records:,} record(s), "
             f"{out.bytes_before / 2**30:.1f} GiB, from {from_name}'s snapshot {snap.snapshot_id} (parser "
-            f"{from_v} -> {to_v}: `origin` rewritten, every other byte taken); {free / 2**30:.1f} GiB free at "
+            f"{from_v} -> {to_v}: `origin` and `keys` as parser {to_v} writes them, every other byte taken); "
+            f"{free / 2**30:.1f} GiB free at "
             f"{dst_dir}; nothing written")
         out.snapshot = {"from": snap.snapshot_id, "free": free}
         return out
@@ -458,7 +526,7 @@ def carry(root, to_ref: str, from_ref: str, *, workers: int | None = None, dry_r
             f"run it again to continue")
         return out
     log(f"[records carry] {to_name}: {len(tasks):,} part(s), {out.records:,} record(s), {out.rewritten:,} "
-        f"origin(s) rewritten, {out.carried:,} written and {out.present:,} already in place in "
+        f"line(s) rewritten, {out.carried:,} written and {out.present:,} already in place in "
         f"{out.seconds:.0f} s; {out.bytes_before / 2**30:.2f} -> {out.bytes_after / 2**30:.2f} GiB")
     rec.write_validation(root, to_name)
     if snapshot:
@@ -516,7 +584,7 @@ def _write_marker(root: Path, to_name: str, src, to, snap, out: Result) -> None:
             "parser": {"from": src.parser.version, "to": to.parser.version},
             "parts": out.parts, "records": out.records, "rewritten": out.rewritten,
             "proven": "every part: the same uids in the same order, records_root, records and chunks; "
-                      "every other key of every line taken byte for byte", "done": True}
+                      "every key of every line but `origin` and `keys` taken byte for byte", "done": True}
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(body, sort_keys=True), encoding="utf-8")
     os.replace(tmp, p)

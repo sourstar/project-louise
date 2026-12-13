@@ -65,7 +65,10 @@ TOOLS: list[dict[str, Any]] = [
          "translate": {"type": "boolean", "default": False,
                        "description": "true: the query's translations into the languages held are "
                                       "searched too, as the Ask page searches"},
-         "all_languages": {"type": "boolean", "default": False}}}},
+         "all_languages": {"type": ["boolean", "string"], "enum": [False, True, "main", "extended", "all"],
+                           "default": False,
+                           "description": "the language scope: main (default), extended (all but the very "
+                                          "rare languages) or all; true is all"}}}},
     {"name": "louise_lookup",
      "description": "A fact by key from a reference source: one canonical id "
                     "(<namespace>:<id>, e.g. hgnc:1101), the row that owns it, every column, "
@@ -135,7 +138,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> Any:
                               filters=args.get("filters"), limit=int(args.get("limit") or results.DEFAULT_LIMIT),
                               rerank_depth=int(args.get("rerank_depth") or results.DEFAULT_DEPTH),
                               as_of=args.get("as_of"), freshness=bool(args.get("freshness")),
-                              translate=bool(args.get("translate")), all_languages=bool(args.get("all_languages")),
+                              translate=bool(args.get("translate")), all_languages=_scope(args.get("all_languages")),
                               annotations=args.get("annotations"), history=bool(args.get("history")),
                               kind=str(args.get("kind") or "auto"))
     if name == "louise_lookup":
@@ -239,3 +242,8 @@ def serve_stdio(inp=None, out=None, *, call: Callable[[str, dict[str, Any]], Any
     from app import query_trace
     query_trace.flush()
     return 0
+
+
+def _scope(value):
+    """The MCP tool's `all_languages`: a bool, or a scope's name."""
+    return value if value in ("main", "extended", "all") else bool(value)

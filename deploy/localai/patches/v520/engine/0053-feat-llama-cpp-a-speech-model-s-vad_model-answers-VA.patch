@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:23:52 +0000
+Subject: [PATCH] feat(llama-cpp): a speech model's vad_model answers VAD
+ beside it
+
+A Parakeet model (a recognizer or a diarizer) may name a Silero VAD GGUF
+as vad_model, as it names its diarizer and speaker encoder. The VAD model
+is held beside the others, in CPU memory, and VAD is answered as for a
+Silero VAD model loaded alone, at silero-vad's defaults. So one model
+answers AudioTranscription, Diarize and VAD from one process:
+
+    backend: llama-cpp
+    known_usecases: [transcript, diarization, vad]
+    options: [diarization_model:<diarizer>.gguf, vad_model:<silero>.gguf]
+
+Where this differs from parakeet-cpp: there, vad_model also cuts the
+transcription by voice activity (it implies vad: true), and VAD uses
+libparakeet's own cut. Here the transcription is not cut, and the load's
+log says so; VAD gives silero-vad's segments. vad: true stays refused by
+name, vad_component is refused as a bundle component, and vad_threshold
+and the other tuning of parakeet-cpp's cut are logged as not used. A
+vad_model that is not a Silero VAD GGUF fails the load and names it.
+
+Checked end to end over gRPC, CPU: with a recognizer, its diarizer and a
+vad_model, VAD gives silero-vad's segments on two clips (23.6 s and
+700 s), and AudioTranscription and Diarize give the same answers as
+without it; the refusals above. The speech-to-text end-to-end checks
+still pass (40). transcribe_reply_test and diarize_reply_test pass.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/diarize_model.h         |  4 +--
+ backend/cpp/llama-cpp/diarize_reply.h         |  8 +++--
+ backend/cpp/llama-cpp/grpc-server.cpp         | 24 ++++++++++++--
+ backend/cpp/llama-cpp/transcribe_reply.h      | 32 ++++++++++++-------
+ .../cpp/llama-cpp/transcribe_reply_test.cpp   | 10 ++++--
+ 5 files changed, 57 insertions(+), 21 deletions(-)
+
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+index 9c4beac..1067677 100644
+--- a/backend/cpp/llama-cpp/diarize_model.h
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -24,8 +24,8 @@
+ // request holds them all under the one lock; a model may be absent.
+ //
+ // Or a Silero VAD model (common/vad.h, a GGUF of architecture "silero_vad"),
+-// held alone: its weights are small and stay in CPU memory, so it neither
+-// parks nor needs a context; it answers VAD.
++// held alone or beside the others (vad_model): its weights are small and stay
++// in CPU memory, so it neither parks nor needs a context; it answers VAD.
+ //
+ // No gRPC here: grpc-server.cpp maps the outcomes to codes.
+ #pragma once
+diff --git a/backend/cpp/llama-cpp/diarize_reply.h b/backend/cpp/llama-cpp/diarize_reply.h
+index 466d3c0..271b150 100644
+--- a/backend/cpp/llama-cpp/diarize_reply.h
++++ b/backend/cpp/llama-cpp/diarize_reply.h
+@@ -151,14 +151,16 @@ inline int diarize_distinct_speakers(const std::vector<diarize_segment> & segs)
+ // on it (UNIMPLEMENTED: the same answer every time).
+ inline constexpr const char * DIARIZER_ONLY =
+     "llama-cpp: the loaded model is a speaker diarization model, it answers Diarize only "
+-    "(and VoiceEmbed and VoiceVerify with a speaker_model, AudioTranscription with an asr_model)";
++    "(and VoiceEmbed and VoiceVerify with a speaker_model, AudioTranscription with an asr_model, VAD with a "
++    "vad_model)";
+ 
+ // The same for a speech recognition model (a parakeet TDT file): it answers
+ // AudioTranscription, Diarize with a diarization_model, VoiceEmbed and
+-// VoiceVerify with a speaker_model, and nothing else.
++// VoiceVerify with a speaker_model, VAD with a vad_model, and nothing else.
+ inline constexpr const char * RECOGNIZER_ONLY =
+     "llama-cpp: the loaded model is a speech recognition model, it answers AudioTranscription only "
+-    "(and Diarize with a diarization_model, VoiceEmbed and VoiceVerify with a speaker_model)";
++    "(and Diarize with a diarization_model, VoiceEmbed and VoiceVerify with a speaker_model, VAD with a "
++    "vad_model)";
+ 
+ // The answer of Diarize when the loaded model is not a diarization model.
+ inline constexpr const char * NOT_A_DIARIZER =
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index a8ae05e..ac27761 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -4328,6 +4328,7 @@ public:
+             const std::string diar_path    = recognizer ? companion(speech_opts.diarization_model) : params.model.path;
+             const std::string asr_path     = recognizer ? params.model.path : companion(speech_opts.asr_model);
+             const std::string speaker_path = companion(speaker_opts.model);
++            const std::string vad_path     = companion(speech_opts.vad_model);
+             const llama_model_params   mparams = common_model_params_to_llama(params);
+             const llama_context_params cparams = common_context_params_to_llama(params);
+             std::string err;
+@@ -4367,6 +4368,18 @@ public:
+ #else
+                 loaded = llama_grpc::diarize_outcome::failed;
+                 err = "speaker_model needs a llama.cpp with the voicedetect architecture (common/speaker.h)";
++#endif
++            }
++            if (loaded == llama_grpc::diarize_outcome::ok && !vad_path.empty()) {
++#if LOCALAI_HAS_VAD
++                vad_opts = llama_grpc::vad_options(); // silero-vad's defaults
++                loaded = diarizer.load_vad(vad_path, params.cpuparams.n_threads, err);
++                if (loaded != llama_grpc::diarize_outcome::ok) {
++                    err = "vad_model " + vad_path + ": " + err;
++                }
++#else
++                loaded = llama_grpc::diarize_outcome::failed;
++                err = "vad_model needs a llama.cpp with Silero VAD (common/vad.h)";
+ #endif
+             }
+             if (loaded != llama_grpc::diarize_outcome::ok) {
+@@ -4408,6 +4421,10 @@ public:
+                 answers += diarizer.has_diarizer() ? ", naming registered voices, VoiceEmbed and VoiceVerify"
+                                                    : ", VoiceEmbed and VoiceVerify";
+             }
++            if (diarizer.has_vad()) {
++                with += ", with the voice activity model " + vad_path;
++                answers += ", VAD (silero-vad's cut at its defaults; the transcription is not cut by it)";
++            }
+             LOG_INF("%s loaded: %s%s: it answers %s\n", recognizer ? "speech recognition model" : "speaker diarization model",
+                     params.model.path.c_str(), with.c_str(), answers.c_str());
+             for (const std::string & key : speech_opts.ignored) {
+@@ -7757,15 +7774,16 @@ public:
+ 
+     // VAD: the speech segments of 16 kHz mono samples, by a Silero VAD model, answered as LocalAI's silero-vad
+     // backend answers for the same weights: silero-vad-go's windows and cut, the load's threshold,
+-    // min_silence_duration_ms and speech_pad_ms, the segments in seconds, an end of 0 for speech still open when the
+-    // audio ends. Requests run one at a time.
++    // min_silence_duration_ms and speech_pad_ms (silero-vad's defaults beside a speech model), the segments in
++    // seconds, an end of 0 for speech still open when the audio ends. Requests run one at a time.
+     grpc::Status VAD(ServerContext* context, const backend::VADRequest* request, backend::VADResponse* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+ #if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_VAD
+-        if (!loaded_vad) {
++        // a VAD model, or one held beside a speech model (vad_model)
++        if (!loaded_vad && !(loaded_diarizer && diarizer.has_vad())) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_VAD);
+         }
+         const size_t n = (size_t) request->audio_size();
+diff --git a/backend/cpp/llama-cpp/transcribe_reply.h b/backend/cpp/llama-cpp/transcribe_reply.h
+index b6001d7..9393ca5 100644
+--- a/backend/cpp/llama-cpp/transcribe_reply.h
++++ b/backend/cpp/llama-cpp/transcribe_reply.h
+@@ -440,6 +440,7 @@ inline constexpr const char * NOT_STREAMING =
+ struct speech_options {
+     std::string              diarization_model; // beside a recognizer (a path, relative to the models directory)
+     std::string              asr_model;         // beside a diarizer
++    std::string              vad_model;         // beside either: a Silero VAD model that answers VAD
+     int                      segment_gap_frames = 0; // segment_gap_threshold, encoder frames; 0: off
+     std::vector<std::string> ignored;           // read, not used here: logged
+ };
+@@ -479,9 +480,12 @@ inline bool has_prefix(const std::vector<std::string> & opts, const std::string
+ 
+ // Reads the speech options of a "parakeet" model's load (the speaker ones are
+ // speaker_naming.h's). recognizer: the loaded file is a speech recognizer, else
+-// a diarizer. What this backend does not compute yet is refused by name, never
+-// dropped: voice activity detection (vad: true, vad_model, vad_component), the
+-// word filter (guard_*), the bundle GGUF's components and a sound-event model.
++// a diarizer. vad_model names a Silero VAD model held beside it, which answers
++// VAD as silero-vad does; unlike parakeet-cpp's, it does not cut the
++// transcription. What this backend does not compute yet is refused by name,
++// never dropped: the transcription cut by voice activity (vad: true,
++// vad_component), the word filter (guard_*), the bundle GGUF's components and a
++// sound-event model.
+ // The dynamic batcher's two settings and diarization_latency (the streaming
+ // diarizer's) change no answer here, where requests run one at a time and
+ // nothing streams: they are read and logged. segment_gap_threshold must be a
+@@ -494,6 +498,7 @@ inline std::string speech_options_parse(const std::vector<std::string> & opts, b
+     bool present = false;
+     o.diarization_model = option(opts, "diarization_model", present);
+     o.asr_model         = option(opts, "asr_model", present);
++    o.vad_model         = option(opts, "vad_model", present);
+     if (recognizer && !o.asr_model.empty()) {
+         return "llama-cpp: asr_model names a speech recognizer for a diarization model, and this model is a speech "
+                "recognizer itself";
+@@ -519,14 +524,13 @@ inline std::string speech_options_parse(const std::vector<std::string> & opts, b
+             return "llama-cpp: option vad: \"" + vad + "\" is not a boolean";
+         }
+         if (on) {
+-            return "llama-cpp: vad: voice activity detection is not yet served by this backend's speech recognizer";
++            return "llama-cpp: vad: cutting the transcription by voice activity is not served by this backend's speech "
++                   "recognizer; vad_model answers VAD beside it";
+         }
+     }
+-    for (const char * key : { "vad_model", "vad_component" }) {
+-        if (!option(opts, key, present).empty()) {
+-            return std::string("llama-cpp: ") + key + ": voice activity detection is not yet served by this backend's "
+-                   "speech recognizer";
+-        }
++    if (!option(opts, "vad_component", present).empty()) {
++        return "llama-cpp: vad_component names a component of a bundle GGUF, which this backend does not read; give "
++               "the VAD model's own file as vad_model";
+     }
+     std::string key;
+     if (has_prefix(opts, "guard_", key)) {
+@@ -546,8 +550,14 @@ inline std::string speech_options_parse(const std::vector<std::string> & opts, b
+             o.ignored.push_back(k);
+         }
+     }
+-    if (has_prefix(opts, "vad_", key)) {
+-        o.ignored.push_back(key);
++    // the tuning of parakeet-cpp's own cut (vad_threshold, vad_min_pause, ...): no transcription is cut here
++    for (const std::string & opt : opts) {
++        const size_t      colon = opt.find(':');
++        const std::string k     = colon == std::string::npos ? "" : asr_trim(opt.substr(0, colon));
++        if (k.compare(0, 4, "vad_") == 0 && k != "vad_model" && !asr_trim(opt.substr(colon + 1)).empty()) {
++            o.ignored.push_back(k);
++            break;
++        }
+     }
+     out = o;
+     return "";
+diff --git a/backend/cpp/llama-cpp/transcribe_reply_test.cpp b/backend/cpp/llama-cpp/transcribe_reply_test.cpp
+index 6f2d5a2..c0fe05e 100644
+--- a/backend/cpp/llama-cpp/transcribe_reply_test.cpp
++++ b/backend/cpp/llama-cpp/transcribe_reply_test.cpp
+@@ -197,6 +197,12 @@ static void test_options() {
+     CHECK(e.empty() && o.segment_gap_frames == 0 && o.diarization_model.empty(), "a negative gap is off");
+     e = speech_options_parse({ "asr_model:tdt.gguf" }, false, o);
+     CHECK(e.empty() && o.asr_model == "tdt.gguf", "a diarizer's recognizer");
++    // a VAD model beside either: served, and not taken for a tuning of parakeet-cpp's cut
++    e = speech_options_parse({ "vad_model: silero.gguf", "vad_min_pause:0.2" }, true, o);
++    CHECK(e.empty() && o.vad_model == "silero.gguf" && o.ignored.size() == 1 && o.ignored[0] == "vad_min_pause",
++          "vad_model beside a recognizer: %s", e.c_str());
++    e = speech_options_parse({ "vad_model:silero.gguf" }, false, o);
++    CHECK(e.empty() && o.vad_model == "silero.gguf" && o.ignored.empty(), "vad_model beside a diarizer");
+ 
+     struct refusal {
+         std::vector<std::string> opts;
+@@ -207,8 +213,8 @@ static void test_options() {
+         { { "segment_gap_threshold:1.5" }, true, "segment_gap_threshold \"1.5\"" },
+         { { "segment_gap_threshold:" }, true, "segment_gap_threshold \"\"" },
+         { { "vad:ture" }, true, "option vad: \"ture\" is not a boolean" },
+-        { { "vad:true" }, true, "vad: voice activity" },
+-        { { "vad_model:silero.gguf" }, true, "vad_model: voice activity" },
++        { { "vad:true" }, true, "vad: cutting the transcription" },
++        { { "vad_component:vad" }, true, "vad_component names a component of a bundle GGUF" },
+         { { "guard_min_local_conf:0.5" }, true, "guard_min_local_conf: the word filter" },
+         { { "asr_component:asr" }, true, "asr_component names a component" },
+         { { "sound_model:ced.gguf" }, true, "sound_model:" },
+-- 
+2.43.0
+

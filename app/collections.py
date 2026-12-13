@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config, vector_place
-from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, met, neuris, normattiva, pubmed,
-                      step, wikidata, wikipedia, wikisource)
+from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, louvre, met, neuris, normattiva,
+                      pubmed, step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -31,6 +31,8 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
     "legi": legi.SOURCE,
+    # the Louvre's notices; its pictures origin-only (docs/notes/louvre.md, 04 §4.4)
+    "louvre": louvre.SOURCE,
     # The Met's Open Access: metadata and images (docs/notes/image-collections.md)
     "met": met.SOURCE,
     "neuris": neuris.SOURCE,
@@ -384,6 +386,39 @@ def reranker_for(collection) -> RerankRecipe | None:
     if own is not None:
         return own
     return RerankRecipe(url=config.RERANK_URL) if config.RERANK_URL else None
+
+
+def reranker_used(collection, *, speed: bool | None = None) -> RerankRecipe | None:
+    """The reranker THIS request ranks `collection` with: its own
+    (`reranker_for`), or under the reader's SPEED the stand-in platform.toml
+    `[ask] speed_rerank` names for that model (operator, 2026-12-13: "use bge
+    reranker in speed mode"). `speed` None reads the request's Quality/Speed
+    choice (`reading.quality_on`, the one flag every Ask path sets).
+
+    The stand-in is asked on the SAME server and API, in its own window (the
+    class default, 2,048 of its tokens: bge's context of 2,560 holds it with
+    the query; the collection's window is counted in its own model's
+    tokens). Its calibration stays and names the model it was fitted for, so
+    a list reranked by the stand-in is merged by rank and the search says why
+    (`retrieval._relevance_merge_withheld`). Speed never adds a reranker
+    where a collection has none, and a model the table does not name keeps
+    its own."""
+    own = reranker_for(collection)
+    if own is None or not own.model:
+        return own
+    if speed is None:
+        from .reading import quality_on
+        speed = not quality_on()
+    if not speed:
+        return own
+    from . import platform_config
+    stand_in = platform_config.seen().ask.speed_stand_in(own.model)
+    if not stand_in or stand_in == own.model:
+        return own
+    url = own.url
+    if model_named_by(url) == own.model:    # a model container's URL names its model
+        url = url.replace(f"/upstream/{own.model}", f"/upstream/{stand_in}", 1)
+    return RerankRecipe(url=url, api=own.api, model=stand_in, calibration=own.calibration)
 
 
 def recipe_for(collection) -> EmbedRecipe:

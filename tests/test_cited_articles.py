@@ -70,7 +70,7 @@ def test_the_search_answer_carries_the_article_as_a_fact_never_a_hit(versioned):
     assert len(pinned) == 1 and "a) dai set" in pinned[0]["fields"]["testo"]
     assert all("~art" not in str(h.get("chunk_id", "")) for h in result["hits"])
     msg = retrieval.build_answer_messages(Q, result)[1]["content"]
-    assert "[reference]" in msg and "a) dai set" in msg
+    assert "REFERENCE FACT:" in msg and "a) dai set" in msg
 
 
 def test_a_long_article_is_cut_and_the_cut_said(monkeypatch):

@@ -150,9 +150,28 @@ class AskConfig:
     gutenberg's en, fr, fi, de (92 % of the books); measured offline,
     translating into those alone beat all nineteen (descriptive MRR 0.231
     → 0.245, R@50 0.605 → 0.630; docs/notes/one-language-per-work.md).
-    1.0 is every language with an index of its own, as before."""
+    1.0 is every language with an index of its own, as before.
+
+    `extended_share` (added 2026-12-12, operator: "extended main (exclude
+    only the very rare languages)"): the same walk to this share, the
+    reader's EXTENDED scope; 0.99 leaves out the languages that together
+    hold the last 1 % of a collection's documents.
+
+    `speed_rerank` (added 2026-12-13, operator: "use bge reranker in speed
+    mode"): under the reader's SPEED, a collection reranked by a model this
+    table names is reranked by the model it maps to, on the same server and
+    API (`collections.reranker_used`). The default undoes the trade of
+    2026-11-11 for Speed alone: Nemotron-1B was chosen over bge for its
+    quality at +0.3–0.7 s a list. A model it does not name keeps its own
+    (pubmed's MedCPT is faster than bge already); `{}` swaps nothing."""
     latency_budget_ms: int = 8000
     translate_share: float = 0.90
+    extended_share: float = 0.99
+    speed_rerank: tuple[tuple[str, str], ...] = (("louise-rerank-nemotron-1b", "louise-rerank-bge"),)
+
+    def speed_stand_in(self, model: str | None) -> str | None:
+        """The model Speed reranks with in `model`'s place; None: its own."""
+        return dict(self.speed_rerank).get(model) if model else None
 
 
 @dataclass(frozen=True)
@@ -204,6 +223,13 @@ class ModelsConfig:
     #: Unset: no picture is described here, and nothing falls back to a chat
     #: model, which may not read images at all.
     image_to_text: str | None = None
+    #: `speaker` (added 2026-12-09, operator: "Build step 2"): the speaker
+    #: encoder that tells which enrolled reader asked a spoken question
+    #: (docs/notes/speechbrain-stt-and-speaker-id.md §3.3; app/speaker.py), on
+    #: CHAT_URL's model server through LocalAI's `POST /v1/voice/embed`.
+    #: Unset: speaker recognition is off — nothing is offered, called or
+    #: logged, and the page says so in plain words where asked.
+    speaker: str | None = None
     #: HOW A LOAD THAT DOES NOT FIT THE CARD GETS ITS ROOM (added 2026-11-24,
     #: operator: "Extend page instead of unload to the dense models").
     #: "unload", the rule since 2026-11-16: the model with the oldest real use
@@ -350,6 +376,24 @@ class SpeechConfig:
     wake_name: str | None = None
 
 
+@dataclass(frozen=True)
+class SpeakerConfig:
+    """`[speaker]` (added 2026-12-09; docs/notes/speechbrain-stt-and-speaker-id.md
+    §3.3): the bounds speaker recognition decides with, cosines of L2-normalised
+    voice vectors. PROVISIONAL, all three, favouring "unknown": the household
+    measurement (§3.3 item 8) sets `threshold` and `margin` for at most 1 %
+    wrong names. `threshold`: the best enrolled voice's cosine a name needs;
+    `margin`: how far it must beat the second; `enrol_min`: an enrolment clip
+    under this cosine to the clips' mean is refused (another voice, or noise).
+    Which model encodes is `[models] speaker`."""
+    threshold: float = 0.60
+    margin: float = 0.10
+    enrol_min: float = 0.70
+
+
+SPEAKER_KEYS = ("threshold", "margin", "enrol_min")
+
+
 SPEECH_KEYS = ("stt_model", "vad_model", "tts_model", "tts_voice", "admin_voices", "synthetic_voices",
                "tts_steps", "wake_name")
 #: `[speech] tts_steps`: the range a synthesis is asked for (the model's
@@ -472,6 +516,7 @@ class PlatformConfig:
     models: ModelsConfig = ModelsConfig()
     modes: ModesConfig = ModesConfig()
     speech: SpeechConfig = SpeechConfig()
+    speaker: SpeakerConfig = SpeakerConfig()
     certifier: CertifierConfig = CertifierConfig()
     deposit: DepositConfig = DepositConfig()
     peers: PeersConfig = PeersConfig()
@@ -824,13 +869,25 @@ def _load_one(path: Path) -> PlatformConfig:
     ask_raw = raw.get("ask", {}) or {}
     if not isinstance(ask_raw, dict):
         raise schedule_mod.ScheduleError("ask must be a table")
-    share = ask_raw.get("translate_share", AskConfig().translate_share)
-    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+    shares = {}
+    for name in ("translate_share", "extended_share"):
+        share = ask_raw.get(name, getattr(AskConfig(), name))
+        if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+            raise schedule_mod.ScheduleError(
+                f"ask.{name}: a share of documents, 0 < share <= 1, got {share!r} (07 §7.8)")
+        shares[name] = float(share)
+    speed_raw = ask_raw.get("speed_rerank")
+    if speed_raw is None:
+        speed_rerank = AskConfig().speed_rerank
+    elif isinstance(speed_raw, dict) and all(
+            isinstance(k, str) and k and isinstance(v, str) and v for k, v in speed_raw.items()):
+        speed_rerank = tuple(sorted(speed_raw.items()))
+    else:
         raise schedule_mod.ScheduleError(
-            f"ask.translate_share: a share of documents, 0 < share <= 1, got {share!r} (07 §7.8)")
+            f"ask.speed_rerank: a table of reranker models, each to the model Speed uses in its "
+            f"place ({{\"louise-rerank-nemotron-1b\" = \"louise-rerank-bge\"}}), got {speed_raw!r} (07 §7.8)")
     ask = AskConfig(latency_budget_ms=_positive_int(
-        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms),
-        translate_share=float(share))
+        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), speed_rerank=speed_rerank, **shares)
 
     web_raw = raw.get("web", {}) or {}
     if not isinstance(web_raw, dict):
@@ -849,7 +906,7 @@ def _load_one(path: Path) -> PlatformConfig:
         if not isinstance(models_raw.get(key, True), bool):
             raise schedule_mod.ScheduleError(
                 f"models.{key} is true or false, got {models_raw[key]!r} (07 §7.8)")
-    for key in ("chat", "translate", "chat_large", "chat_small", "image_to_text"):
+    for key in ("chat", "translate", "chat_large", "chat_small", "image_to_text", "speaker"):
         if models_raw.get(key) is not None and not isinstance(models_raw[key], str):
             raise schedule_mod.ScheduleError(
                 f"models.{key} is a model name, got {models_raw[key]!r} (07 §7.8)")
@@ -868,10 +925,12 @@ def _load_one(path: Path) -> PlatformConfig:
         page_over_gib=_positive_int(models_raw, "page_over_gib", ModelsConfig().page_over_gib),
         chat_large=(models_raw.get("chat_large") or "").strip() or None,
         chat_small=(models_raw.get("chat_small") or "").strip() or None,
-        image_to_text=(models_raw.get("image_to_text") or "").strip() or None)
+        image_to_text=(models_raw.get("image_to_text") or "").strip() or None,
+        speaker=(models_raw.get("speaker") or "").strip() or None)
     modes = _modes(raw.get("modes", {}) or {})
 
     speech = _speech(raw.get("speech", {}) or {})
+    speaker = _speaker(raw.get("speaker", {}) or {})
 
     cert_raw = raw.get("certifier", {}) or {}
     if not isinstance(cert_raw, dict):
@@ -964,6 +1023,7 @@ def _load_one(path: Path) -> PlatformConfig:
                           models=models,
                           modes=modes,
                           speech=speech,
+                          speaker=speaker,
                           title=title_raw.strip(),
                           fetch_identity=fetch_identity_raw,
                           certifier=certifier,
@@ -1052,6 +1112,21 @@ def _speech(raw: Any) -> SpeechConfig:
     synthetic_voices(raw.get("admin_voices"), "admin_voices")
     tts_steps(raw.get("tts_steps"))
     return SpeechConfig(**{k: raw[k].strip() for k in raw})
+
+
+def _speaker(raw: Any) -> SpeakerConfig:
+    """`[speaker]`, checked at load: a misspelt bound would leave the default
+    in force and nobody told why."""
+    if not isinstance(raw, dict):
+        raise schedule_mod.ScheduleError("[speaker] is a table (07 §7.8)")
+    unknown = sorted(set(raw) - set(SPEAKER_KEYS))
+    if unknown:
+        raise schedule_mod.ScheduleError(
+            f"[speaker]: unknown key(s) {', '.join(unknown)}; it takes {', '.join(SPEAKER_KEYS)}")
+    for k, v in raw.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.0 <= float(v) <= 1.0:
+            raise schedule_mod.ScheduleError(f"speaker.{k} is a cosine between 0 and 1, got {v!r}")
+    return SpeakerConfig(**{k: float(raw[k]) for k in raw})
 
 
 def _deposit(raw: Any, path: Path) -> DepositConfig:

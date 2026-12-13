@@ -61,12 +61,48 @@ def torrent_key(handle) -> str:
         return str(id(handle))
 
 
+#: the torrent statuses libtorrent's `state_update_alert`s carried — the
+#: answer to `session.post_torrent_updates()`: only the torrents whose
+#: status changed since the last one (app/acquire/seeding.py `statuses`).
+#: Kept for the seeder whoever popped the alert; bounded (an answer lost
+#: here is caught by the seeder's sweep), and taken every beat.
+_updates_lock = threading.Lock()
+_state_updates: deque = deque(maxlen=256)
+_state_update_count = 0
+
+
+def state_update_count() -> int:
+    """How many `state_update_alert`s have arrived in this process."""
+    with _updates_lock:
+        return _state_update_count
+
+
+def take_state_updates() -> list:
+    """Every status the alerts carried since the last take, oldest first."""
+    with _updates_lock:
+        out = [st for batch in _state_updates for st in batch]
+        _state_updates.clear()
+    return out
+
+
 def note_alerts(alerts) -> list:
     """Every alert popped from the process session passes through here, so
-    a `cache_flushed_alert` reaches the flush waiting for it whoever popped
-    it. Returns the alerts unchanged."""
+    a `cache_flushed_alert` reaches the flush waiting for it, and a
+    `state_update_alert` the seeder (`state_updates`), whoever popped it.
+    Returns the alerts unchanged."""
+    global _state_update_count
     for a in alerts:
-        if type(a).__name__ != "cache_flushed_alert":
+        name = type(a).__name__
+        if name == "state_update_alert":
+            try:
+                batch = list(a.status)
+            except Exception:   # noqa: BLE001 — a binding of another shape says nothing
+                continue
+            with _updates_lock:
+                _state_updates.append(batch)
+                _state_update_count += 1
+            continue
+        if name != "cache_flushed_alert":
             continue
         try:
             key = torrent_key(a.handle)

@@ -882,19 +882,19 @@ def _write_part(shard_tree: Path, n: int, part: Sequence[dict[str, Any]], snapsh
     from . import shard as shard_mod, records as rec, snapshot as sn
     p = Path(shard_tree) / shard_mod.shard_path(SLICE, n, container=container)
     pack_records.write_shard(p, part, record_line=1)
-    raw = p.read_bytes()
+    root, size = shard_mod.file_root(p)
     shard = sn.Shard(
-        slice=SLICE, n=n, root=shard_mod.pieces_root(raw), container=container,
+        slice=SLICE, n=n, root=root, container=container,
         records_root=rec.records_root(r["content_hash"] for r in part),
         first_id=part[0]["native_id"], last_id=part[-1]["native_id"],
         records=len(part), chunks=0, chunks_root=rec.chunks_root([]), tokens=0,
-        bytes=len(raw), toolchain="own")
+        bytes=size, toolchain="own")
     lines = edge_lines(part, snapshot_id)
     rp = Path(shard_tree) / shard_mod.relations_path(SLICE, n)
     pack_records.write_lines(rp, lines, key_of=lambda line: json.loads(line)["from"])
-    rraw = rp.read_bytes()
-    return shard, sn.RelationShard(slice=SLICE, n=n, root=shard_mod.pieces_root(rraw),
-                                   edges=len(lines), bytes=len(rraw))
+    rroot, rsize = shard_mod.file_root(rp)
+    return shard, sn.RelationShard(slice=SLICE, n=n, root=rroot,
+                                   edges=len(lines), bytes=rsize)
 
 
 def files_of(shard_tree: Path, snapshot_id: str, codex: Codex | None = None) -> dict[str, Any]:
@@ -910,8 +910,8 @@ def files_of(shard_tree: Path, snapshot_id: str, codex: Codex | None = None) -> 
                            (shard_mod.seals_path(snapshot_id), False), *rules):
         p = Path(shard_tree) / name
         if p.is_file():
-            raw = p.read_bytes()
-            out[name] = {"root": shard_mod.pieces_root(raw), "bytes": len(raw)}
+            root, size = shard_mod.file_root(p)
+            out[name] = {"root": root, "bytes": size}
         elif required:
             raise AnnotationsError(f"{name} is missing from the SHARD")
         else:

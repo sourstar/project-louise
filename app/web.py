@@ -420,8 +420,9 @@ class Turn(BaseModel):
 
 class AskQueryBody(BaseModel):
     query: str
-    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed translates
-    # with the chat model instead of the translation model (app/translate.py)
+    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed reads no
+    # older language with its period's help; the translation model
+    # translates either way (operator, 2026-12-12)
     speed: bool = False
     # the reader's "Quick / Quality" text search (operator, 2026-11-09):
     # Quick searches only the query's language and English
@@ -434,9 +435,10 @@ class AskQueryBody(BaseModel):
     # 2026-09-18): 05 §5.4's `limit` and §5.6's depth, per request
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    # the question into EVERY language held, not only the main ones — only
-    # when asked (operator, 2026-09-18)
-    all_languages: bool = False
+    # the question's LANGUAGE SCOPE (operator, 2026-12-12): "main" (the
+    # default), "extended" (every language but the very rare ones), "all"
+    # (every language held; True, as before 2026-12-12)
+    all_languages: Literal["main", "extended", "all"] | bool = False
     # "show results in" (an ISO code, or none for "their own language"): a
     # work's one hit is shown in it where one of its editions in it was
     # found (05 §5.3, amended 2026-10-09)
@@ -497,6 +499,18 @@ def _wake_default() -> str:
     return voice_wake.DEFAULT_NAME
 
 
+def _speaker_offered(request: Request) -> bool:
+    """Whether Settings offers the reader a voiceprint: a speaker model named,
+    a microphone offered, and the reader's own account (consent is theirs)."""
+    from . import auth, speaker, voice
+    v = getattr(request.state, "viewer", None)
+    try:
+        mic = bool(voice.offered(admin=auth.admin(v))["input"]["available"])
+    except Exception:   # noqa: BLE001 — no microphone, no entry
+        mic = False
+    return mic and bool(auth.account(v)) and speaker.settings() is not None
+
+
 @ask_router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request):
     from . import auth, voice
@@ -509,6 +523,9 @@ def ask_page(request: Request):
         "voice": voice.offered(admin=auth.admin(getattr(request.state, "viewer", None))),
         # the name hands-free is called by (`[speech] wake_name`; app/voice_wake.py)
         "wake_name": voice.settings_or_none().wake_name or _wake_default(),
+        # SPEAKER RECOGNITION's entry in Settings: only where `[models] speaker`
+        # names a model and the page has a microphone (app/speaker.py)
+        "speaker_offered": _speaker_offered(request),
         "result_languages": RESULT_LANGUAGES,
         "default_results": retrieval.DEFAULT_RESULTS,
         "default_rerank_depth": retrieval.RERANK_TOP_N,
@@ -887,16 +904,34 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     page marks them so, nothing holds them but the query log's
     `ask-suggested` row, and the reader's earlier tally is said
     (`followups.opened`)."""
-    from . import followups, query_language
+    from . import followups, query_language, query_trace
     from .rage import dispatch
     lang = (body.lang or "").strip() or query_language.guess(body.answer[:4000], query_language.guessable())
-    with dispatch.question():
-        got = followups.suggest(body.question, body.answer, lang)
-    followups.opened(_relay_owner(request), len(got.questions))
-    if got.questions:
+    # TRACED for an admin (app/query_trace.py), its own line: the outcome and
+    # `by`, the card and the model events beside it — the web log's
+    # "followups:" line goes with the container (2026-12-10: a deploy
+    # recreated it and the cause of "none" was lost)
+    who, admin = query_trace.viewer_of(request)
+    trace = query_trace.start("followups", "followups-" + secrets.token_hex(6), who, body.question, admin=admin)
+    try:
+        with dispatch.question(), query_trace.current(trace):
+            got = followups.suggest(body.question, body.answer, lang)
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
+    if trace is not None:
+        trace.note(followups=got.as_dict(), lang=lang, answer_chars=len(body.answer))
+        trace.end()
+    # the node's own question first where a law is named without its year
+    # (operator, 2026-12-11, A); `node` says how many are the node's
+    shown, node = followups.with_node_questions(body.question, got, lang)
+    followups.opened(_relay_owner(request), len(shown))
+    if shown:
         db.log_query(db.control(), "ask-suggested", body.question, None, 0,
-                     {"llm": got.ms, "total": got.ms}, len(got.questions), [])
-    return {**got.as_dict(), "lang": lang, "spoken": followups.spoken(got.questions, lang)}
+                     {"llm": got.ms, "total": got.ms}, len(shown), [])
+    return {**got.as_dict(), "suggestions": shown, "node": node, "lang": lang,
+            "spoken": followups.spoken(shown, lang)}
 
 
 @ask_router.post("/ask/voice")
@@ -916,6 +951,92 @@ def ask_voice_choose(request: Request, body: AskVoiceBody):
     except (ValueError, users.UserError) as e:
         raise HTTPException(400, str(e)) from None
 
+
+
+# ---- speaker recognition: the reader's own voiceprint (docs/notes/
+# speechbrain-stt-and-speaker-id.md §3.3 items 3-4; app/speaker.py) ----------
+
+def _voiceprint_owner(request: Request) -> str:
+    """The account whose voiceprint this is: the reader's OWN token only —
+    consent is theirs. The admin token, the depositor and a guest have no
+    account, and an admin enrols nobody but themself."""
+    from . import auth
+    name = auth.account(getattr(request.state, "viewer", None))
+    if not name:
+        raise HTTPException(403, "a voiceprint is kept with your own account: sign in with your own token")
+    return name
+
+
+@ask_router.get("/ask/voiceprint")
+def ask_voiceprint(request: Request):
+    """Whether the reader has a voiceprint and when it was made — never the
+    vector — and, where speaker recognition is set up, the consent text the
+    page shows before it records and what a recording must be. Off (no
+    `[models] speaker`): `available` false and why, in plain words."""
+    from . import auth, speaker, speaker_enrol, speaker_texts, voiceprints
+    s = speaker.settings()
+    name = auth.account(getattr(request.state, "viewer", None))
+    out: dict = {"available": s is not None, "account": bool(name),
+                 **voiceprints.status(name, s.model if s else None)}
+    if s is None:
+        return {**out, "why": speaker.OFF}
+    return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
+            "clips": list(speaker_enrol.CLIPS), "clip_seconds": list(speaker_enrol.CLIP_S),
+            "speech_seconds": speaker_enrol.MIN_SPEECH_S,
+            # the guided flow's texts, by language (app/speaker_texts.py): the
+            # consent shown, its sha256 sent back; one sentence per recording
+            "consents": speaker.consents(),
+            "sentences": {k: list(v) for k, v in speaker_texts.SENTENCES.items()}}
+
+
+@ask_router.post("/ask/voiceprint")
+async def ask_voiceprint_enrol(request: Request):
+    """ENROLMENT, by the reader's own token: multipart, `clip` three to five
+    times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
+    the consent text shown. The voiceprint replaces any earlier one; the
+    recordings are not kept. A refusal says which recording and why."""
+    from starlette.concurrency import run_in_threadpool
+    from . import speaker, speaker_enrol
+    name = _voiceprint_owner(request)
+    if speaker.settings() is None:
+        raise HTTPException(409, speaker.OFF)
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise HTTPException(400, "the recordings are multipart/form-data, `clip` each")
+    try:
+        declared = int(request.headers.get("content-length") or -1)
+    except ValueError:
+        declared = -1
+    if declared < 0:
+        raise HTTPException(411, "the recordings say their Content-Length")
+    if declared > speaker_enrol.MAX_BYTES:
+        raise HTTPException(413, f"at most {speaker_enrol.CLIPS[1]} recordings of "
+                                 f"{speaker_enrol.CLIP_S[1]:.0f} s each")
+    form = await request.form()
+    try:
+        clips = [await f.read(speaker_enrol.MAX_BYTES) for f in form.getlist("clip") if not isinstance(f, str)]
+        consent = str(form.get("consent") or "")
+    finally:
+        await form.close()
+    try:
+        vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
+    except speaker_enrol.EnrolRefused as e:
+        # which recording, so the page says it on that recording's own screen
+        return JSONResponse({"detail": str(e), "clip": e.clip, "more": e.more}, status_code=422)
+    print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
+          f"{vp.seconds:.0f} s of speech", flush=True)
+    return {"enrolled": True, "enrolled_at": vp.enrolled_at}
+
+
+@ask_router.delete("/ask/voiceprint")
+def ask_voiceprint_forget(request: Request):
+    """The reader's voiceprint deleted, by their own token — whether speaker
+    recognition is set up or not: deletion is always theirs."""
+    from . import voiceprints
+    name = _voiceprint_owner(request)
+    gone = voiceprints.forget(name)
+    if gone:
+        print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} deleted by its reader", flush=True)
+    return {"enrolled": False, "forgotten": gone}
 
 
 @ask_router.post("/ask/pdf")
@@ -983,7 +1104,7 @@ def _ask_annotations() -> list[dict]:
 
 class TranslateBody(BaseModel):
     lang: str
-    speed: bool = False        # the reader's Speed: the chat model translates
+    speed: bool = False        # the reader's Speed: kept for callers; the translation model either way (2026-12-12)
     items: list[dict]          # [{"id": ..., "text": ..., "src": <its language>}]
 
 
@@ -1207,7 +1328,7 @@ def ask_translate(body: TranslateBody):
     # content for the sake of a uniform screen.
     from .rage import dispatch
     with dispatch.question():            # the results' translation is a step of the question
-        out, failed, missed = _translate_batch(lang, _translate_items(body), use_mt=not body.speed)
+        out, failed, missed = _translate_batch(lang, _translate_items(body))
     return {"lang": lang, "items": out, "failed": failed, "missed": missed}
 
 
@@ -1253,7 +1374,7 @@ def ask_translate_stream(body: TranslateBody):
                 yield line({"id": cid, "text": hit})
             else:
                 pending.append((cid, text, src))
-        if mt.available() and not body.speed:
+        if mt.available():
             # THE TRANSLATION MODEL, in the page's order and in rounds the
             # page can watch arrive: the short items in one call (titles,
             # headings — measured 1.1 s for six), the first long one alone
@@ -1358,10 +1479,28 @@ def read_document(request: Request, collection: str, book_id: int,
     highlights = [h for h in hl.split(",") if h]
     reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
+    _reader_attribution(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
         "doc": doc, "highlights": highlights, "fragment": bool(fragment),
         "plugin_label": _plugin_label(c.plugin)})
+
+
+def _reader_attribution(collection, doc: dict) -> None:
+    """What the licence makes a condition, on the reader as on the hit
+    (docs/notes/collection-fields.md §1.4, D2; app/ask/pictures.py
+    `attributions`): the notice this node indexed, else the snapshot's
+    record, else the plugin's provider and licence. Nothing for a plugin
+    that declares none; never fatal."""
+    from .ask import pictures
+    plugin = pictures._plugin(collection)
+    uid = str((doc.get("header") or {}).get("uid") or "")
+    if not uid or not callable(getattr(plugin, "attribution", None)):
+        return
+    try:
+        doc["header"]["attribution"] = pictures.attributions_of(collection, [uid]).get(uid)
+    except Exception:   # noqa: BLE001 — the plugin's bare line rather than nothing
+        doc["header"]["attribution"] = pictures.attribution(plugin, None)
 
 
 def _reader_plates(collection, doc: dict) -> None:
@@ -1448,7 +1587,7 @@ async def ask_query(request: Request, body: AskQueryBody):
     trace = await run_in_threadpool(query_trace.start, "search", "query-" + secrets.token_hex(6), who, body.query,
                                     admin=admin)
     try:
-        result = await cancel.while_connected(request, _ask_result, body)
+        result = await cancel.while_connected(request, query_trace.within, trace, _ask_result, body)
     except cancel.Cancelled:
         if trace is not None:
             trace.end(error="cancelled: the page's request went")
@@ -1498,8 +1637,8 @@ class RelayBody(BaseModel):
 
 
 def _relay_owner(request: Request) -> str:
-    v = getattr(request.state, "viewer", None)
-    return f"{v.role}:{v.name}" if v is not None else "nobody"
+    from . import question_chain
+    return question_chain.owner_of(getattr(request.state, "viewer", None))
 
 
 def _question_collections(names: list[str] | None) -> list:
@@ -1600,7 +1739,8 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
     # an admin's question, traced for timing and quality (app/query_trace.py)
     trace = query_trace.start("search", job.id, job.owner, body.query, admin=admin)
     try:
-        result = _relay_search_traced(job, body, trace)
+        # the models it asks noted in its line (query_trace `current`)
+        result = query_trace.within(trace, _relay_search_traced, job, body, trace)
     except BaseException as e:
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
@@ -1616,14 +1756,14 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
 def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     from . import question_card
     cols = _question_collections(body.collections)
+    # the question's chain at its search: its stages' models kept by it (app/question_chain.py)
+    question_card.chain_search(job.owner, cols, speed=body.speed)
     question_card.before_search(cols, speed=body.speed)
     # every model the question will meet, loaded ahead of its stage in the
     # room measured (operator, 2026-11-24; question_card.load_ahead)
     ahead = question_card.load_ahead(cols, speed=body.speed)
-    from . import reading
     try:
-        with mt.speed(body.speed), reading.quality(not body.speed):
-            result = _ask_result(body)
+        result = _ask_result(body)
     finally:
         ahead.stop()
     if trace is not None:
@@ -1643,10 +1783,8 @@ def _relay_ahead(job: relay.Job, body: AskQueryBody) -> None:
     `run`: its turn, the card free of any person, `dispatch.ahead()`). Its
     result is kept as a search's (`keep_search`) and said as one; nothing of
     the card is arranged for it (question_card: that is a person's question's)."""
-    from . import reading
-
     def work() -> dict:
-        with _logged_as("ask-ahead"), mt.speed(body.speed), reading.quality(not body.speed):
+        with _logged_as("ask-ahead"):
             return _ask_result(body)
     try:
         result = followups.run(job, work)
@@ -1724,12 +1862,18 @@ def _relay_answer_job(job: relay.Job, chat, admin: bool | None = None) -> None:
     user = [m for m in chat.messages if m.get("role") == "user"]
     query = api._text_of(user[-1].get("content", "")) if user else ""
     trace = query_trace.start("answer", job.id, job.owner, query, admin=admin, search_id=chat.search_id)
+    # the question's chain at its answer; written (or not), the chain's first model is loaded again for
+    # the next question (operator, 2026-12-10, item 3; app/question_chain.py `end`)
+    from . import question_card, question_chain
+    question_card.chain_answer(job.owner)
     try:
-        _relay_answer(job, chat, trace)
+        query_trace.within(trace, _relay_answer, job, chat, trace)
     except BaseException as e:
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
+    finally:
+        question_chain.end(job.owner)
     if trace is not None:
         trace.end()
 
@@ -1834,9 +1978,22 @@ async def ask_voice_heard(request: Request):
     line a clip writes (`[voice] heard …`) carries its length, the VAD's
     outcome, the STT's seconds and the outcome: counts München reads by the
     hour, never words. An addressed utterance keeps the question open
-    (/ask/active's claim); an open microphone alone never does."""
+    (/ask/active's claim); an open microphone alone never does.
+
+    THE SPEAKER (docs/notes/speechbrain-stt-and-speaker-id.md §3.3 item 5):
+    where `[models] speaker` names a model and a voiceprint of it exists, the
+    clip's speech is EMBEDDED beside the STT (app/speaker.py), never
+    delaying the transcript — every utterance of 1.5 s or more, since only
+    its transcript says whether it is a question: one encoder call per
+    overheard utterance, the accepted price. It is COMPARED with the
+    voiceprints for a QUESTION only (`ident.decided`), whose answer then
+    carries `speaker` (an account's name, or null) and, with a name,
+    `speaker_settings` — what a name changes and nothing more
+    (`speaker.effects`) — and writes one `[voice] speaker` line, names and
+    scores only. An overheard utterance or a command is never compared, never
+    named, and writes no line."""
     from starlette.concurrency import run_in_threadpool
-    from . import transcribe, voice as node_voice, voice_wake
+    from . import speaker, transcribe, voice as node_voice, voice_wake
     from .rage import dispatch
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         raise HTTPException(400, "the upload is multipart/form-data with a `file` field")
@@ -1885,14 +2042,33 @@ async def ask_voice_heard(request: Request):
                   flush=True)
             raise HTTPException(429, "this reader's last clip is still being written down")
         _heard_busy.add(who)
+    # nothing at all where speaker recognition is off or nobody is enrolled
+    ident = speaker.identification()
+    hook = {"on_speech": ident.hear} if ident is not None else {}
+    # an admin's clip, traced (app/query_trace.py): the VAD's and the STT's
+    # state and return, the first stage of a spoken question
+    from . import query_trace
+    seen_as, seen_admin = query_trace.viewer_of(request)
+    # a spoken question's first stage (app/question_chain.py): the voice activity model and speech to text
+    from . import question_card, question_chain
+    question_chain.step(who, "heard", question_card.heard_models())
+    trace = (await run_in_threadpool(query_trace.start, "heard", "heard-" + secrets.token_hex(6), seen_as, "",
+                                     admin=True) if seen_admin else None)
     try:
-        got = await run_in_threadpool(transcribe.transcribe, audio, "utterance.wav", "audio/wav", fields,
-                                      None, HEARD_DEADLINE_S)
+        got = await run_in_threadpool(query_trace.within, trace, transcribe.transcribe, audio, "utterance.wav",
+                                      "audio/wav", fields, None, HEARD_DEADLINE_S, **hook)
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
     finally:
         with _heard_lock:
             _heard_busy.discard(who)
     stt_s = round(sum(d for n, d in got.timing if n == "stt") / 1000.0, 2)
     vad = got.vad.split(":")[0]
+    if trace is not None:
+        trace.note(seconds=round(seconds, 2), vad=got.vad, stt_s=stt_s)
+        trace.end(error=None if got.status == 200 else f"HTTP {got.status}")
     if got.status != 200:
         print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: "
               f"failed (HTTP {got.status})", flush=True)
@@ -1908,23 +2084,59 @@ async def ask_voice_heard(request: Request):
     print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: {outcome}",
           flush=True)
     if out.addressed:
-        from . import idle_trim
+        from . import idle_trim, warmup
         idle_trim.note()                             # a question, for the web's idle clock too
         with dispatch.question():
             pass
-    return out.as_dict()
+        # a hands-free clip is a question only once heard addressed: its
+        # translator is loaded from here, beside the page's search request
+        warmup.translator_ahead("a spoken question heard")
+    answer = out.as_dict()
+    if ident is not None and out.addressed and out.command in (None, "pick"):
+        # compared NOW, a question's only, with what the thread embedded by
+        # now: the transcript never waits for it
+        decision = ident.decided()
+        print(decision.line(), flush=True)
+        answer["speaker"] = decision.name
+        if decision.name:
+            answer["speaker_settings"] = speaker.effects(getattr(request.state, "viewer", None), decision.name)
+    return answer
+
+
+#: what `/ask/active?starting=` names: a question being typed, or spoken into
+#: the microphone just opened
+STARTING = ("typing", "mic")
 
 
 @ask_router.post("/ask/active")
-def ask_active():
+def ask_active(starting: str | None = None):
     """THE PAGE'S ACTIVITY (operator, 2026-11-09; docs/notes/ask-card-workflow.md
     spec 6): audio playing, the microphone in use. The question stays open —
     the node's claim renewed for dispatch.QUESTION_LINGER_S — so corpus work
-    resumes only after that long with no activity at all."""
+    resumes only after that long with no activity at all.
+
+    `starting` (operator, 2026-12-12: "When a user starts typing a query, or
+    recording an audio for a query, I would like to preload MADLAD"): a
+    question is being written ("typing") or spoken ("mic"). After the claim
+    — which stands corpus work aside and frees its pins, so the load has its
+    room — the translator is loaded in the background
+    (app/warmup.py `translator_ahead`); for "mic" the speech-to-text and VAD
+    models are pinned first for the clip on its way (`transcribe.expect_clip`),
+    so that load does not take their place. Anything else is the plain ping."""
     from .rage import dispatch
     with dispatch.question():
         pass
-    return {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    if starting in STARTING:
+        from . import transcribe, warmup
+        if starting == "mic":
+            try:
+                transcribe.expect_clip()
+            except Exception as e:   # noqa: BLE001 — a pin ahead costs room, never the recording
+                print(f"{time.strftime('%H:%M:%S')} [web warn:voice] microphone open: voice models not "
+                      f"pinned ahead: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        out["translator"] = warmup.translator_ahead("microphone opened" if starting == "mic" else "typing")
+    return out
 
 
 @ask_router.post("/ask/relay")
@@ -2087,7 +2299,13 @@ def _ask_result(body: AskQueryBody) -> dict:
     s = condense.standalone([t.model_dump() for t in body.history], body.query)
     if s.changed:
         body = body.model_copy(update={"query": s.text})
-    return condense.mark(_ask_searched(body), s)
+    # THE READER'S SPEED, ON EVERY PATH (2026-12-12): set here, where every
+    # Ask search passes — /ask/query called this without it (München's
+    # bench). Speed is no period reading; the Quick text search is set in
+    # `_ask_searched`; the translator is the translation model in both
+    from . import reading
+    with reading.quality(not body.speed):
+        return condense.mark(_ask_searched(body), s)
 
 
 def _ask_searched(body: AskQueryBody) -> dict:
@@ -2101,11 +2319,17 @@ def _ask_searched(body: AskQueryBody) -> dict:
                                           **chosen)
     # every hit names its COLLECTION for the reader panel: federated hits
     # carry it; a single-collection hit is resolved from its source prefix
-    # (the plugin id) to the first collection of that plugin
+    # (the plugin id) — to the collection SEARCHED first: two collections of
+    # one plugin share the prefix (gutenberg-nemo and gutenberg-qwen3 both
+    # say "gutenberg:"), and the first of the plugin on the node labelled a
+    # Qwen3 search's hits "Project Gutenberg · Nemotron" (operator,
+    # 2026-12-10)
     by_plugin = {}
     # what this reader may search (07 §7.8 `hidden`, 07 §7.4): never naming a
     # hidden or deposit collection of the same plugin
-    for c in collections_mod.load_public():
+    public = collections_mod.load_public()
+    searched = set(body.collections or ())
+    for c in sorted(public, key=lambda c: c.name not in searched):
         by_plugin.setdefault(c.plugin, c.name)
     for h in result.get("hits", []):
         plugin = str(h.get("chunk_id", "")).split(":", 1)[0]
@@ -2827,12 +3051,21 @@ def _grow_view(collection) -> dict:
             "held": len(slice_scope.held_slices(collection) or ())}
 
 
-def _profile_label(collection: collections_mod.Collection) -> str:
+def _profile_label(collection: collections_mod.Collection, *,
+                   pass_profile: str | None = None, active: bool = False) -> str:
     """The card's profile: the file's, else the profiles of the slices it
     holds, by name (operator, 2026-11-02: wikipedia read "(hand-populated)"
-    while holding eleven languages); "(hand-populated)" only where the file
-    names neither."""
-    return collection.profile or ",".join(_profile_held(collection)) or "(hand-populated)"
+    while holding eleven languages); else the profile a fetch pass recorded
+    with its listing (`pass_profile`: the Louvre's `--profile full` pass,
+    2026-12-12, read "(hand-populated)" while it fetched 1,836 of 501,032 —
+    the file names the profile only once the pass completes), said as
+    running or as not finished; "(hand-populated)" only where none names one."""
+    named = collection.profile or ",".join(_profile_held(collection))
+    if named:
+        return named
+    if pass_profile:
+        return f"{pass_profile} ({'fetching' if active else 'fetch not finished'})"
+    return "(hand-populated)"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
@@ -3780,6 +4013,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "SELECT ts FROM events WHERE stage='discover' ORDER BY id DESC LIMIT 1").fetchone()
 
     fetched = None
+    listing = None
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
     # RAGE's rule (app/rage/fetch_progress.py): a known total is shown, whoever fetches
     if fetch_progress.shows(collection, spec, con):
@@ -4060,13 +4294,18 @@ def _collection_shelf(collection: collections_mod.Collection,
         # what each stage counts up to: one answer for the bar, the colour
         # and the ETA, so they cannot disagree about what done means
         "stage_targets": stage_targets,
-        "profile": _profile_label(collection),
+        "profile": _profile_label(collection, pass_profile=(listing or {}).get("profile"),
+                                  active=bool(fetched and fetched.get("active"))),
         # the FULL id, never truncated: it names an embedding space uniquely,
         # and a prefix invites comparing prefixes — two spaces can share ten
         # hex chars and a truncated display would call them equal
         "space_id": (space_row["space_id"] if space_row and space_row["space_id"]
                       else "unpinned"),
         "fetched": fetched,
+        # ASK THE ORIGIN AGAIN (Options; app/rage/ask_again.py): offered where
+        # this node fetches the collection; a request not yet taken is said
+        "asks_origin": spec is not None and bool(collection.acquire_enabled),
+        "ask_again": _ask_again_pending(con) if spec is not None else None,
         "total": counts["total"] or 0, "in_scope": counts["in_scope"] or 0,
         "rdf_done": counts["rdf_done"] or 0, "fts_done": counts["fts_done"] or 0,
         "embed_done": counts["embed_done"] or 0,
@@ -4454,6 +4693,17 @@ def _license_state(collection: collections_mod.Collection) -> dict:
         # ✓ and every green one looked unchecked (operator, 2026-09-15).
         "ok": bool(cls in ("green", "yellow", "red") and state != licensing.MISSING),
     }
+
+
+def _ask_again_pending(con) -> dict | None:
+    """The card's word on a request to ask the origin again not yet taken:
+    one read of the manifest's control table; None on any fault (a card is
+    never lost to it)."""
+    from .rage import ask_again
+    try:
+        return ask_again.pending(con)
+    except sqlite3.Error:
+        return None
 
 
 def _refuse_withheld(collection, use: str) -> None:
@@ -5019,6 +5269,30 @@ def collection_unfreeze(name: str):
     return {"ok": True, "frozen": sorted(names)}
 
 
+@admin_router.post("/library/{name}/ask-again")
+def collection_ask_again(name: str):
+    """ASK THE ORIGIN AGAIN (operator, 2026-12-10: "add to RAGE a manual
+    trigger to force the check of the entries that it has not been possible
+    to fetch from source and that have been held back. Add it to the
+    collection's options"; app/rage/ask_again.py): the next fetch pass asks
+    once more for the degraded units, those the origin said it does not serve
+    and those waiting out a backoff, and the worker starts it now. A 409 in
+    plain words where this node does not fetch the collection or its fetch is
+    off; a 403 where its licence is not acknowledged (invariant 9)."""
+    from .rage import ask_again
+    collection = _collection_or_404(name)
+    refused = ask_again.refusal(collection)
+    if refused:
+        kind, why = refused
+        raise HTTPException(403 if kind == "licence" else 409, why)
+    try:
+        return {"ok": True, **ask_again.ask(collection, by="Library (admin)")}
+    except sqlite3.OperationalError as e:
+        # the manifest busy past its timeout: nothing recorded, said so
+        raise HTTPException(503, f"{name}'s manifest is busy, nothing was recorded — try again "
+                                 f"in a minute ({e})") from None
+
+
 class EmbedSelectBody(BaseModel):
     value: str
 
@@ -5285,8 +5559,16 @@ def _share_refused(collection) -> str | None:
     """Why this collection is never shared, in plain words (app/share/precision.py);
     None where it may be. Never breaks the page."""
     from .share import precision
+    codex = getattr(collection, "codex", None)
+    if getattr(codex, "privacy", None) == "never-share":
+        from .hold import codex as cx
+        # a step-sister of origin-only pictures (origin-only-content.md §6, D5)
+        if cx.is_step(codex):
+            return ("described from pictures this node fetched from the origin for itself: what is made "
+                    "from them stays on this node and is never shared")
+        return "kept on this node only: never shared"
     try:
-        return precision.refusal(getattr(collection, "codex", None))
+        return precision.refusal(codex)
     except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
         return None
 
@@ -5610,7 +5892,7 @@ def _bandwidth_payload() -> dict:
     """
     payload = transfer_manager.get_manager().rates()
     worker_rates = age = None
-    seed_rows, seed_age = [], None
+    seeding_view: dict = {"collections": [], "torrents": 0, "at": None, "age_seconds": None}
     worker_stats: dict = {}
     con = None
     try:
@@ -5623,9 +5905,8 @@ def _bandwidth_payload() -> dict:
             worker_rates, age = db.read_worker_rates(con)
             # the seeding table rides the SAME cheap reader (one read-only
             # connection per poll — the test pins that): what this node
-            # serves to peers, published by the worker's seeder each beat
-            from .acquire import seeding
-            seed_rows, seed_age = seeding.read_table(con)
+            # serves to peers, summed a collection a group (`_seeding_view`)
+            seeding_view = _seeding_view(con)
             # ...and so does the per-collection stats snapshot the
             # download split below is derived from (one more row)
             worker_stats = (db.read_worker_stats(con)[0] or {})
@@ -5650,8 +5931,7 @@ def _bandwidth_payload() -> dict:
         "age_seconds": round(age, 1) if age is not None else None,
         "max_age_seconds": db.WORKER_RATES_MAX_AGE_S,
     }
-    payload["seeding"] = {"rows": seed_rows,
-                          "age_seconds": round(seed_age, 1) if seed_age is not None else None}
+    payload["seeding"] = seeding_view
     # WHAT A PERSON CAN ACT ON: one download total, one upload total, and
     # the download split BY COLLECTION (measured by the worker's fetch
     # recorder: bytes over wall time). The priority classes above stay in
@@ -5683,13 +5963,79 @@ def _bandwidth_payload() -> dict:
     return payload
 
 
+#: the seeding summary of the rows the worker last wrote: (database, its
+#: `seeding_table_at`, the summary). Summed again only when the worker
+#: wrote — every 10 s at most — not on every subscriber's 2 s poll
+_SEEDING_VIEW: list = [None, None, None]
+#: when this process last asked the worker for the table (`_ask_for_seeding`)
+_SEEDING_ASKED: list = [0.0]
+
+
+def _seeding_view(con) -> dict:
+    """The Network page's seeding groups (app/acquire/seeding.py
+    `read_summary`), from the rows the worker writes while a page asks."""
+    from .acquire import seeding
+    from . import node_state
+    key = (str(node_state.path()), seeding._float_control(con, seeding.SEEDING_AT_KEY))
+    cached = _SEEDING_VIEW
+    if key[1] is not None and cached[0] == key[0] and cached[1] == key[1]:
+        view = dict(cached[2])
+    else:
+        view = seeding.read_summary(con)
+        _SEEDING_VIEW[:] = [key[0], key[1], view]
+        view = dict(view)
+    if view.get("at") is not None:
+        view["age_seconds"] = round(max(0.0, time.time() - view["at"]), 1)
+        if view["age_seconds"] > 60.0:
+            view.update(collections=[], torrents=0)
+    return view
+
+
+def _ask_for_seeding(now: float | None = None) -> bool:
+    """A Network page is open: ask the worker to keep the seeding table
+    current (operator, 2026-12-11: "update it only when a page asks for
+    it"). At most every ASK_EVERY_S per process; the worker writes rows only
+    while an ask is fresh. True when asked now."""
+    from .acquire import seeding
+    t = time.time() if now is None else now
+    if 0 <= t - _SEEDING_ASKED[0] < seeding.ASK_EVERY_S:
+        return False
+    _SEEDING_ASKED[0] = t
+    con = None
+    try:
+        con = db.control()
+        seeding.ask(con, now=t)
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if con is not None:
+            con.close()
+
+
 @admin_router.get("/network/bandwidth/stream")
 def bandwidth_stream():
     def gen():
         while True:
+            _ask_for_seeding()
             yield f"data: {json.dumps(_bandwidth_payload())}\n\n"
             time.sleep(2)
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@admin_router.get("/network/seeding/members")
+def seeding_members(collection: str = "", limit: int = 500):
+    """One collection's torrents, most uploaded first — what the Network
+    page shows when a group is opened (the stream carries the groups only:
+    56,289 rows every 2 s were 25 MB a poll)."""
+    from .acquire import seeding
+    con = db.read_only_control()
+    if con is None:
+        return {"rows": [], "total": 0}
+    try:
+        return seeding.read_members(con, collection or None, min(max(1, limit), 5000))
+    finally:
+        con.close()
 
 
 class BandwidthOverrideBody(BaseModel):
@@ -5721,10 +6067,13 @@ def set_bandwidth_override(body: BandwidthOverrideBody):
 
 # ---------------- System ----------------
 
-def _reranker_label(recipe) -> str:
+def _reranker_label(recipe, speed=None) -> str:
     if recipe is None:
         return "(none — fused order)"
-    return f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    label = f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    if speed is not None and speed.model != recipe.model:
+        label += f"; under Speed {speed.model}"
+    return label
 
 
 def _encoder_label(c) -> str:
@@ -5776,8 +6125,10 @@ def _effective_config() -> dict:
         "license_ack": "(recorded)" if c.license_ack else "(none)",
         "embed_recipe": _encoder_label(c),
         # THE resolution search uses (collections.reranker_for): the
-        # collection's [reranker], else RERANK_URL, else none
-        "reranker": _reranker_label(collections_mod.reranker_for(c)),
+        # collection's [reranker], else RERANK_URL, else none — and under
+        # the reader's Speed, its stand-in (collections.reranker_used)
+        "reranker": _reranker_label(collections_mod.reranker_for(c),
+                                    collections_mod.reranker_used(c, speed=True)),
     } for c in cols]
 
     # platform.toml is the OTHER Tier-2 file (architecture-v2.md §14). Shown
@@ -5935,6 +6286,8 @@ MODEL_FIELDS = (
     ("translate", "translation", "platform.toml [models] translate"),
     ("image_to_text", "image to text: what a picture shows, in words (a step-sister's describer)",
      "platform.toml [models] image_to_text"),
+    ("speaker", "speaker recognition: which enrolled reader asked a spoken question (empty: off)",
+     "platform.toml [models] speaker"),
     ("reading", "translation, by source language", "platform.toml [translate] reading"),
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
@@ -5991,6 +6344,7 @@ def _node_models() -> list[dict]:
         "chat": config.chat_model_for(node_mode.CUSTOM),
         "translate": config.TRANSLATE_MODEL,
         "image_to_text": config.image_to_text_model() or "",
+        "speaker": config.speaker_model() or "",
         "reading": _reading_text(_reading_models()),
         **{k: getattr(speech, k) or "" for k in platform_config.SPEECH_KEYS},
     }
@@ -6034,7 +6388,7 @@ async def system_models_set(request: Request):
         # `chat` too (custom mode's, and the others' where theirs is empty): the
         # page showed it and the save ignored it (found 2026-11-28, with the
         # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text"):
+        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text", "speaker"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]

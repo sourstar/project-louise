@@ -17,6 +17,16 @@ with the Gutenberg-data and Image sessions, through München.*
 - On a disagreement with a 100 % source: "B: fold it under the fact."
 - "Embed the default reliability index in the codex; anyway any peer can
   declare a different score after a review."
+- 2026-12-12: "the reliability index is to deal with the error rate of the
+  machine made descriptions and derives from a profiling campaign we did.
+  Future models or human made descriptions will have an higher reliability
+  index; for the same reason the author tag must be implemented as in the
+  met described" (§3: the key is the AUTHOR).
+- 2026-12-12: "This reliability index must become a design rule for all the
+  machine generated contents (does not apply to embeddings) like text
+  descriptions, tags, relationships, communities, and so on. The generally
+  adopted index for a model should be derived by some profiling and not just
+  guessed" (CLAUDE.md's rule; §10).
 
 ## 2. What R measures
 
@@ -30,7 +40,7 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   entry) are 1.0 by rule. Nothing is stored for them.
 - A machine claim's R is its method's measured score for the claim's
   stratum. A method or stratum with no campaign reads "not measured". It
-  never borrows another method's or another stratum's R.
+  never borrows another author's or another stratum's R.
 - The source's KIND (non-fiction, fiction, memoir) is not a number in R. It
   is a label shown beside the claim ("from a novel"), read from the
   source's own record where the record states it. A novel's claim that a
@@ -39,15 +49,47 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
 
 ## 3. The key: method and stratum
 
-- **The method** is the digest `H(canonical JSON)` of the WHOLE method
-  object the claims carry: model with its quantisation, prompt, image size,
-  decoding, max_tokens, correction rules. That is everything that can change
-  an output. For a step-sister it is `step_of.method`. For an annotations
-  collection it is a claim's `method` (09 §9.5, claim records). A new model or prompt has
-  no index until its own campaign is scored.
-- **RULE 1 carry.** A changed method whose outputs on the campaign's sample
-  are byte-identical to the scored ones takes the scored counts, saying so
+- **The method is the AUTHOR** (*amended 2026-12-12*, the operator's words
+  in §1). R is an author's error rate, measured by a campaign. For a
+  step-sister the key is `H(canonical JSON)` of her descriptions' author tag,
+  `{kind: "model", id: <the describer's label>, model: <its weights digest>,
+  prompt: <the prompts' digest>}` — step-sister-authors-amendment.md §2's
+  `extra.method`, today read from `step_of.method` (`reliability.author_of`).
+  For an annotations claim it is `{kind, id, model, prompt}` of a model's
+  `method`, a matcher's whole `method` (its code is its author), and none for
+  a source's or a person's claim (`reliability.claim_author`). Consequences:
+  - The prompts are EVERY prompt the model answers while making the content:
+    a step-sister's describe prompt and her check's correction prompt;
+    gutenberg-data's seventeen. One prompt is its own sha256; several are
+    `H` over `{name: "sha256:…"}` (09 §9.3).
+  - A new model (a quantisation is another weights file) or a new prompt is
+    a new author, with no index until its own campaign. A better model or a
+    person scores higher by its own campaign, never by a borrowed one.
+  - What the platform's CODE sets around the author — decoding, image size,
+    the read set, the check's fields and cut, a claim method's `version` —
+    moves no key (the operator's Louvre decision: her check reads other
+    fields, the index is the Met's). Two step-sisters one author
+    describes hold one index (louvre-described, §9).
+  - The cost: the check corrects and cuts text, so it changes what is shown
+    after the author wrote it. Its effect is in no R until a campaign scores
+    a sister whose check differs; that campaign arrives as a review (§6).
+  - *Read, never written*: 9151ab99's tag had the describe prompt alone;
+    6087690d's successor adds the check's prompt. `keys_of` reads both.
+  - *Superseded the same day*: the key was `H` of the WHOLE `step_of.method`
+    (2026-12-07 to 12-12). met-described's entry was written with it (§8). A
+    Codex keyed so is read, never written again; `hold collection refit
+    <name> --reliability-of <name>` re-keys it. And 2ec14ec1's `adopted`
+    key (an index adopted across methods) was withdrawn before any node ran it:
+    one author is one index, nothing to adopt.
+- **RULE 1 carry.** A new author whose outputs on the campaign's sample are
+  byte-identical to the scored ones takes the scored counts, saying so
   (`carried_from`). No new campaign is needed.
+- **Another sister's index** is taken by `hold collection refit <her>
+  --reliability-of <sister>` where the two share the author: its pooled
+  entries (`stratum` {}), byte for byte. A stratum names the other source's
+  own record fields and is not taken. Another author is refused, naming the
+  tags that differ.
+
 - **The stratum** is a set of `field: value` conditions on the SOURCE
   record's own fields: language and its time frame for gutenberg-data, the
   department for the Met. It is read from the corpus, never from outside.
@@ -104,15 +146,19 @@ independent: one image, one pass.
   interval, as invariant 4 (5) asks of an order (the Image session,
   campaign 1, 2026-12-07: Arms and Armor 82.6 [77.3, 87.5]).
   - Its seed is `H(method ‖ C(stratum) ‖ C(units))`, C being the canonical
-    JSON text. The same counts give the same interval in any collection and
-    in a review. *Amended 2026-12-07 (Gutenberg-data's Q2):* the first text
+    JSON text and `H` 09 §9.1's one concatenation: SHA-256 over the canonical
+    JSON array of the three strings. *Fixed 2026-12-12* (gutenberg-data): the
+    reader had joined the three byte strings end to end, the very form §9.1
+    forbids; an interval recorded before that day was drawn under it. The
+    same counts give the same interval in any collection and in a review. *Amended 2026-12-07 (Gutenberg-data's Q2):* the first text
     put `collection_id` in it, which moved the interval of counts carried
     unchanged into a re-created collection.
   - Its draws are an HMAC-SHA256 stream in counter mode, the construction
     of NIST SP 800-108's KDF in counter mode with its input reduced to two
     counters (the standard's label and length fields carry nothing here),
     and §9.1's sampler's own HMAC-SHA256: resample r's stream is
-    HMAC-SHA256(seed, u32be(r) ‖ u32be(b)) for b = 0, 1, …, read as 8-byte
+    HMAC-SHA256(seed, u32be(r) ‖ u32be(b)) for b = 0, 1, … (its message the
+    eight bytes of the two counters, not §9.1's `H`), read as 8-byte
     big-endian words; draw j is word j mod m. Measured 2026-12-07 in plain
     Python: 0.3 s for 30 units, 14 s for 1,000. It is a pure function of
     the entry, so a reader computes it once and keeps it as derived data
@@ -181,7 +227,9 @@ test's, `tests/fixtures/reliability/`):
   170 corrected texts equal the texts scored before: their counts are carried
   (RULE 1, per unit). The 51 others were scored afresh, with the same rubric,
   by a new scorer pass; part of their move (R 76.6 → 80.5) is the scorer's.
-- R 80.9 [79.6, 82.1] (3533/4369; bounds 3502/4399, 3681/4484);
+- R 80.9 [79.6, 82.1] (3533/4369; bounds 1178/1479, 3581/4361 under §5's
+  seed; 3502/4399, 3681/4484 under the joined bytes before 2026-12-12, shown
+  the same);
   good/(good+wrong) 89.9.
 
 Pooled against weighted (Architecture, from the same counts; outside the
@@ -196,3 +244,54 @@ Codex, which holds the pooled entry alone):
 
 The difference, 0.2 points, lies well inside the interval.
 
+Re-keyed on her author (2026-12-12, §3): `hold collection refit met-described
+--reliability-of met-described`. Counts, sample, rubric and date unchanged.
+R stays 3533/4369. The interval's seed takes `method` as its text (§5), so
+the bounds are recomputed from the new key: under twelve other keys the
+shown interval is [79.6, 82.1] every time.
+
+## 9. louvre-described's default (2026-12-12): the same author
+
+The operator, through München: "Use the same reliability index of the Met
+described"; then the operator's words in §1 (the index is the author's).
+
+- Her descriptions are written by the Met's describer with the Met's prompt:
+  one author. Her entry is met-described's §8 entry, byte for byte, keyed on
+  that author (`hold collection refit louvre-described --reliability-of
+  met-described`). R 80.9 is the author's error rate, measured on the Met's
+  objects.
+- Her check reads the Louvre's own fields (makers, `extra.dateCreated.*`,
+  `extra.displayDateCreated`). It moves no key (§3). A Louvre campaign scored
+  with the same rubric would arrive as a review (§6), beside this default.
+
+## 10. The rule for every machine-made content (2026-12-12)
+
+The operator's words are in §1; the rule is in CLAUDE.md and 02 §2.10.
+- It covers what a model or a MATCHER writes. A matcher is a program whose
+  error rate is measured the same way. It covers content held and shown, not
+  an answer composed at ask time.
+- Embeddings are outside it: the calibration gate measures them.
+- A maker's per-claim `confidence` (09 §9.5) stays in the bytes; it is not R.
+
+What complies, and what does not yet (audit of main 31992c4d):
+
+| Content | Author named | R measured | Gap |
+|---|---|---|---|
+| met-described, louvre-described descriptions | yes, in the Codex (one author per sister) | yes, the Met's 221-unit campaign (§8) | the per-record tag (step-sister-authors-amendment.md) before a second author writes into a sister |
+| same-title claims (gutenberg-same-title v2) | yes, `method` | 60/60 read-through, held only as `confidence` | an index entry: annotations at version 14 |
+| classical matcher tiers (tools/annotations_from_matches.py) | yes | right/checked per tier, as `confidence` | the same |
+| gutenberg-editions (Wikidata tier) | yes | 30/30 hand-check, as `confidence` | the same |
+| gutenberg-data statements and relations (models) | yes | the blind test (gutenberg-data-reliability.md), in the pilot's files | the same |
+| language-stage (historical-markers matcher) | yes | NO: 0.8 / 0.9 set by hand (app/historical.py) | a campaign; "not measured" until then |
+| book summaries (app/summarize.py, served by app/api.py) | NO | NO | an author, a campaign; held in the source's manifest, not as a derived work (02 §2.7) |
+| tags, communities | no producer yet | — | the rule applies when one is built |
+
+Nothing shows a number today: no page shows `confidence`, and R is not yet
+on the page (§7). Build order:
+1. Annotations collections at version 14 (09 §9.3 keys them on the claim's
+   `method`), so the measured campaigns above become index entries.
+2. R on the page beside each machine-made item, "not measured" otherwise
+   (§7).
+3. Campaigns for the historical-markers matcher and the book summaries, and
+   the summaries' author.
+4. The per-record author tag in step-sisters.

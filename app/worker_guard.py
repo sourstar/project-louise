@@ -112,7 +112,8 @@ def _loop(argv, command, poll_s, say_s, stopping, child) -> int:
             # the worker wrote the hold itself; written here where it could
             # not (a full disk): the first hold in force is kept either way
             oom_hold.hold("cgroup", {"exit": rc, "oom_kill": [before, after],
-                                     "memory_peak": oom_hold.memory_peak(), "last_lines": list(tail)})
+                                     "memory_peak": oom_hold.memory_peak(), "last_lines": list(tail),
+                                     "cgroup_series": oom_hold.series_read()})
             print("[worker-guard] the worker stopped itself on a memory kill in its cgroup: "
                   "not relaunched", file=sys.stderr, flush=True)
             continue
@@ -122,7 +123,9 @@ def _loop(argv, command, poll_s, say_s, stopping, child) -> int:
             # because the kernel's kill let it write nothing more
             oom_hold.hold("worker", {"exit": "SIGKILL", "oom_kill": [before, after],
                                      "memory_peak": oom_hold.memory_peak(), "last_lines": list(tail),
-                                     "main_trace": memory_trace.read(oom_hold.state_dir())})
+                                     "main_trace": memory_trace.read(oom_hold.state_dir()),
+                                     # the cgroup's, written by the worker's watcher every 5 s
+                                     "cgroup_series": oom_hold.series_read()})
             print("[worker-guard] the kernel killed the worker for memory: not relaunched",
                   file=sys.stderr, flush=True)
             continue

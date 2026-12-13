@@ -1,0 +1,2462 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 13:38:58 +0000
+Subject: [PATCH] feat(llama-cpp): a diarizer's speaker_model - known voices
+ named, speaker profiles, VoiceEmbed and VoiceVerify
+
+With a llama.cpp that has the "voicedetect" architecture (1048), a
+diarization model loads the speaker encoder its options name
+(speaker_model, relative to the models path), and the backend answers as
+the parakeet-cpp backend does with one:
+
+- Diarize names known voices: the request's known_voices are enrolled
+  (a name's vectors summed into a centroid, each normalised), checked
+  against the encoder (dimension, family, weights; strict refuses a
+  voice of unknown origin) before the audio is diarized, and each slot's
+  clean speech (pieces of 0.2 s at least, 2 s at least, the newest 30 s)
+  is embedded once; the best voice names the slot when it reaches the
+  accept threshold and leads the runner-up by the margin. Every segment
+  of the slot carries the name and its score, through min_duration_off
+  and min_duration_on.
+- include_speaker_profiles gives each slot's embedding and identity as
+  parakeet-cpp's JSON, or the reason it has none.
+- VoiceEmbed gives a file's embedding; VoiceVerify the cosine distance of
+  two files against voice_verify_threshold or the request's, its
+  confidence clamped to 0-100; anti_spoofing is refused by name.
+- speaker_threshold (a distance), speaker_margin, voice_verify_threshold
+  and speaker_strict read as parakeet-cpp reads them, with its refusals;
+  speaker_component is refused (one encoder per model).
+- The request's audio is read as it is when it is a 16 kHz mono 16-bit
+  WAV, and converted by ffmpeg otherwise, with LocalAI's own command
+  (LOCALAI_FFMPEG_PATH names another binary).
+- The two models park and come back together; a request holds both.
+  Status names the encoder's identity, family and dimension, also for a
+  model that cannot park. No room on the device is ResourceExhausted.
+
+Without a speaker_model nothing changes: profiles are refused, known
+voices ignored, VoiceEmbed is FailedPrecondition. A llama.cpp without the
+architecture (LOCALAI_HAS_SPEAKER 0) fails a speaker_model's load and says
+why.
+
+speaker_naming.h holds the registry, the naming, the profiles and
+VoiceVerify (standard library only) with speaker_naming_test;
+audio_input.h the request's audio with audio_input_test.
+
+Checked: the backend builds on a CPU (g++, gRPC 1.51), also without the
+architecture; speaker_naming_test (62 checks), audio_input_test (12) and
+diarize_reply_test pass. The naming against parakeet.cpp's own
+speaker_identifier.cpp and speaker_registry.cpp on 3,000 random
+recordings: no difference. End to end over gRPC against parakeet.cpp's
+C API on its two_speakers.wav (23.6 s) and voice-detect's clips, with
+the f16 diarizer: VoiceEmbed at cosine 1.00000000, VoiceVerify's
+distances, the profiles and the names identical, another family refused
+with the same words, an MP3 at 44.1 kHz stereo. With q8_0 the diarizer's
+own CPU edge (10.82 s against 10.81 s, 1046) moves a slot's audio by
+10 ms and its score in the third decimal.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/CMakeLists.txt          |   9 +
+ backend/cpp/llama-cpp/audio_input.h           | 189 ++++
+ backend/cpp/llama-cpp/audio_input_test.cpp    | 112 +++
+ backend/cpp/llama-cpp/diarize_model.h         | 209 ++++-
+ backend/cpp/llama-cpp/diarize_reply.h         |  21 +-
+ backend/cpp/llama-cpp/diarize_reply_test.cpp  |  23 +
+ backend/cpp/llama-cpp/grpc-server.cpp         | 288 +++++-
+ backend/cpp/llama-cpp/prepare.sh              |  16 +
+ backend/cpp/llama-cpp/speaker_naming.h        | 869 ++++++++++++++++++
+ backend/cpp/llama-cpp/speaker_naming_test.cpp | 328 +++++++
+ 10 files changed, 2028 insertions(+), 36 deletions(-)
+ create mode 100644 backend/cpp/llama-cpp/audio_input.h
+ create mode 100644 backend/cpp/llama-cpp/audio_input_test.cpp
+ create mode 100644 backend/cpp/llama-cpp/speaker_naming.h
+ create mode 100644 backend/cpp/llama-cpp/speaker_naming_test.cpp
+
+diff --git a/backend/cpp/llama-cpp/CMakeLists.txt b/backend/cpp/llama-cpp/CMakeLists.txt
+index b233ad3..390c770 100644
+--- a/backend/cpp/llama-cpp/CMakeLists.txt
++++ b/backend/cpp/llama-cpp/CMakeLists.txt
+@@ -141,6 +141,15 @@ if(LLAMA_GRPC_BUILD_TESTS)
+     target_include_directories(diarize_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+     target_compile_features(diarize_reply_test PRIVATE cxx_std_17)
+     add_test(NAME diarize_reply_test COMMAND diarize_reply_test)
++    # Speaker naming (speaker_naming.h) and the speech RPCs' audio input (audio_input.h) — standard library and POSIX.
++    add_executable(speaker_naming_test speaker_naming_test.cpp speaker_naming.h)
++    target_include_directories(speaker_naming_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++    target_compile_features(speaker_naming_test PRIVATE cxx_std_17)
++    add_test(NAME speaker_naming_test COMMAND speaker_naming_test)
++    add_executable(audio_input_test audio_input_test.cpp audio_input.h)
++    target_include_directories(audio_input_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++    target_compile_features(audio_input_test PRIVATE cxx_std_17)
++    add_test(NAME audio_input_test COMMAND audio_input_test)
+ 
+     add_executable(passthrough_options_test passthrough_options_test.cpp passthrough_options.h)
+     target_include_directories(passthrough_options_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/backend/cpp/llama-cpp/audio_input.h b/backend/cpp/llama-cpp/audio_input.h
+new file mode 100644
+index 0000000..96eae81
+--- /dev/null
++++ b/backend/cpp/llama-cpp/audio_input.h
+@@ -0,0 +1,189 @@
++// The audio file of a Diarize, VoiceEmbed or VoiceVerify request, read as the
++// parakeet-cpp backend reads it (LocalAI's utils.AudioToWav): a WAV that is
++// already 16 kHz, mono, 16-bit is read as is; anything else (an MP3, an Opus
++// file, a WAV at 44.1 kHz) is converted by ffmpeg first, with the same
++// arguments (-ar 16000 -ac 1 -acodec pcm_s16le), into a temporary directory
++// removed afterwards. LocalAI hands the backend the upload as it came, under
++// its own name, so a backend that reads WAV only refuses most of them.
++//
++// ffmpeg is LOCALAI_FFMPEG_PATH when set (it must be a file), else the one on
++// PATH; it runs with an empty environment, as LocalAI runs it.
++//
++// Standard library and POSIX only: the WAV itself is read by the caller.
++#pragma once
++
++#include <cerrno>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include <fcntl.h>
++#include <spawn.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++namespace llama_grpc {
++
++// The file is a WAV of 16 kHz, mono, 16-bit samples (its header says so)
++inline bool audio_is_target_wav(const std::string & path) {
++    FILE * f = std::fopen(path.c_str(), "rb");
++    if (f == nullptr) {
++        return false;
++    }
++    std::vector<unsigned char> head(4096);
++    const size_t n = std::fread(head.data(), 1, head.size(), f);
++    std::fclose(f);
++    head.resize(n);
++    if (n < 12 || std::memcmp(head.data(), "RIFF", 4) != 0 || std::memcmp(head.data() + 8, "WAVE", 4) != 0) {
++        return false;
++    }
++    const auto u16 = [&](size_t o) { return (uint32_t) head[o] | ((uint32_t) head[o + 1] << 8); };
++    const auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
++    for (size_t o = 12; o + 8 <= head.size();) {
++        const uint32_t sz = u32(o + 4);
++        if (std::memcmp(head.data() + o, "fmt ", 4) == 0) {
++            if (sz < 16 || o + 8 + 16 > head.size()) {
++                return false;
++            }
++            const size_t b = o + 8;
++            return u16(b + 2) == 1 && u32(b + 4) == 16000 && u16(b + 14) == 16;
++        }
++        o += 8 + (size_t) sz + (sz & 1);
++    }
++    return false;
++}
++
++// The ffmpeg to run, or "" with err
++inline std::string audio_ffmpeg_path(std::string & err) {
++    const char * over = std::getenv("LOCALAI_FFMPEG_PATH");
++    if (over != nullptr && *over != '\0') {
++        struct stat st;
++        if (::stat(over, &st) != 0 || S_ISDIR(st.st_mode)) {
++            err = std::string("ffmpeg not found: LOCALAI_FFMPEG_PATH is set to \"") + over + "\", which is not a file";
++            return "";
++        }
++        return over;
++    }
++    const char * path = std::getenv("PATH");
++    std::string dirs = path != nullptr ? path : "/usr/local/bin:/usr/bin:/bin";
++    size_t start = 0;
++    while (start <= dirs.size()) {
++        const size_t end = dirs.find(':', start);
++        std::string dir = dirs.substr(start, end == std::string::npos ? std::string::npos : end - start);
++        if (dir.empty()) {
++            dir = ".";
++        }
++        const std::string cand = dir + "/ffmpeg";
++        if (::access(cand.c_str(), X_OK) == 0) {
++            return cand;
++        }
++        if (end == std::string::npos) {
++            break;
++        }
++        start = end + 1;
++    }
++    err = "ffmpeg not found on PATH: install ffmpeg, or set LOCALAI_FFMPEG_PATH";
++    return "";
++}
++
++// ffmpeg converts src into dst, a 16 kHz mono 16-bit WAV. False, with err
++// (its output's end), when it cannot.
++inline bool audio_convert_with_ffmpeg(const std::string & src, const std::string & dst, std::string & err) {
++    const std::string bin = audio_ffmpeg_path(err);
++    if (bin.empty()) {
++        return false;
++    }
++    int out[2];
++    if (::pipe(out) != 0) {
++        err = "cannot run ffmpeg: no pipe";
++        return false;
++    }
++    posix_spawn_file_actions_t fa;
++    posix_spawn_file_actions_init(&fa);
++    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
++    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
++    posix_spawn_file_actions_adddup2(&fa, out[1], 2);
++    posix_spawn_file_actions_addclose(&fa, out[0]);
++    posix_spawn_file_actions_addclose(&fa, out[1]);
++    std::vector<std::string> args = { bin, "-i", src, "-format", "s16le", "-ar", "16000", "-ac", "1", "-acodec", "pcm_s16le", dst };
++    std::vector<char *> argv;
++    for (auto & a : args) {
++        argv.push_back(a.data());
++    }
++    argv.push_back(nullptr);
++    char * envp[] = { nullptr };
++    pid_t pid = 0;
++    const int rc = posix_spawn(&pid, bin.c_str(), &fa, nullptr, argv.data(), envp);
++    posix_spawn_file_actions_destroy(&fa);
++    ::close(out[1]);
++    if (rc != 0) {
++        ::close(out[0]);
++        err = "cannot run " + bin + ": " + std::strerror(rc);
++        return false;
++    }
++    std::string text;
++    char buf[4096];
++    ssize_t r;
++    while ((r = ::read(out[0], buf, sizeof(buf))) > 0 || (r < 0 && errno == EINTR)) {
++        if (r > 0) {
++            text.append(buf, (size_t) r);
++            if (text.size() > 65536) {
++                text.erase(0, text.size() - 65536);
++            }
++        }
++    }
++    ::close(out[0]);
++    int status = 0;
++    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
++    }
++    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
++        return true;
++    }
++    if (text.size() > 2000) {
++        text = "..." + text.substr(text.size() - 2000);
++    }
++    err = "error: ffmpeg " + std::string(WIFEXITED(status) ? "exit status " + std::to_string(WEXITSTATUS(status)) : "was killed") +
++          " out: " + text;
++    return false;
++}
++
++// The 16 kHz mono 16-bit WAV to read for path: path itself when it is one,
++// else ffmpeg's conversion in a new temporary directory (tmp_dir, for the
++// caller to remove with audio_remove_tmp). False, with err.
++inline bool audio_wav16k_for(const std::string & path, std::string & wav, std::string & tmp_dir, std::string & err) {
++    tmp_dir.clear();
++    if (audio_is_target_wav(path)) {
++        wav = path;
++        return true;
++    }
++    if (::access(path.c_str(), R_OK) != 0) {
++        err = "cannot open " + path;
++        return false;
++    }
++    const char * base = std::getenv("TMPDIR");
++    std::string tmpl = std::string(base != nullptr && *base != '\0' ? base : "/tmp") + "/llama-cpp-audio-XXXXXX";
++    if (::mkdtemp(tmpl.data()) == nullptr) {
++        err = "cannot make a temporary directory for the conversion";
++        return false;
++    }
++    tmp_dir = tmpl;
++    wav = tmp_dir + "/audio.wav";
++    if (!audio_convert_with_ffmpeg(path, wav, err)) {
++        return false;
++    }
++    return true;
++}
++
++inline void audio_remove_tmp(const std::string & tmp_dir) {
++    if (tmp_dir.empty()) {
++        return;
++    }
++    ::unlink((tmp_dir + "/audio.wav").c_str());
++    ::rmdir(tmp_dir.c_str());
++}
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/audio_input_test.cpp b/backend/cpp/llama-cpp/audio_input_test.cpp
+new file mode 100644
+index 0000000..6443317
+--- /dev/null
++++ b/backend/cpp/llama-cpp/audio_input_test.cpp
+@@ -0,0 +1,112 @@
++// Unit test for the audio input of the speech RPCs (audio_input.h): which files
++// are read as they are, and ffmpeg's conversion of the rest. The conversion
++// checks run where ffmpeg is installed and are skipped (said so) elsewhere.
++//
++// Build & run standalone:
++//   g++ -std=c++17 audio_input_test.cpp -o t && ./t
++
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <string>
++#include <vector>
++
++#include "audio_input.h"
++
++using namespace llama_grpc;
++
++static int failures = 0;
++
++static void check(bool ok, const std::string & name) {
++    if (!ok) {
++        failures++;
++        fprintf(stderr, "FAIL: %s\n", name.c_str());
++    } else {
++        fprintf(stderr, "ok:   %s\n", name.c_str());
++    }
++}
++
++static void put16(std::string & s, uint32_t v) { s.push_back((char) (v & 255)); s.push_back((char) (v >> 8)); }
++static void put32(std::string & s, uint32_t v) { put16(s, v & 0xffff); put16(s, v >> 16); }
++
++// a WAV with a LIST chunk before fmt, as some writers put one
++static std::string wav(uint32_t rate, uint16_t channels, uint16_t bits, uint32_t frames) {
++    std::string data(frames * channels * (bits / 8), '\0');
++    for (size_t i = 0; i < data.size(); i++) data[i] = (char) (i * 37);
++    std::string s = "RIFF";
++    put32(s, 4 + 8 + 4 + 8 + 16 + 8 + (uint32_t) data.size());
++    s += "WAVE";
++    s += "LIST"; put32(s, 4); s += "INFO";
++    s += "fmt "; put32(s, 16); put16(s, 1); put16(s, channels); put32(s, rate);
++    put32(s, rate * channels * bits / 8); put16(s, channels * bits / 8); put16(s, bits);
++    s += "data"; put32(s, (uint32_t) data.size());
++    return s + data;
++}
++
++static std::string write(const std::string & dir, const std::string & name, const std::string & bytes) {
++    const std::string p = dir + "/" + name;
++    FILE * f = fopen(p.c_str(), "wb");
++    fwrite(bytes.data(), 1, bytes.size(), f);
++    fclose(f);
++    return p;
++}
++
++int main() {
++    const char * base = getenv("TMPDIR");
++    std::string tmpl = std::string(base != nullptr && *base != '\0' ? base : "/tmp") + "/audio-input-test-XXXXXX";
++    const std::string dir = mkdtemp(tmpl.data());
++    const std::string target = write(dir, "a.wav", wav(16000, 1, 16, 1600));
++    const std::string stereo = write(dir, "b.wav", wav(44100, 2, 16, 4410));
++    const std::string odd    = write(dir, "upload.bin", wav(16000, 1, 16, 1600));
++    const std::string text   = write(dir, "notes.wav", "this is not audio at all, just text in a file named .wav\n");
++
++    check(audio_is_target_wav(target), "a 16 kHz mono 16-bit WAV is read as it is");
++    check(audio_is_target_wav(odd), "whatever its name");
++    check(!audio_is_target_wav(stereo), "a 44.1 kHz stereo WAV is not");
++    check(!audio_is_target_wav(write(dir, "c.wav", wav(16000, 1, 24, 100))), "a 24-bit WAV is not");
++    check(!audio_is_target_wav(text) && !audio_is_target_wav(dir + "/none.wav"), "text and a missing file are not");
++
++    std::string wav16, tmp, err;
++    check(audio_wav16k_for(target, wav16, tmp, err) && wav16 == target && tmp.empty(), "the target WAV: no conversion, no temporary");
++    check(!audio_wav16k_for(dir + "/none.wav", wav16, tmp, err) && err == "cannot open " + dir + "/none.wav" && tmp.empty(),
++          "a missing file: cannot open");
++
++    setenv("LOCALAI_FFMPEG_PATH", (dir + "/no-ffmpeg").c_str(), 1);
++    err.clear();
++    check(!audio_wav16k_for(stereo, wav16, tmp, err) && err.find("LOCALAI_FFMPEG_PATH is set to") != std::string::npos,
++          "LOCALAI_FFMPEG_PATH that is not a file: said so");
++    audio_remove_tmp(tmp);
++    unsetenv("LOCALAI_FFMPEG_PATH");
++
++    std::string probe_err;
++    if (audio_ffmpeg_path(probe_err).empty()) {
++        fprintf(stderr, "skip: no ffmpeg on PATH, the conversion is not tested here (%s)\n", probe_err.c_str());
++    } else {
++        err.clear();
++        const bool ok = audio_wav16k_for(stereo, wav16, tmp, err);
++        check(ok && !tmp.empty() && wav16 == tmp + "/audio.wav" && audio_is_target_wav(wav16),
++              "a 44.1 kHz stereo WAV: converted by ffmpeg to 16 kHz mono 16-bit " + err);
++        audio_remove_tmp(tmp);
++        check(access(tmp.c_str(), F_OK) != 0, "the temporary directory is removed");
++        const std::string mp3 = dir + "/upload.mp3";
++        const std::string cmd = "ffmpeg -loglevel quiet -f lavfi -i sine=frequency=440:duration=1 " + mp3;
++        if (system(cmd.c_str()) == 0) {
++            err.clear();
++            check(audio_wav16k_for(mp3, wav16, tmp, err) && audio_is_target_wav(wav16), "an MP3: converted " + err);
++            audio_remove_tmp(tmp);
++        }
++        err.clear();
++        check(!audio_wav16k_for(text, wav16, tmp, err) && err.rfind("error: ffmpeg exit status ", 0) == 0 &&
++                  err.find(text) != std::string::npos,
++              "not audio: ffmpeg's failure and its words");
++        audio_remove_tmp(tmp);
++    }
++    std::error_code ec;
++    std::filesystem::remove_all(dir, ec);
++    if (failures) {
++        fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    fprintf(stderr, "all passed\n");
++    return 0;
++}
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+index 33bdc11..74fb897 100644
+--- a/backend/cpp/llama-cpp/diarize_model.h
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -9,13 +9,25 @@
+ // (llama_model_park needs no context to exist) and come back. One request at
+ // a time: a window is one ubatch and the context is the request's.
+ //
++// A speaker encoder may be held beside it (speaker_model: voice-detect's
++// WeSpeaker ResNet34 GGUF, llama.cpp's architecture "voicedetect", run by
++// common/speaker.h): it names the speakers Diarize finds (speaker_naming.h)
++// and answers VoiceEmbed and VoiceVerify. It parks and comes back with the
++// diarizer, and a request holds both under one lock.
++//
+ // No gRPC here: grpc-server.cpp maps the outcomes to codes.
+ #pragma once
+ 
+ #include "diarize.h"   // common/diarize.h
++#if LOCALAI_HAS_SPEAKER
++#include "speaker.h"   // common/speaker.h
++#include "slot_cache.h" // slot_sha256_hex
++#endif
+ #include "gguf.h"
+ #include "llama.h"
+ 
++#include <fstream>
++#include <iterator>
+ #include <mutex>
+ #include <string>
+ #include <vector>
+@@ -44,6 +56,15 @@ enum class diarize_outcome {
+     failed,    // anything else, with its message
+ };
+ 
++// The speaker encoder held, as Status tells it: identity "sha256:<hex>" of
++// the file's bytes, the embedding's size, and its embedding space
++// ("voicedetect:<arch>:<general.name>:<dim>").
++struct speaker_encoder_info {
++    std::string identity;
++    int         dimension = 0;
++    std::string family;
++};
++
+ class diarize_model {
+ public:
+     diarize_model() = default;
+@@ -53,10 +74,25 @@ public:
+         if (model_ != nullptr) {
+             llama_model_free(model_);
+         }
++        if (speaker_ != nullptr) {
++            llama_model_free(speaker_);
++        }
+     }
+ 
+     bool loaded() const { return model_ != nullptr; }
+ 
++    // Both models freed: a load that failed half way leaves nothing behind
++    void reset() {
++        std::lock_guard<std::mutex> lock(mu_);
++        for (llama_model ** m : { &model_, &speaker_ }) {
++            if (*m != nullptr) {
++                llama_model_free(*m);
++                *m = nullptr;
++            }
++        }
++        speaker_info_ = {};
++    }
++
+     // Loads the model with the load's model parameters and keeps the
+     // context parameters for the requests (the diarization window in one
+     // ubatch, embeddings, no pooling). A context is made once here and freed,
+@@ -85,16 +121,25 @@ public:
+         return diarize_outcome::ok;
+     }
+ 
++    // A request's hold on the models: what runs under it (run_locked,
++    // embed_locked) is not parked under it.
++    std::unique_lock<std::mutex> hold() { return std::unique_lock<std::mutex>(mu_); }
++
+     // Diarizes 16 kHz mono audio. The weights come back first if they were
+     // parked. n_threads <= 0: the load's.
+     diarize_outcome run(const std::vector<float> & pcm16k, int n_threads, common_diarize_result & res, std::string & err) {
+         std::lock_guard<std::mutex> lock(mu_);
++        return run_locked(pcm16k, n_threads, res, err);
++    }
++
++    // run, under hold()
++    diarize_outcome run_locked(const std::vector<float> & pcm16k, int n_threads, common_diarize_result & res, std::string & err) {
+         if (model_ == nullptr) {
+             err = "no diarization model is loaded";
+             return diarize_outcome::failed;
+         }
+         if (llama_model_is_parked(model_)) {
+-            const diarize_outcome back = unpark_locked(err);
++            const diarize_outcome back = unpark_one(model_, err);
+             if (back != diarize_outcome::ok) {
+                 return back;
+             }
+@@ -117,9 +162,102 @@ public:
+         return res.process_rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
+     }
+ 
+-    bool can_park() const { return model_ != nullptr && llama_model_can_park(model_); }
+-    bool is_parked() const { return model_ != nullptr && llama_model_is_parked(model_); }
+-    uint64_t park_size() const { return model_ != nullptr ? llama_model_park_size(model_) : 0; }
++    // Speaker encoder
++
++#if LOCALAI_HAS_SPEAKER
++    // Loads the speaker encoder with the load's model parameters; the file is
++    // hashed before and after, so the identity is the bytes the weights came
++    // from (parakeet.cpp's SpeakerEncoder::load).
++    diarize_outcome load_speaker(const std::string & path, const llama_model_params & mparams, const llama_context_params & cbase,
++                                 std::string & err) {
++        std::string before;
++        if (!file_sha256(path, before, err)) {
++            return diarize_outcome::failed;
++        }
++        common_speaker_config cfg;
++        if (!common_speaker_load_config(path, cfg, err)) {
++            return diarize_outcome::failed;
++        }
++        llama_model * m = llama_model_load_from_file(path.c_str(), mparams);
++        if (m == nullptr) {
++            err = "the speaker model could not be loaded: " + path;
++            return diarize_outcome::failed;
++        }
++        std::string after;
++        if (!file_sha256(path, after, err) || after != before) {
++            llama_model_free(m);
++            err = err.empty() ? "the speaker model changed during load" : err;
++            return diarize_outcome::failed;
++        }
++        speaker_       = m;
++        speaker_cfg_   = cfg;
++        speaker_cbase_ = cbase;
++        speaker_info_  = { "sha256:" + before, cfg.dim, cfg.family };
++        return diarize_outcome::ok;
++    }
++#endif
++
++    bool has_speaker() const { return speaker_ != nullptr; }
++    const speaker_encoder_info & speaker_info() const { return speaker_info_; }
++
++    // The speaker embedding of 16 kHz mono audio (the whole clip, one pass),
++    // unit length. The encoder's weights come back first if they were parked.
++    diarize_outcome embed(const std::vector<float> & pcm16k, int n_threads, std::vector<float> & emb, std::string & err) {
++        std::lock_guard<std::mutex> lock(mu_);
++        return embed_locked(pcm16k.data(), (int) pcm16k.size(), n_threads, emb, err);
++    }
++
++    // embed, under hold()
++    diarize_outcome embed_locked(const float * pcm16k, int n, int n_threads, std::vector<float> & emb, std::string & err) {
++        if (speaker_ == nullptr) {
++            err = "no speaker encoder is loaded";
++            return diarize_outcome::failed;
++        }
++#if LOCALAI_HAS_SPEAKER
++        if (llama_model_is_parked(speaker_)) {
++            const diarize_outcome back = unpark_one(speaker_, err);
++            if (back != diarize_outcome::ok) {
++                return back;
++            }
++        }
++        llama_context_params cp = speaker_cbase_;
++        if (n_threads > 0) {
++            cp.n_threads = n_threads;
++            cp.n_threads_batch = n_threads;
++        }
++        int32_t rc = 0;
++        if (common_speaker_embed(speaker_, speaker_cfg_, cp, std::vector<float>(pcm16k, pcm16k + n), emb, err, &rc)) {
++            return diarize_outcome::ok;
++        }
++        return rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
++#else
++        (void) pcm16k; (void) n; (void) n_threads; (void) emb;
++        err = "this build has no speaker encoder";
++        return diarize_outcome::failed;
++#endif
++    }
++
++    // Parking: the diarizer and its speaker encoder together
++
++    bool can_park() const {
++        return model_ != nullptr && llama_model_can_park(model_) && (speaker_ == nullptr || llama_model_can_park(speaker_));
++    }
++    bool is_parked() const {
++        return model_ != nullptr && llama_model_is_parked(model_) && (speaker_ == nullptr || llama_model_is_parked(speaker_));
++    }
++    uint64_t park_size() const {
++        return (model_ != nullptr ? llama_model_park_size(model_) : 0) + (speaker_ != nullptr ? llama_model_park_size(speaker_) : 0);
++    }
++    // what is on the host now: one of the pair can be back while the other is not (a VoiceEmbed after a park)
++    uint64_t parked_host_size() const {
++        uint64_t n = 0;
++        for (llama_model * m : { model_, speaker_ }) {
++            if (m != nullptr && llama_model_is_parked(m)) {
++                n += llama_model_park_size(m);
++            }
++        }
++        return n;
++    }
+     bool busy() {
+         std::unique_lock<std::mutex> lock(mu_, std::try_to_lock);
+         return !lock.owns_lock();
+@@ -133,11 +271,18 @@ public:
+             err = "busy: a diarization request is running";
+             return diarize_outcome::busy;
+         }
+-        switch (llama_model_park(model_)) {
+-            case GGML_BACKEND_PARK_OK:        n_park_++; return diarize_outcome::ok;
+-            case GGML_BACKEND_PARK_NO_MEMORY: err = "the host has no room for the weights"; return diarize_outcome::no_room;
+-            default:                          err = "the weights could not be parked"; return diarize_outcome::failed;
++        for (llama_model * m : { model_, speaker_ }) {
++            if (m == nullptr || llama_model_is_parked(m)) {
++                continue;
++            }
++            switch (llama_model_park(m)) {
++                case GGML_BACKEND_PARK_OK:        break;
++                case GGML_BACKEND_PARK_NO_MEMORY: err = "the host has no room for the weights"; return diarize_outcome::no_room;
++                default:                          err = "the weights could not be parked"; return diarize_outcome::failed;
++            }
+         }
++        n_park_++;
++        return diarize_outcome::ok;
+     }
+ 
+     // The weights come back (a LoadModel for the model already held).
+@@ -152,20 +297,62 @@ public:
+     void count_no_room() { n_no_room_++; }
+ 
+ private:
++    // Both models back (a LoadModel): the diarizer first, then the encoder
+     diarize_outcome unpark_locked(std::string & err) {
+-        if (!llama_model_is_parked(model_)) {
++        for (llama_model * m : { model_, speaker_ }) {
++            if (m == nullptr) {
++                continue;
++            }
++            const diarize_outcome back = unpark_one(m, err);
++            if (back != diarize_outcome::ok) {
++                return back;
++            }
++        }
++        return diarize_outcome::ok;
++    }
++
++    // One model's weights back; a return counts once, when the first of a
++    // parked pair comes back
++    diarize_outcome unpark_one(llama_model * m, std::string & err) {
++        if (!llama_model_is_parked(m)) {
+             return diarize_outcome::ok;
+         }
+-        switch (llama_model_unpark(model_)) {
+-            case GGML_BACKEND_PARK_OK:        n_unpark_++; return diarize_outcome::ok;
++        const bool first = !(model_ != nullptr && model_ != m && !llama_model_is_parked(model_)) &&
++                           !(speaker_ != nullptr && speaker_ != m && !llama_model_is_parked(speaker_));
++        switch (llama_model_unpark(m)) {
++            case GGML_BACKEND_PARK_OK:        n_unpark_ += first ? 1 : 0; return diarize_outcome::ok;
+             case GGML_BACKEND_PARK_NO_MEMORY: err = "no room on the device for the weights to come back"; return diarize_outcome::no_room;
+             default:                          err = "the weights could not come back to the device"; return diarize_outcome::failed;
+         }
+     }
+ 
++#if LOCALAI_HAS_SPEAKER
++    // "<64 hex>" of a file's bytes
++    static bool file_sha256(const std::string & path, std::string & hex, std::string & err) {
++        std::ifstream f(path, std::ios::binary);
++        if (!f) {
++            err = "cannot read the speaker model " + path;
++            return false;
++        }
++        const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++        if (f.bad()) {
++            err = "cannot read the speaker model " + path;
++            return false;
++        }
++        hex = llama_grpc::slot_sha256_hex(bytes);
++        return true;
++    }
++#endif
++
+     llama_model *         model_ = nullptr;
+     common_diarize_config cfg_;
+     llama_context_params  cparams_ = {};
++    llama_model *         speaker_ = nullptr;
++#if LOCALAI_HAS_SPEAKER
++    common_speaker_config speaker_cfg_;
++    llama_context_params  speaker_cbase_ = {};
++#endif
++    speaker_encoder_info  speaker_info_;
+     std::mutex            mu_;
+     uint64_t              n_park_ = 0, n_unpark_ = 0, n_no_room_ = 0;
+ };
+diff --git a/backend/cpp/llama-cpp/diarize_reply.h b/backend/cpp/llama-cpp/diarize_reply.h
+index 36cbce9..f6df888 100644
+--- a/backend/cpp/llama-cpp/diarize_reply.h
++++ b/backend/cpp/llama-cpp/diarize_reply.h
+@@ -24,6 +24,8 @@ struct diarize_segment {
+     float       start = 0.0f; // seconds
+     float       end   = 0.0f; // seconds
+     std::string speaker;      // the model's slot, as a decimal string ("0", "1", ...)
++    std::string name;         // the registered voice that spoke in the slot (speaker_naming.h), "" when unknown
++    float       name_score = 0.0f;
+ };
+ 
+ // What a request asks that this model cannot give.
+@@ -36,6 +38,7 @@ struct diarize_request_fields {
+     bool  include_speaker_profiles = false;
+     bool  include_sounds = false;
+     bool  known_voices = false;
++    bool  speaker_encoder = false; // a speaker_model is loaded beside the diarizer
+ };
+ 
+ // The fields refused: the proto says a backend without the capability must
+@@ -43,8 +46,8 @@ struct diarize_request_fields {
+ // must reject"; sounds: "must reject, never return an empty list"). Empty
+ // when the request is served.
+ inline std::string diarize_refused(const diarize_request_fields & f) {
+-    if (f.include_speaker_profiles) {
+-        return "include_speaker_profiles: this backend has no speaker encoder to make speaker profiles";
++    if (f.include_speaker_profiles && !f.speaker_encoder) {
++        return "include_speaker_profiles: this model has no speaker encoder to make speaker profiles (speaker_model)";
+     }
+     if (f.include_sounds) {
+         return "include_sounds: this backend has no sound-event model";
+@@ -55,9 +58,9 @@ inline std::string diarize_refused(const diarize_request_fields & f) {
+ // The fields read as parakeet-cpp reads them for this model and logged, not
+ // refused: Sortformer is end to end with a fixed number of speaker slots, so
+ // it has no speaker count or clustering distance to set; text comes only from
+-// a speech recognizer beside it, and names only from a speaker encoder, which
+-// this backend does not load (segments carry neither, as parakeet-cpp's do
+-// without them).
++// a speech recognizer beside it, which this backend does not load, and names
++// only from a speaker encoder (speaker_model): without one, segments carry no
++// name, as parakeet-cpp's do.
+ inline std::vector<std::string> diarize_ignored(const diarize_request_fields & f) {
+     std::vector<std::string> out;
+     if (f.num_speakers != 0)            out.push_back("num_speakers");
+@@ -65,11 +68,12 @@ inline std::vector<std::string> diarize_ignored(const diarize_request_fields & f
+     if (f.max_speakers != 0)            out.push_back("max_speakers");
+     if (f.clustering_threshold != 0.0f) out.push_back("clustering_threshold");
+     if (f.include_text)                 out.push_back("include_text");
+-    if (f.known_voices)                 out.push_back("known_voices");
++    if (f.known_voices && !f.speaker_encoder) out.push_back("known_voices");
+     return out;
+ }
+ 
+-// Same-speaker segments whose gap is shorter than min_off become one. Grouped
++// Same-speaker segments whose gap is shorter than min_off become one (with the
++// first one's name: the slot's, so the same). Grouped
+ // by speaker first, in first-seen order, so that A, B, A still merges the two
+ // A's; then sorted again by start (a stable sort: equal starts keep their
+ // order). Different speakers are never merged. min_off <= 0: no merging.
+@@ -141,7 +145,8 @@ inline int diarize_distinct_speakers(const std::vector<diarize_segment> & segs)
+ // loaded: the model has no vocabulary and no text, so nothing else can run
+ // on it (UNIMPLEMENTED: the same answer every time).
+ inline constexpr const char * DIARIZER_ONLY =
+-    "llama-cpp: the loaded model is a speaker diarization model, it answers Diarize only";
++    "llama-cpp: the loaded model is a speaker diarization model, it answers Diarize only "
++    "(and VoiceEmbed and VoiceVerify with a speaker_model)";
+ 
+ // The answer of Diarize when the loaded model is not a diarization model.
+ inline constexpr const char * NOT_A_DIARIZER =
+diff --git a/backend/cpp/llama-cpp/diarize_reply_test.cpp b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+index 3574d85..1da6d87 100644
+--- a/backend/cpp/llama-cpp/diarize_reply_test.cpp
++++ b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+@@ -106,6 +106,29 @@ int main() {
+           ignored.back() == "known_voices",
+           "speaker counts, clustering, text and known voices: served and logged as ignored, as parakeet-cpp does");
+ 
++    // with a speaker encoder (speaker_model): profiles and known voices are served
++    f = {};
++    f.speaker_encoder = true; f.include_speaker_profiles = true; f.known_voices = true;
++    check(llama_grpc::diarize_refused(f).empty() && llama_grpc::diarize_ignored(f).empty(),
++          "a speaker encoder: profiles and known voices served, nothing ignored");
++    f.speaker_encoder = false;
++    check(llama_grpc::diarize_refused(f).find("(speaker_model)") != std::string::npos,
++          "without one, the refusal names the option that would supply it");
++
++    // a slot's name travels with its segments through the merge and the drop
++    {
++        std::vector<diarize_segment> named = clip;
++        for (auto & s : named) {
++            if (s.speaker == "1") { s.name = "Bob"; s.name_score = 0.9797f; }
++        }
++        out = llama_grpc::diarize_postprocess(named, 2.2f, 0.6f);
++        bool kept = out.size() == 4;
++        for (const auto & s : out) {
++            kept = kept && (s.speaker == "1" ? (s.name == "Bob" && s.name_score == 0.9797f) : s.name.empty());
++        }
++        check(kept, "names kept through min_duration_off and min_duration_on: " + show(out));
++    }
++
+     check(std::string(llama_grpc::DIARIZER_ONLY).find("Diarize only") != std::string::npos, "the other RPCs say what the model answers");
+ 
+     if (failures) {
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 9e31739..042fc6d 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -105,6 +105,8 @@
+ #include "embedding_tokens.h"
+ #include "transcription_prompt.h"
+ #include "diarize_reply.h"
++#include "speaker_naming.h"
++#include "audio_input.h"
+ #if LOCALAI_HAS_DIARIZE
+ #include "diarize_model.h"
+ #endif
+@@ -3633,6 +3635,8 @@ private:
+     // A speaker diarization model, held instead of a server_context model (diarize_model.h). Loaded once, under
+     // LoadModel; loaded_diarizer says it is.
+     llama_grpc::diarize_model diarizer;
++    // The speaker options of its load (speaker_model, speaker_threshold, ...: speaker_naming.h)
++    llama_grpc::speaker_options speaker_opts;
+ #endif
+ 
+ public:
+@@ -3644,6 +3648,45 @@ public:
+         return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::DIARIZER_ONLY);
+     }
+ 
++#if LOCALAI_HAS_DIARIZE
++    // The audio of a speech request as 16 kHz mono samples (int16/32768): a 16 kHz mono 16-bit WAV as it is,
++    // anything else converted by ffmpeg first, as LocalAI converts it for the parakeet-cpp backend (audio_input.h)
++    static bool read_audio_16k(const std::string & path, std::vector<float> & pcm, std::string & err) {
++        std::string wav, tmp;
++        bool ok = llama_grpc::audio_wav16k_for(path, wav, tmp, err) && common_diarize_read_wav(wav, pcm, err);
++        llama_grpc::audio_remove_tmp(tmp);
++        return ok;
++    }
++
++    // The speaker embedding of one audio file (VoiceEmbed, VoiceVerify), with parakeet-cpp's checks in its order
++    grpc::Status embedFile(const std::string & path, int n_threads, std::vector<float> & emb) {
++        if (path.empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: audio path is required");
++        }
++        std::vector<float> pcm;
++        std::string err;
++        if (!read_audio_16k(path, pcm, err)) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: decode audio: " + err);
++        }
++        if (pcm.empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: empty audio");
++        }
++        if (!diarizer.has_speaker()) {
++            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
++                                "llama-cpp: no speaker encoder loaded; set speaker_model to a voice-detect speaker model GGUF");
++        }
++        switch (diarizer.embed(pcm, n_threads, emb, err)) {
++            case llama_grpc::diarize_outcome::ok:
++                return grpc::Status::OK;
++            case llama_grpc::diarize_outcome::no_room:
++                diarizer.count_no_room();
++                return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++            default:
++                return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: speaker embedding failed: " + err);
++        }
++    }
++#endif
++
+     // checkModelIdentity mirrors pkg/grpc/server.go and
+     // backend/python/common/model_identity.py. Either side being empty means
+     // "skip": the request side is empty for a controller that predates the
+@@ -3739,22 +3782,36 @@ public:
+         return Status::OK;
+     }
+ 
+-    // Status for a diarization model: the same breakdown as a server_context model that can park.
++    // Status for a diarization model: the same breakdown as a server_context model that can park, and the speaker
++    // encoder it holds (identity, size, family: the trusted metadata the server checks speaker profiles and
++    // registered voices against). With an encoder it answers even when it cannot park, without park_size, which
++    // is how the server knows it cannot.
+     grpc::Status statusDiarizer(backend::StatusResponse* response) {
+-        if (!diarizer.can_park()) {
++        const bool can_park = diarizer.can_park();
++        if (!can_park && !diarizer.has_speaker()) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: no status for a model that cannot park");
+         }
+         response->set_state(diarizer.busy() ? backend::StatusResponse::BUSY : backend::StatusResponse::READY);
++        if (diarizer.has_speaker()) {
++            const llama_grpc::speaker_encoder_info & enc = diarizer.speaker_info();
++            auto * out = response->mutable_speaker_encoder();
++            out->set_identity(enc.identity);
++            out->set_dimension(enc.dimension);
++            out->set_family(enc.family);
++        }
+         auto * memory = response->mutable_memory();
+         uint64_t virtual_bytes = 0, resident_bytes = 0;
+         if (process_memory(virtual_bytes, resident_bytes)) {
+             memory->set_total(virtual_bytes);
+             (*memory->mutable_breakdown())["rss"] = resident_bytes;
+         }
++        if (!can_park) {
++            return Status::OK;
++        }
+         const bool parked = diarizer.is_parked();
+         (*memory->mutable_breakdown())["parked"]      = parked ? 1 : 0;
+         (*memory->mutable_breakdown())["park_size"]   = diarizer.park_size();
+-        (*memory->mutable_breakdown())["parked_host"] = parked ? diarizer.park_size() : 0;
++        (*memory->mutable_breakdown())["parked_host"] = diarizer.parked_host_size();
+         (*memory->mutable_breakdown())["parks"]       = diarizer.n_park();
+         (*memory->mutable_breakdown())["unparks"]     = diarizer.n_unpark();
+         (*memory->mutable_breakdown())["no_room"]     = diarizer.n_no_room();
+@@ -4195,9 +4252,38 @@ public:
+         // A speaker diarization model (general.architecture "parakeet": parakeet.cpp's Nemotron-3-Diarization GGUF,
+         // read as shipped) is not a server_context model: it is held here and answers Diarize (diarize_model.h).
+         if (llama_grpc::gguf_is_parakeet(params.model.path)) {
++            // its speaker options, read on every load as parakeet-cpp reads them: a bad value fails the load
++            const std::vector<std::string> options(request->options().begin(), request->options().end());
++            const std::string bad_option = llama_grpc::speaker_options_parse(options, speaker_opts);
++            if (!bad_option.empty()) {
++                llama_log_set(error_capture_data.original_callback, error_capture_data.original_user_data);
++                result->set_message(bad_option);
++                result->set_success(false);
++                return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, bad_option);
++            }
+             std::string err;
+-            const llama_grpc::diarize_outcome loaded = diarizer.load(
++            llama_grpc::diarize_outcome loaded = diarizer.load(
+                 params.model.path, common_model_params_to_llama(params), common_context_params_to_llama(params), err);
++            // the speaker encoder beside it (speaker_model: a path relative to the models directory, or absolute)
++            std::string speaker_path = speaker_opts.model;
++            if (loaded == llama_grpc::diarize_outcome::ok && !speaker_path.empty()) {
++                if (speaker_path[0] != '/' && !request->modelpath().empty()) {
++                    speaker_path = request->modelpath() + "/" + speaker_path;
++                }
++#if LOCALAI_HAS_SPEAKER
++                loaded = diarizer.load_speaker(speaker_path, common_model_params_to_llama(params),
++                                               common_context_params_to_llama(params), err);
++                if (loaded != llama_grpc::diarize_outcome::ok) {
++                    err = "speaker_model " + speaker_path + ": " + err;
++                }
++#else
++                loaded = llama_grpc::diarize_outcome::failed;
++                err = "speaker_model needs a llama.cpp with the voicedetect architecture (common/speaker.h)";
++#endif
++            }
++            if (loaded != llama_grpc::diarize_outcome::ok) {
++                diarizer.reset();
++            }
+             llama_log_set(error_capture_data.original_callback, error_capture_data.original_user_data);
+             if (loaded != llama_grpc::diarize_outcome::ok) {
+                 std::string error_msg = "Failed to load model: " + params.model.path + ". Error: " + err;
+@@ -4217,7 +4303,15 @@ public:
+                 }
+                 return grpc::Status(grpc::StatusCode::INTERNAL, error_msg);
+             }
+-            LOG_INF("speaker diarization model loaded: %s (it answers Diarize only)\n", params.model.path.c_str());
++            if (diarizer.has_speaker()) {
++                const llama_grpc::speaker_encoder_info & enc = diarizer.speaker_info();
++                LOG_INF("speaker diarization model loaded: %s, with the speaker encoder %s (%s, %d values, %s): it "
++                        "answers Diarize, naming registered voices, VoiceEmbed and VoiceVerify\n",
++                        params.model.path.c_str(), speaker_path.c_str(), enc.family.c_str(), enc.dimension,
++                        enc.identity.c_str());
++            } else {
++                LOG_INF("speaker diarization model loaded: %s (it answers Diarize only)\n", params.model.path.c_str());
++            }
+             load_progress.finish();
+             result->set_message("Loading succeeded");
+             result->set_success(true);
+@@ -7171,37 +7265,110 @@ public:
+         fields.include_speaker_profiles = request->include_speaker_profiles();
+         fields.include_sounds           = request->include_sounds();
+         fields.known_voices             = request->known_voices_size() > 0;
++        fields.speaker_encoder          = diarizer.has_speaker();
+         const std::string refused = llama_grpc::diarize_refused(fields);
+         if (!refused.empty()) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: " + refused);
+         }
+         for (const std::string & field : llama_grpc::diarize_ignored(fields)) {
+-            LOG_INF("diarize: %s is not read by this model (end-to-end speaker slots, no recognizer or speaker encoder)\n", field.c_str());
++            LOG_INF("diarize: %s is not read by this model (end-to-end speaker slots, no recognizer%s)\n", field.c_str(),
++                    diarizer.has_speaker() ? "" : " or speaker encoder");
+         }
+         if (request->dst().empty()) {
+             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: DiarizeRequest.dst (audio path) is required");
+         }
+         std::vector<float> pcm;
+         std::string err;
+-        if (!common_diarize_read_wav(request->dst(), pcm, err)) {
++        if (!read_audio_16k(request->dst(), pcm, err)) {
+             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: decode audio: " + err);
+         }
+         if (pcm.empty()) {
+             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: empty audio");
+         }
+ 
++        // The registry of the request's voices (speaker_naming.h), checked against the encoder before the audio
++        // is diarized: voices of another embedding space fail the request and say which.
++        std::vector<llama_grpc::known_voice> voices;
++        for (const auto & v : request->known_voices()) {
++            voices.push_back({ v.id(), v.name(), std::vector<float>(v.embedding().begin(), v.embedding().end()),
++                               v.encoder_family(), v.encoder_weights() });
++        }
++        llama_grpc::speaker_registry registry;
++        bool named = false;
++        const llama_grpc::speaker_encoder_info enc = diarizer.speaker_info();
++        const llama_grpc::speaker_fingerprint own = { enc.family, enc.identity };
++        if (!voices.empty() && diarizer.has_speaker()) {
++            const llama_grpc::speaker_registry_build built =
++                llama_grpc::speaker_registry_from_voices(voices, enc.dimension, own, speaker_opts.strict, registry);
++            for (const std::string & w : built.warnings) {
++                LOG_WRN("diarize: %s\n", w.c_str());
++            }
++            named = built.built;
++            if (named) {
++                const llama_grpc::fingerprint_verdict v = llama_grpc::check_registry_for_encoder(registry, enc.dimension, own);
++                if (v.is_error()) {
++                    return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + v.message);
++                }
++                if (v.is_warning()) {
++                    LOG_WRN("diarize: warning: %s\n", v.message.c_str());
++                }
++            }
++        }
++        const bool profiles_wanted = request->include_speaker_profiles();
++
+         const int64_t t_start = ggml_time_us();
+         common_diarize_result res;
+-        switch (diarizer.run(pcm, (int) request->threads(), res, err)) {
+-            case llama_grpc::diarize_outcome::ok:
+-                break;
+-            case llama_grpc::diarize_outcome::no_room:
+-                diarizer.count_no_room();
+-                return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
+-            default:
+-                return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + err);
++        std::map<int, llama_grpc::speaker_slot_name> names;
++        std::map<int, llama_grpc::speaker_profile> profiles;
++        {
++            // the diarizer and the encoder are held together: neither parks under the request
++            auto hold = diarizer.hold();
++            switch (diarizer.run_locked(pcm, (int) request->threads(), res, err)) {
++                case llama_grpc::diarize_outcome::ok:
++                    break;
++                case llama_grpc::diarize_outcome::no_room:
++                    diarizer.count_no_room();
++                    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++                default:
++                    return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + err);
++            }
++            if (named || profiles_wanted) {
++                std::vector<llama_grpc::speaker_segment_in> segs;
++                for (const auto & seg : res.segments) {
++                    segs.push_back({ seg.speaker, seg.start, seg.end });
++                }
++                // an encoder that fails is logged with its words (the request says only "speaker embedding failed",
++                // as parakeet-cpp's does); no room on the device is a refusal of the moment, never a failed slot
++                struct no_room_now { std::string why; };
++                const int n_threads = (int) request->threads();
++                const llama_grpc::speaker_embed_fn embed = [&](const float * p, int n, std::vector<float> & e) {
++                    std::string why;
++                    switch (diarizer.embed_locked(p, n, n_threads, e, why)) {
++                        case llama_grpc::diarize_outcome::ok:      return true;
++                        case llama_grpc::diarize_outcome::no_room: throw no_room_now{ why };
++                        default:
++                            LOG_WRN("diarize: speaker embedding of %.2f s failed: %s\n", n / 16000.0, why.c_str());
++                            return false;
++                    }
++                };
++                try {
++                    names = llama_grpc::speaker_identify_offline(pcm, segs, embed, registry, speaker_opts.accept, speaker_opts.margin,
++                                                                 profiles_wanted ? &profiles : nullptr, enc.dimension);
++                } catch (const no_room_now & e) {
++                    diarizer.count_no_room();
++                    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(e.why));
++                } catch (const std::exception & e) {
++                    return grpc::Status(grpc::StatusCode::INTERNAL, std::string("llama-cpp: diarize failed: ") + e.what());
++                }
++            }
++        }
++        if (profiles_wanted) {
++            response->set_speaker_profiles_json(llama_grpc::speaker_profiles_json(profiles, enc.identity, enc.dimension));
+         }
+ 
++        // names on the diarizer's own segments, before the duration filters; then the registry's keys (ids) become
++        // the voices' display names
++        const std::map<std::string, std::string> display = llama_grpc::voice_display_names(voices);
+         std::vector<llama_grpc::diarize_segment> segments;
+         segments.reserve(res.segments.size());
+         for (const auto & seg : res.segments) {
+@@ -7209,21 +7376,33 @@ public:
+             out.start   = seg.start;
+             out.end     = seg.end;
+             out.speaker = std::to_string(seg.speaker);
++            const auto it = names.find(seg.speaker);
++            if (seg.speaker >= 0 && it != names.end() && !it->second.name.empty()) {
++                const auto shown = display.find(it->second.name);
++                out.name       = shown != display.end() ? shown->second : it->second.name;
++                out.name_score = llama_grpc::speaker_name_score(it->second.score);
++            }
+             segments.push_back(out);
+         }
+         segments = llama_grpc::diarize_postprocess(std::move(segments), request->min_duration_on(), request->min_duration_off());
++        int n_named = 0;
+         for (const auto & seg : segments) {
+             backend::DiarizeSegment * out = response->add_segments();
+             out->set_id(seg.id);
+             out->set_start(seg.start);
+             out->set_end(seg.end);
+             out->set_speaker(seg.speaker);
++            if (!seg.name.empty()) {
++                out->set_name(seg.name);
++                out->set_name_score(seg.name_score);
++                n_named++;
++            }
+         }
+         const float duration = (float) pcm.size() / 16000.0f;
+         response->set_num_speakers(llama_grpc::diarize_distinct_speakers(segments));
+         response->set_duration(duration);
+-        LOG_INF("diarize: %.2f s of audio, %zu segments, %d speakers, in %.1f ms\n", duration, segments.size(),
+-                response->num_speakers(), (ggml_time_us() - t_start) / 1000.0);
++        LOG_INF("diarize: %.2f s of audio, %zu segments (%d named), %d speakers, in %.1f ms\n", duration, segments.size(),
++                n_named, response->num_speakers(), (ggml_time_us() - t_start) / 1000.0);
+         return grpc::Status::OK;
+ #else
+         (void) request;
+@@ -7233,6 +7412,81 @@ public:
+ #endif
+     }
+ 
++    // VoiceEmbed: the speaker embedding of a clip by the speaker encoder held beside a diarizer (speaker_model),
++    // as the parakeet-cpp backend answers it: the whole clip in one pass, unit length, model = the encoder's
++    // identity ("sha256:<hex>" of its file).
++    grpc::Status VoiceEmbed(ServerContext* context, const backend::VoiceEmbedRequest* request,
++                            backend::VoiceEmbedResponse* response) override {
++        auto auth = checkAuth(context);
++        if (!auth.ok()) return auth;
++        auto identity = checkModelIdentity(request);
++        if (!identity.ok()) return identity;
++#if LOCALAI_HAS_DIARIZE
++        if (!loaded_diarizer) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
++        }
++        std::vector<float> emb;
++        const grpc::Status st = embedFile(request->audio(), 0, emb);
++        if (!st.ok()) {
++            return st;
++        }
++        for (float v : emb) {
++            response->add_embedding(v);
++        }
++        response->set_model(diarizer.speaker_info().identity);
++        return grpc::Status::OK;
++#else
++        (void) request;
++        (void) response;
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
++#endif
++    }
++
++    // VoiceVerify: whether two clips are one speaker, by the cosine distance of their embeddings against the
++    // request's threshold (else the model's voice_verify_threshold, else 0.5), as the parakeet-cpp backend answers.
++    grpc::Status VoiceVerify(ServerContext* context, const backend::VoiceVerifyRequest* request,
++                             backend::VoiceVerifyResponse* response) override {
++        auto auth = checkAuth(context);
++        if (!auth.ok()) return auth;
++        auto identity = checkModelIdentity(request);
++        if (!identity.ok()) return identity;
++#if LOCALAI_HAS_DIARIZE
++        if (!loaded_diarizer) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
++        }
++        if (request->anti_spoofing()) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: anti-spoofing is not supported");
++        }
++        if (request->audio1().empty() || request->audio2().empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: audio1 and audio2 are required");
++        }
++        std::vector<float> a, b;
++        grpc::Status st = embedFile(request->audio1(), 0, a);
++        if (!st.ok()) {
++            return st;
++        }
++        st = embedFile(request->audio2(), 0, b);
++        if (!st.ok()) {
++            return st;
++        }
++        if (a.size() != b.size()) {
++            return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: embedding sizes differ (" + std::to_string(a.size()) +
++                                                            " and " + std::to_string(b.size()) + ")");
++        }
++        const llama_grpc::voice_verdict v = llama_grpc::voice_verify(a, b, request->threshold(), speaker_opts.verify_distance);
++        response->set_verified(v.verified);
++        response->set_distance(v.distance);
++        response->set_threshold(v.threshold);
++        response->set_confidence(v.confidence);
++        response->set_model(diarizer.speaker_info().identity);
++        return grpc::Status::OK;
++#else
++        (void) request;
++        (void) response;
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: the loaded model has no speaker encoder");
++#endif
++    }
++
+     grpc::Status AudioTranscriptionStream(ServerContext* context,
+                                           const backend::TranscriptRequest* request,
+                                           grpc::ServerWriter<backend::TranscriptStreamResponse>* writer) override {
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index 2999f74..01ecb18 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -168,6 +168,13 @@ cp -r park_reply_test.cpp llama.cpp/tools/grpc-server/
+ cp -r diarize_reply.h llama.cpp/tools/grpc-server/
+ cp -r diarize_reply_test.cpp llama.cpp/tools/grpc-server/
+ cp -r diarize_model.h llama.cpp/tools/grpc-server/
++# Speaker naming (speaker_naming.h: the registry, the names, the profiles and
++# VoiceVerify, as parakeet-cpp's; audio_input.h: the request's audio, through
++# ffmpeg unless it is a 16 kHz mono 16-bit WAV).
++cp -r speaker_naming.h llama.cpp/tools/grpc-server/
++cp -r speaker_naming_test.cpp llama.cpp/tools/grpc-server/
++cp -r audio_input.h llama.cpp/tools/grpc-server/
++cp -r audio_input_test.cpp llama.cpp/tools/grpc-server/
+ # A text pair as a BERT reads it, with pairs:true (included by grpc-server.cpp)
+ # and its standalone unit test.
+ cp -r text_pair.h llama.cpp/tools/grpc-server/
+@@ -482,6 +489,14 @@ if grep -q "common_diarize_pcm" llama.cpp/common/diarize.h 2>/dev/null; then
+ else
+     HAS_DIARIZE=0
+ fi
++# A speaker encoder beside the diarizer (common/speaker.h: the voicedetect
++# architecture, voice-detect's WeSpeaker ResNet34 GGUF). Without it a
++# speaker_model option fails the load and says why.
++if grep -q "common_speaker_embed" llama.cpp/common/speaker.h 2>/dev/null; then
++    HAS_SPEAKER=1
++else
++    HAS_SPEAKER=0
++fi
+ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ // Generated by backend/cpp/llama-cpp/prepare.sh. Do not edit.
+ #pragma once
+@@ -528,6 +543,7 @@ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ #define LOCALAI_HAS_PARK ${HAS_PARK}
+ #define LOCALAI_HAS_PAIR_SEGMENTS ${HAS_PAIR_SEGMENTS}
+ #define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}
++#define LOCALAI_HAS_SPEAKER ${HAS_SPEAKER}
+ EOF
+ 
+ set +e
+diff --git a/backend/cpp/llama-cpp/speaker_naming.h b/backend/cpp/llama-cpp/speaker_naming.h
+new file mode 100644
+index 0000000..3a556bd
+--- /dev/null
++++ b/backend/cpp/llama-cpp/speaker_naming.h
+@@ -0,0 +1,869 @@
++// Speaker naming: which registered voice spoke in each diarization slot, the
++// speaker profiles, and voice verification, answered as the parakeet-cpp
++// backend answers them with a speaker encoder loaded (speaker_model:).
++//
++// A port of mudler/parakeet.cpp (MIT): src/speaker_registry.cpp (the registry,
++// its fingerprint checks and the match), src/speaker_identifier.cpp
++// (identify_offline: the clean audio of each slot, one embedding per slot) and
++// src/speaker_profiles_json.hpp; and of LocalAI's parakeet-cpp backend
++// (backend/go/parakeet-cpp): the speaker options (roles.go,
++// speaker_registry.go), the registry built from known_voices
++// (buildSpeakerRegistryLocked), the names given to segments (diarize.go) and
++// VoiceVerify's distance (voice_embed.go). The same numbers, texts and order.
++//
++// The embedding itself (voice-detect's WeSpeaker ResNet34) is llama.cpp's
++// common/speaker.h; this header holds what is done with it, so that it is
++// tested without a model. Standard library only.
++#pragma once
++
++#include <algorithm>
++#include <charconv>
++#include <cmath>
++#include <functional>
++#include <iomanip>
++#include <locale>
++#include <map>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++namespace llama_grpc {
++
++// ---------------------------------------------------------------------------
++// The speaker options of the model's load
++// ---------------------------------------------------------------------------
++
++struct speaker_options {
++    std::string model;                 // speaker_model, as written (the caller resolves it against the models dir)
++    float       accept          = 0.5f;  // cosine a match must reach (speaker_threshold is its distance, 1 - cosine)
++    float       margin          = 0.05f; // how far the best must lead the runner-up
++    float       verify_distance = 0.0f;  // voice_verify_threshold; 0: VoiceVerify's default 0.5
++    bool        strict          = false; // registered voices without an encoder fingerprint are refused
++};
++
++namespace speaker_detail {
++
++inline std::string trim(const std::string & s) {
++    const char * ws = " \t\n\r\v\f";
++    const size_t a = s.find_first_not_of(ws);
++    if (a == std::string::npos) {
++        return "";
++    }
++    const size_t b = s.find_last_not_of(ws);
++    return s.substr(a, b - a + 1);
++}
++
++// The option's value: the first "key:value" whose key (trimmed) is key, the
++// value trimmed; "" when absent. Go's optString: strings.Cut on the first ':'.
++inline std::string option(const std::vector<std::string> & opts, const std::string & key) {
++    for (const std::string & o : opts) {
++        const size_t colon = o.find(':');
++        if (colon != std::string::npos && trim(o.substr(0, colon)) == key) {
++            return trim(o.substr(colon + 1));
++        }
++    }
++    return "";
++}
++
++// strconv.ParseFloat for the values these options take: the whole string a
++// number (an optional sign, digits, a point, an exponent), whatever the
++// process's locale.
++template <typename T>
++inline bool parse_number(const std::string & s, T & out) {
++    const char * b = s.data();
++    const char * e = s.data() + s.size();
++    if (b != e && *b == '+') {
++        ++b;
++    }
++    if (b == e) {
++        return false;
++    }
++    T v{};
++    const auto r = std::from_chars(b, e, v);
++    if (r.ec != std::errc() || r.ptr != e) {
++        return false;
++    }
++    out = v;
++    return true;
++}
++
++inline bool parse_double(const std::string & s, double & out) {
++    return parse_number(s, out);
++}
++
++// strconv.ParseBool
++inline bool parse_bool(const std::string & s, bool & out) {
++    if (s == "1" || s == "t" || s == "T" || s == "TRUE" || s == "true" || s == "True") {
++        out = true;
++        return true;
++    }
++    if (s == "0" || s == "f" || s == "F" || s == "FALSE" || s == "false" || s == "False") {
++        out = false;
++        return true;
++    }
++    return false;
++}
++
++// an exact 0 stands for "the default" on parakeet.cpp's side, so a threshold
++// or margin of 0 is taken as the smallest positive one (nonZero)
++inline float non_zero(float v) {
++    return v == 0.0f ? 1e-6f : v;
++}
++
++inline std::string quoted(const std::string & s) {
++    return "\"" + s + "\"";
++}
++
++} // namespace speaker_detail
++
++// Reads speaker_model, speaker_threshold, speaker_margin,
++// voice_verify_threshold and speaker_strict. The four values are read on every
++// load, with a speaker model or not, and a bad one fails the load. "" when
++// read, else the load's error.
++inline std::string speaker_options_parse(const std::vector<std::string> & opts, speaker_options & out) {
++    using namespace speaker_detail;
++    speaker_options o;
++    o.model = option(opts, "speaker_model");
++    if (!option(opts, "speaker_component").empty()) {
++        return "llama-cpp: speaker_component names a voice component of a bundle GGUF, which this backend does not "
++               "read; give the speaker model's own file as speaker_model";
++    }
++    double d = 0.5;
++    const std::string thr = option(opts, "speaker_threshold");
++    if (!thr.empty()) {
++        if (!parse_double(thr, d) || std::isnan(d) || d <= 0 || d >= 2) {
++            return "llama-cpp: speaker_threshold " + quoted(thr) +
++                   " must be a distance in (0, 2) (1 minus cosine similarity)";
++        }
++    }
++    o.accept = non_zero((float) (1 - d));
++    const std::string mar = option(opts, "speaker_margin");
++    if (!mar.empty()) {
++        double m = 0;
++        if (!parse_double(mar, m) || std::isnan(m) || m < 0 || m >= 1) {
++            return "llama-cpp: speaker_margin " + quoted(mar) + " must be a number in [0, 1)";
++        }
++        o.margin = non_zero((float) m);
++    }
++    const std::string ver = option(opts, "voice_verify_threshold");
++    if (!ver.empty()) {
++        double v = 0;
++        if (!parse_double(ver, v) || std::isnan(v) || v <= 0 || v >= 2) {
++            return "llama-cpp: voice_verify_threshold " + quoted(ver) +
++                   " must be a distance in (0, 2) (1 minus cosine similarity)";
++        }
++        o.verify_distance = (float) v;
++    }
++    const std::string strict = option(opts, "speaker_strict");
++    if (!strict.empty() && !parse_bool(strict, o.strict)) {
++        return "llama-cpp: option speaker_strict: " + quoted(strict) + " is not a boolean";
++    }
++    out = o;
++    return "";
++}
++
++// ---------------------------------------------------------------------------
++// The registry: one centroid per registered voice, and the encoder it is for
++// ---------------------------------------------------------------------------
++
++// Which encoder made a set of embeddings. family names the embedding space
++// ("voicedetect:<arch>:<general.name>:<dim>"; another family is refused),
++// weights the exact file ("sha256:<hex>"; other weights are a warning). Both
++// empty: no fingerprint.
++struct speaker_fingerprint {
++    std::string family;
++    std::string weights;
++    bool empty() const { return family.empty() && weights.empty(); }
++};
++
++enum class fingerprint_status { match, unfingerprinted, weights_differ, family_differ, required, dim_differ };
++
++struct fingerprint_verdict {
++    fingerprint_status status = fingerprint_status::match;
++    std::string        message;
++    bool is_error() const {
++        return status == fingerprint_status::family_differ || status == fingerprint_status::required ||
++               status == fingerprint_status::dim_differ;
++    }
++    bool is_warning() const {
++        return status == fingerprint_status::unfingerprinted || status == fingerprint_status::weights_differ;
++    }
++};
++
++inline fingerprint_verdict check_fingerprint(const speaker_fingerprint & reg, const speaker_fingerprint & enc, bool strict) {
++    fingerprint_verdict v;
++    if (enc.family.empty()) {
++        return v;
++    }
++    const auto shown = [](const std::string & s) { return s.empty() ? std::string("unknown") : s; };
++    if (reg.empty()) {
++        v.status  = strict ? fingerprint_status::required : fingerprint_status::unfingerprinted;
++        v.message = strict
++            ? "speaker registry has no encoder fingerprint and strict mode is on; enroll again "
++              "with this encoder (" + enc.family + ") or re-stamp the registry"
++            : "speaker registry has no encoder fingerprint; its encoder is unverified, so names "
++              "may come from the wrong embedding space (current encoder: " + enc.family + ")";
++        return v;
++    }
++    if (!reg.family.empty() && reg.family != enc.family) {
++        v.status  = fingerprint_status::family_differ;
++        v.message = "speaker registry was made with encoder family " + shown(reg.family) +
++                    ", but the encoder in use is " + enc.family +
++                    "; the embeddings are not comparable, enroll again with this encoder";
++        return v;
++    }
++    if (!reg.weights.empty() && !enc.weights.empty() && reg.weights != enc.weights) {
++        v.status  = fingerprint_status::weights_differ;
++        v.message = "speaker registry was made with other weights of encoder family " + enc.family +
++                    " (" + reg.weights + ", now " + enc.weights +
++                    "); a different quantization is expected to work, scores may shift slightly";
++    }
++    return v;
++}
++
++struct speaker_match {
++    std::string name;   // "" when unknown
++    float       score = 0.0f;
++};
++
++class speaker_registry {
++public:
++    int  dim() const { return dim_; }
++    size_t size() const { return entries_.size(); }
++    bool strict() const { return strict_; }
++    void set_strict(bool s) { strict_ = s; }
++    const speaker_fingerprint & fingerprint() const { return fp_; }
++
++    // A voice without a fingerprint. Throws std::invalid_argument with the
++    // reason it is not added; nothing changes then.
++    void enroll(const std::string & name, const std::vector<float> & emb) {
++        if (!fp_.empty()) {
++            throw std::invalid_argument("speaker registry is fingerprinted (" +
++                                        (fp_.family.empty() ? std::string("unknown") : fp_.family) +
++                                        "); the embedding came with no encoder fingerprint, so it is not added");
++        }
++        enroll_raw(name, emb);
++    }
++
++    // A voice with its encoder's fingerprint: the first one stamps the
++    // registry; a later one of another family is refused.
++    fingerprint_verdict enroll(const std::string & name, const std::vector<float> & emb, const speaker_fingerprint & fp) {
++        fingerprint_verdict v;
++        if (fp.empty()) {
++            enroll(name, emb);
++            return v;
++        }
++        if (!fp_.empty()) {
++            v = check_fingerprint(fp_, fp, false);
++            if (v.is_error()) {
++                throw std::invalid_argument(v.message);
++            }
++        } else if (!entries_.empty()) {
++            throw std::invalid_argument(
++                "speaker registry has speakers but no encoder fingerprint; they are not stamped "
++                "silently. Re-stamp the registry with the encoder that made them, or enroll into a new registry");
++        }
++        enroll_raw(name, emb);
++        if (fp_.empty()) {
++            fp_ = fp;
++        }
++        return v;
++    }
++
++    // The registered voice nearest the embedding: its cosine to each
++    // centroid, the best taken when it reaches accept and leads the runner-up
++    // by margin (a tie never does). Unknown: name "", score the best seen.
++    speaker_match identify(const std::vector<float> & emb, float accept, float margin) const {
++        if (dim_ != 0 && (int) emb.size() != dim_) {
++            throw std::invalid_argument("speaker embedding has " + std::to_string(emb.size()) +
++                                        " values, registry expects " + std::to_string(dim_));
++        }
++        speaker_match out;
++        const std::vector<float> q = normalized(emb);
++        if (q.empty() || entries_.empty()) {
++            return out;
++        }
++        float best = -2.0f, second = -2.0f;
++        const entry * best_e = nullptr;
++        for (const entry & e : entries_) {
++            const std::vector<float> c = normalized(e.sum);
++            if (c.empty()) {
++                continue;
++            }
++            float dot = 0.0f;
++            for (size_t i = 0; i < q.size(); ++i) {
++                dot += q[i] * c[i];
++            }
++            if (dot > best) {
++                second = best;
++                best   = dot;
++                best_e = &e;
++            } else if (dot > second) {
++                second = dot;
++            }
++        }
++        if (best_e == nullptr) {
++            return out;
++        }
++        out.score = best;
++        if (best < accept) {
++            return out;
++        }
++        if (entries_.size() >= 2 && second > -2.0f && best - second < margin) {
++            return out;
++        }
++        out.name = best_e->name;
++        return out;
++    }
++
++    // Unit length in float, after a norm in double; empty when a value is not
++    // finite or the norm is 0
++    static std::vector<float> normalized(const std::vector<float> & v) {
++        double n2 = 0.0;
++        for (float x : v) {
++            if (!std::isfinite(x)) {
++                return {};
++            }
++            n2 += (double) x * x;
++        }
++        if (!(n2 > 0.0) || !std::isfinite(n2)) {
++            return {};
++        }
++        const float inv = (float) (1.0 / std::sqrt(n2));
++        std::vector<float> out(v.size());
++        for (size_t i = 0; i < v.size(); ++i) {
++            out[i] = v[i] * inv;
++        }
++        return out;
++    }
++
++private:
++    struct entry {
++        std::string        name;
++        std::vector<float> sum;   // the sum of the unit embeddings enrolled under the name
++        int                count = 0;
++    };
++
++    void enroll_raw(const std::string & name, const std::vector<float> & emb) {
++        if (name.empty()) {
++            throw std::invalid_argument("speaker name is empty");
++        }
++        if (emb.empty()) {
++            throw std::invalid_argument("speaker embedding is empty");
++        }
++        if (dim_ != 0 && (int) emb.size() != dim_) {
++            throw std::invalid_argument("speaker embedding has " + std::to_string(emb.size()) +
++                                        " values, registry expects " + std::to_string(dim_));
++        }
++        const std::vector<float> n = normalized(emb);
++        if (n.empty()) {
++            throw std::invalid_argument("speaker embedding is all zero or not finite");
++        }
++        if (dim_ == 0) {
++            dim_ = (int) emb.size();
++        }
++        for (entry & e : entries_) {
++            if (e.name != name) {
++                continue;
++            }
++            for (size_t i = 0; i < n.size(); ++i) {
++                e.sum[i] += n[i];
++            }
++            ++e.count;
++            return;
++        }
++        entries_.push_back({ name, n, 1 });
++    }
++
++    std::vector<entry>  entries_;
++    int                 dim_ = 0;
++    speaker_fingerprint fp_;
++    bool                strict_ = false;
++};
++
++// Where an encoder meets a registry, before any name is given: the embedding
++// size first, then the fingerprints. An empty registry always fits.
++inline fingerprint_verdict check_registry_for_encoder(const speaker_registry & reg, int enc_dim,
++                                                      const speaker_fingerprint & enc) {
++    if (reg.dim() != 0 && reg.dim() != enc_dim) {
++        fingerprint_verdict v;
++        v.status  = fingerprint_status::dim_differ;
++        v.message = "registry holds " + std::to_string(reg.dim()) + "-value embeddings, this model produces " +
++                    std::to_string(enc_dim);
++        return v;
++    }
++    if (reg.size() == 0 && reg.fingerprint().empty()) {
++        return {};
++    }
++    return check_fingerprint(reg.fingerprint(), enc, reg.strict());
++}
++
++// ---------------------------------------------------------------------------
++// The registry of a request: its known_voices
++// ---------------------------------------------------------------------------
++
++struct known_voice {
++    std::string        id;        // the registration's id: the registry's key when set
++    std::string        name;      // the display name
++    std::vector<float> embedding;
++    std::string        family;    // encoder_family
++    std::string        weights;   // encoder_weights
++};
++
++// The registry's key of a voice: its id, else its name. Two registrations of
++// one person under two ids are two entries (they compete through the margin).
++inline std::string voice_key(const known_voice & v) {
++    return v.id.empty() ? v.name : v.id;
++}
++
++// key -> display name; a later voice with the same key wins
++inline std::map<std::string, std::string> voice_display_names(const std::vector<known_voice> & voices) {
++    std::map<std::string, std::string> out;
++    for (const known_voice & v : voices) {
++        out[voice_key(v)] = v.name;
++    }
++    return out;
++}
++
++struct speaker_registry_build {
++    bool                     built = false;  // false: no voice is usable, every slot stays unnamed
++    std::vector<std::string> warnings;       // what was skipped or used unverified, to log
++};
++
++// The registry of the voices a request sends, as parakeet-cpp builds it:
++// voices with no name or embedding, or of another size, are skipped; the rest
++// are put in three groups by their encoder (none said, ours, another); the
++// voices used are those without a fingerprint together with ours (unless
++// strict), else ours, else another family's (whose check then refuses the
++// request and names both families), else, under strict, those without one
++// (whose check refuses them). Each enrolment the registry refuses is skipped.
++inline speaker_registry_build speaker_registry_from_voices(const std::vector<known_voice> & voices, int dim,
++                                                           const speaker_fingerprint & own, bool strict,
++                                                           speaker_registry & reg) {
++    speaker_registry_build out;
++    if (voices.empty()) {
++        return out;
++    }
++    int skipped = 0;
++    std::vector<const known_voice *> matching, other, plain;
++    std::map<const known_voice *, std::string> family;
++    for (const known_voice & v : voices) {
++        if (v.name.empty() || v.embedding.empty()) {
++            out.warnings.push_back("skipping a known voice with no name or embedding");
++            continue;
++        }
++        if (dim > 0 && (int) v.embedding.size() != dim) {
++            out.warnings.push_back("skipped a registered voice: embedding size " + std::to_string(v.embedding.size()) +
++                                   " does not match the speaker model's " + std::to_string(dim));
++            skipped++;
++            continue;
++        }
++        std::string f;
++        if (!own.family.empty()) {
++            if (!v.family.empty()) {
++                f = v.family;
++            } else if (!v.weights.empty() && v.weights == own.weights) {
++                f = own.family;
++            }
++        }
++        family[&v] = f;
++        if (f.empty()) {
++            plain.push_back(&v);
++        } else if (f == own.family) {
++            matching.push_back(&v);
++        } else {
++            other.push_back(&v);
++        }
++    }
++    std::vector<const known_voice *> use;
++    bool fingerprinted = false, strict_plain = false;
++    if (!plain.empty() && !strict) {
++        use = plain;
++        use.insert(use.end(), matching.begin(), matching.end());
++        if (!own.family.empty()) {
++            out.warnings.push_back("registered voices without an encoder fingerprint are used unverified (" +
++                                   std::to_string(plain.size()) + "); register them again to record the encoder");
++        }
++        skipped += (int) other.size();
++    } else if (!matching.empty()) {
++        use = matching;
++        fingerprinted = true;
++        skipped += (int) (other.size() + plain.size());
++    } else if (!other.empty()) {
++        use = other;
++        fingerprinted = true;
++        skipped += (int) plain.size();
++    } else if (!plain.empty()) {
++        use = plain;
++        strict_plain = true;
++    }
++    const std::string none = "no registered voice is usable with this speaker model; speakers stay unnamed (skipped " +
++                             std::to_string(skipped) + ")";
++    if (use.empty()) {
++        if (skipped > 0) {
++            out.warnings.push_back(none);
++        }
++        return out;
++    }
++    if (strict && !plain.empty() && !strict_plain) {
++        out.warnings.push_back("speaker_strict: skipped registered voices without an encoder fingerprint (" +
++                               std::to_string(plain.size()) + ")");
++    }
++    if (strict_plain) {
++        reg.set_strict(true);
++    }
++    int added = 0;
++    for (const known_voice * v : use) {
++        try {
++            if (fingerprinted) {
++                reg.enroll(voice_key(*v), v->embedding, { family[v], v->weights });
++            } else {
++                reg.enroll(voice_key(*v), v->embedding);
++            }
++            added++;
++        } catch (const std::invalid_argument & e) {
++            out.warnings.push_back(std::string("skipped a registered voice the speaker registry refused: ") + e.what());
++            skipped++;
++        }
++    }
++    if (added == 0) {
++        if (skipped > 0) {
++            out.warnings.push_back("no registered voice is usable with this speaker model; speakers stay unnamed (skipped " +
++                                   std::to_string(skipped) + ")");
++        }
++        reg = speaker_registry();
++        return out;
++    }
++    out.built = true;
++    return out;
++}
++
++// ---------------------------------------------------------------------------
++// Naming the slots of a recording: identify_offline
++// ---------------------------------------------------------------------------
++
++struct speaker_interval {
++    double start;
++    double end;
++};
++
++struct speaker_segment_in {
++    int   speaker = 0;
++    float start   = 0.0f;
++    float end     = 0.0f;
++};
++
++struct speaker_slot_name {
++    std::string name;
++    float       score = 0.0f;
++};
++
++struct speaker_profile {
++    double                        clean_duration = 0;
++    std::vector<speaker_interval> intervals;
++    std::vector<float>            embedding;
++    std::string                   unavailable_reason = "insufficient_clean_speech";
++};
++
++// The embedding of 16 kHz mono audio. False: the encoder failed. A refusal of
++// the moment (no room on the device) is not a failure: the embedder throws it
++// as its own exception, which ends the request.
++using speaker_embed_fn = std::function<bool(const float * pcm, int n, std::vector<float> & emb)>;
++
++// The parts of seg that no other interval overlaps, each at least min_len
++inline std::vector<speaker_interval> speaker_clean_intervals(const speaker_interval & seg,
++                                                             const std::vector<speaker_interval> & others,
++                                                             double min_len) {
++    std::vector<speaker_interval> cover;
++    for (const speaker_interval & o : others) {
++        if (o.end > seg.start && o.start < seg.end) {
++            cover.push_back(o);
++        }
++    }
++    std::sort(cover.begin(), cover.end(),
++              [](const speaker_interval & a, const speaker_interval & b) { return a.start < b.start; });
++    std::vector<speaker_interval> out;
++    double cursor = seg.start;
++    const auto emit = [&](double a, double b) {
++        if (b - a >= min_len) {
++            out.push_back({ a, b });
++        }
++    };
++    for (const speaker_interval & c : cover) {
++        if (c.start > cursor) {
++            emit(cursor, std::min(c.start, seg.end));
++        }
++        cursor = std::max(cursor, c.end);
++        if (cursor >= seg.end) {
++            break;
++        }
++    }
++    if (cursor < seg.end) {
++        emit(cursor, seg.end);
++    }
++    return out;
++}
++
++// The name of each slot of a diarized recording: a slot's clean speech (where
++// no other slot speaks, anywhere in the recording, in pieces of 0.2 s or
++// more, its newest 30 s) is embedded once when it reaches 2 s, and matched
++// against the registry. Every slot with a segment is in the result, unnamed
++// ("", 0) when it is too short or unknown. With profiles (expected_dim, the
++// encoder's), each slot's clean intervals and unit embedding are given too,
++// and a failed embedding marks the slot instead of failing the call.
++// Throws std::runtime_error or std::invalid_argument with parakeet.cpp's text.
++inline std::map<int, speaker_slot_name> speaker_identify_offline(const std::vector<float> & pcm16k,
++                                                                 const std::vector<speaker_segment_in> & segs,
++                                                                 const speaker_embed_fn & embed,
++                                                                 const speaker_registry & reg, float accept, float margin,
++                                                                 std::map<int, speaker_profile> * profiles = nullptr,
++                                                                 int expected_dim = 0) {
++    constexpr int    kSr          = 16000;
++    constexpr double kMinPieceSec = 0.2;
++    constexpr float  kMinVoiceSec = 2.0f;
++    constexpr float  kMaxVoiceSec = 30.0f;   // max(10, 30): a whole recording affords more voice
++    if (profiles && (expected_dim <= 0 || (reg.dim() != 0 && reg.dim() != expected_dim))) {
++        throw std::invalid_argument("profile encoder dimension mismatch");
++    }
++    if (!(accept >= -1.0f && accept <= 1.0f)) {
++        throw std::invalid_argument("invalid speaker options: accept_threshold must be in [-1, 1]");
++    }
++    if (!(margin >= 0.0f)) {
++        throw std::invalid_argument("invalid speaker options: margin must be >= 0");
++    }
++    if (!embed) {
++        throw std::invalid_argument("speaker identifier needs an embedder and a registry");
++    }
++    const int profile_dim = profiles ? expected_dim : 0;
++    const long long total = (long long) pcm16k.size();
++
++    std::vector<speaker_segment_in> ordered = segs;
++    if (profiles) {
++        for (auto & seg : ordered) {
++            if (!std::isfinite(seg.start) || !std::isfinite(seg.end)) {
++                throw std::invalid_argument("nonfinite speaker interval");
++            }
++            seg.start = std::max(0.0f, seg.start);
++            seg.end   = std::min(seg.end, (float) ((double) pcm16k.size() / kSr));
++        }
++        std::stable_sort(ordered.begin(), ordered.end(),
++                         [](const speaker_segment_in & a, const speaker_segment_in & b) { return a.start < b.start; });
++    }
++
++    struct slot {
++        speaker_profile    profile;
++        std::vector<float> voice;
++        double             gained_sec = 0.0;
++        speaker_slot_name  current;
++        double             consumed_until = 0.0;
++    };
++    std::map<int, slot> slots;
++
++    const auto add_audio = [&](slot & s, const speaker_interval & iv) {
++        long long a = std::llround(iv.start * kSr);
++        long long b = std::llround(iv.end * kSr);
++        a = std::max(a, 0LL);
++        b = std::min(b, total);
++        if (b <= a) {
++            return;
++        }
++        s.voice.insert(s.voice.end(), pcm16k.begin() + a, pcm16k.begin() + b);
++        s.gained_sec += (double) (b - a) / kSr;
++        if (profile_dim > 0) {
++            s.profile.intervals.push_back({ (double) a / kSr, (double) b / kSr });
++        }
++        const size_t cap = (size_t) ((double) kMaxVoiceSec * kSr);
++        if (s.voice.size() > cap) {
++            s.voice.erase(s.voice.begin(), s.voice.end() - (long) cap);
++        }
++        if (profile_dim > 0) {
++            auto & p = s.profile;
++            long long keep = (long long) s.voice.size();
++            for (size_t i = p.intervals.size(); i > 0; --i) {
++                auto & last = p.intervals[i - 1];
++                const long long n = std::llround((last.end - last.start) * kSr);
++                if (keep <= n) {
++                    last.start = last.end - (double) keep / kSr;
++                    p.intervals.erase(p.intervals.begin(), p.intervals.begin() + (long) (i - 1));
++                    break;
++                }
++                keep -= n;
++            }
++            p.clean_duration = (double) s.voice.size() / kSr;
++        }
++    };
++
++    // every segment is closed and in the history before any is taken
++    for (const speaker_segment_in & seg : ordered) {
++        slot & s = slots[seg.speaker];
++        const double from = std::max((double) seg.start, s.consumed_until);
++        const double to   = seg.end;
++        if (to <= from) {
++            continue;
++        }
++        std::vector<speaker_interval> others;
++        for (const speaker_segment_in & h : ordered) {
++            if (h.speaker != seg.speaker) {
++                others.push_back({ h.start, h.end });
++            }
++        }
++        for (const speaker_interval & iv : speaker_clean_intervals({ from, to }, others, kMinPieceSec)) {
++            if (iv.end - iv.start >= kMinPieceSec) {
++                add_audio(s, iv);
++            }
++        }
++        s.consumed_until = std::max(s.consumed_until, to);
++    }
++
++    for (auto & kv : slots) {
++        slot & s = kv.second;
++        if ((double) s.voice.size() / kSr < (double) kMinVoiceSec || s.gained_sec <= 0.0) {
++            continue;
++        }
++        std::vector<float> emb;
++        if (!embed(s.voice.data(), (int) s.voice.size(), emb)) {
++            if (profile_dim == 0) {
++                throw std::runtime_error("speaker embedding failed");
++            }
++            s.profile.unavailable_reason = "embedding_failed";
++            continue;
++        }
++        if (profile_dim > 0) {
++            double norm = 0;
++            for (float v : emb) {
++                norm += (double) v * v;
++            }
++            if ((int) emb.size() != profile_dim || !std::isfinite(norm) || norm <= 0) {
++                s.profile.unavailable_reason = "invalid_embedding";
++                continue;
++            }
++            for (float & v : emb) {
++                v = (float) (v / std::sqrt(norm));
++            }
++            s.profile.embedding = emb;
++            s.profile.unavailable_reason.clear();
++        }
++        s.gained_sec = 0.0;
++        const speaker_match m = reg.identify(emb, accept, margin);
++        if (!m.name.empty()) {   // one identify per slot, from no name: the match or nothing
++            s.current = { m.name, m.score };
++        }
++    }
++
++    std::map<int, speaker_slot_name> names;
++    for (const auto & kv : slots) {
++        names[kv.first] = kv.second.current;
++    }
++    if (profiles) {
++        profiles->clear();
++        for (const auto & kv : slots) {
++            (*profiles)[kv.first] = kv.second.profile;
++        }
++    }
++    return names;
++}
++
++// The score a segment carries: the match's cosine as the names document
++// writes it (%.4f, a value it cannot write as 0) and parakeet-cpp reads back
++// (float32).
++inline float speaker_name_score(float score) {
++    if (std::isnan(score) || std::fabs(score) > 1e30f) {
++        return 0.0f;
++    }
++    std::ostringstream out;
++    out.imbue(std::locale::classic());
++    out << std::fixed << std::setprecision(4) << (double) score;
++    float back = 0.0f;
++    speaker_detail::parse_number(out.str(), back);
++    return back;
++}
++
++// The speaker_profiles document (its value, as DiarizeResponse.speaker_profiles_json carries it):
++// {"version":1,"encoder":{"identity":...,"dimension":...},"speakers":[...]}, numbers with 9 significant digits.
++inline std::string speaker_profiles_json(const std::map<int, speaker_profile> & profiles, const std::string & identity,
++                                         int dimension) {
++    std::ostringstream out;
++    out.imbue(std::locale::classic());
++    out << std::setprecision(9);
++    out << "{\"version\":1,\"encoder\":{\"identity\":\"" << identity << "\",\"dimension\":" << dimension
++        << "},\"speakers\":[";
++    bool first = true;
++    for (const auto & kv : profiles) {
++        if (!first) {
++            out << ',';
++        }
++        first = false;
++        const speaker_profile & p = kv.second;
++        out << "{\"speaker\":" << kv.first << ",\"clean_duration\":" << p.clean_duration << ",\"intervals\":[";
++        for (size_t i = 0; i < p.intervals.size(); ++i) {
++            if (i) {
++                out << ',';
++            }
++            out << "{\"start\":" << p.intervals[i].start << ",\"end\":" << p.intervals[i].end << '}';
++        }
++        out << "],\"unavailable_reason\":";
++        if (p.unavailable_reason.empty()) {
++            out << "null";
++        } else {
++            out << '"' << p.unavailable_reason << '"';
++        }
++        if (!p.embedding.empty()) {
++            out << ",\"embedding\":[";
++            for (size_t i = 0; i < p.embedding.size(); ++i) {
++                if (i) {
++                    out << ',';
++                }
++                out << p.embedding[i];
++            }
++            out << ']';
++        }
++        out << '}';
++    }
++    out << "]}";
++    return out.str();
++}
++
++// ---------------------------------------------------------------------------
++// VoiceVerify
++// ---------------------------------------------------------------------------
++
++// 1 minus the cosine similarity, from float64 sums; 1 when either vector is zero
++inline float voice_cosine_distance(const std::vector<float> & a, const std::vector<float> & b) {
++    double dot = 0, na = 0, nb = 0;
++    for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
++        dot += (double) a[i] * (double) b[i];
++        na  += (double) a[i] * (double) a[i];
++        nb  += (double) b[i] * (double) b[i];
++    }
++    if (na == 0 || nb == 0) {
++        return 1.0f;
++    }
++    return (float) (1 - dot / (std::sqrt(na) * std::sqrt(nb)));
++}
++
++struct voice_verdict {
++    bool  verified   = false;
++    float distance   = 0.0f;
++    float threshold  = 0.0f;
++    float confidence = 0.0f;   // 0-100
++};
++
++// The request's threshold (a distance), else the model's voice_verify_threshold, else 0.5
++inline voice_verdict voice_verify(const std::vector<float> & a, const std::vector<float> & b, float requested,
++                                  float model_distance) {
++    voice_verdict v;
++    v.threshold = requested;
++    if (v.threshold <= 0) {
++        v.threshold = model_distance;
++    }
++    if (v.threshold <= 0) {
++        v.threshold = 0.5f;
++    }
++    v.distance   = voice_cosine_distance(a, b);
++    v.confidence = (float) std::max(0.0, std::min(100.0, (1 - (double) v.distance / (double) v.threshold) * 100));
++    v.verified   = v.distance <= v.threshold;
++    return v;
++}
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/speaker_naming_test.cpp b/backend/cpp/llama-cpp/speaker_naming_test.cpp
+new file mode 100644
+index 0000000..ef44201
+--- /dev/null
++++ b/backend/cpp/llama-cpp/speaker_naming_test.cpp
+@@ -0,0 +1,328 @@
++// Unit test for speaker naming (speaker_naming.h): the speaker options, the
++// registry and its fingerprint checks, the registry built from known_voices,
++// the clean speech of each slot, the names, the profiles document and
++// VoiceVerify, against parakeet.cpp's and parakeet-cpp's behaviour.
++//
++// Build & run standalone (standard library only):
++//   g++ -std=c++17 speaker_naming_test.cpp -o t && ./t
++
++#include <cmath>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++#include "speaker_naming.h"
++
++using namespace llama_grpc;
++
++static int failures = 0;
++
++static void check(bool ok, const std::string & name) {
++    if (!ok) {
++        failures++;
++        fprintf(stderr, "FAIL: %s\n", name.c_str());
++    } else {
++        fprintf(stderr, "ok:   %s\n", name.c_str());
++    }
++}
++
++static std::string error_of(const std::function<void()> & f) {
++    try {
++        f();
++    } catch (const std::exception & e) {
++        return e.what();
++    }
++    return "";
++}
++
++static std::vector<float> unit(int dim, int axis, float other = 0.0f) {
++    std::vector<float> v(dim, other);
++    v[axis] = 1.0f;
++    return v;
++}
++
++static void test_options() {
++    speaker_options o;
++    check(speaker_options_parse({}, o).empty() && o.model.empty() && o.accept == 0.5f && o.margin == 0.05f &&
++              o.verify_distance == 0.0f && !o.strict,
++          "options: defaults (distance 0.5 = cosine 0.5, margin 0.05, verify 0 = 0.5 at verify, not strict)");
++    check(speaker_options_parse({ "speaker_model:voice-detect-wespeaker-resnet34.gguf", "speaker_threshold:0.3",
++                                  "speaker_margin: 0.1 ", "voice_verify_threshold:0.25", "speaker_strict:true" }, o).empty() &&
++              o.model == "voice-detect-wespeaker-resnet34.gguf" && o.accept == (float) (1 - 0.3) && o.margin == 0.1f &&
++              o.verify_distance == 0.25f && o.strict,
++          "options: read, the threshold a distance turned to a cosine in float64 then float32");
++    check(speaker_options_parse({ "speaker_threshold:1" }, o).empty() && o.accept == 1e-6f,
++          "options: distance 1 (cosine 0) is the smallest positive cosine, never 0 (= the default)");
++    check(speaker_options_parse({ "speaker_margin:0" }, o).empty() && o.margin == 1e-6f,
++          "options: margin 0 is the smallest positive margin: a tie is always refused");
++    check(speaker_options_parse({ " speaker_model : /m/a:b.gguf", "speaker_model:second.gguf" }, o).empty() &&
++              o.model == "/m/a:b.gguf",
++          "options: split on the first ':', key and value trimmed, the first key wins");
++    check(speaker_options_parse({ "speaker_threshold:0" }, o) ==
++              "llama-cpp: speaker_threshold \"0\" must be a distance in (0, 2) (1 minus cosine similarity)",
++          "options: threshold 0 refused with parakeet-cpp's text");
++    check(!speaker_options_parse({ "speaker_threshold:2" }, o).empty() &&
++              !speaker_options_parse({ "speaker_threshold:nan" }, o).empty() &&
++              !speaker_options_parse({ "speaker_threshold:0.5x" }, o).empty(),
++          "options: threshold 2, NaN and trailing text refused");
++    check(speaker_options_parse({ "speaker_margin:1" }, o) == "llama-cpp: speaker_margin \"1\" must be a number in [0, 1)",
++          "options: margin 1 refused");
++    check(speaker_options_parse({ "voice_verify_threshold:-0.1" }, o) ==
++              "llama-cpp: voice_verify_threshold \"-0.1\" must be a distance in (0, 2) (1 minus cosine similarity)",
++          "options: verify threshold out of range refused");
++    check(speaker_options_parse({ "speaker_strict:yes" }, o) == "llama-cpp: option speaker_strict: \"yes\" is not a boolean" &&
++              speaker_options_parse({ "speaker_strict:F" }, o).empty() && !o.strict,
++          "options: speaker_strict takes Go's booleans only");
++    check(speaker_options_parse({ "speaker_component:voice" }, o).find("speaker_component") != std::string::npos,
++          "options: a bundle's voice component is refused by name, not ignored");
++    check(speaker_options_parse({ "speaker_threshold:+.5e0" }, o).empty() && o.accept == 0.5f,
++          "options: a sign and an exponent are numbers");
++}
++
++static void test_fingerprints() {
++    const speaker_fingerprint enc{ "voicedetect:wespeaker_resnet34:m:256", "sha256:aa" };
++    check(check_fingerprint({}, { "", "x" }, true).status == fingerprint_status::match,
++          "fingerprint: an encoder with no family is not checked");
++    auto v = check_fingerprint({}, enc, false);
++    check(v.status == fingerprint_status::unfingerprinted && v.is_warning() &&
++              v.message == "speaker registry has no encoder fingerprint; its encoder is unverified, so names may come "
++                           "from the wrong embedding space (current encoder: voicedetect:wespeaker_resnet34:m:256)",
++          "fingerprint: none recorded is a warning");
++    v = check_fingerprint({}, enc, true);
++    check(v.status == fingerprint_status::required && v.is_error(), "fingerprint: none recorded, strict: refused");
++    v = check_fingerprint({ "voicedetect:ecapa:x:192", "" }, enc, false);
++    check(v.is_error() && v.message == "speaker registry was made with encoder family voicedetect:ecapa:x:192, but the "
++                                       "encoder in use is voicedetect:wespeaker_resnet34:m:256; the embeddings are not "
++                                       "comparable, enroll again with this encoder",
++          "fingerprint: another family refused, both named");
++    v = check_fingerprint({ "", "sha256:bb" }, enc, false);
++    check(v.status == fingerprint_status::weights_differ && v.is_warning(),
++          "fingerprint: other weights, family unknown: a warning");
++}
++
++static void test_registry() {
++    speaker_registry reg;
++    reg.enroll("ada", { 1, 0, 0 });
++    reg.enroll("ada", { 0, 1, 0 });
++    reg.enroll("bob", { 0, 0, 2 });
++    check(reg.size() == 2 && reg.dim() == 3, "registry: one entry per name, its size fixed by the first");
++    // ada's centroid is (1,1,0)/sqrt2
++    auto m = reg.identify({ 1, 1, 0 }, 0.5f, 0.05f);
++    check(m.name == "ada" && std::fabs(m.score - 1.0f) < 1e-6f, "registry: same-name enrolments are a centroid");
++    m = reg.identify({ 1, 0, 0 }, 0.75f, 0.05f);
++    check(m.name.empty() && std::fabs(m.score - (float) (1 / std::sqrt(2.0))) < 1e-6f,
++          "registry: under the threshold: unknown, the best cosine as score");
++    m = reg.identify({ 1, 0, 0 }, (float) (1 / std::sqrt(2.0)) - 1e-6f, 0.05f);
++    check(m.name == "ada", "registry: at the threshold: named");
++    speaker_registry two;
++    two.enroll("a", { 1, 0 });
++    two.enroll("b", { 0, 1 });
++    m = two.identify({ 1, 1 }, 0.1f, 1e-6f);
++    check(m.name.empty(), "registry: a tie never passes the margin");
++    m = two.identify({ 1, 0.9f }, 0.1f, 0.05f);
++    check(m.name == "a", "registry: the best leads by the margin: named");
++    m = two.identify({ 1, 0.95f }, 0.1f, 0.05f);
++    check(m.name.empty(), "registry: the best leads by less than the margin: unknown");
++    check(error_of([&] { reg.identify({ 1, 0 }, 0.5f, 0.05f); }) == "speaker embedding has 2 values, registry expects 3",
++          "registry: another size refused");
++    check(error_of([&] { reg.enroll("c", { 0, 0, 0 }); }) == "speaker embedding is all zero or not finite",
++          "registry: a zero embedding refused");
++    speaker_registry fp;
++    fp.enroll("a", { 1, 0 }, { "fam1", "sha256:1" });
++    check(error_of([&] { fp.enroll("b", { 0, 1 }); }).rfind("speaker registry is fingerprinted (fam1)", 0) == 0,
++          "registry: a fingerprinted registry refuses a voice without one");
++    check(error_of([&] { fp.enroll("b", { 0, 1 }, { "fam2", "" }); }).rfind("speaker registry was made with encoder family fam1", 0) == 0,
++          "registry: the first family stamps it, another is refused");
++    check(fp.enroll("b", { 0, 1 }, { "fam1", "sha256:2" }).status == fingerprint_status::weights_differ &&
++              fp.fingerprint().weights == "sha256:1",
++          "registry: other weights of the family: added, the first fingerprint kept");
++    speaker_registry plain;
++    plain.enroll("a", { 1, 0 });
++    check(error_of([&] { plain.enroll("b", { 0, 1 }, { "fam1", "" }); }).rfind("speaker registry has speakers but no encoder fingerprint", 0) == 0,
++          "registry: speakers without a fingerprint are not stamped silently");
++    check(check_registry_for_encoder(plain, 3, { "fam1", "" }).message == "registry holds 2-value embeddings, this model produces 3",
++          "registry: the size is checked before the fingerprint");
++    check(check_registry_for_encoder(speaker_registry(), 3, { "fam1", "" }).status == fingerprint_status::match,
++          "registry: an empty registry always fits");
++}
++
++static void test_registry_from_voices() {
++    const speaker_fingerprint own{ "fam", "sha256:own" };
++    std::vector<known_voice> voices = {
++        { "id-1", "Ada", unit(4, 0), "", "" },              // plain
++        { "id-2", "Bob", unit(4, 1), "fam", "" },           // matching by family
++        { "id-3", "Cy", unit(4, 2), "", "sha256:own" },     // matching by weights
++        { "id-4", "Di", unit(4, 3), "other", "" },          // other
++        { "id-5", "", unit(4, 3), "", "" },                 // no name: skipped
++        { "id-6", "Ed", unit(3, 0), "", "" },               // wrong size: skipped
++    };
++    speaker_registry reg;
++    auto built = speaker_registry_from_voices(voices, 4, own, false, reg);
++    check(built.built && reg.size() == 3 && reg.fingerprint().empty() &&
++              check_registry_for_encoder(reg, 4, own).status == fingerprint_status::unfingerprinted,
++          "voices: plain and ours together, unverified (a warning), the other family left out");
++    check(reg.identify(unit(4, 2), 0.5f, 0.05f).name == "id-3", "voices: the registry's key is the voice's id");
++
++    reg = speaker_registry();
++    built = speaker_registry_from_voices(voices, 4, own, true, reg);
++    check(built.built && reg.size() == 2 && reg.fingerprint().family == "fam" &&
++              check_registry_for_encoder(reg, 4, own).status == fingerprint_status::match,
++          "voices: strict: ours only, fingerprinted");
++
++    reg = speaker_registry();
++    built = speaker_registry_from_voices({ voices[3], { "id-7", "Fa", unit(4, 0), "third", "" } }, 4, own, false, reg);
++    const auto verdict = check_registry_for_encoder(reg, 4, own);
++    check(built.built && reg.size() == 1 && verdict.is_error() &&
++              verdict.message.rfind("speaker registry was made with encoder family other, but the encoder in use is fam", 0) == 0,
++          "voices: another family only: its first family enrolled, the later refused, and the check fails the request");
++
++    reg = speaker_registry();
++    built = speaker_registry_from_voices({ voices[0] }, 4, own, true, reg);
++    check(built.built && reg.strict() && check_registry_for_encoder(reg, 4, own).status == fingerprint_status::required,
++          "voices: strict and plain only: the registry is strict and the check refuses it");
++
++    reg = speaker_registry();
++    built = speaker_registry_from_voices({ voices[0] }, 4, {}, false, reg);
++    check(built.built && check_registry_for_encoder(reg, 4, {}).status == fingerprint_status::match,
++          "voices: an encoder with no family: no bucketing, no check");
++
++    reg = speaker_registry();
++    built = speaker_registry_from_voices({ voices[4], voices[5] }, 4, own, false, reg);
++    check(!built.built && reg.size() == 0, "voices: none usable: no registry, speakers stay unnamed");
++
++    const auto names = voice_display_names({ { "k", "First", {}, "", "" }, { "k", "Second", {}, "", "" }, { "", "Plain", {}, "", "" } });
++    check(names.at("k") == "Second" && names.at("Plain") == "Plain", "voices: key to display name, the later wins");
++}
++
++static void test_clean_intervals() {
++    auto out = speaker_clean_intervals({ 0.5, 5.52 }, { { 4.80, 9.00 }, { 9.5, 10.7 } }, 0.2);
++    check(out.size() == 1 && out[0].start == 0.5 && out[0].end == 4.80, "clean: the overlap with another slot cut");
++    out = speaker_clean_intervals({ 0, 10 }, { { 1, 2 }, { 1.5, 3 }, { 3.1, 4 }, { 10, 11 } }, 0.2);
++    check(out.size() == 2 && out[0].end == 1 && out[1].start == 4 && out[1].end == 10,
++          "clean: pieces under 0.2 s dropped; touching is no overlap");
++}
++
++// A recording where each slot's audio is a constant: the fake encoder turns a
++// clip's mean into an axis, so the embedding says whose audio it was given.
++static bool fake_embed(const float * pcm, int n, std::vector<float> & emb) {
++    double mean = 0;
++    for (int i = 0; i < n; i++) {
++        mean += pcm[i];
++    }
++    mean /= n;
++    emb.assign(4, 0.0f);
++    const int axis = (int) std::lround(mean * 10) - 1;
++    if (axis < 0 || axis > 3) {
++        return false;   // mixed audio
++    }
++    emb[axis] = 2.0f;   // not unit: profiles renormalise
++    return true;
++}
++
++static void test_identify_offline() {
++    // parakeet-cpp's example: 12 s; slot 0 0.50-5.52, slot 1 4.80-9.00, slot 2 9.50-10.70
++    std::vector<float> pcm(12 * 16000, 0.0f);
++    const auto fill = [&](double a, double b, float v) {
++        for (long long i = std::llround(a * 16000); i < std::llround(b * 16000); i++) pcm[i] = v;
++    };
++    fill(0.50, 4.80, 0.1f);
++    fill(5.52, 9.00, 0.2f);
++    fill(9.50, 10.70, 0.3f);
++    const std::vector<speaker_segment_in> segs = { { 0, 0.50f, 5.52f }, { 1, 4.80f, 9.00f }, { 2, 9.50f, 10.70f } };
++    speaker_registry reg;
++    reg.enroll("v-0001", unit(4, 0));
++    reg.enroll("v-0004", unit(4, 3));
++    int calls = 0;
++    const speaker_embed_fn embed = [&](const float * p, int n, std::vector<float> & e) { calls++; return fake_embed(p, n, e); };
++
++    auto names = speaker_identify_offline(pcm, segs, embed, reg, 0.5f, 0.05f);
++    check(names.size() == 3 && names[0].name == "v-0001" && names[0].score == 1.0f && names[1].name.empty() &&
++              names[1].score == 0.0f && names[2].name.empty() && calls == 2,
++          "offline: slot 0 named, slot 1 embedded and unknown (score 0), slot 2 under 2 s not embedded");
++
++    std::map<int, speaker_profile> profiles;
++    names = speaker_identify_offline(pcm, segs, embed, speaker_registry(), 0.5f, 0.05f, &profiles, 4);
++    check(names[0].name.empty() && profiles.size() == 3, "profiles: no voices: an empty registry, every slot unnamed");
++    check(profiles[0].intervals.size() == 1 && profiles[0].intervals[0].start == 0.5 && profiles[0].intervals[0].end == 4.8 &&
++              profiles[0].clean_duration == 68800 / 16000.0 && profiles[0].unavailable_reason.empty() &&
++              profiles[0].embedding == unit(4, 0),
++          "profiles: slot 0 clean 0.5-4.8 (68800 samples), its embedding renormalised");
++    check(profiles[1].intervals[0].start == 88320 / 16000.0 && profiles[1].clean_duration == 55680 / 16000.0,
++          "profiles: slot 1 starts at llround(5.52f * 16000) = 88320");
++    check(profiles[2].unavailable_reason == "insufficient_clean_speech" && profiles[2].embedding.empty() &&
++              profiles[2].clean_duration == 1.2,
++          "profiles: slot 2 under 2 s: insufficient_clean_speech, its intervals still given");
++    const std::string doc = speaker_profiles_json(profiles, "sha256:72040372494eafec299836bc1977cfc13c603cb486674ed59b0f4c03758d29da", 4);
++    check(doc == "{\"version\":1,\"encoder\":{\"identity\":\"sha256:72040372494eafec299836bc1977cfc13c603cb486674ed59b0f4c03758d29da\","
++                 "\"dimension\":4},\"speakers\":[{\"speaker\":0,\"clean_duration\":4.3,\"intervals\":[{\"start\":0.5,\"end\":4.8}],"
++                 "\"unavailable_reason\":null,\"embedding\":[1,0,0,0]},{\"speaker\":1,\"clean_duration\":3.48,\"intervals\":"
++                 "[{\"start\":5.52,\"end\":9}],\"unavailable_reason\":null,\"embedding\":[0,1,0,0]},{\"speaker\":2,"
++                 "\"clean_duration\":1.2,\"intervals\":[{\"start\":9.5,\"end\":10.7}],\"unavailable_reason\":"
++                 "\"insufficient_clean_speech\"}]}",
++          "profiles: the document, byte for byte (9 significant digits, null, no embedding when unavailable)");
++
++    const speaker_embed_fn failing = [](const float *, int, std::vector<float> &) { return false; };
++    check(error_of([&] { speaker_identify_offline(pcm, segs, failing, reg, 0.5f, 0.05f); }) == "speaker embedding failed",
++          "offline: an embedding that fails fails the call");
++    speaker_identify_offline(pcm, segs, failing, reg, 0.5f, 0.05f, &profiles, 4);
++    check(profiles[0].unavailable_reason == "embedding_failed" && profiles[2].unavailable_reason == "insufficient_clean_speech",
++          "profiles: an embedding that fails marks its slot");
++    const speaker_embed_fn wrong = [](const float *, int, std::vector<float> & e) { e = { 1, 0 }; return true; };
++    speaker_identify_offline(pcm, segs, wrong, speaker_registry(), 0.5f, 0.05f, &profiles, 4);
++    check(profiles[0].unavailable_reason == "invalid_embedding", "profiles: an embedding of another size marks its slot");
++    check(error_of([&] { speaker_identify_offline(pcm, segs, embed, reg, 0.5f, 0.05f, &profiles, 3); }) ==
++              "profile encoder dimension mismatch",
++          "profiles: the registry's size must be the encoder's");
++    check(error_of([&] { speaker_identify_offline(pcm, { { 0, NAN, 1.0f } }, embed, reg, 0.5f, 0.05f, &profiles, 4); }) ==
++              "nonfinite speaker interval",
++          "profiles: a segment not finite refused");
++
++    // profiles clamp and sort; the plain call takes the order given
++    std::vector<speaker_segment_in> late = { { 1, 4.80f, 9.00f }, { 0, -1.0f, 5.52f } };
++    speaker_identify_offline(pcm, late, embed, speaker_registry(), 0.5f, 0.05f, &profiles, 4);
++    check(profiles[0].intervals.size() == 1 && profiles[0].intervals[0].start == 0.0,
++          "profiles: segments clamped to the recording");
++
++    // a 40 s slot keeps its newest 30 s
++    std::vector<float> longpcm(41 * 16000, 0.1f);
++    std::vector<speaker_segment_in> parts = { { 0, 0.0f, 20.0f }, { 1, 20.0f, 21.0f }, { 0, 21.0f, 41.0f } };
++    speaker_identify_offline(longpcm, parts, [&](const float * p, int n, std::vector<float> & e) {
++        check(n == 30 * 16000, "offline: the newest 30 s embedded");
++        return fake_embed(p, n, e);
++    }, speaker_registry(), 0.5f, 0.05f, &profiles, 4);
++    check(profiles[0].clean_duration == 30.0 && profiles[0].intervals.size() == 2 && profiles[0].intervals[0].start == 10.0 &&
++              profiles[0].intervals[1].start == 21.0,
++          "profiles: the intervals trimmed to the samples kept");
++}
++
++static void test_scores_and_verify() {
++    check(speaker_name_score(0.71344f) == 0.7134f && speaker_name_score(0.71345f) == 0.7135f &&
++              speaker_name_score(NAN) == 0.0f,
++          "names: the score as the names document writes it (%.4f) and reads it back");
++    const auto v = voice_verify({ 1, 0 }, { 1, 1 }, 0, 0);
++    check(std::fabs(v.distance - (float) (1 - 1 / std::sqrt(2.0))) < 1e-7f && v.threshold == 0.5f && v.verified &&
++              std::fabs(v.confidence - (float) ((1 - (1 - 1 / std::sqrt(2.0)) / 0.5) * 100)) < 1e-4f,
++          "verify: distance 1 - cosine, the default threshold 0.5, confidence");
++    check(voice_verify({ 1, 0 }, { 1, 1 }, 0, 0.25f).threshold == 0.25f && !voice_verify({ 1, 0 }, { 1, 1 }, 0, 0.25f).verified,
++          "verify: the model's voice_verify_threshold when the request gives none");
++    check(voice_verify({ 1, 0 }, { 1, 1 }, 0.1f, 0.25f).threshold == 0.1f, "verify: the request's threshold first");
++    const auto z = voice_verify({ 0, 0 }, { 1, 1 }, 0, 0);
++    check(z.distance == 1.0f && z.confidence == 0.0f && !z.verified, "verify: a zero vector is distance 1, confidence clamped at 0");
++    check(voice_verify({ 1, 0 }, { 1, 0 }, 0, 0).confidence == 100.0f, "verify: confidence clamped at 100");
++}
++
++int main() {
++    test_options();
++    test_fingerprints();
++    test_registry();
++    test_registry_from_voices();
++    test_clean_intervals();
++    test_identify_offline();
++    test_scores_and_verify();
++    if (failures) {
++        fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    fprintf(stderr, "all passed\n");
++    return 0;
++}
+-- 
+2.43.0
+

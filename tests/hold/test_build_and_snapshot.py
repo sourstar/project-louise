@@ -842,3 +842,74 @@ def test_a_recipe_declaring_parquet_builds_parquet_parts_and_a_version_9_codex(
     reloaded = sn.load(d / shard_mod.snapshot_path("2026-09"))
     assert [s.path for s in reloaded.shards] == [s.path for s in snap.shards]
     assert json.loads((d / "codex.json").read_bytes())["slicing"]["container"] == "parquet"
+
+
+def test_a_build_killed_inside_its_promotion_finishes_it_on_the_next_run(
+        isolated_config, tmp_path, corpus_dir, monkeypatch):
+    """München, 2026-12-09: wikipedia's 2026-11 update spent hours in the
+    promotion. Stopped there (a kill: promotion takes no stop) and run again,
+    the build resumes. The parts recorded in its build database are not cut
+    again, those still staged are promoted, and the SHARD is byte for byte a
+    whole run's."""
+    clean = _collection(tmp_path / "clean")
+    _build(clean, corpus_dir, records_per_shard=1)
+    want = {p.relative_to(clean / "gutenberg" / "shard").as_posix(): p.read_bytes()
+            for p in (clean / "gutenberg" / "shard" / "records").rglob("*.jsonl.zst")}
+    root = _collection(tmp_path / "killed")
+    real = shard_mod.promote
+    calls: list = []
+
+    def dies_after_one(src, target, **kw):
+        if calls:
+            raise SystemExit("killed")
+        calls.append(target)
+        return real(src, target, **kw)
+    monkeypatch.setattr(shard_mod, "promote", dies_after_one)
+    with pytest.raises(SystemExit):
+        rec.build(root, "gutenberg", corpus_dir=corpus_dir, log=lambda *_: None, records_per_shard=1)
+    monkeypatch.setattr(shard_mod, "promote", real)
+    said: list[str] = []
+    out = rec.build(root, "gutenberg", corpus_dir=corpus_dir, log=said.append, records_per_shard=1)
+    assert not out.interrupted
+    got = {p.relative_to(root / "gutenberg" / "shard").as_posix(): p.read_bytes()
+           for p in (root / "gutenberg" / "shard" / "records").rglob("*.jsonl.zst")}
+    assert got == want
+
+
+def test_promoting_n_parts_against_k_held_snapshots_loads_each_snapshot_once(
+        isolated_config, tmp_path, corpus_dir, monkeypatch):
+    """München, 2026-12-09: wikipedia's promotion loaded every held snapshot
+    for every part (`last_listing`), its 1.32 GB 2026-10.json hashed ~46
+    times a minute for hours. Each held snapshot file is now read once,
+    and read again only when it is replaced (another inode)."""
+    root = _collection(tmp_path)
+    _build(root, corpus_dir, records_per_shard=1)
+    sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    d = root / "gutenberg" / "shard"
+    snaps = d / "snapshots"
+    src = snaps / "2026-08.json"
+    for sid in ("2026-01", "2026-02"):
+        (snaps / f"{sid}.json").write_bytes(src.read_bytes())
+    held = sorted(p.name for p in snaps.glob("*.json") if not p.name.endswith(".sig.json"))
+    loads: list = []
+    real = sn.load
+    monkeypatch.setattr(sn, "load", lambda p, *a, **k: loads.append(Path(p).name) or real(p, *a, **k))
+    shard_mod._LISTINGS.clear()
+    rels = [p.relative_to(d).as_posix() for p in (d / "records").rglob("*.jsonl.zst")]
+    for _ in range(5):
+        for rel in rels:
+            shard_mod.last_listing(d, rel, other_than="sha256:" + "0" * 64)
+    assert loads == ["2026-08.json"], "the newest, which lists every part: loaded once for every part, every pass"
+    loads.clear()
+    shard_mod._LISTINGS.clear()
+    for _ in range(3):
+        for rel in rels:
+            shard_mod.last_listing(d, "records/no/such/part.jsonl.zst")   # walks every held snapshot
+    assert sorted(loads) == held, "each held snapshot once, however many parts asked"
+    replaced = snaps / "2026-08.json"
+    tmp = snaps / ".new"
+    tmp.write_bytes(replaced.read_bytes())
+    tmp.replace(replaced)                                     # replaced: another inode
+    loads.clear()
+    shard_mod.last_listing(d, rels[0], other_than="sha256:" + "1" * 64)
+    assert loads == ["2026-08.json"], "a replaced file is read afresh"

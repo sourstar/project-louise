@@ -243,3 +243,16 @@ def test_the_route_writes_the_file_and_refuses_another_value(monkeypatch):
     assert written == [("wikipedia", {"embed_select": "all"})]
     with pytest.raises(HTTPException):
         web.collection_embed_select("wikipedia", web.EmbedSelectBody(value="most"))
+
+
+def test_the_card_names_the_profile_a_running_pass_fetches():
+    """The Louvre, 2026-12-12: `slices = []` while its `--profile full` pass
+    ran read "(hand-populated)"; the pass's listing names the profile."""
+    from app import web
+    empty = SimpleNamespace(plugin="louvre", profile=None, slices=())
+    assert web._profile_label(empty, pass_profile="full", active=True) == "full (fetching)"
+    assert web._profile_label(empty, pass_profile="full", active=False) == "full (fetch not finished)"
+    assert web._profile_label(empty) == "(hand-populated)"
+    # the file's own profile wins once the pass has written it
+    named = SimpleNamespace(plugin="louvre", profile="full", slices=None)
+    assert web._profile_label(named, pass_profile="demo", active=True) == "full"

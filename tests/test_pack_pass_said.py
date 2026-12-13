@@ -225,3 +225,38 @@ def test_a_walk_its_stop_ended_is_not_asked_again_as_one_that_ended_on_its_own(g
     monkeypatch.setattr(discovery, "sync_collection", scan)
     worker._scan_only(con, gutenberg, "interval", stop=worker._AnyStop(stopping, threading.Event()))
     assert worker._take_owed_scans() == set(), "a stopping node owes nothing: the next start scans"
+
+
+# ---- a pack another process writes: busy, not again (architecture's review of fbedb53) ----
+
+def test_a_pack_another_process_writes_says_busy_and_not_again(tmp_path, monkeypatch):
+    from app import derived
+    _dump(tmp_path / "corpus")
+
+    def held(*a, **k):
+        raise derived.Busy(tmp_path / "pack" / "lock", {"what": "a records build writes it"})
+    monkeypatch.setattr(pack, "build", held)
+    state = DiscoverState(corpus_root=tmp_path / "corpus", state_dir=tmp_path / "state",
+                          stop=threading.Event(), say=lambda m: None, log=lambda m: None)
+    (tmp_path / "state").mkdir()
+    refs = list(wd_source.WikidataSource().discover(state))
+    assert [r.scope for r in refs] == ["container"] and "deferred" in refs[0].error
+    assert state.busy and "a records build writes it" in state.busy
+    assert state.again is None, "the worker's round re-asks on `again` only"
+
+
+def test_the_scan_carries_busy_and_the_worker_does_not_ask_again_on_it(gutenberg, monkeypatch):
+    con = db.connect(gutenberg)
+    plugin = gutenberg.plugin_instance()
+    real = type(plugin).discover
+
+    def busy(self, state):
+        state.busy = "pack build deferred: another process writes it"
+        yield from real(self, state)
+    monkeypatch.setattr(type(plugin), "discover", busy)
+    stats = discovery.sync_collection(con, gutenberg)
+    assert stats["busy"] == "pack build deferred: another process writes it" and "again" not in stats
+    monkeypatch.setattr(discovery, "sync_collection", lambda c, coll, stop=None: {"seen": 0, "busy": "x"})
+    worker._scan_only(con, gutenberg, "interval", stop=worker._AnyStop(worker._stop, threading.Event()))
+    assert worker._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == [], \
+        "busy waits for the interval: no re-scan each round"

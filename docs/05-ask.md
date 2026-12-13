@@ -293,7 +293,12 @@ node's declared share of the collection's documents (`[ask]
 translate_share`, 07 §7.8; 0.90 unless set). The peer counts them from
 its indexes, never by reading the corpus per search. A mixed index (the
 catch-all, CJK) counts toward the share and is searched as before:
-CJK with a variant per language it holds, the catch-all as typed. The
+CJK with a variant per language it holds, the catch-all as typed.
+*Amended 2026-12-12* (operator: "the translation shall be limited to the
+main languages"): CJK's languages are translated into only where the CJK
+index falls inside the walk, as a one-language index would; and in every
+scope the query is translated only into languages the searched
+collections hold (a mixed index's from its own `lang` terms). The
 other one-language indexes are not searched by the text leg, unless the
 query is written in their language (below); the vector leg still covers
 them. A query limited to some languages (below) is translated into
@@ -318,12 +323,18 @@ move a record past a better rank. Measured on 451 gutenberg queries
 (`docs/notes/one-language-per-work.md`): the work in the fused top 10
 for 14.4 % of them with one list per language group, 39.7 % this way.
 The peer translates with its translation model (`TRANSLATE_URL`, 07
-§7.8) where it has one, and with its chat model where it has not; the
-response lists the translations used and which model made them. It is
-turned on per request and by nothing else: `translate: true` on
-`louise_search` (§5.4), `--translate` on `ask search` (07 §7.3); every
-language is `all_languages: true` / `--all-languages`, or `lang:all` in
-the query.
+§7.8) where it has one, under the reader's Speed as under Quality
+(*amended 2026-12-12*, operator: "The translation model is faster than
+the chat model's translation thus it shall be used in both profiles"),
+and with its chat model where it has none; the response lists the
+translations used and which model made them. It is turned on per
+request and by nothing else: `translate: true` on `louise_search`
+(§5.4), `--translate` on `ask search` (07 §7.3). THE LANGUAGE SCOPE
+(*amended 2026-12-12*, replacing "every language" alone) is
+`all_languages`: `"main"` (the default, `false`), `"extended"` — the
+same walk to `[ask] extended_share` (07 §7.8; 0.99 unless set), every
+language but the very rare ones — or `"all"` (`true`,
+`--all-languages`, `lang:all` in the query), every language held.
 
 **A query may limit the languages of what it returns.** `lang:de` (or
 `lang:de,fr`) in the query, or an instruction the peer reads in it ("only
@@ -394,12 +405,13 @@ The fields, with their values:
 | `verified_on_use` | `local` · `imported` · `verified` · `failed`: this peer produced the vector; produced elsewhere and not yet re-embedded here; re-embedded and within tolerance; re-embedded and outside it. A chunk whose producer is unknown is `imported`, never `local` |
 | `producer_key` | the key that signed the chunk's vector — this peer's own key for `local` |
 | `credits` | whom the text is from, as its licence asks (*added 2026-11-16*, operator: "I accept the European Commission reuse notice, add the credits"): the Codex's `corpus` credit and the archives' (02 §2.7); a reference's credit (EuroVoc's, Decision 2011/833/EU) goes beside a fact it gives where that fact is shown, never on every result; `[]` where none is held (app/credits.py) |
+| `attribution` | *added 2026-12-12* (the operator: "B", docs/notes/collection-fields.md §1.4, D2): on a hit of a collection whose plugin declares one — where its licence makes attribution a condition — `{by, updated, link, license}`: the provider the licence names, the record's own date of last update, its own page, and the licence (the Louvre's CGU 4.1.2: "Musée du Louvre" and the notice's `modified`; its `url`). Read from the notice this node INDEXED (the plugin's `extra_at` over the manifest's path: a notice fetched after the last snapshot has no record yet), else from the snapshot's record, else `by` and `license` alone with `updated` and `link` `null` — every value a field of the collection's own corpus, never another source's. On a step-sister's hit it is the SOURCE record's, inside `described`; a merged hit carries it. The reader and the answer's PDF show the same line, resolved by the node from the collection and chunk (`pictures.attributions_named`), never from what a client sends. ABSENT on any other hit |
 | `first_published` | the work's ORIGINAL publication year, an int (*added 2026-11-16*, operator: "Not the year the source has been added to the source, but the original publication year (i.e. a book first publication year)"; Frankfurt named the field): a book's first publication as its origin's summary states it (PG marc520 "… published in 1920"), an article's publication year, an act's own date; never a release date nor the transcribed edition's year; absent where no source states it (app/ask/works.py `attach_first_published`) |
 | `work` | what the record's OWN classification states the work is (*added 2026-11-26*, operator: "the AI summary makes no distinction between facts and fiction"; "Collections like gutenberg carry the category tag to determine what's fiction, what's a fact and what's an opinion"): `{kind, basis}` — kind "a literary work" or "a work of opinion or belief", basis "by its subject headings", "by its Gutenberg category" or "by its Library of Congress class"; absent where the record states neither, for scripture, and for every collection whose subjects are not a library's headings (today only Project Gutenberg's are; app/retrieval.py `work_verdict`) |
 | `work_said` | the line the answer's model is given for this source: its first publication, its `work`, its Gutenberg categories, its LCC class and its subject headings, all from the record alone; with it the answer is told that a literary work's events are what it narrates and an opinion is its author's (app/retrieval.py `_work_said`, `WORK_RULE`) |
 | `text` or `origin_url` | the chunk's text; for a red-class collection the origin's page and never the text |
 | `figures` | the plates whose `[Illustration…]` markers fall inside this chunk, in order: `{hash, media_type, bytes, caption, state}` — NEVER the bytes themselves; `bytes` is their size as the record names it (*amended 2026-10-25*), so a client can say "not displayable: image/svg+xml, 12 KB" without fetching them (08 §8.7). `null` where the collection carries no figures at all, `[]` where this chunk has none. `state` is `held` · `not-held` · `not-carried`, below |
-| `pictures` | *amended 2026-11-29* (the operator: "the preview in low resolution, and a download link for the full resolution"; "A: API carries them"): on a hit of a collection whose plugin names a figure as a smaller size of another (`renditions`, the Met's `primaryImageSmall`), `{preview, downloads, link}` — `preview` the source's OWN small image, `{hash, media_type, bytes, url, by}` with `by` `"source"`; else a VIEW of its first full image, `by` `"view"` — rendered by this node from the bytes it holds only to show them, kept as derived cache, made again on a miss, never held, published or shared (*amended 2026-11-30*, the operator: "Under the same condition then the preview thumbnail for the met go in the collection and not in met described"; CLAUDE.md: a rendering for display is a view, not a derived work), its `url` the figure's with `view=1`; else `null`; `downloads` every full image, `{hash, media_type, bytes, url}`, the `url` the node's HELD file by its hash (`/api/ask/figure?…&download=1`); `link` the record's own `objectURL` (a field of the record, never fetched), or `null`. ABSENT on any other hit |
+| `pictures` | *amended 2026-11-29* (the operator: "the preview in low resolution, and a download link for the full resolution"; "A: API carries them"): on a hit of a collection whose plugin names a figure as a smaller size of another (`renditions`, the Met's `primaryImageSmall`), `{preview, downloads, link}` — `preview` the source's OWN small image, `{hash, media_type, bytes, url, by}` with `by` `"source"`; else a VIEW of its first full image, `by` `"view"` — rendered by this node from the bytes it holds only to show them, kept as derived cache, made again on a miss, never held, published or shared (*amended 2026-11-30*, the operator: "Under the same condition then the preview thumbnail for the met go in the collection and not in met described"; CLAUDE.md: a rendering for display is a view, not a derived work), its `url` the figure's with `view=1`; else `null`; `downloads` every full image, `{hash, media_type, bytes, url}`, the `url` the node's HELD file by its hash (`/api/ask/figure?…&download=1`); `link` the record's own `objectURL` (a field of the record, never fetched), or `null`. each `preview` and `downloads` entry carries `credit` — the picture's credit as its record states it, `null` where it states none — where the plugin declares `figure_credits`, its licence making the credit a condition of every use (*amended 2026-12-12*, D2: the Louvre's CGU 4.1.1, each image's `copyright`), and no `credit` key otherwise. ABSENT on any other hit |
 | `described` | *amended 2026-11-29*: on a STEP-SISTER's hit (above), `{by, source_uid, source_collection, title, pictures, stale}` — the SOURCE record she read (`extra.source.uid`), from the source's own collection, `by` her `step_of.method.model.label`, `pictures` the SOURCE record's, by the same rule — the preview is the source's own small image or its view, never hers (*amended 2026-11-30*), `stale` where she read an earlier content of it; or, where the source is not held here or is hidden from the reader — the two alike — `{by, source_uid, says: "source not available here"}` and none of its fields. ABSENT on any other hit |
 | `found_by` | *amended 2026-11-29*: on a hit that names a source record, `["record"]`, `["description"]` or both: ONE HIT PER SOURCE RECORD, the hits naming it MERGED at the best-ranked one's place, the others' order unchanged and `rank` renumbered; the kept hit carries every merged hit's legs (per leg the better rank), the record's `pictures` and her `described`. Nothing is removed. ABSENT where neither applies |
 | `merged` | *amended 2026-11-29* (Architecture: "the collapse must merge and never remove", invariant 4 (4)): on a kept hit, every hit merged into it, in rank order, each whole in what it says: `{collection, uid, chunk_id, text, legs, described}` (`described` where it is hers: each figure's description with its plate). ABSENT where nothing was merged |
@@ -905,6 +917,17 @@ the result says `merged_by: "relevance"` or `"rank"`, and under
 `merge_withheld` which list stopped a configured calibration being used,
 and why. A collection without a reranker has no calibration, so a search
 that includes one is merged by rank.
+
+**Under the reader's Speed, a lighter reranker** (*amended 2026-12-13*,
+operator: "use bge reranker in speed mode"). A collection reranked by a
+model the node's `[ask] speed_rerank` names (07 §7.8; by default
+Nemotron-1B, to bge-reranker-v2-m3) is reranked under Speed by the model
+it maps to, on the same server and API, in that model's own window (2,048
+of its tokens). A model the table does not name keeps its own (pubmed's
+MedCPT is lighter than bge already), and Speed never reranks a collection
+that has no reranker. A calibration names the model it was fitted for, so
+a list the stand-in reranked is merged by rank and `merge_withheld` says
+so.
 
 **Each candidate is cut to the reranker's window** (*amended 2026-10-21*).
 The collection file's `[reranker] window` (07 §7.8; 2,048 tokens unless it

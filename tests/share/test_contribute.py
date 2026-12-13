@@ -983,6 +983,7 @@ def test_a_re_minted_collection_with_no_snapshot_yet_counts_its_rows(ready, monk
     def none_yet(root, name, snapshot_id=None):
         raise CodexError(f"{name} holds no snapshot: there are no parts to name")
     monkeypatch.setattr(seed, "latest_snapshot", none_yet)
+    monkeypatch.setattr(possession, "current_snapshot", lambda root, name: None)   # nothing shared either
     monkeypatch.setattr(possession, "covered", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked")))
     view = counting.view_kwargs(root, "gutenberg", codex, kw["con"])
     assert view["union"] == counting.union_counts(root, "gutenberg", codex, cov.rows(kw["con"]))

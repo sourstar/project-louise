@@ -683,6 +683,55 @@ def test_the_reindex_walk_is_windowed_and_then_free(tmp_path, monkeypatch):
     assert peers and all(p["uid"] != found["uid"] for p in peers)
 
 
+
+def test_reindex_peers_read_the_width_the_selection_walks(tmp_path, monkeypatch):
+    """Regression (schedule-report on the live node, 2026-12-11: "fts
+    reindex peers" 102–584 ms a batch). The selection's window is sized to
+    REINDEX_PROBE_TARGET_S by app/sizing.py; the batch's peers were read at
+    the static default width, so a sparse window paid the whole 200k the
+    sizer had just stopped paying. They read the sized width now."""
+    from app import sizing
+    c, con = _discovered(tmp_path)
+    con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=1, "
+                "fts_version=?, entity_version=?", (config.FTS_VERSION, config.ENTITY_VERSION))
+    for i in range(1000):
+        con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,rdf_done,"
+                    "fts_done,embed_done,fts_version,entity_version) "
+                    "VALUES(?,'g',?,?,1,1,1,0,?,?)",
+                    (f"p:{i}", str(i), f"/x{i}", config.FTS_VERSION, config.ENTITY_VERSION))
+    start = con.execute("SELECT rowid FROM documents WHERE uid='p:0'").fetchone()[0]
+    near, far = start + 10, start + 500         # both stale; only `near` is in the sized window
+    con.execute("UPDATE documents SET fts_version=? WHERE rowid IN (?,?)",
+                (config.FTS_VERSION - 1, near, far))
+    con.commit()
+    top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
+    monkeypatch.setattr(worker, "_REINDEX_WINDOW", 1000)
+    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MIN", 10)
+    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MAX", 1000)
+    key = str(c.manifest_path)
+    worker.reset_reindex_cursors()
+    sizing.sizer().reset()
+    try:
+        # the sizer narrowed this collection's window after expensive probes
+        for _ in range(5):
+            width = sizing.sizer().note_window(key, seconds=1.0, target_s=0.1,
+                                               default=1000, lo=10, hi=1000)
+        assert width < 100
+        worker._reindex_cursor[key] = (config.FTS_VERSION, config.ENTITY_VERSION,
+                                       start, top, False)
+        row = con.execute("SELECT * FROM documents WHERE rowid=?", (near,)).fetchone()
+        widths = []
+        con.set_trace_callback(widths.append)
+        peers = worker._fts_peers(con, c, row, 50)
+        con.set_trace_callback(None)
+        assert all(p["rid"] <= start + width for p in peers), "read past the sized window"
+        assert far not in {p["rid"] for p in peers}
+        assert any(f"rowid<={start + width}" in q for q in widths), widths
+    finally:
+        sizing.sizer().reset()
+        worker.reset_reindex_cursors()
+    con.close()
+
 def test_fresh_fts_peers_use_the_index_prefix(tmp_path):
     """The common case must not pay for the re-index OR: 0.4 ms instead of
     19.3 s on a 22M-row collection (measured)."""

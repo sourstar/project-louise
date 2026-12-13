@@ -51,6 +51,7 @@ from .rage.dispatch import Level
 from .acquire import engine as acquire_engine
 from .acquire import claim as acquire_claim
 from .acquire import backoff as acquire_backoff
+from .acquire import cutoff_hold as acquire_cutoff_hold
 from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
 from .acquire.spec import TransportError as AcquireTransportError
 from .acquire.specs import ACQUIRE_REGISTRY
@@ -77,7 +78,31 @@ _stop = threading.Event()
 from . import vector_index as _vector_index_stop  # noqa: E402
 _vector_index_stop.set_stop(lambda: _stop.is_set())
 
+#: THE STOP HAS A DEADLINE, counted from the first signal (invariant 2: a
+#: unit "bounded in time"). Docker gives the worker's container 120 s
+#: (`stop_grace_period`, deploy/truenas-app.yaml, deploy/docker/compose.yaml)
+#: before its SIGKILL, while the shutdown's own joins add up to 280 s and the
+#: exit's (app/process_exit.py) to 300 more: a thread that did not hear the
+#: stop was killed with no word of which (München, 2026-12-12: two stops, both
+#: exit 137, one 30 s after its own "worker stopped (signal)"; three scans
+#: walking on). STOP_BUDGET_S after the signal the deadline's thread names
+#: what still runs, dumps every stack (app/stack_dump.py) and leaves with the
+#: worker's own code (`exit_code`): what the SIGKILL did 20 s later, the reason
+#: said. Armed only by `python -m app.worker` (`arm_stop_deadline`), so a test
+#: that calls `main()` or `_handle_sigterm` is never left by os._exit.
+#: THE STANDARD, named: the container's grace (Docker's, systemd's
+#: TimeoutStopSec) is the outside bound and stays the last word; this is the
+#: inside one, faulthandler's `dump_traceback_later(exit=True)` but for its
+#: exit code 1 (app/deadman.py) and its unnamed threads (app/stack_dump.py).
+STOP_BUDGET_S = 100.0
+#: the monotonic instant of the first stop (`_handle_sigterm`): a list, set
+#: once from a signal handler without a lock
+_stop_at: list[float] = []
+
+
 def _handle_sigterm(signum, frame):
+    if not _stop_at:
+        _stop_at.append(time.monotonic())
     _stop.set()
     # Wake anything parked in a token-bucket wait. Without this the stop check
     # in the wait predicate is inert and waiters sleep out their timeout; it is
@@ -94,6 +119,41 @@ def _handle_sigterm(signum, frame):
         dispatch.stop_all()
     except Exception:
         pass
+
+def _leave_at_stop_deadline(budget_s: float = STOP_BUDGET_S,
+                            leave: Callable[[int], object] = os._exit) -> None:
+    """The deadline's thread (`STOP_BUDGET_S`): waits for the stop, then out
+    the budget from the first signal. Still here, the process outlived it: it
+    says which threads still run, dumps every stack, and leaves."""
+    _stop.wait()
+    since = _stop_at[0] if _stop_at else time.monotonic()
+    time.sleep(max(0.0, budget_s - (time.monotonic() - since)))
+    code = exit_code()
+    me = threading.current_thread()
+    alive = Counter(t.name for t in threading.enumerate() if t is not me and t.is_alive())
+    names = ", ".join(f"{n} x{k}" if k > 1 else n for n, k in sorted(alive.items()))
+    print(f"[warn:worker] stop: {budget_s:.0f} s after the signal, still running: "
+          f"{names or '(none)'}; leaving with {code}", file=sys.stderr, flush=True)
+    try:
+        from . import stack_dump
+        stack_dump.dump(sys.stderr)
+    except Exception:  # noqa: BLE001, S110 — the stacks are a help, never a condition of leaving
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001, S110 — a closed pipe has nothing left to say
+            pass
+    leave(code)
+
+
+def arm_stop_deadline() -> threading.Thread:
+    """`python -m app.worker` only (`STOP_BUDGET_S`): the deadline's thread,
+    a daemon, which outlives `main` into the exit's joins."""
+    t = threading.Thread(target=_leave_at_stop_deadline, name="stop-deadline", daemon=True)
+    t.start()
+    return t
+
 
 #: `louise node stop` (07 §7.3) reaches the worker through node_state; a
 #: stop asked for is exit 0, a signal 130 (§7.7). Polled by its own thread,
@@ -502,7 +562,15 @@ def _fts_peers(con, collection, row, limit: int):
                            (config.MAX_RETRIES, config.FTS_VERSION, config.ENTITY_VERSION,
                             row["uid"], limit)).fetchall()
     start = state[2]
-    end = min(start + _REINDEX_WINDOW, state[3])
+    # THE WIDTH THE SELECTION WALKS, never the static default: the sizer
+    # narrows the selection's window to REINDEX_PROBE_TARGET_S, and peers
+    # read at the default 200k paid what the sizer had just stopped paying
+    # whenever the window's matches were too few to fill the limit —
+    # schedule-report on the live node, 2026-12-11: 102–584 ms a batch at
+    # 200k (legi_f 584.1 ms), against the selection's 0.1 s target
+    width = sizing.sizer().window(_reindex_key(con, collection), default=_REINDEX_WINDOW,
+                                  lo=_REINDEX_WINDOW_MIN, hi=_REINDEX_WINDOW_MAX)
+    end = min(start + width, state[3])
     return con.execute(_FTS_REINDEX_PEERS,
                        (start, end, config.MAX_RETRIES, config.FTS_VERSION,
                         config.ENTITY_VERSION, row["uid"], limit)).fetchall()
@@ -3098,6 +3166,19 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                          f"({e}); retrying in {CLAIM_READ_AGAIN_S:.0f} s")
         except sqlite3.OperationalError:
             pass                    # the retry is armed: the line is a courtesy
+    except acquire_cutoff_hold.CutoffHold as e:
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py; the snapshot keeper makes it): asked
+        # again every RETRY_S, never a failure
+        wait = max(1.0, float(e.retry_in or 0.0))
+        with _acquire_lock:
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = f"snapshot {e.period}"
+        try:
+            db.log_event(con, "info", "acquire",
+                         f"corpus fetch ({reason}) held — {e}; asked again in {wait:.0f} s"[:600])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
     except acquire_engine.ListingDeferred as e:
         # THE ORIGIN REFUSED THE LISTING, or it was not asked while the endpoint
         # cools down after a refusal (the engine's `_list_once`): asked again
@@ -3807,6 +3888,99 @@ def _give_back_day_pauses(root, log) -> list[str]:
     return given
 
 
+class _ChildMemory:
+    """THE UPDATE CHILD MEASURED WHILE IT RUNS (D3, D4 of 2026-12-10's OOM:
+    nineteen silent minutes, then a kill at 7.6 GB): at each poll its process
+    tree's anon is counted into its reservation (`parallel.Tracked`), and
+    its step read from its marker every CHILD_STEP_READ_S; each step's peak
+    kept (`peaks`, written to the marker by `update.note_child`), and a line
+    with its step and RSS said at least every CHILD_SAY_S."""
+
+    def __init__(self, root, name: str, tracked, log) -> None:
+        self.root, self.name, self.tracked, self.log = root, name, tracked, log
+        self.peaks: dict[str, int] = {}
+        self.step = "?"
+        self._read_at = self._said_at = self._sampled_at = 0.0
+        # THE CHILD'S MEMORY RECORD (architecture, D3 of 2026-12-10's OOM: what
+        # supervise-pass.sh writes for an operator pass, 9d0e5be) — tonight's
+        # child had none, its samples began at 03:58Z from the guard's hold
+        self.mem_log = Path(root) / name / "state" / CHILD_MEM_LOG
+        try:
+            self.mem_log.parent.mkdir(parents=True, exist_ok=True)
+            if self.mem_log.is_file() and self.mem_log.stat().st_size > CHILD_MEM_LOG_MAX:
+                os.replace(self.mem_log, self.mem_log.with_name(self.mem_log.name + ".1"))
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(f"== {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {name}'s update pass "
+                        f"starts, {tracked.expected / 2 ** 30:.1f} GiB reserved for it\n")
+        except OSError:
+            pass
+
+    def sample(self, procs: list) -> None:
+        """One line of the record: the worker's cgroup against its cap, the
+        child's tree and its largest processes, the step. Never raises."""
+        from . import oom_hold
+        try:
+            mem = oom_hold.memory_stat()
+            g = lambda n: f"{n / 2 ** 30:.2f}G" if isinstance(n, int) else "?"   # noqa: E731
+            top = ", ".join(f"{c} {p} {g(a)}" for p, c, a in procs[:4])
+            line = (f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {g(mem.get('current'))} of "
+                    f"{g(oom_hold.memory_max())} (peak {g(oom_hold.memory_peak())}) anon {g(mem.get('anon'))} "
+                    f"dirty {g(mem.get('file_dirty'))} oom_kill {oom_hold.oom_kills()} | child "
+                    f"{g(sum(a for _p, _c, a in procs))}: {top} | reserved {g(parallel.reserved())} | "
+                    f"step: {self.step}")
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:   # noqa: BLE001 — a record never fails the pass
+            pass
+
+    def last_samples(self, n: int = 12) -> list[str]:
+        try:
+            return self.mem_log.read_text(encoding="utf-8").splitlines()[-n:]
+        except OSError:
+            return []
+
+    def poll(self, pid: int) -> None:
+        from .hold import update as update_mod
+        procs = parallel.tree_procs(pid)
+        anon = sum(a for _p, _c, a in procs)
+        t = time.monotonic()
+        if t - self._read_at >= CHILD_STEP_READ_S:
+            self._read_at = t
+            mk = update_mod.update_state.read(self.root, self.name) or {}
+            self.step = str(mk.get("step") or self.step)
+            stated = mk.get("stated_peak")
+            if isinstance(stated, dict) and stated.get("step") == self.step:
+                # the step says what it will reach (its slice's measure)
+                self.tracked.expected = max(self.tracked.expected, int(stated.get("bytes") or 0))
+        if t - self._sampled_at >= CHILD_SAMPLE_S:
+            self._sampled_at = t
+            self.sample(procs)
+        self.tracked.update(anon)
+        self.peaks[self.step] = max(self.peaks.get(self.step, 0), anon)
+        if t - self._said_at >= CHILD_SAY_S:
+            self._said_at = t
+            self.log(f"{self.name}: update pass in step {self.step}: {anon / 2 ** 30:.2f} GiB anon "
+                     f"(peak {self.peaks[self.step] / 2 ** 30:.2f}; "
+                     f"{self.tracked.expected / 2 ** 30:.1f} GiB reserved for it)")
+
+    def end(self) -> None:
+        self.tracked()
+
+    def said(self) -> str:
+        return ", ".join(f"{s} {b / 2 ** 30:.2f} GiB" for s, b in self.peaks.items()) or "none measured"
+
+
+#: how often the keeper reads the update child's step from its marker
+CHILD_STEP_READ_S = 10.0
+#: the update child's memory record, beside its marker: a sample every
+#: CHILD_SAMPLE_S, moved to .1 past CHILD_MEM_LOG_MAX before a run starts
+CHILD_MEM_LOG = "update.mem.log"
+CHILD_SAMPLE_S = 5.0
+CHILD_MEM_LOG_MAX = 32 * 2 ** 20
+#: the longest the keeper goes without saying the update child's step and RSS
+CHILD_SAY_S = 60.0
+
+
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
     """One beat of the keeper: what it ran, per collection."""
     from .hold import lock as lock_mod
@@ -3852,14 +4026,36 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
             while lock_mod.holder(lock_mod.state_dir(root, c.name)) is not None \
                     and time.monotonic() < deadline and not _stop.is_set():
                 _stop.wait(2.0)
-        log(f"{c.name}: update pass ({nxt.why}; {why})")
+        # THE CHILD IN THE WORKER'S BUDGET (D3 of 2026-12-10's OOM): admitted
+        # at what it is expected to reach, then counted as it grows (held,
+        # and what is still to come), for its whole life — the parse pool's
+        # admission and its child gate see it, as they see a part
+        expected = update_mod.child_expected(root, c.name)
+        admitted = parallel.reserve(expected, wait_s=config.UPDATE_ROOM_WAIT_S,
+                                    beside=f"{c.name}'s update pass")
+        if admitted is None:
+            log(f"{c.name}: update pass waits for room: {expected / 2 ** 30:.1f} GiB expected "
+                f"({parallel.room_said(expected)})")
+            if ours and _pause_is_ours(c.name):
+                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
+            rechecked[key] = time.monotonic() + config.UPDATE_RECHECK_S
+            done.append({"collection": c.name, "exit": update_mod.EXIT_WAITING,
+                         "says": "waits for room", "paused": False})
+            continue
+        watch = _ChildMemory(root, c.name, parallel.Tracked(expected, f"{c.name}'s update pass"), log)
+        admitted()
+        log(f"{c.name}: update pass ({nxt.why}; {why}; {expected / 2 ** 30:.1f} GiB reserved for it)")
 
         def stop(step: str = nxt.step) -> bool:
             return (_stop.is_set() or not update_mod.window_open()[0]
                     or not update_mod.step_allowed(step, node_state.worker_state()))
+        from . import oom_hold
+        kills_before = oom_hold.oom_kills()
         try:
-            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S)
+            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S,
+                                  on_poll=watch.poll)
         finally:
+            watch.end()
             # given back whatever the pass did (the next beat pauses again) —
             # ONLY WHILE IT IS STILL OURS (München, 2026-12-08): the operator
             # paused wikipedia at 23:39:26Z while its pass ran, and the pass's
@@ -3867,7 +4063,14 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
             if ours and _pause_is_ours(c.name):
                 node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
         said = (out or {}).get("says") or f"exit {code}"
-        log(f"{c.name}: update exit {code}: {said}")
+        kills_after = oom_hold.oom_kills()
+        noted = update_mod.note_child(
+            root, c.name, code, watch.peaks,
+            oom_kills=(kills_before, kills_after) if None not in (kills_before, kills_after) else None,
+            samples=watch.last_samples(), keeper_killed=(out or {}).get("killed_by") == "keeper")
+        if noted:
+            said = noted
+        log(f"{c.name}: update exit {code}: {said} (peak per step: {watch.said()})")
         reached = (update_mod.update_state.read(root, c.name) or {}).get("step")
         if code == update_mod.EXIT_WAITING and not (reached in update_mod.LOCKED and not paused_here):
             # waiting on the origin, the embedding or the gate: asked again
@@ -4463,7 +4666,7 @@ def _finish_completed_acquires(cons, all_collections, last_discover,
                 continue
             db.log_event(cons[collection.name], "info", "discover",
                          "background fetch finished — scanning")
-            stats = discovery.sync_collection(cons[collection.name], collection)
+            stats = discovery.sync_collection(cons[collection.name], collection, stop=_stop)
             if stats.get("added") or stats.get("changed"):
                 db.log_event(cons[collection.name], "info", "discover",
                              f"picked up {stats.get('added', 0)} new, "
@@ -4559,6 +4762,64 @@ def _acquire_retried(collection, why: str) -> None:
     finally:
         if con is not None:
             con.close()
+
+
+#: "ASK THE ORIGIN AGAIN" (app/rage/ask_again.py; operator, 2026-12-10): the
+#: collections whose re-check was asked while their fetch was running, asked
+#: once it ends. Guarded by `_acquire_lock`.
+_ask_again_owed: set[str] = set()
+#: the threads `_ask_again` started, by collection: one still starting its
+#: fetch counts as running (review of 44a0ec9c, 4: a second press while the
+#: first thread had not yet registered its fetch started a second thread)
+_ask_again_threads: dict[str, threading.Thread] = {}
+ASK_AGAIN_REASON = "the origin asked again for what it held back"
+
+
+def _ask_again(active, node_con=None) -> list[str]:
+    """ASK THE ORIGIN AGAIN: a collection whose re-check was asked (the
+    Library's Options, `hold collection ask-again`) has its fetch started now,
+    off the main loop as a retry's is: the pass reads the request from the
+    collection's manifest (app/acquire/engine.py). One whose fetch is running
+    waits for it to end (that pass read its plan before the request). One the
+    node does not run now (paused, locked) keeps the request in its manifest,
+    for its next pass. The names started, sorted; O(1) on a round with none."""
+    asked = node_state.take_ask_again(node_con)
+    with _acquire_lock:
+        if not asked and not _ask_again_owed:
+            return []
+        _ask_again_owed.update(asked)
+        live = {c.name: c for c in active}
+        _ask_again_owed.intersection_update(live)    # not run now: its manifest keeps the request
+        due = sorted(n for n in _ask_again_owed
+                     if not any((t := threads.get(n)) is not None and t.is_alive()
+                                for threads in (_acquire_threads, _ask_again_threads)))
+        _ask_again_owed.difference_update(due)
+        for n in due:
+            # registered and started under the lock, as `_acquire`'s own are
+            t = threading.Thread(target=_ask_again_fetch, args=(live[n],), name=f"acquire-again-{n}",
+                                 daemon=True)
+            _ask_again_threads[n] = t
+            t.start()
+    return due
+
+
+def _ask_again_fetch(collection) -> None:
+    """The fetch `_ask_again` asked, on its own connection, where the request
+    is still owed: a pass that started meanwhile and took it leaves nothing
+    to start one more listing for."""
+    from .rage import ask_again
+    try:
+        con = db.connect(collection)
+    except Exception:   # noqa: BLE001 — its manifest keeps the request: the next pass takes it
+        return
+    try:
+        if ask_again.pending(con) is None:
+            return
+    except Exception:   # noqa: BLE001 — asked: the pass reads it again
+        pass
+    finally:
+        con.close()
+    _acquire_retried(collection, ASK_AGAIN_REASON)
 
 
 def _runs_again(name: str) -> None:
@@ -5778,8 +6039,13 @@ def _run_step(con, collection, stage, row) -> bool:
             # Nothing is wrong with this document, so nothing is written to
             # it: no error, no retry increment. The backend gate owns the
             # endpoint's health; this stage simply yields the round.
-            db.log_event(con, "warn", stage,
-                         f"{stage} deferred — encoder unreachable ({e}); "
+            # ...and where it STOOD ASIDE for a person's question, said as that
+            # wait, at info: the encoder is not away (the node, 2026-12-11)
+            from . import run_check
+            person = run_check.for_a_person(e)
+            why = "waits for a person's question" if person else "encoder unreachable"
+            db.log_event(con, "info" if person else "warn", stage,
+                         f"{stage} deferred — {why} ({e}); "
                          f"the document is untouched and will be retried")
             return False
         if platform_missing(e):
@@ -6878,13 +7144,28 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
         _joined(thread.join, left)
 
 
+#: a join of the shutdown that waits this long says so, naming its thread
+#: (`_joined`): the stop that ran out its grace on 2026-12-12 said nothing of
+#: the three scans it was waiting for
+JOIN_SAID_S = 1.0
+
+
 def _joined(join, left) -> None:
     """One join of the shutdown, within what is left of its deadline; what it
-    raises is said, and the shutdown goes on to the next."""
+    raises is said, and the shutdown goes on to the next. A join that waited
+    JOIN_SAID_S or more says for which thread, and whether it is still running."""
+    began = time.monotonic()
     try:
         join(left())
     except Exception as e:   # noqa: BLE001 — the next join still runs
         print(f"[warn:worker] a join at shutdown raised {type(e).__name__}: {e}", flush=True)
+    took = time.monotonic() - began
+    if took >= JOIN_SAID_S:
+        owner = getattr(join, "__self__", None)
+        name = getattr(owner, "name", None) or getattr(join, "__qualname__", repr(join))
+        alive = getattr(owner, "is_alive", None)
+        still = "; still running, left to the exit" if callable(alive) and alive() else ""
+        print(f"[info:worker] stop: waited {took:.1f} s for {name}{still}", flush=True)
 
 
 def _effective_embed_mode(collection, con=None) -> str:
@@ -7885,7 +8166,8 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
     else:
         try:
             if room is not None and room.fits:
-                with model_evict.room_made():     # made above: the cold-load hook does not make it again
+                # made above: the cold-load hook does not make it again; its promise to the host ends here
+                with model_evict.room_made(config.CHAT_URL, new):
                     llm.warm()
             else:
                 llm.warm()                        # nothing made or told: the hook asks, as before
@@ -8147,6 +8429,10 @@ def _publisher() -> None:
             pass
 
 
+#: paused collections whose kept statements this process re-checked for search
+_rechecked_paused: dict[str, dict[str, str]] = {}
+
+
 def _settle_runs_for_search() -> None:
     """03 §3.3: a kept statement is re-checked once per process before the
     vector leg relies on it, and the re-check ran only inside the embed
@@ -8184,28 +8470,48 @@ def _settle_runs_for_search() -> None:
                                       f"held collection")
         except Exception:   # noqa: BLE001 — never the thread
             pass
-        # A SETTLE EMBEDS (sixteen texts, a whole set for a new run), so it is
-        # the EMBED activity of the node's mode, as the embed stage is
-        # (app/node_state.py): seed-only or paused, the encoder is not loaded
-        # for it (operator, 2026-10-23: the node suspended because the
-        # operator needs the GPU). Nor for a collection the node has paused.
+        # A SETTLE SERVES SEARCH, so it runs in every mode but the node's
+        # PAUSE — `node pause` or seed-only, the modes that fetch nothing
+        # (`_looks_held`, 16138515): there the encoder is not loaded for it
+        # (operator, 2026-10-23: the node suspended because the operator
+        # needs the GPU). Download only is QUERY MODE's run mode
+        # (app/node_mode.py QUERY_RUN): held to EMBED here, as it was, no
+        # start re-checked a kept statement there, and the web withheld
+        # every vector leg for the whole of query mode (the node, 2026-12-09
+        # 19:47Z, deploy 656832ab: pubmed and wikidata on the text leg alone).
+        # Nor for a collection the node has paused.
         # The vector leg of an unsettled collection waits; search answers
         # from its other legs meanwhile. The node's MODE alone, not the
         # profile's: a settle serves searches, and a profile never limits a
         # query (decision 6) — a worker restarted in a quiet window would
         # otherwise answer without its vector leg until the window ended.
         try:
-            embeds = node_state.mode_runs(node_state.worker_state(), node_state.EMBED)
+            settles = node_state.mode_runs(node_state.worker_state(), node_state.FETCH)
             paused = node_state.paused_collections()
         except Exception:   # noqa: BLE001 — unreadable: runs nothing, as everywhere
-            embeds, paused = False, set()
-        if not embeds:
+            settles, paused = False, set()
+        if not settles:
             continue
         for c in collections:
             if _stop.is_set():
                 return
             key = str(getattr(c, "manifest_path", c.name))
-            if c.name in paused or not run_check.applies(c) or not holds_vectors(c):
+            if not run_check.applies(c) or not holds_vectors(c):
+                continue
+            if c.name in paused:
+                # PAUSED, STILL SEARCHED: its kept statements re-checked read
+                # only, nothing gated or written (`run_check.recheck_paused`);
+                # once per process, a deferral asked again at the next beat
+                # A VERDICT, held or not, once per process and run heard; a
+                # DEFERRAL (raised: the encoder away, the re-check
+                # inconclusive) asked again at the next beat
+                if run_check.paused_verdict_due(c, _rechecked_paused.get(key)):
+                    try:
+                        _rechecked_paused[key] = run_check.recheck_paused(
+                            c, stop=_stop.is_set,
+                            log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}"))
+                    except Exception:   # noqa: BLE001 — a deferral: the next beat
+                        pass
                 continue
             if key in _settled_for_search:
                 # SETTLED ONCE, AND STILL HELD TO THE RUNS HEARD SINCE (the seventh
@@ -8869,6 +9175,8 @@ def run_forever():
             _rearm_paused_aborts(active, last_discover, pipeline, cons=cons, known=all_collections)
             # and catch up what a freeze held back, once it is lifted
             _catch_up_unfrozen(active, last_discover, pipeline, cons=cons)
+            # and ask the origin again what it held back, where one asked
+            _ask_again(active, node_con)
             # download/seeding only: fetching continues — the pipeline
             # threads still drain discovery requests, which is what starts a
             # fetch — and NOTHING reads what lands: the scan is owed
@@ -9082,7 +9390,9 @@ def _on_oom_kill(before: int, after: int) -> None:
                                    "killed": oom_hold.victim_seen(),
                                    "in_flight": parallel.in_flight(), "reserved": parallel.reserved(),
                                    "processes_before": oom_hold.last_sample(),
-                                   "processes_now": oom_hold.processes()})
+                                   "processes_now": oom_hold.processes(),
+                                   # the cgroup's last minutes, sample by sample (2026-12-09)
+                                   "cgroup_series": oom_hold.series_now()})
     print(f"[oom] {oom_hold.describe(rec)}", file=sys.stderr, flush=True)
     _oom_held.set()
     _handle_sigterm(signal.SIGTERM, None)
@@ -9263,4 +9573,5 @@ if __name__ == "__main__":
     # which reads its every line; by itself otherwise
     if not os.environ.get(log_file.WRITTEN_BY):
         log_file.tee_std("worker")
+    arm_stop_deadline()          # the stop's deadline, this process only (`STOP_BUDGET_S`)
     process_exit.run(main)

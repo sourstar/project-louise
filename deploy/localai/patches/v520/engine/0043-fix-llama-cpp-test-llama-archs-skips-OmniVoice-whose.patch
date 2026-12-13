@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 12:31:11 +0000
+Subject: [PATCH] fix(llama-cpp): test-llama-archs skips OmniVoice, whose
+ encoder reads a sequence in one ubatch
+
+Carried as a llama.cpp patch beside the others
+(patches/1047-tests-archs-skip-omnivoice.patch), after 1046.
+
+test-llama-archs stopped at omnivoice (1012's architecture) with "the
+encoder reads the batch in one pass, n_tokens = 128 > n_ubatch = 64",
+exit 255, so every architecture after it went untested. It is skipped
+for the reason the test already skips Kokoro and TinyVoca.
+
+Checked: CPU build; test-llama-archs passes all 162 tests.
+
+Assisted-by: Claude Code
+---
+ .../1047-tests-archs-skip-omnivoice.patch     | 27 +++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1047-tests-archs-skip-omnivoice.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1047-tests-archs-skip-omnivoice.patch b/backend/cpp/llama-cpp/patches/1047-tests-archs-skip-omnivoice.patch
+new file mode 100644
+index 0000000..e5e16ae
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1047-tests-archs-skip-omnivoice.patch
+@@ -0,0 +1,27 @@
++tests: test-llama-archs skips OmniVoice, whose encoder reads a sequence in one ubatch
++
++test-llama-archs stopped at omnivoice (1012's architecture): "the encoder
++reads the batch in one pass, n_tokens = 128 > n_ubatch = 64", then
++"failed to decode batch", exit 255. Every architecture after it in the
++list went untested. Its encoder has no memory and reads a sequence in one
++ubatch, as Kokoro's and TinyVoca's do, which the test already skips for
++that reason; it is skipped the same way.
++
++Checked: CPU build (g++, Release); test-llama-archs: all 162 tests passed
++(it stopped at omnivoice before).
++The inner patch applies with patch -p1 after 1046.
++---
++diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
++index 9a719233..46e068f5 100644
++--- a/tests/test-llama-archs.cpp
+++++ b/tests/test-llama-archs.cpp
++@@ -1315,6 +1315,9 @@ static bool arch_supported(const llm_arch arch) {
++     if (arch == LLM_ARCH_KOKORO || arch == LLM_ARCH_TINY_VOCA) {
++         return false; // TODO encoder without memory, a sequence must fit in one ubatch
++     }
+++    if (arch == LLM_ARCH_OMNIVOICE) {
+++        return false; // its encoder has no memory, a sequence must fit in one ubatch (as Kokoro's)
+++    }
++     if (arch == LLM_ARCH_PARAKEET) {
++         return false; // an encoder without memory or vocabulary, read from parakeet.cpp's GGUF (common/diarize.h)
++     }
+-- 
+2.43.0
+

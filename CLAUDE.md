@@ -410,6 +410,30 @@ are the ones that have drifted; prefer to add a test when you touch them.
   is never held as information, published or shared, is kept only as
   derived data (invariant 6: under `LOUISE_CACHE_DIR` where a fast drive
   is named) and is made again on a miss.
+- **EVERY MACHINE-MADE CONTENT NAMES ITS AUTHOR AND CARRIES A MEASURED
+  RELIABILITY INDEX** (operator, 2026-12-12, verbatim: "This reliability
+  index must become a design rule for all the machine generated contents
+  (does not apply to embeddings) like text descriptions, tags,
+  relationships, communities, and so on. The generally adopted index for a
+  model should be derived by some profiling and not just guessed"; the same
+  day: "Future models or human made descriptions will have an higher
+  reliability index; for the same reason the author tag must be implemented
+  as in the met described"). Whatever a model or a matcher writes — a
+  description, a tag, a mention, a relation, a community and its summary, a
+  stage — carries its AUTHOR (a model's weights and prompt, a matcher's id
+  and version) and is shown with that author's R (02 §2.10, 09 §9.3,
+  docs/notes/reliability-index.md). R is MEASURED by a profiling campaign
+  (a drawn sample, a written rubric, counts per unit), never set by hand,
+  guessed, read off a model card or borrowed from another author; an author
+  with no campaign reads "not measured". A new model or prompt is a new
+  author. What the source states and what a person wrote are 1.0 by rule. A
+  maker's own `confidence` (09 §9.5) is not R and no page shows it.
+  Embeddings are outside the rule: the calibration gate measures them
+  (invariant 12). *Enforced: build (an index entry is counts from a
+  campaign, never R, app/hold/reliability.py) + test
+  (tests/test_reliability_rule.py: every claim and every step-sister method
+  names its author, no page shows a maker's confidence) + review (a new
+  machine producer).*
 - **"Fix it after" is NEVER an option** (docs/01, promise 8). A known
   defect is fixed before anything else proceeds — before the feature it
   blocks, before the run already queued, before the deploy that is

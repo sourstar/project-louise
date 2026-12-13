@@ -1321,14 +1321,21 @@ def cmd_collection_refit(a) -> int:
     name = a.collection
     params = _layer_params(a.layer_param)
     given = getattr(a, "reliability", None)
-    if bool(params) == bool(given):
+    sister = getattr(a, "reliability_of", None)
+    if sum(map(bool, (params, given, sister))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
-                         "tokenizer=sha256:… together) or --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14), one of the two")
+                         "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
+                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (the index of "
+                         "her descriptions' author, held by SISTER or by herself), one of the three")
     old = refit_mod.predecessor(root, name)
     make = None
-    if given:
-        entries = rel.load(given)
+    if given or sister:
+        if sister:
+            from app.hold import collection as col
+            of = old if sister == name else col.resolve(root, sister)[1]
+            entries = rel.of_author(of, old)
+        else:
+            entries = rel.load(given)
         make = lambda c: rel.with_index(c, entries)     # noqa: E731
         layers = old.layers
         make(old)                                       # refused in words before anything
@@ -1349,8 +1356,12 @@ def cmd_collection_refit(a) -> int:
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
         if make is not None:
+            author = rel.author_of((old.step_of or {}).get("method") or {})
+            print(f"  author      {author['id']} — model {author['model'][:23]}…, prompt {author['prompt'][:23]}…")
             for e in pl["codex"].reliability or ():
-                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}")
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)} "
+                      f"(sample {e['sample']['id']}, scored {e['scored']}"
+                      + (f", from {sister}" if sister and sister != name else "") + ")")
             print("  affected    none: the index is in no record byte and moves no cut")
         else:
             print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
@@ -3440,6 +3451,27 @@ def cmd_collection_unlock(a) -> int:
     return 0
 
 
+def cmd_collection_ask_again(a) -> int:
+    """`hold collection ask-again <collection>` (operator, 2026-12-10; app/rage/
+    ask_again.py): the next fetch pass asks the origin once more for what it
+    held back — the degraded units, those it said it does not serve, those
+    waiting out a backoff — and the worker starts it now. Exit 2 refused
+    (not fetched here, its fetch off, its licence not acknowledged)."""
+    from app import collections as collections_mod, node_state
+    from app.rage import ask_again
+    name = col.name_of(a.root, a.collection)
+    collection = collections_mod.by_name(name)
+    if collection is None:
+        print(f"louise hold collection ask-again: {name}: the node does not run it", file=sys.stderr)
+        return 2
+    refused = ask_again.refusal(collection)
+    if refused:
+        print(f"louise hold collection ask-again: {refused[1]}", file=sys.stderr)
+        return 2
+    _print(ask_again.ask(collection, by=f"louise hold collection ask-again ({node_state.invoker()})"))
+    return 0
+
+
 def cmd_collection_state(a) -> int:
     """`hold collection state <collection> ready|lazy|shelved|boxed [--apply]`
     (operator, 2026-11-29; 07 §7.8 `state`; docs/notes/collection-states.md):
@@ -3777,6 +3809,11 @@ def _is_deferral(e: BaseException) -> bool:
     if isinstance(e, TransferAborted):
         return False                                     # the stop, said as 130 elsewhere
     if isinstance(e, backoff.Deferred):
+        return True
+    from app.acquire.cutoff_hold import CutoffHold
+    if isinstance(e, CutoffHold):
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py): asked again later, never a defect
         return True
     from app.acquire.claim import AcquisitionBusy
     if isinstance(e, AcquisitionBusy):
@@ -6020,6 +6057,18 @@ def cmd_collection_update(a) -> int:
 
     from app.hold import update as update_mod
     from app.transfer.manager import get_manager
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{a.collection}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = update_mod.release_memory_hold(Path(a.root), a.collection,
+                                             **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{a.collection}: no memory hold on its update pass")
+            return 2
+        print(f"{a.collection}: the update pass's memory hold (step {got.get('step')}) released "
+              f"({a.release_oom}: {a.text.strip()}); kept in its state/oom-holds.log")
+        return 0
     update_mod.raise_oom_score()
     stop = threading.Event()
 
@@ -7778,11 +7827,20 @@ def cmd_embedder_check(a) -> int:
     the run never answered. `collection new` gates its one new collection the
     same way (`only`).
 
-    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
-    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
-    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
-    for exactly that. A deferral ends the call: the next collection would
-    meet the same encoder.
+    Exit 0 when every collection checked passed, 1 when one failed, 2 for a
+    rule in the way, 3 when the encoder could not be asked: 03 §3.1's third
+    outcome is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7
+    reserves 3 for exactly that. A deferral ends the call: the next
+    collection would meet the same encoder.
+
+    A MEMBER THE WORKER HOLDS IS SKIPPED, said, and the next one measured
+    (München, 2026-12-11: the call exited 3 at the first member the worker
+    held, so a hand gate of a paused collection sorted after it never got
+    through). The worker gates what it holds itself — its settle asks every
+    held version-3 collection after a run change. The collection NAMED on
+    the command line is never skipped: held, the call exits 3 as before,
+    naming the holder (`node pause <collection>` releases it). Nothing left
+    to check: 3.
     """
     # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
     # collection named: no held collection is on it yet
@@ -7791,19 +7849,43 @@ def cmd_embedder_check(a) -> int:
                                           or getattr(a, "query_model", None)))
     if isinstance(members, int):
         return members
-    worst = 0
-    for i, (name, codex, roles) in enumerate(members):
+    from app.hold import lock as lock_mod
+    named = _named_collection(a.root, a.collection)
+    worst, checked, skipped = 0, 0, []
+    for name, codex, roles in members:
         if len(members) > 1:
             print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
-                  + ("" if i else "  — the embedder's gate"))
-        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+                  + ("" if checked else "  — the embedder's gate"))
+        try:
+            rc = _embedder_check_one(a, name, codex, served=checked > 0, roles=roles)
+        except lock_mod.Held as e:
+            if len(members) == 1 or name == named or e.holder.get("what") != lock_mod.WORKER:
+                raise
+            print(f"  skipped     the worker holds {name}: it gates it itself after a run change "
+                  f"(`node pause {name}` to gate it here)")
+            skipped.append(name)
+            continue
+        checked += 1
         worst = max(worst, rc)
         if rc == 3:
             break
+    if skipped and not checked:
+        worst = 3
     if len(members) > 1:
-        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
-              f"embedder, one gate of its run")
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  "
+              + (f"{checked} of {len(members)} collection(s) on the embedder checked, one gate of its run; "
+                 f"skipped, held by the worker: {', '.join(skipped)}" if skipped else
+                 f"{len(members)} collection(s) on the embedder, one gate of its run"))
     return worst
+
+
+def _named_collection(root, arg: str) -> str | None:
+    """The held collection `arg` names, or None where it names an embedder."""
+    from app.hold import collection as col
+    try:
+        return col.resolve(Path(root) if root else _default_root(), arg)[0]
+    except Exception:       # noqa: BLE001 — an embedder's model name
+        return None
 
 
 def _embedders_of(name: str, codex) -> dict[str, str]:
@@ -8913,7 +8995,7 @@ def cmd_vectors_archive_retry(a) -> int:
 
 
 def cmd_user(a) -> int:
-    """`louise user add | list | role | expire | voice | reissue | revoke | remove`
+    """`louise user add | list | role | expire | voice | voiceprint | reissue | revoke | remove`
     (07 §7.3, amended 2026-10-22): the users of app/users.py. A token is
     printed by `add` and `reissue` only, once; nothing else ever shows it."""
     from app import users
@@ -8951,9 +9033,40 @@ def cmd_user(a) -> int:
         elif a.verb == "remove":
             users.remove(a.name)
             print(f"{a.name}: removed")
+        elif a.verb == "voiceprint":
+            return _user_voiceprint(a.name, forget=a.forget)
     except users.UserError as e:
         print(f"louise user {a.verb}: {e}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _user_voiceprint(name: str, *, forget: bool) -> int:
+    """`louise user voiceprint <name> [--forget]` (docs/notes/speechbrain-stt-
+    and-speaker-id.md §3.3 items 3-4): whether the account has a voiceprint
+    and when it was made — never its vector — or, with --forget, deleted. The
+    operator cannot enrol anyone: consent is the reader's, in Settings."""
+    from app import config, voiceprints
+    if forget:
+        try:
+            gone = voiceprints.forget(name)
+        except OSError as e:
+            print(f"louise user voiceprint: {name}'s voiceprint was not deleted ({e.strerror})", file=sys.stderr)
+            return 1
+        print(f"{name}: voiceprint deleted" if gone else f"{name}: no voiceprint to delete")
+        return 0
+    model = config.speaker_model()
+    st = voiceprints.status(name, model)
+    if not st["enrolled"]:
+        print(f"{name}: no voiceprint" + ("" if model else
+              " (speaker recognition is off: platform.toml [models] speaker names no model)"))
+    else:
+        vp = voiceprints.load(name)
+        print(f"{name}: a voiceprint made {st['enrolled_at'] or 'at an unknown time'}"
+              + (f" with {vp.encoder}, {vp.clips} recordings, {vp.seconds:.0f} s of speech" if vp else
+                 " that does not read (never compared; --forget deletes it)")
+              + ("; the node's speaker model is now another: the reader is asked to enrol again"
+                 if st["again"] else ""))
     return 0
 
 
@@ -9380,6 +9493,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="what it would do now and what it would fetch; nothing moved or written")
     p.add_argument("--retry", action="store_true",
                    help="a step that failed three times waits for a human: try it again now")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"), default=None,
+                   help="lift the pass's MEMORY HOLD (a child a memory kill ended), saying the cause "
+                        "determined or the diagnostic added (--text); what deploy/release-oom.sh runs")
+    p.add_argument("--text", default=None, help="with --release-oom: the cause or the diagnostic, in words")
     p.add_argument("--json", action="store_true", help="the outcome as one JSON object")
     p.set_defaults(fn=cmd_collection_update)
 
@@ -9393,6 +9510,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="instead of --layer-param: a step-sister's default reliability index (a JSON list "
                         "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
                         "everywhere, no record or cut moved")
+    p.add_argument("--reliability-of", dest="reliability_of", default=None, metavar="SISTER",
+                   help="instead of --reliability: the index of her descriptions' AUTHOR (model and "
+                        "prompt, 09 §9.3, 2026-12-12), taken from SISTER — a step-sister whose "
+                        "descriptions the same author wrote — or from herself (re-keyed on the author); "
+                        "another author is refused: it has no index until its own campaign")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
@@ -9450,6 +9572,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = verbs.add_parser("unlock", help="served again from the worker's next round")
     root_arg(p); p.add_argument("collection")
     p.set_defaults(fn=cmd_collection_unlock)
+    p = verbs.add_parser("ask-again",
+                         help="ask the origin once more for what it held back — degraded units, what it "
+                              "said it does not serve, what waits out a backoff; the fetch starts now")
+    root_arg(p); p.add_argument("collection")
+    p.set_defaults(fn=cmd_collection_ask_again)
     p = verbs.add_parser("state",
                          help="online (ready, lazy: searched) or offline (shelved, boxed: searched "
                               "by nobody, nothing fetched or processed, still seeding) — 07 §7.8 "
@@ -10109,9 +10236,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("voice")
     p.set_defaults(fn=cmd_user)
+    p = uverbs.add_parser("voiceprint", help="whether the user has a voiceprint (speaker recognition) and "
+                                             "when it was made; --forget deletes it. Only the reader enrols")
+    p.add_argument("name")
+    p.add_argument("--forget", action="store_true", help="delete the voiceprint")
+    p.set_defaults(fn=cmd_user)
     for verb, what in (("reissue", "a new token, printed once; the old one stops working now"),
-                       ("revoke", "the token stops working; the entry stays (reissue restores it)"),
-                       ("remove", "the entry deleted")):
+                       ("revoke", "the token stops working; the entry and its voiceprint stay (reissue restores it)"),
+                       ("remove", "the entry deleted, and its voiceprint")):
         p = uverbs.add_parser(verb, help=what)
         p.add_argument("name")
         p.set_defaults(fn=cmd_user)
@@ -10499,6 +10631,23 @@ def build_parser() -> argparse.ArgumentParser:
     return top
 
 
+def _memory_kill_of(e: BaseException) -> tuple[int, int] | None:
+    """(before, after) of the cgroup's `oom_kill` where `e`, or what it was
+    raised from, is a broken process pool and the counter rose past this
+    process's baseline (read at `main`'s start); None otherwise."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    from app import oom_hold
+    seen: set[int] = set()
+    x: BaseException | None = e
+    while x is not None and id(x) not in seen:
+        if isinstance(x, BrokenProcessPool):
+            return oom_hold.killed()
+        seen.add(id(x))
+        x = x.__cause__ or x.__context__
+    return None
+
+
 def main(argv=None) -> int:
 
     if hasattr(signal, "SIGUSR1"):
@@ -10518,6 +10667,8 @@ def main(argv=None) -> int:
     stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
+    from app import oom_hold
+    oom_hold.baseline()                  # the cgroup's oom_kill BEFORE any pool of the command starts
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) >= 2 and argv[0] == "share" and argv[1] not in _SHARE_VERBS:
         argv.insert(1, "collection")              # `share <collection>` (07 §7.3)
@@ -10599,6 +10750,16 @@ def main(argv=None) -> int:
         # and raises its own error type; re-raising it as a CodexError at
         # every call site would be a second implementation of the check.
         from app.acquire.spec import LicenseAckRequiredError
+        # A POOL THE MEMORY KILLER BROKE, wherever it was read: 137, held
+        # (München, 2026-12-09, 18:20:32Z: the part writer killed at 2.41 GB,
+        # its BrokenProcessPool fell through to exit 1 and the supervisor ran
+        # the pass again). The pools that know their kill say MemoryKilled
+        # above; this is the net for one that does not.
+        kill = _memory_kill_of(e)
+        if kill is not None:
+            print(f"louise: the kernel killed a process of this command for memory (the cgroup's oom_kill "
+                  f"{kill[0]} -> {kill[1]}): {type(e).__name__}: {e} — exit 137", file=sys.stderr)
+            return 137
         # AN ORIGIN AWAY is a DEFERRAL (CLAUDE.md: "Deferral is not failure"),
         # exit 3 as an endpoint's is above: a transport error the engine reads
         # as the origin's episode, the backoff's Deferred, httpx's transport

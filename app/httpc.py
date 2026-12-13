@@ -29,12 +29,22 @@ from typing import Any
 
 import httpx
 
+#: How long an idle pooled connection is kept for the next request: strictly
+#: UNDER every server's own idle timeout, so the client closes first and never
+#: sends on a connection the server is closing at that moment (RFC 9112 §9.3,
+#: §9.6; the proxy rule, upstream idle > downstream idle). LocalAI's is 120 s
+#: (core/http/app.go, `IdleTimeout`), VeGa's receipts service's is above this
+#: (app/vega/__main__.py `KEEPALIVE_S`). It was 120 s, EQUAL to LocalAI's: a
+#: race at every 120 s idle gap. A LAN TCP handshake is what a closed idle
+#: connection costs; the endpoints speak plain HTTP.
+KEEPALIVE_S = 60.0
+
 #: The pool. Sized for the callers that share it: a few model endpoints, each
 #: with its own dispatch gate bounding how many requests can be in flight
 #: (`app/rage/dispatch.py`), plus the searches. Keepalive holds a connection per
 #: endpoint per lane rather than re-handshaking each time.
 LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=32,
-                      keepalive_expiry=120.0)
+                      keepalive_expiry=KEEPALIVE_S)
 
 _lock = threading.Lock()
 _client: httpx.Client | None = None

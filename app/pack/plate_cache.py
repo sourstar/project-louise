@@ -14,6 +14,12 @@ once its container is whole (`drop`); the build's end removes what is left
 (`clear`). A plate not kept — no fast cache named, too little room, a plate
 the child could not read — is read from the origin as before.
 
+NOTHING KEPT where the slice's containers are already in the SHARD
+(2026-12-12, the Met's weekly snapshot: ~0.86 TB kept to be thrown away):
+each part's container is then carried whole, or written from the SHARD's
+own frames, and only a plate new to its part is read — from the origin
+(app/pack/build.py `NO_PLATE_CACHE`, `_figures_of_part`).
+
 The standard, written down: a content-addressed store (git's objects, the
 CAS of a build cache) is what this is, with the file system as its index.
 """

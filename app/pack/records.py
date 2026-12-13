@@ -129,7 +129,10 @@ RECORD_KEYS_BY_LINE = {1: RECORD_KEYS, 2: RECORD_KEYS_2, 3: RECORD_KEYS_3}
 #: 09 §9.5's `why`s: "unplaced" (operator, 2026-11-28: "if there is no mark
 #: there is no mark, consider the article degraded"): a part the origin gives
 #: and its text places nowhere — an image no marker stands for
-GAP_WHYS = ("absent", "unreadable", "unplaced")
+#: 09 §9.5 `origin_gaps` `why` (with "another's: <key>"): "not-admitted" added
+#: 2026-12-11 with the spec (the Louvre's withheld pictures) and missed here
+#: until 2026-12-12, when every Louvre record holding one was skipped
+GAP_WHYS = ("absent", "unreadable", "unplaced", "not-admitted")
 GAP_ANOTHERS = "another's: "
 
 
@@ -149,7 +152,7 @@ def origin_gaps(value) -> list[dict]:
         if not isinstance(part, str) or not part or not isinstance(why, str) or not (
                 why in GAP_WHYS or (why.startswith(GAP_ANOTHERS) and len(why) > len(GAP_ANOTHERS))):
             raise ShardFormatError(f"origin_gaps: part is a name, why is absent | unreadable | unplaced | "
-                                   f"another's: <key> (09 §9.5), got {g!r}")
+                                   f"not-admitted | another's: <key> (09 §9.5), got {g!r}")
         if part in out:
             raise ShardFormatError(f"origin_gaps: {part!r} named twice (09 §9.5)")
         out[part] = why
@@ -251,7 +254,7 @@ def content_hash(title: str, sections: list) -> str:
 
 def write_shard(path: Path, records: Iterable[dict], *, level: int = ZSTD_LEVEL,
                 frame_records: int = FRAME_RECORDS,
-                record_line: int = 1, lines: Sequence[bytes] | None = None) -> ShardInfo:
+                record_line: int = 1, lines: Iterable[bytes | memoryview] | None = None) -> ShardInfo:
     """Write `records` (dicts with RECORD_KEYS) as one shard, atomically
     (tmp + rename). Records are written in the order given. A path ending
     in `.parquet` is written in the other container (09 §9.5 "The file (B)").
@@ -261,8 +264,10 @@ def write_shard(path: Path, records: Iterable[dict], *, level: int = ZSTD_LEVEL,
     the same shape.
 
     `lines`: each record's `canonical_line`, already encoded (by the build's
-    pool, `pack.build.with_line`), in the records' order; None encodes them
-    here. A Parquet part encodes its own cells and ignores them.
+    pool, `pack.build.with_line`), in the records' order — any bytes-like,
+    taken one at a time (a writer streams them, `pack.build._lines_streamed`);
+    None encodes them here. A Parquet part encodes its own cells and ignores
+    them.
     """
     keys_for_line(record_line)          # refuse a bad line before any bytes
     path = Path(path)

@@ -196,8 +196,8 @@ def test_the_server_ignores_another_app_s_token_cookie():
     the cookie refuses only when it is a credential of this server, and counts as one where that cannot be told."""
     lines = _lines(SERVER)[1]
     patch = "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
-    assert lines[-1] == patch
-    assert lines[-2] == "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
+    assert lines.index(patch) == lines.index(
+        "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch") + 1
     _carries_as_filed(patch, UPSTREAM / "localai-token-cookie-other-app" / "token-cookie-not-a-credential.diff")
     carried = (PATCHES / patch).read_text(encoding="utf-8")
     for said in ("func TokenCookieIsCredential(c echo.Context) bool", "c.Set(contextKeyCredentialCheck, credential)",
@@ -207,7 +207,7 @@ def test_the_server_ignores_another_app_s_token_cookie():
                  "refuses any token cookie where the auth middleware did not run",
                  "refuses the session with a named key of this server in the token cookie"):
         assert said in carried, said
-    assert "| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015," in README
+    assert "`53b00359` before 0016, `bf476753` before 0015," in README
     assert "The tree after 0015 is 53b00359." in " ".join(SERVER.read_text(encoding="utf-8").split())
 
 
@@ -341,3 +341,549 @@ def test_each_carried_patch_says_what_it_passed_on_the_cpu_device():
         assert re.search(r"\b(\d+)/\1\b", said[said.index("the carried tree's"):]), new
     q8 = (PATCHES / LEFT_OUT["staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"]).read_text(encoding="utf-8")
     assert "FLASH_ATTN_EXT stops on SIGFPE" in " ".join(q8.split())
+
+
+def test_the_server_offers_llama_cpp_for_diarization():
+    """#70 (2026-12-09, the operator: "I want to load a parakeet model in localai with our llama.cpp engine"): the
+    server's capability table lets llama-cpp answer Diarize, and a model that declares known_usecases:
+    [diarization] is offered for it; the backend's default usecase stays chat. Carried last, as 0016."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch"
+    assert lines[-1] == patch
+    assert lines[-2] == "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    for said in ("MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize},",
+                 "UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization},",
+                 'Describe("llama-cpp diarization"', "known_usecases: [diarization]"):
+        assert said in carried, said
+    assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
+    assert "| server (`server.series`) | the same | P1 + 15 | `89fbd5e8` (`53b00359` before 0016," in README
+    assert "The tree after 0016 is 89fbd5e8." in " ".join(SERVER.read_text(encoding="utf-8").split())
+
+
+# Speaker diarization on our engine (#69, #70; the operator, 2026-12-09: "I want to load a parakeet model in localai
+# with our llama.cpp engine", "because of the many memory management and performance improvements").
+SPEECH = PATCHES / "staged" / "engine-520-speech.series"
+SPEECH_NAME = "12008e68e3f4"
+SPEECH_ADDS = {   # commit -> the inner patch it adds (None: the backend's own files)
+    "v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch": "1046-parakeet-diarization.patch",
+    "v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch": "1047-tests-archs-skip-omnivoice.patch",
+    "v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch": None,
+}
+# what goes to llama.cpp and to LocalAI upstream names nothing of ours (tests/test_upstream_reports_ready_to_file.py)
+PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
+           "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
+
+
+def _added_code(patch: Path) -> str:
+    """The lines a LocalAI patch adds, without its mail header (the From: line names the author)."""
+    text = patch.read_text(encoding="utf-8")
+    return "\n".join(l[1:] for l in text[text.index("\n---\n"):].split("\n") if l.startswith("+") and not l.startswith("+++"))
+
+
+def test_the_speech_engine_is_launches_plus_diarization():
+    """engine-520-speech = engine-520-launches (23c894a110b0) + 0042-0044, with the inner patches numbered after
+    every other (1046, 1047); 0044 adds the backend's files and no inner patch."""
+    launches, speech = _lines(LAUNCHES), _lines(SPEECH)
+    assert speech[0] == launches[0] == BASE
+    assert speech[1] == launches[1] + list(SPEECH_ADDS)
+    before = set()
+    for line in launches[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in SPEECH_ADDS.items():
+        added = _inner_added(PATCHES / line)
+        if inner is None:
+            assert not added, line
+        else:
+            assert added == {inner} and max(before) < inner, line
+            before.add(inner)
+
+
+def test_inner_1046_reads_parakeet_cpp_s_file_as_shipped_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / "v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch")
+    for said in ("LLM_ARCH_PARAKEET", "parakeet_adapt", "bool common_diarize_pcm(", "compress_spkcache",
+                 "tests/test-diarize.cpp", "tools/diarize/diarize.cpp",
+                 # the flag column contiguous: SYCL's SCALE reads its source flat, so the graph stays on the device
+                 "ggml_tensor * flag = ggml_cont(ctx0, ggml_view_2d(",
+                 "Per-feature normalization", "the 5 segments identical", "f16 848 ms against parakeet.cpp's 833 ms",
+                 "segments identical to parakeet.cpp's with that file", "It is the card's to run."):
+        assert said in " ".join(inner.split()) or said in inner, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_inner_1047_skips_omnivoice_in_the_archs_test():
+    """test-llama-archs stopped at omnivoice (exit 255) and tested nothing after it, parakeet's skip included."""
+    inner = _inner_content(PATCHES / "v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch")
+    assert "+    if (arch == LLM_ARCH_OMNIVOICE) {\n+        return false;" in inner
+    assert "all 162 tests passed" in inner and inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_diarize_and_nothing_else_for_a_diarizer():
+    """0044: Diarize for a parakeet file, refusals by name, the other RPCs Unimplemented, Free and Status by the park;
+    prepare.sh switches it on only for a llama.cpp that has it, and the reply logic has its unit test."""
+    patch = PATCHES / "v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch"
+    code = _added_code(patch)
+    for said in ("grpc::Status Diarize(", "#if LOCALAI_HAS_DIARIZE", "gguf_is_parakeet(params.model.path)",
+                 "include_sounds: this backend has no sound-event model", "it answers Diarize only",
+                 "diarize_postprocess(", "freeDiarizer(", "statusDiarizer(",
+                 'grep -q "common_diarize_pcm" llama.cpp/common/diarize.h', "#define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}",
+                 "add_test(NAME diarize_reply_test COMMAND diarize_reply_test)", "cp -r diarize_model.h"):
+        assert said in code, said
+    # every RPC a chat model answers refuses a diarizer first, after its auth check
+    assert code.count("if (loaded_diarizer) return diarizer_only();") == 14
+    text = patch.read_text(encoding="utf-8")
+    for new in ("diarize_reply.h", "diarize_reply_test.cpp", "diarize_model.h"):
+        assert re.search(rf"(?m)^diff --git a/backend/cpp/llama-cpp/{new} b/\S+\nnew file mode", text), new
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+def test_the_speech_engine_is_a_series_of_mails_with_its_name_held():
+    base, lines = _lines(SPEECH)
+    assert base == BASE and all((PATCHES / l).is_file() for l in lines) and len(lines) == len(set(lines))
+    for line in SPEECH_ADDS:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                           "/nonexistent"], capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_NAME, done.stderr
+    assert SPEECH_NAME in README and "engine-520-speech" in README
+    assert "| P1 + 43 | `b91bef7c` (`e89f2589` before 0042) |" in README
+    assert "The swap needs the operator's own word" in README
+
+
+# The speaker encoder on our engine (#72, 2026-12-09): the live parakeet-cpp diarization entry names voice-detect's
+# WeSpeaker ResNet34 GGUF as its speaker_model; the engine reads it, and the backend names known voices, gives
+# speaker profiles and answers VoiceEmbed and VoiceVerify as parakeet-cpp does. A later engine than the armed one.
+SPEAKER = PATCHES / "staged" / "engine-520-speaker.series"
+SPEAKER_NAME = "2447394608c5"
+SPEAKER_ADDS = {
+    "v520/engine/0045-feat-llama-cpp-WeSpeaker-s-ResNet34-speaker-encoder-.patch": "1048-voicedetect-speaker-encoder.patch",
+    "v520/engine/0046-feat-llama-cpp-a-diarizer-s-speaker_model-known-voic.patch": None,
+}
+SERVER_SPEAKER = PATCHES / "v520" / "server-speaker.series"
+SERVER_0017 = "v520/server/0017-feat-config-llama-cpp-answers-speaker-recognition-fo.patch"
+
+
+def test_the_speaker_engine_is_the_speech_engine_plus_a_speaker_encoder():
+    """engine-520-speaker = engine-520-speech (12008e68e3f4, armed) + 0045-0046; inner 1048 is numbered after every
+    other; the armed series is not touched."""
+    speech, speaker = _lines(SPEECH), _lines(SPEAKER)
+    assert speaker[0] == speech[0] == BASE
+    assert speaker[1] == speech[1] + list(SPEAKER_ADDS)
+    before = set()
+    for line in speech[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in SPEAKER_ADDS.items():
+        added = _inner_added(PATCHES / line)
+        if inner is None:
+            assert not added, line
+        else:
+            assert added == {inner} and max(before) < inner, line
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                           "/nonexistent"], capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_NAME, "the armed engine keeps its name"
+
+
+def test_inner_1048_reads_voice_detect_s_file_as_shipped_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / "v520/engine/0045-feat-llama-cpp-WeSpeaker-s-ResNet34-speaker-encoder-.patch")
+    flat = " ".join(inner.split())
+    for said in ("LLM_ARCH_VOICEDETECT", "void llama_model_loader::voicedetect_adapt()", "bool common_speaker_embed(",
+                 "tests/test-speaker.cpp", "src/models/voicedetect.cpp",
+                 # another voice-detect model is refused by name, never approximated
+                 "this engine runs the \"", "is not one the ResNet manifest names",
+                 # the direct conv by default: its memory is the activations', not nine times the input's
+                 "ggml_conv_2d_direct(ctx, w, x, stride, stride, pad, pad, 1, 1)", "LLAMA_VOICEDETECT_IM2COL",
+                 "the FBank identical byte for byte", "the embedding at cosine 1.00000000",
+                 "the card measures both paths", "test-llama-archs passes (162 tests)",
+                 "The inner patch applies with patch -p1 after 1047."):
+        assert said in flat or said in inner, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_names_voices_and_answers_voice_embed_and_verify_for_a_diarizer():
+    """0046: a diarizer's speaker_model is loaded beside it and parks with it; Diarize names known voices and gives
+    profiles; VoiceEmbed and VoiceVerify are served; the naming and the audio input have their unit tests; a
+    llama.cpp without the architecture fails a speaker_model's load and says why."""
+    patch = PATCHES / "v520/engine/0046-feat-llama-cpp-a-diarizer-s-speaker_model-known-voic.patch"
+    code = _added_code(patch)
+    for said in ("grpc::Status VoiceEmbed(", "grpc::Status VoiceVerify(", "speaker_identify_offline(",
+                 "speaker_profiles_json(", "speaker_registry_from_voices(", "check_registry_for_encoder(",
+                 "llama-cpp: anti-spoofing is not supported",
+                 "llama-cpp: no speaker encoder loaded; set speaker_model to a voice-detect speaker model GGUF",
+                 "speaker_model needs a llama.cpp with the voicedetect architecture (common/speaker.h)",
+                 # LocalAI's own conversion, and nothing else, for anything that is not a 16 kHz mono 16-bit WAV
+                 '"-format", "s16le", "-ar", "16000", "-ac", "1", "-acodec", "pcm_s16le"', "LOCALAI_FFMPEG_PATH",
+                 'grep -q "common_speaker_embed" llama.cpp/common/speaker.h', "#define LOCALAI_HAS_SPEAKER ${HAS_SPEAKER}",
+                 "add_test(NAME speaker_naming_test COMMAND speaker_naming_test)",
+                 "add_test(NAME audio_input_test COMMAND audio_input_test)",
+                 "names kept through min_duration_off and min_duration_on"):
+        assert said in code, said
+    text = patch.read_text(encoding="utf-8")
+    for new in ("speaker_naming.h", "speaker_naming_test.cpp", "audio_input.h", "audio_input_test.cpp"):
+        assert re.search(rf"(?m)^diff --git a/backend/cpp/llama-cpp/{new} b/\S+\nnew file mode", text), new
+    said = " ".join(text[text.index("\n\n"):text.index("\n---\n")].replace("Assisted-by: Claude Code", "").split())
+    for checked in ("3,000 random recordings: no difference", "VoiceEmbed at cosine 1.00000000",
+                    "also without the architecture"):
+        assert checked in said, checked
+    for word in PRIVATE:
+        assert word not in code and word not in said, word
+
+
+def test_the_speaker_engine_is_a_series_of_mails_with_its_name_held():
+    base, lines = _lines(SPEAKER)
+    assert base == BASE and all((PATCHES / l).is_file() for l in lines) and len(lines) == len(set(lines))
+    for line in list(SPEAKER_ADDS) + [SERVER_0017]:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                           "/nonexistent"], capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEAKER), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEAKER_NAME, done.stderr
+    assert SPEAKER_NAME in README and "engine-520-speaker" in README
+    assert "| P1 + 45 | `a75dc8c7` (`b91bef7c` before 0045) |" in README
+    assert "the tree after 0046 is a75dc8c7" in " ".join(SPEAKER.read_text(encoding="utf-8").split())
+
+
+def test_the_speaker_server_is_the_armed_server_plus_speaker_recognition():
+    """server-speaker.series = server.series (the armed server, tree 89fbd5e8) + 0017: llama-cpp lists VoiceEmbed,
+    VoiceVerify and speaker_recognition, not VoiceAnalyze; the default usecase stays chat. server.series is
+    untouched until the speaker engine moves."""
+    server, speaker = _lines(SERVER), _lines(SERVER_SPEAKER)
+    assert speaker[0] == server[0] == BASE
+    assert speaker[1] == server[1] + [SERVER_0017]
+    assert server[1][-1] == "v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch"
+    carried = (PATCHES / SERVER_0017).read_text(encoding="utf-8")
+    for said in ("MethodDiarize, MethodVoiceEmbed, MethodVoiceVerify},",
+                 "UsecaseRealtimeAudio, UsecaseDiarization, UsecaseSpeakerRecognition},",
+                 "known_usecases: [diarization, speaker_recognition]",
+                 "Expect(capability.GRPCMethods).NotTo(ContainElement(MethodVoiceAnalyze))"):
+        assert said in carried, said
+    assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
+    assert "The tree after 0017 is feb41561." in " ".join(SERVER_SPEAKER.read_text(encoding="utf-8").split())
+    # the mail's From: line names the author, and LocalAI's policy asks for "Assisted-by: Claude Code"
+    body = carried[carried.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+# The speaker engine's second cut (#73, 2026-12-09), after München's card rows on 2447394608c5: im2col by default
+# (6.4 times faster on the B70), VoiceEmbed's fingerprint, a failed diarization UNKNOWN as parakeet-cpp's.
+SPEAKER_IM2COL = PATCHES / "staged" / "engine-520-speaker-im2col.series"
+SPEAKER_IM2COL_NAME = "35690b244979"
+SPEAKER_IM2COL_ADDS = {
+    "v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch": "1049-voicedetect-im2col-default.patch",
+    "v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch": None,
+}
+
+
+def test_the_second_cut_is_the_measured_speaker_engine_plus_two_commits():
+    """The measured series (2447394608c5) is kept as München ran it; the second cut adds 0047-0048 after it."""
+    speaker, cut = _lines(SPEAKER), _lines(SPEAKER_IM2COL)
+    assert cut[0] == speaker[0] == BASE
+    assert cut[1] == speaker[1] + list(SPEAKER_IM2COL_ADDS)
+    before = set()
+    for line in speaker[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in SPEAKER_IM2COL_ADDS.items():
+        added = _inner_added(PATCHES / line)
+        assert added == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((SPEAKER, SPEAKER_NAME), (SPEAKER_IM2COL, SPEAKER_IM2COL_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert SPEAKER_IM2COL_NAME in README and "engine-520-speaker-im2col" in README
+    assert "| P1 + 47 | `4926a734` (`a75dc8c7` before 0047) |" in README
+    assert "the tree after 0048 is 4926a734" in " ".join(SPEAKER_IM2COL.read_text(encoding="utf-8").split())
+
+
+def test_inner_1049_makes_im2col_the_default_and_keeps_the_direct_convolution():
+    inner = _inner_content(PATCHES / "v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch")
+    flat = " ".join(inner.split())
+    assert "+        return e == nullptr || e[0] != '0';" in inner
+    assert "-        return e != nullptr && e[0] == '1';" in inner
+    for said in ("im2col 15.6 ms, direct 100.0 ms", "LLAMA_VOICEDETECT_IM2COL=0 takes the direct convolution",
+                 "about 2.5 times the direct one's", "a verification distance moves by about 1e-4",
+                 "test-speaker passes with either path", "The inner patch applies with patch -p1 after 1048."):
+        assert said in flat, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_voice_embed_reports_the_fingerprint_and_a_failed_diarization_is_unknown():
+    patch = PATCHES / "v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch"
+    code = _added_code(patch)
+    for said in ("response->set_encoder_family(enc.family);", "response->set_encoder_weights(enc.identity);",
+                 'return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: diarize failed: " + why);'):
+        assert said in code, said
+    removed = "\n".join(l[1:] for l in patch.read_text(encoding="utf-8").split("\n") if l.startswith("-") and not l.startswith("---"))
+    assert removed.count('grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: "') == 2
+    assert 'grpc::StatusCode::INTERNAL, std::string("llama-cpp: diarize failed: ")' in removed
+    assert "diarize failed" not in code.replace('"llama-cpp: diarize failed: " + why', "")
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+# Speech to text on our engine (#74 route C, 2026-12-09): the live STT file (Parakeet TDT 0.6B v3, parakeet.cpp's GGUF
+# as shipped) read by llama.cpp, and the backend answering AudioTranscription as parakeet-cpp does, with the diarizer
+# and the speaker encoder beside it. A later engine than 35690b244979, whose series is kept as München runs it.
+STT = PATCHES / "staged" / "engine-520-stt.series"
+STT_NAME = "8806d90cd2f7"
+STT_0049 = "v520/engine/0049-feat-llama-cpp-Parakeet-TDT-speech-recognition-as-a-.patch"
+STT_0050 = "v520/engine/0050-feat-llama-cpp-AudioTranscription-for-a-Parakeet-TDT.patch"
+STT_ADDS = {STT_0049: "1050-parakeet-tdt-asr.patch", STT_0050: None}
+
+
+def test_the_stt_engine_is_the_second_cut_plus_two_commits():
+    """engine-520-stt = engine-520-speaker-im2col (35690b244979, unchanged) + 0049-0050; 1050 after every other
+    inner patch; the server is server-speaker.series, unchanged."""
+    cut, stt = _lines(SPEAKER_IM2COL), _lines(STT)
+    assert stt[0] == cut[0] == BASE
+    assert stt[1] == cut[1] + list(STT_ADDS)
+    before = set()
+    for line in cut[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in STT_ADDS.items():
+        assert _inner_added(PATCHES / line) == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((SPEAKER_IM2COL, SPEAKER_IM2COL_NAME), (STT, STT_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert STT_NAME in README and "engine-520-stt" in README
+    assert "| P1 + 49 | `6803eeeb` (`bb000614` before 0050) |" in README
+    assert "the tree after 0050 is 6803eeeb" in " ".join(STT.read_text(encoding="utf-8").split())
+    for line in STT_ADDS:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+        body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+        for word in PRIVATE:
+            assert word not in body, (line, word)
+
+
+def test_inner_1050_reads_the_tdt_file_as_shipped_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / STT_0049)
+    flat = " ".join(inner.split())
+    for said in ('(parakeet.arch "tdt" or "hybrid_tdt_ctc"', "A streaming, prompted or ternary file is refused by name",
+                 "LLAMA_PARAKEET_ATT_CONTEXT", "LLAMA_PARAKEET_SUB_TILE", "build their im2col in F32",
+                 "the same text, token ids, token times and word times on every clip",
+                 "The inner patch applies with patch -p1 after 1049."):
+        assert said in flat, said
+    for path in ("src/models/parakeet-asr.cpp", "common/transcribe.cpp", "tests/test-transcribe.cpp",
+                 "tools/transcribe/transcribe.cpp"):
+        assert f"diff --git a/{path} b/{path}\nnew file mode" in inner, path
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_transcribes_as_parakeet_cpp_with_its_companions():
+    patch = PATCHES / STT_0050
+    code = _added_code(patch)
+    for said in ('"llama-cpp: streaming transcription unsupported: loaded model is not a cache-aware streaming model"',
+                 "speech recognition needs a llama.cpp with the parakeet TDT recognizer (common/transcribe.h)",
+                 "#define LOCALAI_HAS_TRANSCRIBE ${HAS_TRANSCRIBE}", "asr_assign_speakers_go",
+                 "add_executable(transcribe_reply_test", "llama-cpp: TranscriptRequest.dst (audio path) is required"):
+        assert said in code, said
+    # every option parakeet-cpp reads for a recognizer is served, refused by name or logged as not used
+    for option in ("diarization_model", "speaker_model", "segment_gap_threshold", "asr_model", "vad_model",
+                   "guard_", "bundle_asr", "sound_model", "batch_max_size", "diarization_latency"):
+        assert option in code, option
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+# Voice activity detection on our engine (#74 route C step 2, 2026-12-09): the live VAD entry's weights (Silero VAD, the
+# ONNX model silero-vad loads, converted by tools/silero_vad_gguf.py) run by llama.cpp, the backend answering VAD as
+# silero-vad does. A later engine than 8806d90cd2f7, whose series is kept as München runs it.
+VAD = PATCHES / "staged" / "engine-520-vad.series"
+VAD_NAME = "99eabaac03b9"
+VAD_0051 = "v520/engine/0051-feat-llama-cpp-Silero-VAD-as-a-llama.cpp-component-t.patch"
+VAD_0052 = "v520/engine/0052-feat-llama-cpp-VAD-for-a-Silero-VAD-model-as-silero-.patch"
+VAD_ADDS = {VAD_0051: "1051-silero-vad.patch", VAD_0052: None}
+SERVER_VAD = PATCHES / "v520" / "server-vad.series"
+SERVER_0018 = "v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch"
+
+
+def test_the_vad_engine_is_the_stt_engine_plus_two_commits():
+    """engine-520-vad = engine-520-stt (8806d90cd2f7, unchanged) + 0051-0052; 1051 after every other inner patch."""
+    stt, vad = _lines(STT), _lines(VAD)
+    assert vad[0] == stt[0] == BASE
+    assert vad[1] == stt[1] + list(VAD_ADDS)
+    before = set()
+    for line in stt[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in VAD_ADDS.items():
+        assert _inner_added(PATCHES / line) == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((STT, STT_NAME), (VAD, VAD_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert VAD_NAME in README and "engine-520-vad" in README
+    assert "| P1 + 51 | `67272d47` (`988a7249` before 0052) |" in README
+    assert "the tree after 0052 is 67272d47" in " ".join(VAD.read_text(encoding="utf-8").split())
+    for line in [*VAD_ADDS, SERVER_0018]:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+        body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+        for word in PRIVATE:
+            assert word not in body, (line, word)
+
+
+def test_inner_1051_is_silero_vad_cut_as_silero_vad_go_cuts_it_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / VAD_0051)
+    flat = " ".join(inner.split())
+    for said in ('general.architecture "silero_vad"', "silero-vad-go's Detector", "the same segments on every clip",
+                 "probabilities within 2.5e-6", "The inner patch applies with patch -p1 after 1050."):
+        assert said in flat, said
+    for path in ("common/vad.cpp", "common/vad.h", "tests/test-vad.cpp"):
+        assert f"diff --git a/{path} b/{path}\nnew file mode" in inner, path
+    assert "VAD_BATCH = 1024" in inner and "common_vad_n_windows" in inner
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_vad_as_silero_vad_and_nothing_else():
+    code = _added_code(PATCHES / VAD_0052)
+    for said in ("#define LOCALAI_HAS_VAD ${HAS_VAD}", "add_executable(vad_reply_test", "common_vad_is_silero(params.model.path)",
+                 "grpc::Status VAD(ServerContext* context, const backend::VADRequest* request",
+                 '"llama-cpp: detect: not enough samples"', "invalid Threshold: should be in range (0, 1)",
+                 "if (loaded_vad) return diarizer_only();", "min_silence_duration_ms", "speech_pad_ms"):
+        assert said in code, said
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+def test_the_vad_server_is_the_speaker_server_plus_vad():
+    """server-vad.series = server-speaker.series (feb41561) + 0018: llama-cpp lists VAD and the vad usecase; the
+    default stays chat; server.series and server-speaker.series are untouched."""
+    speaker, vad = _lines(SERVER_SPEAKER), _lines(SERVER_VAD)
+    assert vad[0] == speaker[0] == BASE
+    assert vad[1] == speaker[1] + [SERVER_0018]
+    carried = (PATCHES / SERVER_0018).read_text(encoding="utf-8")
+    for said in ("MethodVoiceEmbed, MethodVoiceVerify, MethodVAD},", "UsecaseSpeakerRecognition, UsecaseVAD},",
+                 "known_usecases: [vad]", "Expect(BuildUsecaseFilterFn(FLAG_VAD)(\"silero-vad\", cfg)).To(BeTrue())"):
+        assert said in carried, said
+    assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
+    assert "The tree after 0018 is c5750f12." in " ".join(SERVER_VAD.read_text(encoding="utf-8").split())
+    assert "| P1 + 17 | `c5750f12` (`feb41561` before 0018) |" in README
+
+
+# One model for speech (#74 route C step 3, 2026-12-09): a speech model's vad_model answers VAD beside it.
+SPEECH_ONE = PATCHES / "staged" / "engine-520-speech-one.series"
+SPEECH_ONE_NAME = "e7ef06488d15"
+SPEECH_ONE_0053 = "v520/engine/0053-feat-llama-cpp-a-speech-model-s-vad_model-answers-VA.patch"
+
+
+def test_the_one_model_engine_is_the_vad_engine_plus_the_vad_companion():
+    vad, one = _lines(VAD), _lines(SPEECH_ONE)
+    assert one[0] == vad[0] == BASE
+    assert one[1] == vad[1] + [SPEECH_ONE_0053]
+    assert _inner_added(PATCHES / SPEECH_ONE_0053) == set()
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"],
+                          capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH_ONE), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_ONE_NAME, done.stderr
+    assert SPEECH_ONE_NAME in README and "| P1 + 52 | `6ef227aa` (`67272d47` before 0053) |" in README
+    assert "The tree after 0053 is 6ef227aa." in " ".join(SPEECH_ONE.read_text(encoding="utf-8").split())
+    text = (PATCHES / SPEECH_ONE_0053).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_vad_model_answers_vad_beside_a_speech_model_and_says_the_transcription_is_not_cut():
+    code = _added_code(PATCHES / SPEECH_ONE_0053)
+    for said in ('o.vad_model         = option(opts, "vad_model", present);',
+                 "loaded = diarizer.load_vad(vad_path, params.cpuparams.n_threads, err);",
+                 "the transcription is not cut by it", "if (!loaded_vad && !(loaded_diarizer && diarizer.has_vad()))",
+                 'k != "vad_model"', "vad_component names a component of a bundle GGUF",
+                 "vad: cutting the transcription by voice activity is not served"):
+        assert said in code, said
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+# Speech as the live entries answer it (#74 route C, 2026-12-09): the live VAD entry is audio-cpp-silero-vad (LocalAI's
+# audio-cpp backend, its bundled silero_vad: Silero VAD 6.2, cut as get_speech_timestamps), not the silero-vad backend
+# 0051-0053 answer as. 0054 answers as the live entry; the earlier series are kept as written.
+SPEECH_VAD62 = PATCHES / "staged" / "engine-520-speech-vad62.series"
+SPEECH_VAD62_NAME = "2e4a80fb0fc3"
+VAD62_0054 = "v520/engine/0054-feat-llama-cpp-VAD-answers-as-audio-cpp-s-bundled-si.patch"
+
+
+def test_the_vad62_engine_is_the_one_model_engine_plus_audio_cpps_cut():
+    one, v62 = _lines(SPEECH_ONE), _lines(SPEECH_VAD62)
+    assert v62[0] == one[0] == BASE
+    assert v62[1] == one[1] + [VAD62_0054]
+    assert _inner_added(PATCHES / VAD62_0054) == {"1052-vad-speech-timestamps.patch"}
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"],
+                          capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH_VAD62), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_VAD62_NAME, done.stderr
+    assert SPEECH_VAD62_NAME in README and "| P1 + 53 | `41946810` (`6ef227aa` before 0054) |" in README
+    assert "The tree after 0054 is 41946810." in " ".join(SPEECH_VAD62.read_text(encoding="utf-8").split())
+    assert "Wrong reference (found 2026-12-09)" in README
+    text = (PATCHES / VAD62_0054).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")], re.MULTILINE | re.IGNORECASE)
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_inner_1052_cuts_as_get_speech_timestamps_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / VAD62_0054)
+    flat = " ".join(inner.split())
+    for said in ("get_speech_timestamps", "every segment identical in samples", "probabilities within 4.8e-6",
+                 "The inner patch applies with patch -p1 after 1051.", "common_vad_n_windows is gone"):
+        assert said in flat, said
+    for said in ("+    int    min_speech_ms                  = 250;", "-size_t common_vad_n_windows(size_t n_samples);",
+                 "+    if (triggered && n - cur.start > min_speech) {",
+                 "+            std::memcpy(x + VAD_CTX, pcm + s, std::min((size_t) VAD_CHUNK, n_samples - s)*sizeof(float));"):
+        assert said in inner, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_vad_as_audio_cpp():
+    text = (PATCHES / VAD62_0054).read_text(encoding="utf-8")
+    code = _added_code(PATCHES / VAD62_0054)
+    for said in ('if (key.rfind("session.", 0) == 0) {', 'key == "max_speech_duration_s"', '"min_speech_duration_ms"',
+                 '"use_max_poss_sil_at_max_speech"', "out->set_start(llama_grpc::vad_seconds(seg.start));",
+                 "segs = common_vad_segments(probs, n, params);", 'if grep -q "min_speech_ms" llama.cpp/common/vad.h',
+                 '"llama-cpp: vad option " + key + ": cannot read \'" + value + "\'"'):
+        assert said in code, said
+    # short audio is answered, not refused; no threshold range is imposed (audio.cpp has none)
+    assert "-        if (n < llama_grpc::VAD_MIN_SAMPLES) {" in text
+    assert "VAD_TOO_SHORT" not in code and "invalid Threshold" not in code
+    for word in PRIVATE:
+        assert word not in code, word

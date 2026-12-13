@@ -587,6 +587,28 @@ def test_a_switch_makes_the_room_first_and_waits_for_it(platform, monkeypatch, c
     assert inside == [True], "the room is made: the cold-load hook does not make it again"
 
 
+def test_a_switch_s_paged_room_ends_its_promise_with_the_warm(platform, monkeypatch):
+    """München's review of dc32926a, B: the switch's room promised the host its page, and a warm
+    that ended no load of ours (here: a runner whose warm is no `ensure_loaded`; live, a model
+    found loaded already, or a warm that raised) left it standing PAGING_HELD_S, refusing every
+    other page of the process meanwhile."""
+    from app import model_evict, model_load
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    _Runner(monkeypatch)
+    node_mode.switch("query", by="test")
+
+    def room(server, model, *, horizon, protect=(), **kw):
+        with model_evict._paging_lock:
+            model_evict._paging[(model_load.server_of(server), model)] = (1 << 30, time.time())
+        return model_evict.Outcome(True, why="paged", paged=1 << 30)
+    monkeypatch.setattr(model_evict, "make_room_for", room)
+    try:
+        got = worker._mode_models("embed", "query", question=lambda: False, busy=lambda: False)
+        assert got["loaded"] is True and model_evict._paging == {}
+    finally:
+        model_evict.reset()
+
+
 def test_a_switch_whose_room_never_comes_sends_no_load_the_card_cannot_hold(platform, monkeypatch, capsys):
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)

@@ -121,6 +121,31 @@ def test_the_record_read_by_the_methods_fields():
         ("Jean-Baptiste Carpeaux",), 1865, 1865, "1865")
 
 
+def test_a_path_goes_on_into_an_extra_value_through_its_lists():
+    """09 §9.3, amended 2026-12-12 (the Louvre's dates): `extra.<key>.<sub>`
+    reads <sub> of every item; begin is the least year, end the greatest; a
+    scalar path reads as it always did."""
+    record = {"creators": ["Léonard de Vinci"], "extra": {
+        "dateCreated": [{"startYear": 1503, "endYear": 1519, "text": "1e quart du XVIe siècle"},
+                        {"startYear": -30, "endYear": 641, "text": "époque romaine"},
+                        {"startYear": None, "text": ""}, "not a date", {"other": 1}],
+        "displayDateCreated": "(1503 - 1519)", "one": {"startYear": "1600"},
+        "nested": [{"a": [{"y": 7}, {"y": 9}]}, {"a": {"y": 3}}]}}
+    fields = {"makers": ["creators"], "begin": "extra.dateCreated.startYear",
+              "end": "extra.dateCreated.endYear", "date": "extra.dateCreated.text"}
+    a = at.of_record(record, fields)
+    assert (a.begin, a.end) == (-30, 1519)
+    assert a.date == "1e quart du XVIe siècle; époque romaine", "a list of displays is joined"
+    assert at._path(record, "extra.one.startYear") == ["1600"]
+    assert at.of_record(record, fields | {"begin": "extra.one.startYear", "end": None}).begin == 1600
+    assert at._path(record, "extra.nested.a.y") == [7, 9, 3]
+    assert at._path(record, "extra.missing.y") == [] and at._path(record, "extra.dateCreated.none") == []
+    assert at.of_record(record, fields | {"begin": "extra.missing.y", "end": "extra.missing.y"}).begin is None
+    stated = at.of_record({"extra": {"d": [{"s": 0, "e": 0}]}},
+                          {"makers": [], "begin": "extra.d.s", "end": "extra.d.e", "date": None})
+    assert (stated.begin, stated.end) == (None, None), "0 and 0 state no date, read through a list too"
+
+
 def test_the_correction_prompt_names_the_record_and_what_disagrees():
     ds = at.disagreements(QWEN4_UGOLINO, UGOLINO)
     p = at.correction_prompt("Record:\n{record}\nDisagrees:\n{disagreements}\n", UGOLINO, ds)

@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import condense, idle_trim, node_state, plain_chat, speech
+from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -100,6 +100,13 @@ async def lifespan(app: FastAPI):
     # an admin's query trace reads them (app/query_trace.py)
     from . import model_pins, question_card
     question_card.set_log(model_pins.node_event)
+    # A VOICEPRINT OUTLIVES NO ACCOUNT (docs/notes/speechbrain-stt-and-speaker-id.md
+    # §3.3 item 4): those whose account is gone, deleted, the account's name said
+    from . import users as _users
+    try:
+        _users.sweep_voiceprints()
+    except OSError as e:
+        print(f"the voiceprints were not swept ({type(e).__name__})", file=sys.stderr)
     yield
 
 app = FastAPI(title="louise-rag", lifespan=lifespan)
@@ -1175,7 +1182,14 @@ class SearchBody(BaseModel):
     verify: bool = False                   # blocking verify-on-use (§6 T4)
     # 05 §5.6: how many of each list the reranker orders — 50 by default
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # every language held, not only the main ones
+    # the LANGUAGE SCOPE (operator, 2026-12-12): "main" (default),
+    # "extended" (all but the very rare languages), "all"; True as "all"
+    all_languages: Literal["main", "extended", "all"] | bool = False
+    # the Ask page's Speed and Quick (operator, 2026-12-12: "Add speed and
+    # quick to /api/search too"): Speed reads no older language with its
+    # period's help; Quick searches only the query's language and English
+    speed: bool = False
+    quick: bool = False
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
@@ -1190,10 +1204,12 @@ CLIENT_GONE = 499
 
 
 def _search_and_log(body: SearchBody) -> dict:
-    result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
-                         **({"annotations": body.annotations} if body.annotations is not None else {}),
-                          verify=body.verify, rerank_depth=body.rerank_depth,
-                          all_languages=body.all_languages, kind=body.kind)
+    from . import language_plan, reading
+    with language_plan.quick(body.quick), reading.quality(not body.speed):
+        result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
+                             **({"annotations": body.annotations} if body.annotations is not None else {}),
+                             verify=body.verify, rerank_depth=body.rerank_depth,
+                             all_languages=body.all_languages, kind=body.kind)
     con = _log_con()   # the query log is the node's (state/node.sqlite)
     db.log_query(con, "search", body.query, body.mode, body.k, result["timings"],
                  len(result["hits"]), _source_qualified_ids(result["hits"]))
@@ -1278,7 +1294,7 @@ class ChatBody(BaseModel):
     # page's hits come from the same search
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # the page's own choice, so both searches match
+    all_languages: Literal["main", "extended", "all"] | bool = False   # the page's own choice, so both searches match
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
@@ -1352,7 +1368,8 @@ async def chat_completions(body: ChatBody, request: Request):
     if kept is not None:
         # the page's hits, untouched; this request's own timings start at 0
         result = {**kept, "timings": {"total": 0.0, "search": "reused"}}
-        return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, True)
+        return await run_in_threadpool(query_trace.within, trace, _chat_answer_traced, body, query, result, t0,
+                                       trace, True)
     # A FOLLOW-UP IS SEARCHED STANDING ALONE (app/condense.py): every client
     # that sends its conversation — Open WebUI's pipe, LocalAGI, the MCP —
     # had its search made on the last message alone
@@ -1366,7 +1383,8 @@ async def chat_completions(body: ChatBody, request: Request):
         result = await cancel.while_connected(
             # the reader's Quality/Speed, set in the worker thread the search runs in;
             # the search's own arguments unchanged
-            request, functools.partial(reading.under, not body.speed, _run_search),
+            request, functools.partial(query_trace.within, trace,
+                                       functools.partial(reading.under, not body.speed, _run_search)),
             searched, standing.text, body.limit, "hybrid", True,
             verify=body.verify, rerank_depth=body.rerank_depth,
             all_languages=body.all_languages, kind=body.kind,
@@ -1383,7 +1401,8 @@ async def chat_completions(body: ChatBody, request: Request):
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
     condense.mark(result, standing)
-    return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, False)
+    return await run_in_threadpool(query_trace.within, trace, _chat_answer_traced, body, query, result, t0, trace,
+                                   False)
 
 
 async def _plain_chat(body: ChatBody):
@@ -1451,9 +1470,28 @@ async def audio_speech(request: Request):
     viewer = getattr(request.state, "viewer", None)
     admin = auth.admin(viewer)
     mine = users.voice_of(auth.account(viewer))
-    status, content, ctype, timing = await run_in_threadpool(
-        lambda: speech.synthesize_timed(body, reading=reading, n=n, last=last, account_voice=mine,
-                                        admin=admin))
+    # the question's chain at its voice (app/question_chain.py): text to speech kept, the first model next
+    from . import question_card, question_chain
+    question_card.chain_voice(question_chain.owner_of(viewer))
+    # an admin's reading, its first sentence traced (app/query_trace.py): the
+    # speech model's state and return when an answer begins to be read
+    from . import query_trace
+    trace = None
+    if admin and (n is None or n <= 1):
+        seen_as, _ = query_trace.viewer_of(request)
+        trace = await run_in_threadpool(query_trace.start, "speech", f"speech-{uuid.uuid4().hex[:12]}", seen_as,
+                                        str(body.get("input") or ""), admin=True)
+    try:
+        status, content, ctype, timing = await run_in_threadpool(
+            lambda: query_trace.within(trace, speech.synthesize_timed, body, reading=reading, n=n, last=last,
+                                       account_voice=mine, admin=admin))
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
+    if trace is not None:
+        trace.note(reading=reading, n=n, status=status)
+        trace.end(error=None if status == 200 else f"HTTP {status}")
     from . import transcribe
     # `node`: everything between the request's arrival and its answer, HERE —
     # the wait for a thread of the pool, the voices' lookup, the turn, the
@@ -1724,7 +1762,8 @@ def _chat_answer(body: ChatBody, query: str, result: dict, t0: float, trace=None
     if not body.stream:
         for attempt in range(CONTEXT_RETRIES + 1):
             try:
-                text = llm.chat(prompt.messages, temperature=body.temperature)
+                # cited by its numbered sources only (app/citations.py)
+                text = citations.clean(llm.chat(prompt.messages, temperature=body.temperature))
                 break
             except llm.ContextExceeded as e:
                 smaller = _refit(body, query, result, prompt, e)
@@ -1928,6 +1967,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     why: str | None = None
     ended = None                     # the stream's end (`llm.StreamEnd`), with where its time went
     written: list[str] = []          # the answer, for its PDF link (sources asked)
+    # A BLOCK'S LABEL IS NEVER WRITTEN AS A CITATION (app/citations.py;
+    # operator, 2026-12-12: "[reference][1]", "This fix must be architectural")
+    cited = citations.Stream()
     used = prompt.used
     if reads:
         # each source read as older language, for its badge on the page
@@ -1955,6 +1997,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
             if kind == "delta":
                 if first is None:
                     first = time.time() - t0
+                value = cited.feed(value)
+                if not value:
+                    continue
                 chars += len(value)
                 if body.sources:
                     written.append(value)
@@ -1970,6 +2015,12 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     except GeneratorExit:
         stop.set()
         raise
+    tail = cited.flush()
+    if tail:
+        chars += len(tail)
+        if body.sources:
+            written.append(tail)
+        yield ("delta", tail)
     _log_reads(con, reads)
     secs = time.time() - t0
     # WHERE THE SECONDS BEFORE ITS FIRST WORD WENT (the Bug session, 2026-11-26:

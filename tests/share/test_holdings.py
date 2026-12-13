@@ -60,22 +60,22 @@ def test_member_names_say_their_kind_and_slice():
 
 def test_wanted_is_the_file_s_slices_and_kinds_with_the_whole_collection_members_terms_first(tmp_path):
     d, snap, data = a_snapshot(tmp_path)
-    names = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"))]
+    names = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"), codex=None)]
     assert names == ["terms", "calibration-abc", "validation", "records-year=2023", "records-year=2024"], \
         "terms first, then the whole-collection members, then the slices; vectors come as bundles, not here"
-    names = [m.name for m in holdings.wanted(snap, slices=("year=2024",), kinds=("records",))]
+    names = [m.name for m in holdings.wanted(snap, slices=("year=2024",), kinds=("records",), codex=None)]
     assert names == ["terms", "calibration-abc", "validation", "records-year=2024"]
-    names = [m.name for m in holdings.wanted(snap, slices=(), kinds=("records",))]
+    names = [m.name for m in holdings.wanted(snap, slices=(), kinds=("records",), codex=None)]
     assert names == ["terms", "calibration-abc", "validation"], "no slice: the whole-collection members alone"
-    assert [m.name for m in holdings.wanted(snap, slices="all", kinds=("relations",))] == \
+    assert [m.name for m in holdings.wanted(snap, slices="all", kinds=("relations",), codex=None)] == \
         ["terms", "calibration-abc", "validation"], "no relations shards in this snapshot"
     d2, snap2, _ = a_snapshot(tmp_path / "green", terms=False)
-    assert "terms" not in [m.name for m in holdings.wanted(snap2, slices="all", kinds=("records",))]
+    assert "terms" not in [m.name for m in holdings.wanted(snap2, slices="all", kinds=("records",), codex=None)]
 
 
 def test_held_and_missing_are_by_presence_at_the_snapshot_s_size(tmp_path):
     d, snap, data = a_snapshot(tmp_path)
-    want = holdings.wanted(snap, slices="all", kinds=("records",))
+    want = holdings.wanted(snap, slices="all", kinds=("records",), codex=None)
     assert len(holdings.missing(d, want)) == 7, "nothing on disk: every file of every wanted member"
     for path in ("records/year=2023/00001.jsonl.zst", "records/year=2023/00002.jsonl.zst", "LICENSE-TERMS"):
         (d / path).parent.mkdir(parents=True, exist_ok=True)
@@ -124,3 +124,19 @@ def test_promotion_verifies_the_root_renames_then_marks_and_sets_a_wrong_file_as
     # a mark whose file is gone is cleared
     (d / path).unlink()
     assert holdings.sweep_marks(con, d) == [path] and holdings.marks(con) == {}
+
+
+def test_an_origin_only_collection_never_pulls_a_figures_member_a_peer_lists(monkeypatch):
+    """Architecture's review of #1329, B2 (invariant 9: "peer copies are not a
+    bypass"): a peer's snapshot that lists figures for a collection whose
+    Codex marks them origin-only yields no figure member, whatever `kinds`
+    asks — each node fetches its own from the origin."""
+    from app.hold import codex as cx
+    from tests.hold.test_origin_only import _v15
+    listed = [mem.Member("terms", ()), mem.Member("records-all", ()), mem.Member("figures-all", ())]
+    monkeypatch.setattr(mem, "members_of", lambda snap: listed)
+    codex = cx.from_dict(_v15())
+    got = [m.name for m in holdings.wanted(object(), slices="all", kinds=("records", "figures"), codex=codex)]
+    assert got == ["terms", "records-all"]
+    plain = [m.name for m in holdings.wanted(object(), slices="all", kinds=("records", "figures"), codex=None)]
+    assert "figures-all" in plain, "a collection without the mark pulls them as before"

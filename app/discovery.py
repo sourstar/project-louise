@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from . import db
-from .plugins.base import DiscoverState, DocRef
+from .plugins.base import DiscoverState, DocRef, ScanStopped
 from .plugins import cursor
 from .rage import rows as _rows
 from .rage import scan
@@ -98,6 +98,9 @@ def _clear_cursor_if_relocated(con, collection, root) -> bool:
 # batch instead of once per row). An interrupted batch re-yields next scan
 # — the cursor only advances past containers whose rows are committed.
 DISCOVER_BATCH_REFS = 2000
+# the unenumerable containers a scan's stats name (`stats["unenumerable"]`),
+# beside their count: enough to act on, bounded for a run that fails whole
+UNENUMERABLE_KEPT = 10
 
 
 #: how often a scan says where it is, at most (operator, 2026-11-25: "Every
@@ -262,31 +265,38 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         state.say = progress.source
         state.log = progress.always
         refs = plugin.discover(state)
-        for ref in refs:
-            if stop is not None and stop.is_set():
-                interrupted = True
-                if hasattr(refs, "close"):
-                    refs.close()
-                break
-            uid = f"{ref.source_id}:{ref.native_id}"
-            # A batch is decided against the manifest BEFORE its writes, so two
-            # refs for one uid in the same batch (a PubMed revision following
-            # its baseline record, a tombstone after the record it retracts)
-            # would both plan as new. Flushing first keeps last-write-wins by
-            # arrival order exact: the later ref sees the earlier one committed.
-            if batch and (uid in batch_uids or len(batch) >= DISCOVER_BATCH_REFS):
-                if not _apply_batch(con, plugin, batch, counts, stop, wait=True, adopt=adopt,
-                                    withdraw=withdraw, collection=collection, superseded=superseded):
-                    interrupted = True      # stop arrived while the manifest was contended
-                    batch = []
+        try:
+            for ref in refs:
+                if stop is not None and stop.is_set():
+                    interrupted = True
+                    if hasattr(refs, "close"):
+                        refs.close()
                     break
-                applied += len(batch)
-                _signal_committed(state, applied)
-                batch, batch_uids = [], set()
-            batch.append(ref)
-            batch_uids.add(uid)
-            state.received = applied + len(batch)
-            progress.refs(state.received, counts)
+                uid = f"{ref.source_id}:{ref.native_id}"
+                # A batch is decided against the manifest BEFORE its writes, so two
+                # refs for one uid in the same batch (a PubMed revision following
+                # its baseline record, a tombstone after the record it retracts)
+                # would both plan as new. Flushing first keeps last-write-wins by
+                # arrival order exact: the later ref sees the earlier one committed.
+                if batch and (uid in batch_uids or len(batch) >= DISCOVER_BATCH_REFS):
+                    if not _apply_batch(con, plugin, batch, counts, stop, wait=True, adopt=adopt,
+                                        withdraw=withdraw, collection=collection, superseded=superseded):
+                        interrupted = True      # stop arrived while the manifest was contended
+                        batch = []
+                        break
+                    applied += len(batch)
+                    _signal_committed(state, applied)
+                    batch, batch_uids = [], set()
+                batch.append(ref)
+                batch_uids.add(uid)
+                state.received = applied + len(batch)
+                progress.refs(state.received, counts)
+        except ScanStopped:
+            # the stop heard INSIDE the source's walk (DiscoverState.stopped,
+            # cursor.Progress), between two refs: the same end as a stop heard
+            # at a ref, never a walk read as whole (what it did not reach is
+            # not missing)
+            interrupted = True
         if batch:
             # the tail (or the batch a stop request cut short): one attempt if
             # stopping — a contended manifest must not hold SIGTERM past its
@@ -311,12 +321,17 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["resigned"] = counts["resigned"]
     if counts["container_errors"]:
         stats["container_errors"] = counts["container_errors"]
+        # their names travel with the count, so the update that refuses a
+        # run read in part names them after the log has rotated away
+        stats["unenumerable"] = list(counts.get("unenumerable") or [])
     if counts["superseded"]:
         stats["superseded"] = counts["superseded"]
     if counts["withdrawn"]:
         stats["withdrawn"] = counts["withdrawn"]
     if state.again and not interrupted:
         stats["again"] = str(state.again)[:200]
+    if getattr(state, "busy", None) and not interrupted:
+        stats["busy"] = str(state.busy)[:200]
     if interrupted:
         stats["interrupted"] = True
         db.log_event(con, "info", "discover",
@@ -588,7 +603,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     from app import validity as _validity
     vday = _validity.today(collection) if collection is not None else None
     now = int(time.time())
-    local = {k: 0 for k in counts}
+    local = {k: 0 for k, v in counts.items() if isinstance(v, int)}
+    unenumerable: list[str] = []             # what a failed scan names (UNENUMERABLE_KEPT of them)
     writes: list[tuple[str, tuple]] = []
     order = getattr(plugin, "origin_order", None)
     to_withdraw: list[str] = []
@@ -642,6 +658,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # collection's events) and lets a later clean scan heal it by
             # simply not reporting it again.
             local["container_errors"] += 1
+            unenumerable.append(f"{ref.locator or ref.native_id}: {ref.error}"[:300])
             db.log_event(con, "warn", "discover",
                          f"container not enumerable: {ref.error}", None)
             continue      # a scan report is not a document, so it is not "seen"
@@ -918,6 +935,9 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                                                   f"removes any stray row"[:400])
     for k, v in local.items():
         counts[k] += v
+    if unenumerable:
+        kept = counts.setdefault("unenumerable", [])
+        kept.extend(unenumerable[:max(0, UNENUMERABLE_KEPT - len(kept))])
     return True
 
 

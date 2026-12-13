@@ -338,7 +338,7 @@ something in it — never to make the four wrappers equal (RULE 1).
   - v5.0.1 + 0001 + 0011 + 0019 + 0024 (readiness poll) + 0027 (park) + 0029 (watchdog settings hang) + 0031 (a refused park logs its memory reading);
   - run ids the same before and after the swap; nemotron's read from `hold embedder run`, the same run as the fade pass's gate 5.
 - **0032 may now go** (the paced engine `95d9f59679df` is live; its own pass and swap first): a park counts the ZFS ARC's evictable part as room, no more than size − c_min, − 1 GiB, capped by a cgroup's room. Safe only with a paced engine.
-- **ZFS keeps 14 GiB free** (`zfs_arc_sys_free`, node-runbook.md §1), so 0032 is a second margin there.
+- **ZFS keeps 6 GiB free** (`zfs_arc_sys_free`, node-runbook.md §1; 14 GiB until the operator's "B" of 2026-12-09), so 0032 is a second margin there.
 
 The difference between the two wrappers is #882 alone, and it acts only on a
 `LoadModel` repeated for a model the process already holds — which only the
@@ -636,6 +636,52 @@ paused, warm only; /root/measure/onednnC-results.txt):
     against the current output. MADLAD's flash attention stays off: T5 cannot
     use it (Known limits).
   First exception: louise-chat-qwen3.5-9b-q4 `GGML_SYCL_FA_ONEDNN=1`.
+
+### The nemotron reranker: W8A8 and fused attention, measured (2026-12-13)
+
+München, node paused, warm, live entries untouched, each arm a copy entry
+on the operator's word. Raw: /root/measure/q8/w8a8/ (#86) and
+/root/measure/fa1/ (#87) on the node.
+
+**#86 W8A8**, engine 17443616ab5e (engine-520-w8a8, 2573b310), against live
+f16 on 2e4a80, over the 22 captured lists (250 documents):
+
+| arm | ms per doc | median list ms | tau median / min | top 1 = f16 | 3 fresh loads | size_vram | host RSS |
+|---|---:|---:|---|---:|---|---:|---:|
+| f16 (live) | 46.8 | 365 | — | — | — | 3,337,129,984 | 439 MiB |
+| q8_0 + `Q8_0_DNN=1` | 49.3 | 381 | 1.000 / 0.989 | 22/22 | exact | 2,253,111,296 | 1,027 MiB |
+| f16 + `W8A8=1` | 40.1 | 302 | 0.944 / 0.600 | 18/22 | exact | 4,333,912,064 | 437 MiB |
+| f16 + `W8A8=2` | 43.0 | 328 | 1.000 / 0.800 | 21/22 | exact | 4,064,366,592 | 437 MiB |
+
+`test-backend-ops` MUL_MAT f16×f32: 258/258 unset and with `W8A8=1`. W8A8 is
+14 % faster per document at =1, but moves the first result on 4 of 22 lists
+and costs +952 MiB of VRAM: not adopted.
+
+**#87 fused attention** (`GGML_SYCL_FA_ONEDNN=1`, the operator's choice C,
+"f16 plus fused attention"), on the live engine 2e4a80:
+- reproducible: exact over 3 fresh loads, forward and reversed; against f16
+  tau 1.000 on all 22 lists, max |Δ| 0.047, top 1 22/22;
+- NaN: 0 of 135 requests (gutenberg's real candidates, 40/56/72 documents,
+  5 loads × 3 passes);
+- one document, median ms f16 → fa1: 76 tokens 9.8 → 9.6, 268: 20.5 → 16.7,
+  1,036: 62.4 → 55.8, 2,060: 156.8 → 196.5;
+- the 22 lists sent once each: 46.3 → 169.9 ms per document (3.7×). The
+  cause (the engine session, read in fattn-onednn.cpp, upstream the same):
+  the oneDNN SDPA partition is compiled per (query length, KV length), so
+  every new document length pays a compile of ~140 ms;
+- rerank_bench, gutenberg, 245 of 490 queries (stopped by the operator):
+  MRR@10 0.579 → 0.581 (Δ +0.002 [+0.000, +0.006], p 1.0), R@10 0.845 both;
+  list ms p50/p95 4,678/5,863 → 4,937/9,745. fa1/f16 median list time by
+  position: lists 1–50 1.43, 51–100 1.15, 101–150 1.00, 151–245 0.99.
+
+So the quality holds and the compile cost fades as lengths repeat, but warm
+fused attention is no faster than f16 on the lists the reranker serves
+(llama-bench's +29–48 % was one repeated length). **Not adopted; the live
+reranker stays f16 with `FA_ONEDNN=0`.** Built, never installed: engine
+ff7e15f1e2d0 (engine-520-fa-bucket, d57cf738, `GGML_SYCL_FA_ONEDNN_BUCKET=N`
+pads the query rows so one compile serves a bucket). It would remove only the
+warm-up cost; on these numbers there is no warm gain for it to unlock.
+Reopen it only if the 2,060-token loss and the p95 are explained.
 
 ### The speech port's own context (2026-11-25)
 

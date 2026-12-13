@@ -220,6 +220,9 @@
     {% if not c.fetched %}
     <div class="note">fetch stage: off — acquisition is not enabled for this collection</div>
     {% endif %}
+    {% if c.ask_again %}
+    <div class="note" data-ask-again-pending>the origin will be asked again for what it did not give (asked {{ c.ask_again.at }} by {{ c.ask_again.by }}): in the next fetch pass</div>
+    {% endif %}
     <div class="note">
       delta freshness: {{ c.last_discover_text }} ·
       {% if c.embed_mode in ('all', 'p2p') %}
@@ -303,6 +306,15 @@
       {% endif %}
       {% if c.license.needs_ack %}
       <button class="primary" onclick="ackLicense('{{ c.name }}')">acknowledge license…</button>
+      {% endif %}
+      {# ASK THE ORIGIN AGAIN (operator, 2026-12-10; app/rage/ask_again.py):
+         what the origin did not give — degraded entries, what it said it does
+         not serve, what waits out a retry — asked once more, now. Nothing is
+         discarded, so it asks no confirmation #}
+      {% if c.asks_origin %}
+      <button data-ask-again
+              title="ask the origin once more for what it did not give: entries kept without some of their parts, entries it said it does not serve, and fetches waiting to retry after a failure — once each, in a fetch that starts now"
+              onclick="askOriginAgain('{{ c.name }}')">ask the origin again</button>
       {% endif %}
       <button onclick="exportBundle('{{ c.name }}')">export bundle</button>
       <button onclick="importBundle('{{ c.name }}')">import bundle…</button>
@@ -722,6 +734,12 @@ async function resumeCollection(name){
   try{await postJSON('/admin/library/'+name+'/resume',{})}
   catch(e){toast('resume failed: '+e);return}
   toast(name+': resumed — the worker takes it up within a round');
+  location.reload();
+}
+async function askOriginAgain(name){
+  try{await postJSON('/admin/library/'+name+'/ask-again',{})}
+  catch(e){toast('ask the origin again failed: '+e);return}
+  toast(name+': its origin is asked again for what it did not give — the fetch starts now, or when the one running ends; the log says what it gave');
   location.reload();
 }
 async function unfreezeCollection(name){

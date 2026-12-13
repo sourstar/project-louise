@@ -127,7 +127,14 @@ louise hold
                                                                        Every case keeps the new collection PAUSED from before her file exists until her gate has run
                                                                        (added 2026-11-08: legi's gate lost her writer to the worker), then resumes her, unless the operator
                                                                        had paused her; a worker already holding her writer is waited for, at most 600 s
-              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE [--processes N] [--affected-max N] [--dry-run]
+              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE | --reliability-of SISTER [--processes N] [--affected-max N] [--dry-run]
+                (--reliability-of, added 2026-12-12, the operator: "Use the same reliability index of the Met described";
+                 keyed on the AUTHOR the same day, 09 §9.3): the entries of her descriptions' author (model and prompt)
+                 that SISTER holds, byte for byte, re-keyed on the author where SISTER still keys them on her whole
+                 method (2026-12-08's key); SISTER may be the collection itself (her own index re-keyed, every
+                 stratum kept); from another sister only the pooled entries pass. Refused where SISTER holds no
+                 index or another author wrote her descriptions (it names the tags that differ); the dry run names
+                 the author and each entry's R, sample and date
                 (--reliability, added 2026-12-08, the operator: "Build the reliability writer yourself"): a step-sister's
                  default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
                  the same offline pass, no document reset and no part cut again (the index is in no record byte),
@@ -270,6 +277,11 @@ louise hold
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
+              ask-again <collection>                                   ask the origin once more for what it held back — degraded units, what it said
+                                                                       it does not serve, what waits out a backoff — once each, in a fetch the worker
+                                                                       starts now (or when the running one ends); the Library's Options › "ask the
+                                                                       origin again" (app/rage/ask_again.py; added 2026-12-10). Exit 2 where the
+                                                                       node does not fetch it, its fetch is off or its licence is not acknowledged
               state <collection> ready|lazy|shelved|boxed [--apply]   online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
                                                                        added 2026-11-29). ready / lazy: its vector table in the Lance root / the
                                                                        directory beside it; without --apply the move is printed (`vectors move`'s
@@ -289,7 +301,9 @@ louise hold
                                                                        deleted once that snapshot is published and its annotations cascade has started; resumes at
                                                                        the step `state/update.json` names; the worker runs it at night; --dry-run says what it would
                                                                        fetch and its size; --retry a step that failed three times. Exit 0, 1 (a step failed), 2, 3
-                                                                       (waiting), 130
+                                                                       (waiting), 130. `--release-oom cause|diagnostic --text …` lifts the pass's
+                                                                       memory hold (a child a memory kill ended), saying the cause determined or the
+                                                                       diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
               show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
@@ -1915,8 +1929,9 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user list [--json]` | `GET /admin/api/users` |
 | `louise user role <name> <role>`, `louise user expire <name> <expiry>`, `louise user voice <name> <voice\|none>` (*added 2026-11-11*: the voice the user's answers are read in, a profile `GET /ask/voices` lists; none: the node's) | `PATCH /admin/api/users/{name}` `{role?, expires?, voice?}` |
 | `louise user reissue <name>` — the old token dies at once; a revoked user is active again | `POST /admin/api/users/{name}/reissue` → `{…, token}` |
-| `louise user revoke <name>` — the entry stays | `POST /admin/api/users/{name}/revoke` |
-| `louise user remove <name>` | `DELETE /admin/api/users/{name}` |
+| `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
+| `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
+| `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →
@@ -1928,6 +1943,21 @@ choose it?"): Ask › Settings › voice, `POST /ask/voice` `{voice}` (null:
 the node's), kept as `voice` in `users.toml` and heard by every browser
 and client of the account; 409 without an account, where the browser
 keeps it.
+
+**SPEAKER RECOGNITION** (*added 2026-12-09*, operator: "Build step 2";
+docs/notes/speechbrain-stt-and-speaker-id.md §3.3): off until `[models]
+speaker` names a model — then nothing is offered, called or logged. A
+reader's own token only (consent is theirs): `GET /ask/voiceprint` →
+`{available, account, enrolled, enrolled_at, again}` (and, where available,
+the consent text, its sha256 and the recordings' bounds; where not, `why` in
+plain words); `POST /ask/voiceprint`, multipart `clip` ×3–5 (16 kHz WAV,
+4–15 s each, ≥ 20 s of speech after the VAD) and `consent` (the text's
+sha256) → `{enrolled, enrolled_at}`, 422 naming the recording refused;
+`DELETE /ask/voiceprint`, whether recognition is set up or not. Kept in
+`<LOUISE_ROOT>/state/voiceprints/<name>.json` (0600), never in users.toml, a
+log or an answer; swept at each start where the account is gone. A name
+changes the greeting, the voice (within the token's) and the reader's own
+toggles: NEVER a role or any access.
 
 **THE USERS TAB** (*amended 2026-11-28*, operator: "on top a drop down
 menu to select the user. On the tab the user's first name and name (both
@@ -2088,7 +2118,10 @@ they are made at idle before anyone asks; `GET /ask/voice/fillers` takes
 docs/notes/hands-free-voice.md step 1): `POST /ask/voice/heard`, multipart
 `file` (the page's 16 kHz WAV of one utterance), `language`, `follow` ("1"
 within the continuation window), `said` (the sentences just read, for the
-echo guard) → `{addressed, command, text}`: `command` is `wait`, `resume`,
+echo guard) → `{addressed, command, text}` (and, for a question where a
+voiceprint of the speaker model exists, `speaker` — a name or null — and
+with a name `speaker_settings` `{voice, phrases, followups}`, one `[voice]
+speaker` line of names and scores: SPEAKER RECOGNITION above): `command` is `wait`, `resume`,
 `stop` or `listen` (the name alone), `text` the question without the name.
 An utterance not addressed is answered with no text, and its words are never
 logged, kept or traced; each clip writes one `[voice] heard <s> s, vad …, stt
@@ -2696,6 +2729,13 @@ variable, a file, a log line or a message.
              # MAIN languages: its one-language text indexes, largest first by documents, until they hold this
              # share of the collection (0 < share <= 1; 1.0 is every one of them). The others are searched by
              # the vector leg, and by text only in the query's own language (05 §5.2; amended 2026-10-10)
+             extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
+             # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
+             # Below translate_share it is read as translate_share
+             speed_rerank = { "louise-rerank-nemotron-1b" = "louise-rerank-bge" }   # under the reader's SPEED,
+             # a collection reranked by a model named here is reranked by the model it maps to, on the same server
+             # and API, in that model's window of 2,048 tokens (05 §5.6, added 2026-12-13, operator: "use bge
+             # reranker in speed mode"). A model not named keeps its own; {} swaps nothing. Absent: this default
 [web]        idle_trim_s = 900                          # after this many seconds without a QUESTION (an Ask request:
              # the Ask page's routes, /api/search, /api/ask/…, /v1/chat/completions), the web gives back the heap
              # it freed, once, with glibc's malloc_trim(0); 0 never. Read at every check, so an edit needs no
@@ -2778,6 +2818,10 @@ variable, a file, a log line or a message.
              chat_large = "louise-chat-qwen3.6-35b-a3b"   chat_small = "louise-chat-qwen3.5-9b-q4-p0"
              translate = "louise-translate-madlad"
              image_to_text = "<a vision model>"
+             speaker = "<a speaker encoder>"
+             # SPEAKER RECOGNITION (added 2026-12-09; docs/notes/speechbrain-stt-and-speaker-id.md §3.3): the
+             # speaker encoder LocalAI's `POST /v1/voice/embed` answers for, on CHAT_URL's model server. Unset:
+             # speaker recognition is off — nothing offered, called or logged. Its bounds are [speaker]'s.
              # IMAGE TO TEXT (added 2026-11-29, operator: "Add in the configuration parameters a model for image to
              # text"): the model that says in words what a picture shows, on CHAT_URL's model server — a step-sister's
              # describer reads it (02 §2.7). Unset: no picture is described here, and no chat model stands in for it.
@@ -2792,6 +2836,11 @@ variable, a file, a log line or a message.
              # one setting there was, is CUSTOM mode's model ("freely select the chat model") and what each of the
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
+[speaker]    threshold = 0.60   margin = 0.10   enrol_min = 0.70
+             # (added 2026-12-09) cosines of L2-normalised voice vectors, all PROVISIONAL and favouring "unknown"
+             # until the household measurement sets them (speechbrain-stt-and-speaker-id.md §3.3 item 8): a name
+             # needs the best enrolled voice at `threshold` or over and `margin` over the second; an enrolment
+             # clip under `enrol_min` to the clips' mean is refused
 [speech]     stt_model = "whisper-large-v3"   vad_model = "silero-vad"   tts_model = "omnivoice-cpp"
              tts_voice = "localai://voice-profiles/<id>"   admin_voices = "it=<voice>"
              synthetic_voices = "it=<voice>, en=<voice>"   tts_steps = "24"
