@@ -293,3 +293,24 @@ def test_the_pass_alone_owes_no_scan_where_the_mode_parses_nothing(collection, m
         assert owed == ["alpha"], "a real scan is owed, as before"
     finally:
         worker._acquire_only.clear()
+
+
+def test_landed_readings_owe_her_a_scan_at_most_once_per_window(monkeypatch):
+    """A step-sister's readings reach her card within READ_SCAN_EVERY_S, not
+    at DISCOVER_INTERVAL_MIN (operator, 2026-12-14): the first landed reading
+    owes a scan; more inside the window owe none until it ends; none landed,
+    none owed."""
+    from app import worker
+    monkeypatch.setattr(worker, "_read_landed", {})
+    monkeypatch.setattr(worker, "_read_scanned", {})
+    owed: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(worker, "_owe_scan", lambda name, why=None: owed.append((name, why)))
+    monkeypatch.setattr(worker.time, "time", lambda: 1000.0)
+    worker._reading_landed("louvre-described")
+    assert worker._owe_read_scans(now=1000.0) == ["louvre-described"]
+    assert owed == [("louvre-described", "her new readings landed")]
+    assert worker._owe_read_scans(now=1001.0) == [], "nothing new landed"
+    monkeypatch.setattr(worker.time, "time", lambda: 1010.0)
+    worker._reading_landed("louvre-described")
+    assert worker._owe_read_scans(now=1010.0) == [], "inside the window"
+    assert worker._owe_read_scans(now=1000.0 + worker.READ_SCAN_EVERY_S) == ["louvre-described"]

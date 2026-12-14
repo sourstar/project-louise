@@ -6339,6 +6339,39 @@ def _owed_why(name: str) -> str:
         return _scan_owed_why.pop(name, OWED_BY_MODE)
 
 
+#: A STEP-SISTER'S READINGS REACH HER CARD (operator, 2026-12-14: "Unless
+#: the webui is not showing any progress"): the read stage tells the worker
+#: each reading it writes (`ReadProducer.landed`), and her scan is owed at most
+#: once per READ_SCAN_EVERY_S — not per reading (a scan walks every reading
+#: she holds, a stat each), never left to DISCOVER_INTERVAL_MIN (360 min),
+#: which kept 37 Louvre readings off her card for as long.
+READ_SCAN_EVERY_S = 120.0
+_read_landed: dict[str, float] = {}       # name -> time the newest reading landed
+_read_scanned: dict[str, float] = {}      # name -> time her last such scan was owed
+
+
+def _reading_landed(name: str) -> None:
+    with _scan_owed_lock:
+        _read_landed[name] = time.time()
+
+
+def _owe_read_scans(now: float | None = None) -> list[str]:
+    """Owe a scan to each step-sister whose readings landed since her last
+    one was owed, once READ_SCAN_EVERY_S has passed since it. Returns the
+    names owed. A reading landing inside the window is owed at its end."""
+    now = time.time() if now is None else now
+    owed: list[str] = []
+    with _scan_owed_lock:
+        for name, at in list(_read_landed.items()):
+            last = _read_scanned.get(name, 0.0)
+            if at > last and now - last >= READ_SCAN_EVERY_S:
+                _read_scanned[name] = now
+                owed.append(name)
+    for name in owed:
+        _owe_scan(name, "her new readings landed")
+    return owed
+
+
 def _request_owed_scans(active, held_names: set[str], pipeline: bool, cons, last_discover) -> list[str]:
     """The scans owed, asked for where their collection runs this round —
     and KEPT OWED where it does not: a collection paused on its own (`node
@@ -7086,7 +7119,8 @@ def _sync_model_pass(collections) -> None:
                 root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
                 vega_url=config.VEGA_URL, mode_chat=_mode_chats,
                 stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name],
-                question=dispatch.interactive_active, stop=_stop.is_set))
+                question=dispatch.interactive_active, stop=_stop.is_set,
+                landed=lambda n=c.name: _reading_landed(n)))
         live[c.name] = held
     _readers.clear()
     _readers.update(live)
@@ -9185,6 +9219,7 @@ def run_forever():
             # loop skips embed/genesis/bundles below
             if node_state.runs(state, node_state.PARSE):
                 _acquire_only.clear()
+                _owe_read_scans()
                 # what landed, or was cut short, while nothing was parsed —
                 # or while the collection itself was paused
                 _request_owed_scans(active, {c.name for c in all_collections}, pipeline,

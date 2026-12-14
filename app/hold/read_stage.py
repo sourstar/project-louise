@@ -94,7 +94,8 @@ class ReadProducer:
                  get=None, post=None, stream=None,
                  question: Callable[[], bool] = lambda: False,
                  stop: Callable[[], bool] = lambda: False,
-                 reload: Callable[[], None] | None = None) -> None:
+                 reload: Callable[[], None] | None = None,
+                 landed: Callable[[], None] = lambda: None) -> None:
         self.root = Path(root)
         self.name = name
         self.corpus_root = Path(corpus_root)
@@ -112,6 +113,9 @@ class ReadProducer:
         self.stop = stop
         #: the gate's fresh load (None: `model_load.unload`, read_run.gate's own)
         self.reload = reload
+        #: told after each reading is written: the worker owes her a scan, so
+        #: her manifest and card follow her readings, not the 6 h interval
+        self.landed = landed
         self._state: dict[str, Any] | None = None
         self._walk = None
         self._back: list[Unit] = []
@@ -594,6 +598,10 @@ class ReadProducer:
         s["written"] = int(s.get("written") or 0) + 1
         self._turn["read"] += 1
         self._done(unit)
+        try:
+            self.landed()
+        except Exception as e:   # noqa: BLE001 — the reading is written; its scan is the interval's then
+            self.log("warn", f"telling the worker a reading landed failed: {type(e).__name__}: {e}")
         c = r.check
         self.log("info", f"read {dsc.figure_key(f)} in {self._ask_s:.1f}s: {len(r.text):,} chars"
                          + (f" ({r.unread})" if r.unread else "")
