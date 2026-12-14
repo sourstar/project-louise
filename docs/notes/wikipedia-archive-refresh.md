@@ -176,6 +176,8 @@ no scan reads. München stopped step 6 before anything was promoted.
   profile's cores, at most 8), each on its own read-only connection; the
   windows are applied in rowid order, one transaction each. `--retire`'s
   walk reads the same way. On a synthetic 800 k-row manifest here (4 cores,
-  cold cache): 1.15–1.39 s → 0.54 s. The node's figure is owed: the next
-  dry run against 17.9 min. `kept` now counts the revived in a dry run too,
+  cold cache): 1.15–1.39 s → 0.54 s. **On the node** (deploy 15560f8,
+  München, 2026-12-14): the dry run took **3.5 min with 8 readers against
+  17.9 min** in one thread (5.1×), peak memory 0.47 GB; it reported revived
+  0, superseded 0, kept 105,462 (= 104,876 + the 586 the apply revived). `kept` now counts the revived in a dry run too,
   so a dry run says what `--apply` will.
