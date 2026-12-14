@@ -3063,9 +3063,32 @@ def _profile_label(collection: collections_mod.Collection, *,
     named = collection.profile or ",".join(_profile_held(collection))
     if named:
         return named
+    step = _step_profile(collection)
+    if step:
+        return step
     if pass_profile:
         return f"{pass_profile} ({'fetching' if active else 'fetch not finished'})"
     return "(hand-populated)"
+
+
+def _step_profile(collection) -> str | None:
+    """A STEP-SISTER'S profile is what she reads of her source (her file's
+    `slices`, `read_run.held_slices`), never "(hand-populated)": her
+    corpus is written by her read stage (the operator, 2026-12-14: "Why
+    profile is still hand populated?"). None for any other collection."""
+    from .hold import codex as cx
+    codex = getattr(collection, "codex", None)
+    try:
+        if codex is None or not cx.is_step(codex):
+            return None
+    except Exception:  # noqa: BLE001 — an unreadable Codex names no profile
+        return None
+    held = getattr(collection, "slices", None)
+    if held is None or held == "all":
+        return "every figure of her source"
+    if not held:
+        return "nothing yet: grow her to choose"
+    return f"{len(held)} choice{'s' if len(held) != 1 else ''} of her source's figures"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
