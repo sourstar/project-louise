@@ -1,0 +1,77 @@
+"""RAGE's read progress (app/rage/read_progress.py; operator, 2026-12-14: a
+step-sister's card shows her source's number of figures, "part of RAGE")."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.hold import codex as cx, collection as col, read_run, seed
+from app.rage import read_progress
+
+
+@pytest.fixture
+def her(monkeypatch, tmp_path):
+    monkeypatch.setattr(cx, "is_step", lambda codex: codex == "step")
+    monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["2026-12"])
+    started: list[str] = []
+    monkeypatch.setattr(read_progress, "_count_job", lambda root, name: started.append(name))
+    read_progress._counting.clear()
+    c = SimpleNamespace(name="met-described", codex="step", slices="all")
+    c.codex_obj = None
+    return SimpleNamespace(root=tmp_path, c=c, started=started, monkeypatch=monkeypatch)
+
+
+def _codex(c):
+    return SimpleNamespace(name=c.name, codex=SimpleNamespace(step_of={"collection_id": "x"}), slices=c.slices)
+
+
+def test_the_row_is_her_described_figures_against_her_sources(her, monkeypatch):
+    monkeypatch.setattr(cx, "is_step", lambda codex: True)
+    counted = {"snapshot": "2026-12", "version": read_run.COUNT_VERSION,
+               "slices": {"view=on/photo=first": {"figures": 10, "records": 10},
+                          "view=on/photo=more": {"figures": 30, "records": 0},
+                          "view=off/department=X/photo=first": {"figures": 5, "records": 5}}}
+    monkeypatch.setattr(read_run, "counted_slices", lambda root, name: counted)
+    r = read_progress.row(her.root, _codex(her.c), 12)
+    assert (r["done"], r["remote_total"], r["records"], r["counting"], r["complete"]) == (12, 45, 15, False, False)
+    assert r["label"] == "described (figures of met)" and her.started == []
+    held = _codex(her.c)
+    held.slices = ["view=on"]
+    assert read_progress.row(her.root, held, 40)["remote_total"] == 40
+    assert read_progress.row(her.root, held, 40)["complete"]
+
+
+def test_no_count_or_an_older_one_counts_in_the_background_and_says_so(her, monkeypatch):
+    monkeypatch.setattr(cx, "is_step", lambda codex: True)
+    monkeypatch.setattr(read_run, "counted_slices",
+                        lambda root, name: {"snapshot": "2026-12", "version": 1, "slices": {}})
+    r = read_progress.row(her.root, _codex(her.c), 3)
+    assert r["counting"] and r["done"] == 3
+
+
+def test_any_other_collection_has_no_row(her, monkeypatch):
+    monkeypatch.setattr(cx, "is_step", lambda codex: False)
+    assert read_progress.row(her.root, _codex(her.c), 3) is None
+
+
+def test_the_card_draws_her_row_with_its_own_label_and_her_source_s_total():
+    from app import web
+    fetched = {"label": "described (figures of met)", "source": "met", "done": 647,
+               "total": 186775, "remote_total": 186775, "records": 470000,
+               "docs_done": None, "docs_total": None, "containers": False, "active": False,
+               "complete": False, "has_extras": False, "extra_done": 0, "extra_total": 0,
+               "counting": False, "no_snapshot": False}
+    from collections import defaultdict
+
+    def zeros(**kw):
+        d = defaultdict(lambda: 0)
+        d.update(kw)
+        return d
+    c = zeros(name="met-described", fetched=fetched, stage_etas=zeros(), stage_eta_why=zeros(),
+              stage_targets=zeros(), stage_rates=zeros(), license=zeros())
+    html = web.TEMPLATES.env.get_template("_fragments/collection_card_top.html").render(
+        c=c, label=lambda n: n, readonly=True, mode_fetches=True)
+    assert "described (figures of met)" in html and "fetched (" not in html
+    assert "186" in html and "647" in html and "objects" in html
