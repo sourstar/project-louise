@@ -745,6 +745,8 @@ def rekey_bundles(root: Path, name: str, m: Member, was: str, now: str, *, key, 
     base = state / "bundles"
     ta = bundles_aside(base, folder)
     me = _me(key)
+    for why in _cross_device(state, m, bundles(state, m, was, me), folder):
+        raise _refused(why)                    # a resumed run is checked as its plan was, before a move
     done = _journal(state)
     for e in done.values():
         _move(e, base, ta)

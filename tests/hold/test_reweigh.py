@@ -431,6 +431,28 @@ def test_a_bundle_on_another_device_than_its_set_aside_is_refused_by_the_plan(ne
     assert str(one.relative_to(state / "bundles")) in out
 
 
+def test_a_resumed_run_checks_the_bundles_before_its_first_move(nemo, monkeypatch):
+    """A rerun takes up from the family marker without a plan: the bundles
+    step checks them itself."""
+    calls = {"n": 0}
+    real = reweigh.rekey_bundles
+
+    def dies(*a, **k):
+        calls["n"] += 1
+        raise KeyboardInterrupt("killed before the bundles")
+    monkeypatch.setattr(reweigh, "rekey_bundles", dies)
+    with pytest.raises(KeyboardInterrupt):
+        reweigh.run(nemo["root"], nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    monkeypatch.setattr(reweigh, "rekey_bundles", real)
+    one = nemo["own"][1]
+    before = sorted(str(p) for p in one.parent.parent.rglob("*"))
+    dev = rf._device
+    monkeypatch.setattr(rf, "_device", lambda p: 7 if Path(p) == one else dev(p))
+    with pytest.raises(reweigh.ReweighRefused, match="on another file system"):
+        reweigh.run(nemo["root"], nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    assert sorted(str(p) for p in one.parent.parent.rglob("*")) == before, "nothing moved"
+
+
 def test_a_set_aside_across_devices_is_refused_before_any_folder_is_made(tmp_path, monkeypatch):
     src = tmp_path / "far" / "b"
     src.mkdir(parents=True)
