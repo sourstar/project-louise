@@ -708,12 +708,20 @@ def record_errors(path: Path | None, new: dict[str, dict[str, Any]]) -> None:
 
 
 def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
-    """None where the load in force is the Codex's method's (its weights and
-    engine); else what differs, in words."""
+    """None where the load in force has the Codex's method's WEIGHTS; else
+    what differs, in words.
+
+    NOT THE ENGINE (the operator, 2026-12-06: the step-sister "is only tied
+    to the model that embeds the description, not to the model that makes
+    it"; and 2026-12-14, "fix the Met described and the Louvre described",
+    met-described refusing every llama.cpp build after the one she was made
+    on). As for an encoder (invariant 1: "any engine may contribute once its
+    RUN passes the calibration gate"), a new engine is a new RUN, and no
+    figure is read under a run until the read gate has passed on that very
+    run (`read_run.gate_passed`, keyed on `run_id`). The Codex's `engine`
+    stays the build she was made on."""
     if load.weights != method["model"]["weights"]:
         return f"the load in force has weights {load.weights}, not the Codex's"
-    if load.engine != method["engine"]:
-        return "the load in force runs another engine than the Codex's"
     return None
 
 

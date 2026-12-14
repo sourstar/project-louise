@@ -301,16 +301,21 @@ def test_an_undecodable_figure_is_a_fault_without_asking_the_model(stage):
 def test_the_mode_rule_reads_only_where_the_mode_s_chat_shares_the_describer_s_weights(stage):
     stage["src"].put(1, [("met:1", [_jpeg(3)])])
     _gate(stage)
-    stage["mode"] = "embed"
+    stage["mode"] = "custom"
+    stage["chats"]["custom"] = "chat-9b"
     why = _turn(_producer(stage))
     assert why.startswith("waits for query mode") and "chat-9b" in why
+    # EMBED MODE READS TOO (the operator, 2026-12-14), and indexes what she reads
+    stage["mode"] = "embed"
+    assert _turn(_producer(stage)).asked == 1
     stage["chats"]["query"] = "chat-qwen4"
     why = _turn(_producer(stage))
     assert "not the chat model of any mode" in why and "query: chat-qwen4" in why
     assert read_run.progress(stage["root"], NAME)["why"] == why, "the reason reaches woken.json"
     stage["chats"]["query"] = "chat-35b"
     stage["mode"] = "query"
-    assert _turn(_producer(stage)).asked == 1
+    p = _producer(stage)
+    assert p._mode_rule() is None
 
 
 def test_no_passing_streamed_gate_the_stage_runs_it_itself_then_reads(stage):
@@ -634,4 +639,19 @@ def test_a_describer_not_loaded_is_woken_and_an_old_run_s_gate_is_run_again(stag
     reloads = []
     r = _turn(_producer(stage, reload=lambda: reloads.append(1)))
     assert reloads and read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
+    assert r.asked == 1 and len(_readings(stage)) == 1
+
+
+def test_another_engine_under_the_same_weights_reads_once_its_run_is_gated(stage, monkeypatch):
+    """met-described, 2026-12-14: "the load in force runs another engine
+    than the Codex's" refused every build after hers. A new engine is a new
+    run: gated on that run, then read."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    real = _load
+    monkeypatch.setitem(globals(), "_load", lambda codex, rid: SimpleNamespace(
+        **{**vars(real(codex, rid)), "engine": {"name": "localai/newer"}}))
+    stage["run"] = "sha256:" + "9" * 64
+    r = _turn(_producer(stage, reload=lambda: None))
+    assert read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
     assert r.asked == 1 and len(_readings(stage)) == 1
