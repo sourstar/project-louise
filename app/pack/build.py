@@ -179,7 +179,10 @@ def _plan_rows(page, plugin, origin: str, scheme, context) -> tuple[list, list]:
             why = reason_of(row["error"])
             if why is not None:
                 skipped.append((row["uid"], f"{TOMBSTONE_PREFIX}{why}"))
-        if not row["in_scope"] or row["error"] is not None:
+        # DEGRADED (in_scope 3) is held out of every stage, the records
+        # included (06 §6.1, 07 §7.8: "the newer is the record in use"; one
+        # unit, one document): its successor is the record
+        if not row["in_scope"] or row["in_scope"] == db.SCOPE_DEGRADED or row["error"] is not None:
             continue
         slice_name = slicing.slice_hint(origin, row, context)
         if slice_name is None:

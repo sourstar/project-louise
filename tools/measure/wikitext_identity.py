@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import bz2
+import functools
 import json
 import multiprocessing
 import os
@@ -48,6 +49,7 @@ import random
 import signal
 import sys
 import time
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -79,7 +81,12 @@ def check(spans: list[tuple[str, int, int]], namespaces: tuple[str, ...] | None,
         except (AttributeError, OSError):
             pass
     from app.plugins.wikipedia import source as wsrc
-    from app.plugins.wikipedia import wikitext as live
+    from app.plugins.wikipedia import wikitext as wt
+    # parser 6's bytes, which the reference is: parser 7's tables are the
+    # one change (`parse_all(tables=True)`), proven elsewhere to touch only
+    # a page with a table (tests/test_wikitext_identity.py)
+    live = types.SimpleNamespace(parse_all=functools.partial(wt.parse_all, tables=False),
+                                 redirect_info=wt.redirect_info)
     from tools.measure import wikitext_reference as ref
     out = {"read": 0, "compared": 0, "parse_all": 0, "redirect_info": 0, "both_raised": 0,
            "chars": 0, "ref_s": 0.0, "live_s": 0.0, "differ": []}

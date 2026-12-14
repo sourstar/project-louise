@@ -190,8 +190,10 @@ independent: one image, one pass.
 
 ## 7. On the page (05 §5.3)
 
-- A machine claim shows its R: "machine reading, 82 % (77–88 %, 14
-  objects)", or "not measured". Declared reviews are listed under it.
+- A machine claim shows its R: "accuracy 82.0 % (77.0–88.0 %, 14 units)",
+  or "accuracy not measured" (*amended 2026-12-13*, the operator's word;
+  built for a step-sister's text, `described.accuracy`, app/hold/reliability.py
+  `accuracy`). Declared reviews are listed under it (not built).
 - **R orders nothing.** It is shown, never used as a weight. Using it as one
   would need the five conditions of invariant 4.
 - **The fold** (the operator's B). Where a 1.0 source states a fact and a

@@ -7,7 +7,7 @@ layers:
 
 | | layer 1 | layer 2 |
 |---|---|---|
-| documents | the articles the Upstash archive covers | every other article of each language's dump |
+| documents | the articles the Upstash archive covers (parser 7: only those the collection's dump run no longer holds — wikipedia-archive-refresh.md) | every other article of each language's dump |
 | text | the archive's own text (its paragraphs, June 2024) | the Wikimedia dump (parser 3's cleaning) |
 | chunker | `verbatim` — the archive's cut, one chunk per paragraph | `cdc` |
 | vectors | the archive's 118.8M, imported and re-proved as today | embedded with bge-m3 |

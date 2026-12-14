@@ -1,0 +1,177 @@
+# Wikipedia at parser 7: the re-creation (runbook for München, 2026-12-13)
+
+**The operator's rule, 2026-12-13** (replacing "C"): "Then fucking go for cdc only for the new or updated
+articles. Keep the old embeddings as long as the updated articles are not re-embedded with cdc chunker. The
+articles remain searchable until then; the updated version is returned."
+
+*Earlier the same day: "Update wikipedia parser and proceed", then "Re-create", then "Run unattended". Steps 1–10
+delete nothing of the archive layer. Step 10's forget, and step 11's retire, are deletions: each needs the
+operator's own yes with its dry run's size. Run step to step without asking otherwise. Log each dry run's sizes
+and report them with the outcome. STOP and report if:*
+- *a command refuses or names a difference other than the one expected;*
+- *step 5's dry run selects a document outside layer 1;*
+- *a check of step 8 fails;*
+- *a process is killed for memory (CLAUDE.md: not relaunched until its cause is known).*
+
+## What changes
+
+Parser 7 ([wikipedia-archive-refresh.md](wikipedia-archive-refresh.md)):
+- **Tables:** a table is one line per row, each cell named by its column. A page with no table keeps parser 6's
+  bytes.
+- **Archive pages:** every page the dump run holds is read from the dump, with its tables and every extra, and
+  cut by cdc (layer 2). Layer 1 keeps only the archive articles the run no longer holds.
+
+What follows from it:
+- The space does not move: the parser is not in `space_id`.
+- Dump-layer pages without a table keep their vectors through `--reconcile`. Pages with a table embed their
+  chunks again.
+- **An archive page the dump holds is DEGRADED for its dump twin** (step 5), not deleted. Its vectors, text-index
+  and catalogue entries stay. A search that reaches it answers with the twin's record (app/superseded.py).
+  `--reconcile` leaves it as it is. The records build leaves it out.
+- The twin is embedded by cdc, in the collection's `embed_select` order. Once it is embedded, step 11 removes
+  the archive page. A twin declined by `embed_select` keeps its archive page answering for it.
+- "New or updated" is every page the dump run lists. 93.5 % were revised since the archive's cut (run 1). The
+  text of the other 6.5 % still differs from the archive's: tables, and the archive's own cut, 61.8 % of rows
+  kept.
+- Deploying parser 7 changes nothing held. `WikipediaSourceV6` (`at_parser_version(6)`) parses the live
+  collection as before.
+
+## The steps
+
+Heavy passes (H) run under `deploy/supervise-pass.sh` in their own memory-capped container. The rest are
+short (S).
+
+**0. (S, read only) The facts:**
+
+```bash
+df -h /data /shards "$LOUISE_CACHE_DIR"
+louise hold collection show wikipedia            # parser 6, snapshot S, its readers (wikipedia-articles…)
+louise hold annotations derive wikipedia-articles --dry-run     # pinned to wikipedia S?
+```
+
+Also, per language: does the pinned run have its dump on disk? A language without one keeps its whole archive
+layer.
+
+**1. (S) Deploy** the image with parser 7. Then check the live collection, which still parses at 6:
+
+```bash
+louise hold check wikipedia --checks records-vs-origin --origin <wikipedia's corpus>
+```
+
+**2. (S) The new Codex:** the live one, with the parser and the image changed:
+
+```bash
+python -c "import json,sys; c=json.load(open(sys.argv[1])); c['parser']['version']=7; \
+  c['toolchain']['platform_image']=sys.argv[2]; c.pop('collection_id',None); \
+  json.dump(c,open('/tmp/wikipedia7.json','w'))" /data/collections/wikipedia/shard/codex.json <deployed image digest>
+louise hold collection create --recipe /tmp/wikipedia7.json --name wikipedia.next \
+  --encoder <url> --api <api> --embed-model <model>        # collections/wikipedia.toml [encoder]
+```
+
+**3. (S) Pause both:**
+
+```bash
+louise node pause wikipedia && louise node pause wikipedia.next
+```
+
+**4. (S) Carry the manifest, text index and vector table, MOVED:**
+
+```bash
+louise dev carry wikipedia wikipedia.next --rebuilt          # dry run: same space; parser and image differ
+louise dev carry wikipedia wikipedia.next --rebuilt --yes
+```
+
+A refusal naming anything else means STOP.
+
+**5. (S) The superseded archive documents are degraded for their twin, then a scan at 7:**
+
+```bash
+python -m tools.wikipedia_supersede --collection wikipedia.next                   # dry run: counts
+python -m tools.wikipedia_supersede --collection wikipedia.next --apply --scan
+```
+
+- Each superseded archive document goes to `in_scope` 3, `degraded.by` its twin `wikipedia:<dump id>`.
+- It writes the manifest only and deletes nothing.
+- `--scan` then lists the pages the dump now reads, the twins.
+- A stop exits 130, and a rerun takes the rest.
+
+**6. (H) The records:** every page parsed at 7.
+
+```bash
+deploy/supervise-pass.sh louise hold records build wikipedia.next --corpus <wikipedia's corpus>
+louise hold snapshot create wikipedia.next                       # (S)
+```
+
+- Time: the last full parse of wikipedia is the measure.
+- A stop exits 130, and a rerun resumes.
+
+**7. (S) The vectors:**
+
+```bash
+louise dev carry wikipedia wikipedia.next --reconcile --yes
+```
+
+Expect to keep: every dump-layer page whose `content_hash` did not move. Expect to embed again:
+- the pages with a table;
+- the pages Wikimedia revised since S.
+
+Expect `degraded`: step 5's count, left as they are, vectors kept. The twins are new documents and embed in
+`embed_select` order.
+
+Report the numbers.
+
+**8. (S) The checks, before use:**
+
+```bash
+louise hold check wikipedia.next --checks roots,records,chunks,records-vs-origin,vectors-sample \
+  --origin <wikipedia's corpus>
+```
+
+Also check one record with a table by hand: the third form ("Column: value; …").
+
+**9. (S) wikipedia-articles follows:** as in [wikipedia-page-origin.md](wikipedia-page-origin.md) step 8.
+- Export the claims, then `create annotations --annotates wikipedia.next … --dry-run`.
+- A claim on a degraded archive uid no longer resolves to a record, since its page has a dump id now. If the dry
+  run refuses for that, re-derive instead: `louise hold annotations derive wikipedia-articles.next`.
+
+**10. (S, the operator's yes with sizes) Forget, then take the names:**
+
+```bash
+louise hold collection forget wikipedia --dry-run       # old parts and snapshots; the corpus KEPT (.next reads it)
+louise hold collection forget wikipedia-articles --dry-run
+# then each with --yes, on the operator's word
+louise hold collection rename wikipedia.next wikipedia
+louise hold collection rename wikipedia-articles.next wikipedia-articles
+louise hold config apply wikipedia --set embed=<the mode it had>
+louise node resume wikipedia && louise node resume wikipedia-articles
+```
+
+**11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded:**
+
+```bash
+python -m tools.wikipedia_supersede --collection wikipedia --retire           # dry run: removed, waiting, vectors
+python -m tools.wikipedia_supersede --collection wikipedia --retire --apply
+```
+
+- Removes, for each degraded archive document whose twin has `embed_done = 1`: its text-index entries, its
+  catalogue entry, its vectors and its manifest rows.
+- Those still waiting for their twin keep answering for it.
+- It needs the index writers: stop the worker (`louise node stop`, RULE 1) if it says so.
+- Run it whenever disk is wanted back. Layer 1 is ~355 GB of the 389 GB vector table.
+
+## What is deleted
+
+| step | what | size |
+|---|---|---|
+| 10 | wikipedia's parser-6 parts and snapshots; the old wikipedia-articles | their dry runs' |
+| 11 | the archive documents whose twin is embedded: manifest rows, index entries, vectors | the dry run's |
+
+Not deleted: the corpus, archive shards included. Layer 1 still reads the articles the run no longer holds,
+and the shards are the origin of record for what they gave.
+
+## Rollback
+
+- **Before step 10:** nothing is removed. To undo, run `dev carry wikipedia.next wikipedia --rebuilt` the
+  other way. That direction is untested: STOP and ask first. The safer variant is step 4 with `--copy`, if
+  there is room. A degraded row is revived by a scan at parser 6.
+- **Step 11** removes, for good, the archive vectors of the pages it retires.

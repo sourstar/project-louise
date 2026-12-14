@@ -18,7 +18,10 @@ import pytest
 from app import plugin_io
 from app.hold import records as hold_records
 from app.plugins.base import DiscoverState
-from app.plugins.wikipedia import SOURCE, archive, page_props
+from app.plugins.wikipedia import archive, page_props
+# PARSER 6's layers: every page the archive covers is read from the archive
+# (layer 1). Parser 7 reads it from the run's dump: tests/test_wikipedia_parser7.py
+from app.plugins.wikipedia.source import _V6 as SOURCE
 from app.plugins.wikipedia import source as wsrc
 from app.plugins.wikipedia.ids import native_id_of
 from tests import wikipedia_props

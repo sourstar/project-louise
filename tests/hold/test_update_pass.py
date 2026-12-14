@@ -462,7 +462,7 @@ def test_a_collection_whose_origin_names_the_run_is_planned_and_never_run(node5,
     assert got.state == "refused" and got.exit == update.EXIT_REFUSED == 2
     assert got.says == (f"not updated by this pass: every part would be re-issued (wikipedia: {parts:,} parts, "
                         f"{gib:.1f} GiB to every peer) because each record's origin names the dated file and "
-                        f"byte range (parser 5); re-create at parser 6 first, whose origin names the page "
+                        f"byte range (parser 5); re-create at parser 7 first, whose origin names the page "
                         f"(collection-updates.md §6)")
     assert node.marker() is None and node.origin.request_counts == {}, "nothing asked, nothing written"
     plan = node.pass_(dry_run=True)
@@ -472,7 +472,7 @@ def test_a_collection_whose_origin_names_the_run_is_planned_and_never_run(node5,
     assert update.describe(node.root, "wikipedia")["says"] == got.says
     capsys.readouterr()
     rc = louise.main(["hold", "collection", "update", "wikipedia", "--root", str(node.root)])
-    assert rc == 2 and "re-create at parser 6 first" in capsys.readouterr().out
+    assert rc == 2 and "re-create at parser 7 first" in capsys.readouterr().out
     assert update.describe(node.root, "wikipedia")["state"] == "waits-recreation"
 
 
@@ -489,13 +489,13 @@ def test_a_dependent_of_wikipedia_at_parser_5_waits_for_its_re_creation(node5):
     assert cascade.update_in_flight(node5.root, "wikipedia", codex, now=before) is None, "2026-10 is its period"
     for later in (NOW, NOW.replace(month=12, day=30)):
         assert cascade.update_in_flight(node5.root, "wikipedia", codex, now=later) == \
-            "waits for wikipedia's 2026-11 snapshot: re-create wikipedia at parser 6 first"
+            "waits for wikipedia's 2026-11 snapshot: re-create wikipedia at parser 7 first"
 
 
 def test_only_parser_5_declares_that_its_origin_names_the_run():
     from app.plugins.wikipedia.source import WikipediaSource, WikipediaSourceV5
     assert WikipediaSourceV5.origin_names_run is True and WikipediaSourceV5.PARSER_VERSION == 5
-    assert WikipediaSource.origin_names_run is False and WikipediaSource.PARSER_VERSION == 6
+    assert WikipediaSource.origin_names_run is False and WikipediaSource.PARSER_VERSION == 7
 
 
 def test_the_pass_runs_a_collection_at_parser_6(node):

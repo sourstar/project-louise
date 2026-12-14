@@ -801,6 +801,38 @@ def test_reconcile_drops_the_vectors_of_a_book_the_rebuild_refused(pair, corpus_
     assert left == {c for c in ids if not c.startswith(refused + ":")}
 
 
+def test_reconcile_leaves_a_degraded_document_and_its_vectors_as_they_are(pair, corpus_dir):
+    """Wikipedia's parser-7 re-creation (operator, 2026-12-13: "Keep the old
+    embeddings as long as the updated articles are not re-embedded"): an
+    archive page degraded for its dump twin is out of the target's records,
+    not gone — its vectors answer for the twin until it is embedded
+    (app/superseded.py), so reconcile neither resets nor deletes them."""
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    served = uids[1]
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        db.degrade(con, served, uids[0], "an earlier form")
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+    assert served not in carry._content_of(root, "re"), "the fixture: no record of it"
+
+    out = carry.reconcile(root, "old", "re", window=1, log=quiet)
+    assert (out["reset"], out["kept"], out["degraded"]) == (0, len(uids) - 1, 1), out
+    left = set(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    assert left == set(ids)
+    con = db.connect(coll)
+    try:
+        assert con.execute("SELECT in_scope FROM documents WHERE uid=?", (served,)).fetchone()[0] \
+            == db.SCOPE_DEGRADED
+    finally:
+        con.close()
+
+
 def test_a_finished_cursor_the_copy_brought_along_is_not_this_pairs(pair, corpus_dir):
     """2026-10-22, gutenberg's parser-10 reconcile: the manifest copied by
     the carry held the parser-9 reconcile's finished cursor, and the new

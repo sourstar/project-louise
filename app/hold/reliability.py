@@ -347,29 +347,37 @@ def interval(e: dict[str, Any]) -> tuple[Fraction, Fraction] | None:
     seed = seed_of(e)
     goods = [u[0] for u in units]
     alls = [sum(u) for u in units]
+    # the same draws, read four words per block: one keyed state copied per
+    # block (HMAC's two keyed SHA-256 states, `hmac.HMAC.copy`), the words
+    # unpacked at once; the first `m` draws of the stream are kept
+    keyed = hmac.new(seed, digestmod=hashlib.sha256)
+    blocks = -(-m // 4)
+    words = struct.Struct(f">{4 * blocks}Q")
+    pack = struct.Struct(">II").pack
     out = []
     for rr in range(RESAMPLES):
+        stream = bytearray()
+        for b in range(blocks):
+            h = keyed.copy()
+            h.update(pack(rr, b))
+            stream += h.digest()
         g = a = 0
-        b = drawn = 0
-        while drawn < m:
-            block = hmac.new(seed, struct.pack(">II", rr, b), hashlib.sha256).digest()
-            b += 1
-            for off in range(0, 32, 8):
-                if drawn == m:
-                    break
-                j = int.from_bytes(block[off:off + 8], "big") % m
-                g += goods[j]
-                a += alls[j]
-                drawn += 1
+        for w in words.unpack(stream)[:m]:
+            j = w % m
+            g += goods[j]
+            a += alls[j]
         out.append(Fraction(g, a))
     out.sort()
     return out[LOW], out[HIGH]
 
 
+def pct(x: Fraction) -> str:
+    """A fraction in percent, one decimal, rounded half to even (exact)."""
+    return f"{round(x * 1000) / 10:.1f}"
+
+
 def shown(e: dict[str, Any]) -> str:
     """R and its interval in percent, one decimal, rounded half to even."""
-    def pct(x: Fraction) -> str:
-        return f"{round(x * 1000) / 10:.1f}"
     rv = r(e)
     if rv is None:
         return "no claims"
@@ -377,3 +385,92 @@ def shown(e: dict[str, Any]) -> str:
     n = len(e["units"])
     return (f"R {pct(rv)}" + (f" [{pct(iv[0])}, {pct(iv[1])}]" if iv else " (no interval: 1 unit)")
             + f", {n} unit{'s' if n != 1 else ''}")
+
+
+# --------------------------------------------------------------------------
+# what a hit shows (05 §5.3, *amended 2026-12-13*, the operator: "Show
+# accuracy beside the hit, measure the probability version later"). The
+# number is SHOWN; it orders nothing (invariant 4: a weight would need its
+# five conditions, and the coarse estimate of docs/notes/kin-search.md §4b
+# found the weighted vote moves the target down).
+
+def _field(record: dict[str, Any], name: str) -> str | None:
+    """The source record's value of a stratum field, as the string an entry
+    compares; None where the record states none. A §9.5 key or
+    `extra.<key>`; `derive:<name>@<version>` has no derivation registered in
+    this build, so a record matches no entry naming one."""
+    if name.startswith("derive:"):
+        return None
+    got = (record.get("extra") or {}).get(name[6:]) if name.startswith("extra.") else record.get(name)
+    if isinstance(got, bool) or got is None:
+        return None
+    return str(got) if isinstance(got, (str, int, float)) else None
+
+
+def entry_for(entries: Iterable[dict[str, Any]], method: dict[str, Any],
+              record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The entry a claim of `method` about `record` takes (09 §9.3): among the
+    entries of its author (`keys_of`), the most specific whose stratum the
+    SOURCE record matches; None where none matches ("not measured"). With no
+    source record at hand (not held, hidden), only the pooled entry
+    (`stratum` {}) applies."""
+    try:
+        keys = set(keys_of(method))
+    except (CodexError, KeyError, TypeError):
+        return None
+    rec = record or {}
+    best = None
+    for e in entries or ():
+        if e.get("method") not in keys:
+            continue
+        st = e.get("stratum") or {}
+        if all(_field(rec, k) == v for k, v in st.items()):
+            if best is None or len(st) > len(best.get("stratum") or {}):
+                best = e
+    return best
+
+
+_SHOWN: dict[bytes, dict[str, Any]] = {}
+
+
+def accuracy(entries: Iterable[dict[str, Any]], method: dict[str, Any],
+             record: dict[str, Any] | None) -> dict[str, Any]:
+    """`described.accuracy`: `{measured: False}`, or `{measured: True, r,
+    low, high, units, scored, stratum}` — R and its bootstrap bounds as
+    fractions in [0, 1] (floats; `low`/`high` None below two units), the
+    sampled units, the scoring date, the stratum the record took, and `text`,
+    what the page reads: "accuracy 80.9 % (79.6–82.1 %, 221 units)" or
+    "accuracy not measured" (one decimal, half to even, as `shown`). The
+    interval is a pure function of the entry, computed once per process
+    (10,000 resamples) and kept by the entry's seed."""
+    e = entry_for(entries, method, record)
+    if e is None or r(e) is None:
+        return {"measured": False, "text": "accuracy not measured"}
+    got = _shown_of(e)
+    return dict(got, stratum=dict(got["stratum"]))
+
+
+def _shown_of(e: dict[str, Any]) -> dict[str, Any]:
+    key = seed_of(e)
+    got = _SHOWN.get(key)
+    if got is None:
+        iv, rv, n = interval(e), r(e), len(e["units"])
+        text = (f"accuracy {pct(rv)} %" + (f" ({pct(iv[0])}–{pct(iv[1])} %" if iv else " (")
+                + f"{', ' if iv else ''}{n} unit{'s' if n != 1 else ''})")
+        got = {"measured": True, "r": float(rv), "text": text,
+               "low": float(iv[0]) if iv else None, "high": float(iv[1]) if iv else None,
+               "units": n, "scored": e["scored"], "stratum": dict(e["stratum"])}
+        _SHOWN[key] = got
+    return got
+
+
+def warm(entries: Iterable[dict[str, Any]]) -> int:
+    """Every entry's `accuracy` computed now, so no ask pays its interval
+    (~1 s for 221 units, the 09 §9.3 HMAC stream): the web's start warm
+    (`web.prewarm_counts`). Returns how many entries were warmed."""
+    n = 0
+    for e in entries or ():
+        if r(e) is not None:
+            _shown_of(e)
+            n += 1
+    return n
