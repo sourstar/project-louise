@@ -242,7 +242,7 @@ def test_the_family_adopts_the_new_weights_in_place(nemo, capsys):
     assert body["space_id"] == new.space_id and body["encoder_weights"] == now
     # the own bundle: re-keyed in place, its vectors renamed (the same bytes), verifying
     state = root / NAME / "state"
-    heads = sorted((state / "bundles").rglob(bd.HEADER))
+    heads = sorted(p for p in (state / "bundles").rglob(bd.HEADER) if f"/{rf.ASIDE}/" not in str(p))
     assert len(heads) == 1
     d = heads[0].parent
     header, _rows, _poss, bid = vec.read(d)
@@ -257,7 +257,7 @@ def test_the_family_adopts_the_new_weights_in_place(nemo, capsys):
     from app.share import coverage as cov
     assert rows == [(bid, cov.shard_id(new, "lang=en/00001"))], "the own row follows; the other's goes"
     assert pin == new.space_id
-    aside = state / rf.ASIDE / old.collection_id.split(":", 1)[1] / "state" / "bundles"
+    aside = state / "bundles" / rf.ASIDE / old.collection_id.split(":", 1)[1]
     assert (aside / nemo["theirs"][1].relative_to(state / "bundles")).is_dir()
     # the CPU reference: copied, never linked, the store's key its own
     from app.hold import cpu_reference as files
@@ -320,9 +320,146 @@ def test_a_bundle_move_interrupted_between_its_renames_is_finished(nemo, monkeyp
         reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
     monkeypatch.setattr(reweigh, "_move", real)
     reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
-    heads = sorted((root / NAME / "state" / "bundles").rglob(bd.HEADER))
+    heads = sorted(p for p in (root / NAME / "state" / "bundles").rglob(bd.HEADER) if f"/{rf.ASIDE}/" not in str(p))
     assert len(heads) == 1
     vec.read(heads[0].parent)                                # whole and verifying
+
+
+def _two_devices(monkeypatch, far: Path):
+    """Everything under `far` on a second device, as /bundles is on the node
+    (tank/apps/louise-bundles, while state/ is on ssd3): `rf._device` answers
+    so, and `os.replace` refuses across, as the kernel does (EXDEV)."""
+    import errno
+    import os
+    far = Path(os.path.realpath(far))
+
+    def dev_of(p) -> int:
+        q = Path(p)
+        if os.path.islink(q):                    # a rename moves the link: its folder's device
+            q = q.parent
+        while not q.exists():
+            q = q.parent
+        return 2 if Path(os.path.realpath(q)).is_relative_to(far) else 1
+    real = os.replace
+
+    def replace(src, dst):
+        if dev_of(src) != dev_of(Path(dst).parent):
+            raise OSError(errno.EXDEV, "Invalid cross-device link", str(src), None, str(dst))
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(rf, "_device", dev_of)
+
+
+def _bundles_linked(nemo, tmp_path) -> Path:
+    """gb's state/bundles moved to another folder and linked, as the node's
+    is (state/bundles -> /bundles/<collection>)."""
+    import os
+    import shutil
+    state = nemo["root"] / NAME / "state"
+    far = tmp_path / "bundles-dataset" / NAME
+    far.parent.mkdir(parents=True)
+    shutil.move(str(state / "bundles"), str(far))
+    os.symlink(far, state / "bundles")
+    return far
+
+
+def test_bundles_on_another_dataset_are_re_keyed_and_set_aside_on_it(nemo, tmp_path, monkeypatch, capsys):
+    """München, 2026-12-14: the first real refit stopped at EUR-Lex5's first
+    bundle — its old header set aside from /bundles (tank) into
+    state/.replaced (ssd3), a rename across devices. The set-aside is now
+    inside the bundles directory, on its own device."""
+    root, old = nemo["root"], nemo["old"]
+    far = _bundles_linked(nemo, tmp_path)
+    own_dir = far / nemo["own"][1].relative_to(root / NAME / "state" / "bundles")
+    parquet = (own_dir / bd.VECTORS).read_bytes()
+    _two_devices(monkeypatch, tmp_path / "bundles-dataset")
+    assert _refit_weights(nemo, "--dry-run") == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert f"{NAME}: bundles" in out and "bundles-dataset" in out, "the dry run names the bundles' dataset"
+    assert _refit_weights(nemo) == 0, capsys.readouterr()
+    _, new = col.resolve(root, NAME)
+    heads = sorted(p for p in far.rglob(bd.HEADER) if f"/{rf.ASIDE}/" not in str(p))
+    assert len(heads) == 1
+    header, _rows, _poss, _bid = vec.read(heads[0].parent)
+    assert header["collection"] == new.collection_id
+    assert (heads[0].parent / bd.VECTORS).read_bytes() == parquet
+    hexo = old.collection_id.split(":", 1)[1]
+    kept = far / rf.ASIDE / hexo
+    assert (kept / nemo["theirs"][1].relative_to(root / NAME / "state" / "bundles") / bd.HEADER).is_file()
+    assert (kept / nemo["own"][1].relative_to(root / NAME / "state" / "bundles") / bd.HEADER).is_file()
+    assert not (root / NAME / "state" / rf.ASIDE / hexo / "state" / "bundles").exists()
+    assert (root / NAME / "state" / "bundles").is_symlink(), "the link stays the link"
+
+
+def test_the_refit_stopped_at_a_cross_device_set_aside_is_finished_by_a_rerun(nemo, tmp_path, monkeypatch, capsys):
+    """München's node exactly: the first bundle's journal entry written and
+    its new directory renamed into place, its old one (header and signature)
+    left where it was, empty folders begun at the old set-aside place; the
+    rerun with this fix finishes from there, no rollback."""
+    root = nemo["root"]
+    far = _bundles_linked(nemo, tmp_path)
+    _two_devices(monkeypatch, tmp_path / "bundles-dataset")
+    real = reweigh.bundles_aside
+    old_place = lambda base, folder: base.parent / rf.ASIDE / folder / "state" / "bundles"  # noqa: E731
+    monkeypatch.setattr(reweigh, "bundles_aside", old_place)
+    monkeypatch.setattr(reweigh, "_cross_device", lambda *a: [])      # the plan the node ran
+    with pytest.raises(CodexError, match="different file systems"):
+        reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    state = root / NAME / "state"
+    journal = [json.loads(x) for x in (state / rf.BUNDLE_JOURNAL).read_text().splitlines()]
+    assert len(journal) == 1 and (far / journal[0]["to"]).is_dir() and (far / journal[0]["from"]).is_dir()
+    assert not (state / rf.ASIDE).exists() or not any((state / rf.ASIDE).rglob("header*")), \
+        "refused before any folder was made at the old place"
+    monkeypatch.setattr(reweigh, "bundles_aside", real)
+    m = reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    assert m["done"]
+    _, new = col.resolve(root, NAME)
+    heads = sorted(p for p in far.rglob(bd.HEADER) if f"/{rf.ASIDE}/" not in str(p))
+    assert len(heads) == 1 and vec.read(heads[0].parent)[0]["collection"] == new.collection_id
+    assert not (far / journal[0]["from"]).exists()
+    assert (far / rf.ASIDE / m["members"][NAME]["aside"] / journal[0]["from"] / bd.HEADER).is_file()
+
+
+def test_a_bundle_on_another_device_than_its_set_aside_is_refused_by_the_plan(nemo, monkeypatch, capsys):
+    state = nemo["root"] / NAME / "state"
+    one = nemo["own"][1]
+    real = rf._device
+    monkeypatch.setattr(rf, "_device", lambda p: 7 if Path(p) == one else real(p))
+    assert _refit_weights(nemo, "--dry-run") == 2
+    out = capsys.readouterr().out
+    assert "1 bundle(s) under state/bundles are on another file system" in out
+    assert str(one.relative_to(state / "bundles")) in out
+
+
+def test_a_set_aside_across_devices_is_refused_before_any_folder_is_made(tmp_path, monkeypatch):
+    src = tmp_path / "far" / "b"
+    src.mkdir(parents=True)
+    dst = tmp_path / "near" / ".replaced" / "x" / "b"
+    _two_devices(monkeypatch, tmp_path / "far")
+    with pytest.raises(CodexError, match="different file systems"):
+        rf._aside(src, dst)
+    assert src.is_dir() and not (tmp_path / "near").exists()
+
+
+def test_a_bundle_the_walk_cannot_reach_is_refused_by_the_plan(nemo, tmp_path, monkeypatch, capsys):
+    """A space directory linked to yet another dataset: its bundles are
+    below a link the walk does not follow, and their vectors' rename into
+    the new space's directory could not happen; refused before any write."""
+    import os
+    import shutil
+    state = nemo["root"] / NAME / "state"
+    seg = nemo["own"][1].relative_to(state / "bundles").parts[0]
+    elsewhere = tmp_path / "third" / seg
+    elsewhere.parent.mkdir()
+    shutil.move(str(state / "bundles" / seg), str(elsewhere))
+    os.symlink(elsewhere, state / "bundles" / seg)
+    _two_devices(monkeypatch, tmp_path / "third")
+    before = {str(p): p.read_bytes() for p in nemo["root"].rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo, "--dry-run") == 2
+    assert "link(s) inside state/bundles (first: " in capsys.readouterr().out
+    assert _refit_weights(nemo) == 2
+    after = {str(p): p.read_bytes() for p in nemo["root"].rglob("*") if p.is_file() and p.name != "lock"}
+    assert after == before
 
 
 def test_without_the_node_key_it_is_refused_before_anything(nemo, monkeypatch, capsys):
