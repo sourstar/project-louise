@@ -117,6 +117,47 @@ def test_the_carry_takes_what_it_can_prove_and_says_what_it_leaves(pair, monkeyp
     assert again["cpu-reference"]["present"] == 1 and again[archive.IDS_DIR]["present"] == len(held)
 
 
+def test_the_run_the_source_holds_travels_with_the_manifest(pair):
+    """München, 2026-12-14: wikipedia.next, carried `--rebuilt` from a
+    wikipedia an update had moved to 20261101, read its Codex's first run,
+    whose dumps the corpus no longer held — the supersede pass found nothing
+    and the build would have read nothing. The manifest was discovered in the
+    run its source holds: the target holds that run from the carry on, and a
+    rerun of a carry finished before this records it."""
+    import json
+
+    from app.hold import origin_run as orun
+    from app.hold import update_state
+    root, _corpus, w6, w5, _kept, _other = pair
+    moved = "20261101"
+    assert moved > wiki_runs.FIRST
+    update_state.write(root, "wikipedia", {"collection_id": w6.collection_id, "period": "2099-01", "run": moved,
+                                           "from": {"snapshot": None, "run": wiki_runs.FIRST}, "step": "done",
+                                           "moved": True})
+    assert orun.current_run(root, "wikipedia", w6) == moved
+    assert orun.current_run(root, "wikipedia.next", w5) == wiki_runs.FIRST, "its Codex's first run alone"
+    said: list[str] = []
+    plan = carry_mod.carry(root, "wikipedia", "wikipedia.next", rebuilt=True, apply=False, log=said.append)
+    assert plan["run"] == moved and any(f"the run it holds, {moved}" in m for m in said)
+    assert orun.current_run(root, "wikipedia.next", w5) == wiki_runs.FIRST, "a dry run writes nothing"
+    carry_mod.carry(root, "wikipedia", "wikipedia.next", rebuilt=True, apply=True, copy=True, log=lambda m: None)
+    marker = root / "wikipedia.next" / "state" / carry_mod.MARKER
+    assert json.loads(marker.read_text())["run"] == moved
+    assert orun.current_run(root, "wikipedia.next", w5) == moved
+    assert collections_mod.by_name("wikipedia.next").snapshot == moved, "the loader, the build and discovery"
+    # a carry finished before the run was recorded: a rerun records it
+    held = json.loads(marker.read_text())
+    del held["run"]
+    marker.write_text(json.dumps(held, sort_keys=True))
+    assert orun.current_run(root, "wikipedia.next", w5) == wiki_runs.FIRST
+    carry_mod.carry(root, "wikipedia", "wikipedia.next", rebuilt=True, apply=True, copy=True, log=lambda m: None)
+    assert orun.current_run(root, "wikipedia.next", w5) == moved
+    # only a finished carry INTO this Codex says it
+    for other in ({**held, "run": moved, "done": False}, {**held, "run": moved, "to": w6.collection_id}):
+        marker.write_text(json.dumps(other, sort_keys=True))
+        assert orun.carried_run(root, "wikipedia.next", w5) is None
+
+
 def test_the_scan_cursors_travel_with_the_manifest_when_the_parser_did_not_move(pair):
     """Corpus-relative keys on (mtime, size), valid with the manifest they
     stand beside: carried, the target's first scan re-enumerates nothing."""
