@@ -444,13 +444,16 @@ class Carried:
 
 
 def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
-            signer: str | Callable[[], str | None] | None, loads_wanted: int) -> Carried | None:
+            signer: str | Callable[[], str | None] | None, loads_wanted: int,
+            mine: bool = False) -> Carried | None:
     """The run's measurements this collection's gate may carry (see
     CARRIED_FILE), or None: the gate measures them itself. `loads_wanted`:
     the fresh loads this collection's own gate would make (NEAR_LOADS where
     its runner can reload the model, else 1). One with counted park cycles is
     preferred. `signer` may be a callable, asked only once a statement of
-    the run is found in another collection."""
+    the run is found in another collection. `mine`: this collection's own
+    statement counts too, first — a CHECK's calibration (`run_check.
+    check_answers`) asks the run its gate measured, never a new one."""
     if signer is None:
         return None
     who: list[str | None] = []
@@ -460,7 +463,7 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
             who.append(signer() if callable(signer) else signer)
         return who[0]
     found: list[Carried] = []
-    for other in _others(root, name):
+    for other in ([name] if mine else []) + _others(root, name):
         p = path_for(root, other, run_id, role)
         if not p.is_file():
             continue

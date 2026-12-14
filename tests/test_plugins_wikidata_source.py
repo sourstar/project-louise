@@ -972,30 +972,36 @@ def test_a_chunk_is_written_byte_for_byte_without_its_second_copy(tmp_path):
     assert (tmp_path / "e1").read_bytes() == (tmp_path / "e2").read_bytes()
 
 
-def test_the_writer_holds_one_window_beside_the_chunk_not_a_second_chunk():
+def test_the_writer_holds_one_window_beside_the_chunk_not_a_second_chunk(tmp_path):
     """Measured in a fresh process (Arrow's high-water is per process): 20,000
     rows of 10 KB, ~192 MiB held. The serial table's write peaks at about
-    twice that; the streamed one at the chunk and one window."""
+    twice that; the streamed one at the chunk and one window.
+
+    The 192 MiB file goes under the test's own tmp_path and is gone as
+    soon as it is written (only the memory is measured): in
+    `tempfile.mkdtemp()` it outlived every run, 384 MiB a run (2026-12-13:
+    386 such directories, 12.7 GB, filled a container's disk mid-suite)."""
     import subprocess
     import sys
     code = """
-import os, tempfile, pathlib, sys
+import os, pathlib, sys
 import pyarrow as pa
 from app.plugins.wikidata import pack
 tables = [pa.Table.from_pylist([{"index": k*1000+i, "id": "Q1", "kind": "item", "native_id": "1", "modified": "x",
           "lastrevid": 7, "pruned": False, "line": os.urandom(10_000)} for i in range(1000)], schema=pack.SCHEMA)
           for k in range(20)]
 held = pa.total_allocated_bytes()
-out = pathlib.Path(tempfile.mkdtemp()) / "x.parquet"
+out = pathlib.Path(sys.argv[2]) / (sys.argv[1] + ".parquet")
 if sys.argv[1] == "serial":
     pack._write_chunk(pack._as_serial_table(tables), out)
 else:
     pack._write_slices(tables, out)
+out.unlink()
 print(held, pa.default_memory_pool().max_memory())
 """
     peaks = {}
     for how in ("serial", "streamed"):
-        got = subprocess.run([sys.executable, "-c", code, how], capture_output=True, text=True, timeout=120,
+        got = subprocess.run([sys.executable, "-c", code, how, str(tmp_path)], capture_output=True, text=True, timeout=120,
                              cwd=str(Path(__file__).resolve().parents[1]), check=False)
         assert got.returncode == 0, got.stderr
         held, peak = map(int, got.stdout.split())

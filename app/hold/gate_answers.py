@@ -135,6 +135,10 @@ class Session:
     served: int = 0
     asked: int = 0
     suspended: int = 0
+    #: this thread's answers that found one already kept for the same request:
+    #: byte for byte the same, or not (a check's tripwire, `run_check.check_answers`)
+    same: int = 0
+    differed: int = 0
 
     def lookup(self, inputs: Sequence[Any], *, api: str, window: int | None,
                model: str = "") -> list[list[float]] | None:
@@ -150,15 +154,29 @@ class Session:
     def record(self, inputs: Sequence[Any], vectors: Sequence[Sequence[float]], runs: set, *,
                api: str, window: int | None, model: str = "") -> None:
         """Kept only when this request's every answer came from the session's
-        run, whole and finite."""
-        if threading.get_ident() == self.thread:
+        run, whole and finite. One that finds an answer already kept for the
+        same request is compared with it, byte for byte (`same`, `differed`):
+        the first kept still wins."""
+        mine = threading.get_ident() == self.thread
+        if mine:
             self.asked += 1
         if (runs != {self.run_id} or len(vectors) != len(inputs)
                 or any(not v or not all(math.isfinite(x) for x in v) for v in vectors)):
             return
+        key = request_key(inputs, api=api, window=window, model=model)
+        if mine:
+            try:
+                before = (_run_dir(self.root, self.run_id) / f"{key}.bin").read_bytes()
+            except OSError:
+                before = None
+            if before is not None:
+                if before == _pack(vectors):
+                    self.same += 1
+                else:
+                    self.differed += 1
+                return
         try:
-            write(self.root, self.run_id, request_key(inputs, api=api, window=window, model=model),
-                  vectors)
+            write(self.root, self.run_id, key, vectors)
         except OSError:          # an answer not kept is asked again: never a gate's failure
             pass
 

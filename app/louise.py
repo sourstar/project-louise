@@ -7208,7 +7208,7 @@ def run_check(a):
     snapshot = _latest_snapshot(a.root, name, a.snapshot)
     seed = bytes.fromhex(a.seed) if a.seed else os.urandom(32)
 
-    reference = embed = None
+    reference = embed = recipe = None
     if codex.space is not None:
         # an annotations collection (02 §2.10) has no space: no reference,
         # nothing to embed, and its plan names no check that would
@@ -7220,6 +7220,15 @@ def run_check(a):
             embed = _checking_embed(a.root, name, codex, recipe)
         except emb.GateDeferred:
             pass
+    # `calibration` asks the run its own gate measured exact through the
+    # answers that gate kept, after a tripwire asked now (run_check.check_answers)
+    calibration_answers = None
+    if embed is not None and recipe is not None:
+        from app import run_check as _run_check
+
+        def calibration_answers(root=a.root, name=name, codex=codex, recipe=recipe):
+            return _run_check.check_answers(root, name, codex, recipe,
+                                            log=lambda m: print(m, file=sys.stderr))
 
     # the run the snapshot's records were read from: an origin naming a unit
     # by the origin's own key is resolved in it (09 §9.5, amended 2026-11-17)
@@ -7241,6 +7250,7 @@ def run_check(a):
         vectors_for=lambda ids: embeddings.vectors_by_chunk_id(
             ids, collection=local),
         origin_is_copy=_is_kept_copy(local, origin_dir, root=a.root, name=name),
+        calibration_answers=calibration_answers,
         log=lambda m: print(m, file=sys.stderr))
 
     written: dict[str, str] = {}
