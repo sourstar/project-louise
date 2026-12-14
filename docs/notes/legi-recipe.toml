@@ -76,8 +76,8 @@ instruction = "passage: "
 instruction = "query: "
 
 [space.encoder]
-weights = "sha256:09596cedbdf2a0d164b37083794632be55dcb2aa2abcf02fb995dfdccbecbf2c"
-label = "nvidia/Nemotron-3-Embed-1B-BF16 (c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
+weights = "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce"
+label = "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
 # [space.encoder.engine]: read on the node with `louise hold embedder run --encoder http://192.168.178.10:30286 --api vega --model vega-nemotron-3-embed-1b`; `new` holds the endpoint to it.
 
 # The ONGOING work per month, in tokens: TO MEASURE at the first month of

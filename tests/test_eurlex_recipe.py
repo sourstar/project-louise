@@ -46,8 +46,8 @@ instruction = "passage: "
 instruction = "query: "
 
 [space.encoder]
-weights = "sha256:09596cedbdf2a0d164b37083794632be55dcb2aa2abcf02fb995dfdccbecbf2c"
-label = "nvidia/Nemotron-3-Embed-1B-BF16 (c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
+weights = "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce"
+label = "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
 # [space.encoder.engine]: read on the node with `louise hold embedder run --encoder http://192.168.178.10:30286 --api vega --model vega-nemotron-3-embed-1b`; `new` holds the endpoint to it.
 '''
 
@@ -79,7 +79,7 @@ def test_the_recipe_loads_through_the_real_loader_into_a_version_11_codex():
     assert (sp.dim, sp.dtype, sp.ctx, sp.cut, sp.pooling, sp.normalise, sp.exactness, sp.epoch) == (
         2048, "f16", 8191, "tokens", "mean", True, "exact", "0")
     assert sp.query.instruction == "query: " and sp.document_instruction == "passage: "
-    assert sp.encoder.weights == "sha256:09596cedbdf2a0d164b37083794632be55dcb2aa2abcf02fb995dfdccbecbf2c"
+    assert sp.encoder.weights == "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce"
     assert sp.calibration.set == "sha256:7d06a2f6a4a773da01a517cb30571cac421753df3e30b20fca4716e5441fbf0f"
     assert dry.plugin == "eurlex" and dry.license.cls == "yellow" and \
         dry.license.terms_sha256 == "sha256:080b40b605f79a9468dc9ddb532868ee067928ffea036990e410199c7cf613db"

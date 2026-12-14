@@ -737,7 +737,8 @@ def _skipped(rel: str, oh: str) -> bool:
     (they name no id) and never its Codex (the Met's, München's dry run of
     2026-12-14)."""
     from .discard import DISCARDED
-    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"shard/{DISCARDED}/"))
+    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"state/bundles/{ASIDE}/",
+                            f"shard/{DISCARDED}/"))
             or rel in tuple(f"state/{m}" for m in _OWN) or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
 
 
@@ -1044,6 +1045,8 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> lis
         out.append((what, where(os.path.realpath(p), table)))
     for n in [name, *others]:
         add(f"{n}: state", root / n / rec.STATE)
+        if (root / n / rec.STATE / "bundles").exists():         # a link to /bundles on the node
+            add(f"{n}: bundles", root / n / rec.STATE / "bundles")
         add(f"{n}: SHARD", col.shard_dir_of(root, n))
         add(f"{n}: collection file", deposit.held_file(root, n).parent)
     _, old = col.resolve(root, name)
@@ -1383,13 +1386,30 @@ def _save(root, name: str, m: dict) -> None:
     _write_atomic(Path(root) / name / "state" / MARKER, json.dumps(m, sort_keys=True, indent=1).encode("utf-8"))
 
 
+def _device(p: Path) -> int:
+    """The device a rename from or into `p` happens on: the link's own for a
+    link (a rename moves the link), else the nearest existing ancestor's,
+    links followed."""
+    if os.path.lexists(p):
+        return os.lstat(p).st_dev
+    q = Path(p).parent
+    while not q.exists():
+        q = q.parent
+    return os.stat(q).st_dev
+
+
 def _aside(src: Path, dst: Path) -> None:
     """`src` renamed to `dst` (never deleted, never over a file); nothing to
-    do where `src` is gone and `dst` holds it."""
+    do where `src` is gone and `dst` holds it. Refused, before any directory
+    is made, where the two are on different devices: a rename cannot cross
+    them (EXDEV), and a copy is not a set-aside (München, 2026-12-14)."""
     if not src.exists() and not src.is_symlink():
         return
     if dst.exists():
         raise CodexError(f"refit: {dst} exists already; {src} is not set aside over it")
+    if _device(src) != _device(dst):
+        raise CodexError(f"refit: {src} cannot be set aside in {dst}: they are on different file systems "
+                         f"({where(os.path.realpath(src))}; {where(os.path.realpath(dst.parent))})")
     dst.parent.mkdir(parents=True, exist_ok=True)
     os.replace(src, dst)
 

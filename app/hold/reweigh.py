@@ -671,7 +671,8 @@ def _move(e: dict, base: Path, ta: Path) -> None:
     """One journalled re-key, repeatable: the new directory made beside
     (header and signature written, the vectors and possession files RENAMED
     in, no byte copied), renamed into place, the old directory — its old
-    header and signature — set aside."""
+    header and signature — set aside under `ta` (`bundles_aside`: on the
+    bundles' own file system)."""
     from . import bundle as bmod
     src, dst = base / e["from"], base / e["to"]
     if not dst.is_dir():
@@ -687,7 +688,48 @@ def _move(e: dict, base: Path, ta: Path) -> None:
             raise CodexError(f"refit-weights: {e['to']}: {', '.join(missing)} neither in {e['from']} nor beside")
         os.replace(stage, dst)
     if src.exists():
-        rf._aside(src, ta / "state" / "bundles" / e["from"])
+        rf._aside(src, ta / e["from"])
+
+
+def bundles_aside(base: Path, folder: str) -> Path:
+    """Where a member's bundles are set aside: `state/bundles/.replaced/
+    <old id hex>/`, INSIDE the bundles directory. `state/bundles` is a link
+    to another dataset on the node (/bundles, tank/apps/louise-bundles), and
+    a set-aside is a rename, which no file system makes across devices: the
+    first real refit stopped there (EXDEV, München, 2026-12-14). A dot
+    directory is no space segment (app/share/members.py), as
+    contribute's `.export-*` scratch is not."""
+    return base / rf.ASIDE / folder
+
+
+def _cross_device(state: Path, m: Member, found: list[Bundle], folder: str) -> list[str]:
+    """Refusals, before the first write, for bundles the refit cannot reach:
+    one below a link inside `state/bundles` (the walk does not follow it, so
+    its bundles would be neither re-keyed nor set aside — only the link
+    `state/bundles` itself is followed), and one on another file system than
+    where it is set aside, or than where it is re-keyed to."""
+    from .codex import segment_of
+    base = state / "bundles"
+    if not base.is_dir():
+        return []
+    links = sorted(str(Path(d, x).relative_to(base)) for d, dirs, files in os.walk(base)
+                   for x in (*dirs, *files) if os.path.islink(os.path.join(d, x)))
+    if links:
+        return [f"{m.name}: {len(links)} link(s) inside state/bundles (first: {links[0]}): the refit does not "
+                f"follow them, so what they hold would be neither re-keyed nor set aside"]
+    aside, spaces = rf._device(bundles_aside(base, folder)), dict(m.spaces)
+    far = []
+    for b in found:
+        here = rf._device(base / b.rel)
+        to = [aside]
+        if b.own:
+            to.append(rf._device(base / segment_of(spaces[b.header["space_id"]]) / Path(*Path(b.rel).parts[1:])))
+        if any(d != here for d in to):
+            far.append(b.rel)
+    if not far:
+        return []
+    return [f"{m.name}: {len(far)} bundle(s) under state/bundles are on another file system than where the "
+            f"refit renames them (first: {far[0]}); a rename cannot cross devices"]
 
 
 def rekey_bundles(root: Path, name: str, m: Member, was: str, now: str, *, key, folder: str,
@@ -701,8 +743,10 @@ def rekey_bundles(root: Path, name: str, m: Member, was: str, now: str, *, key, 
     from app.share import coverage as cov
     state = root / name / "state"
     base = state / "bundles"
-    ta = state / rf.ASIDE / folder
+    ta = bundles_aside(base, folder)
     me = _me(key)
+    for why in _cross_device(state, m, bundles(state, m, was, me), folder):
+        raise _refused(why)                    # a resumed run is checked as its plan was, before a move
     done = _journal(state)
     for e in done.values():
         _move(e, base, ta)
@@ -727,7 +771,7 @@ def rekey_bundles(root: Path, name: str, m: Member, was: str, now: str, *, key, 
         _move(e, base, ta)
         moved += 1
     for b in other:
-        rf._aside(base / b.rel, ta / "state" / "bundles" / b.rel)
+        rf._aside(base / b.rel, ta / b.rel)
     inbox = base / "inbox"
     if inbox.is_dir() and not any(inbox.iterdir()):
         inbox.rmdir()
@@ -1088,6 +1132,8 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
         table.update(_space_fates(root, m.name, hits, table, spaces, key=key, refuse=refuse))
         found = bundles(state, m, proof.was, me)
         own = [b for b in found if b.own]
+        for why in _cross_device(state, m, found, rf.aside_name(root, m.name, m.old.collection_id)):
+            refuse(why)
         snaps = sorted((shard / "snapshots").glob("*.json")) if (shard / "snapshots").is_dir() else []
         per[m.name] = {
             "from": m.old.collection_id, "to": m.new.collection_id,

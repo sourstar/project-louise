@@ -1279,3 +1279,43 @@ are removed from the install body, which now names the Q4_0 alone. Their node co
 parsed by then: a YAML `concurrency_groups` tail had been appended after the JSON on 11-29, so
 LocalAI skipped them. The plain arm, the Q4_0 and the three draft GGUFs on the node are
 outside that word.
+
+## 3.5.1: the same tensors under a new header, adopted in place (2026-12-14)
+
+The operator, verbatim: "transform in place (like re-creating but without
+another copy) any nemo collection regenerating whatever checksum you need to
+regenerate to adopt seamlessly the 3.5.1 nemo embedder (same vector space as
+the old one)".
+
+- **The file:** `nemotron-3.5.1-embed-1b-f16.gguf`, sha256
+  `4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce`. It is
+  `tools/gguf_rename.py` applied to the `09596ced…ecbf2c` GGUF above. Only
+  `general.*` descriptive keys changed; the tool checks that the tensor infos
+  and data are byte for byte the old file's.
+- **The label:** "Nemotron 3.5.1 Embed 1B (the tensors of
+  nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; f16 GGUF, llama.cpp 3f8af15a;
+  vega-nemotron-3-embed-1b)". It is now the default space's
+  (app/hold/default_space.py) and the recipes' label.
+- **The refit:** `hold collection refit --weights NEW --was OLD`
+  (app/hold/reweigh.py, app/hold/refit.py), run offline on all 14 nemo
+  collections. It rewrote each Codex with its new space and collection ids,
+  then re-keyed calibration, seals, snapshots, RAGE, bundles, identity,
+  spaces and the CPU references. No vector was recomputed.
+  - First run: stopped at EUR-Lex5's first bundle with EXDEV. `state/bundles`
+    is a link to the tank dataset, and the set-aside went to ssd3. Fixed
+    (dfe42677): bundles are set aside inside the bundles directory, and the
+    plan refuses links or devices it cannot rename across.
+  - Resumed run: exit 0, peak 4.09 GB of 8. EUR-Lex5 re-keyed 813 bundles
+    (a5630843→3efb4c35) and wikidata 978 (88a8c0b0→c50f296b).
+- **The gate:** run `bd83a34c21c6b9f4…`. 16 of 16 passed, median cosine
+  1.000000, batch-invariant, met exact. Validated on eurlex5-nemo-1024,
+  gutenberg-nemo, legi_f-nemo-1024, louvre, met, met-described,
+  neuris-nemo-1024, normattiva-nemo-1024 and wikidata. gutenberg-nemo's
+  CPU reference was carried (512 vectors); the other members inherited theirs.
+- **Owed:**
+  - The four boxed roots (EUR-Lex5, NeuRIS, Normattiva, legi_F) take
+    `hold embedder cpu-reference` and the gate when they are unboxed. Their
+    seeded reference copies are in place.
+  - louvre-described waits on the describer's engine fix.
+  - The old 2.29 GB GGUF is deleted only on the operator's yes. Every YAML,
+    cod-test's included, now names the 3.5.1 file.
