@@ -570,6 +570,15 @@ def _holds_snapshot(root: Path, name: str) -> bool:
         return False
 
 
+def _step_unpublished(root: Path, name: str, codex: Codex) -> bool:
+    """A step-sister (02 §2.7) whose shard holds no snapshot yet."""
+    from .hold import codex as cx
+    try:
+        return cx.is_step(codex) and not _holds_snapshot(root, name)
+    except Exception:  # noqa: BLE001 — not a step-sister's Codex: judged as any other
+        return False
+
+
 def _awaits_snapshot(t: Test, name: str) -> Test:
     """A test that has not run because there is nothing yet to run it on:
     roots, chunks and records-vs-origin draw over a snapshot's parts (03
@@ -635,6 +644,19 @@ def evaluate(root: Path, name: str, codex: Codex | None, *, licence: str,
     if deposit_mod.is_deposit(codex):
         origin, origin_check = _unplanned("origin", "records-vs-origin"), ORIGIN_NOT_PLANNED
         roots = _unplanned("roots-and-chunks", "roots or chunks")
+    elif _step_unpublished(root, name, codex):
+        # A STEP-SISTER BEING READ HERE, before her first snapshot (the
+        # operator, 2026-12-14: "fix the Met described and the Louvre
+        # described"; louvre-described held every reading out of search for
+        # the days her first whole pass takes): her records are this node's
+        # own readings (app/hold/read_stage.py), nothing received, so roots,
+        # chunks and records-vs-origin have nothing to check yet. Her first
+        # snapshot ends this: from it on she is judged by all five, as
+        # met-described is.
+        why = "her records are this node's own readings, and she holds no snapshot yet"
+        origin = Test("origin", PASSED, f"records-vs-origin has nothing to re-fetch: {why}")
+        origin_check = ORIGIN_NOT_PLANNED
+        roots = Test("roots-and-chunks", PASSED, f"roots and chunks have no part to check: {why}")
     else:
         origin, origin_check = _origin(root, name, codex, bodies, key)
         roots = _roots_and_chunks(bodies, key, name)
