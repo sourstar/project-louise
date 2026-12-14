@@ -1,0 +1,422 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 12:00:00 +0000
+Subject: [PATCH] perf(llama-cpp): F16 weights as s8 x s8 through oneDNN
+
+On SYCL, an F16 weight's product wider than one column (a prompt, an
+embedding, a rerank) runs the f16 GEMM. Xe's matrix engines multiply
+int8 at twice their f16 rate: on an Arc Pro B70, oneDNN's s8 x s8 matmul
+with one scale per weight row and one per token, in its deterministic
+mode, took a 1B reranker's products in one forward pass at 268 / 1,036
+/ 2,060 / 3,072 tokens in 8.4 / 16.8 / 29.4 / 39.9 ms, against 11.3 /
+25.4 / 45.4 / 61.5 ms through oneMKL's f16 GEMM.
+
+llama.cpp patch 1055 sends such products, behind GGML_SYCL_W8A8=1, to
+that matmul:
+- the weight's s8 copy, with one f16 scale per row, is made from its
+  f16 bytes at its first product and kept beside the tensor (half the
+  weight's f16 size), dropped when the buffer is freed, reset or parked;
+- the activations are quantized at every product, one f32 scale per
+  token;
+- s32 sums, both scales applied to the sum, f32 out, deterministic mode;
+- one primitive per shape, kept; a shape oneDNN has only a reference
+  implementation for goes through the f16 GEMM, and the log says so;
+- no SYCL graph is recorded over it.
+GGML_SYCL_W8A8=2 leaves the FFN's down projections (ffn_down) in f16:
+their input, after the GLU, carries the widest outliers.
+
+Off by default: it changes the bytes of a model's answers, and int8
+activations with one scale per token lose precision. Whether a model
+keeps its quality this way is the model's question; the switch is there
+to measure it. A model takes it through its own environment (the model
+config's env:).
+
+Assisted-by: Claude Code
+---
+ .../patches/1055-sycl-w8a8-onednn.patch       | 374 ++++++++++++++++++
+ 1 file changed, 374 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch b/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
+new file mode 100644
+index 0000000..0738adf
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
+@@ -0,0 +1,374 @@
++ggml-sycl: F16 weights as s8 x s8 through oneDNN, behind GGML_SYCL_W8A8
++
++An F16 weight's product wider than one column reaches
++ggml_sycl_op_mul_mat_sycl and runs the f16 GEMM. Xe's matrix engines
++multiply int8 at twice their f16 rate. On an Arc Pro B70, oneDNN's s8 x
++s8 matmul with one scale per weight row and one per token, in its
++deterministic mode, took a 1B Llama reranker's products in one forward
++pass at 268 / 1,036 / 2,060 / 3,072 tokens in 8.4 / 16.8 / 29.4 / 39.9
++ms, against 11.3 / 25.4 / 45.4 / 61.5 ms through oneMKL's f16 GEMM.
++
++With GGML_SYCL_W8A8=1 such products go there:
++- the weight's s8 copy, with one f16 scale per row (d = max|w| / 127
++  rounded to f16, q = round(w / d)), is made from its f16 bytes at its
++  first product and kept beside the tensor. It is dropped when the
++  buffer is freed, reset or parked, and made again at the next product.
++  The f16 bytes stay, for one-column products (DMMV) and every other
++  reader, so the copy costs half the weight's f16 size on the device;
++- the activations are quantized at every product, with one f32 scale
++  per token (s = max|x| / 127, q = round(x / s));
++- oneDNN sums in s32, applies both scales to the sum and writes f32,
++  with set_deterministic(true). A maximum is exact in any order and each
++  rounding is a function of its inputs, so the answer is a function of
++  the inputs;
++- one primitive per shape {tokens, rows, K, ldc}, made at its first
++  product and kept (4,096 at most, then the map is cleared). A shape for
++  which oneDNN has only a reference implementation, or which it refuses,
++  goes through the f16 route, and the log says so;
++- a weight is an F16 tensor of a buffer that is not a compute buffer
++  (init_tensor gives it an extra under the switch), itself and not a
++  view, one matrix, on one device. The product is a MUL_MAT of it, with
++  f32 src1 of one matrix and no request for f32 precision on dst.
++  The copy is not made again if the weight's bytes change after its
++  first product, as for the reorder;
++- no SYCL graph is recorded over the route: it allocates the copy and
++  builds the primitive at a weight's first product.
++
++GGML_SYCL_W8A8=2 does the same, except for tensors named ffn_down: the
++input of the FFN's down projection, after the GLU, carries the widest
++outliers, and int8 with one scale per token loses most there.
++
++Off by default: the route changes the bytes of a model's answers, and
++int8 activations with one scale per token lose precision. On synthetic
++data with outliers, the products' relative error was 3.0-3.5 %, against
++2e-4 for s8 weights with f16 activations. Whether a model keeps its
++quality this way is a question for each model; the switch is there to
++measure it.
++
++test-backend-ops gains F16 MUL_MAT at 2, 81 and 268 columns of a 64 x
++256 weight, 268 columns of a 512 x 2048 weight and 76 of a 256 x 8192
++weight.
++
++The inner patch applies with patch -p1 after 1053.
++---
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index 3006980..58ae199 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -492,6 +492,11 @@ struct ggml_tensor_extra_gpu {
++   // reordered layout's [N][K/32] by the first product that needs them. Derived: dropped when the buffer is
++   // freed, reset or parked.
++   void * q8_0_dnn_scales = nullptr;
+++  // GGML_SYCL_W8A8: an F16 weight as oneDNN's s8 x s8 matmul reads it, made from its f16 bytes at its first product:
+++  // the s8 matrix [N][K] at w8a8_weights, one f16 scale a row at w8a8_scales (inside the same allocation). Derived:
+++  // dropped when the buffer is freed, reset or parked.
+++  void * w8a8_weights = nullptr;
+++  void * w8a8_scales  = nullptr;
++ };
++ 
++ extern int g_ggml_sycl_use_level_zero_api;
++@@ -610,8 +615,11 @@ struct ggml_backend_sycl_context {
++         bool ok = false;  // false: oneDNN has only a reference implementation for it, or refused it
++         dnnl::matmul prim;
++         dnnl::memory::desc src_md, wei_md, scales_md, dst_md, scratchpad_md;
+++        dnnl::memory::desc src_scales_md;  // GGML_SYCL_W8A8's, one f32 scale a token
++     };
++     std::map<std::array<int64_t, 4>, q8_0_dnn_matmul> q8_0_dnn_matmuls;
+++    // GGML_SYCL_W8A8: the same, for the s8 x s8 products of F16 weights
+++    std::map<std::array<int64_t, 4>, q8_0_dnn_matmul> w8a8_matmuls;
++     dnnl::stream stream_dnnl(int device, int _stream) {
++         auto q = stream(device, _stream);
++         return stream_dnnl(q);
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 5dc337f..8334575 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -196,6 +196,12 @@ int g_ggml_sycl_q8_1_input_sum = 0;  // q8_1's block sum: 0 that of the rounded
++ // with the s8 weights and their f16 scales (weights decompression), in deterministic mode, instead of dequantizing all
++ // the weights to f16 at every product for the f16 GEMM. Off by default: it changes the bytes of a model's answers.
++ int g_ggml_sycl_q8_0_dnn = 0;
+++// GGML_SYCL_W8A8=1: an F16 weight's product that reaches ggml_sycl_op_mul_mat_sycl() (more than one column) goes to
+++// oneDNN's s8 x s8 matmul in deterministic mode: the weight as s8 with one f16 scale a row, made once from its f16
+++// bytes and kept beside them; the activations as s8 with one f32 scale a token, made at every product. 2: the same,
+++// except the FFN's down projections (`ffn_down`), whose input after the GLU carries the widest outliers. Off by
+++// default: it changes the bytes of a model's answers, and a weight's s8 copy adds half its f16 size on the device.
+++int g_ggml_sycl_w8a8 = 0;
++ 
++ #if GGML_SYCL_DNNL
++ // ask oneDNN which matmul it picks for a small f16 problem
++@@ -508,6 +514,7 @@ static void ggml_check_sycl() try {
++         g_ggml_sycl_graph_execs = std::max(1, ggml_sycl_get_env("GGML_SYCL_GRAPH_EXECS", 4));
++         g_ggml_sycl_q8_1_input_sum = ggml_sycl_get_env("GGML_SYCL_Q8_1_INPUT_SUM", 0);
++         g_ggml_sycl_q8_0_dnn = ggml_sycl_get_env("GGML_SYCL_Q8_0_DNN", 0);
+++        g_ggml_sycl_w8a8 = std::clamp(ggml_sycl_get_env("GGML_SYCL_W8A8", 0), 0, 2);
++         g_ggml_sycl_xmx_gather_types = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_TYPES", GGML_SYCL_XMX_GATHER_TYPES_DEFAULT);
++         g_ggml_sycl_mmid_sched = ggml_sycl_get_env("GGML_SYCL_MMID_SCHED", GGML_SYCL_MMID_SCHED_DEVICE) & 3;
++         g_ggml_sycl_xmx_gather_shapes = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_SHAPES", GGML_SYCL_XMX_GATHER_SHAPES_DEFAULT);
++@@ -640,8 +647,10 @@ static void ggml_check_sycl() try {
++ #endif
++ #if GGML_SYCL_DNNL
++         GGML_LOG_INFO("  GGML_SYCL_Q8_0_DNN: %d\n", g_ggml_sycl_q8_0_dnn);
+++        GGML_LOG_INFO("  GGML_SYCL_W8A8: %d\n", g_ggml_sycl_w8a8);
++ #else
++         GGML_LOG_INFO("  GGML_SYCL_Q8_0_DNN: %d (no oneDNN in this build: not used)\n", g_ggml_sycl_q8_0_dnn);
+++        GGML_LOG_INFO("  GGML_SYCL_W8A8: %d (no oneDNN in this build: not used)\n", g_ggml_sycl_w8a8);
++ #endif
++         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_MAX_KV: %d\n", g_ggml_sycl_fa_onednn_max_kv);
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_MKL_FA: %d\n", g_ggml_sycl_enable_mkl_fa);
++@@ -976,14 +985,19 @@ struct ggml_backend_sycl_buffer_context {
++         }
++     }
++ 
++-    // GGML_SYCL_Q8_0_DNN's scales are derived from the weights and made again at their next product: they leave the
++-    // device with the buffer, when it is freed, reset or parked
+++    // GGML_SYCL_Q8_0_DNN's scales and GGML_SYCL_W8A8's s8 weights are derived from the weights and made again at
+++    // their next product: they leave the device with the buffer, when it is freed, reset or parked
++     void drop_derived() {
++         for (ggml_tensor_extra_gpu * extra : tensor_extras) {
++             if (extra->q8_0_dnn_scales != nullptr) {
++                 SYCL_CHECK(CHECK_TRY_ERROR(ggml_sycl_free_device(extra->q8_0_dnn_scales, *stream)));
++                 extra->q8_0_dnn_scales = nullptr;
++             }
+++            if (extra->w8a8_weights != nullptr) {
+++                SYCL_CHECK(CHECK_TRY_ERROR(ggml_sycl_free_device(extra->w8a8_weights, *stream)));
+++                extra->w8a8_weights = nullptr;
+++                extra->w8a8_scales  = nullptr;
+++            }
++         }
++     }
++ 
++@@ -1095,6 +1109,15 @@ ggml_backend_sycl_buffer_init_tensor(ggml_backend_buffer_t buffer,
++         }
++     }
++ 
+++    // GGML_SYCL_W8A8 keeps an F16 weight's s8 copy in its extra: under the switch, the F16 tensors of a buffer that is
+++    // not a compute buffer get one
+++    if (g_ggml_sycl_w8a8 && tensor->type == GGML_TYPE_F16 && tensor->extra == nullptr &&
+++        ggml_backend_buffer_get_usage(buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+++        ggml_tensor_extra_gpu * extra = new ggml_tensor_extra_gpu{};
+++        tensor->extra                 = extra;
+++        ctx->tensor_extras.push_back(extra);
+++    }
+++
++     if (ggml_is_quantized(tensor->type)) {
++         // initialize padding to 0 to avoid possible NaN values
++         size_t original_size = ggml_nbytes(tensor);
++@@ -3871,6 +3894,159 @@ static bool ggml_sycl_op_mul_mat_q8_0_dnn(ggml_backend_sycl_context & ctx, const
++ }
++ #endif
++ 
+++// GGML_SYCL_W8A8: whether an F16 weight's product that reaches ggml_sycl_op_mul_mat_sycl() goes to oneDNN's s8 x s8
+++// matmul. A weight: an F16 tensor of a buffer that is not a compute buffer (init_tensor gives it its extra under the
+++// switch), itself and not a view, one matrix, on one device; a MUL_MAT of it (MUL_MAT_ID's per-expert rows are copies
+++// that share the expert tensor's extra); src1 f32, one matrix; no request for f32 precision on dst. Its s8 copy is
+++// made from its bytes at its first product and not made again: a weight's bytes do not change after its first product.
+++static bool ggml_sycl_w8a8_wanted(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst) {
+++#if GGML_SYCL_DNNL
+++    return g_ggml_sycl_w8a8 != 0 && dst->op == GGML_OP_MUL_MAT && src0->type == GGML_TYPE_F16 &&
+++           src0->view_src == nullptr && src0->extra != nullptr && !ggml_backend_buffer_is_sycl_split(src0->buffer) &&
+++           ggml_is_contiguous(src0) && src0->ne[2] == 1 && src0->ne[3] == 1 && src1->type == GGML_TYPE_F32 &&
+++           src1->ne[2] == 1 && src1->ne[3] == 1 && dst->type == GGML_TYPE_F32 &&
+++           ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED && ggml_sycl_src1_f16_ok(dst) &&
+++           (g_ggml_sycl_w8a8 != 2 || strstr(src0->name, "ffn_down") == nullptr);
+++#else
+++    GGML_UNUSED(src0);
+++    GGML_UNUSED(src1);
+++    GGML_UNUSED(dst);
+++    return false;
+++#endif
+++}
+++
+++#if GGML_SYCL_DNNL
+++// GGML_SYCL_W8A8: dst = src0 x src1 through oneDNN's matmul with s8 on both sides, s32 accumulation and the two scales
+++// applied to the sum, in oneDNN's deterministic mode: the weight as s8 [N][K] with one f16 scale a row (round to
+++// nearest of w / d, d = max|w| / 127 rounded to f16), the activations as s8 [M][K] with one f32 scale a token
+++// (x / s, s = max|x| / 127). A maximum is exact in any order and every rounding is a function of its inputs alone, so
+++// the answer is a function of the inputs. false: not taken (oneDNN has only a reference implementation for the shape
+++// or refuses it, no device memory for the weight's copy), and the f16 route answers.
+++static bool ggml_sycl_op_mul_mat_w8a8(ggml_backend_sycl_context & ctx, const ggml_tensor * src0,
+++                                      const char * src0_dd_i, const float * src1_ddf_i, float * dst_dd_i,
+++                                      const int64_t nrows, const int64_t ncols, const int64_t ldc,
+++                                      const queue_ptr & stream) {
+++    using dt = dnnl::memory::data_type;
+++    constexpr int WG = 256;  // a work-group a row
+++
+++    auto *        extra = static_cast<ggml_tensor_extra_gpu *>(src0->extra);
+++    const int64_t K     = src0->ne[0];
+++    const int64_t N     = nrows;
+++    const int64_t M     = ncols;
+++
+++    const dnnl::engine           eng = ctx.engine_dnnl(stream);
+++    const std::array<int64_t, 4> key = { M, N, K, ldc };
+++    auto                         it  = ctx.w8a8_matmuls.find(key);
+++    if (it == ctx.w8a8_matmuls.end()) {
+++        if (ctx.w8a8_matmuls.size() >= 4096) {
+++            ctx.w8a8_matmuls.clear();  // bounded, for a long run of distinct lengths
+++        }
+++        ggml_backend_sycl_context::q8_0_dnn_matmul mm;
+++        mm.src_md        = dnnl::memory::desc({ M, K }, dt::s8, { K, 1 });
+++        mm.wei_md        = dnnl::memory::desc({ K, N }, dt::s8, { 1, K });
+++        mm.scales_md     = dnnl::memory::desc({ N }, dt::f16, { 1 });
+++        mm.src_scales_md = dnnl::memory::desc({ M, 1 }, dt::f32, { 1, 1 });
+++        mm.dst_md        = dnnl::memory::desc({ M, N }, dt::f32, { ldc, 1 });
+++        dnnl::primitive_attr attr;
+++        attr.set_scratchpad_mode(dnnl::scratchpad_mode::user);
+++        attr.set_scales(DNNL_ARG_SRC, (1 << 0) | (1 << 1), { 1, K }, dt::f32);
+++        attr.set_scales(DNNL_ARG_WEIGHTS, 1 << 1, {}, dt::f16);
+++        attr.set_deterministic(true);
+++        try {
+++            const dnnl::matmul::primitive_desc pd(eng, mm.src_md, mm.wei_md, mm.dst_md, attr);
+++            const std::string                  impl = pd.impl_info_str();
+++            if (impl.find("ref") == std::string::npos) {
+++                mm.prim          = dnnl::matmul(pd);
+++                mm.scratchpad_md = pd.scratchpad_desc();
+++                mm.ok            = true;
+++            } else {
+++                GGML_LOG_WARN(
+++                    "%s: oneDNN has only %s for %lld tokens x F16 [%lld x %lld] in s8: the f16 route answers\n",
+++                    __func__, impl.c_str(), (long long) M, (long long) N, (long long) K);
+++            }
+++        } catch (const dnnl::error & e) {
+++            GGML_LOG_WARN("%s: oneDNN refused %lld tokens x F16 [%lld x %lld] in s8 (%s): the f16 route answers\n",
+++                          __func__, (long long) M, (long long) N, (long long) K, e.what());
+++        }
+++        it = ctx.w8a8_matmuls.emplace(key, std::move(mm)).first;
+++    }
+++    const auto & mm = it->second;
+++    if (!mm.ok) {
+++        return false;
+++    }
+++
+++    // the weight's s8 copy and its scales, at its first product
+++    if (extra->w8a8_weights == nullptr) {
+++        const size_t q_bytes = GGML_PAD((size_t) (N * K), 256);
+++        int8_t *     q       = (int8_t *) ggml_sycl_malloc_device(q_bytes + N * sizeof(sycl::half), *stream);
+++        if (q == nullptr) {
+++            return false;
+++        }
+++        sycl::half *       d = (sycl::half *) (q + q_bytes);
+++        const sycl::half * w = (const sycl::half *) src0_dd_i;
+++        stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(N * WG), sycl::range<1>(WG)), [=](sycl::nd_item<1> item) {
+++            const int64_t n    = item.get_group(0);
+++            const int     t    = item.get_local_id(0);
+++            float         amax = 0.0f;
+++            for (int64_t k = t; k < K; k += WG) {
+++                amax = sycl::fmax(amax, sycl::fabs((float) w[n * K + k]));
+++            }
+++            amax                = sycl::reduce_over_group(item.get_group(), amax, sycl::maximum<float>());
+++            const sycl::half dh = (sycl::half) (amax / 127.0f);
+++            const float      df = (float) dh;
+++            const float      id = df > 0.0f ? 1.0f / df : 0.0f;
+++            for (int64_t k = t; k < K; k += WG) {
+++                q[n * K + k] = (int8_t) sycl::clamp(sycl::round((float) w[n * K + k] * id), -127.0f, 127.0f);
+++            }
+++            if (t == 0) {
+++                d[n] = dh;
+++            }
+++        });
+++        extra->w8a8_weights = q;
+++        extra->w8a8_scales  = d;
+++    }
+++
+++    // the activations in s8, one scale a token
+++    ggml_sycl_pool_alloc<int8_t> x_q(ctx.pool(), M * K);
+++    ggml_sycl_pool_alloc<float>  x_s(ctx.pool(), M);
+++    {
+++        int8_t *      xq = x_q.get();
+++        float *       xs = x_s.get();
+++        const float * x  = src1_ddf_i;
+++        stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(M * WG), sycl::range<1>(WG)), [=](sycl::nd_item<1> item) {
+++            const int64_t m    = item.get_group(0);
+++            const int     t    = item.get_local_id(0);
+++            float         amax = 0.0f;
+++            for (int64_t k = t; k < K; k += WG) {
+++                amax = sycl::fmax(amax, sycl::fabs(x[m * K + k]));
+++            }
+++            amax           = sycl::reduce_over_group(item.get_group(), amax, sycl::maximum<float>());
+++            const float s  = amax / 127.0f;
+++            const float is = s > 0.0f ? 1.0f / s : 0.0f;
+++            for (int64_t k = t; k < K; k += WG) {
+++                xq[m * K + k] = (int8_t) sycl::clamp(sycl::round(x[m * K + k] * is), -127.0f, 127.0f);
+++            }
+++            if (t == 0) {
+++                xs[m] = s;
+++            }
+++        });
+++    }
+++
+++    ggml_sycl_pool_alloc<uint8_t> scratchpad(ctx.pool());
+++    void * scratchpad_ptr = mm.scratchpad_md.get_size() > 0 ? scratchpad.alloc(mm.scratchpad_md.get_size()) : nullptr;
+++
+++    std::unordered_map<int, dnnl::memory> args;
+++    args.insert({ DNNL_ARG_SRC, dnnl::memory(mm.src_md, eng, x_q.get()) });
+++    args.insert({ DNNL_ARG_WEIGHTS, dnnl::memory(mm.wei_md, eng, extra->w8a8_weights) });
+++    args.insert({ DNNL_ARG_ATTR_SCALES | DNNL_ARG_SRC, dnnl::memory(mm.src_scales_md, eng, x_s.get()) });
+++    args.insert({ DNNL_ARG_ATTR_SCALES | DNNL_ARG_WEIGHTS, dnnl::memory(mm.scales_md, eng, extra->w8a8_scales) });
+++    args.insert({ DNNL_ARG_DST, dnnl::memory(mm.dst_md, eng, dst_dd_i) });
+++    args.insert({ DNNL_ARG_SCRATCHPAD, dnnl::memory(mm.scratchpad_md, eng, scratchpad_ptr) });
+++    mm.prim.execute(ctx.stream_dnnl(stream), args);
+++    return true;
+++}
+++#endif
+++
++ inline void ggml_sycl_op_mul_mat_sycl(
++     ggml_backend_sycl_context & ctx,
++     const ggml_tensor *src0, const ggml_tensor *src1, ggml_tensor *dst,
++@@ -3950,6 +4126,12 @@ inline void ggml_sycl_op_mul_mat_sycl(
++         return;
++     }
++ #endif
+++#if GGML_SYCL_DNNL
+++    if (row_diff == src0->ne[1] && ggml_sycl_w8a8_wanted(src0, src1, dst) &&
+++        ggml_sycl_op_mul_mat_w8a8(ctx, src0, src0_dd_i, src1_ddf_i, dst_dd_i, row_diff, src1_ncols, ldc, stream)) {
+++        return;
+++    }
+++#endif
++ 
++     // dequantize inside the GEMM instead of writing the f16 weights out and reading them back; src1
++     // goes in its own type, so there is no separate conversion pass. The A stage
++@@ -7906,6 +8088,15 @@ static bool mul_mat_uses_q8_0_dnn(int device, ggml_tensor * dst) {
++            !can_use_mul_mat_vec_q(device, src0, src1, dst) && !can_use_mul_mat_q(src0, src1, dst);
++ }
++ 
+++// Reports if ggml_sycl_mul_mat() gives this node to GGML_SYCL_W8A8's route, which makes a weight's s8 copy and its
+++// primitive at the weight's first product: past the F16 branches (wanted() leaves out a permuted, non-contiguous or
+++// batched product) and DMMV's one column.
+++static bool mul_mat_uses_w8a8(ggml_tensor * dst) {
+++    const ggml_tensor * src0 = dst->src[0];
+++    const ggml_tensor * src1 = dst->src[1];
+++    return ggml_sycl_w8a8_wanted(src0, src1, dst) && !can_use_dequantize_mul_mat_vec(src0, src1, dst);
+++}
+++
++ // Reports if ggml_sycl_mul_mat() gives this node to oneDNN. oneDNN chains the submission on events
++ // made before recording started, which SYCL graphs do not allow.
++ static bool mul_mat_uses_onednn(int device, ggml_tensor * dst) {
++@@ -8095,6 +8286,11 @@ static bool check_graph_compatibility(ggml_backend_sycl_context * ctx, ggml_cgra
++                                    ggml_op_name(node_op));
++                     return false;
++                 }
+++                if (mul_mat_uses_w8a8(node)) {
+++                    GGML_LOG_DEBUG("%s: disabling SYCL graphs due to %s using GGML_SYCL_W8A8\n", __func__,
+++                                   ggml_op_name(node_op));
+++                    return false;
+++                }
++ #ifndef GGML_SYCL_GRAPH_DNNL_SUPPORTED
++                 if (mul_mat_uses_onednn(ctx->device, node)) {
++                     GGML_LOG_DEBUG("%s: disabling SYCL graphs due to %s using oneDNN\n", __func__,
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index 17333fe..414a7fc 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -13078,6 +13078,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     }
++     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q8_0, GGML_TYPE_F32, 64, 128, 256, {1, 1}, {2, 1}));
++     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q8_0, GGML_TYPE_F32, 512, 268, 2048, {1, 1}, {1, 1}));
+++    // F16 weights past one column: oneDNN's s8 x s8 matmul under GGML_SYCL_W8A8, the f16 GEMM otherwise; a reranker's
+++    // shapes (K 2048 and the FFN's 8192), at a short and a long document
+++    for (int n : {2, 81, 268}) {
+++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 64, n, 256, {1, 1}, {1, 1}));
+++    }
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 512, 268, 2048, {1, 1}, {1, 1}));
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 256, 76, 8192, {1, 1}, {1, 1}));
++     for (ggml_type type : all_types) {
++         for (int b : {1, 7}) {
++             for (bool v : {false, true}) {
+-- 
+2.43.0
+
