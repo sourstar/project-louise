@@ -141,3 +141,31 @@ official was published from it). Every layer-2 chunk of a page without a
 table carries its vector by text hash. The superseded archive articles'
 vectors are dropped, which is a deletion and needs the operator's yes
 with its size.
+
+## Amendment: the move asks the dump pass's article rule (2026-12-14)
+
+Step 5 on the node: 21,878,243 archive articles superseded, the scan added
+21,877,657 twins. **586 degraded rows had no twin** (en 456, ru 36, de 24,
+pt 22, zh 19, fa 11, it 7, ja 7, es 4), all moved since the archive into
+`Wikipedia:` or `Portal:` (München's queries). `_superseded` asked only
+"does the run's index list this page id"; the dump pass also skips every
+page outside the article namespace. Those pages were superseded by a twin
+no scan reads. München stopped step 6 before anything was promoted.
+
+- **One article rule** (`source.py` `is_article`): the dump pass and the
+  move ask the same function, with the run's own namespaces
+  (`namespace_prefixes`, its siteinfo header) or `_SKIP_TITLE` without one.
+- **The index pack judges it once** (`stream_index` PACK_VERSION 2, column
+  `article`, from the title the index line carries). An index with no dump
+  beside it judges nothing, and nothing is superseded from it. Cost: the
+  pack's build reads titles, 6.08 s → 6.74 s per 3 M index lines (+11 %),
+  once per run and language.
+- **Revive** (`tools/wikipedia_supersede.py`): before superseding, a
+  degraded archive article whose twin the collection does not hold comes
+  back (`db.revive`: in scope, marks reset, its `degraded` row gone) when
+  the rule now keeps it in layer 1; one whose twin is merely not scanned
+  yet stays degraded ("awaiting"). An applied pass that changed anything
+  clears a staged records build (`staging/.build`), since a resumed build
+  never re-plans.
+- Tests: `tests/test_wikipedia_superseded_articles.py` (11; 6 fail on the
+  old `_superseded`).

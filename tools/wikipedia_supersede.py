@@ -31,10 +31,19 @@ searchable until then; the updated version is returned." So, two actions:
   so `--apply` is the operator's yes with the dry run's sizes.
 
 WHAT A SUPERSEDED DOCUMENT IS. A layer-1 row (native id < 10^12,
-app/plugins/wikipedia/ids.py) whose page the language's dump run lists — the
-plugin's own rule (`WikipediaSource._superseded`, the run's multistream
+app/plugins/wikipedia/ids.py) whose page the language's dump run lists AS AN
+ARTICLE (the dump pass's own rule, `source.is_article`) — the plugin's own rule (`WikipediaSource._superseded`, the run's multistream
 index through its lookup table). No dump chunk repeats an archive chunk's
 text ("<title>\\n<paragraph>"), so none of its vectors carries to the twin.
+
+REVIVE (part of the default action, 2026-12-14). A degraded archive document
+whose twin the manifest does not hold, and whose page the rule no longer
+supersedes, goes back to layer 1 (`db.revive`, as discovery revives a
+degraded unit it lists again): the rule of 2026-12-13 asked only whether the
+run's index listed the page, and 586 archive articles the run had moved into
+`Wikipedia:` or `Portal:` were degraded for a twin no scan lists — in neither
+layer, out of the records. A records build staged before the scope changed
+is planned afresh (`replan`).
 
 A stop (SIGTERM, SIGINT) finishes the batch and exits 130; a re-run finds
 what is left. ONLY A COLLECTION AT PARSER 7, and only a paused one (the
@@ -73,6 +82,12 @@ _SERVING = ("SELECT d.rowid, d.uid, d.native_id, d.lang, t.embed_done AS twin FR
             "JOIN degraded g ON g.uid = d.uid JOIN documents t ON t.uid = g.by "
             "WHERE d.rowid > ? AND d.rowid <= ? AND CAST(d.native_id AS INTEGER) < ? "
             "AND +d.in_scope = ? AND g.why = ?")
+#: degraded layer-1 rows whose twin the manifest does not hold: a rowid
+#: range, then primary-key reads (the twin's absence by its unique uid)
+_ORPHANED = ("SELECT d.rowid, d.uid, d.native_id, d.lang FROM documents d "
+             "JOIN degraded g ON g.uid = d.uid LEFT JOIN documents t ON t.uid = g.by "
+             "WHERE d.rowid > ? AND d.rowid <= ? AND CAST(d.native_id AS INTEGER) < ? "
+             "AND +d.in_scope = ? AND g.why = ? AND t.uid IS NULL")
 _BY_UID = ("embed_queue", "summaries", "doc_keys", "chunk_verification", "issues", "degraded")
 
 __all__ = ["WritersBusy", "degrade", "retire", "main"]
@@ -136,6 +151,26 @@ def superseded(con, col, plugin, *, window: int = WINDOW):
         yield got, kept
 
 
+def orphaned(con, col, plugin, *, window: int = WINDOW):
+    """`(wrongly degraded, awaiting)` per window of rowids, among the degraded
+    archive documents whose twin the manifest does not hold: wrongly degraded
+    are those the rule no longer supersedes — their page is not an article of
+    the run, so no scan lists a twin (the 586 of 2026-12-14, degraded under
+    the rule that asked only whether the index listed the page); awaiting are
+    those it still supersedes, whose twin the next scan lists."""
+    rule = plugin._superseded(dumps_of(col))
+    for lo in range(0, _top(con), window):
+        got, awaiting = [], 0
+        for r in con.execute(_ORPHANED, (lo, lo + window, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
+            nid = int(r["native_id"])
+            lang, page, _ = decode_native_id(nid)
+            if rule(lang, page):
+                awaiting += 1
+            else:
+                got.append(Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or lang))
+        yield got, awaiting
+
+
 def serving(con, *, window: int = WINDOW):
     """`(embedded, waiting)` per window of rowids: the degraded archive
     documents whose twin is embedded, and how many still answer for theirs."""
@@ -158,15 +193,42 @@ def _refuse_below_7(col, plugin) -> None:
 
 def degrade(con, col, plugin, *, apply: bool = False, window: int = WINDOW,
             stop: threading.Event | None = None, log=print) -> dict:
-    """Counts: `superseded` found (and, applied, degraded for their twin),
-    `kept` (layer 1 at parser 7); `interrupted` when `stop` ended it at a
-    window boundary. Deletes nothing."""
+    """Counts: `revived` — degraded archive documents the rule no longer
+    supersedes, put back in layer 1 (`db.revive`) — and `awaiting` (degraded,
+    twin not listed yet, still superseded); then `superseded` found (and,
+    applied, degraded for their twin), `kept` (layer 1 at parser 7);
+    `interrupted` when `stop` ended it at a window boundary. Deletes
+    nothing."""
     _refuse_below_7(col, plugin)
     t0 = time.monotonic()
-    log(f"{col.name}: archive-layer documents whose page the dump run holds, degraded for their "
-        f"twin, vectors kept{'' if apply else '  [DRY RUN]'}")
     total: Counter = Counter()
     interrupted = False
+    log(f"{col.name}: degraded archive documents with no twin whose page the run does not hold as an "
+        f"article, put back in layer 1{'' if apply else '  [DRY RUN]'}")
+    for got, awaiting in orphaned(con, col, plugin, window=window):
+        total["revived"] += len(got)
+        total["awaiting"] += awaiting
+        if apply and got:
+            now = int(time.time())
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                for t in got:
+                    db.revive(con, t.uid, at=now)
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        if stop is not None and stop.is_set():
+            interrupted = True
+            break
+    log(f"  {total['revived']:,} {'revived' if apply else 'would be revived'}, "
+        f"{total['awaiting']:,} awaiting their twin  [{(time.monotonic() - t0) / 60:.1f} min]")
+    if interrupted:
+        out = {k: total[k] for k in ("revived", "awaiting", "superseded", "kept")} | {"interrupted": True}
+        log(f"interrupted at a window boundary; a re-run takes the rest: {out}")
+        return out
+    log(f"{col.name}: archive-layer documents whose page the dump run holds, degraded for their "
+        f"twin, vectors kept{'' if apply else '  [DRY RUN]'}")
     for got, kept in superseded(con, col, plugin, window=window):
         total["superseded"] += len(got)
         total["kept"] += kept
@@ -185,9 +247,27 @@ def degrade(con, col, plugin, *, apply: bool = False, window: int = WINDOW,
         if stop is not None and stop.is_set():
             interrupted = True
             break
-    out = {"superseded": total["superseded"], "kept": total["kept"], "interrupted": interrupted}
+    out = {k: total[k] for k in ("revived", "awaiting", "superseded", "kept")} | {"interrupted": interrupted}
     log(f"{'interrupted at a window boundary; a re-run takes the rest' if interrupted else 'done'}: {out}")
     return out
+
+
+def replan(root, name: str, *, log=print) -> bool:
+    """A records build staged before the scope changed is planned afresh:
+    its plan (app/pack/build.py, pass 1) lists the documents in scope when it
+    was walked, and a resumed build never walks it again — a revived document
+    would be left out of the records, a newly degraded one built beside its
+    twin. Its parts were never promoted; the next `hold records build` cuts
+    them again, an unchanged part byte-identical (app/hold/records.py does
+    the same for a build started to another cutoff). True when one was."""
+    from app.hold import records as hold_records
+    from app.pack import build as pack_build
+    staging = hold_records._paths(root, name)[2]
+    if not (staging / pack_build.BUILD_DIR).is_dir():
+        return False
+    pack_build.clean_build_state(staging)
+    log(f"{name}: the records build staged before this change is planned afresh on its next run")
+    return True
 
 
 def _remove(con, col, batch: list[Superseded], vectors: np.ndarray, *, apply: bool) -> Counter:
@@ -313,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
             out = retire(con, col, plugin, apply=args.apply, batch=args.batch, stop=stop)
         else:
             out = degrade(con, col, plugin, apply=args.apply, stop=stop)
+            if args.apply and (out["revived"] or out["superseded"]):
+                from app import louise
+                replan(louise._default_root(), col.name)
             if args.apply and args.scan and not out["interrupted"]:
                 from app import discovery
                 scan = discovery.sync_collection(con, col, stop=stop)
