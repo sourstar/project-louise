@@ -49,6 +49,23 @@ page_props run — so its cost follows the events (a scan that added
 documents), never the rounds. Until it has caught up, `ready` says no and
 the collection's pipeline waits, as for the slice scope.
 
+ENGLISH FIRST, THE REST WHEN THEIR LENGTHS ARE KNOWN (operator, 2026-12-14:
+"You fucking start anyway from english articles, it is more than enough to
+keep the card busy until we don't know the dize of the non English
+articles"). Only the text index writes `tokens`. A scan that adds documents
+(Wikipedia at parser 7: 21.9 M dump twins) adds them with no length. An
+English article is embedded whatever its length. The non-English articles
+of an item whose length is still to come — any of its articles not yet
+text-indexed, English included — WAIT: declined for now (`embed_done = -1`,
+out of the encoder's candidates, still text-indexed), counted as `waiting`.
+The pass is redone once the text index has nothing left to do (`_lengths`:
+one indexed probe a round, only while something waits), and the waiting
+ones are then given back or declined on their lengths. Before this
+(München's preview, 2026-12-14: 501,642 of 53.4 M declined), they were
+kept on an unknown length and the choice was never made again once it was
+known. A document the text index refused (an error, its retries spent)
+never gets a length: it waits for nothing, and is kept as before.
+
 The standard for the grouping is the one Wikidata itself is: an item's
 sitelinks are its articles in each language. Measuring which article
 carries most is a length heuristic, written here so it can be revisited —
@@ -252,13 +269,41 @@ def _max_rowid(con) -> int:
     return int(con.execute("SELECT COALESCE(MAX(rowid), 0) FROM documents").fetchone()[0])
 
 
-def signature(collection, con, props: dict | None = None) -> str:
+#: is a document still waiting for the text index (its length)? The whole
+#: `idx_documents_scope` prefix but embed_done, then `error`/`retries` over
+#: the rows the prefix finds: LIMIT 1 stops at the first while the backlog
+#: lasts, and once it is empty only the refused ones are read (bounded by
+#: the errors, never by the corpus)
+_LENGTH_PENDING = ("SELECT 1 FROM documents WHERE in_scope=1 AND rdf_done IN (0, 1) AND fts_done=0 "
+                   "AND error IS NULL AND retries<? LIMIT 1")
+
+
+def _lengths(con, waiting: int) -> str | None:
+    """None when nothing waits for a length (no query: the common round);
+    "pending" while the text index has work left, "known" once it has none."""
+    if not waiting:
+        return None
+    from . import config
+    return "pending" if con.execute(_LENGTH_PENDING, (config.MAX_RETRIES,)).fetchone() else "known"
+
+
+def signature(collection, con, props: dict | None = None, *, waiting: int | None = None,
+              lengths: str | None = None) -> str:
+    """What the pass is computed for. `waiting` (the documents it left
+    waiting for a length; the state's when None): while any wait, the text
+    index's backlog is part of it, so the pass is redone once that is empty."""
     from . import slice_scope
-    return json.dumps({"policy": policy(collection),
-                       "embed": list(slice_scope.embedded_slices(collection) or []) or None,
-                       "last": _max_rowid(con),
-                       "props": props if props is not None else props_signature(collection)},
-                      sort_keys=True)
+    if waiting is None:
+        waiting = int(_state(con).get("waiting") or 0)
+    if lengths is None:
+        lengths = _lengths(con, waiting)
+    out = {"policy": policy(collection),
+           "embed": list(slice_scope.embedded_slices(collection) or []) or None,
+           "last": _max_rowid(con),
+           "props": props if props is not None else props_signature(collection)}
+    if lengths is not None:
+        out["lengths"] = lengths
+    return json.dumps(out, sort_keys=True)
 
 
 def ready(con, collection) -> bool:
@@ -268,7 +313,8 @@ def ready(con, collection) -> bool:
     state = _state(con)
     if not owns_marks(collection):
         return not state.get("signature")
-    return bool(state.get("done")) and state.get("signature") == signature(collection, con)
+    return bool(state.get("done")) and state.get("signature") == signature(
+        collection, con, waiting=int(state.get("waiting") or 0))
 
 
 #: a rowid no document holds (deleted): out of every count and every choice
@@ -296,10 +342,16 @@ def columns(con) -> dict[str, np.ndarray]:
     lang = np.full(top + 1, ABSENT, dtype=np.int8)
     page = np.zeros(top + 1, dtype=np.int32)
     tokens = np.zeros(top + 1, dtype=np.int32)
+    # its length still to come: in use, not text-indexed yet, and not refused
+    # by the text index (`_LENGTH_PENDING`'s rows)
+    pending = np.zeros(top + 1, dtype=bool)
+    from . import config
     cursor = 0
     while True:
-        rows = con.execute("SELECT rowid, native_id, tokens, in_scope FROM documents WHERE rowid > ? "
-                           "ORDER BY rowid LIMIT ?", (cursor, WINDOW)).fetchall()
+        rows = con.execute("SELECT rowid, native_id, tokens, in_scope, "
+                           "(in_scope = 1 AND fts_done = 0 AND error IS NULL AND retries < ?) "
+                           "FROM documents WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                           (config.MAX_RETRIES, cursor, WINDOW)).fetchall()
         if not rows:
             break
         rid = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
@@ -316,10 +368,11 @@ def columns(con) -> dict[str, np.ndarray]:
         lw, pw = decode(np.where(ok, nid, 0))
         lang[rid] = np.where(held, np.where(ok, lw, -1), ABSENT).astype(np.int8)
         page[rid] = np.where(ok, pw, 0).astype(np.int32)
+        pending[rid] = np.fromiter((bool(r[4]) for r in rows), dtype=bool, count=len(rows))
         tokens[rid] = np.clip(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)),
                               0, np.iinfo(np.int32).max).astype(np.int32)
         cursor = int(rows[-1][0])
-    return {"lang": lang, "page": page, "tokens": tokens}
+    return {"lang": lang, "page": page, "tokens": tokens, "pending": pending}
 
 
 def _items(collection, lang: np.ndarray, page: np.ndarray, qids_for: Callable | None) -> np.ndarray:
@@ -351,7 +404,20 @@ def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.nda
     m = columns(con)
     lang, tokens = m["lang"], m["tokens"]
     qid = _items(collection, lang, m.pop("page"), qids_for)
-    selected = smart(lang, qid, tokens, english=_wiki_ids().LANG_ORDINAL["en"])
+    en = _wiki_ids().LANG_ORDINAL["en"]
+    selected = smart(lang, qid, tokens, english=en)
+    # ENGLISH FIRST: an item with an article still to be measured holds its
+    # non-English ones back (see the module's docstring)
+    pending = m.pop("pending") & (lang != ABSENT)
+    wait = np.zeros(len(lang), dtype=bool)
+    pq = np.unique(qid[pending & (qid != 0)])
+    if len(pq):
+        idx = np.nonzero((lang >= 0) & (lang != en) & (qid != 0))[0]
+        pos = np.searchsorted(pq, qid[idx])
+        pos_c = np.minimum(pos, len(pq) - 1)
+        wait[idx[(pos < len(pq)) & (pq[pos_c] == qid[idx])]] = True
+        del idx, pos, pos_c
+    selected &= ~wait
     embed = slice_scope.embedded_slices(collection)
     if embed is not None:
         by_ord = {v: k for k, v in _wiki_ids().LANG_ORDINAL.items()}
@@ -360,14 +426,15 @@ def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.nda
         selected &= np.where(lang >= 0, held[np.clip(lang, 0, len(held) - 1)], False)
     present = lang != ABSENT
     rowids = np.nonzero(present)[0]
+    waiting = int((wait & present).sum())
     selected = selected[present]
     counts = {"documents": int(len(rowids)), "selected": int(selected.sum()),
-              "declined": int((~selected).sum()),
+              "declined": int((~selected).sum()) - waiting,
+              "waiting": waiting,
               "with_item": int(((qid != 0) & present).sum()),
               "english": int(((lang == _wiki_ids().LANG_ORDINAL["en"]) & present).sum()),
-              # kept, never declined on a guess: their choice waits for the
-              # text index's length and a `--redo` (see `apply`)
-              "length_unknown": int(((tokens == 0) & present).sum())}
+              # not text-indexed yet: their items' non-English articles wait
+              "length_unknown": int(pending.sum())}
     return rowids, selected, counts
 
 
@@ -377,14 +444,9 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
     in windows; with "all" and marks left from before, they are unwound.
 
     `force` (`louise dev embed-select --apply --redo`): decided again from
-    the first rowid although nothing the signature names moved. LENGTHS ARE
-    NOT IN THE SIGNATURE: only the worker's text-index stage writes
-    `tokens`, and a document whose length was unknown when the pass ran was
-    kept (never declined on a guess) — Wikipedia at parser 7 added 21.9 M
-    dump twins with no length (München's preview, 2026-12-14: 501,642 of
-    53.4 M declined). Their choice is made once their lengths are known:
-    embedding held (`embed_mode = "off"`), the text index caught up, then
-    this (docs/notes/wikipedia-parser7-recreation.md)."""
+    the first rowid although nothing the signature names moved — by hand;
+    the waiting ones are decided again on their own once the text index is
+    done (the module's docstring)."""
     say = log or (lambda m: None)
     state = _state(con)
     smart_on = owns_marks(collection)
@@ -397,7 +459,8 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
         return {"skipped": "up to date"}
     try:
         props = props_signature(collection) if smart_on else {}
-        sig = signature(collection, con, props) if smart_on else None
+        sig = signature(collection, con, props, waiting=int(state.get("waiting") or 0)) \
+            if smart_on else None
         if smart_on:
             rowids, selected, counts = decide(collection, con, qids_for=qids_for)
         else:
@@ -448,10 +511,17 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
         moved["given_back"] += len(give_back)
         cursor = last
     if smart_on:
-        db.set_control(con, KEY, json.dumps({**state, "cursor": cursor, "done": True}))
+        # computed for what it decided: while some wait, for a text index with
+        # work left — so the first round that finds it done redoes the pass
+        waiting = int(counts.get("waiting", 0))
+        final = signature(collection, con, props, waiting=waiting,
+                          lengths="pending" if waiting else None)
+        db.set_control(con, KEY, json.dumps({**state, "signature": final, "cursor": cursor,
+                                             "done": True, "waiting": waiting}))
         say(f"embed selection (smart): {counts.get('selected', 0)} of {counts.get('documents', 0)} "
-            f"documents embedded here, {counts.get('declined', 0)} declined "
-            f"({moved['newly_declined']} newly, {moved['given_back']} given back)")
+            f"documents embedded here, {counts.get('declined', 0)} declined, "
+            f"{waiting} waiting for the text index's lengths "
+            f"({moved['newly_declined']} newly held back, {moved['given_back']} given back)")
     else:
         con.execute("DELETE FROM control WHERE key=?", (KEY,))
         # the slice scope owns the marks again: what `embed_slices` declines,
