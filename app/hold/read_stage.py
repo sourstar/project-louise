@@ -313,6 +313,15 @@ class ReadProducer:
         if chats.get(mode) and weights(chats[mode]) == mine:
             return None
         others = [m for m, chat in sorted(chats.items()) if m != mode and chat and weights(chat) == mine]
+        if others and mode == "embed":
+            # EMBED MODE READS TOO (the operator, 2026-12-14: "The system is
+            # fucking in embed mode", after "fix the Met described and the
+            # Louvre described"): it is the mode that also indexes and embeds
+            # what she reads, so her readings reach her card without a switch.
+            # The describer loads beside the encoders; the keeper makes room
+            # (model_evict), and the scheduler gives the card turns per model
+            # (app/sched.py) — a question still comes first (R1)
+            return None
         if others:
             return (f"waits for {' or '.join(others)} mode: the describer {self.model} shares its "
                     f"weights with that mode's chat model, not with {mode} mode's "
