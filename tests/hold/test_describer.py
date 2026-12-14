@@ -249,9 +249,10 @@ def test_another_load_or_a_reload_during_the_batch_defers(tmp_path):
     other = lambda: _load(weights="sha256:" + "6" * 64)          # noqa: E731
     r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=other)
     assert r.deferred == 1 and "weights" in r.why
-    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
-                     load_of=lambda: _load(engine={"name": "localai/y"}))
-    assert r.deferred == 1 and "engine" in r.why
+    # another ENGINE under the same weights is not refused here (the
+    # operator, 2026-12-06 and 2026-12-14): a new engine is a new run, and
+    # the run must have passed her read gate (`read_run.gate_passed`)
+    assert d._load_matches(_load(engine={"name": "localai/y"}), _describer().method) is None
     loads = iter([_load(), _load(run_id="sha256:" + "7" * 64)])
     r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
                      load_of=lambda: next(loads))
