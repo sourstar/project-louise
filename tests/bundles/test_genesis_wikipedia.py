@@ -79,6 +79,11 @@ def reads(monkeypatch):
 @pytest.fixture
 def collection(isolated_config, tmp_path, monkeypatch):
     monkeypatch.setattr(embeddings, "_embed_texts", _same_function_embed)
+    # parser 6's layers: the archive's articles are layer 1 whatever the run
+    # holds (parser 7 reads a page the run holds from its dump:
+    # tests/test_wikipedia_parser7.py); a Collection with no Codex parses at
+    # the registry's
+    monkeypatch.setitem(collections_mod.PLUGIN_REGISTRY, "wikipedia", wsrc._V6)
     wsrc._stream_cache.clear()
     warchive._groups.clear()
     warchive._layouts.clear()

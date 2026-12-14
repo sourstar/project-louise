@@ -281,7 +281,8 @@ def test_a_ref_tag_broken_over_a_line_is_still_a_citation(dump):
 def test_a_table_the_parser_could_not_read_keeps_its_cells_not_its_markup():
     body = ('Before.\n{| class="wikitable" style="font-size:smaller;"\n|+ Some words\n'
             '|-\n! A !! B\n|-\n| style="x" | 1 || [[Link|2]]\n|}\nAfter.')
-    assert wikitext._untable(body) == "Before.\nSome words\nA | B\n1 | [[Link|2]]\nAfter."
+    # parser 7: the third form, as a parsed table is rendered (parser 6: "A | B\n1 | [[Link|2]]")
+    assert wikitext._untable(body) == "Before.\nSome words\nA: 1; B: [[Link|2]]\nAfter."
 
 
 def test_inline_renderings():

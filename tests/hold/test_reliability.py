@@ -304,3 +304,61 @@ def test_another_author_no_index_a_stratum_alone_and_a_non_sister_are_refused():
     import dataclasses
     with pytest.raises(CodexError, match="step-sisters alone"):
         rel.of_author(met, dataclasses.replace(_sister(), step_of=None))
+
+
+# --------------------------------------------------------------------------
+# what a hit shows (05 §5.3, amended 2026-12-13: "Show accuracy beside the hit")
+
+def test_a_hit_takes_the_most_specific_stratum_its_source_record_matches():
+    m = _step()["step_of"]["method"]
+    a = rel.author_digest(m)
+    pooled = _entry(a, ((3, 1, 0), (2, 0, 1)))
+    paint = _entry(a, ((1, 1, 0), (1, 1, 0)), stratum={"extra.classification": "Paintings"})
+    paint_fr = _entry(a, ((1, 0, 0), (1, 0, 0)), stratum={"extra.classification": "Paintings", "lang": "fr"})
+    other = _entry("sha256:" + "f" * 64, ((0, 1, 0), (0, 1, 0)))
+    entries = [pooled, paint, paint_fr, other]
+    rec = {"lang": "en", "extra": {"classification": "Paintings"}}
+    assert rel.entry_for(entries, m, rec) is paint
+    assert rel.entry_for(entries, m, dict(rec, lang="fr")) is paint_fr
+    assert rel.entry_for(entries, m, {"extra": {"classification": "Prints"}}) is pooled
+    assert rel.entry_for(entries, m, None) is pooled, "no source at hand: the pooled entry alone"
+    assert rel.entry_for([paint, other], m, None) is None, "another author's entry is never borrowed"
+    assert rel.entry_for([_entry(a, stratum={"derive:period@1": "x"})], m, rec) is None, \
+        "no derivation is registered: a record matches none"
+
+
+def test_accuracy_reads_r_its_interval_and_units_and_says_not_measured_otherwise():
+    m = _step()["step_of"]["method"]
+    e = _entry(rel.author_digest(m), [[3, 1, 0]] * 5 + [[2, 2, 0]] * 5)
+    got = rel.accuracy([e], m, {})
+    assert got == {"measured": True, "r": 0.625, "low": 0.55, "high": 0.7, "units": 10,
+                   "scored": "2026-12-08", "stratum": {},
+                   "text": "accuracy 62.5 % (55.0–70.0 %, 10 units)"}
+    assert rel.shown(e) == "R 62.5 [55.0, 70.0], 10 units", "the same numbers as the CLI"
+    one = rel.accuracy([_entry(rel.author_digest(m), [[3, 1, 0]])], m, {})
+    assert one["text"] == "accuracy 75.0 % (1 unit)" and one["low"] is None
+    assert rel.accuracy([], m, {}) == {"measured": False, "text": "accuracy not measured"}
+    assert rel.accuracy([e], {"kind": "model"}, {}) == {"measured": False, "text": "accuracy not measured"}
+
+
+def test_the_met_described_golden_reads_as_the_cli_shows_it(monkeypatch):
+    e = _entry(GOLDEN["method"], GOLDEN["units"])
+    monkeypatch.setattr(rel, "keys_of", lambda method: (GOLDEN["method"],))
+    assert rel.accuracy([e], {}, {"extra": {}})["text"] == "accuracy 80.9 % (79.6–82.1 %, 221 units)"
+
+
+def test_the_webs_start_warms_every_entry_so_no_ask_pays_its_interval(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app import web
+    monkeypatch.setattr(web, "_document_counts", lambda c: ({}, 0.0))
+    monkeypatch.setattr(rel, "_SHOWN", {})
+    e = _entry(units=[[3, 1, 0]] * 5 + [[2, 2, 0]] * 5)
+    her = SimpleNamespace(name="met-described", plugin="step", acquire_enabled=False,
+                          manifest_path=tmp_path / "h", codex=SimpleNamespace(reliability=(e,)))
+    plain = SimpleNamespace(name="met", plugin="met", acquire_enabled=False, manifest_path=tmp_path / "m",
+                            codex=SimpleNamespace())
+    assert web.prewarm_counts([her, plain]) == {"met-described": ["counts", "accuracy"], "met": ["counts"]}
+    assert list(rel._SHOWN) == [rel.seed_of(e)]
+    monkeypatch.setattr(rel, "interval", lambda e: pytest.fail("the ask computed the interval again"))
+    monkeypatch.setattr(rel, "keys_of", lambda m: (e["method"],))
+    assert rel.accuracy([e], {}, {})["text"] == "accuracy 62.5 % (55.0–70.0 %, 10 units)"

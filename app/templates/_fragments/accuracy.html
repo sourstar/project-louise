@@ -1,0 +1,5 @@
+{# ACCURACY beside "described by" (05 §5.3, amended 2026-12-13; the
+   operator: "Show accuracy beside the hit, measure the probability
+   version later"): her author's measured R for the source record's
+   stratum, from her Codex's reliability index; it orders nothing. #}
+{% macro accuracy_badge(a) %}{% if a %} <span class="badge accuracy{% if not a.measured %} plate-none{% endif %}" title="{% if a.measured %}the share of this model's descriptions that a scored sample found saying what the record says{% if a.stratum %} (records with {% for k, v in a.stratum|dictsort %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}; scored {{ a.scored }}; it orders nothing{% else %}no profiling campaign has scored this model's descriptions of such records{% endif %}">{{ a.text }}</span>{% endif %}{% endmacro %}

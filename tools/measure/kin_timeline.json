@@ -1,0 +1,447 @@
+[
+ {
+  "id": "de-gov",
+  "kind": "office",
+  "text": "Who were the governors of Delaware from 1945 to 1977, in order?",
+  "window": [
+   1945,
+   1977
+  ],
+  "list": "List of governors of Delaware",
+  "anchor_names": {
+   "office": "Governor of Delaware"
+  },
+  "gold": [
+   {
+    "name": "Walter W. Bacon",
+    "start": 1941
+   },
+   {
+    "name": "Elbert N. Carvel",
+    "start": 1949
+   },
+   {
+    "name": "J. Caleb Boggs",
+    "start": 1953
+   },
+   {
+    "name": "David P. Buckson",
+    "start": 1960
+   },
+   {
+    "name": "Elbert N. Carvel",
+    "start": 1961
+   },
+   {
+    "name": "Charles L. Terry Jr.",
+    "start": 1965
+   },
+   {
+    "name": "Russell W. Peterson",
+    "start": 1969
+   },
+   {
+    "name": "Sherman W. Tribbitt",
+    "start": 1973
+   }
+  ]
+ },
+ {
+  "id": "de-chan",
+  "kind": "office",
+  "text": "List the chancellors of West Germany and Germany from 1949 to 2020 in order",
+  "window": [
+   1949,
+   2020
+  ],
+  "list": "List of chancellors of Germany",
+  "anchor_names": {
+   "office": "Chancellor of Germany"
+  },
+  "gold": [
+   {
+    "name": "Konrad Adenauer",
+    "start": 1949
+   },
+   {
+    "name": "Ludwig Erhard",
+    "start": 1963
+   },
+   {
+    "name": "Kurt Georg Kiesinger",
+    "start": 1966
+   },
+   {
+    "name": "Willy Brandt",
+    "start": 1969
+   },
+   {
+    "name": "Helmut Schmidt",
+    "start": 1974
+   },
+   {
+    "name": "Helmut Kohl",
+    "start": 1982
+   },
+   {
+    "name": "Gerhard Schröder",
+    "start": 1998
+   },
+   {
+    "name": "Angela Merkel",
+    "start": 2005
+   }
+  ]
+ },
+ {
+  "id": "it-pres",
+  "kind": "office",
+  "text": "Presidents of the Italian Republic from 1948 to 2020, in chronological order",
+  "window": [
+   1948,
+   2020
+  ],
+  "list": "List of presidents of Italy",
+  "anchor_names": {
+   "office": "President of Italy"
+  },
+  "gold": [
+   {
+    "name": "Luigi Einaudi",
+    "start": 1948
+   },
+   {
+    "name": "Giovanni Gronchi",
+    "start": 1955
+   },
+   {
+    "name": "Antonio Segni",
+    "start": 1962
+   },
+   {
+    "name": "Giuseppe Saragat",
+    "start": 1964
+   },
+   {
+    "name": "Giovanni Leone",
+    "start": 1971
+   },
+   {
+    "name": "Sandro Pertini",
+    "start": 1978
+   },
+   {
+    "name": "Francesco Cossiga",
+    "start": 1985
+   },
+   {
+    "name": "Oscar Luigi Scalfaro",
+    "start": 1992
+   },
+   {
+    "name": "Carlo Azeglio Ciampi",
+    "start": 1999
+   },
+   {
+    "name": "Giorgio Napolitano",
+    "start": 2006
+   },
+   {
+    "name": "Sergio Mattarella",
+    "start": 2015
+   }
+  ]
+ },
+ {
+  "id": "fr-pres",
+  "kind": "office",
+  "text": "Who were the presidents of the French Fifth Republic between 1959 and 2016?",
+  "window": [
+   1959,
+   2016
+  ],
+  "list": "List of presidents of France",
+  "anchor_names": {
+   "office": "President of France"
+  },
+  "gold": [
+   {
+    "name": "Charles de Gaulle",
+    "start": 1959
+   },
+   {
+    "name": "Georges Pompidou",
+    "start": 1969
+   },
+   {
+    "name": "Valéry Giscard d'Estaing",
+    "start": 1974
+   },
+   {
+    "name": "François Mitterrand",
+    "start": 1981
+   },
+   {
+    "name": "Jacques Chirac",
+    "start": 1995
+   },
+   {
+    "name": "Nicolas Sarkozy",
+    "start": 2007
+   },
+   {
+    "name": "François Hollande",
+    "start": 2012
+   }
+  ]
+ },
+ {
+  "id": "un-sg",
+  "kind": "office",
+  "text": "The secretaries-general of the United Nations since 1946, in order",
+  "window": [
+   1946,
+   2020
+  ],
+  "list": "Secretary-General of the United Nations",
+  "anchor_names": {
+   "office": "Secretary-General of the United Nations"
+  },
+  "gold": [
+   {
+    "name": "Trygve Lie",
+    "start": 1946
+   },
+   {
+    "name": "Dag Hammarskjöld",
+    "start": 1953
+   },
+   {
+    "name": "U Thant",
+    "start": 1961
+   },
+   {
+    "name": "Kurt Waldheim",
+    "start": 1972
+   },
+   {
+    "name": "Javier Pérez de Cuéllar",
+    "start": 1982
+   },
+   {
+    "name": "Boutros Boutros-Ghali",
+    "start": 1992
+   },
+   {
+    "name": "Kofi Annan",
+    "start": 1997
+   },
+   {
+    "name": "Ban Ki-moon",
+    "start": 2007
+   },
+   {
+    "name": "António Guterres",
+    "start": 2017
+   }
+  ]
+ },
+ {
+  "id": "nyc-mayor",
+  "kind": "city",
+  "text": "Mayors of New York City from 1946 to 2020 and when each took office",
+  "window": [
+   1946,
+   2020
+  ],
+  "list": "List of mayors of New York City",
+  "anchor_names": {
+   "office": "Mayor of New York City",
+   "city": "New York City"
+  },
+  "gold": [
+   {
+    "name": "William O'Dwyer",
+    "start": 1946
+   },
+   {
+    "name": "Vincent R. Impellitteri",
+    "start": 1950
+   },
+   {
+    "name": "Robert F. Wagner Jr.",
+    "start": 1954
+   },
+   {
+    "name": "John Lindsay",
+    "start": 1966
+   },
+   {
+    "name": "Abraham Beame",
+    "start": 1974
+   },
+   {
+    "name": "Ed Koch",
+    "start": 1978
+   },
+   {
+    "name": "David Dinkins",
+    "start": 1990
+   },
+   {
+    "name": "Rudy Giuliani",
+    "start": 1994
+   },
+   {
+    "name": "Michael Bloomberg",
+    "start": 2002
+   },
+   {
+    "name": "Bill de Blasio",
+    "start": 2014
+   }
+  ]
+ },
+ {
+  "id": "paris-mayor",
+  "kind": "city",
+  "text": "Who have been the mayors of Paris since the office was restored in 1977?",
+  "window": [
+   1977,
+   2020
+  ],
+  "list": "List of mayors of Paris",
+  "anchor_names": {
+   "office": "Mayor of Paris",
+   "city": "Paris"
+  },
+  "gold": [
+   {
+    "name": "Jacques Chirac",
+    "start": 1977
+   },
+   {
+    "name": "Jean Tiberi",
+    "start": 1995
+   },
+   {
+    "name": "Bertrand Delanoë",
+    "start": 2001
+   },
+   {
+    "name": "Anne Hidalgo",
+    "start": 2014
+   }
+  ]
+ },
+ {
+  "id": "berlin-mayor",
+  "kind": "city",
+  "text": "Governing mayors of Berlin from 1957 to 2001, in order",
+  "window": [
+   1957,
+   2001
+  ],
+  "list": "List of mayors of Berlin",
+  "anchor_names": {
+   "office": "Governing Mayor of Berlin",
+   "city": "Berlin"
+  },
+  "gold": [
+   {
+    "name": "Willy Brandt",
+    "start": 1957
+   },
+   {
+    "name": "Heinrich Albertz",
+    "start": 1966
+   },
+   {
+    "name": "Klaus Schütz",
+    "start": 1967
+   },
+   {
+    "name": "Dietrich Stobbe",
+    "start": 1977
+   },
+   {
+    "name": "Hans-Jochen Vogel",
+    "start": 1981
+   },
+   {
+    "name": "Richard von Weizsäcker",
+    "start": 1981
+   },
+   {
+    "name": "Eberhard Diepgen",
+    "start": 1984
+   },
+   {
+    "name": "Walter Momper",
+    "start": 1989
+   },
+   {
+    "name": "Eberhard Diepgen",
+    "start": 1991
+   },
+   {
+    "name": "Klaus Wowereit",
+    "start": 2001
+   }
+  ]
+ },
+ {
+  "id": "biden",
+  "kind": "person",
+  "text": "Timeline of the public offices Joe Biden has held",
+  "window": [
+   1972,
+   2024
+  ],
+  "list": "Joe Biden",
+  "anchor_names": {
+   "person": "Joe Biden"
+  },
+  "gold": [
+   {
+    "name": "senator",
+    "start": 1973
+   },
+   {
+    "name": "Vice President of the United States",
+    "start": 2009
+   },
+   {
+    "name": "President of the United States",
+    "start": 2021
+   }
+  ]
+ },
+ {
+  "id": "merkel",
+  "kind": "person",
+  "text": "Timeline of Angela Merkel's government offices",
+  "window": [
+   1990,
+   2021
+  ],
+  "list": "Angela Merkel",
+  "anchor_names": {
+   "person": "Angela Merkel"
+  },
+  "gold": [
+   {
+    "name": "Women and Youth",
+    "start": 1991
+   },
+   {
+    "name": "Environment",
+    "start": 1994
+   },
+   {
+    "name": "Chancellor",
+    "start": 2005
+   }
+  ]
+ }
+]

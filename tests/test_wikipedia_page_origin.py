@@ -20,10 +20,10 @@ from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import locate, page_props, stream_index
 from app.plugins.wikipedia import source as wsrc
 from app.plugins.wikipedia.ids import native_id_of
-from app.plugins.wikipedia.source import WikipediaSource, WikipediaSourceV5
+from app.plugins.wikipedia.source import WikipediaSource, WikipediaSourceV5, WikipediaSourceV6
 
 RUN = "20261001"
-V6, V5 = WikipediaSource(), WikipediaSourceV5()
+V6, V5 = WikipediaSourceV6(), WikipediaSourceV5()
 
 
 def _page(pid: int, title: str, text: str) -> str:
@@ -151,7 +151,8 @@ def test_a_page_form_origin_without_a_run_or_outside_it_is_said(corpus):
 
 def test_the_codexs_parser_decides_which_form_a_collection_writes():
     registry = collections_mod.PLUGIN_REGISTRY["wikipedia"]
-    assert registry.PARSER_VERSION == 6
+    assert registry.PARSER_VERSION == 7
+    assert collections_mod.plugin_at(registry, 6).PARSER_VERSION == 6
     assert collections_mod.plugin_at(registry, 5).PARSER_VERSION == 5
     assert collections_mod.plugin_at(registry, 5).origin_names_run is True
     assert collections_mod.plugin_at(registry, 6).origin_names_run is False

@@ -1,0 +1,45 @@
+# pair	target	kind	text — known-item queries for tools/measure/kin_coarse.py (docs/notes/kin-search.md §2).
+# Written 2026-12-13 by Claude (not a node model) from `kin_coarse draw … --seed kin-1` on the node (München:
+# met-draw.jsonl sha256 fb688cb07f1851f8…, wiki-draw.jsonl 6d0772f5f4b57a1e…). No query repeats its target's title.
+# met `content`: what the object shows, the description's distinctive words replaced. Where the description
+#   misreads the object (the piano read as a roof, the hammam clogs as a container, the buckles as a belt buckle)
+#   the query is `catalogue`, about the real object, as a reader would ask.
+# wiki: drawn 20; left out are the two disambiguation pages (Q5786154, Q19655443: no entity to find) and
+#   Q5299955 (an EP with no statement but its type: nothing to write a query from). 17 remain.
+met	met:681563	content	antique book with marbled endpapers and the armorial bookplate of an admiral dated 1858
+met	met:117765	content	dark metal pin topped by a sculpted beetle
+met	met:39160	content	bronze figure seated cross-legged on a tiered lotus base
+met	met:158256	content	photograph of a laced women's undergarment shown on a wire dress form
+met	met:694237	content	eight broken shards of ancient glass vessels laid out on white
+met	met:85539	content	back of a long cream silk robe with fine vertical stripes
+met	met:22932	content	gilt ceremonial blade with an oval medallion bearing the Union flag, a trident and an anchor
+met	met:88855	content	blue velvet ankle boot with gold floral embroidery seen from behind
+met	met:321532	content	drawings of the front and back of a clay tablet covered in wedge-shaped writing
+met	met:86560	content	purple velvet gown densely embroidered in gold, seen from the back
+met	met:828241	content	painting of a red-haired woman reclining in a dark room beside an angel
+met	met:109887	catalogue	pair of eighteenth-century shoe buckles
+met	met:24811	catalogue	Florentine-style flintlock carbine by Cominazzo
+met	met:162816	catalogue	Ottoman bath clogs inlaid with mother-of-pearl
+met	met:98923	catalogue	rhinestone shoe buckles
+met	met:242029	catalogue	limestone statue of the Thracian goddess Bendis identified with Artemis
+met	met:557766	catalogue	Nina de Garis Davies facsimile of a funeral procession from an Egyptian tomb
+met	met:48741	catalogue	porcelain vase with Daoist immortals bringing longevity peaches
+met	met:501788	catalogue	Cristofori pianoforte, the oldest surviving piano
+met	met:252933	catalogue	sarcophagus corner relief of the music contest between Apollo and Marsyas
+wiki	Q1006393	relational	municipality in the Lučenec District of Slovakia described in Otto's encyclopedia
+wiki	Q4018215	relational	indie pop album by The Lucksmiths on Candle Records released between Naturaliste and First Frost
+wiki	Q26718360	descriptive	small village in County Clare in the west of Ireland
+wiki	Q61987996	relational	roll-on roll-off cargo ship built by Samsung Heavy Industries and operated by Toll Group from the Port of Melbourne
+wiki	Q4752011	relational	2009 J-pop single by Mao Abe released by Pony Canyon
+wiki	Q24077733	descriptive	country song recorded by Hank Williams about a waterfall whose water sings
+wiki	Q65073418	descriptive	hall of fame in Moscow honouring players of an Eastern European professional basketball league
+wiki	Q5516561	relational	1991 edition of the inter-provincial camogie competition
+wiki	Q48862982	relational	historic public fountain listed as heritage in the Cosme Velho neighbourhood of Rio de Janeiro
+wiki	Q887153	descriptive	Delaware governor in the 1950s who became a US senator and lost his seat to Joe Biden in 1972
+wiki	Q2062908	relational	species of bee in the genus Euryglossa
+wiki	Q3289181	relational	Argentine striker from Mar del Plata who played for Rangers, Real Betis and Boca Juniors
+wiki	Q3531915	descriptive	early Tamil silent film director and actor, a former bodybuilder, born in Pudukkottai, who died in 1942
+wiki	Q16842561	descriptive	Karlsruhe football club's first season back in the 2. Bundesliga after promotion in 2013
+wiki	Q13415102	descriptive	Italian football prize for the best central midfielder, named after a Bologna player
+wiki	Q15242530	relational	combined authority area in North West England led by mayor Steve Rotheram
+wiki	Q4419932	relational	Belgian road cyclist born in Bornem who rode the Tour de France
