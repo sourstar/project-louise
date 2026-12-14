@@ -2972,22 +2972,6 @@ def _embed_slices_view(collection, declined: int | None = None) -> dict | None:
 
 
 #: step-sisters whose slices are being counted now (`_read_grow_view`)
-_counting: set[str] = set()
-_counting_lock = threading.Lock()
-
-
-def _count_slices_job(name: str) -> None:
-    from .ask import results as ask_results
-    from .hold import read_run
-    try:
-        read_run.count_slices(ask_results._root(), name)
-    except Exception as e:  # noqa: BLE001 — a background job must not fail silently
-        print(f"counting {name}'s slices failed: {type(e).__name__}: {e}", flush=True)
-    finally:
-        with _counting_lock:
-            _counting.discard(name)
-
-
 def _read_grow_view(collection) -> dict | None:
     """A STEP-SISTER'S GROW (the operator, 2026-11-30, met-described): what
     she reads of her source — the objects on view, one photo each or all,
@@ -3015,14 +2999,8 @@ def _read_grow_view(collection) -> dict | None:
         newest = ids[-1] if ids else None
     except Exception:  # noqa: BLE001 — her source not held here: nothing to count
         source, newest = None, None
-    counting = False
-    if newest is not None and (counted is None or counted.get("snapshot") != newest):
-        with _counting_lock:
-            if collection.name not in _counting:
-                _counting.add(collection.name)
-                threading.Thread(target=_count_slices_job, args=(collection.name,), daemon=True,
-                                 name=f"count-slices-{collection.name}").start()
-        counting = True
+    from .rage import read_progress
+    counting = read_progress.count_when_stale(root, collection.name, counted, newest)
     held = getattr(collection, "slices", None)
     return {"options": read_run.grow_options(counted),
             "held": "all" if held is None or held == "all" else list(held),
@@ -4143,6 +4121,13 @@ def _collection_shelf(collection: collections_mod.Collection,
                    "extra_total": extra_total,
                    # the first count after a start still running: said, not shown as 0
                    "counting": counting}
+
+    if fetched is None:
+        # RAGE's read progress (app/rage/read_progress.py): a step-sister's
+        # figures described, against her source's figures, in the fetch row
+        from .ask import results as ask_results
+        from .rage import read_progress
+        fetched = read_progress.row(ask_results._root(), collection, int(counts["rdf_done"] or 0))
 
     if last_discover:
         freshness = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_discover["ts"]))

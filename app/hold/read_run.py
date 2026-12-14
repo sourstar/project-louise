@@ -308,6 +308,9 @@ def walk_figures(root: Path, source_name: str, snapshot_id: str,
 # what she may hold: her slices, counted, for the grow dialog
 
 SLICES_FILE = "read-slices.json"
+#: 2: records counted per record for any source (1 counted only a slice
+#: ending "/photo=first", so a source naming no slices — the Louvre — read 0)
+COUNT_VERSION = 2
 
 
 def slices_path(root: Path, name: str) -> Path:
@@ -322,12 +325,15 @@ def _count_part(shard_dir: str, plugin_name: str | None, part_slice: str, n: int
     from app.collections import PLUGIN_REGISTRY
     renditions, sliced = _hooks(PLUGIN_REGISTRY.get(plugin_name or ""))
     out: dict[str, dict[str, Any]] = {}
+    last_uid = None
     for at in _walk_part(Path(shard_dir), SimpleNamespace(slice=part_slice, n=n, path=path),
                          renditions, sliced, None, None):
         row = out.setdefault(at.slice or "all", {"figures": 0, "records": 0, "label": None})
         row["figures"] += 1
-        # a record is counted once, in the slice of its first photo
-        row["records"] += at.slice.endswith("/photo=first")
+        # a record is counted once, in the slice of its first figure walked
+        # (the Met's "/photo=first"; "all" for a source naming no slices)
+        row["records"] += at.uid != last_uid
+        last_uid = at.uid
         # the department names a slice by department only: an on-view slice
         # spans every department, and its first record's would mislabel it
         if row["label"] is None and "department=" in (at.slice or ""):
@@ -362,7 +368,7 @@ def count_slices(root: Path, name: str) -> dict[str, Any]:
             row["figures"] += v["figures"]
             row["records"] += v["records"]
             row["label"] = row["label"] or v["label"]
-    body = {"source": source, "snapshot": snapshot,
+    body = {"source": source, "snapshot": snapshot, "version": COUNT_VERSION,
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "slices": dict(sorted(total.items()))}
     dsc._write(slices_path(root, name), json.dumps(body, sort_keys=True, indent=1).encode("utf-8"))
@@ -375,6 +381,27 @@ def counted_slices(root: Path, name: str) -> dict[str, Any] | None:
         return json.loads(slices_path(root, name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def count_is_current(counted: dict[str, Any] | None, newest: str | None) -> bool:
+    """The last count still answers: made of her source's newest snapshot,
+    by this version of the counting."""
+    return (counted is not None and counted.get("snapshot") == newest
+            and counted.get("version") == COUNT_VERSION)
+
+
+def held_totals(counted: dict[str, Any] | None, held: Any) -> tuple[int, int] | None:
+    """(figures, records) of her source's newest snapshot she reads: every
+    slice where she holds "all" (or her file names none), else the slices she
+    holds. None where no count is made."""
+    if counted is None:
+        return None
+    from app import slice_scope
+    rows = counted.get("slices") or {}
+    every = held is None or held == "all"
+    want = () if every else tuple(str(x) for x in held)
+    hit = [v for k, v in rows.items() if every or slice_scope.is_held(k, want)]
+    return sum(int(v.get("figures") or 0) for v in hit), sum(int(v.get("records") or 0) for v in hit)
 
 
 def grow_options(counted: dict[str, Any] | None) -> list[dict[str, Any]]:

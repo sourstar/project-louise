@@ -351,6 +351,35 @@ def test_her_slices_are_counted_in_processes_and_offered_on_view_first_then_by_d
         "view=on/photo=first", 1, "view=on", 3)
     assert opts[3]["figures"] == 4 and opts[3]["records"] == 2
     assert [o["name"] for o in read_run.grow_options(None)] == ["view=on/photo=first", "view=on"]
+    # the card's totals (RAGE's read progress): every slice, or those held
+    assert got["version"] == read_run.COUNT_VERSION and read_run.count_is_current(got, "2026-12")
+    assert not read_run.count_is_current({**got, "version": 1}, "2026-12"), "an older count is made again"
+    figs = sum(v["figures"] for v in got["slices"].values())
+    assert read_run.held_totals(got, "all") == (figs, 4), "each object once, with its pictures"
+    assert read_run.held_totals(got, ["view=on"]) == (3, 1)
+
+
+def test_a_source_naming_no_slices_counts_each_object_once(monkeypatch, tmp_path):
+    """The Louvre names no slices: version 1 counted 0 objects (only a
+    "/photo=first" slice counted one)."""
+    from app.hold import seed
+    from app.pack import records
+    from app import parallel
+    from app.collections import PLUGIN_REGISTRY
+    parts = [SimpleNamespace(slice="all", n=1, path="shards/all/00001.jsonl.zst")]
+    recs = [_met_rec("lv:1", "822", "x", n=2), _met_rec("lv:2", "", "y", n=1)]
+    monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=parts))
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["s1"])
+    monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
+    monkeypatch.setattr(read_run.col, "name_of", lambda root, cid: "louvre")
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(
+        plugin="nothing-registered", step_of={"collection_id": "x", "snapshot": "s0"}))
+    assert "nothing-registered" not in PLUGIN_REGISTRY
+    monkeypatch.setattr(records, "iter_records", lambda path: iter(recs))
+    monkeypatch.setattr(parallel, "processes", lambda: 1)
+    got = read_run.count_slices(tmp_path, "louvre-described")
+    figs, objs = read_run.held_totals(got, "all")
+    assert objs == 2 and figs >= 2
 
 
 def test_her_slices_come_from_her_own_file_and_its_fault_raises(monkeypatch):
