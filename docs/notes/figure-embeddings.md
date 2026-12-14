@@ -153,7 +153,9 @@ VEGA tag form `image` (09's tag section).
   docs/notes/nemotron-embed.md "The transplant on the card"): image cosine to 3.5
   whole ≥ 0.9999991, own bytes, caption→image R@1 0.500 / MRR 0.611 on 42
   illustrations under both, ~0.15 s an image (median, 1,120 px). The projector is
-  `sha256:646fcaf1…dd723` (827.7 MB), the platform's for D8.
+  `sha256:646fcaf1…dd723` (827.7 MB), the platform's for D8 until 2026-12-14;
+  since then its renamed twin, Nemotron 3.5.1's `sha256:4f0eace1…a34bf` (the
+  same tensors byte for byte; §6, 2026-12-14).
 - Parity of our image vectors with NVIDIA's own code (transformers, CPU).
 - ~~Time per figure at 560 px; our engine's 0060 path on the card~~ MEASURED
   2026-12-13 (#96): D9.
@@ -248,7 +250,8 @@ VEGA tag form `image` (09's tag section).
   Not yet: the worker's stage (scheduling.md's checklist first; until then the
   command runs under `deploy/supervise-pass.sh`). Needed on the node, the
   operator's word to München: the `-figures` and `-figures-cpu` model entries
-  (the live text GGUF + projector `646fcaf1…`, the same env, `parallel:1`).
+  (the live text GGUF + projector `646fcaf1…`, the same env, `parallel:1`;
+  since 2026-12-14 Nemotron 3.5.1's two files, below).
 - 2026-12-13, step 6: the figure leg (app/retrieval.py `FIGURE_LEG`,
   `_figure_leg`; OFF). The vector leg keeps its query vector and the figure
   leg asks the `figures` table with it (IVF where built, `vector_index.
@@ -315,3 +318,22 @@ VEGA tag form `image` (09's tag section).
   read): 446 of 5,679 zips hold image members, 2,518 jpg (in 441) and 39 gif
   (in 6); no png, svg, tif, bmp or webp, so every one decodes (no fault). Not yet: `hold collection new` giving the figures side by
   itself (D8's 06 §6.6 amendment).
+- 2026-12-14, Nemotron 3.5.1 (operator: "call it 3.5.1 because that is what it
+  is, a bug fix of the 3.5"; "Rename inside, change the embedder under rule 1").
+  The live text GGUF and the projector renamed inside by tools/gguf_rename.py
+  (descriptive `general.*` keys only; every tensor's name, shape, type, offset
+  and data byte for byte, read back before the file is kept), on the node by
+  München in the operator's window:
+  - text `nemotron-3.5.1-embed-1b-f16.gguf`
+    `sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce`
+    (was 09596ced…): name "Nemotron 3.5.1 Embed 1B", version 3.5.1, base models
+    Nemotron 3 Embed 1B and Nemotron 3.5 Embed 1B (Ministral's left);
+  - projector `nemotron-3.5.1-embed-1b-mmproj-f16.gguf`
+    `sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf`
+    (was 646fcaf1…): the same name and version, base model Nemotron 3.5 Embed 1B.
+  The weights digest is the file's bytes (09 §9.3), so both moved; the held
+  Nemotron collections take the new one in place, vectors carried
+  (`hold collection refit-weights`, app/hold/reweigh.py, RULE 1). The creation
+  default (app/hold/default_space.py, both sides) and the Nemotron recipes
+  (eurlex, eurlex5, legi, met, neuris) name the new files, so a collection made
+  or re-created now is in the refit space.

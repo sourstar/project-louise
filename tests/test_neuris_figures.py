@@ -163,7 +163,7 @@ def test_the_recipe_carries_figures_and_keeps_the_shared_text_space():
     dry = col.dry_codex("neuris", recipe, platform_image=eu.PLATFORM)
     assert dry.version == 16 and dry.record_line == 3
     fi = dry.space.figures
-    assert fi.projector == "sha256:646fcaf14105f36682717792e830f7f7bfe0b2994955914d6ebcf60294bdd723"
+    assert fi.projector == "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf"
     assert fi.input["max_side"] == 1120 and fi.calibration["set"].startswith("sha256:2922d3dd")
     legal = col.dry_codex("eurlex", eu._with_engine(), platform_image=eu.PLATFORM)
     assert dry.space_id != legal.space_id
