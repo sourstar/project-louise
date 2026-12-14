@@ -730,9 +730,15 @@ def _whole_of(rel: str) -> str | None:
 
 def _skipped(rel: str, oh: str) -> bool:
     """What a sweep passes over: what the refit set aside, its own markers
-    and their temporary files (`_write_atomic`, a kill before the rename)."""
-    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/")) or rel in tuple(f"state/{m}" for m in _OWN)
-            or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
+    and their temporary files (`_write_atomic`, a kill before the rename),
+    and a DISCARDED snapshot (app/hold/discard.py: `<SHARD>/.discarded/<id>/`)
+    — kept as it was discarded, under the id it had; nothing reads it but
+    `records build --records-from-discarded`, which takes its record lines
+    (they name no id) and never its Codex (the Met's, München's dry run of
+    2026-12-14)."""
+    from .discard import DISCARDED
+    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"shard/{DISCARDED}/"))
+            or rel in tuple(f"state/{m}" for m in _OWN) or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
 
 
 def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[str, str]:

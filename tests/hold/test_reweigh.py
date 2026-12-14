@@ -181,7 +181,7 @@ def _left(root: Path, name: str, needle: str) -> list[str]:
     out = []
     for p in sorted((root / name).rglob("*")):
         rel = str(p.relative_to(root))
-        if not p.is_file() or "/.replaced/" in f"/{rel}":
+        if not p.is_file() or "/.replaced/" in f"/{rel}" or "/.discarded/" in f"/{rel}":
             continue
         if p.suffix == ".sqlite":
             named = _rows_naming(p, h)
@@ -355,3 +355,92 @@ def test_a_non_canonical_snapshot_is_spliced_through_its_parse(tmp_path):
     reweigh.splice(src, dst, lambda d: {**d, "collection_id": "y"})
     assert json.loads(dst.read_bytes()) == {"collection_id": "y", "delta": {"k": 1}, "files": {}}
     assert dst.read_bytes() == cx.canonical_json({"collection_id": "y", "delta": {"k": 1}, "files": {}})
+
+
+# ---- what München's dry run of 2026-12-14 refused (260 lines, six kinds) -----------------
+
+def _seed_the_node_kinds(f) -> dict[str, Path]:
+    """Each kind the node held, in gb: files naming only the old weights and
+    space (a run's gate statement, the scheduled check, the seeder's served
+    statement, a reference kept before the store), a discarded snapshot of
+    the old id, an update at `old-run`, and a SHARD statement carried from
+    another space of the same weights."""
+    from app.hold import envelope as env, update_state
+    root, old, was = f["root"], f["old"], f["was"]
+    state = root / NAME / "state"
+    set16 = old.space.calibration.set.split(":", 1)[-1][:16]
+    files = {
+        "gate": state / "calibration" / f"document-{'ab' * 8}.json",
+        "check": state / "calibration.json",
+        "served": state / "share" / "2026-09" / f"calibration-{set16}" / "calibration" / f"{set16}.sig.json",
+        "legacy": state / "cpu-reference" / "document" / f"{'dd' * 32}.json",
+        "discarded": col.shard_dir_of(root, NAME) / ".discarded" / "2026-07" / "snapshots" / "2026-07.json",
+    }
+    for k, path in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = {"weights": was, "space_id": old.space_id} if k != "discarded" else \
+            {"collection_id": old.collection_id, "snapshot_id": "2026-07"}
+        path.write_text(json.dumps(body), encoding="utf-8")
+    update_state.write(root, NAME, {"collection_id": old.collection_id, "period": "2026-09", "run": "20260901",
+                                    "from": {"snapshot": "2026-08", "run": "20260801"}, "step": "old-run",
+                                    "moved": True, "scan": None, "steps": {}, "failure": None, "paused": False})
+    shard = col.shard_dir_of(root, NAME)
+    sig = shard / shard_mod.calibration_paths(old.space.calibration.set)[1]
+    body = env.verify(env.CALIBRATION, json.loads(sig.read_bytes()))
+    sig.write_text(json.dumps(env.sign(env.CALIBRATION, {**body, "space_id": "sha256:" + "8d" * 32}, KEY)),
+                   encoding="utf-8")
+    return files
+
+
+def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_signed_again(nemo, capsys):
+    from app.hold import envelope as env, update_state
+    root, old = nemo["root"], nemo["old"]
+    files = _seed_the_node_kinds(nemo)
+    discarded = files["discarded"].read_bytes()
+    assert _refit_weights(nemo, "--dry-run") == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert "REFUSED" not in out
+    assert "re-pointed to the new id; the weights change nothing" in out
+    assert "a CPU reference kept under the collection's state before the node's store" in out
+    assert _refit_weights(nemo) == 0, capsys.readouterr()
+    _, new = col.resolve(root, NAME)
+    aside = root / NAME / "state" / rf.ASIDE / old.collection_id.split(":", 1)[1]
+    for k in ("gate", "check", "served", "legacy"):
+        rel = files[k].relative_to(root / NAME)
+        assert not files[k].exists() and (aside / rel).is_file(), k
+    assert files["discarded"].read_bytes() == discarded, "a discarded snapshot stays as it was discarded"
+    mk = update_state.read(root, NAME)
+    assert mk["collection_id"] == new.collection_id and mk["step"] == "old-run"
+    shard = col.shard_dir_of(root, NAME)
+    body = env.verify(env.CALIBRATION, json.loads(
+        (shard / shard_mod.calibration_paths(new.space.calibration.set)[1]).read_bytes()))
+    assert body["space_id"] == new.space_id and body["encoder_weights"] == _sha(nemo["new_file"])
+    for needle in (old.collection_id, old.space_id, nemo["was"]):
+        assert _left(root, NAME, needle) == [], needle
+
+
+@pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file"])
+def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
+    from app.hold import envelope as env, update_state
+    root, old = nemo["root"], nemo["old"]
+    if kind == "update-fetch":
+        update_state.write(root, NAME, {"collection_id": old.collection_id, "period": "2026-10", "run": "20261001",
+                                        "from": {"snapshot": "2026-09", "run": "20260901"}, "step": "fetch",
+                                        "moved": False, "scan": None, "steps": {}, "failure": None,
+                                        "paused": False})
+        why = "update of the old Codex is under way"
+    elif kind == "statement-vectors":
+        sig = col.shard_dir_of(root, NAME) / shard_mod.calibration_paths(old.space.calibration.set)[1]
+        body = env.verify(env.CALIBRATION, json.loads(sig.read_bytes()))
+        sig.write_text(json.dumps(env.sign(env.CALIBRATION, {**body, "vectors": "sha256:" + "0f" * 32}, KEY)),
+                       encoding="utf-8")
+        why = "not the member the Codex pins"
+    else:
+        (root / NAME / "state" / "something.json").write_text(json.dumps({"w": nemo["was"]}), encoding="utf-8")
+        why = "does not know what to do with it"
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo, "--dry-run") == 2
+    assert why in capsys.readouterr().out
+    assert _refit_weights(nemo) == 2
+    assert why in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
