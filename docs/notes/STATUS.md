@@ -18,6 +18,18 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-14
+
+- **DECIDED (operator): wikipedia's cdc migration first, then a Nemotron sister.** "Finish before the current
+  wikipedia collection migration to cdc for the new embeddings, so that we have in the meantime a searchable
+  collection. Then make a wikipedia Nemotron sister, smart embedding profile, cdc chunker. I expect it to share the
+  indexing." `wikipedia-nemo`: an encoder-side sister (`--sister-of wikipedia --encoder-from wikidata`), the same
+  layers, so she reads `wikipedia`'s text index; smart embedding; created once `wikipedia`'s new dump documents are
+  embedded. English ≈ 3.9–4.4 card-days; the other languages are being counted by München. Runbook step 12:
+  [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md).
+- **Images: none.** The dump holds no image files (operator: "NO FUCKING IMAGES IF THEY ARE NOT IN THE FUCKING
+  CORPUS").
+
 ### 2026-12-13
 
 - **FOUND: Wikipedia's archive layer holds no tables** (invariant 11; München, kin_timeline's gold step at

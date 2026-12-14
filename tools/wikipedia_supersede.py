@@ -56,12 +56,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import signal
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import islice
 
 import numpy as np
 
@@ -72,6 +75,8 @@ from tools.wikipedia_drop_twins import WritersBusy, _busy, _held
 
 BATCH = 50_000
 WINDOW = 200_000
+#: a walk's readers at most (`readers`): the node profile's cores bound them further
+READERS = 8
 #: layer-1 rows in scope of a window of rowids: the rowid range answers it
 #: (`+in_scope`: the scope index would filter the rest of the corpus)
 _LAYER1 = ("SELECT rowid, uid, native_id, lang FROM documents "
@@ -134,55 +139,114 @@ def _top(con) -> int:
     return con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
 
 
-def superseded(con, col, plugin, *, window: int = WINDOW):
-    """`(superseded, kept)` per window of rowids, among layer-1 rows in
-    scope: kept are those whose page the run does not hold — layer 1 at
-    parser 7."""
-    rule = plugin._superseded(dumps_of(col))
-    for lo in range(0, _top(con), window):
-        got, kept = [], 0
-        for r in con.execute(_LAYER1, (lo, lo + window, DUMP_BASE)).fetchall():
-            nid = int(r["native_id"])
-            lang, page, _ = decode_native_id(nid)
-            if rule(lang, page):
-                got.append(Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or lang))
-            else:
-                kept += 1
-        yield got, kept
+def readers() -> int:
+    """How many threads read a walk's windows: `READERS`, the machine's
+    cores and the node profile's (app/cpu_limit.py), whichever is fewest;
+    one at least — the pass runs on a stopped node, so a profile's pause
+    slows it to one reader, never to none."""
+    from app import cpu_limit
+    return cpu_limit.cap(min(READERS, os.cpu_count() or 1), cpu_limit.current(), floor=1)
 
 
-def orphaned(con, col, plugin, *, window: int = WINDOW):
-    """`(wrongly degraded, awaiting)` per window of rowids, among the degraded
-    archive documents whose twin the manifest does not hold: wrongly degraded
-    are those the rule no longer supersedes — their page is not an article of
-    the run, so no scan lists a twin (the 586 of 2026-12-14, degraded under
-    the rule that asked only whether the index listed the page); awaiting are
-    those it still supersedes, whose twin the next scan lists."""
-    rule = plugin._superseded(dumps_of(col))
-    for lo in range(0, _top(con), window):
-        got, awaiting = [], 0
-        for r in con.execute(_ORPHANED, (lo, lo + window, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
-            nid = int(r["native_id"])
-            lang, page, _ = decode_native_id(nid)
+def _walk(col, top: int, read, *, window: int, workers: int, stop: threading.Event | None = None):
+    """`read(con, lo, hi)` for each window of rowids up to `top`, yielded in
+    rowid order, read by `workers` threads, each on its own read-only
+    connection to the manifest. WAL: readers block neither each other nor
+    the caller, who applies the windows already yielded (a window's writes
+    touch only its own rows, so a window read ahead is never stale). At most
+    two windows a reader are read ahead; once `stop` is set none is started,
+    and those read ahead are dropped unyielded — a re-run reads them again.
+
+    WHY (2026-12-14, the multi-threading rule): on wikipedia.next, 44 M rows,
+    one thread read the revive walk in 11.0 min and the supersede walk in
+    6.9 min. SQLite steps without the GIL (CPython's `sqlite3`), so the
+    readers run side by side; the judging (the run's index, a lock per
+    language) is small beside the read."""
+    local = threading.local()
+    opened: list = []
+    guard = threading.Lock()
+
+    def one(lo: int):
+        con = getattr(local, "con", None)
+        if con is None:
+            con = db.read_only_connect(col)
+            local.con = con
+            with guard:
+                opened.append(con)
+        return read(con, lo, lo + window)
+
+    los = iter(range(0, top, window))
+    ahead: deque = deque()
+    pool = ThreadPoolExecutor(max(1, workers), thread_name_prefix=f"supersede[{col.name}]")
+    try:
+        for lo in islice(los, max(1, workers) * 2):
+            ahead.append(pool.submit(one, lo))
+        while ahead:
+            got = ahead.popleft().result()
+            if stop is None or not stop.is_set():
+                lo = next(los, None)
+                if lo is not None:
+                    ahead.append(pool.submit(one, lo))
+            yield got
+    finally:
+        for f in ahead:
+            f.cancel()
+        pool.shutdown(wait=True)        # a started read ends with its window: seconds
+        for con in opened:
+            con.close()
+
+
+def _row(r, lang: str | None = None) -> Superseded:
+    nid = int(r["native_id"])
+    return Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or lang or decode_native_id(nid)[0])
+
+
+def judged(col, top: int, rule, *, window: int = WINDOW, workers: int = 1,
+           stop: threading.Event | None = None):
+    """`(revive, awaiting, superseded, kept)` per window of rowids, both
+    questions of `degrade` asked of one window by one reader, so its pages
+    are read from disk once:
+      - among the degraded archive documents whose twin the manifest does
+        not hold, `revive` are those the rule no longer supersedes — their
+        page is not an article of the run, so no scan lists a twin (the 586
+        of 2026-12-14, degraded under the rule that asked only whether the
+        index listed the page) — and `awaiting` counts those it still
+        supersedes, whose twin the next scan lists;
+      - among the layer-1 rows in scope, `superseded` are those whose page
+        the run holds as an article; `kept` counts the layer-1 documents in
+        scope once the window is applied: the rest, and the revived."""
+    def read(con, lo: int, hi: int):
+        revive, awaiting = [], 0
+        for r in con.execute(_ORPHANED, (lo, hi, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
+            lang, page, _ = decode_native_id(int(r["native_id"]))
             if rule(lang, page):
                 awaiting += 1
             else:
-                got.append(Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or lang))
-        yield got, awaiting
+                revive.append(_row(r, lang))
+        gone, kept = [], 0
+        for r in con.execute(_LAYER1, (lo, hi, DUMP_BASE)).fetchall():
+            lang, page, _ = decode_native_id(int(r["native_id"]))
+            if rule(lang, page):
+                gone.append(_row(r, lang))
+            else:
+                kept += 1
+        return revive, awaiting, gone, kept + len(revive)
+    yield from _walk(col, top, read, window=window, workers=workers, stop=stop)
 
 
-def serving(con, *, window: int = WINDOW):
+def serving(col, top: int, *, window: int = WINDOW, workers: int = 1,
+            stop: threading.Event | None = None):
     """`(embedded, waiting)` per window of rowids: the degraded archive
     documents whose twin is embedded, and how many still answer for theirs."""
-    for lo in range(0, _top(con), window):
+    def read(con, lo: int, hi: int):
         got, waiting = [], 0
-        for r in con.execute(_SERVING, (lo, lo + window, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
+        for r in con.execute(_SERVING, (lo, hi, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
             if r["twin"] == 1:
-                nid = int(r["native_id"])
-                got.append(Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or decode_native_id(nid)[0]))
+                got.append(_row(r))
             else:
                 waiting += 1
-        yield got, waiting
+        return got, waiting
+    yield from _walk(col, top, read, window=window, workers=workers, stop=stop)
 
 
 def _refuse_below_7(col, plugin) -> None:
@@ -192,64 +256,68 @@ def _refuse_below_7(col, plugin) -> None:
 
 
 def degrade(con, col, plugin, *, apply: bool = False, window: int = WINDOW,
-            stop: threading.Event | None = None, log=print) -> dict:
+            workers: int | None = None, stop: threading.Event | None = None, log=print) -> dict:
     """Counts: `revived` — degraded archive documents the rule no longer
     supersedes, put back in layer 1 (`db.revive`) — and `awaiting` (degraded,
-    twin not listed yet, still superseded); then `superseded` found (and,
-    applied, degraded for their twin), `kept` (layer 1 at parser 7);
-    `interrupted` when `stop` ended it at a window boundary. Deletes
-    nothing."""
+    twin not listed yet, still superseded); `superseded` found (and, applied,
+    degraded for their twin) and `kept` (layer 1 at parser 7 once applied,
+    the revived included, dry or not); `interrupted` when `stop` ended it at
+    a window boundary. One walk asks both questions of each window
+    (`judged`), `workers` threads reading (`readers()` when None); each
+    window is applied in one transaction. Deletes nothing."""
     _refuse_below_7(col, plugin)
     t0 = time.monotonic()
+    workers = readers() if workers is None else workers
+    rule = plugin._superseded(dumps_of(col))
     total: Counter = Counter()
-    interrupted = False
-    log(f"{col.name}: degraded archive documents with no twin whose page the run does not hold as an "
-        f"article, put back in layer 1{'' if apply else '  [DRY RUN]'}")
-    for got, awaiting in orphaned(con, col, plugin, window=window):
-        total["revived"] += len(got)
+    log(f"{col.name}: archive-layer documents whose page the dump run holds as an article, degraded "
+        f"for their twin (vectors kept); degraded ones with no twin whose page it does not, put back "
+        f"in layer 1 — {workers} reader(s){'' if apply else '  [DRY RUN]'}")
+    walk = judged(col, _top(con), rule, window=window, workers=workers, stop=stop)
+    try:
+        interrupted = _apply_judged(con, walk, total, apply=apply, stop=stop, t0=t0, log=log)
+    finally:
+        walk.close()
+    out = {k: total[k] for k in ("revived", "awaiting", "superseded", "kept")} | {"interrupted": interrupted}
+    log(f"{'interrupted at a window boundary; a re-run takes the rest' if interrupted else 'done'}: "
+        f"{out}  [{(time.monotonic() - t0) / 60:.1f} min]")
+    return out
+
+
+#: a walk that changes nothing still says where it is, this often
+SAY_EVERY_S = 60.0
+
+
+def _apply_judged(con, walk, total: Counter, *, apply: bool, stop, t0: float, log) -> bool:
+    """Each judged window counted and, applied, written in one transaction;
+    True when `stop` ended the walk."""
+    said = t0
+    for revive, awaiting, gone, kept in walk:
+        total["revived"] += len(revive)
         total["awaiting"] += awaiting
-        if apply and got:
-            now = int(time.time())
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                for t in got:
-                    db.revive(con, t.uid, at=now)
-                con.execute("COMMIT")
-            except BaseException:
-                con.execute("ROLLBACK")
-                raise
-        if stop is not None and stop.is_set():
-            interrupted = True
-            break
-    log(f"  {total['revived']:,} {'revived' if apply else 'would be revived'}, "
-        f"{total['awaiting']:,} awaiting their twin  [{(time.monotonic() - t0) / 60:.1f} min]")
-    if interrupted:
-        out = {k: total[k] for k in ("revived", "awaiting", "superseded", "kept")} | {"interrupted": True}
-        log(f"interrupted at a window boundary; a re-run takes the rest: {out}")
-        return out
-    log(f"{col.name}: archive-layer documents whose page the dump run holds, degraded for their "
-        f"twin, vectors kept{'' if apply else '  [DRY RUN]'}")
-    for got, kept in superseded(con, col, plugin, window=window):
-        total["superseded"] += len(got)
+        total["superseded"] += len(gone)
         total["kept"] += kept
-        if apply and got:
+        if apply and (revive or gone):
             now = int(time.time())
             con.execute("BEGIN IMMEDIATE")
             try:
-                for t in got:
+                for t in revive:
+                    db.revive(con, t.uid, at=now)
+                for t in gone:
                     db.degrade(con, t.uid, twin_of(t.book_id), SERVED_WHY, at=now)
                 con.execute("COMMIT")
             except BaseException:
                 con.execute("ROLLBACK")
                 raise
-        log(f"  {total['superseded']:,} superseded{'' if apply else ' (would be degraded)'}, "
-            f"{total['kept']:,} kept in layer 1  [{(time.monotonic() - t0) / 60:.1f} min]")
+        if revive or gone or time.monotonic() - said >= SAY_EVERY_S:
+            said = time.monotonic()
+            log(f"  {total['revived']:,} {'revived' if apply else 'would be revived'}, "
+                f"{total['awaiting']:,} awaiting their twin, {total['superseded']:,} superseded"
+                f"{'' if apply else ' (would be degraded)'}, {total['kept']:,} kept in layer 1  "
+                f"[{(said - t0) / 60:.1f} min]")
         if stop is not None and stop.is_set():
-            interrupted = True
-            break
-    out = {k: total[k] for k in ("revived", "awaiting", "superseded", "kept")} | {"interrupted": interrupted}
-    log(f"{'interrupted at a window boundary; a re-run takes the rest' if interrupted else 'done'}: {out}")
-    return out
+            return True
+    return False
 
 
 def replan(root, name: str, *, log=print) -> bool:
@@ -310,14 +378,16 @@ def _remove(con, col, batch: list[Superseded], vectors: np.ndarray, *, apply: bo
 
 
 def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: int = WINDOW,
-           stop: threading.Event | None = None, log=print) -> dict:
+           workers: int | None = None, stop: threading.Event | None = None, log=print) -> dict:
     """Counts: `removed` (or, dry, that would be) — the degraded archive
     documents whose twin is embedded — `waiting` (still answering for a twin
     not embedded), the entries each index held for the removed;
     `interrupted` when `stop` ended it at a batch boundary."""
     _refuse_below_7(col, plugin)
     t0 = time.monotonic()
-    log(f"{col.name}: degraded archive documents whose dump twin is embedded{'' if apply else '  [DRY RUN]'}")
+    workers = readers() if workers is None else workers
+    log(f"{col.name}: degraded archive documents whose dump twin is embedded — {workers} reader(s)"
+        f"{'' if apply else '  [DRY RUN]'}")
     vectors = layer1_vectors(col)
     log(f"  vector table: {vectors.size:,} layer-1 document(s) with vectors  [{time.monotonic() - t0:.0f} s]")
     total: Counter = Counter()
@@ -331,15 +401,22 @@ def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window:
             f"{total['catalogue_entries']:,}, vectors {total['with_vectors']:,}  "
             f"[{(time.monotonic() - t0) / 60:.1f} min]")
 
-    for got, waiting in serving(con, window=window):
-        total["waiting"] += waiting
-        pending.extend(got)
-        while len(pending) >= batch and not interrupted:
-            take(pending[:batch])
-            pending = pending[batch:]
-            interrupted = stop is not None and stop.is_set()
-        if interrupted:
-            break
+    walk = serving(col, _top(con), window=window, workers=workers, stop=stop)
+    try:
+        for got, waiting in walk:
+            total["waiting"] += waiting
+            pending.extend(got)
+            while len(pending) >= batch and not interrupted:
+                take(pending[:batch])
+                pending = pending[batch:]
+                interrupted = stop is not None and stop.is_set()
+            # the walk starts no window once stopped: what it read ahead is
+            # not taken either, and the pass says it was interrupted
+            if interrupted or (stop is not None and stop.is_set()):
+                interrupted = True
+                break
+    finally:
+        walk.close()
     if not interrupted and pending:
         take(pending)
     if apply:

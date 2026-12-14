@@ -844,6 +844,10 @@ class WikipediaSource:
                 twice.add(lang)     # an unpinned corpus: the dump pass refuses it
             index_of[lang] = d.with_name(d.name.replace(_DUMP_SUFFIX, _INDEX_SUFFIX))
         packs: dict[str, Path | None] = {}
+        # asked from several threads (tools/wikipedia_supersede.py reads its
+        # windows in parallel): a language's pack is ensured once, by the
+        # first to ask; the others wait for it, other languages do not
+        locks = {lang: threading.Lock() for lang in index_of}
 
         def superseded(lang: str, page) -> bool:
             if lang in twice or lang not in index_of:
@@ -853,8 +857,10 @@ class WikipediaSource:
             except (TypeError, ValueError):
                 return False
             if lang not in packs:
-                index = index_of[lang]
-                packs[lang] = stream_index.ensure(index) if index.is_file() else None
+                with locks[lang]:
+                    if lang not in packs:
+                        index = index_of[lang]
+                        packs[lang] = stream_index.ensure(index) if index.is_file() else None
             pack = packs[lang]
             return pack is not None and stream_index.article(pack, page_id)
         return superseded

@@ -112,13 +112,12 @@ def _uid(nid: int) -> str:
     return f"wikipedia:{nid}"
 
 
-@pytest.fixture
-def held(tmp_path, isolated_config):
-    root, _dump, _index = _corpus(tmp_path, header=True)
+def _manifest(where):
+    root, _dump, _index = _corpus(where, header=True)
     c = collections_mod.Collection(
         name="wikipedia.next", plugin="wikipedia", profile=None, embed_mode_default=None,
-        corpus_dir=root, manifest_path=tmp_path / "n" / "manifest.db",
-        fts_dir=tmp_path / "n" / "fts", lance_dir=tmp_path / "n" / "lancedb")
+        corpus_dir=root, manifest_path=where / "n" / "manifest.db",
+        fts_dir=where / "n" / "fts", lance_dir=where / "n" / "lancedb")
     con = db.connect(c)
     for p in ARCHIVE:
         nid = native_id_of(EN, p, archive=True)
@@ -131,6 +130,12 @@ def held(tmp_path, isolated_config):
     twin = native_id_of(EN, 10)
     con.execute("INSERT INTO documents(uid, source, native_id, path, lang) VALUES(?,?,?,?,?)",
                 (_uid(twin), "wikipedia", str(twin), "x", EN))
+    return c, con
+
+
+@pytest.fixture
+def held(tmp_path, isolated_config):
+    c, con = _manifest(tmp_path)
     yield c, con
     con.close()
 
@@ -148,7 +153,9 @@ def test_a_dry_run_counts_the_rows_to_revive_and_writes_nothing(held):
     c, con = held
     out = tool.degrade(con, c, SOURCE, log=lambda *_: None)
     assert (out["revived"], out["awaiting"]) == (2, 1)
-    assert (out["superseded"], out["kept"]) == (1, 0)       # 14, an article the run still holds
+    # 14, an article the run still holds; kept counts layer 1 once applied,
+    # the two revived included — the dry run says what --apply will
+    assert (out["superseded"], out["kept"]) == (1, 2)
     assert {_row(con, p)[0] for p in (10, 11, 12, 13)} == {db.SCOPE_DEGRADED}
 
 
@@ -160,6 +167,7 @@ def test_the_rows_whose_page_is_no_longer_an_article_are_revived(held):
         assert tuple(_row(con, p)) == (1, 0, 0), "back in layer 1, derived afresh"
     assert {_row(con, p)[0] for p in (10, 11, 14)} == {db.SCOPE_DEGRADED}
     assert _degraded(con) == {_uid(native_id_of(EN, p, archive=True)) for p in (10, 11, 14)}
+    assert (out["superseded"], out["kept"]) == (1, 2)
     again = tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
     assert (again["revived"], again["superseded"], again["kept"]) == (0, 0, 2)
 
@@ -181,3 +189,101 @@ def test_the_orphaned_query_is_a_rowid_range(held):
     plan = " ".join(r[-1] for r in con.execute(
         "EXPLAIN QUERY PLAN " + tool._ORPHANED, (0, 10, 10 ** 12, db.SCOPE_DEGRADED, "x")))
     assert "INTEGER PRIMARY KEY" in plan and "TEMP B-TREE" not in plan and "SCAN t" not in plan, plan
+
+
+# --- the walk: windows read in parallel, applied in rowid order -------------
+
+def _state(con) -> list[tuple]:
+    return [tuple(r) for r in con.execute(
+        "SELECT d.uid, d.in_scope, d.embed_done, g.by FROM documents d "
+        "LEFT JOIN degraded g ON g.uid = d.uid ORDER BY d.rowid")]
+
+
+def test_many_readers_count_and_write_what_one_reader_does(held, tmp_path):
+    c, con = held
+    one = tool.degrade(con, c, SOURCE, window=1, workers=1, log=lambda *_: None)
+    many = tool.degrade(con, c, SOURCE, window=1, workers=4, log=lambda *_: None)
+    assert one == many == {"revived": 2, "awaiting": 1, "superseded": 1, "kept": 2, "interrupted": False}
+    out = tool.degrade(con, c, SOURCE, apply=True, window=1, workers=4, log=lambda *_: None)
+    assert out == one
+    after = _state(con)
+    # the same manifest walked by one reader, from the same start
+    (tmp_path / "one").mkdir()
+    c1, con1 = _manifest(tmp_path / "one")
+    tool.degrade(con1, c1, SOURCE, apply=True, window=1, workers=1, log=lambda *_: None)
+    assert [r[1:] for r in _state(con1)] == [r[1:] for r in after]
+    con1.close()
+
+
+def test_windows_are_yielded_in_rowid_order_whatever_order_they_are_read_in(held):
+    import threading
+    import time
+    c, con = held
+    first = threading.Event()
+
+    def read(_con, lo, hi):
+        if lo == 0:
+            first.wait(5)           # the first window ends last
+            time.sleep(0.05)
+        else:
+            first.set()
+        return lo
+    assert list(tool._walk(c, 6, read, window=1, workers=3)) == [0, 1, 2, 3, 4, 5]
+
+
+def test_a_stop_starts_no_window_and_a_rerun_takes_the_rest(held):
+    import threading
+    c, con = held
+    stop = threading.Event()
+    stop.set()
+    out = tool.degrade(con, c, SOURCE, apply=True, window=1, workers=2, stop=stop, log=lambda *_: None)
+    assert out["interrupted"] is True
+    assert out["revived"] + out["superseded"] < 3, "the walk ended at the first window applied"
+    rest = tool.degrade(con, c, SOURCE, apply=True, window=1, workers=2, log=lambda *_: None)
+    assert out["revived"] + rest["revived"] == 2 and out["superseded"] + rest["superseded"] == 1
+    assert rest["interrupted"] is False
+
+
+def test_a_stopped_retire_takes_nothing_read_ahead_and_says_so(held):
+    import threading
+    c, con = held
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (_uid(native_id_of(EN, 10)),))
+    stop = threading.Event()
+    stop.set()
+    out = tool.retire(con, c, SOURCE, batch=50, window=1, workers=2, stop=stop, log=lambda *_: None)
+    assert out["interrupted"] is True and out["removed"] == 0
+    assert tool.retire(con, c, SOURCE, window=1, workers=2, log=lambda *_: None)["removed"] == 1
+
+
+def test_the_readers_follow_the_node_profile(monkeypatch):
+    from app import cpu_limit
+    monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(cores=2))
+    assert tool.readers() == min(2, tool.os.cpu_count() or 1)
+    monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(cores=0))
+    assert tool.readers() == 1, "a paused profile slows the pass to one reader, never to none"
+    monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(cores=None))
+    assert tool.readers() == min(tool.READERS, tool.os.cpu_count() or 1)
+
+
+def test_a_languages_pack_is_ensured_once_when_threads_ask_together(run, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    _root, dump, _index = run
+    real, calls = stream_index.ensure, []
+
+    def slow(index):
+        calls.append(index)
+        time.sleep(0.05)
+        return real(index)
+    monkeypatch.setattr(stream_index, "ensure", slow)
+    rule = SOURCE._superseded([dump])
+    gate = threading.Barrier(8)
+
+    def ask(_):
+        gate.wait(5)
+        return rule(EN, 10)
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(ask, range(8)))
+    assert len(calls) == 1
