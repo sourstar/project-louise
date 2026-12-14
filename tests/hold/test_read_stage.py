@@ -180,6 +180,18 @@ def test_the_stage_reads_every_figure_once_and_opens_the_completeness_gate(stage
     assert prog["complete"] and prog["by"] == "stage" and prog["written"] == 5
 
 
+def test_each_reading_written_tells_the_worker_it_landed(stage):
+    """Her card follows her readings (operator, 2026-12-14): every written
+    reading calls `landed`, so the worker owes her a scan."""
+    f = _figs(3)
+    stage["src"].put(1, [("met:1", f[:2]), ("met:2", f[2:3])])
+    _gate(stage)
+    told: list[int] = []
+    p = _producer(stage, landed=lambda: told.append(1))
+    _turn(p)
+    assert len(_readings(stage)) == 3 and len(told) == 3
+
+
 def test_a_turn_costs_its_figures_never_the_corpus_resuming_from_the_cursor(stage):
     f = _figs(6)
     stage["src"].put(1, [(f"met:{i}", [f[i]]) for i in range(6)])
