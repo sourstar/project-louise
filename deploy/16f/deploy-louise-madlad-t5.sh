@@ -343,7 +343,10 @@ if live:
 else:   # annotations collections are not pipeline collections
     # by name regardless of case: a collection's local name is the operator's
     # ("Normattiva" since M1's swap, 2026-11-24, failed a deploy's staging)
-    low = {x.lower() for x in names}
+    # A collection KEPT on purpose (boxed, shelved, locked) is not loaded
+    # and still counts: the node's app stopped, Normattiva boxed, failed
+    # deploy-3977612's staging (2026-12-14) with nothing wrong in the tree.
+    low = {x.lower() for x in names} | {r.name.lower() for r in c.refusals() if r.kept}
     for n in ('gutenberg', 'normattiva', 'pubmed', 'wikidata', 'wikipedia'):
         assert n in low or n + '.next' in low, (n, names)
 # a collection KEPT on purpose (locked, or offline: shelved, boxed) is the
