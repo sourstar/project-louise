@@ -10376,8 +10376,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--apply", action="store_true", help="write the marks now, under the collection's lock")
     p.add_argument("--redo", action="store_true",
                    help="with --apply: decide again from the first document although nothing the pass is keyed "
-                        "on moved — once the text index has filled lengths that were unknown at its last run "
-                        "(length_unknown); hold embedding (embed_mode off) until then")
+                        "on moved (the worker redoes it itself once the text index has measured what waits)")
     p.set_defaults(fn=cmd_dev_embed_select)
     p = dverbs.add_parser("embed-first", help="these documents embedded before the rest: queued in the worker's "
                                               "embed queue, held and not embedded only (writes the queue)")
