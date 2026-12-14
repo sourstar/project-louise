@@ -27,16 +27,19 @@ measured (published figures disagree).
   layers, so she reads `wikipedia`'s text index; smart embedding; created once `wikipedia`'s new dump documents are
   embedded. English ≈ 3.9–4.4 card-days; the other languages are being counted by München. Runbook step 12:
   [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md).
-- **FOUND, fixed by sequence: the smart choice ran before the dump twins had lengths.** Only the text index writes
-  `documents.tokens`. The scan added the ~21.9 M twins with none, the pass kept them all (never declined on a
-  guess), and a length arriving later moves nothing the pass is keyed on, so it was never decided again. München's
-  preview: 501,642 of 53.4 M declined. With this, `wikipedia` and `wikipedia-nemo` would have embedded nearly every
-  non-English duplicate.
-  - The fix: `louise dev embed-select <c> --apply --redo` decides again from the first document, and the preview
-    reports `length_unknown`. Runbook step 10b: embedding off, the text index catches up, `--redo`, embedding on.
-  - OPEN, the same defect at small scale: an update's new pages are also kept on an unknown length, and are embedded
-    once indexed without a redo. The code fix would gate the embed stage on "every length known". That is a
-    scheduling change (scheduling.md §6) and has not been measured yet.
+- **FOUND and FIXED: the smart choice ran before the dump twins had lengths.**
+  - Only the text index writes `documents.tokens`. The scan added the ~21.9 M twins with none.
+  - The pass kept them all (never declined on a guess) and never redid the choice once the lengths were known.
+  - München's preview: 501,642 of 53.4 M declined. With this, `wikipedia` and `wikipedia-nemo` would have embedded
+    nearly every non-English duplicate.
+  - The fix, operator's rule ("You fucking start anyway from english articles"):
+    - English is embedded at once.
+    - An item with an article still unmeasured holds back its non-English articles (`waiting`, `embed_done = -1`,
+      still text-indexed).
+    - The pass is redone by itself when the text index has nothing left.
+    - The per-round cost is one probe of `idx_documents_scope`, and only while something waits.
+    - Also new: `dev embed-select --apply --redo` and `length_unknown`.
+  - Runbook step 10b.
 - **Images: none.** The dump holds no image files (operator: "NO FUCKING IMAGES IF THEY ARE NOT IN THE FUCKING
   CORPUS").
 

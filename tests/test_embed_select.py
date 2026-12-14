@@ -79,7 +79,8 @@ def _manifest(rows):
     con = sqlite3.connect(":memory:", isolation_level=None)
     con.row_factory = sqlite3.Row
     con.execute("CREATE TABLE documents (uid TEXT, native_id TEXT, tokens INTEGER, embed_done INTEGER, "
-                "in_scope INTEGER DEFAULT 1)")
+                "in_scope INTEGER DEFAULT 1, rdf_done INTEGER DEFAULT 1, fts_done INTEGER DEFAULT 1, "
+                "error TEXT, retries INTEGER DEFAULT 0)")
     con.execute("CREATE TABLE control (key TEXT PRIMARY KEY, value TEXT)")
     for i, (lang, page, tokens, done) in enumerate(rows):
         con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES (?,?,?,?)",
@@ -299,28 +300,69 @@ def test_a_degraded_archive_page_does_not_decline_its_own_twin(tmp_path):
     assert list(selected) == [True, False]
 
 
-def test_a_length_filled_after_the_pass_is_decided_only_on_a_redo(tmp_path):
-    """Wikipedia at parser 7 (München's preview, 2026-12-14: 501,642 of
-    53.4 M declined): the scan adds the dump twins with no length — only
-    the text index writes `tokens` — and a document of unknown length is
-    kept, never declined on a guess. Its length arriving moves nothing the
-    pass is keyed on, so the choice is made by `--apply --redo` once the
-    text index has filled them (embedding held meanwhile)."""
-    con = _manifest([("en", 1, 500, 0),     # item 100, English
-                     ("de", 11, 0, 0)])     # item 100, length not known yet
+def test_english_first_and_the_rest_once_their_lengths_are_known(tmp_path):
+    """Operator, 2026-12-14: "You fucking start anyway from english
+    articles, it is more than enough to keep the card busy until we don't
+    know the dize of the non English articles". Wikipedia at parser 7: the
+    scan adds the dump twins with no length (only the text index writes
+    `tokens`); before this they were kept on the unknown length and never
+    decided again (München's preview: 501,642 of 53.4 M declined)."""
+    con = _manifest([("en", 1, 0, 0),       # item 100, English, not indexed yet
+                     ("de", 11, 0, 0),      # item 100, not indexed yet
+                     ("en", 2, 100, 0),     # item 200, English, indexed
+                     ("de", 12, 900, 0),    # item 200, indexed, longer
+                     ("fr", 22, 0, 0)])     # no item: nothing to wait for
+    con.execute("UPDATE documents SET fts_done=0 WHERE uid IN ('u0','u1','u4')")
     c = _coll(tmp_path)
     out = es.apply(con, c, qids_for=_qids)
-    assert out["declined"] == 0 and out["length_unknown"] == 1 and _done(con) == [0, 0]
-    con.execute("UPDATE documents SET tokens=300 WHERE uid='u1'")       # the text index ran
-    assert es.ready(con, c), "lengths are not what the pass is keyed on"
-    assert es.apply(con, c, qids_for=_qids) == {"skipped": "up to date"}
-    out = es.apply(con, c, qids_for=_qids, force=True)
-    assert out["newly_declined"] == 1 and out["length_unknown"] == 0 and _done(con) == [0, -1]
+    assert out["waiting"] == 1 and out["length_unknown"] == 3 and out["declined"] == 0
+    # English embedded now; de 11 held back; item 200 decided; fr 22 kept
+    assert _done(con) == [0, -1, 0, 0, 0]
+    assert es.ready(con, c), "the encoder starts on what is decided"
+    # the text index measures u0 and u4: something still waits, nothing redone
+    con.execute("UPDATE documents SET fts_done=1, tokens=500 WHERE uid='u0'")
+    con.execute("UPDATE documents SET fts_done=1, tokens=10 WHERE uid='u4'")
     assert es.ready(con, c)
-    # a length that grows past English's gives the document back
+    # ... and u1, the last: the text index is done, the pass is redone
+    con.execute("UPDATE documents SET fts_done=1, tokens=300 WHERE uid='u1'")
+    assert not es.ready(con, c)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["waiting"] == 0 and out["declined"] == 1 and _done(con) == [0, -1, 0, 0, 0]
+    assert es.ready(con, c)
+    # had it been longer than English, it would have been given back
     con.execute("UPDATE documents SET tokens=900 WHERE uid='u1'")
     out = es.apply(con, c, qids_for=_qids, force=True)
-    assert out["given_back"] == 1 and _done(con) == [0, 0]
+    assert out["given_back"] == 1 and _done(con) == [0, 0, 0, 0, 0]
+
+
+def test_a_document_the_text_index_refused_waits_for_nothing(tmp_path):
+    """An error or spent retries: no length will come, so nothing waits on
+    it — it is kept, as any document of unknown length was."""
+    from app import config
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 0, 0), ("en", 2, 100, 0), ("de", 12, 0, 0)])
+    con.execute("UPDATE documents SET fts_done=0, error='x' WHERE uid='u1'")
+    con.execute("UPDATE documents SET fts_done=0, retries=? WHERE uid='u3'", (config.MAX_RETRIES,))
+    out = es.apply(con, _coll(tmp_path), qids_for=_qids)
+    assert out["waiting"] == 0 and out["length_unknown"] == 0 and _done(con) == [0, 0, 0, 0]
+    assert es.ready(con, _coll(tmp_path))
+
+
+def test_the_round_asks_the_text_index_only_while_something_waits(tmp_path):
+    """`ready` runs every round: the backlog probe only while documents
+    wait, and through the scope index, never a scan (scheduling.md §6, 3)."""
+    from app import db
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 300, 0)])
+    c = _coll(tmp_path)
+    es.apply(con, c, qids_for=_qids)
+    seen = []
+    con.set_trace_callback(seen.append)
+    assert es.ready(con, c)
+    con.set_trace_callback(None)
+    assert not any("fts_done=0" in q for q in seen)
+    real = sqlite3.connect(":memory:")
+    real.executescript(db.SCHEMA)
+    plan = " ".join(r[3] for r in real.execute("EXPLAIN QUERY PLAN " + es._LENGTH_PENDING, (3,)))
+    assert "USING INDEX idx_documents_scope" in plan and "SCAN" not in plan, plan
 
 
 def test_redo_goes_with_apply(monkeypatch):
