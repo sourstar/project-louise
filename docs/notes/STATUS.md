@@ -42,6 +42,12 @@ measured (published figures disagree).
       to be measured.
     - Also new: `dev embed-select --apply --redo` and `length_unknown`.
   - Runbook step 10b.
+  - OPEN (München, 2026-12-14): 27.6 M rows of wikipedia.next have `in_scope=1`, `embed_done=1`, `fts_done=1`
+    and `tokens=0`. A chunk is never 0 tokens long, so those marks were not written by today's text index.
+    - The split by layer and by `chunks = 0` was stopped when the node paused, and is still owed.
+    - `chunks = 0` (redirects, `settle_empty`): the length really is 0, and nothing needs doing.
+    - `chunks > 0`: the length is missing, and the smart choice compares their items without them. Fix: re-measure
+      only those rows. Bump no global version (invariant 3).
 - **Images: none.** The dump holds no image files (operator: "NO FUCKING IMAGES IF THEY ARE NOT IN THE FUCKING
   CORPUS").
 
