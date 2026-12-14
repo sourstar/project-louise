@@ -256,3 +256,19 @@ def test_the_card_names_the_profile_a_running_pass_fetches():
     # the file's own profile wins once the pass has written it
     named = SimpleNamespace(plugin="louvre", profile="full", slices=None)
     assert web._profile_label(named, pass_profile="demo", active=True) == "full"
+
+
+def test_the_columns_are_narrow_and_a_deleted_rowid_is_no_document(tmp_path):
+    """München, 2026-12-14: the preview was killed at 6 GB on 53.4 M
+    documents (123 bytes a document as measured on 5 M synthetic ones; 54
+    now). The columns are indexed by rowid, int8 / int32, and a rowid no
+    document holds is in no count and no choice."""
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 400, 0), ("fr", 21, 300, 0), ("de", 12, 900, 0)])
+    con.execute("DELETE FROM documents WHERE uid='u2'")
+    m = es.columns(con)
+    assert (m["lang"].dtype, m["page"].dtype, m["tokens"].dtype) == (np.int8, np.int32, np.int32)
+    assert m["lang"][0] == es.ABSENT and m["lang"][3] == es.ABSENT, "rowid 0 and the deleted row 3"
+    rowids, selected, counts = es.decide(_coll(tmp_path, select="smart"), con, qids_for=_qids)
+    assert list(rowids) == [1, 2, 4] and counts["documents"] == 3
+    # en 1 (item 100) kept; de 11 (item 100, shorter) declined; de 12 (item 200, no English) kept
+    assert list(selected) == [True, False, True]

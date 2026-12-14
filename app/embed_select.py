@@ -102,10 +102,9 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
     """The smart selection over parallel arrays — `lang` the language
     ordinal (-1 unknown), `qid` the Wikidata item's number (0 none),
     `tokens` the length (0 not known). True = embedded."""
-    lang = np.asarray(lang, dtype=np.int64)
-    qid = np.asarray(qid, dtype=np.int64)
-    tokens = np.asarray(tokens, dtype=np.int64)
-    n = len(lang)
+    # the callers' dtypes kept (decide's int8 / int32 columns): a copy to
+    # int64 of each was 1.3 GB at 53 M documents (München, 2026-12-14, OOM)
+    lang, qid, tokens = np.asarray(lang), np.asarray(qid), np.asarray(tokens)
     en = lang == english
     other = ~en
     selected = en | (lang < 0)
@@ -115,9 +114,9 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
     selected |= other & (qid != 0) & (tokens == 0)
     cand = np.nonzero(other & (qid != 0) & (tokens > 0) & (lang >= 0))[0]
     if len(cand):
-        idx = np.arange(n, dtype=np.int64)
         # the longest per item; ties: lower language ordinal, then lower position
-        order = cand[np.lexsort((idx[cand], lang[cand], -tokens[cand], qid[cand]))]
+        # (`cand` IS the positions: no arange over the collection)
+        order = cand[np.lexsort((cand, lang[cand], -tokens[cand].astype(np.int64), qid[cand]))]
         q = qid[order]
         first = np.ones(len(order), dtype=bool)
         first[1:] = q[1:] != q[:-1]
@@ -125,7 +124,7 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
         # the English article's length per item (the longest, if two)
         eng = np.nonzero(en & (qid != 0))[0]
         if len(eng):
-            eorder = eng[np.lexsort((-tokens[eng], qid[eng]))]
+            eorder = eng[np.lexsort((-tokens[eng].astype(np.int64), qid[eng]))]
             eq = qid[eorder]
             efirst = np.ones(len(eorder), dtype=bool)
             efirst[1:] = eq[1:] != eq[:-1]
@@ -272,49 +271,93 @@ def ready(con, collection) -> bool:
     return bool(state.get("done")) and state.get("signature") == signature(collection, con)
 
 
-def read_manifest(con) -> dict[str, np.ndarray]:
-    """`rowid, native_id, tokens` of every document, in rowid windows."""
-    rowids, nids, toks = [], [], []
+#: a rowid no document holds (deleted): out of every count and every choice
+ABSENT = -2
+#: how many languages' page_props are read at once (each pack's arrays are
+#: freed once its pages are looked up)
+PACKS_AT_ONCE = 3
+
+
+def columns(con) -> dict[str, np.ndarray]:
+    """The pass's columns, INDEXED BY ROWID (no rowid array): `lang` int8
+    (`ABSENT` where no document holds the rowid, -1 an id that is not
+    Wikipedia's), `page` and `tokens` int32. Read in rowid windows.
+
+    MEMORY (München, 2026-12-14: the preview killed at its 6 GB cap on
+    wikipedia.next's 53.4 M documents, peak 5.74 GB anon): the pass held
+    rowid, native id, tokens, language, page and item as int64 arrays, each
+    window list beside its concatenation, every language's page_props at
+    once and an arange over the collection — ~100 bytes a document. Now 13
+    (lang 1, page 4, tokens 4, item 4) plus the selection; a page id, a Q
+    number and a length all fit 31 bits (enwiki's largest page id ~82 M,
+    Wikidata's ~140 M)."""
+    top = _max_rowid(con)
+    lang = np.full(top + 1, ABSENT, dtype=np.int8)
+    page = np.zeros(top + 1, dtype=np.int32)
+    tokens = np.zeros(top + 1, dtype=np.int32)
     cursor = 0
     while True:
         rows = con.execute("SELECT rowid, native_id, tokens FROM documents WHERE rowid > ? "
                            "ORDER BY rowid LIMIT ?", (cursor, WINDOW)).fetchall()
         if not rows:
             break
-        rowids.append(np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows)))
-        nids.append(np.fromiter((int(r[1]) if str(r[1]).isdigit() else -1 for r in rows),
-                                dtype=np.int64, count=len(rows)))
-        toks.append(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)))
+        rid = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
+        nid = np.fromiter((int(r[1]) if str(r[1]).isdigit() else -1 for r in rows),
+                          dtype=np.int64, count=len(rows))
+        ok = nid >= 0
+        lw, pw = decode(np.where(ok, nid, 0))
+        lang[rid] = np.where(ok, lw, -1).astype(np.int8)
+        page[rid] = np.where(ok, pw, 0).astype(np.int32)
+        tokens[rid] = np.clip(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)),
+                              0, np.iinfo(np.int32).max).astype(np.int32)
         cursor = int(rows[-1][0])
-    cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0, dtype=np.int64))
-    return {"rowid": cat(rowids), "native_id": cat(nids), "tokens": cat(toks)}
+    return {"lang": lang, "page": page, "tokens": tokens}
+
+
+def _items(collection, lang: np.ndarray, page: np.ndarray, qids_for: Callable | None) -> np.ndarray:
+    """Each document's Wikidata item (0 none), int32: a language's
+    page_props read, its pages looked up, then freed — `PACKS_AT_ONCE`
+    read in threads (pyarrow leaves the GIL; the multi-core rule)."""
+    from concurrent.futures import ThreadPoolExecutor
+    qid = np.zeros(len(lang), dtype=np.int32)
+    langs = sorted(int(x) for x in np.unique(lang[lang >= 0]))
+    fetch = qids_for or load_qids
+    with ThreadPoolExecutor(max_workers=PACKS_AT_ONCE) as pool:
+        pending = [pool.submit(fetch, collection, [o]) for o in langs[:PACKS_AT_ONCE]]
+        nxt = PACKS_AT_ONCE
+        while pending:
+            got = pending.pop(0).result()
+            if nxt < len(langs):
+                pending.append(pool.submit(fetch, collection, [langs[nxt]]))
+                nxt += 1
+            for o, (pages_of, qids_of) in got.items():
+                at = np.nonzero(lang == o)[0]
+                qid[at] = lookup(pages_of, qids_of, page[at]).astype(np.int32)
+            del got
+    return qid
 
 
 def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
     """`(rowids, selected)` for every document, and the counts."""
     from . import slice_scope
-    m = read_manifest(con)
-    ok = m["native_id"] >= 0
-    lang, page = decode(np.where(ok, m["native_id"], 0))
-    lang = np.where(ok, lang, -1)
-    langs = sorted(int(x) for x in np.unique(lang[lang >= 0]))
-    by_lang = (qids_for or load_qids)(collection, langs)
-    qid = np.zeros(len(lang), dtype=np.int64)
-    for o, (pages_of, qids_of) in by_lang.items():
-        at = np.nonzero(lang == o)[0]
-        qid[at] = lookup(pages_of, qids_of, page[at])
-    selected = smart(lang, qid, m["tokens"], english=_wiki_ids().LANG_ORDINAL["en"])
+    m = columns(con)
+    lang, tokens = m["lang"], m["tokens"]
+    qid = _items(collection, lang, m.pop("page"), qids_for)
+    selected = smart(lang, qid, tokens, english=_wiki_ids().LANG_ORDINAL["en"])
     embed = slice_scope.embedded_slices(collection)
     if embed is not None:
         by_ord = {v: k for k, v in _wiki_ids().LANG_ORDINAL.items()}
         held = np.array([slice_scope.is_held(f"lang={by_ord.get(int(o), '')}", embed)
                          for o in range(max(by_ord) + 1)], dtype=bool)
         selected &= np.where(lang >= 0, held[np.clip(lang, 0, len(held) - 1)], False)
-    counts = {"documents": int(len(selected)), "selected": int(selected.sum()),
+    present = lang != ABSENT
+    rowids = np.nonzero(present)[0]
+    selected = selected[present]
+    counts = {"documents": int(len(rowids)), "selected": int(selected.sum()),
               "declined": int((~selected).sum()),
-              "with_item": int((qid != 0).sum()),
+              "with_item": int(((qid != 0) & present).sum()),
               "english": int((lang == _wiki_ids().LANG_ORDINAL["en"]).sum())}
-    return m["rowid"], selected, counts
+    return rowids, selected, counts
 
 
 def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = None,

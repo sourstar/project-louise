@@ -44,8 +44,12 @@ Declined (`embed_done = -1`, the mark `embed_slices` already uses) means:
 
 - **Runs:** on the scan thread, after the slice scope.
 - **Reads:** `(rowid, native_id, tokens)` in rowid windows.
-- **Decides:** with numpy over the whole collection, about 1 GB for 52.9 M
-  documents, since an item's articles lie anywhere in the manifest.
+- **Decides:** with numpy over the whole collection, since an item's articles lie anywhere in the manifest.
+  Memory (2026-12-14): the preview was killed at its 6 GB cap on wikipedia.next's 53.4 M documents (München,
+  peak 5.74 GB anon). Measured on 5 M synthetic documents with realistic items: 123 bytes a document before,
+  about 6.6 GB at 53.4 M; 54 bytes now, about 2.9 GB, the same selection. The columns are indexed by rowid
+  as int8/int32, page_props are read 3 languages at a time and each freed, and nothing is copied to int64
+  (`embed_select.columns`, `_items`).
 - **Writes:** the marks in short `BEGIN IMMEDIATE` windows that re-test the
   column under the lock. It resumes from a cursor.
 - **Redone when what it was computed for changes:** the choice,
