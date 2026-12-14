@@ -2,6 +2,7 @@
   "id": "localai@granite-4.2-3b-q8",
   "name": "louise-chat-granite-4.2-3b-q8",
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {

@@ -11,7 +11,10 @@
 # THINKING OFF by `reasoning_effort: none` and `enable_thinking: false`.
 # Sampling: the card's: temperature 1.0 and top_p 0.95 'across all tasks',
 # non-thinking by enable_thinking=False.
+# ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
+  "concurrency_groups": ["louise-large-chat"],
   "name": "louise-chat-granite-4.2-3b-q8",
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,

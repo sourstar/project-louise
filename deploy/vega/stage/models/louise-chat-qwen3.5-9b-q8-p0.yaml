@@ -4,7 +4,10 @@
 # name or the file gives qwen3.5's 1.5. 0.0001 is not 0, so it is kept: chat_eval probe 2026-11-06 PASSED 11/11
 # (the file's penalties neutral on free text and repetition; presence 2.0 changes both). The installed 9B
 # (presence 0) stays as LocalAI wrote it, stopped. Kept equal to the node's file.
+# ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
+  "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,
   "draft_model": "",

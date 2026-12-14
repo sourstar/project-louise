@@ -8,6 +8,7 @@
     }
   ],
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {

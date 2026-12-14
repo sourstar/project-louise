@@ -2,6 +2,7 @@
   "id": "localai@gemma-4-e2b-it",
   "name": "louise-chat-gemma-4-e2b-q8",
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {

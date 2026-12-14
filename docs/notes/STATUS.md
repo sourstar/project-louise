@@ -20,6 +20,16 @@ measured (published figures disagree).
 
 ### 2026-12-14
 
+- **DECIDED (operator): one chat model on the card at a time, every chat model.** "Not more than one chat model is
+  loaded a a time, make it permanent" (widens 11-29's one LARGE chat model at a time). Every staged chat model file
+  and gallery entry carries LocalAI's `concurrency_groups: ["louise-large-chat"]`; the translator, rerankers,
+  encoders and voices stay out. The describer's file is untouched (its digest is the step-sisters' method). The
+  worker's start logs any chat model platform.toml names whose SERVED file is outside the group
+  (app/chat_group.py, tests/test_large_chat_group.py). Merged (main e7ca2366); deployed after the operator's stop
+  lifts, with the staged chat model files installed on the node. Owed: the start line.
+- **DECIDED (operator, "B"): engine `sycl_f16-bec12474de55` for every llama.cpp model** (35b2f17 + the Bug
+  session's 0061 image-marker fix); vega.json swapped 19:00:54Z (München). Gates per embedder: bge-m3 PASS exact
+  (3 fresh loads, after a host-floor deferral); nemotron, qwen3-4b and medcpt-query running. Owed: their verdicts.
 - **DECIDED (operator): wikipedia's cdc migration first, then a Nemotron sister.** "Finish before the current
   wikipedia collection migration to cdc for the new embeddings, so that we have in the meantime a searchable
   collection. Then make a wikipedia Nemotron sister, smart embedding profile, cdc chunker. I expect it to share the
