@@ -7085,7 +7085,8 @@ def _sync_model_pass(collections) -> None:
             held = (key, read_stage.ReadProducer(
                 root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
                 vega_url=config.VEGA_URL, mode_chat=_mode_chats,
-                stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name]))
+                stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name],
+                question=dispatch.interactive_active, stop=_stop.is_set))
         live[c.name] = held
     _readers.clear()
     _readers.update(live)

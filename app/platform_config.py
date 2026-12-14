@@ -155,10 +155,25 @@ class AskConfig:
     `extended_share` (added 2026-12-12, operator: "extended main (exclude
     only the very rare languages)"): the same walk to this share, the
     reader's EXTENDED scope; 0.99 leaves out the languages that together
-    hold the last 1 % of a collection's documents."""
+    hold the last 1 % of a collection's documents.
+
+    `speed_rerank` (added 2026-12-13): under the reader's SPEED, a
+    collection reranked by a model this table names is reranked by the model
+    it maps to, on the same server and API (`collections.reranker_used`). A
+    model it does not name keeps its own. The default names none: Speed
+    reranks as Quality does (operator, 2026-12-13, B, after München's #88 on
+    the node: bge against Nemotron-1B, a list's median 504 against 686 ms but
+    its p95 3,199 against 2,813 ms, slower on documents past ~1,000 tokens,
+    and MRR@10 0.314 against 0.531 on ten gutenberg questions — the morning's
+    "use bge reranker in speed mode" had made bge the default)."""
     latency_budget_ms: int = 8000
     translate_share: float = 0.90
     extended_share: float = 0.99
+    speed_rerank: tuple[tuple[str, str], ...] = ()
+
+    def speed_stand_in(self, model: str | None) -> str | None:
+        """The model Speed reranks with in `model`'s place; None: its own."""
+        return dict(self.speed_rerank).get(model) if model else None
 
 
 @dataclass(frozen=True)
@@ -863,8 +878,18 @@ def _load_one(path: Path) -> PlatformConfig:
             raise schedule_mod.ScheduleError(
                 f"ask.{name}: a share of documents, 0 < share <= 1, got {share!r} (07 §7.8)")
         shares[name] = float(share)
+    speed_raw = ask_raw.get("speed_rerank")
+    if speed_raw is None:
+        speed_rerank = AskConfig().speed_rerank
+    elif isinstance(speed_raw, dict) and all(
+            isinstance(k, str) and k and isinstance(v, str) and v for k, v in speed_raw.items()):
+        speed_rerank = tuple(sorted(speed_raw.items()))
+    else:
+        raise schedule_mod.ScheduleError(
+            f"ask.speed_rerank: a table of reranker models, each to the model Speed uses in its "
+            f"place ({{\"louise-rerank-nemotron-1b\" = \"louise-rerank-bge\"}}), got {speed_raw!r} (07 §7.8)")
     ask = AskConfig(latency_budget_ms=_positive_int(
-        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), **shares)
+        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), speed_rerank=speed_rerank, **shares)
 
     web_raw = raw.get("web", {}) or {}
     if not isinstance(web_raw, dict):

@@ -91,7 +91,10 @@ class ReadProducer:
                  vega_url: str, mode_chat: Callable[[], tuple[str, dict[str, str]]],
                  stands_down: Callable[[], str | None] = lambda: None,
                  log: Callable[[str, str], None] = lambda level, msg: None,
-                 get=None, post=None, stream=None) -> None:
+                 get=None, post=None, stream=None,
+                 question: Callable[[], bool] = lambda: False,
+                 stop: Callable[[], bool] = lambda: False,
+                 reload: Callable[[], None] | None = None) -> None:
         self.root = Path(root)
         self.name = name
         self.corpus_root = Path(corpus_root)
@@ -104,6 +107,11 @@ class ReadProducer:
         self.get = get
         self.post = post
         self.stream = stream
+        #: a person's question, the worker's stop: what gives up her own gate
+        self.question = question
+        self.stop = stop
+        #: the gate's fresh load (None: `model_load.unload`, read_run.gate's own)
+        self.reload = reload
         self._state: dict[str, Any] | None = None
         self._walk = None
         self._back: list[Unit] = []
@@ -207,13 +215,13 @@ class ReadProducer:
             config = dsc.served_digest(self.server, self.model, get=self.get)()
         except Exception as e:                           # noqa: BLE001 — the server away: a wait
             return f"waits: the describer's model file could not be read ({e})"
-        g = read_run.gate_record(self.root, self.name)
-        if not (g and g.get("passed") and g.get("config") == config and g.get("stream") is True):
-            return (f"waits for a passing read gate, streamed, on the describer's model file served now "
-                    f"({config[:19]}…): `louise hold collection read {self.name} --gate`")
         if config != self._method.get("config"):
             return (f"waits: the describer's model file is {config[:19]}…, not her Codex's "
                     f"{str(self._method.get('config'))[:19]}…")
+        why = self._gate_itself(config)
+        if why:
+            return why
+        g = read_run.gate_record(self.root, self.name)
         try:
             self._lock_cm = read_run.read_lock(self.root, self.name)
             self._lock_cm.__enter__()
@@ -225,6 +233,64 @@ class ReadProducer:
         self._describer = dsc.Describer(self.server, self.model, self._method, post=self.post,
                                         stream=self.stream)
         self._turn = {"read": 0, "carried": 0, "waiting": 0, "faults": 0}
+        return None
+
+    def _gate_itself(self, config: str) -> str | None:
+        """HER READ GATE, RUN BY THE NODE ITSELF (RULE 2: what the system can
+        do it does; the operator, 2026-12-13, louvre-described waiting days
+        on a command nobody typed). None where a streamed gate passes on the
+        load in force and the file served now: hers, or a sister's on the
+        identical method, adopted (`read_run.adopt_sister_gate`, RULE 1).
+        Otherwise the gate runs here — the mode rule having kept the describer
+        resident — given up for a question or the worker's stop (nothing
+        recorded, run again after). A gate that FAILED on this very load and
+        file is not run again: it says so, and a new load or file asks anew."""
+        try:
+            run_id = self._load_now().run_id
+        except Exception:                                # noqa: BLE001 — no load told: wake it (the mode keeps it)
+            # the describer not loaded (VeGa's 404): an old gate must not be
+            # taken on trust — the load the first reading wakes is another
+            # run, and every turn deferred at `check` without a gate run
+            # (2026-12-14, both sisters idle in query mode)
+            from . import step_create
+            try:
+                load = step_create.load_in_force(self.server, self.model, self.vega_url,
+                                                 get=self.get, post=self.post)
+            except Exception as e:                       # noqa: BLE001 — said, asked again next round
+                return f"waits: the describer's load in force could not be read ({type(e).__name__}: {e})"
+            self._runs[load.run_id] = load
+            run_id = load.run_id
+        g = read_run.gate_record(self.root, self.name)
+        here = bool(g and g.get("config") == config and g.get("stream") is True
+                    and g.get("run_id") == run_id)
+        if here and g.get("passed"):
+            return None
+        if here and not g.get("passed"):
+            return (f"her read gate FAILED on the describer's load {str(g.get('run_id'))[:23]}… and file "
+                    f"{config[:19]}…: nothing is read (`louise hold collection show {self.name}` names "
+                    f"what differed); a new load or model file runs it again")
+        got = read_run.adopt_sister_gate(self.root, self.name, run_id, config)
+        if got is not None:
+            self.log("info", f"read gate: {got['adopted_from']}'s, passed on this load and file "
+                             f"with the identical method, adopted")
+            return None
+        self.log("info", f"read gate begins on the describer's file {config[:19]}…")
+        t0 = time.monotonic()
+        try:
+            body = read_run.gate(self.root, self.name, server=self.server, model=self.model,
+                                 vega_url=self.vega_url, get=self.get, post=self.post, stream=self.stream,
+                                 reload=self.reload, cancelled=lambda: bool(self.question() or self.stop()))
+        except dsc.ReadCancelled:
+            self.log("info", f"read gate given up after {time.monotonic() - t0:.0f} s for a question "
+                             f"or a stop: nothing recorded")
+            return "stands aside: her read gate was given up for a question; it runs again after"
+        except Exception as e:                           # noqa: BLE001 — said, and asked again next round
+            return f"waits: her read gate could not run ({type(e).__name__}: {e})"
+        self.log("info", f"read gate {'PASSED' if body.get('passed') else 'FAILED'} in "
+                         f"{time.monotonic() - t0:.0f} s on run {str(body.get('run_id'))[:23]}…")
+        if not body.get("passed"):
+            return (f"her read gate FAILED on the describer's load {str(body.get('run_id'))[:23]}…: "
+                    f"nothing is read (`louise hold collection show {self.name}`)")
         return None
 
     def _mode_rule(self) -> str | None:

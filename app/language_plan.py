@@ -83,6 +83,11 @@ def quick(on: bool):
         yield
     finally:
         _quick.reset(token)
+
+
+def quick_on() -> bool:
+    """Whether the plans made here are Quick (what `cancel.carry` carries)."""
+    return _quick.get()
 #: (fts_dir, groups, share) -> (computed at, meta mtimes, main languages)
 _main_cache: dict[tuple, tuple[float, tuple, tuple[str, ...]]] = {}
 #: a GROWING index (the worker committing) is recounted at most this often;

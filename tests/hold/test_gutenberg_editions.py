@@ -31,7 +31,8 @@ from app.hold import snapshot as sn
 from app.hold.codex import License, Origin, Parser
 from app.pack import records as pack_records
 from app.plugins.base import DiscoverState
-from app.plugins.wikipedia import SOURCE as WIKIPEDIA
+# parser 6's layers: the archive's titles are layer 1's (tests/test_wikipedia_titles.py)
+from app.plugins.wikipedia.source import _V6 as WIKIPEDIA
 from tests import wikipedia_props
 from tests.hold.conftest import KEY, NOW, PLATFORM, PUBMED_SPEC, pubmed
 from tests.test_historical import DANTE

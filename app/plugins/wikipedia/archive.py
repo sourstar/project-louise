@@ -382,13 +382,16 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
     prev_skipped = False
 
     def release(ref_pending, ref_lang):
-        """Yield the carried article, then stage the shards it came from."""
+        """Yield the carried article, then stage the shards it came from.
+        `make_ref` answers None for an article read elsewhere (wikipedia
+        parser 7: from the dump run that holds its page)."""
         ref = make_ref(ref_pending, ref_lang)
-        if ref_pending.get("look") and not ref.error:
-            # the cursor's word to the gate (DocRef.look): a shard this
-            # article's rows come from holds bytes other than the recorded
-            ref = dataclasses.replace(ref, look=True)
-        yield ref
+        if ref is not None:
+            if ref_pending.get("look") and not ref.error:
+                # the cursor's word to the gate (DocRef.look): a shard this
+                # article's rows come from holds bytes other than the recorded
+                ref = dataclasses.replace(ref, look=True)
+            yield ref
         for done in deferred:
             progress.stage(done)
         deferred.clear()

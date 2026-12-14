@@ -716,8 +716,12 @@ def _ack_kept(root: Path, name: str) -> str | None:
 WHOLE = {"state/bundles": "bundles of the old id (this peer's exports and its inbox): exported again under "
                           "the new id by the worker's contribution after restart",
          "state/refused-bundles": "own exports the ladder refused, under the old id"}
-#: the refit's own markers: never swept
-_OWN = (MARKER, TARGET_MARKER)
+#: the weights refit's (app/hold/reweigh.py, A1m): its marker, in every
+#: member, and its journal of the bundles it re-keyed in place
+FAMILY_MARKER = "refit-family.json"
+BUNDLE_JOURNAL = "refit-bundles.jsonl"
+#: the refits' own markers: never swept
+_OWN = (MARKER, TARGET_MARKER, FAMILY_MARKER, BUNDLE_JOURNAL)
 
 
 def _whole_of(rel: str) -> str | None:
@@ -1332,6 +1336,14 @@ def boot_refusal(state_dir: Path) -> str | None:
     if (d / TARGET_MARKER).is_file():
         return (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run `louise hold "
                 f"collection refit` on that collection again to finish it, before this one is served")
+    try:
+        f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
+    except (OSError, ValueError):
+        f = {"now": "?"}
+    if f is not None and not f.get("done"):
+        return (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights {str(f.get('now'))[:23]}…): "
+                f"run `louise hold collection refit-weights` again to finish it, with the node down, before this "
+                f"collection is served")
     return None
 
 
@@ -1562,7 +1574,7 @@ def _parts(root: Path, name: str, new: Codex, m: dict, sa: Path, *, key, now, lo
 
 
 def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewritten: list,
-          latest: str | None, folder: str, log) -> dict[str, Any]:
+          latest: str | None, folder: str, log, keep_coverage: bool = False) -> dict[str, Any]:
     """Every file under `name` naming the old id done as `disposition` says
     (decided at the plan): the collection file's `codex` line, the
     manifest's pin and cursors, this node's own attestations over the latest
@@ -1583,7 +1595,10 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
             raise CodexError(f"refit: {e}") from None
     manifest = base / "state" / "manifest.sqlite"
     if manifest.is_file() and getattr(new, "space", None) is not None:
-        out["coverage_cleared"] = carry_mod._repin(manifest, old, new)
+        # `keep_coverage`: the weights refit (A1m), the same vectors under the new id: the coverage rows
+        # follow them to the new shard ids rather than going
+        out["coverage_rekeyed" if keep_coverage else "coverage_cleared"] = carry_mod._repin(
+            manifest, old, new, keep_coverage=keep_coverage)
     out["control"] = pin_run._repoint_manifest(manifest, old.collection_id, new.collection_id)
     out["resigned"] = _resign_attestations(root, name, old, new, key, rewritten, latest)
     _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key)

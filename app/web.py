@@ -3072,9 +3072,32 @@ def _profile_label(collection: collections_mod.Collection, *,
     named = collection.profile or ",".join(_profile_held(collection))
     if named:
         return named
+    step = _step_profile(collection)
+    if step:
+        return step
     if pass_profile:
         return f"{pass_profile} ({'fetching' if active else 'fetch not finished'})"
     return "(hand-populated)"
+
+
+def _step_profile(collection) -> str | None:
+    """A STEP-SISTER'S profile is what she reads of her source (her file's
+    `slices`, `read_run.held_slices`), never "(hand-populated)": her
+    corpus is written by her read stage (the operator, 2026-12-14: "Why
+    profile is still hand populated?"). None for any other collection."""
+    from .hold import codex as cx
+    codex = getattr(collection, "codex", None)
+    try:
+        if codex is None or not cx.is_step(codex):
+            return None
+    except Exception:  # noqa: BLE001 — an unreadable Codex names no profile
+        return None
+    held = getattr(collection, "slices", None)
+    if held is None or held == "all":
+        return "every figure of her source"
+    if not held:
+        return "nothing yet: grow her to choose"
+    return f"{len(held)} choice{'s' if len(held) != 1 else ''} of her source's figures"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
@@ -3626,9 +3649,10 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
     32.6 s and 0.5 s — the first view paid every collection's count, one
     after another). The same functions the pages call, in their order, on
     one background thread: each collection's document counts, its fetch
-    ledger where it acquires, and its languages (`api._langs_of`, passed as
-    `langs`). Nothing here is shown or decided: a view meanwhile reads what
-    is there, as before. Returns what was warmed, by collection."""
+    ledger where it acquires, its languages (`api._langs_of`, passed as
+    `langs`), and a step-sister's accuracy (`reliability.warm`). Nothing
+    here is shown or decided: a view meanwhile reads what is there, as
+    before. Returns what was warmed, by collection."""
     done: dict[str, list[str]] = {}
     if collections is None:
         try:
@@ -3647,6 +3671,13 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
             if langs is not None:
                 langs(c)
                 got.append("langs")
+            # a step-sister's accuracy, its bootstrap interval computed once
+            # (05 §5.3, amended 2026-12-13; ~1 s for met-described's 221 units)
+            entries = getattr(getattr(c, "codex", None), "reliability", None)
+            if entries:
+                from app.hold import reliability
+                reliability.warm(entries)
+                got.append("accuracy")
         except Exception as e:   # noqa: BLE001 — a count that fails is counted again at the view
             print(f"{time.strftime('%H:%M:%S')} [{c.name} warn:library] not counted at the start "
                   f"({type(e).__name__}: {e})", flush=True)
@@ -6076,10 +6107,13 @@ def set_bandwidth_override(body: BandwidthOverrideBody):
 
 # ---------------- System ----------------
 
-def _reranker_label(recipe) -> str:
+def _reranker_label(recipe, speed=None) -> str:
     if recipe is None:
         return "(none — fused order)"
-    return f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    label = f"{recipe.model or '(model not named)'} @ {recipe.url} ({recipe.api})"
+    if speed is not None and speed.model != recipe.model:
+        label += f"; under Speed {speed.model}"
+    return label
 
 
 def _encoder_label(c) -> str:
@@ -6131,8 +6165,10 @@ def _effective_config() -> dict:
         "license_ack": "(recorded)" if c.license_ack else "(none)",
         "embed_recipe": _encoder_label(c),
         # THE resolution search uses (collections.reranker_for): the
-        # collection's [reranker], else RERANK_URL, else none
-        "reranker": _reranker_label(collections_mod.reranker_for(c)),
+        # collection's [reranker], else RERANK_URL, else none — and under
+        # the reader's Speed, its stand-in (collections.reranker_used)
+        "reranker": _reranker_label(collections_mod.reranker_for(c),
+                                    collections_mod.reranker_used(c, speed=True)),
     } for c in cols]
 
     # platform.toml is the OTHER Tier-2 file (architecture-v2.md §14). Shown

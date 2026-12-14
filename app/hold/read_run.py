@@ -78,8 +78,12 @@ def _never() -> bool:
 
 
 def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=None, post=None,
-         reload: Callable[[], None] | None = None, stream=None) -> dict[str, Any]:
-    """Run the read gate and record its verdict (passed or not)."""
+         reload: Callable[[], None] | None = None, stream=None,
+         cancelled: Callable[[], bool] = _never) -> dict[str, Any]:
+    """Run the read gate and record its verdict (passed or not). `cancelled`:
+    asked while each streamed reading runs (the read stage's question, its
+    stop): where it says so `describer.ReadCancelled` is raised and NOTHING
+    is recorded — a gate cut short measured nothing."""
     codex = col.read(root, name)
     m = _method(codex)
     load = step_create.load_in_force(server, model, vega_url, get=get)
@@ -96,7 +100,7 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     # STREAMED, as the read stage reads (its R1 closes a figure's stream for a
     # question): the gate measures that mode, and one unstreamed reading of the
     # first figure is held to the same bytes (`read_gate`'s `unstreamed`)
-    verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, _never), reload,
+    verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, cancelled), reload,
                             slots=step_create.slots_of(m["engine"]), unstreamed=describer.read)
     after = step_create.load_in_force(server, model, vega_url, get=get)
     if after.run_id != load.run_id:
@@ -110,6 +114,41 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     tmp.write_text(json.dumps(body, sort_keys=True, indent=1), encoding="utf-8")
     tmp.replace(p)
     return body
+
+
+def adopt_sister_gate(root: Path, name: str, run_id: str, config: str) -> dict[str, Any] | None:
+    """A SISTER'S GATE, REUSED (RULE 1: bytes provably identical are kept):
+    the read gate measures the describer — its load, its file, the read set
+    and the method's decoding — never the collection it is recorded under.
+    Where another step-sister on this node holds a PASSING streamed gate on
+    this very load and file, and her Codex's method is identical to this
+    one's, it is recorded as hers too (`adopted_from` names the sister) and
+    returned; None otherwise."""
+    try:
+        mine = _method(col.read(root, name))
+    except (CodexError, OSError, KeyError, TypeError):
+        return None
+    for p in sorted(Path(root).glob(f"*/state/{GATE_FILE}")):
+        other = p.parent.parent.name
+        if other == name:
+            continue
+        g = gate_record(root, other)
+        if not (g and g.get("passed") and g.get("run_id") == run_id and g.get("config") == config
+                and g.get("stream") is True):
+            continue
+        try:
+            if _method(col.read(root, other)) != mine:
+                continue
+        except (CodexError, OSError, KeyError, TypeError):
+            continue
+        body = dict(g, adopted_from=other)
+        q = _gate_path(root, name)
+        q.parent.mkdir(parents=True, exist_ok=True)
+        tmp = q.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, sort_keys=True, indent=1), encoding="utf-8")
+        tmp.replace(q)
+        return body
+    return None
 
 
 def gate_record(root: Path, name: str) -> dict[str, Any] | None:
@@ -289,7 +328,9 @@ def _count_part(shard_dir: str, plugin_name: str | None, part_slice: str, n: int
         row["figures"] += 1
         # a record is counted once, in the slice of its first photo
         row["records"] += at.slice.endswith("/photo=first")
-        if row["label"] is None:
+        # the department names a slice by department only: an on-view slice
+        # spans every department, and its first record's would mislabel it
+        if row["label"] is None and "department=" in (at.slice or ""):
             row["label"] = at.label
     return out
 
@@ -497,8 +538,10 @@ def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
 
 def prune(corpus_root: Path, keep: set[int]) -> int:
     """Remove every reading (and its plate) whose (uid, figure) is not in the
-    source snapshot read whole: her next snapshot tombstones it, as her source
-    did (an origin that replaces in place, invariant 11). The count removed."""
+    source snapshot read whole, leaving its mark (`step_source.gone_path`):
+    discovery reads the mark as a deletion, so the document leaves her
+    indexes and her next snapshot tombstones it, as her source did (an
+    origin that replaces in place, invariant 11). The count removed."""
     from app.plugins.step import source as step_source
     root = Path(corpus_root) / step_source.READINGS
     gone = 0
@@ -507,6 +550,9 @@ def prune(corpus_root: Path, keep: set[int]) -> int:
     for f in sorted(root.glob("*/*.json")):
         stem = f.name.removesuffix(".json")
         if stem.isdigit() and int(stem) not in keep:
+            # the mark first: a stop between the two leaves both, and the
+            # reading (its `.json`) still wins in discovery until removed
+            f.with_suffix(step_source.GONE_SUFFIX).write_bytes(b"")
             f.unlink()
             f.with_suffix(".png").unlink(missing_ok=True)
             gone += 1

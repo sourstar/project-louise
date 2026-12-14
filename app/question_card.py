@@ -25,9 +25,10 @@ module is what the card does about it, on both sides:
   text-to-speech model goes only if the query encoders cannot fit even with
   what the question does not use given back (spec 3). After it the answer's
   missing models are loaded behind, in the order the answer meets them —
-  chat, the translation model (not for a reader who chose Speed), text to
-  speech, the rerankers — and a query encoder goes only if they need its
-  room, the largest first (spec 4).
+  chat, the translation model (under Speed too since 2026-12-12), text to
+  speech, the rerankers (under Speed, Speed's own:
+  `collections.reranker_used`) — and a query encoder goes only if they
+  need its room, the largest first (spec 4).
 
 THE OLDEST REAL USE GOES FIRST (operator, 2026-11-16: "some embedders have
 not been used in a long time; those ones shall always be evincted instead of
@@ -316,7 +317,8 @@ def _answer_models(collections: Iterable[Any], *, speed: bool
                    ) -> list[tuple[str, tuple[str, str], Callable[[], object]]]:
     """(role, (server, model), warm) of what the answer meets, in that order:
     chat, the translation model, text to speech, the
-    rerankers of the question's collections."""
+    rerankers of the question's collections — under Speed, the ones Speed
+    reranks with (`collections.reranker_used`)."""
     from app import collections as collections_mod, config, llm, retrieval, translate
     out: list[tuple[str, tuple[str, str], Callable[[], object]]] = []
     if config.CHAT_URL and config.CHAT_MODEL:
@@ -332,7 +334,7 @@ def _answer_models(collections: Iterable[Any], *, speed: bool
     seen: set[tuple[str, str]] = {key for _r, key, _w in out}
     for c in collections:
         try:
-            r = collections_mod.reranker_for(c)
+            r = collections_mod.reranker_used(c, speed=speed)
         except Exception:   # noqa: BLE001 — none declared
             continue
         if r is not None and r.url and r.model:

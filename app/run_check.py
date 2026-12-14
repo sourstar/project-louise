@@ -613,6 +613,60 @@ def answering_run(recipe, *, query: bool = False, probe_item=PROBE) -> str:
     return next(iter(probe.runs))
 
 
+@contextmanager
+def check_answers(root: Path, name: str, codex: Codex, recipe, *, key=None,
+                  log: Callable[[str], None] | None = None):
+    """THE SET'S ANSWERS FOR A CHECK, KEPT (03 §3.3, the gate per embedder;
+    RULE 1, amended 2026-12-13). `hold check`'s `calibration` — the nightly
+    check's, every cadence, for every collection — is the gate's light pass
+    again: the 512 texts asked of the encoder and held to the reference. On a
+    run this collection's own gate measured EXACT on the same set (`runs.
+    carrier`, `mine`), those 512 answers are the bytes the gate kept
+    (app/hold/gate_answers.py), so the verdict is the same arithmetic on the
+    same bytes. They are served only after a tripwire asked NOW: the run that
+    answers (the probe) is the stated one, and the sixteen fingerprint texts,
+    each alone, give back the kept bytes exactly. A card that drifted under
+    the same run, a run not exact, a run another collection gated alone, or
+    answers nobody kept: the set is asked in full, as before, and its answers
+    kept for the next check. Measured in a test: 512 texts → 1 + 16.
+
+    Yields the session (None where not even the run could be asked); never
+    raises — what stands in the way leaves the check to ask as it always did."""
+    from .hold import fingerprint, gate_answers
+    say = log or (lambda _m: None)
+    run_id: str | None = None
+    serve, batches, why = False, False, ""
+    try:
+        run_id = answering_run(recipe, probe_item=probe_for(codex, "document"))
+        carried = runs_mod.carrier(root, name, codex, "document", run_id,
+                                   signer=lambda: signer(key), loads_wanted=1, mine=True)
+        if carried is None:
+            why = "no exact statement of the run on this set"
+        else:
+            texts = emb.gate_texts(codex, "document", calibration_items(root, name, codex))
+            sixteen = [texts[i] for i in fingerprint.indices(texts)]
+            with gate_answers.session(root, run_id, serve=False) as now:
+                answers(recipe, how="one")(sixteen)
+            serve = now.same == len(sixteen) and not now.differed
+            batches = serve and carried.batch_invariant
+            if not serve:
+                why = (f"the sixteen asked now: {now.same} gave the kept bytes, {now.differed} did not, "
+                       f"{len(sixteen) - now.same - now.differed} had none kept")
+    except Exception as e:                              # noqa: BLE001 — the check asks, as before
+        why = f"{type(e).__name__}: {e}"
+    if run_id is None:
+        say(f"{name}: calibration: the set is asked of the encoder ({why})")
+        yield None
+        return
+    with gate_answers.session(root, run_id, serve=serve, batches=batches) as s:
+        yield s
+    if serve:
+        say(f"{name}: calibration: {s.served} request(s) answered from run {run_id[:23]}…'s kept "
+            f"answers (the sixteen asked now gave the same bytes), {s.asked} asked of the encoder")
+    else:
+        say(f"{name}: calibration: the set is asked of the encoder ({why}); its answers are kept")
+
+
 def stated_run(recipe, *, query: bool = False, probe_item=PROBE) -> emb.StatedRun:
     """The run that answers now AND what it stands for — the platform's own
     description, verified against the id (runs.describe). An encoder declared

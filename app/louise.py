@@ -1436,6 +1436,81 @@ def cmd_collection_refit(a) -> int:
     return 0
 
 
+def cmd_collection_refit_weights(a) -> int:
+    """`hold collection refit-weights --was OLD --weights NEW [--label TEXT]
+    [--dry-run]` — every held collection whose encoder is the file OLD
+    adopts NEW IN PLACE, NEW being OLD with other descriptive metadata and
+    every tensor byte for byte (app/hold/reweigh.py, A1m; operator,
+    2026-12-14: "transform in place ... to adopt seamlessly the 3.5.1 nemo
+    embedder"). Offline, as `refit`. A rerun continues where a crash
+    stopped it; the ZFS snapshot taken first is the rollback."""
+    from app.hold import refit as refit_mod, reweigh
+    root = Path(a.root)
+    key = None
+    try:
+        from app.bundles import keys as node_keys
+        key = node_keys.load_signing_key()
+    except Exception:   # noqa: BLE001 — no key: the plan refuses it (exit 2), naming where the key is
+        key = None
+    log = lambda m: print(m, flush=True)        # noqa: E731
+    if not a.dry_run:
+        reweigh.run(root, a.was, a.weights, key=key, now=_utc_now(), label=a.label, log=log)
+        return 0
+    pl = reweigh.plan(root, a.was, a.weights, key=key, label=a.label, dry=True, log=log)
+    gib = lambda n: f"{n / (1 << 30):.2f} GiB"      # noqa: E731
+    print("refit-weights (a dry run: nothing written)")
+    print(f"  was         {pl['was']}  {a.was}")
+    print(f"  now         {pl['now']}  {a.weights}")
+    for line in pl["proof"].lines():
+        print(f"  proof       {line}")
+    print(f"  order       {', '.join(pl['order'])}")
+    datasets: dict[str, str] = {}
+    for n in pl["order"]:
+        x = pl["members"][n]
+        print(f"  {n}")
+        print(f"    id        {x['from'][:23]}… → {x['to'][:23]}…")
+        print(f"    space     {x['space_from'][:23]}… → {x['space_to'][:23]}…")
+        for o, nw in x["names"]:
+            print(f"    names     {o[:23]}… → {nw[:23]}… (a member it names)")
+        print(f"    label     {pl['codexes'][n].space.encoder.label}")
+        print(f"    snapshots {x['snapshots']['count']} written again ({gib(x['snapshots']['bytes'])}; the old "
+              f"set aside), {x['seals']} seals member(s)")
+        b = x["bundles"]
+        print(f"    bundles   {b['own']} of this node re-keyed in place ({gib(b['bytes'])} of vectors renamed, "
+              f"none copied); {len(b['aside'])} set aside"
+              + (f": {', '.join(f'{r} ({w})' for r, w in b['aside'][:3])}" + (" …" if len(b["aside"]) > 3 else "")
+                 if b["aside"] else ""))
+        kinds: dict = {}
+        for rel, (what, said) in sorted(x["sweep"].items()):
+            kinds.setdefault((what, said), []).append(rel)
+        for (what, said), rels in sorted(kinds.items()):
+            print(f"    files     {len(rels)} {what} — {said}: {', '.join(rels[:3])}"
+                  + (f" and {len(rels) - 3} more" if len(rels) > 3 else ""))
+        for src, dst, there in x["references"]:
+            print(f"    reference {'copied from ' + src if there else 'none held for the old weights (' + src + ')'}"
+                  f" → {dst}")
+        for what, path in x["datasets"]:
+            datasets.setdefault(path, what)
+    for o, targets in sorted(pl["others"].items()):
+        print(f"  other       {o} (annotates {', '.join(targets)}) → {pl['others_to'][o][:23]}…")
+    if pl["quarantine"] is not None:
+        print("  platform    quarantine_in_use_before names the new ids (through its writer)")
+    print("  first       take a ZFS snapshot of every dataset holding these — that is the rollback:")
+    from app import config
+    datasets.setdefault(refit_mod.where(os.path.realpath(config.louise_root() / "state" / "cpu-reference")),
+                        "the CPU reference store")
+    for path, what in sorted(datasets.items(), key=lambda kv: kv[1]):
+        print(f"                {what}: {path}")
+    print(f"  runs        offline: {refit_mod.STAY_DOWN}")
+    for code, why in pl["refusals"]:
+        print(f"  REFUSED     (exit {code}) {why}")
+    if pl["refusals"]:
+        return pl["refusals"][0][0]
+    print("  after       point the model files at the new weights; `louise hold embedder cpu-reference "
+          "<collection>` once per collection; start the node: each new space is gated by the worker")
+    return 0
+
+
 def _layer_params(given: list[str] | None) -> dict[str, Any]:
     """`["header=false", "max_tokens=512"]` → `{"header": False, "max_tokens": 512}`:
     each value read as JSON, a bare word as a string."""
@@ -2918,7 +2993,13 @@ def _write_held_file(root, codex, encoder: str | None = None,
                    + recreate.display_lines(root, col.name_of(root, codex.collection_id),
                                             lambda m: print(f"note: {m}", file=sys.stderr))
                    # a case-J sister's: her sister's selection (`_sister_selection`)
-                   + (selection if selection is not None else "slices = []\n")
+                   + (selection if selection is not None
+                      # a step-sister reads EVERY figure of her source (RULE 2;
+                      # the operator, 2026-12-13: "the step-sisters still are
+                      # not showing all the elements"): `[]` read nothing until
+                      # a hand grew her, and nobody did
+                      else 'slices = "all"\n' if cx.is_step(codex)
+                      else "slices = []\n")
                    # an annotations collection has relations and no vectors (02 §2.10)
                    + ('kinds = ["records", "relations"]\n' if cx.is_annotations(codex)
                       else 'kinds = ["records", "vectors"]\n')
@@ -7418,7 +7499,7 @@ def run_check(a):
     snapshot = _latest_snapshot(a.root, name, a.snapshot)
     seed = bytes.fromhex(a.seed) if a.seed else os.urandom(32)
 
-    reference = embed = None
+    reference = embed = recipe = None
     if codex.space is not None:
         # an annotations collection (02 §2.10) has no space: no reference,
         # nothing to embed, and its plan names no check that would
@@ -7430,6 +7511,15 @@ def run_check(a):
             embed = _checking_embed(a.root, name, codex, recipe)
         except emb.GateDeferred:
             pass
+    # `calibration` asks the run its own gate measured exact through the
+    # answers that gate kept, after a tripwire asked now (run_check.check_answers)
+    calibration_answers = None
+    if embed is not None and recipe is not None:
+        from app import run_check as _run_check
+
+        def calibration_answers(root=a.root, name=name, codex=codex, recipe=recipe):
+            return _run_check.check_answers(root, name, codex, recipe,
+                                            log=lambda m: print(m, file=sys.stderr))
 
     # the run the snapshot's records were read from: an origin naming a unit
     # by the origin's own key is resolved in it (09 §9.5, amended 2026-11-17)
@@ -7451,6 +7541,7 @@ def run_check(a):
         vectors_for=lambda ids: embeddings.vectors_by_chunk_id(
             ids, collection=local),
         origin_is_copy=_is_kept_copy(local, origin_dir, root=a.root, name=name),
+        calibration_answers=calibration_answers,
         log=lambda m: print(m, file=sys.stderr))
 
     written: dict[str, str] = {}
@@ -9761,6 +9852,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help="at most N documents cut otherwise (default: 1%% of the documents, at least 10); "
                         "a wider change is refused")
     p.set_defaults(fn=cmd_collection_refit)
+    p = verbs.add_parser("refit-weights", help="OFFLINE: every collection whose encoder is the file --was adopts "
+                                               "--weights, the same tensors byte for byte under other "
+                                               "descriptive metadata — ids, snapshots, bundles and statements "
+                                               "re-keyed in place, nothing embedded again; take a ZFS snapshot "
+                                               "first")
+    root_arg(p)
+    p.add_argument("--was", required=True, metavar="OLD.gguf",
+                   help="the weights file the collections' Codexes name now (its sha256 must be theirs)")
+    p.add_argument("--weights", required=True, metavar="NEW.gguf",
+                   help="the renamed file: proven the same tensors before anything is written")
+    p.add_argument("--label", default=None, metavar="TEXT",
+                   help="the encoders' label in the new Codexes (default: kept as it is)")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true",
+                   help="the proof, the members and what each file becomes; writes nothing")
+    p.set_defaults(fn=cmd_collection_refit_weights)
     p = verbs.add_parser(
         "migrate", help="add the §9.3 fields a Codex predates, each as null")
     root_arg(p); p.add_argument("name")

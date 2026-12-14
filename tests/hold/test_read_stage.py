@@ -95,6 +95,9 @@ def stage(monkeypatch, tmp_path):
     def get(url, timeout=None, params=None):
         if url.endswith("/vega/loads"):
             st["loads_asked"] += 1
+            if st.get("unloaded"):
+                st["unloaded"] = False      # woken by `load_in_force`: told from then on
+                return SimpleNamespace(status_code=404, json=lambda: {})
             return SimpleNamespace(status_code=200, json=lambda: {"run_id": st["run"]})
         name = url.rsplit("/", 1)[1]
         return SimpleNamespace(status_code=200, json=lambda: {"config": st["files"][name]})
@@ -200,7 +203,9 @@ def test_two_checks_a_reading_and_the_load_is_asked_without_waking_after_the_fir
     p = _producer(stage)
     _turn(p)
     assert stage["warms"] == 1, "the turn's first check may wake the describer; no other"
-    assert stage["loads_asked"] == 3, "each reading's check after reads /vega/loads, never warms"
+    # 1 + 3: `blocked` asks which load her gate must have passed on, then
+    # each reading's check after
+    assert stage["loads_asked"] == 4, "the gate's look and each reading's check read /vega/loads, never warm"
 
 
 def test_a_figure_held_is_carried_and_not_asked(stage):
@@ -308,23 +313,84 @@ def test_the_mode_rule_reads_only_where_the_mode_s_chat_shares_the_describer_s_w
     assert _turn(_producer(stage)).asked == 1
 
 
-def test_no_passing_streamed_gate_no_reading(stage):
+def test_no_passing_streamed_gate_the_stage_runs_it_itself_then_reads(stage):
+    """RULE 2 (louvre-described, 2026-12-13: days waiting on a `--gate` nobody
+    typed): the node runs her gate itself, then reads; an unstreamed gate is
+    run again, streamed."""
     stage["src"].put(1, [("met:1", [_jpeg(3)])])
-    why = _turn(_producer(stage))
-    assert "waits for a passing read gate, streamed" in why and "--gate" in why
-    _gate(stage)
-    g = read_run._gate_path(stage["root"], NAME)
-    body = json.loads(g.read_text())
+    p = _producer(stage, reload=lambda: None)
+    assert _turn(p).asked == 1
+    g = read_run.gate_record(stage["root"], NAME)
+    assert g["passed"] and g["stream"] is True and g["run_id"] == RUN
+    assert any("read gate PASSED" in m for _, m in p.logs)
+    body = json.loads(read_run._gate_path(stage["root"], NAME).read_text())
     body["stream"] = False
-    g.write_text(json.dumps(body))
-    assert "streamed" in _turn(_producer(stage))
+    read_run._gate_path(stage["root"], NAME).write_text(json.dumps(body))
+    p = _producer(stage, reload=lambda: None)
+    assert p.blocked() is None and read_run.gate_record(stage["root"], NAME)["stream"] is True
+    p.end_turn(model_pass.TurnResult())
 
 
-def test_a_load_other_than_the_gate_s_defers_and_writes_nothing(stage):
+def test_her_gate_is_given_up_for_a_question_and_nothing_is_recorded(stage):
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    p = _producer(stage, reload=lambda: None, question=lambda: True)
+    why = p.blocked()
+    assert why.startswith("stands aside: her read gate was given up")
+    assert read_run.gate_record(stage["root"], NAME) is None
+
+
+def test_a_gate_failed_on_this_load_and_file_is_not_run_again(stage):
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    body = json.loads(read_run._gate_path(stage["root"], NAME).read_text())
+    body["passed"] = False
+    read_run._gate_path(stage["root"], NAME).write_text(json.dumps(body))
+    ran = []
+    p = _producer(stage, reload=lambda: ran.append(1))
+    assert "read gate FAILED" in p.blocked() and not ran
+
+
+def test_a_sister_s_passing_gate_on_the_identical_method_is_adopted(stage):
+    """RULE 1: the gate measures the describer, never the collection."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    sister = read_run._gate_path(stage["root"], "louvre-described")
+    sister.parent.mkdir(parents=True)
+    read_run._gate_path(stage["root"], NAME).rename(sister)
+    codex = stage["codex"]
+    import app.hold.read_run as rr
+    real = rr.col.read
+    rr.col.read = lambda root, name: codex if name in (NAME, "louvre-described") else real(root, name)
+    try:
+        ran = []
+        p = _producer(stage, reload=lambda: ran.append(1))
+        assert p.blocked() is None and not ran
+        assert read_run.gate_record(stage["root"], NAME)["adopted_from"] == "louvre-described"
+        p.end_turn(model_pass.TurnResult())
+    finally:
+        rr.col.read = real
+
+
+def test_a_load_other_than_the_gate_s_is_gated_again_before_any_reading(stage):
     stage["src"].put(1, [("met:1", [_jpeg(3)])])
     _gate(stage)
     stage["run"] = "sha256:" + "7" * 64
-    r = _turn(_producer(stage))
+    reloads = []
+    r = _turn(_producer(stage, reload=lambda: reloads.append(1)))
+    assert reloads, "the new load is gated first"
+    assert read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
+    assert r.asked == 1 and len(_readings(stage)) == 1
+
+
+def test_a_load_other_than_the_gate_s_at_the_check_defers_and_writes_nothing(stage):
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    p = _producer(stage)
+    assert p.blocked() is None
+    stage["run"] = "sha256:" + "7" * 64
+    r = model_pass.run_turn(p, may_continue=lambda: True, spent=lambda s, n: None,
+                            stop=lambda: False, question=lambda: False)
+    p.end_turn(r)
     assert r.deferred and "not the one her gate passed on" in r.deferred
     assert _readings(stage) == [] and stage["streamed"] == []
 
@@ -540,3 +606,32 @@ def test_an_unreadable_collection_file_is_a_wait_and_begins_no_pass(stage, monke
     assert read_run.progress(stage["root"], NAME)["snapshot"] == before["snapshot"]
     ok, why = read_run.ready_to_snapshot(stage["root"], NAME)
     assert not ok and "could not be read" in why
+
+
+def test_a_new_step_sister_s_file_reads_every_figure(stage, monkeypatch, tmp_path):
+    """RULE 2 (the operator, 2026-12-13: "the step-sisters still are not
+    showing all the elements"): `slices = "all"`, never the `[]` that read
+    nothing until a hand grew her."""
+    import tomllib
+    from app import louise
+    from app.hold import recreate
+    monkeypatch.setattr(louise.col, "name_of", lambda root, cid: NAME)
+    monkeypatch.setattr(louise, "_held_file", lambda root, name: tmp_path / f"{name}.toml")
+    monkeypatch.setattr(recreate, "display_lines", lambda *a, **k: "")
+    path = louise._write_held_file(tmp_path, stage["codex"], None)
+    with open(path, "rb") as f:
+        assert tomllib.load(f)["slices"] == "all"
+
+
+def test_a_describer_not_loaded_is_woken_and_an_old_run_s_gate_is_run_again(stage):
+    """2026-12-14: VeGa's 404 (the describer unloaded) took the gate of
+    12-08 on trust; the woken load was another run and every turn deferred
+    at `check`, never gating it."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    stage["run"] = "sha256:" + "7" * 64
+    stage["unloaded"] = True
+    reloads = []
+    r = _turn(_producer(stage, reload=lambda: reloads.append(1)))
+    assert reloads and read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
+    assert r.asked == 1 and len(_readings(stage)) == 1

@@ -57,17 +57,17 @@
       <label><input type="radio" name="how" value="summary" onchange="rememberHow()" checked> <span>Search + AI summary</span></label>
     </span>
     {# QUALITY OR SPEED, ONE CHOICE (operator, 2026-11-12: "Quality/Speed"
-       and "Quick/Quality" side by side were "totally confusing"). Speed is
-       both shortcuts of 2026-11-09 at once: the chat model already on the
-       card translates instead of the translation model, and the text
-       search reads only the question's language and English instead of
-       every main language of the collections. Quality is neither. The
-       request still carries the two apart (`speed`, `quick`) for the API
-       and the measurements. Remembered in the browser. Quality also reads
-       an older source by its language's reader — named, its spelling
-       modernised for the model, its translation pointed at — where the
-       passage or the question calls for it (app/historical.py, operator
-       2026-11-16); Speed skips it. #}
+       and "Quick/Quality" side by side were "totally confusing"). Speed:
+       the text search reads only the question's language and English
+       instead of every main language of the collections; an older source
+       is not read with its period's help (app/historical.py, operator
+       2026-11-16). The reranker is Quality's (operator 2026-12-13, B: bge
+       under Speed saved 0.18 s a median list and lost 40 % of MRR@10;
+       platform.toml [ask] speed_rerank can still name a stand-in). The
+       translation model translates under both (operator, 2026-12-12; the
+       chat model translated under Speed from 2026-11-09). The request
+       still carries the two apart (`speed`, `quick`) for the API and the
+       measurements. Remembered in the browser. #}
     <span class="seg" role="radiogroup" aria-label="quality or speed">
       <label title="the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
       <label title="quicker: the text search reads only the question's language and English (where the collections hold it)"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>

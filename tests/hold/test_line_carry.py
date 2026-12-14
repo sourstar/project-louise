@@ -70,13 +70,18 @@ def node(isolated_config, data_dir, config_dir, monkeypatch):
     for cache in (wsrc._stream_cache, archive._groups, archive._layouts):
         cache.clear()
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
+    # THE 5 -> 6 LINE CARRY, an image whose parser is 6: a line is carried
+    # only onto the parser the image runs (records.parser_carried), and this
+    # image runs 7, whose lines differ from 6's (no carry: wikipedia-archive-refresh.md)
+    from app import collections as collections_mod
+    monkeypatch.setitem(collections_mod.PLUGIN_REGISTRY, "wikipedia", wsrc._V6)
     root, w5 = wiki_runs.node_collection(data_dir, config_dir, "wikipedia", parser=5, shard_records=3)
     corpus = root / "wikipedia" / "origin"
     write_run(corpus, RUN, STREAMS, props=PROPS)
     _scan("wikipedia")
     rec.build(root, "wikipedia", corpus_dir=corpus, snapshot_id=SID, records_per_shard=3, log=lambda *_: None)
     sn.create(root, "wikipedia", snapshot_id=SID, log=lambda *_: None)
-    _r, w6 = wiki_runs.node_collection(data_dir, config_dir, "wikipedia.next", shard_records=3)
+    _r, w6 = wiki_runs.node_collection(data_dir, config_dir, "wikipedia.next", parser=6, shard_records=3)
     assert (w5.parser.version, w6.parser.version) == (5, 6)
     return root, corpus, w5, w6
 
@@ -201,7 +206,7 @@ def test_a_stopped_carry_resumes_to_the_same_bytes(node):
 def test_what_the_carry_refuses(node, data_dir, config_dir):
     root, _corpus, _w5, _w6 = node
     # anything else that decides record bytes: nothing carried
-    _r, _other = wiki_runs.node_collection(data_dir, config_dir, "wikipedia.other", shard_records=4)
+    _r, _other = wiki_runs.node_collection(data_dir, config_dir, "wikipedia.other", parser=6, shard_records=4)
     with pytest.raises(line_carry.CarryRefused, match="differ in slicing"):
         line_carry.carry(root, "wikipedia.other", "wikipedia", log=lambda *_: None)
     with pytest.raises(line_carry.CarryRefused, match="one collection"):
@@ -233,7 +238,7 @@ def test_a_line_is_rewritten_in_its_bytes_as_canonical_line_writes_it():
               "origin": "trwiki/20261001/trwiki-20261001-pages-articles-multistream.xml.bz2#1::2",
               "content_hash": "c" * 32, "origin_hash": "d" * 32}
     line = pack_records.canonical_line(tricky)
-    carry = lambda o, n: wsrc.WikipediaSource().carried_origin(o, n, 5)
+    carry = lambda o, n: wsrc.WikipediaSourceV6().carried_origin(o, n, 5)   # 5 -> 6
     new, u, ch, moved = line_carry.rewrite_line(line, carry)
     want = pack_records.canonical_line({**tricky, "origin": "trwiki/pages-articles-multistream.xml.bz2#9"})
     assert new + b"\n" == want and u == tricky["uid"] and ch == "c" * 32 and moved

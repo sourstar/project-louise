@@ -1,0 +1,357 @@
+"""`hold collection refit-weights` (app/hold/reweigh.py, A1m): every held
+collection whose encoder is a weights file adopts that file renamed — the
+same tensors, other descriptive keys — IN PLACE: every checksum naming the
+weights regenerated, nothing embedded, no vector copied."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from app import louise
+from app.hold import (bundle as bd, codex as cx, collection as col, refit as rf, reweigh, shard as shard_mod,
+                      snapshot as sn, vectors as vec)
+from app.hold.codex import CodexError
+from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
+from tests.hold.test_carry import quiet
+from tests.hold.test_refit_offline import LAYERS, NAME, _embed_as_cut, signer  # noqa: F401  (the fixture)
+from tests.hold.test_template import SPACE, recipe
+from tests.test_gguf_rename import STRING, UINT32, _kv, _s, kvs, write_gguf
+from tools import gguf_rename as gr
+
+HALF = "half"
+KEEP = 384
+NEW_NAME = "Nemotron 3.5.1 Embed 1B"
+OTHER = __import__("nacl.signing", fromlist=["SigningKey"]).SigningKey(b"\x44" * 32)
+
+
+def _sha(p: Path) -> str:
+    return "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def _pair(d: Path) -> tuple[Path, Path]:
+    d.mkdir(parents=True, exist_ok=True)
+    old = write_gguf(d / "n3.gguf", kvs())
+    new = d / "n351.gguf"
+    gr.rename(old, new, {"general.name": gr.entry("general.name", STRING, NEW_NAME)})
+    return old, new
+
+
+# ---- the proof --------------------------------------------------------------------------
+
+def test_the_proof_names_what_changed_and_both_digests(tmp_path):
+    old, new = _pair(tmp_path)
+    p = reweigh.prove(old, new)
+    assert (p.was, p.now) == (_sha(old), _sha(new)) and p.was != p.now
+    assert p.tensors == 2
+    assert p.changed == (("general.name", "STRING 'Nemotron 3 Embed 1B'", f"STRING '{NEW_NAME}'"),)
+    assert any("general.name" in line for line in p.lines())
+
+
+@pytest.mark.parametrize("other", ["data", "tensors", "key", "same"])
+def test_anything_but_descriptive_keys_differing_is_refused(tmp_path, other):
+    old, _new = _pair(tmp_path)
+    if other == "data":
+        bad = write_gguf(tmp_path / "x.gguf", kvs(), data=bytes(range(256)) * 2 + bytes(256))
+        match = "data regions differ"
+    elif other == "tensors":
+        raw = bytearray(old.read_bytes())
+        i = raw.index(b"output_norm.weight") + len("output_norm.weight") + 4
+        raw[i:i + 8] = struct.pack("<Q", 32)               # another shape, the same bytes after
+        bad = tmp_path / "x.gguf"
+        bad.write_bytes(bytes(raw))
+        match = "tensor infos differ"
+    elif other == "key":
+        k = kvs()
+        k[5] = _kv("llama.embedding_length", UINT32, struct.pack("<I", 1024))
+        bad = write_gguf(tmp_path / "x.gguf", k)
+        match = "llama.embedding_length"
+    else:
+        bad = tmp_path / "x.gguf"
+        bad.write_bytes(old.read_bytes())
+        match = "byte for byte"
+    with pytest.raises(reweigh.ReweighRefused, match=match):
+        reweigh.prove(old, bad)
+
+
+# ---- a held family: gb on the old weights, her truncated sister ------------------------
+
+def _bundle(state: Path, codex, weights: str, key, *, n: str, uid: str) -> tuple[str, Path]:
+    """One bundle of `codex` signed by `key`, filed where 09 §9.7 files it."""
+    from app.hold import envelope as env
+    dim = codex.space.dim
+    rng = np.random.default_rng(int(n))
+    header = {"version": 2, "collection": codex.collection_id, "space_id": codex.space_id,
+              "snapshot_id": "2026-09", "shard": f"lang=en/{n}", "uids": [uid], "dim": dim, "dtype": "f16",
+              "producer_pubkey": env.key_text(key.verify_key), "encoder_engine": "sha256:" + "5a" * 32,
+              "encoder_weights": weights, "created_at": 1756713600, "digest_alg": "sha256", "sig_alg": "ed25519",
+              "challenge": {"set": codex.space.calibration.set, "n": 16}}
+    tmp = state / "bundles" / f"tmp-{n}"
+    bid = vec.write(tmp, header=header,
+                    challenge_rows=[(bd.challenge_id(i), rng.standard_normal(dim).tolist()) for i in range(16)],
+                    chunk_rows=[(f"{uid}:0:1", rng.standard_normal(dim).tolist())],
+                    possession={uid: "a" * 32}, key=key)
+    d = state / "bundles" / codex.space_segment / "lang=en" / n / bid.split(":", 1)[1]
+    d.parent.mkdir(parents=True, exist_ok=True)
+    tmp.rename(d)
+    return bid, d
+
+
+@pytest.fixture
+def nemo(isolated_config, tmp_path, corpus_dir, signer, monkeypatch):  # noqa: F811
+    """gb on the old weights (no query encoder, Nemotron's shape): two
+    snapshots attested, its vectors and their pin, RAGE settings, its own
+    bundle and another producer's with their coverage rows, a CPU reference
+    of the old weights; `half`, her truncated sister."""
+    from app.hold import check as chk, rage_settings, records as rec
+    from app.share import coverage as cov
+    monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "louise"))
+    old_file, new_file = _pair(tmp_path / "models")
+    was = _sha(old_file)
+    space = {**SPACE, "encoder": {**SPACE["encoder"], "weights": was, "label": "Nemo 3"},
+             "query": {"encoder": None, "instruction": None}}
+    root = tmp_path / "collections"
+    old = col.create_from_recipe(root, "gutenberg", recipe(layers=LAYERS, space=space), platform_image=PLATFORM,
+                                 embed=fake_embed, embed_query=fake_query_embed, name=NAME, key=KEY, now=NOW)
+    rec.build(root, NAME, corpus_dir=corpus_dir, records_per_shard=2, log=quiet)
+    rec.write_validation(root, NAME)
+    first = sn.create(root, NAME, snapshot_id="2026-08", log=quiet)
+    snap = sn.create(root, NAME, snapshot_id="2026-09", log=quiet)
+    _embed_as_cut(root, old)
+    (root / f"{NAME}.toml").write_text(f'codex = "{old.collection_id}"\nembed = "all"\n', encoding="utf-8")
+    for s in (first, snap):
+        chk.attest_landed(root, NAME, old, s, [x.path for x in s.shards], key=KEY, platform_image=PLATFORM)
+    card = rage_settings.Card(driver="xe", vendor_id="8086", device_id="e223")
+    rage_settings.record(col.shard_dir_of(root, NAME), KEY, collection_id=old.collection_id, space_id=old.space_id,
+                         new=rage_settings.entry(card, engine_id="sha256:" + "12" * 32, batch=8, time=NOW), time=NOW)
+    state = root / NAME / "state"
+    con = sqlite3.connect(state / "manifest.sqlite")
+    uid = con.execute("SELECT uid FROM documents ORDER BY rowid LIMIT 1").fetchone()[0]
+    con.close()
+    own, own_dir = _bundle(state, old, was, KEY, n="00001", uid=uid)
+    theirs, their_dir = _bundle(state, old, was, OTHER, n="00002", uid=uid)
+    con = sqlite3.connect(state / "manifest.sqlite")
+    for bid, n, who in ((own, "00001", KEY), (theirs, "00002", OTHER)):
+        cov.record(con, bundle_id=bid, shard=cov.shard_id(old, f"lang=en/{n}"), producer=str(who.verify_key),
+                   uids=[uid], chunks=1, tiers={}, source="local", accepted_at=None)
+    con.commit()
+    con.close()
+    from app.hold import cpu_reference as files
+    from app.rage import reference as ref
+    store = files.node_directory(ref.key(old, "document", was))
+    (store / "run-a.json").write_text('{"vectors": "the old weights\' CPU answers"}', encoding="utf-8")
+    (store / "key.json").write_text('{"key": "the old"}', encoding="utf-8")
+    half = col.derive(root, old.collection_id, truncate=KEEP, key=KEY, now=NOW, name=HALF)
+    return {"root": root, "old": old, "half": half, "was": was, "old_file": old_file, "new_file": new_file,
+            "own": (own, own_dir), "theirs": (theirs, their_dir), "uid": uid}
+
+
+def _refit_weights(f, *extra) -> int:
+    return louise.main(["hold", "collection", "refit-weights", "--root", str(f["root"]), "--was",
+                        str(f["old_file"]), "--weights", str(f["new_file"]), *extra])
+
+
+def _rows_naming(path: Path, h: str) -> bool:
+    """A SQLite file names `h` when a ROW does: a deleted cell's bytes stay in
+    its page's free space until the page is reused (SQLite's own format), and
+    nothing reads them."""
+    import sqlite3
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            cols = [r[1] for r in con.execute(f"PRAGMA table_info('{t}')")]
+            for c in cols:
+                if con.execute(f"SELECT 1 FROM '{t}' WHERE CAST(\"{c}\" AS TEXT) LIKE ? LIMIT 1",
+                               (f"%{h}%",)).fetchone():
+                    return True
+        return False
+    finally:
+        con.close()
+
+
+def _left(root: Path, name: str, needle: str) -> list[str]:
+    """Every file of `name` naming `needle` — read here byte for byte, a
+    SQLite file row by row; what was set aside excepted."""
+    h = needle.split(":", 1)[1]
+    out = []
+    for p in sorted((root / name).rglob("*")):
+        rel = str(p.relative_to(root))
+        if not p.is_file() or "/.replaced/" in f"/{rel}":
+            continue
+        if p.suffix == ".sqlite":
+            named = _rows_naming(p, h)
+        else:
+            named = h.encode() in p.read_bytes()
+        if named:
+            out.append(rel)
+    return out
+
+
+def test_the_dry_run_names_the_family_in_order_and_writes_nothing(nemo, capsys):
+    from tests.hold.test_refit_offline import _tree  # noqa: F401
+    root = nemo["root"]
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo, "--dry-run") == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert f"order       {NAME}, {HALF}" in out
+    assert "general.name: STRING 'Nemotron 3 Embed 1B' → STRING 'Nemotron 3.5.1 Embed 1B'" in out
+    assert "bundles   1 of this node re-keyed in place" in out and "another producer's" in out
+    after = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert after == before
+
+
+def test_the_family_adopts_the_new_weights_in_place(nemo, capsys):
+    root, old, half, was = nemo["root"], nemo["old"], nemo["half"], nemo["was"]
+    now = _sha(nemo["new_file"])
+    own, own_dir = nemo["own"]
+    parquet = (own_dir / bd.VECTORS).read_bytes()
+    old_snaps = {s: (root / NAME / "shard" / "snapshots" / f"{s}.json").read_bytes() for s in ("2026-08", "2026-09")}
+    assert _refit_weights(nemo, "--label", "Nemo 3.5.1") == 0, capsys.readouterr()
+    _, new = col.resolve(root, NAME)
+    _, hnew = col.resolve(root, HALF)
+    # the Codexes: the weights and the label, the ids following; nothing else
+    assert new.space.encoder.weights == now and new.space.encoder.label == "Nemo 3.5.1"
+    assert new.collection_id != old.collection_id and new.space_id != old.space_id
+    assert hnew.derived_from == new.collection_id and hnew.derivation.from_ == new.space_id
+    assert hnew.space.encoder.weights == now and hnew.space.dim == KEEP
+    # nothing anywhere names the old ids or weights (but what was set aside)
+    for name in (NAME, HALF):
+        for needle in (old.collection_id, old.space_id, half.collection_id, half.space_id, was):
+            assert _left(root, name, needle) == [], (name, needle)
+    assert (root / f"{NAME}.toml").read_text().count(new.collection_id) == 1
+    # the snapshots: the chain kept, each delta byte for byte, each signed
+    shard = col.shard_dir_of(root, NAME)
+    a, b = (sn.load(shard / "snapshots" / f"{s}.json") for s in ("2026-08", "2026-09"))
+    assert a.collection_id == b.collection_id == new.collection_id and b.previous == a.hash
+    for s in ("2026-08", "2026-09"):
+        got = (shard / "snapshots" / f"{s}.json").read_bytes()
+        span_old, span_new = reweigh._delta_span(old_snaps[s]), reweigh._delta_span(got)
+        assert old_snaps[s][slice(*span_old)] == got[slice(*span_new)], "the delta, byte for byte"
+        assert (shard / "snapshots" / f"{s}.sig.json").is_file()
+    # the calibration member names the new weights; its statement the new space
+    from app.hold import envelope as env
+    member, sig = shard_mod.calibration_paths(new.space.calibration.set)
+    meta = reweigh._member_header((shard / member).read_bytes())["__metadata__"]
+    assert meta["encoder_weights"] == now
+    body = env.verify(env.CALIBRATION, json.loads((shard / sig).read_bytes()))
+    assert body["space_id"] == new.space_id and body["encoder_weights"] == now
+    # the own bundle: re-keyed in place, its vectors renamed (the same bytes), verifying
+    state = root / NAME / "state"
+    heads = sorted((state / "bundles").rglob(bd.HEADER))
+    assert len(heads) == 1
+    d = heads[0].parent
+    header, _rows, _poss, bid = vec.read(d)
+    assert header["collection"] == new.collection_id and header["space_id"] == new.space_id
+    assert header["encoder_weights"] == now and bid.split(":", 1)[1] == d.name and bid != own
+    assert d.parts[-4] == new.space_segment
+    assert (d / bd.VECTORS).read_bytes() == parquet
+    con = sqlite3.connect(state / "manifest.sqlite")
+    rows = con.execute("SELECT bundle_id, shard FROM coverage").fetchall()
+    pin = con.execute("SELECT space_id FROM space WHERE id=1").fetchone()[0]
+    con.close()
+    from app.share import coverage as cov
+    assert rows == [(bid, cov.shard_id(new, "lang=en/00001"))], "the own row follows; the other's goes"
+    assert pin == new.space_id
+    aside = state / rf.ASIDE / old.collection_id.split(":", 1)[1] / "state" / "bundles"
+    assert (aside / nemo["theirs"][1].relative_to(state / "bundles")).is_dir()
+    # the CPU reference: copied, never linked, the store's key its own
+    from app.hold import cpu_reference as files
+    from app.rage import reference as ref
+    src = files.node_directory(ref.key(old, "document", was), make=False)
+    dst = files.node_directory(ref.key(new, "document", now), make=False)
+    assert (dst / "run-a.json").read_bytes() == (src / "run-a.json").read_bytes()
+    assert (dst / "run-a.json").stat().st_ino != (src / "run-a.json").stat().st_ino
+    assert (dst / "run-a.json").stat().st_nlink == 1
+    # done: no marker left, the worker serves both
+    for name in (NAME, HALF):
+        assert rf.boot_refusal(root / name / "state") is None
+        assert not (root / name / "state" / reweigh.MARKER).exists()
+    assert reweigh.find_marker(root) is None
+    # a second run finds nothing to refit
+    assert _refit_weights(nemo, "--label", "Nemo 3.5.1") == 2
+
+
+def test_a_crash_after_any_step_is_finished_by_a_rerun(nemo, monkeypatch, capsys):
+    root, old = nemo["root"], nemo["old"]
+    calls = {"n": 0}
+    real = reweigh.rekey_bundles
+
+    def dies(*a, **k):
+        calls["n"] += 1
+        raise KeyboardInterrupt("killed mid-run")
+    monkeypatch.setattr(reweigh, "rekey_bundles", dies)
+    with pytest.raises(KeyboardInterrupt):
+        reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    assert reweigh.find_marker(root) is not None
+    assert "weights refit is under way" in rf.boot_refusal(root / NAME / "state")
+    assert "weights refit is under way" in rf.boot_refusal(root / HALF / "state")
+    with pytest.raises(CodexError, match="label"):
+        reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, label="other", log=quiet)
+    monkeypatch.setattr(reweigh, "rekey_bundles", real)
+    m = reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    assert m["done"] and calls["n"] == 1
+    _, new = col.resolve(root, NAME)
+    for name in (NAME, HALF):
+        assert _left(root, name, old.collection_id) == [] and _left(root, name, nemo["was"]) == []
+        assert rf.boot_refusal(root / name / "state") is None
+    shard = col.shard_dir_of(root, NAME)
+    assert sn.load(shard / "snapshots" / "2026-09.json").collection_id == new.collection_id
+
+
+def test_a_bundle_move_interrupted_between_its_renames_is_finished(nemo, monkeypatch):
+    root = nemo["root"]
+    real = reweigh._move
+    seen = {"n": 0}
+
+    def half_move(e, base, ta):
+        seen["n"] += 1
+        stage = (base / e["to"]).with_name(f".{Path(e['to']).name}.rekey")
+        stage.mkdir(parents=True, exist_ok=True)
+        import os
+        os.replace(base / e["from"] / bd.VECTORS, stage / bd.VECTORS)
+        raise KeyboardInterrupt("killed between the two renames")
+    monkeypatch.setattr(reweigh, "_move", half_move)
+    with pytest.raises(KeyboardInterrupt):
+        reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    monkeypatch.setattr(reweigh, "_move", real)
+    reweigh.run(root, nemo["old_file"], nemo["new_file"], key=KEY, now=NOW, log=quiet)
+    heads = sorted((root / NAME / "state" / "bundles").rglob(bd.HEADER))
+    assert len(heads) == 1
+    vec.read(heads[0].parent)                                # whole and verifying
+
+
+def test_without_the_node_key_it_is_refused_before_anything(nemo, monkeypatch, capsys):
+    from app.bundles import keys as node_keys
+
+    def no_key(*a, **k):
+        raise FileNotFoundError("NODE_KEY_PATH")
+    monkeypatch.setattr(node_keys, "load_signing_key", no_key)
+    root = nemo["root"]
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo) == 2
+    assert "no node key here" in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+
+
+def test_a_codex_change_beyond_the_weights_is_refused():
+    old_w, new_w = "sha256:" + "aa" * 32, "sha256:" + "bb" * 32
+    d = {"space": {"encoder": {"weights": old_w}, "title": old_w}}
+    nd = reweigh._swap(d, {old_w: new_w})
+    assert reweigh._changed_paths(d, nd) == ["space.encoder.weights", "space.title"]
+    assert "space.title" not in reweigh.ALLOWED
+    assert reweigh._swap({"x": "prefix " + old_w}, {old_w: new_w}) == {"x": "prefix " + old_w}, \
+        "a value equal to one, never a part of one"
+
+
+def test_a_non_canonical_snapshot_is_spliced_through_its_parse(tmp_path):
+    src = tmp_path / "a.json"
+    src.write_text(json.dumps({"collection_id": "x", "delta": {"k": 1}, "files": {}}, indent=1))
+    dst = tmp_path / "b.json"
+    reweigh.splice(src, dst, lambda d: {**d, "collection_id": "y"})
+    assert json.loads(dst.read_bytes()) == {"collection_id": "y", "delta": {"k": 1}, "files": {}}
+    assert dst.read_bytes() == cx.canonical_json({"collection_id": "y", "delta": {"k": 1}, "files": {}})

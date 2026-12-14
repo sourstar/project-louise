@@ -39,6 +39,71 @@ measured (published figures disagree).
   tree read-only, every backend in its root (`0::/`). Using it would take a TrueNAS kernel built with it, a
   writable cgroup per backend and a LocalAI patch mapping pin to `dmem.min`. Without it, the only way the driver
   evicts nothing is a set that fits: the search lacks ~0.5 GiB, and the reranker at Q8_0 (#83) frees 1,061 MB.
+- **FOUND: Wikipedia's archive layer holds no tables** (invariant 11; München, kin_timeline's gold step at
+  9c365d3).
+  - What was checked: the 10 list articles the timeline test checks against ("List of governors of Delaware", "List of
+    chancellors of Germany", the UN Secretary-General, the mayors of New York, Paris and Berlin…).
+  - What was found: every one is held as a layer-1 row (wikivec's June 2024 paragraphs, 2,000–14,000 characters)
+    with 0 wikitext tables, and 0–5 of each list's holders' start years.
+  - The cause: discovery skips the dump page of every article the archive covers (wikipedia-two-layers.md, step
+    2). So the node's own 2026-08 dump, which holds these pages whole, tables included, is never read for them.
+  - Why it is a defect: under the operator's 2026-11-29 rule ("We get all the source provides … we can only choose
+    the form … when there are equivalent alternatives"), the archive's prose is not equivalent to the dump's page.
+  - What it costs: any question whose answer is a table, such as a list of holders, results, or figures.
+  - Not known yet: how many of layer 1's articles lose a table or an infobox.
+  - The operator's choice is pending: [kin-search.md §6](kin-search.md).
+  - **Sized** (München, the same day: a seeded sample of 500 English layer-1 articles against the collection's
+    20261101 dump; script and per-article JSON at /root/measure/kin/0e72efa/):
+    - The population is 6,614,232 English archive-layer articles. 2 of the 500 were not in the dump, and 3 are
+      redirects there.
+    - 67 % have an infobox, 16 % at least one table.
+    - The held text is a median 0.515 of the dump's wikitext, and 0.311 where the page has a table. The ratio
+      includes markup, so it overstates the loss.
+    - Every archive record also lacks the categories, references, coordinates, images, short description, revision
+      and date, which the dump record keeps in `extra` (wikipedia/source.py `_parse_archive` against the dump
+      parse).
+    - The other 10 languages are not sampled.
+  - **DECIDED (operator, 2026-12-13): "A. 'Smart embedding'".**
+    - Every archive-covered article is read from the dump.
+    - A chunk whose text is byte-identical to an archive row's keeps that vector (RULE 1); the rest are embedded.
+    - Open before it runs: the dump parser flattens a table it parses ("No. Governor … 61 J. Caleb Boggs 1953 1960
+      62 …"), while one it cannot parse becomes a line per row, cells " | " (`_untable`). Proposed: one rendering
+      for both, a new cleaning version, built before the re-read, so each article is embedded once.
+  - **Refined (operator, the same day):** "Reembed wikipedia articles tables, reembed outdated articles, reuse the
+    vectors belongings to the unchanged parts". The tables take the third form: one line per row, each cell with its
+    column name. Plan and spec amendments: [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md). Its
+    measurement is `tools/measure/wikipedia_reuse.py`.
+  - **Corrected (operator, the same day):** "it was already in the plan to replace the old dump articles that have a
+    different chunker". An outdated archive article moves to layer 2 (dump, `cdc`), embedded whole once; no archive
+    vector carries (its text is `"<title>\n<paragraph>"`); no two-origin record, no wire-format change. English: ~20.5 G
+    characters (reuse run 1, 495 articles). Days pending the bge-m3 throughput; testing suspended.
+  - **BUILT: wikipedia parser 7** (operator: "Update wikipedia parser and proceed"):
+    - tables in the third form;
+    - every page the dump run holds is read from the dump; layer 1 keeps only the archive articles the run no
+      longer holds;
+    - parser 6 kept for the held collection.
+    Applied by re-creating `wikipedia` at 7. The deletion of the superseded archive vectors waits for the
+    operator's yes with its size. [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md).
+  - **DECIDED (operator, the same day): "Re-create".** Runbook:
+    [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md), sent to München. The superseded archive
+    documents are removed by `tools/wikipedia_supersede.py`, whose dry run gives the deletion's size before
+    `--apply`.
+  - **DECIDED (operator, the same day), replacing "C":** "Then fucking go for cdc only for the new or updated
+    articles. Keep the old embeddings as long as the updated articles are not re-embedded with cdc chunker. The
+    articles remain searchable until then; the updated version is returned." Built:
+    - An archive page the dump holds is DEGRADED for its dump twin (`tools/wikipedia_supersede.py`), its vectors
+      and index entries kept. Nothing is deleted at the re-creation.
+    - A search hit on a degraded document answers as the document in its place (`app/superseded.py`, in
+      `retrieval._search_one_collection` before the fusion). The archive's passage is kept, with its own chunk
+      id.
+    - `carry --reconcile` leaves degraded documents and their vectors alone.
+    - `--retire` removes an archive page once its twin is embedded. It is a deletion: the operator's yes with
+      its dry run's size. A twin declined by `embed_select` keeps its archive page answering.
+    - Defect fixed on the way: the records build planned degraded rows (`not in_scope` lets 3 through), against
+      06 §6.1's "out of every stage". EUR-Lex's next snapshot withdraws any record it built for one.
+    - The runbook was rewritten:
+      [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md). The exact-match measurement is no
+      longer needed.
 
 ### 2026-12-12
 

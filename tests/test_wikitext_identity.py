@@ -39,6 +39,19 @@ from mwparserfromhell.wikicode import Wikicode
 from app.plugins.wikipedia import wikitext as new
 from tools.measure import wikitext_reference as old
 
+
+
+def parse_all_6(page):
+    """Parser 6's bytes, which the rewrite is proven against: parser 7 adds
+    the tables' third form (`tables=True`), and on a page with no table its
+    bytes are these (`test_parser_7_changes_only_pages_with_a_table`)."""
+    return new.parse_all(page, tables=False)
+
+
+def to_sections_6(page):
+    return new.to_sections(page, tables=False)
+
+
 REPO = Path(__file__).resolve().parents[1]
 #: the copied file's sha256, as its header states it
 REFERENCE_SHA256 = "7c9b0f62277dcde93712c062b62e319be256980e16ba98dac826306d9a00d682"
@@ -89,7 +102,7 @@ def compare(text: str, *, tree: bool = True, every: bool = True) -> list[str]:
     are inside `parse_all`, so a page needs them once, not every time): the
     names of those that differ."""
     bad = []
-    if outcome(old.parse_all, text) != outcome(new.parse_all, text):
+    if outcome(old.parse_all, text) != outcome(parse_all_6, text):
         bad.append("parse_all")
     if tree and outcome(lambda t: [repr(x) for x in passes(old, t)], text) != \
             outcome(lambda t: [repr(x) for x in passes(new, t)], text):
@@ -97,7 +110,8 @@ def compare(text: str, *, tree: bool = True, every: bool = True) -> list[str]:
     if not every:
         return bad
     for name in ("to_sections", "apparatus", "redirect_info", "is_redirect"):
-        if outcome(getattr(old, name), text) != outcome(getattr(new, name), text):
+        if outcome(getattr(old, name), text) != \
+                outcome(to_sections_6 if name == "to_sections" else getattr(new, name), text):
             bad.append(name)
     code = mwparserfromhell.parse(text)           # only read by these
     for name in ("categories", "category_sortkeys", "infoboxes", "references",
@@ -165,7 +179,7 @@ def test_every_string_of_the_test_suite_parses_the_same():
     assert len(wikiish) > 300
     differ = {}
     for t in texts:
-        if outcome(old.parse_all, t) != outcome(new.parse_all, t):
+        if outcome(old.parse_all, t) != outcome(parse_all_6, t):
             differ[t[:60]] = ["parse_all"]
     for t in wikiish:
         bad = compare(t)
@@ -384,11 +398,11 @@ def test_no_tree_search_and_one_template_walk(monkeypatch):
     monkeypatch.setattr(Wikicode, "_do_strong_search", search)
     monkeypatch.setattr(Wikicode, "filter", filt)
     page = _scaled(20_000)
-    new.parse_all(page)
+    parse_all_6(page)
     assert calls["search"] == 0
-    sections = len(new.to_sections(page)) + 1
+    sections = len(to_sections_6(page)) + 1
     calls["filter"] = 0
-    new.parse_all(page)
+    parse_all_6(page)
     # what is left is the library's own per-section heading lookup
     # (`filter_headings`, in `_structured` and `apparatus`)
     assert calls["filter"] <= 3 * sections
@@ -509,7 +523,7 @@ def test_every_read_of_the_tree_is_done_before_the_prose_changes_it(monkeypatch)
         events.clear()
         if new.is_redirect(page):
             continue
-        assert outcome(new.parse_all, page) == outcome(old.parse_all, page)
+        assert outcome(parse_all_6, page) == outcome(old.parse_all, page)
         assert events.count("prose") == 1 and events[-1] == "prose", events
         assert len(events) > 1
     assert checked and all(checked)
@@ -528,12 +542,12 @@ def test_a_string_tags_would_still_change_gets_its_own_parse(monkeypatch):
     real = mwparserfromhell.parse
     monkeypatch.setattr(new.mwparserfromhell, "parse",
                         lambda text, *a, **k: (parsed.append(text), real(text, *a, **k))[1])
-    got = outcome(new.parse_all, page)
+    got = outcome(parse_all_6, page)
     monkeypatch.setattr(new.mwparserfromhell, "parse", real)
     assert parsed.count(page + "\n") == 1 and parsed.count(page + "\n\n") == 1
     assert got == outcome(old.parse_all, page)
     for page in EDGES.values():
-        assert outcome(new.parse_all, page) == outcome(old.parse_all, page)
+        assert outcome(parse_all_6, page) == outcome(old.parse_all, page)
 
 
 # ---------------------------------------------------------------- the node's checker
@@ -597,8 +611,8 @@ def test_the_checker_names_a_differing_page(tmp_path, capsys, monkeypatch):
     path = _dump(tmp_path, _streams())
     real = new.parse_all
 
-    def off_by_one(text):
-        out = real(text)
+    def off_by_one(text, tables=True):
+        out = real(text, tables=tables)
         if text == _Page(7).page():
             out["sections"] = out["sections"] + [("", "x")]
         return out
@@ -610,3 +624,19 @@ def test_the_checker_names_a_differing_page(tmp_path, capsys, monkeypatch):
     assert got["first_differing"] == [{"dump": path.name, "page_id": "8", "title": "P8",
                                        "function": "parse_all"}]
     assert json.loads(out.read_text())["wikitext"] == _Page(7).page()
+
+
+def test_parser_7_changes_only_pages_with_a_table():
+    """Parser 7 (the tables' third form) differs from parser 6 on a page
+    with a table and nowhere else: every other page keeps its bytes, so its
+    chunks and their vectors carry by text hash (06 §6.3)."""
+    changed = without = 0
+    pages = [_Page(seed).page() for seed in range(300)] + [t for t in _literals() if "{|" in t or "[[" in t]
+    for page in pages:
+        a, b = outcome(new.parse_all, page), outcome(parse_all_6, page)
+        if "{|" not in page:
+            without += 1
+            assert a == b, page[:200]
+        elif a != b:
+            changed += 1
+    assert without > 100 and changed > 10

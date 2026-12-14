@@ -1055,6 +1055,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
 
     plan: dict[str, Any] = {**claim, "from_name": from_name, "to_name": to_name,
                             "space_id": to.space_id, "apply": apply}
+    # THE RUN TRAVELS WITH THE MANIFEST (München, 2026-12-14): the manifest was
+    # discovered in the run the source holds now — a snapshot's, or an update's
+    # moved run that no snapshot names yet — and a `--rebuilt` target has no
+    # snapshot of its own to say it. Recorded in the target's marker, where
+    # `origin_run.current_run` reads it (`carried_run`); a rerun of a finished
+    # carry records it too (wikipedia.next's, carried before this)
+    plan["run"] = origin_run.current_run(root, from_name, src) if origin_run.is_dated(src) else None
     if rechunked and held is not None and held.get("done"):
         # A1k: the re-key marks documents embedded after this carry; its reset
         # run again would undo them. The re-key resumes from its own cursor
@@ -1089,7 +1096,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         plan["documents"] = _documents(sp["manifest"])
         plan["origin"] = share_origin(root, from_name, to_name, apply=False)["origin"]
         if not apply:
-            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}")
+            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}"
+                + (f"; the run it holds, {plan['run']}, held by {to_name} from the carry on" if plan["run"] else ""))
             plan["derived"] = derived_state(root, from_name, to_name, src, to, rebuilt=rebuilt,
                                             apply=False, log=log)
             log(f"[carry] {from_name} → {to_name}: would {claim['mode']} the manifest "
@@ -1231,6 +1239,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
     final = {**claim, "done": True}
+    if plan["run"]:
+        final["run"] = plan["run"]
     if same and not shares:
         final.update(same_space=True, predecessors=_predecessors_of(sp["state"], src.collection_id))
     marker.write_text(json.dumps(final, sort_keys=True), encoding="utf-8")
@@ -1588,7 +1598,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
                         {"rowid": 0, "kept": 0, "reset": 0, "rehashed": 0, "done": False})
         pair = state["pair"]
         while not state.get("done"):
-            rows = con.execute("SELECT rowid, uid, native_id, txt_hash FROM documents "
+            rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope FROM documents "
                                "WHERE rowid > ? ORDER BY rowid LIMIT ?",
                                (state["rowid"], window)).fetchall()
             if not rows:
@@ -1598,6 +1608,14 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
                 con.execute("COMMIT")
                 break
             last = int(rows[-1]["rowid"])
+            # A DEGRADED DOCUMENT IS LEFT AS IT IS (operator, 2026-12-13: "Keep
+            # the old embeddings as long as the updated articles are not
+            # re-embedded"): out of the target's records by its own rule, not
+            # gone — its vectors answer for the document in its place until
+            # that one is embedded (app/superseded.py), and its marks are
+            # already reset. Wikipedia's archive pages at parser 7.
+            degraded = sum(1 for r in rows if r["in_scope"] == db.SCOPE_DEGRADED)
+            rows = [r for r in rows if r["in_scope"] != db.SCOPE_DEGRADED]
             uids = [r["uid"] for r in rows]
             before, after = _content_window(side, _BEFORE, uids), _content_window(side, _AFTER, uids)
             same = {r["uid"] for r in rows
@@ -1659,6 +1677,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
                 embed_marks.mark_unheld(con, [r["uid"] for r in stale])
             # step 3: the cursor
             state = {"rowid": last, "kept": state["kept"] + len(same),
+                     "degraded": state.get("degraded", 0) + degraded,
                      "reset": state["reset"] + pending["reset"],
                      "rehashed": state["rehashed"] + pending["rehashed"],
                      "rederived": state.get("rederived", 0) + pending.get("rederived", 0), "done": False,
@@ -1675,11 +1694,13 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
         Path(str(side_path) + suffix).unlink(missing_ok=True)
     out = {"collection": to_name, "kept": state["kept"], "reset": state["reset"],
            "rehashed": state["rehashed"], "rederived": state.get("rederived", 0),
+           "degraded": state.get("degraded", 0),
            "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
     log(f"[carry] {to_name}: {state['kept']} document(s) keep their vectors (same "
         f"content_hash as {from_name}), {state['reset']} to embed again, "
         f"{state.get('rederived', 0)} whose parse moved derived again (validity, catalogue, text index), "
-        f"{state['rehashed']} txt_hash(es) set to their record's origin_hash. Before use: "
+        f"{state['rehashed']} txt_hash(es) set to their record's origin_hash, "
+        f"{state.get('degraded', 0)} degraded left as they are. Before use: "
         f"`hold check {to_name} --checks vectors-sample` (A1c)")
     return out
 

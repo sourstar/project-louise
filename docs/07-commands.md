@@ -2747,6 +2747,12 @@ variable, a file, a log line or a message.
              extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
              # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
              # Below translate_share it is read as translate_share
+             speed_rerank = {}                          # under the reader's SPEED,
+             # a collection reranked by a model named here is reranked by the model it maps to, on the same server
+             # and API, in that model's window of 2,048 tokens (05 §5.6, added 2026-12-13), e.g.
+             # { "louise-rerank-nemotron-1b" = "louise-rerank-bge" }. A model not named keeps its own. Absent: this
+             # default, which names none — Speed reranks as Quality does (operator, 2026-12-13, B: bge saved 0.18 s
+             # a median list, cost 0.39 s at p95 and MRR@10 0.314 against 0.531)
 [web]        idle_trim_s = 900                          # after this many seconds without a QUESTION (an Ask request:
              # the Ask page's routes, /api/search, /api/ask/…, /v1/chat/completions), the web gives back the heap
              # it freed, once, with glibc's malloc_trim(0); 0 never. Read at every check, so an edit needs no
