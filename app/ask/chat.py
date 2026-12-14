@@ -267,6 +267,10 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
         sources.ids.add(fid)
         fields = "; ".join(f"{k}: {v}" for k, v in list((f.get("fields") or {}).items())[:12])
         blocks.append(f"[{fid}] {f.get('label') or ''} (reference source {f.get('source_id')})\n{fields}")
+    if result.get("facts_withheld"):
+        from app import retrieval  # the one wording (the answer path's, and the page's)
+        for w in result["facts_withheld"]:
+            blocks.append("Reference facts not shown: " + retrieval.facts_withheld_said(w))
     if len(blocks) == 1:
         blocks.append("No results.")
     for w in result.get("withheld", []) or []:
@@ -322,7 +326,7 @@ def compact(name: str, result: Any) -> Any:
                 hits.append(hit)
             lists.append({"space_id": lst.get("space_id"), "hits": hits})
         out: dict[str, Any] = {"lists": lists}
-        for k in ("facts", "unresolved", "withheld", "legs_withheld", "rerank_withheld",
+        for k in ("facts", "facts_withheld", "unresolved", "withheld", "legs_withheld", "rerank_withheld",
                   "as_of", "filtered", "history"):
             v = result.get(k)
             if v:

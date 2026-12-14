@@ -39,7 +39,8 @@ from typing import Any, Callable
 
 import httpx
 from . import (cancel, catalog, collections as collections_mod, config, copy_state, db,
-               embeddings, model_evict, model_load, fts, httpc, language_plan, refs, work_dedup)
+               embeddings, model_evict, model_load, fts, httpc, language_plan, refs, superseded,
+               work_dedup)
 from . import work_kind as work_kind_mod
 # the refusal check by its own name: a test that swaps `httpc` for an httpx
 # client (tests/test_localai_backends.py) keeps it (#798, 2026-11-22)
@@ -122,8 +123,11 @@ def catalog_leg(con, query: str, limit: int = 10,
 def record_of(hit: dict) -> str:
     """The record a chunk hit belongs to: its uid, `<plugin>:<native_id>` —
     a chunk id is `<uid>:<seq>:<version>` (app/chunking.py), and a native
-    id may itself hold a colon, so the split is from the right."""
-    return str(hit["chunk_id"]).rsplit(":", 2)[0]
+    id may itself hold a colon, so the split is from the right. A hit on a
+    degraded document answers as its successor (`record`, app/superseded.py)."""
+    # subscript and `in` only: a PinnedFact raises TypeError here, as it must
+    # (invariant 4, tests/test_retrieval_entities.py)
+    return str(hit["record"]) if "record" in hit else str(hit["chunk_id"]).rsplit(":", 2)[0]
 
 
 #: 05 §5.1's leg order, for the one tie it leaves open: a record ranked
@@ -1355,6 +1359,9 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
         again=(lambda: _vector_again(collection, core, limit, plan, restrict, dense_kept))
         if dense_at is not None and dense_kept.get("vector") is not None else None,
         dense_at=dense_at)
+    # a hit on a degraded document answers as the one in its place: Wikipedia's
+    # archive pages until their dump twins are embedded (app/superseded.py)
+    superseded.remap(con, lists)
     merged = fuse(lists)
     # what the reranker will read above each candidate's chunks (05 §5.6)
     if collections_mod.reranker_used(collection) is not None:
@@ -1714,6 +1721,7 @@ def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
     with dispatch.interactive(dispatch.Level.QUERY):
         hits = embeddings.search_records(query, max(k, 1), collection=collection,
                                          **({"validity": window} if window else {}))
+    superseded.remap(con, [hits])
     return _merge_rrf([hits], k)[:k]
 
 
@@ -2326,6 +2334,16 @@ ANSWER_SYSTEM = (
 #: answers, once a yearless citation pinned many acts)
 FACT_HEAD = "REFERENCE FACT:"
 
+
+def facts_withheld_said(w: dict) -> str:
+    """What one link's bound left out (`_entity_facts`' `facts_withheld`
+    entry), in the words the page, the answer and the chat model read
+    (2026-12-13: the answer named it and nothing showed it — the model
+    answered from 25 ClinVar variants as if BRCA2 had no others)."""
+    left = int(w.get("reached") or 0) - int(w.get("pinned") or 0)
+    return (f"{w.get('entity_id')}: {w.get('pinned')} of {w.get('reached')} {w.get('table')} "
+            f"rows reached are pinned here; {left} more are not shown")
+
 #: A SOURCE IS A WORK OF ITS TIME (operator, 2026-11-26: "the AI summary
 #: makes no distinction between facts and fiction; it happens that a
 #: historical character is mentioned in a book, and the content of the book
@@ -2672,6 +2690,10 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
         reached = (f"\nreached from {via['from']} through {via['link']} ({via['on']})"
                    if via else "")
         blocks.append(f"{FACT_HEAD} {label} — {fact['entity_id']}{reached}\n{field_lines}")
+    withheld_facts = [facts_withheld_said(w) for w in result.get("facts_withheld") or []]
+    if withheld_facts:
+        blocks.append("REFERENCE FACTS NOT SHOWN (the facts above are not all there are):\n"
+                      + "\n".join(withheld_facts))
     shown_hits = result["hits"][:answer_hits_shown(result["hits"], source_chars)]
     for i, h in enumerate(shown_hits, 1):
         # numbered by position on the page, so [n] still opens hit n

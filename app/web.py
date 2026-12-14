@@ -3640,9 +3640,10 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
     32.6 s and 0.5 s — the first view paid every collection's count, one
     after another). The same functions the pages call, in their order, on
     one background thread: each collection's document counts, its fetch
-    ledger where it acquires, and its languages (`api._langs_of`, passed as
-    `langs`). Nothing here is shown or decided: a view meanwhile reads what
-    is there, as before. Returns what was warmed, by collection."""
+    ledger where it acquires, its languages (`api._langs_of`, passed as
+    `langs`), and a step-sister's accuracy (`reliability.warm`). Nothing
+    here is shown or decided: a view meanwhile reads what is there, as
+    before. Returns what was warmed, by collection."""
     done: dict[str, list[str]] = {}
     if collections is None:
         try:
@@ -3661,6 +3662,13 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
             if langs is not None:
                 langs(c)
                 got.append("langs")
+            # a step-sister's accuracy, its bootstrap interval computed once
+            # (05 §5.3, amended 2026-12-13; ~1 s for met-described's 221 units)
+            entries = getattr(getattr(c, "codex", None), "reliability", None)
+            if entries:
+                from app.hold import reliability
+                reliability.warm(entries)
+                got.append("accuracy")
         except Exception as e:   # noqa: BLE001 — a count that fails is counted again at the view
             print(f"{time.strftime('%H:%M:%S')} [{c.name} warn:library] not counted at the start "
                   f"({type(e).__name__}: {e})", flush=True)

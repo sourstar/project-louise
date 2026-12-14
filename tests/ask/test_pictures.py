@@ -193,3 +193,57 @@ def test_a_hidden_met_reads_exactly_like_one_not_held(monkeypatch, tmp_path):
     hidden = one([SimpleNamespace(name="met", plugin="met", codex=met_codex), her_c])
     not_held = one([her_c])
     assert hidden == not_held
+
+
+def test_her_hit_shows_her_authors_accuracy_beside_described_by_and_it_orders_nothing(monkeypatch, tmp_path):
+    """05 §5.3, amended 2026-12-13 (the operator: "Show accuracy beside the
+    hit, measure the probability version later"): her Codex's index, the
+    entry the SOURCE record takes, on the hit and on a merged one; "not
+    measured" without a campaign; the order is the order without it."""
+    import hashlib
+    from types import SimpleNamespace
+    from app import collections as collections_mod, web
+    from app.hold import collection as col, reliability as rel
+    method = {"kind": "model", "model": {"label": "Qwen3.6-35B-A3B", "weights": "sha256:" + "1" * 64},
+              "prompt": {"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."}}
+    rubric = "Score each claim."
+    entry = {"method": rel.author_digest(method), "stratum": {}, "units": [[3, 1, 0]] * 5 + [[2, 2, 0]] * 5,
+             "sample": {"id": "c1", "seed": None},
+             "rubric": {"sha256": hashlib.sha256(rubric.encode()).hexdigest(), "text": rubric},
+             "scored": "2026-12-08", "carried_from": None}
+    green = SimpleNamespace(cls="green")
+    met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
+
+    def run(reliability):
+        her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
+                                    reliability=reliability,
+                                    step_of={"collection_id": met_codex.collection_id, "method": method})
+        cols = [SimpleNamespace(name="met", plugin="met", codex=met_codex),
+                SimpleNamespace(name="met-described", plugin="step", codex=her_codex)]
+        monkeypatch.setattr(collections_mod, "load_all", lambda **k: cols)
+        monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
+        recs = {("met", "met:9"): _met(), ("met-described", "step:5"): _her(),
+                ("met", "met:8"): _met(uid="met:8"),
+                ("met-described", "step:7"): {"uid": "step:7", "extra": {"source": {"uid": "met:8"}}}}
+        monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: recs.get((name, uid)))
+        result = {"hits": [{"chunk_id": "met:8:0:1", "uid": "met:8", "source_collection": "met", "text": "a"},
+                           {"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described",
+                            "text": "b"},
+                           {"chunk_id": "step:7:0:1", "uid": "step:7", "source_collection": "met-described",
+                            "text": "c"}]}
+        pc.attach(result, root=tmp_path, visible={"met", "met-described"})
+        return result
+    got = run((entry,))
+    assert [h["uid"] for h in got["hits"]] == ["met:8", "step:5"], "the order is the order without it"
+    assert got["hits"][1]["described"]["accuracy"]["text"] == "accuracy 62.5 % (55.0–70.0 %, 10 units)"
+    merged = got["hits"][0]["merged"][0]["described"]
+    assert merged["accuracy"]["r"] == 0.625
+    html = web.TEMPLATES.env.get_template("_ask_results.html").render(
+        result={"hits": got["hits"], "catalog": [], "facts": [], "timings": {}})
+    # each described text carries it: the folded hit, its merged row, the other hit
+    assert html.count("accuracy 62.5 % (55.0–70.0 %, 10 units)") == 3 and "it orders nothing" in html
+    none = run(())
+    assert none["hits"][1]["described"]["accuracy"] == {"measured": False, "text": "accuracy not measured"}
+    html = web.TEMPLATES.env.get_template("_ask_results.html").render(
+        result={"hits": none["hits"], "catalog": [], "facts": [], "timings": {}})
+    assert "accuracy not measured" in html

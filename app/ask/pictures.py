@@ -114,12 +114,18 @@ def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str,
 
 
 def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
-            source_plugin: Any, source: dict[str, Any] | None) -> dict[str, Any]:
+            source_plugin: Any, source: dict[str, Any] | None, *,
+            accuracy: dict[str, Any] | None = None) -> dict[str, Any]:
     """`described` on one of her hits: the source record she read and ITS
     pictures (its preview by `of_record`'s rule, never hers: she carries no
-    plate, 2026-11-30) — or "source not available here"."""
+    plate, 2026-11-30) — or "source not available here". `accuracy` is her
+    author's measured R for the source record's stratum
+    (`reliability.accuracy`; 05 §5.3, amended 2026-12-13): shown beside
+    "described by", never an order."""
     src = (her.get("extra") or {}).get("source") or {}
     out: dict[str, Any] = {"by": label, "source_uid": src.get("uid")}
+    if accuracy is not None:
+        out["accuracy"] = accuracy
     if source is None or source_name is None:
         out["says"] = NOT_HERE
         return out
@@ -401,8 +407,11 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
             src_uid = ((her.get("extra") or {}).get("source") or {}).get("uid")
             source = _record(root, src_name, src_c.codex, src_uid) if shown and src_uid else None
             label = codex.step_of["method"]["model"]["label"]
+            from app.hold import reliability
             h["described"] = of_step(c.name, label, her, src_name if shown else None,
-                                     _plugin(src_c), source)
+                                     _plugin(src_c), source,
+                                     accuracy=reliability.accuracy(getattr(codex, "reliability", None) or (),
+                                                                   codex.step_of["method"], source))
             if source is not None:
                 wants(src_c, _plugin(src_c), src_uid, source, h["described"])
             continue

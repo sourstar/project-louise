@@ -16,7 +16,10 @@ import pytest
 
 from app import wikipedia_coverage as wc
 from app.plugins.base import DiscoverState
-from app.plugins.wikipedia import SOURCE, archive
+from app.plugins.wikipedia import archive
+# PARSER 6's layers: every page the archive covers is read from the archive
+# (layer 1). Parser 7 reads it from the run's dump: tests/test_wikipedia_parser7.py
+from app.plugins.wikipedia.source import _V6 as SOURCE
 from app.plugins.wikipedia import source as wsrc
 from tests import test_wikipedia_titles as twt
 

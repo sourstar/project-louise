@@ -383,20 +383,274 @@ def _tags(wikitext: str) -> str:
     return _REF_OPEN.sub("<ref ", wikitext)
 
 
-def _cell(cell: str) -> str:
-    """`style="x" | text` → "text": the part before a lone `|` is the
-    cell's attributes."""
+_SPAN = re.compile(r"""\b(colspan|rowspan)\s*=\s*["']?\s*(\d+)""", re.I)
+#: a span past this is a typo or a layout trick, never a table this wide
+_MAX_SPAN = 50
+
+
+def _cell_attrs(cell: str) -> tuple[str, int, int]:
+    """`style="x" colspan=2 | text` → ("text", colspan, rowspan): the part
+    before a lone `|` is the cell's attributes."""
     before, bar, after = cell.partition("|")
+    cols = rows = 1
     if bar and "=" in before and "[[" not in before:
+        for name, n in _SPAN.findall(before):
+            if name.lower() == "colspan":
+                cols = n
+            else:
+                rows = n
         cell = after
-    return cell.strip()
+    return cell.strip(), _span(cols), _span(rows)
+
+
+def _span(n) -> int:
+    try:
+        return min(max(int(n), 1), _MAX_SPAN)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _cell(cell: str) -> str:
+    return _cell_attrs(cell)[0]
+
+
+# ---------------- tables: one line per row, each cell with its column ----------------
+#
+# PARSER 7 (operator, 2026-12-13: "Third form"). A table used to reach the
+# prose as `strip_code` left it — every cell of every row run together
+# ("No.  Governor  Took office … 61  J. Caleb Boggs  1953  1960 62 …"), so a
+# chunk held numbers no reader, and no encoder, could tie to their column.
+# Now a table is written as the caption, then one line per data row, each
+# cell named by its column: "No.: 61; Governor: J. Caleb Boggs; Took office:
+# 1953; Left office: 1960". Header rows name the columns (a column under two
+# header rows takes both names, " / "); `colspan` and `rowspan` are expanded
+# on the grid, so a spanned value is repeated under every column and row it
+# covers, as a reader of the table sees it; a full-width header row inside the
+# body ("1950s") is a line of its own. Parsed tables (`_render_tables`) and the
+# few mwparserfromhell cannot parse (`_untable`) go through the same
+# `_render_rows`, so one table reads the same either way.
+#
+# THE STANDARD, written down (engineering rule "do not reinvent"): this is
+# the row-serialisation ("key: value" per cell) of table-to-text retrieval
+# work (e.g. TAPAS/TaBERT-style linearisation, and Wikipedia's own HTML table
+# model for the spans). The HTML table algorithm (WHATWG "forming a table")
+# is the full grid model; adopting it would mean rendering wikitext to HTML
+# first (Parsoid), which pays only if templates that BUILD tables
+# ({{Election box}}…) are ever expanded — they are not, here (no template
+# expansion without the wiki's template namespace).
+
+def _render_rows(caption: str, rows: list[list[tuple[bool, str, int, int]]]) -> str:
+    """The third form of one table. `rows`: each a list of cells
+    `(is_header, text, colspan, rowspan)` in source order."""
+    grid: list[list[tuple[bool, str, int]]] = []   # (is_header, text, cell id)
+    carry: dict[int, tuple[int, bool, str, int]] = {}   # col -> (rows left, header, text, id)
+    ident = 0
+    for row in rows:
+        line: list[tuple[bool, str, int]] = []
+        col = 0
+        cells = list(row)
+        while cells or any(c >= col for c in carry):
+            if col in carry:
+                left, head, text, cid = carry[col]
+                line.append((head, text, cid))
+                if left > 1:
+                    carry[col] = (left - 1, head, text, cid)
+                else:
+                    del carry[col]
+                col += 1
+                continue
+            if not cells:
+                if not carry:
+                    break
+                line.append((False, "", -1))          # a hole left of a later span
+                col += 1
+                continue
+            head, text, cs, rs = cells.pop(0)
+            ident += 1
+            for k in range(cs):
+                line.append((head, text, ident))
+                if rs > 1:
+                    carry[col + k] = (rs - 1, head, text, ident)
+            col += cs
+        if line:
+            grid.append(line)
+    out: list[str] = [caption] if caption else []
+    names: list[str] = []
+    in_header = False
+    for line in grid:
+        distinct = {cid for _, _, cid in line if cid >= 0}
+        texts = [t for _, t, _ in line]
+        if all(h for h, _, cid in line if cid >= 0) and (len(distinct) > 1 or len(line) == 1 and not names):
+            # a header row: names the columns; consecutive ones stack
+            if not in_header:
+                names = []
+            for k, t in enumerate(texts):
+                if k >= len(names):
+                    names.append("")
+                if t and t not in names[k].split(" / "):
+                    names[k] = f"{names[k]} / {t}" if names[k] else t
+            in_header = True
+            continue
+        in_header = False
+        if len(distinct) == 1 and all(h for h, _, cid in line if cid >= 0):
+            out.append(next(t for t in texts if t) if any(texts) else "")   # "1950s"
+            continue
+        parts: list[str] = []
+        seen: set[int] = set()
+        for k, (_, text, cid) in enumerate(line):
+            if not text or cid in seen:
+                continue
+            seen.add(cid)
+            name = " / ".join(dict.fromkeys(
+                n for j, (_, _, c) in enumerate(line) if c == cid
+                for n in [names[j] if j < len(names) else ""] if n))
+            parts.append(f"{name}: {text}" if name and name != text else text)
+        if parts:
+            out.append("; ".join(parts))
+    return "\n".join(o for o in out if o)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _cell_text(contents) -> str:
+    """A cell's text: its wikitext stripped, on one line; a table nested in
+    it rendered in place, its rows joined " / "."""
+    parts: list[str] = []
+    buf: list = []
+
+    def flush() -> None:
+        if buf:
+            parts.append(mwparserfromhell.wikicode.Wikicode(list(buf))
+                         .strip_code(normalize=True, collapse=True))
+            buf.clear()
+    for node in (contents.nodes if contents is not None else ()):
+        if isinstance(node, Tag) and str(node.tag).strip().lower() == "table":
+            flush()
+            parts.append(" / ".join(_table_text(node).split("\n")))
+        else:
+            buf.append(node)
+    flush()
+    return _flat(" ".join(parts))
+
+
+def _is_caption(node) -> bool:
+    return str(node).lstrip().startswith("|+")
+
+
+def _table_text(table) -> str:
+    """A parsed `{| … |}` in the third form (`_render_rows`)."""
+    caption = ""
+    rows: list[list[tuple[bool, str, int, int]]] = []
+    current: list[tuple[bool, str, int, int]] = []
+
+    def cell(node) -> tuple[bool, str, int, int]:
+        attrs = {str(a.name).strip().lower(): str(a.value).strip() if a.value is not None else ""
+                 for a in node.attributes}
+        return (str(node.tag).strip().lower() == "th", _cell_text(node.contents),
+                _span(attrs.get("colspan", 1)), _span(attrs.get("rowspan", 1)))
+    for node in (table.contents.nodes if table.contents is not None else ()):
+        if not isinstance(node, Tag):
+            continue
+        name = str(node.tag).strip().lower()
+        if name in ("td", "th"):
+            if _is_caption(node):
+                text = _cell_text(node.contents)
+                caption = _flat(text[1:] if text.startswith("+") else text)
+            else:
+                current.append(cell(node))     # cells before the first `|-`
+        elif name == "tr":
+            if current:
+                rows.append(current)
+                current = []
+            rows.append([cell(c) for c in (node.contents.nodes if node.contents is not None else ())
+                         if isinstance(c, Tag) and str(c.tag).strip().lower() in ("td", "th")])
+        elif name == "caption":
+            caption = _cell_text(node.contents)
+    if current:
+        rows.append(current)
+    return _render_rows(caption, rows)
+
+
+def _table_out(tag):
+    if str(tag.tag).strip().lower() != "table":
+        return _KEEP
+    text = _table_text(tag)
+    # a Text node, never a string: `Wikicode.insert` PARSES a string, and a
+    # line beginning "#" or "*" (a column named "#") would become a list
+    return Text(f"\n\n{text}\n\n") if text else _DROP
+
+
+def _render_tables(code) -> None:
+    """Every table in the third form, in place (PARSER 7). A table nested in
+    another is rendered inside its cell (`_cell_text`)."""
+    _rewrite(code, Tag, _table_out)
 
 
 def _untable(body: str) -> str:
     """A table mwparserfromhell could not parse leaves its markup in the
     prose — `{| class="wikitable" style=…`, `|-`, `||` — on 26 of 2,198
     sampled articles. The cells are the article's text; the rest is
-    markup (invariant 11 (a)). A row becomes one line, cells " | "."""
+    markup (invariant 11 (a)). Rendered as a parsed table is
+    (`_render_rows`, parser 7; parser 6 wrote a row's cells " | ")."""
+    if "{|" not in body:
+        return body
+    out: list[str] = []
+    stack: list[tuple[str, list, list]] = []    # (caption, rows, current row)
+
+    def end_row() -> None:
+        if stack and stack[-1][2]:
+            stack[-1][1].append(list(stack[-1][2]))
+            stack[-1][2].clear()
+
+    for line in body.split("\n"):
+        s = line.strip()
+        if s.startswith("{|"):
+            stack.append(("", [], []))
+        elif not stack:
+            out.append(line)
+        elif s.startswith("|}"):
+            end_row()
+            caption, rows, _ = stack.pop()
+            text = _render_rows(caption, rows)
+            if stack:                       # nested: its rows in the cell
+                stack[-1][2].append((False, " / ".join(text.split("\n")), 1, 1))
+            elif text:
+                out.append(text)
+        elif s.startswith("|-"):
+            end_row()
+        elif s.startswith("|+"):
+            caption, rows, cur = stack.pop()
+            stack.append((_cell(s[2:]), rows, cur))
+        elif s.startswith(("!", "|")):
+            head = s.startswith("!")
+            for c in re.split(r"!!|\|\|", s[1:]):
+                text, cs, rs = _cell_attrs(c)
+                stack[-1][2].append((head, text, cs, rs))
+        elif stack[-1][2]:
+            h, t, cs, rs = stack[-1][2][-1]
+            stack[-1][2][-1] = (h, f"{t} {s}".strip(), cs, rs)
+        elif s:
+            out.append(s)
+    while stack:                            # an unclosed table: its rows still count
+        end_row()
+        caption, rows, _ = stack.pop()
+        text = _render_rows(caption, rows)
+        if text:
+            out.append(text)
+    return "\n".join(out)
+
+
+def _untable_v6(body: str) -> str:
+    """A table mwparserfromhell could not parse leaves its markup in the
+    prose — `{| class="wikitable" style=…`, `|-`, `||` — on 26 of 2,198
+    sampled articles. The cells are the article's text; the rest is
+    markup (invariant 11 (a)). A row becomes one line, cells " | ".
+
+    PARSER 6's form, kept byte for byte for the collections whose Codex
+    names parser 6 (`parse_all(tables=False)`); parser 7 renders through
+    `_untable` (`_render_rows`)."""
     if "{|" not in body:
         return body
     out: list[str] = []
@@ -451,7 +705,7 @@ def _prose(code):
     return code, images, inter
 
 
-def _structured(wikitext: str) -> tuple[list[tuple[str, str]], list[int], list[dict], list[str]]:
+def _structured(wikitext: str, tables: bool = True) -> tuple[list[tuple[str, str]], list[int], list[dict], list[str]]:
     """`(sections, their heading levels, images, interlanguage links)`.
 
     PARSER 3. The level of every heading is kept (parser 2 flattened
@@ -462,13 +716,17 @@ def _structured(wikitext: str) -> tuple[list[tuple[str, str]], list[int], list[d
     (References, Notes…) now takes its SUBSECTIONS with it: `===Citations`
     under `==Notes` used to land in the prose (167 of 1,132 pages).
     """
-    return _structured_code(mwparserfromhell.parse(_tags(wikitext)))
+    return _structured_code(mwparserfromhell.parse(_tags(wikitext)), tables)
 
 
-def _structured_code(code) -> tuple[list[tuple[str, str]], list[int], list[dict], list[str]]:
+def _structured_code(code, tables: bool = True) -> tuple[list[tuple[str, str]], list[int], list[dict], list[str]]:
     """`_structured` on the tree of `_tags(wikitext)`, already parsed — and
-    changed by it (`_prose`)."""
+    changed by it (`_prose`). `tables`: parser 7's third form (True), or
+    parser 6's prose, a table's cells run together (False)."""
     code, images, inter = _prose(code)
+    if tables:
+        _render_tables(code)    # after `_prose`: a cell's templates and math rendered first
+    untable = _untable if tables else _untable_v6
     sections: list[tuple[str, str]] = []
     levels: list[int] = []
     skip_below: int | None = None
@@ -494,7 +752,7 @@ def _structured_code(code) -> tuple[list[tuple[str, str]], list[int], list[dict]
         body = section.strip_code(normalize=True, collapse=True).strip()
         if headings and body.startswith(title):
             body = body[len(title):].lstrip()
-        body = _WS.sub("\n\n", _MAGIC.sub("", _untable(body))).strip()
+        body = _WS.sub("\n\n", _MAGIC.sub("", untable(body))).strip()
         if not headings and not body:
             continue                      # an empty lead is not a section
         sections.append((title, body))
@@ -502,9 +760,9 @@ def _structured_code(code) -> tuple[list[tuple[str, str]], list[int], list[dict]
     return sections, levels, images, inter
 
 
-def to_sections(wikitext: str) -> list[tuple[str, str]]:
+def to_sections(wikitext: str, tables: bool = True) -> list[tuple[str, str]]:
     """[(heading, plain_text)] — lead section first with heading ''."""
-    return _structured(wikitext)[0]
+    return _structured(wikitext, tables)[0]
 
 
 def categories(code) -> list[str]:
@@ -700,8 +958,10 @@ _HATNOTES = ("main", "see also", "further", "about", "for", "distinguish",
              "redirect", "other uses")
 
 
-def parse_all(wikitext: str) -> dict:
-    """Sections for the chunker, and everything else for `extra`."""
+def parse_all(wikitext: str, tables: bool = True) -> dict:
+    """Sections for the chunker, and everything else for `extra`. `tables`
+    False is parser 6's prose (`WikipediaSourceV6`): only the sections
+    differ, and only on a page with a table."""
     wikitext = _tags(wikitext)
     code = mwparserfromhell.parse(wikitext)
     # EVERYTHING READ FROM THE PAGE'S TREE FIRST, into strings: the prose
@@ -731,9 +991,9 @@ def parse_all(wikitext: str) -> dict:
     # Checked, not assumed: a string `_tags` would still change gets its own
     # parse, as before. (A deep copy instead costs ~3x a parse.)
     if _tags(wikitext) == wikitext:
-        sections, levels, images, inter = _structured_code(code)
+        sections, levels, images, inter = _structured_code(code, tables)
     else:
-        sections, levels, images, inter = _structured(wikitext)
+        sections, levels, images, inter = _structured(wikitext, tables)
     default_sort = _DEFAULTSORT.search(wikitext)
     return {
         "sections": sections,
