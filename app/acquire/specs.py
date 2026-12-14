@@ -779,7 +779,10 @@ MET_SPEC = AcquisitionSpec(
     # after 600-900 objects (~0.8 a second on average, then a 30-minute
     # cool-down); one steady client at 0.5 a second, 600 GETs then 60 s, ran
     # 2,400 of 2,400 answered 200 in 80 minutes. The rate is pinned there,
-    # start and ceiling both, until a faster one is measured the same way
+    # start and ceiling both, until a faster one is measured the same way.
+    # DECIDED (operator, 2026-12-14, "A. Keep and do not ask anymore, it is
+    # the best rate achievable with The Met"): 0.5 a second stands; a faster
+    # Met rate is never proposed again
     # CONNECTIONS (operator, 2026-12-04: "increase the number of connections
     # so to have 45 requests per second (30 connections?)"): the Met states a
     # rate, 80 a second, and no connection count, so the origin's bound is
