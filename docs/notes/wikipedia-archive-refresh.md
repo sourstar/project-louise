@@ -169,3 +169,13 @@ no scan reads. München stopped step 6 before anything was promoted.
   never re-plans.
 - Tests: `tests/test_wikipedia_superseded_articles.py` (11; 6 fail on the
   old `_superseded`).
+- **One walk, read in parallel** (same day). On live 1100897 the dry run
+  took 17.9 min, all of it reading: the revive walk 11.0, the supersede walk
+  6.9, each over the whole manifest in one thread. Now each window is read
+  once (`judged` asks both questions of it), by `readers()` threads (the node
+  profile's cores, at most 8), each on its own read-only connection; the
+  windows are applied in rowid order, one transaction each. `--retire`'s
+  walk reads the same way. On a synthetic 800 k-row manifest here (4 cores,
+  cold cache): 1.15–1.39 s → 0.54 s. The node's figure is owed: the next
+  dry run against 17.9 min. `kept` now counts the revived in a dry run too,
+  so a dry run says what `--apply` will.
