@@ -2790,8 +2790,12 @@ variable, a file, a log line or a message.
              # a script) IS ADOPTED (the same day, "B": "Louise adopts what it finds"): a candidate like the
              # others, its last use the later of when Louise first saw it and when it last saw it working
              # (`state/hand-loads.json`, apart from the use record); LocalAI's own pin still keeps it.
-             # ONE LARGE CHAT MODEL AT A TIME: the 30B-class chat models share LocalAI's `concurrency_groups`
-             # "louise-large-chat" in their files, so LocalAI unloads the other first, whoever asks.
+             # ONE CHAT MODEL AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded a a time,
+             # make it permanent"; it widens 2026-11-29's one LARGE chat model at a time): EVERY chat model —
+             # the modes' three, the describer, the summaries', every candidate — shares LocalAI's
+             # `concurrency_groups` "louise-large-chat" in its file, so LocalAI unloads the other first, whoever
+             # asks; the translator, rerankers, encoders and voices stay out. The worker's start says any chat
+             # model platform.toml names whose served file is outside the group (app/chat_group.py).
              # LEAVING A PAGING RULE GIVES THE HOST ITS MEMORY BACK (added 2026-11-25, after the first switch from
              # query to embed mode left 15.9 GiB of idle models in host memory beside the parse pool): where
              # the rule in force is not "page", a model known to Louise that the driver holds in host memory

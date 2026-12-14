@@ -13,7 +13,10 @@
 # No thinking switch to set.
 # Sampling: the card's: 'starting with a temperature of 0.1 for most use
 # cases'.
+# ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
+  "concurrency_groups": ["louise-large-chat"],
   "name": "louise-chat-ministral-3-3b-q8",
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,
