@@ -4812,10 +4812,9 @@ def cmd_dev_carry(a) -> int:
                                                        apply=a.yes, log=say)})
         return 0
     if getattr(a, "reconcile", False):
-        if not a.yes:
-            say(f"[carry] would reconcile {to_name} against {from_name} (--yes)")
-            return 0
-        _print({"reconcile": carry_mod.reconcile(a.root, from_name, to_name, log=say)})
+        # without --yes, the DRY RUN: the pass's own judgment counted, nothing
+        # moved but the derived side table, kept for the run (2026-12-14)
+        _print({"reconcile": carry_mod.reconcile(a.root, from_name, to_name, apply=a.yes, log=say)})
         return 0
     if getattr(a, "resign", False):
         if not a.yes:
@@ -10581,7 +10580,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "target's empty origin to the source's corpus and re-root its paths")
     p.add_argument("--reconcile", action="store_true",
                    help="after `--rebuilt`, the build and the snapshot: keep the vectors of "
-                        "every document whose content_hash did not move, embed the rest again")
+                        "every document whose content_hash did not move, embed the rest again; "
+                        "without --yes, its counts (kept, reset, of them embedded now, ...) and "
+                        "nothing moved but the side table it reads, kept for the run")
     p.add_argument("--resign", action="store_true",
                    help="after `--rebuilt`, where the source holds no records: re-sign every "
                         "document by the target's discovery and prove a sample's chunks "

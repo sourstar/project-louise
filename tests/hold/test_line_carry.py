@@ -160,7 +160,20 @@ def test_the_vectors_are_reconciled_from_the_carrys_proof(node, monkeypatch):
     carry_mod.carry(root, "wikipedia", "wikipedia.next", rebuilt=True, apply=True, copy=True, log=lambda *_: None)
     line_carry.carry(root, "wikipedia.next", "wikipedia", log=lambda *_: None)
     monkeypatch.setattr(carry_mod, "_content_table", lambda *a: pytest.fail("both snapshots read again"))
+    import sqlite3
+
+    def cursor():
+        con = sqlite3.connect(root / "wikipedia.next" / "state" / "manifest.sqlite")
+        try:
+            row = con.execute("SELECT value FROM control WHERE key=?", (carry_mod.RECONCILE_KEY,)).fetchone()
+        finally:
+            con.close()
+        return row and row[0]
+    dry = carry_mod.reconcile(root, "wikipedia", "wikipedia.next", apply=False, log=lambda *_: None)
+    assert dry["would"] is True and dry["by"] == "line-carry" and (dry["kept"], dry["reset"]) == (7, 0)
+    assert cursor() is None, "a dry run writes no cursor"
     got = carry_mod.reconcile(root, "wikipedia", "wikipedia.next", log=lambda *_: None)
+    assert json.loads(cursor())["done"] is True
     assert got["by"] == "line-carry" and got["reset"] == 0 and got["kept"] == got["records_after"] == 7
     # a target whose snapshot is not the carried one: the proof does not hold
     p = root / "wikipedia.next" / "state" / line_carry.MARKER
