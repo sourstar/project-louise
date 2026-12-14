@@ -3955,11 +3955,14 @@ def cmd_dev_embed_select(a) -> int:
     if not embed_select.owns_marks(c):
         print(json.dumps({**out, "note": "every document held is embedded"}, indent=2))
         return 0
+    if getattr(a, "redo", False) and not a.apply:
+        raise CodexError("--redo goes with --apply")
     if a.apply:
         from app import db as _db
         _take_write_lock(a.root, c.name, "dev embed-select")
         with _closing(_db.connect(c)) as con:
-            out.update(embed_select.apply(con, c, log=lambda m: print(m, file=sys.stderr)))
+            out.update(embed_select.apply(con, c, log=lambda m: print(m, file=sys.stderr),
+                                          force=bool(getattr(a, "redo", False))))
     else:
         con = sqlite3.connect(f"file:{c.manifest_path}?mode=ro", uri=True)
         try:
@@ -10266,6 +10269,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                 "smart); read-only unless --apply")
     root_arg(p); p.add_argument("collection")
     p.add_argument("--apply", action="store_true", help="write the marks now, under the collection's lock")
+    p.add_argument("--redo", action="store_true",
+                   help="with --apply: decide again from the first document although nothing the pass is keyed "
+                        "on moved — once the text index has filled lengths that were unknown at its last run "
+                        "(length_unknown); hold embedding (embed_mode off) until then")
     p.set_defaults(fn=cmd_dev_embed_select)
     p = dverbs.add_parser("embed-first", help="these documents embedded before the rest: queued in the worker's "
                                               "embed queue, held and not embedded only (writes the queue)")
