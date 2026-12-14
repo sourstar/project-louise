@@ -138,6 +138,20 @@ def namespace_prefixes(dump: Path, index: Path) -> tuple[str, ...] | None:
                   if key not in articles and name)
     return names or None
 
+def is_article(title: str, skip: tuple[str, ...] | None) -> bool:
+    """THE ARTICLE RULE, one function for every reader of a run's index: the
+    dump pass (`discover`), the deletion signal (`_gone_since`) and parser
+    7's `_superseded`, through the stream index's `article` column
+    (stream_index.py). A title outside every non-article namespace of its
+    wiki (`skip`, `namespace_prefixes`), else outside the English fallback.
+
+    One function because two copies drifted (2026-12-14): `_superseded` asked
+    only whether the index listed a page, the dump pass also whether it was an
+    article, and 586 archive articles moved since into `Wikipedia:` or
+    `Portal:` were degraded for a dump twin no scan would ever list."""
+    return not (title.startswith(skip) if skip else _SKIP_TITLE.match(title))
+
+
 #: the archive layer 1 is read from — its credit, its layer rule, its URLs
 ARCHIVE_ID = "upstash-wikipedia-2024-06"
 
@@ -715,7 +729,7 @@ class WikipediaSource:
                             # every page of a stream before `offset` is out
                             progress.stage_position(dump, offset)
                         last_offset = offset
-                        if (title.startswith(skip) if skip else _SKIP_TITLE.match(title)):
+                        if not is_article(title, skip):
                             continue
                         if held is not None:
                             held.append(int(page_id))
@@ -793,7 +807,7 @@ class WikipediaSource:
                     page_id, _, title = rest.partition(":")
                     if not page_id.isdigit():
                         continue
-                    if (title.startswith(skip) if skip else _SKIP_TITLE.match(title)):
+                    if not is_article(title, skip):
                         continue
                     batch.append((int(page_id), title))
                     if len(batch) >= _GONE_BATCH:
@@ -810,9 +824,14 @@ class WikipediaSource:
 
     def _superseded(self, dumps):
         """`(lang, page id) -> bool`: parser 7's rule, True for an archive
-        article whose page the language's dump run lists — it is read from
-        that dump. The run's own multistream index answers, through its
-        lookup table (stream_index.py, derived data, built once a run). False
+        article whose page the language's dump run lists AS AN ARTICLE — the
+        page the dump pass reads, so it is read from that dump. The run's own
+        multistream index answers, through its lookup table (stream_index.py,
+        derived data, built once a run) and its `article` column, which is
+        `is_article` on the index's title: the dump pass's own rule, so a page
+        is superseded exactly when the dump pass lists its twin. A page the
+        run moved out of the articles (`Wikipedia:`, `Portal:`, `Draft:`) is
+        one the run no longer holds as an article: it stays in layer 1. False
         always at parser 6, and for a language with no single dump here."""
         if not self.ARCHIVE_SUPERSEDED:
             return lambda lang, page: False
@@ -837,7 +856,7 @@ class WikipediaSource:
                 index = index_of[lang]
                 packs[lang] = stream_index.ensure(index) if index.is_file() else None
             pack = packs[lang]
-            return pack is not None and stream_index.lookup(pack, page_id) is not None
+            return pack is not None and stream_index.article(pack, page_id)
         return superseded
 
     def _covered_here(self, covered, lang: str, page_id: int) -> bool:
