@@ -524,6 +524,41 @@ at another strength, or another tuning on the same base, is another
 encoder and so another space. A load that names no second file keeps
 the digest of its one file or directory (amended 2026-10-31).
 
+**A GGUF renamed is the same weights** (*amended 2026-12-14*, RULE 1;
+operator: "Rename inside, change the embedder under rule 1: the space is
+unchanged this the swap is seamless", "Any nemo collection will use the new
+embedder without any re-embedding"). A GGUF that differs from the file a
+digest names ONLY in its descriptive metadata IS those weights, and its
+weights digest is that digest. The descriptive keys are `general.name`,
+`general.version`, `general.basename`, `general.finetune`,
+`general.size_label`, `general.description`, `general.author`,
+`general.organization`, `general.url`, `general.doi`, `general.uuid`,
+`general.repo_url`, `general.license*`, `general.tags`,
+`general.languages`, `general.datasets*`, `general.source.*` and
+`general.base_model.*`: no engine reads them to compute. Everything else is
+equal byte for byte — the tensors' names, types, shapes and data, and every
+other key with its type and value, `general.architecture`,
+`general.alignment`, `general.file_type` and `general.quantization_version`
+among them — only the offsets the longer or shorter metadata shifts may
+differ. The proof is a rebuild: the renamed file, each descriptive key it
+changed given back its old value in place and each it added removed (a
+rename removes none), written at the same alignment, hashes to the named
+digest. It is made once and recorded keyed on the renamed file's own
+`H(bytes)`: `{"sha256:<renamed>": {"weights": "sha256:<named>", "was":
+{<key>: <the value the named file held, with its GGUF type>, or null for a
+key it did not hold}}}`; a record whose `was` names a key outside the
+descriptive ones is refused, and so is one whose rebuild does not hash to
+`weights`.
+`weights_digest` (app/vega/runs.py) hashes the file it loads as always and,
+where that hash has a record, gives the recorded digest: the run, its
+statements, the gate's, the kept answers and every Codex are unchanged, and
+no vector is re-made. A verifier holding the renamed file and the record
+makes the same rebuild and the same hash, without the named file. A
+Codex created from the renamed file afresh names the same digest. Without the record,
+the renamed file is another encoder, as before. The standardised
+alternative — a digest over the tensors alone (as OCI digests a layer, not
+its annotations) — would have moved every space id already held.
+
 **space_id.**
 
 ```
