@@ -441,3 +441,37 @@ The rollback is `27a992072e6e` (server 0018).
   refused cleanly with `no_room_on_device` after the gate.
 - Build from a standalone clone. In a git worktree, `--version` reads `dev`, because the Dockerfile's
   `COPY ./.git` copies only the gitlink file.
+
+## One model of a concurrency group on the card: server 0020 (2026-12-14)
+
+The operator: "Not more than one chat model is loaded a a time, make it permanent". Louise's chat models and the
+describer share the group `louise-large-chat` (`concurrency_groups` in their model files). After the files gained
+it, two members were loaded together on the node (München, 2026-12-14), in two ways:
+
+- the watchdog enforced the groups of its start. `SyncModelGroupsToWatchdog` gives them to it only when it starts,
+  so a group a reload of the model files (`POST /models/reload`), an edit or an install brought was shown by
+  `config-json` and ignored by every load;
+- a member that stayed busy through the retry window (30 × 1 s by default) let the load go on beside it
+  ("enforcement incomplete after max retries"), and the card gate (0019) then started it beside the member once
+  that member was idle.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| server (`server-groups.series`) | the same | P1 + 19 | `4ed0ed73` (`fdbfa5d1` before 0020) |
+
+| commit | what it does |
+|---|---|
+| server `0020` | The watchdog keeps where the groups come from (the model configurations) and reads them again at every decision: the group eviction, `NeedsRoom` with model swap off, `GroupConflicts`. Under the card gate no other model computes, so the group is checked there again: an idle member is stopped before the new model starts; a member that cannot go (pinned, or a stop that failed) refuses the load with `no_room_on_device` (503, `Retry-After`, nothing started); with model swap off nothing is stopped and a loaded member refuses the load the same way. A parked member's return is checked the same way. With the gate on, a member left only because it is busy no longer holds the load for the retry window; a pinned member and a failed stop are retried for the window as before. LocalAI's docs page on VRAM management says so. |
+
+Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
+- `pkg/model`: 370 of 370 specs, six full runs under `-race`; the group and gate specs 25 times under `-race`;
+- without the check under the gate, 3 of the 10 new specs fail: the load that waited for a busy member starts
+  beside it, the pinned member does not refuse the load, and a parked member's return comes back beside the
+  loaded one;
+- upstream's "stops a resident model that first refused to stop on a later attempt" passes with the gate on (a
+  first cut that dropped the retry window whenever the gate was on failed it 5 times in 6 under `-race`);
+- `go vet` is clean on `pkg/model`; `core/application` builds (tags `nosqlite,purego_utp`). Its own tests need
+  testcontainers and were not run here.
+
+Not checked here: anything on the node. Owed after the build: the "evicting model" line when a chat model is asked
+while the describer is loaded, never two members of the group in `/system`, and the worker's next start.

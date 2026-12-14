@@ -887,3 +887,45 @@ def test_the_backend_answers_vad_as_audio_cpp():
     assert "VAD_TOO_SHORT" not in code and "invalid Threshold" not in code
     for word in PRIVATE:
         assert word not in code, word
+
+
+# One model of a concurrency group on the card (the operator, 2026-12-14: "Not more than one chat model is loaded a a
+# time, make it permanent"): the live server (0019, the card gate) plus 0020.
+SERVER_CARD_GATE = PATCHES / "v520" / "server-card-gate.series"
+SERVER_GROUPS = PATCHES / "v520" / "server-groups.series"
+SERVER_0020 = "v520/server/0020-fix-model-one-model-of-a-concurrency-group-is-loaded.patch"
+
+
+def test_the_groups_server_is_the_card_gate_server_plus_0020():
+    gate, groups = _lines(SERVER_CARD_GATE), _lines(SERVER_GROUPS)
+    assert groups[0] == gate[0] == BASE
+    assert groups[1] == gate[1] + [SERVER_0020]
+    assert "The tree after 0020 is 4ed0ed73." in " ".join(SERVER_GROUPS.read_text(encoding="utf-8").split())
+    assert "| P1 + 19 | `4ed0ed73` (`fdbfa5d1` before 0020) |" in README
+    text = (PATCHES / SERVER_0020).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    message = text[:text.index("\n---\n")]
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
+    assert "Assisted-by: Claude Code" in message
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_0020_reads_the_groups_at_each_load_and_checks_them_under_the_card_gate():
+    code = _added_code(PATCHES / SERVER_0020)
+    for said in ("func (wd *WatchDog) SetGroupsSource(source func() map[string][]string) {",
+                 "wd.SetGroupsSource(func() map[string][]string {",
+                 "return extractModelGroupsFromConfigs(cl.GetAllModelsConfigs())",
+                 "func (wd *WatchDog) GroupConflicts(requestedModel string) []string {",
+                 "func (ml *ModelLoader) groupsOnCard(modelID string) error {",
+                 "return &NoRoomOnDeviceError{Model: modelID, Message: fmt.Sprintf(",
+                 "if err := ml.groupsOnCard(m.ID); err != nil {",
+                 "if res.OnlyBusy {",
+                 "A stop that failed, or a pinned\n\t\t// member, is retried for the window as before."):
+        assert said in code, said
+    # a group's refresh comes before every decision that reads the groups
+    assert code.count("wd.refreshGroups()") >= 4
+    # the docs-with-code rule of LocalAI: the VRAM page says what changed
+    assert "+the models (`POST /models/reload`) or installing one applies to the next" in (
+        PATCHES / SERVER_0020).read_text(encoding="utf-8")
