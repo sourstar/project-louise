@@ -363,6 +363,17 @@ def test_a_document_the_text_index_refused_waits_for_nothing(tmp_path):
     assert es.ready(con, _coll(tmp_path))
 
 
+def test_the_pass_is_not_redone_every_round_when_the_columns_and_the_probe_disagree(tmp_path, monkeypatch):
+    """A pass that stored "pending" while the round's probe reads "known"
+    would be redone every round, the pipeline waiting on it each time."""
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 0, 0)])
+    con.execute("UPDATE documents SET fts_done=0 WHERE uid='u1'")
+    monkeypatch.setattr(es, "_LENGTH_PENDING", es._LENGTH_PENDING.replace("fts_done=0", "fts_done=7"))
+    c = _coll(tmp_path)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["waiting"] == 0 and es.ready(con, c)
+
+
 def test_the_round_asks_the_text_index_only_while_something_waits(tmp_path):
     """`ready` runs every round: the backlog probe only while documents
     wait, and through the scope index, never a scan (scheduling.md §6, 3)."""
