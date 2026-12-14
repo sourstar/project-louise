@@ -46,7 +46,15 @@ holding it, `refit.boot_refusal`), so a rerun goes on where a crash stopped:
               ids, this node's attestations over the latest snapshot signed
               again, everything else naming the old id done as
               `refit.disposition` says; then the same for each member it
-              names (its sister's or source's old id);
+              names (its sister's or source's old id); an update whose
+              snapshot is made and embedded (step `old-run` or `done`)
+              re-pointed to the new id (`_update_fate`);
+  spaces      what names only an old space or the old weights — the old
+              run's per-run gate statements and scheduled check, the
+              seeder's served tree, a CPU reference kept under the
+              collection's state before the node's store — set aside
+              (`_space_fate`): the worker gates the new run, the seeder
+              serves again, the gate reads the store;
   others      the annotations collections naming it, re-keyed;
   reference   the CPU reference files of the old weights copied (never
               linked) into the new weights' store, for `hold embedder
@@ -79,7 +87,14 @@ from .codex import Codex, CodexError, canonical_json
 MARKER = rf.FAMILY_MARKER
 JOURNAL = rf.BUNDLE_JOURNAL
 KIND = "louise-refit-weights"
-STEPS = ("codex", "calibration", "seals", "snapshots", "rage", "bundles", "identity", "others", "reference")
+STEPS = ("codex", "calibration", "seals", "snapshots", "rage", "bundles", "identity", "spaces", "others",
+         "reference")
+#: an update of the old Codex whose snapshot is made and embedded: the
+#: weights change nothing it did or will do (`_update_fate`)
+CARRIED_UPDATE_STEPS = ("old-run", "done")
+#: where a collection kept its CPU references before the node's store
+#: (2026-11-06; `cpu_reference.legacy_directory`): nothing resolves there
+LEGACY_REFERENCE = "state/cpu-reference/"
 #: threads hashing files (the two GGUFs; bundles' members)
 READERS = 8
 PIECE = 8 << 20
@@ -332,8 +347,21 @@ def calibration_refusal(shard: Path, m: Member, was: str, now: str, me: str | No
             return out + [f"{m.name}: {sig.name} does not verify ({type(e).__name__})"]
         if body.get("key") != me:
             out.append(f"{m.name}: {sig.name} is signed by {str(body.get('key'))[:20]}…, not this node's key")
-        if body.get("space_id") not in (m.old.space_id, m.new.space_id):
-            out.append(f"{m.name}: {sig.name} states the space {str(body.get('space_id'))[:23]}…, not this one's")
+        # THE STATED SPACE MAY BE ANOTHER (München's dry run, 2026-12-14: NeuRIS,
+        # Normattiva and legi_F state 8ddb1bf5…, gutenberg-nemo wikidata's
+        # 88a8c0b0…). Two collections on one encoder share one calibration (03
+        # §3.3), and a carry or a creation from a recipe keeps the member and its
+        # statement byte for byte, naming the space they were first made for.
+        # What binds a statement to THIS Codex is the member it states — its set
+        # and its vectors, which the Codex pins (`space.calibration`) — and the
+        # weights; signed again, it states this collection's new space.
+        pin = m.old.space.calibration
+        if body.get("set") != pin.set or body.get("vectors") != pin.vectors:
+            out.append(f"{m.name}: {sig.name} states the set {str(body.get('set'))[:16]}… and vectors "
+                       f"{str(body.get('vectors'))[:23]}…, not the member the Codex pins")
+        if body.get("encoder_weights") not in (was, now):
+            out.append(f"{m.name}: {sig.name} states the weights {str(body.get('encoder_weights'))[:23]}…, "
+                       f"not the old ones")
     return out
 
 
@@ -796,17 +824,107 @@ def _own_fate(rel: str) -> tuple[str, str] | None:
     return None
 
 
-def sweep(root: Path, name: str, needles: list[str]) -> dict[str, list[str]]:
+def _update_fate(root: Path, name: str, rel: str, old_id: str) -> tuple[str, str] | None:
+    """`state/update.json` of an update whose snapshot is made and embedded
+    (CARRIED_UPDATE_STEPS): re-pointed to the new id, where the old id is its
+    `collection_id` alone. wikidata, 2026-12-14: at `old-run`, waiting to
+    take the previous run's files out of the corpus once its snapshot is
+    published and the cascade has started — the weights refit writes that
+    snapshot again, signed, and re-keys the cascade's record, so the gate it
+    waits on reads the new id. Earlier steps go to the offline refit's rule
+    (finish it first)."""
+    from . import update_state
+    if rel != f"state/{update_state.FILE}":
+        return None
+    mk = update_state.read(root, name)
+    if mk is None or mk.get("step") not in CARRIED_UPDATE_STEPS or mk.get("collection_id") != old_id:
+        return None
+    if rf._hex(old_id) in json.dumps({**mk, "collection_id": None}):
+        return None                                    # named elsewhere too: the offline refit's rule
+    return rf.REKEYED, (f"the update of the old Codex at step {mk['step']!r} (its snapshot made and embedded): "
+                        f"re-pointed to the new id; the weights change nothing it did or will do")
+
+
+def _repoint_update(root: Path, x: Member) -> bool:
+    """The identity step's first act, before the offline refit's re-key
+    reads the marker: `_update_fate`'s re-point. Repeatable."""
+    from . import update_state
+    if _update_fate(root, x.name, f"state/{update_state.FILE}", x.old.collection_id) is None:
+        return False
+    mk = update_state.read(root, x.name) or {}
+    update_state.write(root, x.name, {**mk, "collection_id": x.new.collection_id})
+    return True
+
+
+def _space_fate(root: Path, name: str, rel: str, needle: str, *, key) -> tuple[str, str] | None:
+    """What is done with a file naming an old space or the old weights and
+    NO id (München's dry run, 2026-12-14: 260 such lines): set aside, where
+    the offline refit sets aside what the old id's checks, gate, fetch or
+    publication wrote (`refit.disposition`: `state/calibration/`, the
+    per-run gate statements; `state/calibration.json`, the scheduled check;
+    `state/share/`, the seeder's served tree), and a CPU reference kept
+    under the collection's state before the node's store. None: refused."""
+    if rel.startswith(LEGACY_REFERENCE):
+        return rf.SET_ASIDE, ("a CPU reference kept under the collection's state before the node's store "
+                              "(2026-11-06): nothing reads it (app/rage/reference.py `legacy`); the gate reads "
+                              "the store's, copied to the new weights' key")
+    if not rel.startswith("state/"):
+        return None
+    try:
+        fate = rf.disposition(root, name, rel, needle, key=key)
+    except rf.RefitRefused:
+        return None
+    return fate if fate[0] == rf.SET_ASIDE else None
+
+
+def _space_needles(x: Member, was: str, ids) -> list[str]:
+    """The old spaces and weights a member's files may name: its own and its
+    named members' spaces, a named id outside the family (a space), the
+    weights."""
+    return sorted({s for s, _n in x.spaces} | {o for o, _n in x.names if o not in ids} | {was})
+
+
+def set_aside_spaces(root: Path, x: Member, was: str, ids, *, key, ta: Path) -> int:
+    """The `spaces` step: every file of the member's state naming an old
+    space or the old weights and no id set aside as `_space_fate` says (the
+    plan refused any other); then none left. Repeatable."""
+    needles = _space_needles(x, was, ids)
+
+    def pending() -> list[tuple[str, str]]:
+        hits = sweep(root, x.name, needles, subs=("state",))
+        seen: dict[str, str] = {}
+        for n in needles:
+            for rel in hits.get(n, ()):
+                if rel not in seen and not rf._skipped(rel, rf._hex(n)) and _own_fate(rel) is None:
+                    seen[rel] = n
+        return sorted(seen.items())
+    moved = 0
+    for rel, needle in pending():
+        fate = _space_fate(root, x.name, rel, needle, key=key)
+        if fate is None:
+            raise CodexError(f"refit-weights: {x.name}/{rel} names {needle[:23]}… and was not there at the plan "
+                             f"(something wrote it since); nothing more was written")
+        rf._aside(root / x.name / rel, ta / rel)
+        moved += 1
+    left = pending()
+    if left:
+        raise CodexError(f"refit-weights: {', '.join(r for r, _n in left[:5])} still name an old space or the "
+                         f"old weights")
+    return moved
+
+
+def sweep(root: Path, name: str, needles: list[str], *, subs: tuple[str, ...] = ("shard", "state")
+          ) -> dict[str, list[str]]:
     """`pin_run._sweep` for several ids at once: every file of the
-    collection's `shard/` and `state/` read ONCE, by threads, for all of
-    them (four ids a member, and a snapshot can be a gigabyte). A file that
-    cannot be read refuses."""
+    collection's `shard/` and `state/` (or `subs`) read ONCE, by threads,
+    for all of them (four ids a member, and a snapshot can be a gigabyte).
+    A file that cannot be read refuses."""
     from . import pin_run
     hexes = {n: n.split(":", 1)[-1].encode() for n in needles}
     keep = max(len(h) for h in hexes.values()) - 1
     base = Path(root) / name
     paths = []
-    for sub in ("shard", "state"):
+    for sub in subs:
         d = base / sub
         if d.is_dir():
             paths += [p for p in d.rglob("*") if not p.is_dir() and p.name != pin_run.MARKER
@@ -847,7 +965,7 @@ def _table(root: Path, name: str, hits: dict[str, list[str]], ids: list[str], *,
         for rel in hits.get(old_id, ()):
             if rel in out or rf._skipped(rel, oh):
                 continue
-            fate = _own_fate(rel)
+            fate = _own_fate(rel) or _update_fate(root, name, rel, old_id)
             if fate is None:
                 try:
                     fate = rf.disposition(root, name, rel, old_id, key=key)
@@ -861,18 +979,29 @@ def _table(root: Path, name: str, hits: dict[str, list[str]], ids: list[str], *,
     return out
 
 
-def _space_left(name: str, hits: dict[str, list[str]], table: dict, needles: list[str], refuse) -> list[str]:
-    """Files naming the old space or weights that neither this refit nor the
-    id's sweep knows: refused, in words."""
-    out = []
+def _space_fates(root: Path, name: str, hits: dict[str, list[str]], table: dict, needles: list[str], *, key,
+                 refuse) -> dict[str, list[str]]:
+    """Files naming an old space or the old weights: those the id's sweep
+    did not see, as `_space_fate` says; one it re-points to the new id
+    (`refit.REKEYED`) re-points ids only, so naming an old space too it
+    refuses. Any other refused, in words."""
+    out: dict[str, list[str]] = {}
     for needle in needles:
         for rel in hits.get(needle, ()):
-            if rel in table or rf._skipped(rel, rf._hex(needle)) or _own_fate(rel) is not None \
+            if rel in out or rf._skipped(rel, rf._hex(needle)) or _own_fate(rel) is not None \
                     or rel.startswith("shard/calibration/"):
                 continue
-            out.append(rel)
-            refuse(f"{name}/{rel} names the old space or weights ({needle[:23]}…) and the weights refit does "
-                   f"not know what to do with it")
+            if rel in table:
+                if table[rel][0] in (rf.REKEYED, rf.KEPT):
+                    refuse(f"{name}/{rel} is re-pointed to the new id but names an old space or the old weights "
+                           f"too ({needle[:23]}…), which nothing re-points")
+                continue
+            fate = _space_fate(root, name, rel, needle, key=key)
+            if fate is None:
+                refuse(f"{name}/{rel} names the old space or weights ({needle[:23]}…) and the weights refit "
+                       f"does not know what to do with it")
+                continue
+            out[rel] = list(fate)
     return out
 
 
@@ -953,10 +1082,10 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
             snap = None
         latest = snap.hash if snap is not None and snap.collection_id == m.old.collection_id else None
         ids = [m.old.collection_id, *(o for o, _n in m.names if o in swap)]
-        spaces = sorted({s for s, _n in m.spaces} | {o for o, _n in m.names if o not in swap} | {proof.was})
+        spaces = _space_needles(m, proof.was, swap)
         hits = sweep(root, m.name, ids + spaces)
         table = _table(root, m.name, hits, ids, key=key, latest=latest, refuse=refuse)
-        unknown = _space_left(m.name, hits, table, spaces, refuse)
+        table.update(_space_fates(root, m.name, hits, table, spaces, key=key, refuse=refuse))
         found = bundles(state, m, proof.was, me)
         own = [b for b in found if b.own]
         snaps = sorted((shard / "snapshots").glob("*.json")) if (shard / "snapshots").is_dir() else []
@@ -964,7 +1093,7 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
             "from": m.old.collection_id, "to": m.new.collection_id,
             "space_from": m.old.space_id, "space_to": m.new.space_id,
             "names": [list(x) for x in m.names], "aside": rf.aside_name(root, m.name, m.old.collection_id),
-            "latest": latest, "sweep": table, "unknown": unknown,
+            "latest": latest, "sweep": table,
             "bundles": {"own": len(own), "bytes": sum((state / "bundles" / b.rel / "vectors.parquet").stat().st_size
                                                       for b in own),
                         "aside": [[b.rel, b.why] for b in found if not b.own]},
@@ -1120,6 +1249,7 @@ def _member_steps(root: Path, x: Member, m: dict, *, key, now: str, log) -> None
     if not steps.get("bundles"):
         done("bundles", **rekey_bundles(root, x.name, x, m["was"], m["now"], key=key, folder=folder, log=log))
     if not steps.get("identity"):
+        _repoint_update(root, x)
         got = rf.rekey(root, x.name, x.old, x.new, key=key, now=now, rewritten=[], latest=mm.get("latest"),
                        folder=folder, log=log, keep_coverage=True)
         from . import pin_run
@@ -1128,6 +1258,9 @@ def _member_steps(root: Path, x: Member, m: dict, *, key, now: str, log) -> None
             got.setdefault("names", {})[o] = pin_run._repoint_manifest(manifest, o, n)
             rf._dispatch(root, x.name, o, n, ta, key=key)
         done("identity", **{k: v for k, v in got.items() if k != "file"})
+    if not steps.get("spaces"):
+        ids = {e["from"] for e in m["members"].values()}
+        done("spaces", files=set_aside_spaces(root, x, m["was"], ids, key=key, ta=ta))
     if not steps.get("others"):
         moved = {}
         for o, targets in sorted(m["others"].items()):
