@@ -9057,6 +9057,12 @@ def run_forever():
         model_pins.reconcile(boot=True)
     except Exception:   # noqa: BLE001 — a safeguard, never a boot blocker
         pass
+    # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14): the served
+    # file of each chat model platform.toml names, a line for any outside the
+    # group (app/chat_group.py); off the boot's thread, an HTTP read each
+    from app import chat_group
+    threading.Thread(target=chat_group.say_outside, args=(_node_line("models"),),
+                     name="chat-group", daemon=True).start()
     # the runs of collections that hold vectors and do not embed here,
     # settled for search (03 §3.3; `_settle_runs_for_search`)
     threading.Thread(target=_settle_runs_for_search, name="settle-runs", daemon=True).start()

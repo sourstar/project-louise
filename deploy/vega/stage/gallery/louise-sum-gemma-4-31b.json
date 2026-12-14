@@ -3,6 +3,7 @@
   "variant": "gemma-4-31b-it",
   "name": "louise-sum-gemma-4-31b",
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {

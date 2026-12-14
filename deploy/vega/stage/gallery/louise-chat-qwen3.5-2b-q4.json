@@ -2,6 +2,7 @@
   "id": "localai@qwen_qwen3.5-2b",
   "name": "louise-chat-qwen3.5-2b-q4",
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {
