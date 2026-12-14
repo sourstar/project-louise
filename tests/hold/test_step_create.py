@@ -29,7 +29,9 @@ def test_the_binding_settings_are_read_from_the_stated_run():
     assert sc.binding_settings_missing(GOOD_ENGINE) == [] and sc.slots_of(GOOD_ENGINE) == 1
     bad = dict(GOOD_ENGINE, env={}, options={"Options": ["parallel:4"]})
     words = " ".join(sc.binding_settings_missing(bad))
-    assert "parallel:1" in words and "cache_ram:0" in words and "GGML_SYCL_ENABLE_DNN" in words
+    assert "cache_ram:0" in words and "GGML_SYCL_ENABLE_DNN" in words
+    # slots are the run's, measured by the read gate (docs/notes/describer-slots.md)
+    assert "parallel" not in words
 
 
 def test_her_codex_is_her_sources_space_and_validates_at_13():
