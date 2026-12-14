@@ -855,6 +855,102 @@ def test_a_finished_cursor_the_copy_brought_along_is_not_this_pairs(pair, corpus
     assert carry.reconcile(root, "old", "re", log=quiet)["kept"] == len(uids), "this pair's cursor resumes"
 
 
+def _state(root, name):
+    coll = _local(root, name)
+    con = db.connect(coll)
+    try:
+        rows = [tuple(r) for r in con.execute(
+            "SELECT uid, embed_done, txt_hash, in_scope, rdf_done, fts_done FROM documents ORDER BY rowid")]
+        cursor = db.get_control(con, carry.RECONCILE_KEY)
+    finally:
+        con.close()
+    uids = [r[0] for r in rows]
+    vectors = sorted(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    return rows, cursor, vectors
+
+
+def test_the_reconcile_dry_run_counts_what_the_run_does_and_moves_nothing(pair, corpus_dir, monkeypatch):
+    """München, 2026-12-14: `dev carry --reconcile` without --yes said only
+    "would reconcile", so wikipedia.next's step 7 — which deletes the vectors
+    of every document it resets — had no count to review. The dry run is the
+    pass's own judgment, counted: a revised book, a refused one and a degraded
+    one give the run's very counts; nothing in the manifest or the vectors
+    moves; the side table it filled stays, and the run reads no part again."""
+    from app import parallel
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    revised, served, unchanged = uids[0], uids[1], uids[2]
+    book = corpus_dir / revised.split(":")[1]
+    txt = next(book.glob("*.txt*"))
+    data = txt.read_bytes()
+    i = data.index(b"*** END OF")
+    txt.write_bytes(data[:i] + b"A paragraph revised upstream.\n\n" + data[i:])
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("UPDATE documents SET mtime=mtime+1 WHERE uid=?", (revised,))
+        db.degrade(con, served, unchanged, "an earlier form")
+        # the worker had embedded both: only the revised one's vectors go
+        con.execute("UPDATE documents SET embed_done=1 WHERE uid IN (?, ?)", (revised, unchanged))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+    before = _state(root, "re")
+
+    with pytest.raises(CodexError, match="carry --rebuilt"):
+        carry.reconcile(root, "old", "new", apply=False, log=quiet)
+    said: list[str] = []
+    dry = carry.reconcile(root, "old", "re", apply=False, span=2, processes=2, log=said.append)
+    assert dry["would"] is True
+    assert (dry["kept"], dry["reset"], dry["reset_embedded"], dry["degraded"]) == (1, 1, 1, 1), dry
+    assert _state(root, "re") == before, "a dry run moves no mark, hash, cursor or vector"
+    side = root / "re" / "state" / carry.CONTENT_DB
+    assert side.is_file(), "the side table stays for the run with --yes"
+    assert any("would be embedded again (1 of them embedded now" in m for m in said), said
+
+    asked: list[int] = []
+    real = parallel.each_part
+    monkeypatch.setattr(parallel, "each_part", lambda fn, tasks: (asked.append(len(tasks)), real(fn, tasks))[1])
+    out = carry.reconcile(root, "old", "re", window=1, log=quiet)
+    assert sum(asked) == 0, "the run reads no part the dry run read"
+    for key in ("kept", "reset", "rehashed", "rederived", "degraded", "records_before", "records_after"):
+        assert out[key] == dry[key], (key, out, dry)
+
+
+def test_the_reconcile_dry_run_is_the_same_whatever_the_span_and_processes(pair, corpus_dir):
+    """A book the rebuild refused (no record in the target) is counted reset,
+    as the run resets it; the counts do not depend on how the read is cut."""
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        con.execute("UPDATE documents SET error=? WHERE uid=?", ("UnindexableDocument: broken", uids[1]))
+        con.commit()
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+    one = carry.reconcile(root, "old", "re", apply=False, span=1, processes=1, log=quiet)
+    many = carry.reconcile(root, "old", "re", apply=False, span=10_000, processes=4, log=quiet)
+    assert one == many and (one["kept"], one["reset"]) == (len(uids) - 1, 1), (one, many)
+    out = carry.reconcile(root, "old", "re", log=quiet)
+    assert (out["kept"], out["reset"]) == (one["kept"], one["reset"]), (out, one)
+
+
+def test_the_cli_without_yes_prints_the_reconcile_counts(pair, corpus_dir, capsys):
+    from app import louise
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    _build_and_freeze(root, "re", corpus_dir)
+    before = _state(root, "re")
+    assert louise.main(["dev", "carry", "old", "re", "--root", str(root), "--reconcile"]) == 0
+    printed = json.loads(capsys.readouterr().out)["reconcile"]
+    assert printed["would"] is True and printed["kept"] == len(uids), printed
+    assert _state(root, "re") == before
+
+
 def test_a_keep_cursor_the_copy_brought_along_is_not_trusted(pair):
     """The windowed keep's cursor is keyed by producer alone; one copied
     from another collection's manifest must not end the walk before it
