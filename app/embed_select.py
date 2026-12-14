@@ -364,14 +364,27 @@ def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.nda
     counts = {"documents": int(len(rowids)), "selected": int(selected.sum()),
               "declined": int((~selected).sum()),
               "with_item": int(((qid != 0) & present).sum()),
-              "english": int(((lang == _wiki_ids().LANG_ORDINAL["en"]) & present).sum())}
+              "english": int(((lang == _wiki_ids().LANG_ORDINAL["en"]) & present).sum()),
+              # kept, never declined on a guess: their choice waits for the
+              # text index's length and a `--redo` (see `apply`)
+              "length_unknown": int(((tokens == 0) & present).sum())}
     return rowids, selected, counts
 
 
 def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = None,
-          qids_for: Callable | None = None) -> dict[str, Any]:
+          qids_for: Callable | None = None, force: bool = False) -> dict[str, Any]:
     """Bring `embed_done` in line with the collection's choice: resumable,
-    in windows; with "all" and marks left from before, they are unwound."""
+    in windows; with "all" and marks left from before, they are unwound.
+
+    `force` (`louise dev embed-select --apply --redo`): decided again from
+    the first rowid although nothing the signature names moved. LENGTHS ARE
+    NOT IN THE SIGNATURE: only the worker's text-index stage writes
+    `tokens`, and a document whose length was unknown when the pass ran was
+    kept (never declined on a guess) — Wikipedia at parser 7 added 21.9 M
+    dump twins with no length (München's preview, 2026-12-14: 501,642 of
+    53.4 M declined). Their choice is made once their lengths are known:
+    embedding held (`embed_mode = "off"`), the text index caught up, then
+    this (docs/notes/wikipedia-parser7-recreation.md)."""
     say = log or (lambda m: None)
     state = _state(con)
     smart_on = owns_marks(collection)
@@ -380,7 +393,7 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
     if smart_on and getattr(collection, "plugin", None) not in SMART_PLUGINS:
         return {"skipped": f"the smart choice groups Wikipedia's articles; "
                            f"{collection.plugin} has no such grouping"}
-    if ready(con, collection):
+    if ready(con, collection) and not force:
         return {"skipped": "up to date"}
     try:
         props = props_signature(collection) if smart_on else {}
@@ -391,7 +404,7 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
             rowids, selected, counts = None, None, {}
     except Unavailable as e:
         return {"deferred": str(e)}
-    if state.get("signature") != sig:
+    if state.get("signature") != sig or force:
         state = {"signature": sig, "cursor": 0, "done": False}
     cursor = int(state.get("cursor", 0))
     moved = {"newly_declined": 0, "given_back": 0}

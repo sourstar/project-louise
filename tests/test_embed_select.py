@@ -313,3 +313,35 @@ def test_a_degraded_archive_page_does_not_decline_its_own_twin(tmp_path):
     assert list(rowids) == [1, 2] and counts["documents"] == 2, "the degraded page competes for nothing"
     # item 300: the twin de 11 (300 tokens) is the longest in use, fr 21 (200) declined
     assert list(selected) == [True, False]
+
+
+def test_a_length_filled_after_the_pass_is_decided_only_on_a_redo(tmp_path):
+    """Wikipedia at parser 7 (München's preview, 2026-12-14: 501,642 of
+    53.4 M declined): the scan adds the dump twins with no length — only
+    the text index writes `tokens` — and a document of unknown length is
+    kept, never declined on a guess. Its length arriving moves nothing the
+    pass is keyed on, so the choice is made by `--apply --redo` once the
+    text index has filled them (embedding held meanwhile)."""
+    con = _manifest([("en", 1, 500, 0),     # item 100, English
+                     ("de", 11, 0, 0)])     # item 100, length not known yet
+    c = _coll(tmp_path)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["declined"] == 0 and out["length_unknown"] == 1 and _done(con) == [0, 0]
+    con.execute("UPDATE documents SET tokens=300 WHERE uid='u1'")       # the text index ran
+    assert es.ready(con, c), "lengths are not what the pass is keyed on"
+    assert es.apply(con, c, qids_for=_qids) == {"skipped": "up to date"}
+    out = es.apply(con, c, qids_for=_qids, force=True)
+    assert out["newly_declined"] == 1 and out["length_unknown"] == 0 and _done(con) == [0, -1]
+    assert es.ready(con, c)
+    # a length that grows past English's gives the document back
+    con.execute("UPDATE documents SET tokens=900 WHERE uid='u1'")
+    out = es.apply(con, c, qids_for=_qids, force=True)
+    assert out["given_back"] == 1 and _done(con) == [0, 0]
+
+
+def test_redo_goes_with_apply(monkeypatch):
+    from app import louise
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: _coll(None))
+    with pytest.raises(louise.CodexError, match="--redo goes with --apply"):
+        louise.cmd_dev_embed_select(SimpleNamespace(collection="wikipedia", apply=False, redo=True,
+                                                    root=None))

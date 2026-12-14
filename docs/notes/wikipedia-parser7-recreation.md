@@ -142,9 +142,24 @@ louise hold collection forget wikipedia-articles --dry-run
 # then each with --yes, on the operator's word
 louise hold collection rename wikipedia.next wikipedia
 louise hold collection rename wikipedia-articles.next wikipedia-articles
-louise hold config apply wikipedia --set embed=<the mode it had>
+louise hold config apply wikipedia --set embed=off             # held until the smart choice is redone, below
 louise node resume wikipedia && louise node resume wikipedia-articles
 ```
+
+**10b. (S) The smart choice, once the lengths are known.** The scan added the ~21.9 M dump twins with no length:
+only the text index writes `tokens`. The smart pass keeps a document of unknown length (never declined on a
+guess), and a length arriving later moves nothing the pass is keyed on, so it is never decided again on its own
+(München's preview, 2026-12-14: 501,642 of 53.4 M declined). Embedding stays off until the text index has caught
+up, so nothing the choice would decline is embedded first:
+
+```bash
+louise dev embed-select wikipedia            # read only: length_unknown falls as the text index runs
+# when it is down to the documents the text index refused (errors) and the empty ones:
+louise dev embed-select wikipedia --apply --redo
+louise hold config apply wikipedia --set embed=<the mode it had>
+```
+
+Report `selected`, `declined`, `newly_declined`, `given_back` and `length_unknown`.
 
 **11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded:**
 
@@ -180,7 +195,9 @@ louise hold collection new wikipedia --name wikipedia-nemo --sister-of wikipedia
   (sister-shared-index.md). `hold collection show wikipedia-nemo` names it (`text_index`). If it says she has an
   index of her own, STOP.
 - **Smart embedding:** wikipedia's default (`embed_select` absent = "smart"). Lengths are the shared index's token
-  counts, so she selects what `wikipedia` selects.
+  counts, so she selects what `wikipedia` selects. Her `dev embed-select wikipedia-nemo` must show
+  `length_unknown` as low as `wikipedia`'s did at 10b; otherwise do 10b's `--apply --redo` for her before her
+  embedding starts.
 - **Nothing carries:** a new space, every selected document embedded. Degraded archive documents are out of every
   stage, as in `wikipedia`.
 - Time: English ~5.1 G tokens ≈ 3.9–4.4 card-days at 13,600–15,070 tokens/s (nemotron-embed.md). The other
