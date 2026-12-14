@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 15:30:00 +0000
+Subject: [PATCH] feat(llama-cpp): rank with nvidia/Nemotron-3.5-Rerank-1B
+
+nvidia/Nemotron-3.5-Rerank-1B is the bidirectional Ministral 3 text tower
+of Nemotron-3.5-Embed with a one-logit head on the mean of its last hidden
+states. llama.cpp converts the embedding model but not the reranker
+(Mistral3ForSequenceClassification).
+
+llama.cpp patch 1057 converts it (pooling RANK, classifier pooling MEAN,
+its rerank template "query: {q}\n\npassage: {d}", the head as cls.output)
+and loads the head in the mistral3 model. Its chat template escapes "["
+and "<" so that a text never forms a control token, and its tokenizer
+removes the escape before BPE, so the GGUF says
+tokenizer.chat_template.rerank.parse_special = false and the server
+tokenizes that prompt as plain text. Models without the key are
+unchanged.
+
+On the CPU, against the model's own Transformers code in float32, the
+token ids are identical and the scores agree within 1.4e-7 on six pairs,
+among them texts with "[INST]", "<s>" and "</s>".
+
+Assisted-by: Claude Code
+---
+ .../patches/1057-nemotron-3.5-rerank.patch    | 228 ++++++++++++++++++
+ 1 file changed, 228 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch b/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
+new file mode 100644
+index 0000000..ee33caf
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
+@@ -0,0 +1,228 @@
++llama: rank with nvidia/Nemotron-3.5-Rerank-1B (Mistral3ForSequenceClassification)
++
++The model is the bidirectional Ministral 3 text tower of Nemotron-3.5-Embed
++(already converted by Mistral3EmbedNemotronModel): the last hidden states
++mean-pooled, then `score` (hidden -> 1, no bias), a raw logit. Its pair, as
++its chat template writes it: "query: {q}\n\npassage: {d}", no BOS or EOS.
++The template puts U+200C after every "[" and "<" of both texts so a text
++never forms a control token, and the tokenizer's normalizer removes the
++U+200C again before BPE: both texts are tokenized as plain text.
++
++- conversion: Mistral3ForSequenceClassification (and the text config's
++  Ministral3ForSequenceClassification) on a subclass of the Nemotron embed
++  class; pooling RANK with classifier pooling MEAN; the rerank template;
++  tokenizer.chat_template.rerank.parse_special = false;
++  language_model.score.weight -> cls.output.weight. The vision tower is not
++  converted. The conversion refuses a checkpoint whose chat template or
++  tokenizer normalizer no longer says the above.
++- gguf-py: CLS_OUT among MISTRAL3's tensors.
++- mistral3: loads the optional cls.output head.
++- server: a rerank template's prompt is tokenized with control tokens parsed
++  unless the model sets tokenizer.chat_template.rerank.parse_special = false.
++  Models without the key are unchanged.
++
++Checked on the CPU against the model's own Transformers code (float32, a
++2-layer random model with the checkpoint's config, tokenizer and template):
++six pairs, among them texts with "[INST]", "<s>" and "</s>", a 688-token
++document and an empty query; the token ids are identical and the scores
++agree within 1.4e-7 with an f32 KV cache and flash attention off.
++
++The inner patch applies with patch -p1 after 1052.
++
++diff --git a/conversion/__init__.py b/conversion/__init__.py
++index 3fc7e49..2003569 100644
++--- a/conversion/__init__.py
+++++ b/conversion/__init__.py
++@@ -233,8 +233,10 @@ TEXT_MODEL_MAP: dict[str, str] = {
++     "MiniMaxM3SparseForConditionalGeneration": "minimax",
++     "DSparkMiniMaxDraftModel": "minimax",
++     "Ministral3ForCausalLM": "mistral3",
+++    "Ministral3ForSequenceClassification": "mistral3",
++     "Ministral3Model": "mistral3",
++     "Mistral3ForConditionalGeneration": "mistral3",
+++    "Mistral3ForSequenceClassification": "mistral3",
++     "Mistral3Model": "mistral3",
++     "MistralLarge4ForConditionalGeneration": "mistral4",
++     "VoxtralRealtimeForConditionalGeneration": "mistral3",
++diff --git a/conversion/mistral3.py b/conversion/mistral3.py
++index 6c771b2..f03b160 100644
++--- a/conversion/mistral3.py
+++++ b/conversion/mistral3.py
++@@ -1,5 +1,7 @@
++ from __future__ import annotations
++ 
+++import json
+++
++ from typing import TYPE_CHECKING
++ 
++ if TYPE_CHECKING:
++@@ -11,13 +13,19 @@ from .deepseek import DeepseekV2Model
++ from .llama import LlamaModel
++ 
++ 
+++# the reranker's class, as the checkpoint names it and as its text config does
+++RERANK_ARCHS = ("Mistral3ForSequenceClassification", "Ministral3ForSequenceClassification")
+++
+++
++ @ModelBase.register(
++     "Mistral3ForConditionalGeneration",
++     "Mistral3Model",
++     "Ministral3ForCausalLM",
++     "Ministral3Model",
+++    "Mistral3ForSequenceClassification",
+++    "Ministral3ForSequenceClassification",
++ )
++-@ModelBase.example("mistralai/Mistral-Small-3.1-24B-Instruct-2503", "hf-tiny-v2/tiny-random-Ministral3ForCausalLM", "nvidia/Nemotron-3-Embed-1B-BF16", "nvidia/Nemotron-3.5-Embed-1B-BF16")
+++@ModelBase.example("mistralai/Mistral-Small-3.1-24B-Instruct-2503", "hf-tiny-v2/tiny-random-Ministral3ForCausalLM", "nvidia/Nemotron-3-Embed-1B-BF16", "nvidia/Nemotron-3.5-Embed-1B-BF16", "nvidia/Nemotron-3.5-Rerank-1B-BF16")
++ class Mistral3Model(TextModel):
++     class Ministral3Model(LlamaModel):
++         model_arch = gguf.MODEL_ARCH.MISTRAL3
++@@ -48,6 +56,68 @@ class Mistral3Model(TextModel):
++             super().set_gguf_parameters()
++             self._try_set_pooling_type()
++ 
+++    class Mistral3RerankNemotronModel(Mistral3EmbedNemotronModel):
+++        # nvidia/Nemotron-3.5-Rerank-1B (Mistral3ForSequenceClassification): the
+++        # bidirectional Ministral 3 text tower of Nemotron-3.5-Embed, the last hidden
+++        # states mean-pooled over the sequence, then `score` (hidden -> 1, no bias),
+++        # a raw logit. The vision tower and its projector are not converted: the
+++        # reranker scores text pairs here.
+++        #
+++        # The pair as the checkpoint was trained on it (its chat_template.jinja,
+++        # query/document branch): "query: {q}\n\npassage: {d}", no BOS or EOS. The
+++        # template puts U+200C after every "[" and "<" of both texts, so that a text
+++        # never matches a control token, and the tokenizer's normalizer removes them
+++        # again before BPE: the texts are tokenized as plain text, which is what
+++        # tokenizer.chat_template.rerank.parse_special = false tells the server.
+++        model_arch = gguf.MODEL_ARCH.MISTRAL3
+++
+++        RERANK_TEMPLATE = "query: {query}\n\npassage: {document}"
+++        ZWNJ = "\u200c"
+++
+++        def set_gguf_parameters(self):
+++            # the tower's parameters, without the embedding model's own pooling
+++            Mistral3Model.Ministral3Model.set_gguf_parameters(self)
+++            if self.hparams.get("pooling", "avg") != "avg":
+++                raise ValueError(f"Nemotron reranker: pooling {self.hparams.get('pooling')!r} is not supported (only avg)")
+++            id2label = self.hparams.get("id2label") or {"0": "LABEL_0"}
+++            labels = [v for _k, v in sorted(id2label.items(), key=lambda x: int(x[0]))]
+++            if len(labels) != 1:
+++                raise ValueError(f"Nemotron reranker: {len(labels)} labels, expected one raw logit")
+++            self.gguf_writer.add_classifier_output_labels(labels)
+++            self.gguf_writer.add_pooling_type(gguf.PoolingType.RANK)
+++            self.gguf_writer.add_classifier_pooling_type(gguf.PoolingType.MEAN)
+++            self._check_plain_texts()
+++            self.gguf_writer.add_chat_template([{"name": "rerank", "template": self.RERANK_TEMPLATE}])
+++            self.gguf_writer.add_bool(gguf.Keys.Tokenizer.CHAT_TEMPLATE_N.format(name="rerank") + ".parse_special", False)
+++
+++        def _check_plain_texts(self):
+++            # the format above is read off the repo's files: refuse a checkpoint whose
+++            # template no longer says it, or whose tokenizer no longer undoes the escape
+++            # (then the texts would not be plain text)
+++            path = self.dir_model / "chat_template.jinja"
+++            if not path.is_file():
+++                raise ValueError("Nemotron reranker: chat_template.jinja not found, the pair format cannot be checked")
+++            text = path.read_text(encoding="utf-8")
+++            for needle in ("'query: '", "'\\n\\npassage: '", f"replace('[', '[{self.ZWNJ}')", f"replace('<', '<{self.ZWNJ}')"):
+++                if needle not in text:
+++                    raise ValueError(f"Nemotron reranker: chat_template.jinja no longer has {needle!r}")
+++            with open(self.dir_model / "tokenizer.json", encoding="utf-8") as f:
+++                tok = json.load(f)
+++            undo = [{"type": "Replace", "pattern": {"String": c + self.ZWNJ}, "content": c} for c in "[<"]
+++            if (tok.get("normalizer") or {}).get("normalizers") != undo:
+++                raise ValueError("Nemotron reranker: tokenizer.json's normalizer does not undo the template's escape")
+++            special = [t["content"] for t in tok.get("added_tokens", []) if not t["content"].startswith(("[", "<"))]
+++            if special:
+++                raise ValueError(f"Nemotron reranker: control tokens the escape does not cover: {special[:5]}")
+++
+++        def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None):
+++            # the head: "language_model.score.weight" in the checkpoint ("score.weight"
+++            # once the base strips "language_model.")
+++            if name == "score.weight":
+++                yield (gguf.TENSOR_NAMES[gguf.MODEL_TENSOR.CLS_OUT] + ".weight", data_torch)
+++                return
+++            yield from super().modify_tensors(data_torch, name, bid)
+++
++     class Mistral4Model(DeepseekV2Model):
++         model_arch = gguf.MODEL_ARCH.MISTRAL4
++         skip_mtp = False # model contains no MTP layers, so no need to skip
++@@ -64,15 +134,17 @@ class Mistral3Model(TextModel):
++     def __init__(self, dir_model, *args, **kwargs):
++         hparams = ModelBase.load_hparams(dir_model, is_mistral_format=False)
++         hf_arch = get_model_architecture(hparams, self.model_type)
++-        if hf_arch in ("Ministral3Model", "Mistral3Model"):
+++        if hf_arch in ("Ministral3Model", "Mistral3Model") + RERANK_ARCHS:
++             text_config = hparams.get("text_config", hparams)
++             if text_config.get("is_causal") is not False:
++-                raise NotImplementedError(f"Expected a Nemotron Embed model for {hf_arch}, but is_causal is not False")
+++                raise NotImplementedError(f"Expected a Nemotron Embed or Rerank model for {hf_arch}, but is_causal is not False")
++         super().__init__(dir_model, *args, **kwargs)
++         if self.hparams.get("model_type") == "mistral4":
++             self.impl = Mistral3Model.Mistral4Model(dir_model, *args, **kwargs)
++         elif self.hf_arch in ("Ministral3Model", "Mistral3Model"):
++             self.impl = Mistral3Model.Mistral3EmbedNemotronModel(dir_model, *args, **kwargs)
+++        elif self.hf_arch in RERANK_ARCHS:
+++            self.impl = Mistral3Model.Mistral3RerankNemotronModel(dir_model, *args, **kwargs)
++         else:
++             self.impl = Mistral3Model.Ministral3Model(dir_model, *args, **kwargs)
++ 
++diff --git a/gguf-py/gguf/constants.py b/gguf-py/gguf/constants.py
++index 17fa3c2..473b1a6 100644
++--- a/gguf-py/gguf/constants.py
+++++ b/gguf-py/gguf/constants.py
++@@ -6642,6 +6642,7 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
++         MODEL_TENSOR.FFN_GATE_EXP,
++         MODEL_TENSOR.FFN_DOWN_EXP,
++         MODEL_TENSOR.FFN_UP_EXP,
+++        MODEL_TENSOR.CLS_OUT,
++     ],
++     MODEL_ARCH.EAGLE3: [
++         MODEL_TENSOR.TOKEN_EMBD,
++diff --git a/src/models/mistral3.cpp b/src/models/mistral3.cpp
++index 83ac758..fc086f4 100644
++--- a/src/models/mistral3.cpp
+++++ b/src/models/mistral3.cpp
++@@ -91,6 +91,11 @@ void llama_model_mistral3::load_arch_tensors(llama_model_loader & ml) {
++             }
++         }
++     }
+++
+++    // the classification head of a reranker (nvidia/Nemotron-3.5-Rerank-1B: the last
+++    // hidden states mean-pooled, then one raw logit): absent from the other models
+++    cls_out   = create_tensor(tn(LLM_TENSOR_CLS_OUT, "weight"), {n_embd, hparams.n_cls_out}, TENSOR_NOT_REQUIRED);
+++    cls_out_b = create_tensor(tn(LLM_TENSOR_CLS_OUT, "bias"),   {hparams.n_cls_out},         TENSOR_NOT_REQUIRED);
++ }
++ 
++ // sinusoidal embedding of the output delay, constant for the whole session
++diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
++index 49980eb..92dadb4 100644
++--- a/tools/server/server-common.cpp
+++++ b/tools/server/server-common.cpp
++@@ -2265,6 +2265,18 @@ std::string format_rerank_template(
++     return prompt;
++ }
++ 
+++// Whether a rerank template's prompt is tokenized with control tokens parsed: yes
+++// (the default) for a template that writes them itself (Qwen3-Reranker's
+++// <|im_start|>). tokenizer.chat_template.rerank.parse_special = false tokenizes
+++// it as plain text, so a query or a document never forms a control token
+++// (nvidia/Nemotron-3.5-Rerank-1B: its template escapes "[" and "<" with U+200C and
+++// its tokenizer removes the escape before BPE, which is plain text).
+++static bool rerank_parse_special(const struct llama_model * model) {
+++    char buf[8] = {0};
+++    const int32_t n = llama_model_meta_val_str(model, "tokenizer.chat_template.rerank.parse_special", buf, sizeof(buf));
+++    return !(n >= 0 && std::string(buf) == "false");
+++}
+++
++ server_tokens format_prompt_rerank(
++         const struct llama_model * model,
++         const struct llama_vocab * vocab,
++@@ -2303,7 +2315,7 @@ server_tokens format_prompt_rerank(
++             if (llama_vocab_get_add_bos(vocab)) {
++                 result.push_back(llama_vocab_bos(vocab));
++             }
++-            server_tokens tokens = tokenize_input_subprompt(vocab, mctx, prompt, false, true, init_opt);
+++            server_tokens tokens = tokenize_input_subprompt(vocab, mctx, prompt, false, rerank_parse_special(model), init_opt);
++             result.push_back(tokens);
++         } else {
++             // process_mtmd_prompt returns a complete mtmd server_tokens; return it directly
+-- 
+2.43.0
+

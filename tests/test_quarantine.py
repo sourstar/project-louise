@@ -1054,3 +1054,26 @@ def test_a_snapshot_is_taken_at_rest_whenever_the_collector_runs(node, endpoint,
         assert _tree(root) == before
     finally:
         gc.enable()
+
+
+def test_a_step_sister_read_here_is_not_quarantined_before_her_first_snapshot(tmp_path, monkeypatch):
+    """louvre-described, 2026-12-14 (the operator: "fix the Met described and
+    the Louvre described"): her records are this node's own readings, nothing
+    received; quarantine held them out of search for the days her first
+    whole pass takes. Her first snapshot ends this."""
+    from types import SimpleNamespace
+    codex = SimpleNamespace(collection_id="sha256:" + "4" * 64, step_of={"collection_id": "x"},
+                            annotates=None, plugin="step")
+    monkeypatch.setattr(copy_state, "attestations", lambda root, name, codex: copy_state.Attested())
+    monkeypatch.setattr(copy_state, "_gate", lambda root, name, codex, answering: (
+        copy_state.Test("gate", copy_state.PASSED, "gated"), True, None))
+    s = copy_state.evaluate(tmp_path, "louvre-described", codex, licence="acknowledged", key="k")
+    assert s.test("roots-and-chunks").status == copy_state.PASSED
+    assert s.test("origin").status == copy_state.PASSED and "own readings" in s.test("origin").detail
+    snaps = tmp_path / "louvre-described" / "shard" / "snapshots"
+    snaps.mkdir(parents=True)
+    (snaps / "2026-11.json").write_text("{}")
+    monkeypatch.setattr(copy_state, "_origin", lambda root, name, codex, bodies, key: (
+        copy_state.Test("origin", copy_state.OPEN, "not run"), copy_state.ORIGIN_PENDING))
+    s = copy_state.evaluate(tmp_path, "louvre-described", codex, licence="acknowledged", key="k")
+    assert s.test("roots-and-chunks").status == copy_state.OPEN, "from her first snapshot on: all five"

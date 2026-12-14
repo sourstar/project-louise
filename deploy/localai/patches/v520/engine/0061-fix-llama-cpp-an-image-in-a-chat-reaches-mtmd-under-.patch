@@ -1,0 +1,60 @@
+From f4f6e6e2ea4a9861347885604b07dcdd01de61ea Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 18:01:22 +0000
+Subject: [PATCH] fix(llama-cpp): an image in a chat reaches mtmd under the
+ request's own media marker
+
+llama.cpp 7c02357 renders a chat's media marker new for each request
+(get_media_marker(false)) and keeps it in the common_chat_session.
+Predict and PredictStream split the rendered prompt on the context's
+default marker instead (process_mtmd_prompt), found none, and mtmd
+refused every image: "number of media markers in text (0) does not match
+number of bitmaps (1)", answered as HTTP 500 "Failed to tokenize
+prompt". With a templated session, the prompt is split by the session
+(process_mtmd_chat_prompt), as llama-server does and as upstream LocalAI
+master does, line for line. A raw prompt keeps process_mtmd_prompt.
+---
+ backend/cpp/llama-cpp/grpc-server.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 7c9c2af43..2a77ea552 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -5054,6 +5054,16 @@ public:
+             std::vector<server_tokens> inputs;
+             if (has_mtmd) {
+                 // multimodal
++#if LOCALAI_HAS_CHAT_SESSION
++                if (chat_session.has_template()) {
++                    // The chat template renders a media marker that is new for each
++                    // request, so only the session knows it. Splitting the rendered
++                    // text on the default marker finds no media and mtmd rejects it
++                    // ("number of media markers in text (0) does not match number of
++                    // bitmaps (1)"). Upstream LocalAI master's lines, as they are.
++                    inputs.push_back(process_mtmd_chat_prompt(ctx_server.impl->mctx, chat_session, files, ctx_server.impl->init_opt));
++                } else
++#endif
+                 inputs.push_back(process_mtmd_prompt(ctx_server.impl->mctx, prompt_str, files LOCALAI_MTMD_INIT_OPT_ARG(ctx_server.impl->init_opt)));
+             } else {
+                  // Everything else, including multimodal completions.
+@@ -5681,6 +5691,16 @@ public:
+             std::vector<server_tokens> inputs;
+             if (has_mtmd) {
+                 // multimodal
++#if LOCALAI_HAS_CHAT_SESSION
++                if (chat_session.has_template()) {
++                    // The chat template renders a media marker that is new for each
++                    // request, so only the session knows it. Splitting the rendered
++                    // text on the default marker finds no media and mtmd rejects it
++                    // ("number of media markers in text (0) does not match number of
++                    // bitmaps (1)"). Upstream LocalAI master's lines, as they are.
++                    inputs.push_back(process_mtmd_chat_prompt(ctx_server.impl->mctx, chat_session, files, ctx_server.impl->init_opt));
++                } else
++#endif
+                 inputs.push_back(process_mtmd_prompt(ctx_server.impl->mctx, prompt_str, files LOCALAI_MTMD_INIT_OPT_ARG(ctx_server.impl->init_opt)));
+             } else {
+                  // Everything else, including multimodal completions.
+-- 
+2.43.0
+
