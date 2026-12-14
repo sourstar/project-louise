@@ -95,6 +95,9 @@ def stage(monkeypatch, tmp_path):
     def get(url, timeout=None, params=None):
         if url.endswith("/vega/loads"):
             st["loads_asked"] += 1
+            if st.get("unloaded"):
+                st["unloaded"] = False      # woken by `load_in_force`: told from then on
+                return SimpleNamespace(status_code=404, json=lambda: {})
             return SimpleNamespace(status_code=200, json=lambda: {"run_id": st["run"]})
         name = url.rsplit("/", 1)[1]
         return SimpleNamespace(status_code=200, json=lambda: {"config": st["files"][name]})
@@ -618,3 +621,17 @@ def test_a_new_step_sister_s_file_reads_every_figure(stage, monkeypatch, tmp_pat
     path = louise._write_held_file(tmp_path, stage["codex"], None)
     with open(path, "rb") as f:
         assert tomllib.load(f)["slices"] == "all"
+
+
+def test_a_describer_not_loaded_is_woken_and_an_old_run_s_gate_is_run_again(stage):
+    """2026-12-14: VeGa's 404 (the describer unloaded) took the gate of
+    12-08 on trust; the woken load was another run and every turn deferred
+    at `check`, never gating it."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    stage["run"] = "sha256:" + "7" * 64
+    stage["unloaded"] = True
+    reloads = []
+    r = _turn(_producer(stage, reload=lambda: reloads.append(1)))
+    assert reloads and read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
+    assert r.asked == 1 and len(_readings(stage)) == 1
