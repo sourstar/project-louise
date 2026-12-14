@@ -181,7 +181,18 @@ VEGA tag form `image` (09's tag section).
   projector and an unreadable image refused. On the card (#96, München): built
   in 531 s; with the live text file + 3.5's projector, the 42 illustrations
   byte-identical to llama-server's and the figure set's 32 own bytes, across a
-  restart. Swapping the engine needs the operator's own word, given to München.
+  restart. **Live since 2026-12-14 06:04:28Z** (the operator's yes in München's
+  session): the VeGa wrapper's `backend` names
+  `louise-sycl-f16-llama-cpp-35b2f17b5952-stack-7c301a7ba437`. No YAML or env
+  changed. Gates, `hold embedder check` once per embedder, all PASS exact:
+  - bge-m3 (wikipedia): CPU worst 0.999930;
+  - nemotron (wikidata): CPU worst 0.999997;
+  - qwen3-4b (gutenberg), document and query: CPU worst 0.991345;
+  - medcpt-query (pubmed), document and query: CPU worst 0.999947.
+  Every text fingerprint equals its `2e4a80` statement's (gutenberg
+  `fe9ce5d0…`, wikipedia `e2e05bec…`), as 0060 runs no new code without
+  Images. `2e4a80fb0fc3` stays installed: the chat, rerank, translate, TTS and
+  parakeet YAMLs name it directly.
 - 2026-12-13, step 4a: the figure set, `calibration/image.jsonl` + 32 plates
   (2.1 MB, `sha256:2922d3dd…b69fa`), drawn by `tools/build_image_calibration_set.py`
   from the illustrated epubs of 944, 3176, 28885, 30000, 41140, 59715, 60047,
