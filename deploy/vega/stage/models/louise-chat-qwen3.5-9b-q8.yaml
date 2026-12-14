@@ -24,7 +24,10 @@
 # one back to 0 (LocalAI reads 0 as unset): the chat benchmark's arms send the penalty
 # they test; `repeat_last_n` 64 (llama.cpp's default) because LocalAI sends 0 when the
 # file names none, and 0 DISABLES every penalty in llama.cpp.
+# ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
+  "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,
   "env": {

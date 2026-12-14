@@ -20,6 +20,22 @@ measured (published figures disagree).
 
 ### 2026-12-14
 
+- **DECIDED (operator): one chat model on the card at a time, every chat model.** "Not more than one chat model is
+  loaded a a time, make it permanent" (widens 11-29's one LARGE chat model at a time). Every staged chat model file
+  and gallery entry carries LocalAI's `concurrency_groups: ["louise-large-chat"]`; the translator, rerankers,
+  encoders and voices stay out. The describer's file is untouched (its digest is the step-sisters' method). The
+  worker's start logs any chat model platform.toml names whose SERVED file is outside the group
+  (app/chat_group.py, tests/test_large_chat_group.py). Merged (main e7ca2366); deployed after the operator's stop
+  lifts, with the staged chat model files installed on the node. Owed: the start line.
+- **DECIDED (operator, "B"): engine `sycl_f16-bec12474de55` for every llama.cpp model** (35b2f17 + the Bug
+  session's 0061 image-marker fix); vega.json swapped 19:00:54Z (München). Every embedder gate PASSED EXACT on 3
+  fresh loads: bge-m3 (wikipedia) 19:25Z, after a host-floor deferral; nemotron (wikidata) 19:42Z; medcpt-query
+  (pubmed) 21:04Z; qwen3-4b (gutenberg), document and query sides, 21:03:35Z. Its gate was DEFERRED twice (19:42Z,
+  19:53Z: `EndpointNoRoom` 503, the describer holding 22.8 GB; exit 3 each time), `supervise-pass.sh` asked again
+  after 600 s and 1200 s, and run 3 (20:13Z) passed (statements `gutenberg/state/calibration/{document,query}-
+  6789327698aa6415.json`). Gate and supervisor behaved as written (07 §7.7); a rerun at 21:06Z passed again. The
+  describer's image call answers again (the mtmd marker error is gone). LESSON for reading a pass's output: its
+  LAST verdict line, not its first lines (the first lines read here were the two deferrals).
 - **DECIDED (operator): wikipedia's cdc migration first, then a Nemotron sister.** "Finish before the current
   wikipedia collection migration to cdc for the new embeddings, so that we have in the meantime a searchable
   collection. Then make a wikipedia Nemotron sister, smart embedding profile, cdc chunker. I expect it to share the

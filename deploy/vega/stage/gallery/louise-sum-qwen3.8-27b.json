@@ -3,6 +3,7 @@
   "variant": "qwen3.8-27b",
   "name": "louise-sum-qwen3.8-27b",
   "overrides": {
+    "concurrency_groups": ["louise-large-chat"],
     "backend": "vega-louise-llama-cpp",
     "context_size": 16384,
     "env": {
