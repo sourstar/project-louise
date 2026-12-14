@@ -78,10 +78,12 @@ def test_a_page_props_pack_gives_each_page_its_item(tmp_path):
 def _manifest(rows):
     con = sqlite3.connect(":memory:", isolation_level=None)
     con.row_factory = sqlite3.Row
-    con.execute("CREATE TABLE documents (uid TEXT, native_id TEXT, tokens INTEGER, embed_done INTEGER)")
+    con.execute("CREATE TABLE documents (uid TEXT, native_id TEXT, tokens INTEGER, embed_done INTEGER, "
+                "in_scope INTEGER DEFAULT 1, rdf_done INTEGER DEFAULT 1, fts_done INTEGER DEFAULT 1, "
+                "error TEXT, retries INTEGER DEFAULT 0)")
     con.execute("CREATE TABLE control (key TEXT PRIMARY KEY, value TEXT)")
     for i, (lang, page, tokens, done) in enumerate(rows):
-        con.execute("INSERT INTO documents VALUES (?,?,?,?)",
+        con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES (?,?,?,?)",
                     (f"u{i}", str(ids.native_id_of(lang, page)), tokens, done))
     return con
 
@@ -123,7 +125,7 @@ def test_the_pass_declines_the_redundant_and_keeps_what_is_embedded(tmp_path):
     assert es.ready(con, c)
     assert es.apply(con, c, qids_for=_qids) == {"skipped": "up to date"}
     # a new document: the pass is redone for it
-    con.execute("INSERT INTO documents VALUES ('u7', ?, 1000, 0)", (str(ids.native_id_of("it", 5)),))
+    con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES ('u7', ?, 1000, 0)", (str(ids.native_id_of("it", 5)),))
     assert not es.ready(con, c)
     es.apply(con, c, qids_for=_qids)
     assert es.ready(con, c) and _done(con)[-1] == 0
@@ -272,3 +274,127 @@ def test_a_step_sister_s_card_names_what_she_reads_never_hand_populated(monkeypa
                                               codex="step")) == "1 choice of her source's figures"
     assert web._profile_label(SimpleNamespace(plugin="louvre", profile=None, slices=(), codex=None)) \
         == "(hand-populated)"
+
+
+def test_the_columns_are_narrow_and_a_deleted_rowid_is_no_document(tmp_path):
+    """München, 2026-12-14: the preview was killed at 6 GB on 53.4 M
+    documents (123 bytes a document as measured on 5 M synthetic ones; 54
+    now). The columns are indexed by rowid, int8 / int32, and a rowid no
+    document holds is in no count and no choice."""
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 400, 0), ("fr", 21, 300, 0), ("de", 12, 900, 0)])
+    con.execute("DELETE FROM documents WHERE uid='u2'")
+    m = es.columns(con)
+    assert (m["lang"].dtype, m["page"].dtype, m["tokens"].dtype) == (np.int8, np.int32, np.int32)
+    assert m["lang"][0] == es.ABSENT and m["lang"][3] == es.ABSENT, "rowid 0 and the deleted row 3"
+    rowids, selected, counts = es.decide(_coll(tmp_path, select="smart"), con, qids_for=_qids)
+    assert list(rowids) == [1, 2, 4] and counts["documents"] == 3
+    # en 1 (item 100) kept; de 11 (item 100, shorter) declined; de 12 (item 200, no English) kept
+    assert list(selected) == [True, False, True]
+
+
+def test_a_degraded_archive_page_does_not_decline_its_own_twin(tmp_path):
+    """Wikipedia at parser 7: the archive page (layer 1, degraded for its
+    dump twin) and the twin share their language and item. The archive's
+    length counts its title once a paragraph, so it measured longer and
+    declined the twin — which would then be embedded nowhere."""
+    from app import db
+    con = _manifest([("de", 11, 300, 0), ("fr", 21, 200, 0)])          # de 11 and fr 21: no English
+    archive = ids.native_id_of("de", 11, archive=True)
+    con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done, in_scope) VALUES (?,?,?,?,?)",
+                ("old", str(archive), 5000, 0, db.SCOPE_DEGRADED))
+    items = {**ITEMS, "de": {11: 300, 12: 200, 13: 300}}
+
+    def qids(collection, langs):
+        out = {}
+        for lang, m in items.items():
+            pages = np.array(sorted(p for p, q in m.items() if q), dtype=np.int64)
+            out[ids.LANG_ORDINAL[lang]] = (pages, np.array([m[p] for p in pages], dtype=np.int64))
+        return {o: v for o, v in out.items() if o in langs}
+    rowids, selected, counts = es.decide(_coll(tmp_path, select="smart"), con, qids_for=qids)
+    assert list(rowids) == [1, 2] and counts["documents"] == 2, "the degraded page competes for nothing"
+    # item 300: the twin de 11 (300 tokens) is the longest in use, fr 21 (200) declined
+    assert list(selected) == [True, False]
+
+
+def test_english_first_and_the_rest_once_their_lengths_are_known(tmp_path):
+    """Operator, 2026-12-14: "You fucking start anyway from english
+    articles, it is more than enough to keep the card busy until we don't
+    know the dize of the non English articles". Wikipedia at parser 7: the
+    scan adds the dump twins with no length (only the text index writes
+    `tokens`); before this they were kept on the unknown length and never
+    decided again (München's preview: 501,642 of 53.4 M declined)."""
+    con = _manifest([("en", 1, 0, 0),       # item 100, English, not indexed yet
+                     ("de", 11, 0, 0),      # item 100, not indexed yet
+                     ("en", 2, 100, 0),     # item 200, English, indexed
+                     ("de", 12, 900, 0),    # item 200, indexed, longer
+                     ("fr", 22, 0, 0)])     # no item: nothing to wait for
+    con.execute("UPDATE documents SET fts_done=0 WHERE uid IN ('u0','u1','u4')")
+    c = _coll(tmp_path)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["waiting"] == 1 and out["length_unknown"] == 3 and out["declined"] == 0
+    # English embedded now; de 11 held back; item 200 decided; fr 22 kept
+    assert _done(con) == [0, -1, 0, 0, 0]
+    assert es.ready(con, c), "the encoder starts on what is decided"
+    # the text index measures u0 and u4: something still waits, nothing redone
+    con.execute("UPDATE documents SET fts_done=1, tokens=500 WHERE uid='u0'")
+    con.execute("UPDATE documents SET fts_done=1, tokens=10 WHERE uid='u4'")
+    assert es.ready(con, c)
+    # ... and u1, the last: the text index is done, the pass is redone
+    con.execute("UPDATE documents SET fts_done=1, tokens=300 WHERE uid='u1'")
+    assert not es.ready(con, c)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["waiting"] == 0 and out["declined"] == 1 and _done(con) == [0, -1, 0, 0, 0]
+    assert es.ready(con, c)
+    # had it been longer than English, it would have been given back
+    con.execute("UPDATE documents SET tokens=900 WHERE uid='u1'")
+    out = es.apply(con, c, qids_for=_qids, force=True)
+    assert out["given_back"] == 1 and _done(con) == [0, 0, 0, 0, 0]
+
+
+def test_a_document_the_text_index_refused_waits_for_nothing(tmp_path):
+    """An error or spent retries: no length will come, so nothing waits on
+    it — it is kept, as any document of unknown length was."""
+    from app import config
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 0, 0), ("en", 2, 100, 0), ("de", 12, 0, 0)])
+    con.execute("UPDATE documents SET fts_done=0, error='x' WHERE uid='u1'")
+    con.execute("UPDATE documents SET fts_done=0, retries=? WHERE uid='u3'", (config.MAX_RETRIES,))
+    out = es.apply(con, _coll(tmp_path), qids_for=_qids)
+    assert out["waiting"] == 0 and out["length_unknown"] == 0 and _done(con) == [0, 0, 0, 0]
+    assert es.ready(con, _coll(tmp_path))
+
+
+def test_the_pass_is_not_redone_every_round_when_the_columns_and_the_probe_disagree(tmp_path, monkeypatch):
+    """A pass that stored "pending" while the round's probe reads "known"
+    would be redone every round, the pipeline waiting on it each time."""
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 0, 0)])
+    con.execute("UPDATE documents SET fts_done=0 WHERE uid='u1'")
+    monkeypatch.setattr(es, "_LENGTH_PENDING", es._LENGTH_PENDING.replace("fts_done=0", "fts_done=7"))
+    c = _coll(tmp_path)
+    out = es.apply(con, c, qids_for=_qids)
+    assert out["waiting"] == 0 and es.ready(con, c)
+
+
+def test_the_round_asks_the_text_index_only_while_something_waits(tmp_path):
+    """`ready` runs every round: the backlog probe only while documents
+    wait, and through the scope index, never a scan (scheduling.md §6, 3)."""
+    from app import db
+    con = _manifest([("en", 1, 500, 0), ("de", 11, 300, 0)])
+    c = _coll(tmp_path)
+    es.apply(con, c, qids_for=_qids)
+    seen = []
+    con.set_trace_callback(seen.append)
+    assert es.ready(con, c)
+    con.set_trace_callback(None)
+    assert not any("fts_done=0" in q for q in seen)
+    real = sqlite3.connect(":memory:")
+    real.executescript(db.SCHEMA)
+    plan = " ".join(r[3] for r in real.execute("EXPLAIN QUERY PLAN " + es._LENGTH_PENDING, (3,)))
+    assert "USING INDEX idx_documents_scope" in plan and "SCAN" not in plan, plan
+
+
+def test_redo_goes_with_apply(monkeypatch):
+    from app import louise
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: _coll(None))
+    with pytest.raises(louise.CodexError, match="--redo goes with --apply"):
+        louise.cmd_dev_embed_select(SimpleNamespace(collection="wikipedia", apply=False, redo=True,
+                                                    root=None))

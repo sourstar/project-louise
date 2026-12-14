@@ -66,8 +66,11 @@ from 07 §7.8:
 
 These are the values, not the final TOML.
 
-- Encoder: weights `sha256:09596ced…ecbf2c`, labelled "Nemotron-3-Embed-1B
-  f16".
+- Encoder: weights `sha256:4674136052…c38bce`, labelled "Nemotron 3.5.1
+  Embed 1B". The 3.5.1 file holds the same tensors as the first
+  `sha256:09596ced…ecbf2c` under a renamed header, so the space's vectors
+  are the same. Every nemo collection was re-keyed in place on 2026-12-14
+  (nemotron-embed.md, "3.5.1").
 - Vectors: 2,048 dims, f16, mean pooling, normalised.
 - Window: ctx 8,191, cut by tokens (the model's context_size 8,192 less one).
 - Instructions: `passage: ` on documents, `query: ` on queries.

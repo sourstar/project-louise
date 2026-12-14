@@ -52,6 +52,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1055,6 +1056,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
 
     plan: dict[str, Any] = {**claim, "from_name": from_name, "to_name": to_name,
                             "space_id": to.space_id, "apply": apply}
+    # THE RUN TRAVELS WITH THE MANIFEST (München, 2026-12-14): the manifest was
+    # discovered in the run the source holds now — a snapshot's, or an update's
+    # moved run that no snapshot names yet — and a `--rebuilt` target has no
+    # snapshot of its own to say it. Recorded in the target's marker, where
+    # `origin_run.current_run` reads it (`carried_run`); a rerun of a finished
+    # carry records it too (wikipedia.next's, carried before this)
+    plan["run"] = origin_run.current_run(root, from_name, src) if origin_run.is_dated(src) else None
     if rechunked and held is not None and held.get("done"):
         # A1k: the re-key marks documents embedded after this carry; its reset
         # run again would undo them. The re-key resumes from its own cursor
@@ -1089,7 +1097,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         plan["documents"] = _documents(sp["manifest"])
         plan["origin"] = share_origin(root, from_name, to_name, apply=False)["origin"]
         if not apply:
-            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}")
+            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}"
+                + (f"; the run it holds, {plan['run']}, held by {to_name} from the carry on" if plan["run"] else ""))
             plan["derived"] = derived_state(root, from_name, to_name, src, to, rebuilt=rebuilt,
                                             apply=False, log=log)
             log(f"[carry] {from_name} → {to_name}: would {claim['mode']} the manifest "
@@ -1231,6 +1240,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
     final = {**claim, "done": True}
+    if plan["run"]:
+        final["run"] = plan["run"]
     if same and not shares:
         final.update(same_space=True, predecessors=_predecessors_of(sp["state"], src.collection_id))
     marker.write_text(json.dumps(final, sort_keys=True), encoding="utf-8")
@@ -1512,7 +1523,8 @@ def _content_table(root: Path, from_name: str, to_name: str, log: Callable[[str]
                 con.execute("BEGIN")
                 con.executemany("INSERT OR REPLACE INTO content VALUES(?,?,?,?,?)",
                                 [(side, u, ch, oh, lh) for u, ch, oh, lh in rows])
-                con.execute("INSERT INTO parts VALUES(?,?)", (side, part))
+                # OR REPLACE: a dry run and the run fill the same derived table
+                con.execute("INSERT OR REPLACE INTO parts VALUES(?,?)", (side, part))
                 con.execute("COMMIT")
                 if n % 200 == 0:
                     log(f"[carry] {to_name}: {n} of {len(todo)} part(s) of {name} read "
@@ -1546,7 +1558,127 @@ def _cursor(con, key: str, pair: list[str], fresh: dict[str, Any]) -> dict[str, 
     return state
 
 
-def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
+@dataclass(frozen=True)
+class _Judged:
+    """One window of manifest rows judged against the two snapshots: what
+    the reconcile does to each, and what its dry run counts — ONE judgment,
+    so the counts a dry run shows are the pass's own."""
+    rows: list                      # the window less its degraded rows
+    degraded: int
+    same: set[str]                  # keep their vectors
+    stale: list                     # lose them, marked to embed again
+    rehash: list[tuple[str, str]]   # (origin_hash, uid): txt_hash moves
+    rederive: list[str]             # derived again at the target's parser
+
+
+def _judge(rows: list, side: sqlite3.Connection) -> _Judged:
+    from app import db
+    # A DEGRADED DOCUMENT IS LEFT AS IT IS (operator, 2026-12-13: "Keep
+    # the old embeddings as long as the updated articles are not
+    # re-embedded"): out of the target's records by its own rule, not
+    # gone — its vectors answer for the document in its place until
+    # that one is embedded (app/superseded.py), and its marks are
+    # already reset. Wikipedia's archive pages at parser 7.
+    degraded = sum(1 for r in rows if r["in_scope"] == db.SCOPE_DEGRADED)
+    rows = [r for r in rows if r["in_scope"] != db.SCOPE_DEGRADED]
+    uids = [r["uid"] for r in rows]
+    before, after = _content_window(side, _BEFORE, uids), _content_window(side, _AFTER, uids)
+    same = {r["uid"] for r in rows
+            if r["uid"] in after and r["uid"] in before
+            and after[r["uid"]][0] == before[r["uid"]][0]}
+    stale = [r for r in rows if r["uid"] not in same]
+    rehash = [(after[r["uid"]][1], r["uid"]) for r in rows
+              if r["uid"] in after and after[r["uid"]][1]
+              and r["txt_hash"] != after[r["uid"]][1]]
+    # WHAT THE WORKER DERIVED FROM ITS OWN PARSE (2026-11-19): a record
+    # whose parse moved — any field, not only the content — has its
+    # validity, catalogue and text-index rows from the old parser:
+    # derived again (`rederived`), its vectors kept where its content
+    # did not move
+    rederive = [r["uid"] for r in rows
+                if r["uid"] not in after or r["uid"] not in before
+                or after[r["uid"]][2] != before[r["uid"]][2]]
+    return _Judged(rows, degraded, same, stale, rehash, rederive)
+
+
+#: the dry run's read: rowids a pool child judges at a time. PROCESSES, not
+#: threads: sqlite3 lets go of the GIL for every row it returns, and threads
+#: queued for it — 400 k rows judged in 4.5 s on one thread, 12.3 s on two,
+#: 65.6 s on four (2026-12-14, this machine's 4 cores)
+PREVIEW_SPAN = 20_000
+
+
+def _preview_span(manifest: str, side_path: str, lo: int, hi: int) -> dict[str, int]:
+    """The counts of `_judge` over the manifest's rows lo < rowid <= hi, read
+    through this process's own read-only connections; nothing written."""
+    con = sqlite3.connect(Path(manifest).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    con.row_factory = sqlite3.Row
+    side = sqlite3.connect(Path(side_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
+                           "WHERE rowid > ? AND rowid <= ?", (lo, hi)).fetchall()
+        n: dict[str, int] = dict.fromkeys(PREVIEW_COUNTS, 0)
+        for i in range(0, len(rows), WINDOW):
+            j = _judge(rows[i:i + WINDOW], side)
+            n["kept"] += len(j.same)
+            n["reset"] += len(j.stale)
+            # the vectors that actually go: a reset row the worker had embedded
+            n["reset_embedded"] += sum(1 for r in j.stale if r["embed_done"])
+            n["rehashed"] += len(j.rehash)
+            n["rederived"] += len(j.rederive)
+            n["degraded"] += j.degraded
+        return n
+    finally:
+        side.close()
+        con.close()
+
+
+PREVIEW_COUNTS = ("kept", "reset", "reset_embedded", "rehashed", "rederived", "degraded")
+
+
+def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
+             processes: int | None, log: Callable[[str], None]) -> dict[str, Any]:
+    """`reconcile`'s dry run: the side table filled (derived, resumable, and
+    KEPT, so the run with --yes reads no part again — RULE 1), then the
+    whole manifest as it is now judged by the pass's own `_judge`, in rowid
+    spans across the pass pool (`parallel.each_part_unordered`, the node
+    profile's cores); nothing in the manifest or the vectors moves."""
+    from app import parallel
+
+    from . import records as rec
+    side_path = _content_table(root, from_name, to_name, log)
+    coll = rec.local_collection(root, to_name, codex=to)
+    manifest = Path(coll.manifest_path)
+    con = sqlite3.connect(manifest.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        top = int(con.execute("SELECT COALESCE(MAX(rowid), 0) FROM documents").fetchone()[0])
+    finally:
+        con.close()
+    t0 = time.monotonic()
+    totals: dict[str, int] = dict.fromkeys(PREVIEW_COUNTS, 0)
+    tasks = [(str(manifest), str(side_path), lo, min(lo + span, top)) for lo in range(0, top, span)]
+    for k, (_i, n) in enumerate(parallel.each_part_unordered(_preview_span, tasks, limit=processes), 1):
+        for key in PREVIEW_COUNTS:
+            totals[key] += n[key]
+        if k % 500 == 0:
+            log(f"[carry] {to_name}: {k} of {len(tasks)} span(s) judged ({time.monotonic() - t0:.0f} s)")
+    side = sqlite3.connect(side_path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        counts = dict(side.execute("SELECT side, COUNT(*) FROM content GROUP BY side").fetchall())
+    finally:
+        side.close()
+    log(f"[carry] {to_name} (dry run, {len(tasks)} span(s) in {time.monotonic() - t0:.0f} s): "
+        f"{totals['kept']} would keep their vectors, {totals['reset']} would be embedded again "
+        f"({totals['reset_embedded']} of them embedded now: their vectors would go), "
+        f"{totals['rederived']} derived again, {totals['rehashed']} txt_hash(es) set, "
+        f"{totals['degraded']} degraded left as they are; the side table {side_path.name} stays "
+        f"for the run with --yes")
+    return {"collection": to_name, "would": True, **totals,
+            "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
+
+
+def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: bool = True,
+              span: int = PREVIEW_SPAN, processes: int | None = None,
               log: Callable[[str], None] = print) -> dict[str, Any]:
     """After `carry --rebuilt` and the target's own build and snapshot: every
     document whose `content_hash` is the source snapshot's keeps its vectors
@@ -1555,7 +1687,13 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
     again. The manifest's `txt_hash` becomes the target record's
     `origin_hash`, so the next scan compares like with like. A window of
     documents at a time, each in keep_producer's three repeatable steps;
-    resumable from its cursor."""
+    resumable from its cursor.
+
+    `apply=False` is its DRY RUN (München, 2026-12-14: the command without
+    --yes said only "would reconcile", so wikipedia.next's step 7 — a pass
+    that deletes the vectors of every document it resets — could be reviewed
+    by no count before it ran): the same judgment over the whole manifest,
+    counted, nothing moved but the derived side table, kept for the run."""
     from . import collection as col, records as rec
     from app import db, embed_marks, embeddings
 
@@ -1578,7 +1716,9 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
     from . import line_carry
     proof = line_carry.proven(root, from_name, to_name, src, to)
     if proof is not None:
-        return _reconciled_by_proof(root, to_name, to, src, proof, log)
+        return _reconciled_by_proof(root, to_name, to, src, proof, log, apply=apply)
+    if not apply:
+        return _preview(root, from_name, to_name, to, span=span, processes=processes, log=log)
     side_path = _content_table(root, from_name, to_name, log)
     side = sqlite3.connect(f"file:{side_path}?mode=ro", uri=True)
     coll = rec.local_collection(root, to_name, codex=to)
@@ -1598,31 +1738,9 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW,
                 con.execute("COMMIT")
                 break
             last = int(rows[-1]["rowid"])
-            # A DEGRADED DOCUMENT IS LEFT AS IT IS (operator, 2026-12-13: "Keep
-            # the old embeddings as long as the updated articles are not
-            # re-embedded"): out of the target's records by its own rule, not
-            # gone — its vectors answer for the document in its place until
-            # that one is embedded (app/superseded.py), and its marks are
-            # already reset. Wikipedia's archive pages at parser 7.
-            degraded = sum(1 for r in rows if r["in_scope"] == db.SCOPE_DEGRADED)
-            rows = [r for r in rows if r["in_scope"] != db.SCOPE_DEGRADED]
-            uids = [r["uid"] for r in rows]
-            before, after = _content_window(side, _BEFORE, uids), _content_window(side, _AFTER, uids)
-            same = {r["uid"] for r in rows
-                    if r["uid"] in after and r["uid"] in before
-                    and after[r["uid"]][0] == before[r["uid"]][0]}
-            stale = [r for r in rows if r["uid"] not in same]
-            rehash = [(after[r["uid"]][1], r["uid"]) for r in rows
-                      if r["uid"] in after and after[r["uid"]][1]
-                      and r["txt_hash"] != after[r["uid"]][1]]
-            # WHAT THE WORKER DERIVED FROM ITS OWN PARSE (2026-11-19): a record
-            # whose parse moved — any field, not only the content — has its
-            # validity, catalogue and text-index rows from the old parser:
-            # derived again (`rederived`), its vectors kept where its content
-            # did not move
-            rederive = [r["uid"] for r in rows
-                        if r["uid"] not in after or r["uid"] not in before
-                        or after[r["uid"]][2] != before[r["uid"]][2]]
+            j = _judge(rows, side)
+            rows, degraded, same, stale, rehash, rederive = \
+                j.rows, j.degraded, j.same, j.stale, j.rehash, j.rederive
             pending = state.get("pending") or {}
             if pending.get("rowid") != last:
                 # step 1: marked not done (and rehashed) FIRST — a document
@@ -1941,14 +2059,25 @@ def release_first(root, name: str, *, apply: bool = False, keep: list[str] | Non
 
 
 def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof: dict[str, Any],
-                         log: Callable[[str], None]) -> dict[str, Any]:
+                         log: Callable[[str], None], *, apply: bool = True) -> dict[str, Any]:
     """`reconcile`'s answer where the line carry proved the two snapshots'
     records the same records: every document kept, none reset, no txt_hash
-    moved; the cursor marked done, as the pass marks it."""
+    moved; the cursor marked done, as the pass marks it (not by a dry run)."""
     from app import db
 
     from . import records as rec
     coll = rec.local_collection(root, to_name, codex=to)
+    if not apply:
+        con = sqlite3.connect(Path(coll.manifest_path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            docs = int(con.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
+        finally:
+            con.close()
+        log(f"[carry] {to_name} (dry run): {docs} document(s) would keep their vectors — the line "
+            f"carry proved the records the same (state/{_LINE_CARRY_MARKER}); 0 to embed again")
+        return {"collection": to_name, "would": True, "kept": docs, "reset": 0, "reset_embedded": 0,
+                "rehashed": 0, "records_before": proof["records"], "records_after": proof["records"],
+                "by": "line-carry"}
     con = db.connect(coll)
     try:
         docs = int(con.execute("SELECT COUNT(*) FROM documents").fetchone()[0])

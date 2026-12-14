@@ -87,6 +87,17 @@ def test_the_encoder_is_read_from_the_codex():
         ["Nemotron", "3", "Embed", "1B", "BF16"]
 
 
+def test_the_refit_label_names_the_encoder_by_its_own_words():
+    """3.5.1's label (2026-12-14, default_space) puts its source in the
+    parenthesis: the sister still reads "· Nemotron", never "· the"."""
+    from app.hold import default_space
+    label = default_space.space()["encoder"]["label"]
+    assert dn.encoder_words(label) == ["Nemotron", "3.5.1", "Embed", "1B"]
+    got = dn.labels([dn.Entry("g", H1, "Project Gutenberg", None, "Qwen3-Embedding-8B (x)"),
+                     dn.Entry("gn", H2, "Project Gutenberg", None, label)])
+    assert got == {"g": "Project Gutenberg · Qwen3", "gn": "Project Gutenberg · Nemotron"}, got
+
+
 def test_names_stay_unique_whatever_the_titles_say():
     """A title written like another's postfixed name: the keys tell them apart."""
     got = dn.labels([E("a", H1, None, "X"), E("b", H2, None, "X"), E("c", H3, "X · 3f2a1c", None)])

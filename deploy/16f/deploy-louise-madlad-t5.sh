@@ -343,7 +343,10 @@ if live:
 else:   # annotations collections are not pipeline collections
     # by name regardless of case: a collection's local name is the operator's
     # ("Normattiva" since M1's swap, 2026-11-24, failed a deploy's staging)
-    low = {x.lower() for x in names}
+    # A collection KEPT on purpose (boxed, shelved, locked) is not loaded
+    # and still counts: the node's app stopped, Normattiva boxed, failed
+    # deploy-3977612's staging (2026-12-14) with nothing wrong in the tree.
+    low = {x.lower() for x in names} | {r.name.lower() for r in c.refusals() if r.kept}
     for n in ('gutenberg', 'normattiva', 'pubmed', 'wikidata', 'wikipedia'):
         assert n in low or n + '.next' in low, (n, names)
 # a collection KEPT on purpose (locked, or offline: shelved, boxed) is the
@@ -490,10 +493,22 @@ say "5. restart: stop (wait for the job), LOUISE_PLATFORM_IMAGE, start"
 # the identity BEFORE the key moves: its public text and a deterministic ed25519 signature
 # of one fixed message (neither is secret); the same two must come back after
 IDPY='from app.bundles import keys; from app import identity; k = keys.load_signing_key(); print(identity.public_text(k), k.sign(b"louise: the node key moved, 2026-10-27").signature.hex())'
-ID_BEFORE=$(docker exec ix-louise-rag-worker-1 python -c "$IDPY")
+# a STOPPED app has no worker to ask (RULE 1: the node may be stopped at any time; München,
+# 2026-12-14, a deploy from a stopped app ended here): the same question asked of a one-off
+# container of the worker as configured — its image, mounts read-only, user and
+# NODE_KEY_PATH, nothing else of its env (deploy/16f/oneoff_worker.py)
+if [ "$(docker inspect -f '{{.State.Running}}' ix-louise-rag-worker-1 2>/dev/null)" = true ]; then
+  ID_BEFORE=$(docker exec ix-louise-rag-worker-1 python -c "$IDPY")
+else
+  OO=$(mktemp)
+  python3 "$ROOT/src/deploy/16f/oneoff_worker.py" ix-louise-rag-worker-1 > "$OO" \
+    || { rm -f "$OO"; echo "the worker is not running and its configuration names no image: the identity before cannot be read; start the app, or hold it, and deploy again"; exit 1; }
+  mapfile -d '' -t ONEOFF < "$OO"; rm -f "$OO"
+  ID_BEFORE=$(docker run --rm --network none --entrypoint python "${ONEOFF[@]}" -c "$IDPY")
+fi
 echo "identity before: ${ID_BEFORE%% *}"
 mkdir -p /root/louise-logs
-for c in ix-louise-rag-web-1 ix-louise-rag-worker-1; do docker logs "$c" > "/root/louise-logs/$c-$(date +%Y%m%d-%H%M)-before-$COMMIT.log" 2>&1; done
+for c in ix-louise-rag-web-1 ix-louise-rag-worker-1; do docker logs "$c" > "/root/louise-logs/$c-$(date +%Y%m%d-%H%M)-before-$COMMIT.log" 2>&1 || echo "$c: no container, no log to keep"; done
 ls -la /root/louise-logs | tail -2
 STOP_JOB=$(midclt call app.stop louise-rag); echo "stop job $STOP_JOB"
 js=""

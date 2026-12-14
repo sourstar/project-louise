@@ -679,6 +679,17 @@ def degrade(con, uid: str, by: str, why: str = SUPERSEDED_WHY, *, at: int | None
                 "by=excluded.by, why=excluded.why, at=excluded.at", (uid, by, why, at or int(_time.time())))
 
 
+def revive(con, uid: str, *, at: int | None = None) -> None:
+    """`degrade` undone: `uid` back in scope, its `degraded` row gone, every
+    stage's mark reset so the stages derive it afresh — what discovery does
+    for a degraded unit it lists again (app/discovery.py). The caller holds
+    the write transaction."""
+    import time as _time
+    con.execute("UPDATE documents SET in_scope=1, error=NULL, retries=0, rdf_done=0, fts_done=0, "
+                "embed_done=0, summary_done=0, updated_at=? WHERE uid=?", (at or int(_time.time()), uid))
+    con.execute("DELETE FROM degraded WHERE uid=?", (uid,))
+
+
 def is_degraded(row) -> bool:
     """A row held as degraded: by its scope, or by the error a manifest
     written before 2026-11-29 holds ("superseded by …", until migrated)."""

@@ -49,6 +49,23 @@ page_props run — so its cost follows the events (a scan that added
 documents), never the rounds. Until it has caught up, `ready` says no and
 the collection's pipeline waits, as for the slice scope.
 
+ENGLISH FIRST, THE REST WHEN THEIR LENGTHS ARE KNOWN (operator, 2026-12-14:
+"You fucking start anyway from english articles, it is more than enough to
+keep the card busy until we don't know the dize of the non English
+articles"). Only the text index writes `tokens`. A scan that adds documents
+(Wikipedia at parser 7: 21.9 M dump twins) adds them with no length. An
+English article is embedded whatever its length. The non-English articles
+of an item whose length is still to come — any of its articles not yet
+text-indexed, English included — WAIT: declined for now (`embed_done = -1`,
+out of the encoder's candidates, still text-indexed), counted as `waiting`.
+The pass is redone once the text index has nothing left to do (`_lengths`:
+one indexed probe a round, only while something waits), and the waiting
+ones are then given back or declined on their lengths. Before this
+(München's preview, 2026-12-14: 501,642 of 53.4 M declined), they were
+kept on an unknown length and the choice was never made again once it was
+known. A document the text index refused (an error, its retries spent)
+never gets a length: it waits for nothing, and is kept as before.
+
 The standard for the grouping is the one Wikidata itself is: an item's
 sitelinks are its articles in each language. Measuring which article
 carries most is a length heuristic, written here so it can be revisited —
@@ -102,10 +119,9 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
     """The smart selection over parallel arrays — `lang` the language
     ordinal (-1 unknown), `qid` the Wikidata item's number (0 none),
     `tokens` the length (0 not known). True = embedded."""
-    lang = np.asarray(lang, dtype=np.int64)
-    qid = np.asarray(qid, dtype=np.int64)
-    tokens = np.asarray(tokens, dtype=np.int64)
-    n = len(lang)
+    # the callers' dtypes kept (decide's int8 / int32 columns): a copy to
+    # int64 of each was 1.3 GB at 53 M documents (München, 2026-12-14, OOM)
+    lang, qid, tokens = np.asarray(lang), np.asarray(qid), np.asarray(tokens)
     en = lang == english
     other = ~en
     selected = en | (lang < 0)
@@ -115,9 +131,9 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
     selected |= other & (qid != 0) & (tokens == 0)
     cand = np.nonzero(other & (qid != 0) & (tokens > 0) & (lang >= 0))[0]
     if len(cand):
-        idx = np.arange(n, dtype=np.int64)
         # the longest per item; ties: lower language ordinal, then lower position
-        order = cand[np.lexsort((idx[cand], lang[cand], -tokens[cand], qid[cand]))]
+        # (`cand` IS the positions: no arange over the collection)
+        order = cand[np.lexsort((cand, lang[cand], -tokens[cand].astype(np.int64), qid[cand]))]
         q = qid[order]
         first = np.ones(len(order), dtype=bool)
         first[1:] = q[1:] != q[:-1]
@@ -125,7 +141,7 @@ def smart(lang: np.ndarray, qid: np.ndarray, tokens: np.ndarray, *, english: int
         # the English article's length per item (the longest, if two)
         eng = np.nonzero(en & (qid != 0))[0]
         if len(eng):
-            eorder = eng[np.lexsort((-tokens[eng], qid[eng]))]
+            eorder = eng[np.lexsort((-tokens[eng].astype(np.int64), qid[eng]))]
             eq = qid[eorder]
             efirst = np.ones(len(eorder), dtype=bool)
             efirst[1:] = eq[1:] != eq[:-1]
@@ -253,13 +269,41 @@ def _max_rowid(con) -> int:
     return int(con.execute("SELECT COALESCE(MAX(rowid), 0) FROM documents").fetchone()[0])
 
 
-def signature(collection, con, props: dict | None = None) -> str:
+#: is a document still waiting for the text index (its length)? The whole
+#: `idx_documents_scope` prefix but embed_done, then `error`/`retries` over
+#: the rows the prefix finds: LIMIT 1 stops at the first while the backlog
+#: lasts, and once it is empty only the refused ones are read (bounded by
+#: the errors, never by the corpus)
+_LENGTH_PENDING = ("SELECT 1 FROM documents WHERE in_scope=1 AND rdf_done IN (0, 1) AND fts_done=0 "
+                   "AND error IS NULL AND retries<? LIMIT 1")
+
+
+def _lengths(con, waiting: int) -> str | None:
+    """None when nothing waits for a length (no query: the common round);
+    "pending" while the text index has work left, "known" once it has none."""
+    if not waiting:
+        return None
+    from . import config
+    return "pending" if con.execute(_LENGTH_PENDING, (config.MAX_RETRIES,)).fetchone() else "known"
+
+
+def signature(collection, con, props: dict | None = None, *, waiting: int | None = None,
+              lengths: str | None = None) -> str:
+    """What the pass is computed for. `waiting` (the documents it left
+    waiting for a length; the state's when None): while any wait, the text
+    index's backlog is part of it, so the pass is redone once that is empty."""
     from . import slice_scope
-    return json.dumps({"policy": policy(collection),
-                       "embed": list(slice_scope.embedded_slices(collection) or []) or None,
-                       "last": _max_rowid(con),
-                       "props": props if props is not None else props_signature(collection)},
-                      sort_keys=True)
+    if waiting is None:
+        waiting = int(_state(con).get("waiting") or 0)
+    if lengths is None:
+        lengths = _lengths(con, waiting)
+    out = {"policy": policy(collection),
+           "embed": list(slice_scope.embedded_slices(collection) or []) or None,
+           "last": _max_rowid(con),
+           "props": props if props is not None else props_signature(collection)}
+    if lengths is not None:
+        out["lengths"] = lengths
+    return json.dumps(out, sort_keys=True)
 
 
 def ready(con, collection) -> bool:
@@ -269,58 +313,147 @@ def ready(con, collection) -> bool:
     state = _state(con)
     if not owns_marks(collection):
         return not state.get("signature")
-    return bool(state.get("done")) and state.get("signature") == signature(collection, con)
+    return bool(state.get("done")) and state.get("signature") == signature(
+        collection, con, waiting=int(state.get("waiting") or 0))
 
 
-def read_manifest(con) -> dict[str, np.ndarray]:
-    """`rowid, native_id, tokens` of every document, in rowid windows."""
-    rowids, nids, toks = [], [], []
+#: a rowid no document holds (deleted): out of every count and every choice
+ABSENT = -2
+#: how many languages' page_props are read at once (each pack's arrays are
+#: freed once its pages are looked up)
+PACKS_AT_ONCE = 3
+
+
+def columns(con) -> dict[str, np.ndarray]:
+    """The pass's columns, INDEXED BY ROWID (no rowid array): `lang` int8
+    (`ABSENT` where no document in use holds the rowid — none, a degraded
+    one, one scoped out — and -1 an id that is not Wikipedia's), `page` and
+    `tokens` int32. Read in rowid windows.
+
+    MEMORY (München, 2026-12-14: the preview killed at its 6 GB cap on
+    wikipedia.next's 53.4 M documents, peak 5.74 GB anon): the pass held
+    rowid, native id, tokens, language, page and item as int64 arrays, each
+    window list beside its concatenation, every language's page_props at
+    once and an arange over the collection — ~100 bytes a document. Now 13
+    (lang 1, page 4, tokens 4, item 4) plus the selection; a page id, a Q
+    number and a length all fit 31 bits (enwiki's largest page id ~82 M,
+    Wikidata's ~140 M)."""
+    top = _max_rowid(con)
+    lang = np.full(top + 1, ABSENT, dtype=np.int8)
+    page = np.zeros(top + 1, dtype=np.int32)
+    tokens = np.zeros(top + 1, dtype=np.int32)
+    # its length still to come: in use, not text-indexed yet, and not refused
+    # by the text index (`_LENGTH_PENDING`'s rows)
+    pending = np.zeros(top + 1, dtype=bool)
+    from . import config
     cursor = 0
     while True:
-        rows = con.execute("SELECT rowid, native_id, tokens FROM documents WHERE rowid > ? "
-                           "ORDER BY rowid LIMIT ?", (cursor, WINDOW)).fetchall()
+        rows = con.execute("SELECT rowid, native_id, tokens, in_scope, "
+                           "(in_scope = 1 AND rdf_done IN (0, 1) AND fts_done = 0 AND error IS NULL "
+                           "AND retries < ?) "
+                           "FROM documents WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                           (config.MAX_RETRIES, cursor, WINDOW)).fetchall()
         if not rows:
             break
-        rowids.append(np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows)))
-        nids.append(np.fromiter((int(r[1]) if str(r[1]).isdigit() else -1 for r in rows),
-                                dtype=np.int64, count=len(rows)))
-        toks.append(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)))
+        rid = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
+        nid = np.fromiter((int(r[1]) if str(r[1]).isdigit() else -1 for r in rows),
+                          dtype=np.int64, count=len(rows))
+        # ONLY A DOCUMENT IN USE COMPETES (2026-12-14): a degraded one (in
+        # scope 3: Wikipedia's archive pages at parser 7, each answering for
+        # its dump twin) or one scoped out (0) is never embedded, and as an
+        # item's "longest article" it declined its own twin — the archive
+        # counts its title once a paragraph, so it often measures longer
+        held = np.fromiter((r[3] is None or r[3] not in (0, db.SCOPE_DEGRADED) for r in rows),
+                           dtype=bool, count=len(rows))
+        ok = nid >= 0
+        lw, pw = decode(np.where(ok, nid, 0))
+        lang[rid] = np.where(held, np.where(ok, lw, -1), ABSENT).astype(np.int8)
+        page[rid] = np.where(ok, pw, 0).astype(np.int32)
+        pending[rid] = np.fromiter((bool(r[4]) for r in rows), dtype=bool, count=len(rows))
+        tokens[rid] = np.clip(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)),
+                              0, np.iinfo(np.int32).max).astype(np.int32)
         cursor = int(rows[-1][0])
-    cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0, dtype=np.int64))
-    return {"rowid": cat(rowids), "native_id": cat(nids), "tokens": cat(toks)}
+    return {"lang": lang, "page": page, "tokens": tokens, "pending": pending}
+
+
+def _items(collection, lang: np.ndarray, page: np.ndarray, qids_for: Callable | None) -> np.ndarray:
+    """Each document's Wikidata item (0 none), int32: a language's
+    page_props read, its pages looked up, then freed — `PACKS_AT_ONCE`
+    read in threads (pyarrow leaves the GIL; the multi-core rule)."""
+    from concurrent.futures import ThreadPoolExecutor
+    qid = np.zeros(len(lang), dtype=np.int32)
+    langs = sorted(int(x) for x in np.unique(lang[lang >= 0]))
+    fetch = qids_for or load_qids
+    with ThreadPoolExecutor(max_workers=PACKS_AT_ONCE) as pool:
+        pending = [pool.submit(fetch, collection, [o]) for o in langs[:PACKS_AT_ONCE]]
+        nxt = PACKS_AT_ONCE
+        while pending:
+            got = pending.pop(0).result()
+            if nxt < len(langs):
+                pending.append(pool.submit(fetch, collection, [langs[nxt]]))
+                nxt += 1
+            for o, (pages_of, qids_of) in got.items():
+                at = np.nonzero(lang == o)[0]
+                qid[at] = lookup(pages_of, qids_of, page[at]).astype(np.int32)
+            del got
+    return qid
 
 
 def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
     """`(rowids, selected)` for every document, and the counts."""
     from . import slice_scope
-    m = read_manifest(con)
-    ok = m["native_id"] >= 0
-    lang, page = decode(np.where(ok, m["native_id"], 0))
-    lang = np.where(ok, lang, -1)
-    langs = sorted(int(x) for x in np.unique(lang[lang >= 0]))
-    by_lang = (qids_for or load_qids)(collection, langs)
-    qid = np.zeros(len(lang), dtype=np.int64)
-    for o, (pages_of, qids_of) in by_lang.items():
-        at = np.nonzero(lang == o)[0]
-        qid[at] = lookup(pages_of, qids_of, page[at])
-    selected = smart(lang, qid, m["tokens"], english=_wiki_ids().LANG_ORDINAL["en"])
+    m = columns(con)
+    lang, tokens = m["lang"], m["tokens"]
+    qid = _items(collection, lang, m.pop("page"), qids_for)
+    en = _wiki_ids().LANG_ORDINAL["en"]
+    selected = smart(lang, qid, tokens, english=en)
+    # ENGLISH FIRST: an item with an article still to be measured holds its
+    # non-English ones back (see the module's docstring)
+    pending = m.pop("pending") & (lang != ABSENT)
+    if pending.any() and _lengths(con, 1) == "known":
+        # ONE TEST FOR "PENDING": the round's probe. Were the columns to see a
+        # document waiting that the probe does not, the pass would store
+        # "pending", the round read "known", and the pass be redone every
+        # round — the probe wins, and nothing waits on what it cannot see
+        pending[:] = False
+    wait = np.zeros(len(lang), dtype=bool)
+    pq = np.unique(qid[pending & (qid != 0)])
+    if len(pq):
+        idx = np.nonzero((lang >= 0) & (lang != en) & (qid != 0))[0]
+        pos = np.searchsorted(pq, qid[idx])
+        pos_c = np.minimum(pos, len(pq) - 1)
+        wait[idx[(pos < len(pq)) & (pq[pos_c] == qid[idx])]] = True
+        del idx, pos, pos_c
+    selected &= ~wait
     embed = slice_scope.embedded_slices(collection)
     if embed is not None:
         by_ord = {v: k for k, v in _wiki_ids().LANG_ORDINAL.items()}
         held = np.array([slice_scope.is_held(f"lang={by_ord.get(int(o), '')}", embed)
                          for o in range(max(by_ord) + 1)], dtype=bool)
         selected &= np.where(lang >= 0, held[np.clip(lang, 0, len(held) - 1)], False)
-    counts = {"documents": int(len(selected)), "selected": int(selected.sum()),
-              "declined": int((~selected).sum()),
-              "with_item": int((qid != 0).sum()),
-              "english": int((lang == _wiki_ids().LANG_ORDINAL["en"]).sum())}
-    return m["rowid"], selected, counts
+    present = lang != ABSENT
+    rowids = np.nonzero(present)[0]
+    waiting = int((wait & present).sum())
+    selected = selected[present]
+    counts = {"documents": int(len(rowids)), "selected": int(selected.sum()),
+              "declined": int((~selected).sum()) - waiting,
+              "waiting": waiting,
+              "with_item": int(((qid != 0) & present).sum()),
+              "english": int(((lang == _wiki_ids().LANG_ORDINAL["en"]) & present).sum()),
+              # not text-indexed yet: their items' non-English articles wait
+              "length_unknown": int(pending.sum())}
+    return rowids, selected, counts
 
 
 def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = None,
-          qids_for: Callable | None = None) -> dict[str, Any]:
+          qids_for: Callable | None = None, force: bool = False) -> dict[str, Any]:
     """Bring `embed_done` in line with the collection's choice: resumable,
-    in windows; with "all" and marks left from before, they are unwound."""
+    in windows; with "all" and marks left from before, they are unwound.
+
+    `force` (`louise dev embed-select --apply --redo`): decided again from
+    the first rowid although nothing the signature names moved — by hand;
+    the waiting ones are decided again on their own once the text index is
+    done (the module's docstring)."""
     say = log or (lambda m: None)
     state = _state(con)
     smart_on = owns_marks(collection)
@@ -329,18 +462,19 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
     if smart_on and getattr(collection, "plugin", None) not in SMART_PLUGINS:
         return {"skipped": f"the smart choice groups Wikipedia's articles; "
                            f"{collection.plugin} has no such grouping"}
-    if ready(con, collection):
+    if ready(con, collection) and not force:
         return {"skipped": "up to date"}
     try:
         props = props_signature(collection) if smart_on else {}
-        sig = signature(collection, con, props) if smart_on else None
+        sig = signature(collection, con, props, waiting=int(state.get("waiting") or 0)) \
+            if smart_on else None
         if smart_on:
             rowids, selected, counts = decide(collection, con, qids_for=qids_for)
         else:
             rowids, selected, counts = None, None, {}
     except Unavailable as e:
         return {"deferred": str(e)}
-    if state.get("signature") != sig:
+    if state.get("signature") != sig or force:
         state = {"signature": sig, "cursor": 0, "done": False}
     cursor = int(state.get("cursor", 0))
     moved = {"newly_declined": 0, "given_back": 0}
@@ -384,10 +518,17 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
         moved["given_back"] += len(give_back)
         cursor = last
     if smart_on:
-        db.set_control(con, KEY, json.dumps({**state, "cursor": cursor, "done": True}))
+        # computed for what it decided: while some wait, for a text index with
+        # work left — so the first round that finds it done redoes the pass
+        waiting = int(counts.get("waiting", 0))
+        final = signature(collection, con, props, waiting=waiting,
+                          lengths="pending" if waiting else None)
+        db.set_control(con, KEY, json.dumps({**state, "signature": final, "cursor": cursor,
+                                             "done": True, "waiting": waiting}))
         say(f"embed selection (smart): {counts.get('selected', 0)} of {counts.get('documents', 0)} "
-            f"documents embedded here, {counts.get('declined', 0)} declined "
-            f"({moved['newly_declined']} newly, {moved['given_back']} given back)")
+            f"documents embedded here, {counts.get('declined', 0)} declined, "
+            f"{waiting} waiting for the text index's lengths "
+            f"({moved['newly_declined']} newly held back, {moved['given_back']} given back)")
     else:
         con.execute("DELETE FROM control WHERE key=?", (KEY,))
         # the slice scope owns the marks again: what `embed_slices` declines,

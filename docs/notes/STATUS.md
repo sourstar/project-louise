@@ -18,6 +18,33 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-14
+
+- **DECIDED (operator): wikipedia's cdc migration first, then a Nemotron sister.** "Finish before the current
+  wikipedia collection migration to cdc for the new embeddings, so that we have in the meantime a searchable
+  collection. Then make a wikipedia Nemotron sister, smart embedding profile, cdc chunker. I expect it to share the
+  indexing." `wikipedia-nemo`: an encoder-side sister (`--sister-of wikipedia --encoder-from wikidata`), the same
+  layers, so she reads `wikipedia`'s text index; smart embedding; created once `wikipedia`'s new dump documents are
+  embedded. English ≈ 3.9–4.4 card-days; the other languages are being counted by München. Runbook step 12:
+  [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md).
+- **FOUND and FIXED: the smart choice ran before the dump twins had lengths.**
+  - Only the text index writes `documents.tokens`. The scan added the ~21.9 M twins with none.
+  - The pass kept them all (never declined on a guess) and never redid the choice once the lengths were known.
+  - München's preview: 501,642 of 53.4 M declined. With this, `wikipedia` and `wikipedia-nemo` would have embedded
+    nearly every non-English duplicate.
+  - The fix, operator's rule ("You fucking start anyway from english articles"):
+    - English is embedded at once.
+    - An item with an article still unmeasured holds back its non-English articles (`waiting`, `embed_done = -1`,
+      still text-indexed).
+    - The pass is redone by itself when the text index has nothing left.
+    - The per-round cost is one probe of `idx_documents_scope`, and only while something waits. München measured
+      it on wikipedia.next with the backlog full: 19 ms cold, under 1 ms warm. The empty-backlog case is still
+      to be measured.
+    - Also new: `dev embed-select --apply --redo` and `length_unknown`.
+  - Runbook step 10b.
+- **Images: none.** The dump holds no image files (operator: "NO FUCKING IMAGES IF THEY ARE NOT IN THE FUCKING
+  CORPUS").
+
 ### 2026-12-13
 
 - **FOUND: Wikipedia's archive layer holds no tables** (invariant 11; München, kin_timeline's gold step at

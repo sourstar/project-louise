@@ -716,8 +716,12 @@ def _ack_kept(root: Path, name: str) -> str | None:
 WHOLE = {"state/bundles": "bundles of the old id (this peer's exports and its inbox): exported again under "
                           "the new id by the worker's contribution after restart",
          "state/refused-bundles": "own exports the ladder refused, under the old id"}
-#: the refit's own markers: never swept
-_OWN = (MARKER, TARGET_MARKER)
+#: the weights refit's (app/hold/reweigh.py, A1m): its marker, in every
+#: member, and its journal of the bundles it re-keyed in place
+FAMILY_MARKER = "refit-family.json"
+BUNDLE_JOURNAL = "refit-bundles.jsonl"
+#: the refits' own markers: never swept
+_OWN = (MARKER, TARGET_MARKER, FAMILY_MARKER, BUNDLE_JOURNAL)
 
 
 def _whole_of(rel: str) -> str | None:
@@ -726,9 +730,16 @@ def _whole_of(rel: str) -> str | None:
 
 def _skipped(rel: str, oh: str) -> bool:
     """What a sweep passes over: what the refit set aside, its own markers
-    and their temporary files (`_write_atomic`, a kill before the rename)."""
-    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/")) or rel in tuple(f"state/{m}" for m in _OWN)
-            or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
+    and their temporary files (`_write_atomic`, a kill before the rename),
+    and a DISCARDED snapshot (app/hold/discard.py: `<SHARD>/.discarded/<id>/`)
+    — kept as it was discarded, under the id it had; nothing reads it but
+    `records build --records-from-discarded`, which takes its record lines
+    (they name no id) and never its Codex (the Met's, München's dry run of
+    2026-12-14)."""
+    from .discard import DISCARDED
+    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"state/bundles/{ASIDE}/",
+                            f"shard/{DISCARDED}/"))
+            or rel in tuple(f"state/{m}" for m in _OWN) or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
 
 
 def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[str, str]:
@@ -1034,6 +1045,8 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> lis
         out.append((what, where(os.path.realpath(p), table)))
     for n in [name, *others]:
         add(f"{n}: state", root / n / rec.STATE)
+        if (root / n / rec.STATE / "bundles").exists():         # a link to /bundles on the node
+            add(f"{n}: bundles", root / n / rec.STATE / "bundles")
         add(f"{n}: SHARD", col.shard_dir_of(root, n))
         add(f"{n}: collection file", deposit.held_file(root, n).parent)
     _, old = col.resolve(root, name)
@@ -1332,6 +1345,14 @@ def boot_refusal(state_dir: Path) -> str | None:
     if (d / TARGET_MARKER).is_file():
         return (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run `louise hold "
                 f"collection refit` on that collection again to finish it, before this one is served")
+    try:
+        f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
+    except (OSError, ValueError):
+        f = {"now": "?"}
+    if f is not None and not f.get("done"):
+        return (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights {str(f.get('now'))[:23]}…): "
+                f"run `louise hold collection refit-weights` again to finish it, with the node down, before this "
+                f"collection is served")
     return None
 
 
@@ -1365,13 +1386,30 @@ def _save(root, name: str, m: dict) -> None:
     _write_atomic(Path(root) / name / "state" / MARKER, json.dumps(m, sort_keys=True, indent=1).encode("utf-8"))
 
 
+def _device(p: Path) -> int:
+    """The device a rename from or into `p` happens on: the link's own for a
+    link (a rename moves the link), else the nearest existing ancestor's,
+    links followed."""
+    if os.path.lexists(p):
+        return os.lstat(p).st_dev
+    q = Path(p).parent
+    while not q.exists():
+        q = q.parent
+    return os.stat(q).st_dev
+
+
 def _aside(src: Path, dst: Path) -> None:
     """`src` renamed to `dst` (never deleted, never over a file); nothing to
-    do where `src` is gone and `dst` holds it."""
+    do where `src` is gone and `dst` holds it. Refused, before any directory
+    is made, where the two are on different devices: a rename cannot cross
+    them (EXDEV), and a copy is not a set-aside (München, 2026-12-14)."""
     if not src.exists() and not src.is_symlink():
         return
     if dst.exists():
         raise CodexError(f"refit: {dst} exists already; {src} is not set aside over it")
+    if _device(src) != _device(dst):
+        raise CodexError(f"refit: {src} cannot be set aside in {dst}: they are on different file systems "
+                         f"({where(os.path.realpath(src))}; {where(os.path.realpath(dst.parent))})")
     dst.parent.mkdir(parents=True, exist_ok=True)
     os.replace(src, dst)
 
@@ -1562,7 +1600,7 @@ def _parts(root: Path, name: str, new: Codex, m: dict, sa: Path, *, key, now, lo
 
 
 def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewritten: list,
-          latest: str | None, folder: str, log) -> dict[str, Any]:
+          latest: str | None, folder: str, log, keep_coverage: bool = False) -> dict[str, Any]:
     """Every file under `name` naming the old id done as `disposition` says
     (decided at the plan): the collection file's `codex` line, the
     manifest's pin and cursors, this node's own attestations over the latest
@@ -1583,7 +1621,10 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
             raise CodexError(f"refit: {e}") from None
     manifest = base / "state" / "manifest.sqlite"
     if manifest.is_file() and getattr(new, "space", None) is not None:
-        out["coverage_cleared"] = carry_mod._repin(manifest, old, new)
+        # `keep_coverage`: the weights refit (A1m), the same vectors under the new id: the coverage rows
+        # follow them to the new shard ids rather than going
+        out["coverage_rekeyed" if keep_coverage else "coverage_cleared"] = carry_mod._repin(
+            manifest, old, new, keep_coverage=keep_coverage)
     out["control"] = pin_run._repoint_manifest(manifest, old.collection_id, new.collection_id)
     out["resigned"] = _resign_attestations(root, name, old, new, key, rewritten, latest)
     _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key)

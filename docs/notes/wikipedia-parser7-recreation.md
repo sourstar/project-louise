@@ -146,6 +146,22 @@ louise hold config apply wikipedia --set embed=<the mode it had>
 louise node resume wikipedia && louise node resume wikipedia-articles
 ```
 
+**10b. (S, read only) English first, the rest once their lengths are known** (operator, 2026-12-14: "You fucking
+start anyway from english articles, it is more than enough to keep the card busy until we don't know the dize of
+the non English articles"; app/embed_select.py).
+- The scan added the ~21.9 M dump twins with no length: only the text index writes `tokens`.
+- The encoder starts at once on every English article, and on what the lengths already decide.
+- An item with an article still unmeasured holds back its non-English articles (`waiting`).
+- The pass is redone by itself once the text index has nothing left. The waiting articles are then given back or
+  declined on their lengths.
+
+```bash
+louise dev embed-select wikipedia            # waiting and length_unknown fall to 0 as the text index runs
+```
+
+Report `selected`, `declined`, `waiting` and `length_unknown` at the start, and again after the redo.
+`--apply --redo` decides again by hand, though it is not needed.
+
 **11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded:**
 
 ```bash
@@ -158,6 +174,33 @@ python -m tools.wikipedia_supersede --collection wikipedia --retire --apply
 - Those still waiting for their twin keep answering for it.
 - It needs the index writers: stop the worker (`louise node stop`, RULE 1) if it says so.
 - Run it whenever disk is wanted back. Layer 1 is ~355 GB of the 389 GB vector table.
+
+**12. (S, then the encoder) The Nemotron sister** (operator, 2026-12-14: "Finish before the current wikipedia
+collection migration to cdc for the new embeddings, so that we have in the meantime a searchable collection. Then
+make a wikipedia Nemotron sister, smart embedding profile, cdc chunker. I expect it to share the indexing."):
+
+When: after step 10, once `wikipedia`'s embedding backlog of the new dump documents is empty (the card is not
+shared between the two).
+
+```bash
+louise hold collection new wikipedia --name wikipedia-nemo --sister-of wikipedia --encoder-from wikidata --dry-run
+louise hold collection new wikipedia --name wikipedia-nemo --sister-of wikipedia --encoder-from wikidata
+```
+
+- **An encoder-side sister** (new-collection.md, case J, as gutenberg-nemo): `wikipedia`'s records, cleaning and
+  layers, and a new space with the encoder side of `wikidata`, the Nemotron space (2,048 dims, `"passage: "`).
+  `--dry-run` names what she takes. Any difference other than the encoder side means STOP.
+- **cdc:** her layers are `wikipedia`'s. Every page the dump run holds is in the dump layer, cut by cdc. The verbatim
+  layer holds only the archive articles the run no longer holds (pages since deleted or merged).
+- **The shared index:** her layers equal `wikipedia`'s, so she reads `wikipedia`'s text index by path
+  (sister-shared-index.md). `hold collection show wikipedia-nemo` names it (`text_index`). If it says she has an
+  index of her own, STOP.
+- **Smart embedding:** wikipedia's default (`embed_select` absent = "smart"). Lengths are the shared index's token
+  counts, so she selects what `wikipedia` selects. English first, the rest once their lengths are known, as at 10b.
+- **Nothing carries:** a new space, every selected document embedded. Degraded archive documents are out of every
+  stage, as in `wikipedia`.
+- Time: English ~5.1 G tokens ≈ 3.9–4.4 card-days at 13,600–15,070 tokens/s (nemotron-embed.md). The other
+  languages from the counts asked on 2026-12-14.
 
 ## What is deleted
 
