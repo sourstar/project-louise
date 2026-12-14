@@ -78,10 +78,11 @@ def test_a_page_props_pack_gives_each_page_its_item(tmp_path):
 def _manifest(rows):
     con = sqlite3.connect(":memory:", isolation_level=None)
     con.row_factory = sqlite3.Row
-    con.execute("CREATE TABLE documents (uid TEXT, native_id TEXT, tokens INTEGER, embed_done INTEGER)")
+    con.execute("CREATE TABLE documents (uid TEXT, native_id TEXT, tokens INTEGER, embed_done INTEGER, "
+                "in_scope INTEGER DEFAULT 1)")
     con.execute("CREATE TABLE control (key TEXT PRIMARY KEY, value TEXT)")
     for i, (lang, page, tokens, done) in enumerate(rows):
-        con.execute("INSERT INTO documents VALUES (?,?,?,?)",
+        con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES (?,?,?,?)",
                     (f"u{i}", str(ids.native_id_of(lang, page)), tokens, done))
     return con
 
@@ -123,7 +124,7 @@ def test_the_pass_declines_the_redundant_and_keeps_what_is_embedded(tmp_path):
     assert es.ready(con, c)
     assert es.apply(con, c, qids_for=_qids) == {"skipped": "up to date"}
     # a new document: the pass is redone for it
-    con.execute("INSERT INTO documents VALUES ('u7', ?, 1000, 0)", (str(ids.native_id_of("it", 5)),))
+    con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES ('u7', ?, 1000, 0)", (str(ids.native_id_of("it", 5)),))
     assert not es.ready(con, c)
     es.apply(con, c, qids_for=_qids)
     assert es.ready(con, c) and _done(con)[-1] == 0
@@ -272,3 +273,27 @@ def test_the_columns_are_narrow_and_a_deleted_rowid_is_no_document(tmp_path):
     assert list(rowids) == [1, 2, 4] and counts["documents"] == 3
     # en 1 (item 100) kept; de 11 (item 100, shorter) declined; de 12 (item 200, no English) kept
     assert list(selected) == [True, False, True]
+
+
+def test_a_degraded_archive_page_does_not_decline_its_own_twin(tmp_path):
+    """Wikipedia at parser 7: the archive page (layer 1, degraded for its
+    dump twin) and the twin share their language and item. The archive's
+    length counts its title once a paragraph, so it measured longer and
+    declined the twin — which would then be embedded nowhere."""
+    from app import db
+    con = _manifest([("de", 11, 300, 0), ("fr", 21, 200, 0)])          # de 11 and fr 21: no English
+    archive = ids.native_id_of("de", 11, archive=True)
+    con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done, in_scope) VALUES (?,?,?,?,?)",
+                ("old", str(archive), 5000, 0, db.SCOPE_DEGRADED))
+    items = {**ITEMS, "de": {11: 300, 12: 200, 13: 300}}
+
+    def qids(collection, langs):
+        out = {}
+        for lang, m in items.items():
+            pages = np.array(sorted(p for p, q in m.items() if q), dtype=np.int64)
+            out[ids.LANG_ORDINAL[lang]] = (pages, np.array([m[p] for p in pages], dtype=np.int64))
+        return {o: v for o, v in out.items() if o in langs}
+    rowids, selected, counts = es.decide(_coll(tmp_path, select="smart"), con, qids_for=qids)
+    assert list(rowids) == [1, 2] and counts["documents"] == 2, "the degraded page competes for nothing"
+    # item 300: the twin de 11 (300 tokens) is the longest in use, fr 21 (200) declined
+    assert list(selected) == [True, False]

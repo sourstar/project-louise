@@ -280,8 +280,9 @@ PACKS_AT_ONCE = 3
 
 def columns(con) -> dict[str, np.ndarray]:
     """The pass's columns, INDEXED BY ROWID (no rowid array): `lang` int8
-    (`ABSENT` where no document holds the rowid, -1 an id that is not
-    Wikipedia's), `page` and `tokens` int32. Read in rowid windows.
+    (`ABSENT` where no document in use holds the rowid — none, a degraded
+    one, one scoped out — and -1 an id that is not Wikipedia's), `page` and
+    `tokens` int32. Read in rowid windows.
 
     MEMORY (München, 2026-12-14: the preview killed at its 6 GB cap on
     wikipedia.next's 53.4 M documents, peak 5.74 GB anon): the pass held
@@ -297,16 +298,23 @@ def columns(con) -> dict[str, np.ndarray]:
     tokens = np.zeros(top + 1, dtype=np.int32)
     cursor = 0
     while True:
-        rows = con.execute("SELECT rowid, native_id, tokens FROM documents WHERE rowid > ? "
+        rows = con.execute("SELECT rowid, native_id, tokens, in_scope FROM documents WHERE rowid > ? "
                            "ORDER BY rowid LIMIT ?", (cursor, WINDOW)).fetchall()
         if not rows:
             break
         rid = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
         nid = np.fromiter((int(r[1]) if str(r[1]).isdigit() else -1 for r in rows),
                           dtype=np.int64, count=len(rows))
+        # ONLY A DOCUMENT IN USE COMPETES (2026-12-14): a degraded one (in
+        # scope 3: Wikipedia's archive pages at parser 7, each answering for
+        # its dump twin) or one scoped out (0) is never embedded, and as an
+        # item's "longest article" it declined its own twin — the archive
+        # counts its title once a paragraph, so it often measures longer
+        held = np.fromiter((r[3] is None or r[3] not in (0, db.SCOPE_DEGRADED) for r in rows),
+                           dtype=bool, count=len(rows))
         ok = nid >= 0
         lw, pw = decode(np.where(ok, nid, 0))
-        lang[rid] = np.where(ok, lw, -1).astype(np.int8)
+        lang[rid] = np.where(held, np.where(ok, lw, -1), ABSENT).astype(np.int8)
         page[rid] = np.where(ok, pw, 0).astype(np.int32)
         tokens[rid] = np.clip(np.fromiter((r[2] or 0 for r in rows), dtype=np.int64, count=len(rows)),
                               0, np.iinfo(np.int32).max).astype(np.int32)
@@ -356,7 +364,7 @@ def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.nda
     counts = {"documents": int(len(rowids)), "selected": int(selected.sum()),
               "declined": int((~selected).sum()),
               "with_item": int(((qid != 0) & present).sum()),
-              "english": int((lang == _wiki_ids().LANG_ORDINAL["en"]).sum())}
+              "english": int(((lang == _wiki_ids().LANG_ORDINAL["en"]) & present).sum())}
     return rowids, selected, counts
 
 
