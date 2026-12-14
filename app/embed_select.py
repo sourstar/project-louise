@@ -349,7 +349,8 @@ def columns(con) -> dict[str, np.ndarray]:
     cursor = 0
     while True:
         rows = con.execute("SELECT rowid, native_id, tokens, in_scope, "
-                           "(in_scope = 1 AND fts_done = 0 AND error IS NULL AND retries < ?) "
+                           "(in_scope = 1 AND rdf_done IN (0, 1) AND fts_done = 0 AND error IS NULL "
+                           "AND retries < ?) "
                            "FROM documents WHERE rowid > ? ORDER BY rowid LIMIT ?",
                            (config.MAX_RETRIES, cursor, WINDOW)).fetchall()
         if not rows:
@@ -409,6 +410,12 @@ def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.nda
     # ENGLISH FIRST: an item with an article still to be measured holds its
     # non-English ones back (see the module's docstring)
     pending = m.pop("pending") & (lang != ABSENT)
+    if pending.any() and _lengths(con, 1) == "known":
+        # ONE TEST FOR "PENDING": the round's probe. Were the columns to see a
+        # document waiting that the probe does not, the pass would store
+        # "pending", the round read "known", and the pass be redone every
+        # round — the probe wins, and nothing waits on what it cannot see
+        pending[:] = False
     wait = np.zeros(len(lang), dtype=bool)
     pq = np.unique(qid[pending & (qid != 0)])
     if len(pq):
