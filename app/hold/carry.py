@@ -1055,6 +1055,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
 
     plan: dict[str, Any] = {**claim, "from_name": from_name, "to_name": to_name,
                             "space_id": to.space_id, "apply": apply}
+    # THE RUN TRAVELS WITH THE MANIFEST (München, 2026-12-14): the manifest was
+    # discovered in the run the source holds now — a snapshot's, or an update's
+    # moved run that no snapshot names yet — and a `--rebuilt` target has no
+    # snapshot of its own to say it. Recorded in the target's marker, where
+    # `origin_run.current_run` reads it (`carried_run`); a rerun of a finished
+    # carry records it too (wikipedia.next's, carried before this)
+    plan["run"] = origin_run.current_run(root, from_name, src) if origin_run.is_dated(src) else None
     if rechunked and held is not None and held.get("done"):
         # A1k: the re-key marks documents embedded after this carry; its reset
         # run again would undo them. The re-key resumes from its own cursor
@@ -1089,7 +1096,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         plan["documents"] = _documents(sp["manifest"])
         plan["origin"] = share_origin(root, from_name, to_name, apply=False)["origin"]
         if not apply:
-            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}")
+            log(f"[carry] {from_name} → {to_name}: origin {plan['origin']}"
+                + (f"; the run it holds, {plan['run']}, held by {to_name} from the carry on" if plan["run"] else ""))
             plan["derived"] = derived_state(root, from_name, to_name, src, to, rebuilt=rebuilt,
                                             apply=False, log=log)
             log(f"[carry] {from_name} → {to_name}: would {claim['mode']} the manifest "
@@ -1231,6 +1239,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
     final = {**claim, "done": True}
+    if plan["run"]:
+        final["run"] = plan["run"]
     if same and not shares:
         final.update(same_space=True, predecessors=_predecessors_of(sp["state"], src.collection_id))
     marker.write_text(json.dumps(final, sort_keys=True), encoding="utf-8")

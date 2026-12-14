@@ -636,8 +636,29 @@ def current_run(root, name: str, codex, *, spec=None) -> str | None:
     if mk is not None and mk.get("moved") and RUN_RE.match(str(mk.get("run") or "")) \
             and (newest_id is None or str(mk.get("period") or "") > newest_id):
         runs.append(str(mk["run"]))
+    runs.append(carried_run(root, name, codex))
     held = [r for r in runs if r]
     return max(held) if held else None
+
+
+def carried_run(root, name: str, codex) -> str | None:
+    """THE RUN A CARRY BROUGHT (München, 2026-12-14: wikipedia.next, carried
+    `--rebuilt` from a wikipedia that an update had moved to 20261101, read
+    its Codex's first run, 20260801, whose dumps the corpus no longer holds —
+    step 5 superseded nothing, and step 6's build would have read nothing).
+    The manifest a carry moves was discovered in the run its source held, so
+    the target holds that run from the carry on: `carry` records it in the
+    target's marker (`state/carry.json` `run`, app/hold/carry.py), and it is a
+    floor here, as the Codex's run is — the target's own snapshots and
+    updates move it on. Read only from a finished carry INTO this Codex."""
+    try:
+        held = json.loads((Path(root) / name / "state" / "carry.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict) or not held.get("done") or held.get("to") != codex.collection_id:
+        return None
+    run = str(held.get("run") or "")
+    return run if RUN_RE.match(run) else None
 
 
 # --------------------------------------------------------------------------
