@@ -37,7 +37,9 @@ measured (published figures disagree).
     - An item with an article still unmeasured holds back its non-English articles (`waiting`, `embed_done = -1`,
       still text-indexed).
     - The pass is redone by itself when the text index has nothing left.
-    - The per-round cost is one probe of `idx_documents_scope`, and only while something waits.
+    - The per-round cost is one probe of `idx_documents_scope`, and only while something waits. München measured
+      it on wikipedia.next with the backlog full: 19 ms cold, under 1 ms warm. The empty-backlog case is still
+      to be measured.
     - Also new: `dev embed-select --apply --redo` and `length_unknown`.
   - Runbook step 10b.
 - **Images: none.** The dump holds no image files (operator: "NO FUCKING IMAGES IF THEY ARE NOT IN THE FUCKING
