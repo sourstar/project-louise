@@ -256,3 +256,19 @@ def test_the_card_names_the_profile_a_running_pass_fetches():
     # the file's own profile wins once the pass has written it
     named = SimpleNamespace(plugin="louvre", profile="full", slices=None)
     assert web._profile_label(named, pass_profile="demo", active=True) == "full"
+
+
+def test_a_step_sister_s_card_names_what_she_reads_never_hand_populated(monkeypatch):
+    """The operator, 2026-12-14: "Why profile is still hand populated?" —
+    a step-sister's corpus is written by her read stage."""
+    from app import web
+    from app.hold import codex as cx
+    monkeypatch.setattr(cx, "is_step", lambda codex: codex == "step")
+    sis = SimpleNamespace(plugin="step", profile=None, slices="all", codex="step")
+    assert web._profile_label(sis) == "every figure of her source"
+    assert web._profile_label(SimpleNamespace(plugin="step", profile=None, slices=(), codex="step")) \
+        == "nothing yet: grow her to choose"
+    assert web._profile_label(SimpleNamespace(plugin="step", profile=None, slices=("view=on",),
+                                              codex="step")) == "1 choice of her source's figures"
+    assert web._profile_label(SimpleNamespace(plugin="louvre", profile=None, slices=(), codex=None)) \
+        == "(hand-populated)"

@@ -247,23 +247,33 @@ class ReadProducer:
         file is not run again: it says so, and a new load or file asks anew."""
         try:
             run_id = self._load_now().run_id
-        except Exception:                                # noqa: BLE001 — no load told yet: the gate's own call wakes it
-            run_id = None
+        except Exception:                                # noqa: BLE001 — no load told: wake it (the mode keeps it)
+            # the describer not loaded (VeGa's 404): an old gate must not be
+            # taken on trust — the load the first reading wakes is another
+            # run, and every turn deferred at `check` without a gate run
+            # (2026-12-14, both sisters idle in query mode)
+            from . import step_create
+            try:
+                load = step_create.load_in_force(self.server, self.model, self.vega_url,
+                                                 get=self.get, post=self.post)
+            except Exception as e:                       # noqa: BLE001 — said, asked again next round
+                return f"waits: the describer's load in force could not be read ({type(e).__name__}: {e})"
+            self._runs[load.run_id] = load
+            run_id = load.run_id
         g = read_run.gate_record(self.root, self.name)
         here = bool(g and g.get("config") == config and g.get("stream") is True
-                    and (run_id is None or g.get("run_id") == run_id))
+                    and g.get("run_id") == run_id)
         if here and g.get("passed"):
             return None
         if here and not g.get("passed"):
             return (f"her read gate FAILED on the describer's load {str(g.get('run_id'))[:23]}… and file "
                     f"{config[:19]}…: nothing is read (`louise hold collection show {self.name}` names "
                     f"what differed); a new load or model file runs it again")
-        if run_id is not None:
-            got = read_run.adopt_sister_gate(self.root, self.name, run_id, config)
-            if got is not None:
-                self.log("info", f"read gate: {got['adopted_from']}'s, passed on this load and file "
-                                 f"with the identical method, adopted")
-                return None
+        got = read_run.adopt_sister_gate(self.root, self.name, run_id, config)
+        if got is not None:
+            self.log("info", f"read gate: {got['adopted_from']}'s, passed on this load and file "
+                             f"with the identical method, adopted")
+            return None
         self.log("info", f"read gate begins on the describer's file {config[:19]}…")
         t0 = time.monotonic()
         try:
