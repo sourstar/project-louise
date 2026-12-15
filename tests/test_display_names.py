@@ -85,6 +85,8 @@ def test_the_encoder_is_read_from_the_codex():
     assert dn.entry_of(c).encoder == "nvidia/Nemotron-3 (x)"
     assert dn.encoder_words("nvidia/Nemotron-3-Embed-1B-BF16 (c0c9fea9; f16)") == \
         ["Nemotron", "3", "Embed", "1B", "BF16"]
+    assert dn.encoder_name("BAAI/bge-m3 (c0c9fea9; f16)") == "bge-m3"
+    assert dn.encoder_name(None) == dn.encoder_name("") == "" and dn.encoder_words(None) == []
 
 
 def test_the_refit_label_names_the_encoder_by_its_own_words():
