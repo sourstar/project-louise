@@ -72,5 +72,7 @@ def row(root, collection, described: int) -> dict[str, Any] | None:
             "docs_done": None, "docs_total": None, "containers": False,
             "active": False, "complete": bool(totals) and figures > 0 and described >= figures,
             "has_extras": False, "extra_done": 0, "extra_total": 0,
+            # her documents' total, for every stage row (status.from_counts)
+            "expected": figures if totals else 0,
             "counting": totals is None and newest is not None,
             "no_snapshot": newest is None}
