@@ -79,15 +79,16 @@ SPACE: dict[str, Any] = {
 #: D8 (docs/notes/figure-embeddings.md, 2026-12-13): the figures side the
 #: platform gives a space whose records carry figures — the text weights above
 #: with Nemotron-3.5-Embed's projector (the transplant measured on the B70,
-#: #93), each figure at 1,120 px on its longer side (D9), the figure reference
-#: over the platform's figure set (09 §9.12). Its engine is the node's figure
-#: load, read there as the text engine is. A space with this side is still the
-#: default: the side makes figure vectors and no document vector (A1m).
-#: The projector is Nemotron 3.5.1's (2026-12-14): 646fcaf1…'s tensors byte for
-#: byte, its descriptive keys renamed.
+#: #93), the figure reference over the platform's figure set (09 §9.12). Its
+#: engine is the node's figure load, read there as the text engine is. A space
+#: with this side is still the default: the side makes figure vectors and no
+#: document vector (A1m). The projector is Nemotron 3.5.1's (2026-12-14):
+#: 646fcaf1…'s tensors byte for byte, its descriptive keys renamed. No `input`:
+#: the IMAGE EMBEDDER carries its own (operator, 2026-12-15; D10) — 1,120 px
+#: (D9), bicubic, on its 28-pixel grid — given by `template.figure_input`
+#: from app/hold/image_embedders.py.
 FIGURES: dict[str, Any] = {
     "projector": "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf",
-    "input": {"max_side": 1120},
     "calibration": {"set": "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"},
 }
 

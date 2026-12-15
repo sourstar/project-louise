@@ -457,14 +457,32 @@ def _space_from_recipe(block: dict[str, Any],
     return space_from_dict(b)
 
 
+def figure_input(block: dict[str, Any]) -> dict[str, Any]:
+    """`space.figures.input` as the Codex will hold it (09 §9.3): what the
+    recipe states, and the rest determined (RULE 2). An IMAGE EMBEDDER THE
+    PLATFORM KNOWS gives its own (operator, 2026-12-15: "an image embedder
+    must carry these information so that a collection using it adopts the
+    optimal setting automatically"; app/hold/image_embedders.py): its size,
+    its engine's filter and grid. Another projector takes the reading's rule,
+    LANCZOS on this platform's Pillow and no grid, which its engine may
+    resample again. One function for the Codex and for the figure reference
+    `create` makes, so the two cannot differ."""
+    from . import image_embedders
+    from .describer import resizer_name
+    ip = dict(block.get("input") or {})
+    known = image_embedders.of(block.get("projector"))
+    for k, v in (known.input() if known is not None
+                 else {"format": "png", "resizer": resizer_name()}).items():
+        ip.setdefault(k, v)
+    return ip
+
+
 def _figures_from_recipe(block: Any, vectors: str | None) -> dict[str, Any]:
     """`[space.figures]` as 09 §9.3's object (Codex 16): the projector, the
-    engine, the input rule and the figure set are the recipe's; the figure
+    engine and the figure set are the recipe's, its input `figure_input`'s
+    (the image embedder's own where the platform knows it); the figure
     reference vectors' hash is `create`'s OUTPUT, as `space.calibration.vectors`
-    is (06 §6.6). The resizer is this platform's where the recipe names none
-    (as a step-sister's, step_create.py): it is what the reference is made
-    with, and nothing a person could know better."""
-    from .describer import resizer_name
+    is (06 §6.6)."""
     if not isinstance(block, dict):
         raise TemplateError("recipe: space.figures is a table {projector, engine, input, "
                             "calibration} (09 §9.3)")
@@ -485,10 +503,7 @@ def _figures_from_recipe(block: Any, vectors: str | None) -> dict[str, Any]:
             "no figure reference vectors for it (09 §9.12, figure_vectors)")
     fc["vectors"] = vectors
     f["calibration"] = fc
-    ip = dict(f.get("input") or {})
-    ip.setdefault("format", "png")
-    ip.setdefault("resizer", resizer_name())
-    f["input"] = ip
+    f["input"] = figure_input(f)
     if "engine" in f:
         f["engine"] = _engine_from_recipe(f["engine"], "space.figures.engine")
     return f
