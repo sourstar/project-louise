@@ -268,7 +268,7 @@ grep -q '^def apply(cfg: dict, want: dict' "$ROOT/src.new/deploy/16f/set_command
 grep -q 'HELD, not restarted' "$ROOT/src.new/deploy/supervise-pass.sh" && test -x "$ROOT/src.new/deploy/release-oom.sh"   # #779: a pass killed for memory is held
 grep -q '^def spans_are_exact(tok: Any) -> bool:' "$ROOT/src.new/app/chunking_legal.py"   # the legal chunker reads a text in bounded spans
 grep -q '"auto_upgrade_backends": False,' "$ROOT/src.new/deploy/vega/stage/localai_settings.py"   # LocalAI's auto-upgrade held off, at every deploy
-grep -q '^def resolve(codex, role: str, weights: str, count: int)' "$ROOT/src.new/app/rage/reference.py"   # the CPU reference resolved by its key, through RAGE
+grep -q '^def resolve(codex, role: str, weights: str, count: int[,)]' "$ROOT/src.new/app/rage/reference.py"   # the CPU reference resolved by its key, through RAGE
 grep -q '^_CITE_SHORT = re.compile' "$ROOT/src.new/app/refs/normattiva.py"                        # #219 B: the citation scan
 grep -q '^SHIP_BATCH_RECORDS = 64' "$ROOT/src.new/app/pack/build.py" && grep -q '^orjson==3.13.0' "$ROOT/src.new/constraints.txt"   # #221 C+F: the records child, orjson
 grep -q '^def set_paused(name: str, paused: bool, \*, by: str = "") -> set\[str\]:' "$ROOT/src.new/app/node_state.py"   # #122 (4ef5c49): a pause records who and when
