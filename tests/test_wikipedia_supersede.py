@@ -2,16 +2,20 @@
 documents whose page the dump run holds are DEGRADED for their dump twin,
 their vectors and index entries kept (operator, 2026-12-13: "Keep the old
 embeddings as long as the updated articles are not re-embedded with cdc
-chunker"); `--retire` removes one only once its twin is embedded; the
-archive articles the run no longer holds stay in layer 1."""
+chunker"); `--retire` removes one only once its twin is embedded — or
+declined for good (operator, 2026-12-15: "drop any embedding not fitting the
+smart embedding profile if it requires rebuild effort, it will belong anyway
+to an outdated entry"); the archive articles the run no longer holds stay in
+layer 1."""
 from __future__ import annotations
 
+import json
 import threading
 
 import numpy as np
 import pytest
 
-from app import catalog, collections as collections_mod, db, discovery, embeddings, fts
+from app import catalog, collections as collections_mod, db, discovery, embed_select, embeddings, fts
 from app.plugins.wikipedia import SOURCE
 from app.plugins.wikipedia.ids import native_id_of
 from tests.test_wikipedia_parser7 import corpus  # noqa: F401 — the fixture: archive 10, 11, 12; run 10, 11, 20
@@ -65,13 +69,21 @@ def _scope(con, nid: int) -> int:
     return con.execute("SELECT in_scope FROM documents WHERE uid=?", (_uid(nid),)).fetchone()[0]
 
 
-def _add_twins(con, embedded: dict[int, int]) -> None:
+def _add_twins(con, embedded: dict[int, int], indexed: tuple[int, ...] = ()) -> None:
     """The dump twins of pages 10 and 11, as a scan at 7 lists them, with
-    their embed marks."""
+    their embed marks; those of `indexed` text-indexed."""
     for page, done in embedded.items():
         nid = native_id_of(EN, page)
-        con.execute("INSERT INTO documents(uid, source, native_id, path, lang, title, embed_done) "
-                    "VALUES(?,?,?,?,?,?,?)", (_uid(nid), "wikipedia", str(nid), "x", EN, f"page {page}", done))
+        con.execute("INSERT INTO documents(uid, source, native_id, path, lang, title, embed_done, fts_done) "
+                    "VALUES(?,?,?,?,?,?,?,?)", (_uid(nid), "wikipedia", str(nid), "x", EN, f"page {page}", done,
+                                                int(page in indexed)))
+
+
+def _selection_final(con, c, *, waiting: int = 0) -> None:
+    """The smart selection's state as its pass leaves it once caught up."""
+    con.execute("INSERT OR REPLACE INTO control(key, value) VALUES(?, ?)", (embed_select.KEY, json.dumps(
+        {"signature": embed_select.signature(c, con, waiting=waiting, lengths="pending" if waiting else None),
+         "cursor": tool._top(con), "done": True, "waiting": waiting})))
 
 
 def test_a_dry_run_counts_and_writes_nothing(held):
@@ -120,12 +132,48 @@ def test_retire_removes_only_those_whose_twin_is_embedded(held):
     assert GONE[0] not in {int(r[0]) for r in con.execute("SELECT native_id FROM chunk_hashes")}
 
 
-def test_a_declined_twin_keeps_its_archive_document_answering(held):
+def test_a_declined_twin_keeps_its_archive_document_while_the_selection_may_change(held):
+    """A WAITING article carries the declined mark too, and may be given
+    back: until the selection has caught up and nothing waits for a length,
+    a declined twin's archive page keeps answering for it."""
     c, con = held
     tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
-    _add_twins(con, {10: -1, 11: -1})
+    _add_twins(con, {10: -1, 11: -1}, indexed=(10,))       # 11 still to be measured
     out = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
-    assert (out["removed"], out["waiting"]) == (0, 2)
+    assert (out["removed"], out["waiting"], out["waiting_declined"]) == (0, 2, 2)
+    assert out["declined_not_final"] == "the smart selection has not caught up with the manifest"
+    _selection_final(con, c, waiting=3)
+    out = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (out["removed"], out["waiting_declined"]) == (0, 2)
+    assert out["declined_not_final"] == "3 article(s) still wait for the text index's lengths"
+    assert {_uid(n) for n in GONE} <= _uids(con)
+
+
+def test_a_finally_declined_twin_retires_its_archive_document(held):
+    """Operator, 2026-12-15: "drop any embedding not fitting the smart
+    embedding profile if it requires rebuild effort, it will belong anyway to
+    an outdated entry". No declined twin is ever embedded, so its archive
+    page would answer for it for good with an outdated entry's vectors: it
+    goes as one whose twin is embedded goes, once the decline is final and
+    the twin is word-searchable in its place. Counted apart, with its size."""
+    c, con = held
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    _add_twins(con, {10: -1, 11: -1}, indexed=(10,))
+    _selection_final(con, c)
+    dry = tool.retire(con, c, SOURCE, log=lambda *_: None)
+    assert (dry["removed"], dry["declined_removed"], dry["declined_with_vectors"]) == (1, 1, 1), dry
+    assert (dry["waiting"], dry["waiting_declined"], dry["declined_not_final"]) == (1, 1, None), dry
+    assert _uid(GONE[0]) in _uids(con), "a dry run removes nothing"
+    out = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (out["removed"], out["declined_removed"], out["waiting"]) == (1, 1, 1), out
+    assert _uid(GONE[0]) not in _uids(con), "its twin, text-indexed, answers in its place"
+    assert _uid(GONE[1]) in _uids(con), "a twin not text-indexed yet: the page stays searchable"
+    assert set(embeddings.books_with_vectors(ARCHIVE + [DUMP], c)) == {GONE[1], KEPT, DUMP}
+    assert fts.books_held("en", [GONE[0]], c) == 0
+    # an embedded twin beside a declined one: both reasons in one pass, counted apart
+    con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (_uid(native_id_of(EN, 11)),))
+    again = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (again["removed"], again["declined_removed"], again["waiting"]) == (1, 0, 0), again
 
 
 def test_a_stop_ends_retire_at_a_batch_boundary(held):

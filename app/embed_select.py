@@ -19,8 +19,12 @@ option" — and, on the reading put to them, "Interpretation A is fine").
 Every other document is DECLINED (`embed_done = -1`, app/slice_scope.py's
 mark): held, word-searchable and shared as before, its records untouched
 (invariant 11 — this chooses what to EMBED, never what is held); not offered
-to the encoder. A document already embedded keeps its vectors. One
-selected again (its group changed) goes back to 0.
+to the encoder. A document already embedded keeps its vectors while its
+content stays the same; once its content moves they go, and it is not
+embedded again (operator, 2026-12-15, on Wikipedia's rebuild: "drop any
+embedding not fitting the smart embedding profile if it requires rebuild
+effort, it will belong anyway to an outdated entry"; app/hold/carry.py
+`reconcile`). One selected again (its group changed) goes back to 0.
 
 THE MEASURES. "Longer" is the document's `tokens` (the manifest's, counted
 by the chunker with the space's tokenizer): one unit across scripts, where
@@ -315,6 +319,27 @@ def ready(con, collection) -> bool:
         return not state.get("signature")
     return bool(state.get("done")) and state.get("signature") == signature(
         collection, con, waiting=int(state.get("waiting") or 0))
+
+
+def declines_final(con, collection) -> str | None:
+    """None when every DECLINED mark (`embed_done = -1`) in the manifest is
+    the selection's last word on what it has: the pass that owns the marks
+    has caught up with the manifest, and nothing waits for a length — a
+    WAITING article is held back with the same mark and may be given back.
+    Otherwise why not, in words. What a declined document's mark means for
+    something else to act on: Wikipedia's rebuild retires the archive page of
+    a declined twin (operator, 2026-12-15; tools/wikipedia_supersede.py)."""
+    from . import slice_scope
+    if owns_marks(collection):
+        if not ready(con, collection):
+            return "the smart selection has not caught up with the manifest"
+        waiting = int(_state(con).get("waiting") or 0)
+        if waiting:
+            return f"{waiting:,} article(s) still wait for the text index's lengths"
+        return None
+    if not slice_scope.ready(con, collection):
+        return "the slice scope has not caught up with the manifest: " + slice_scope.waits(con, collection)
+    return None
 
 
 #: a rowid no document holds (deleted): out of every count and every choice

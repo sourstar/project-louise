@@ -4,6 +4,16 @@
 articles. Keep the old embeddings as long as the updated articles are not re-embedded with cdc chunker. The
 articles remain searchable until then; the updated version is returned."
 
+**Amended by the operator, 2026-12-15:** "Wikipedia rebuild: drop any embedding not fitting the smart embedding
+profile if it requires rebuild effort, it will belong anyway to an outdated entry." An article the smart
+selection declines (`embed_done = -1`, app/embed_select.py) keeps its vectors only where keeping them costs
+nothing:
+- **unchanged** (step 7 `kept`): its vectors stay, as before;
+- **revised** (step 7 `reset_declined`): its old vectors go, as every revised page's do, and it is NOT embedded
+  again. It stays held and word-searchable (invariant 11);
+- **degraded archive page of a declined twin** (step 11): no twin of it is ever embedded, so it no longer waits
+  for one. It is retired as one whose twin is embedded is, once the decline is final.
+
 *Earlier the same day: "Update wikipedia parser and proceed", then "Re-create", then "Run unattended". Steps 1–10
 delete nothing of the archive layer. Step 10's forget, and step 11's retire, are deletions: each needs the
 operator's own yes with its dry run's size. Run step to step without asking otherwise. Log each dry run's sizes
@@ -29,7 +39,8 @@ What follows from it:
   and catalogue entries stay. A search that reaches it answers with the twin's record (app/superseded.py).
   `--reconcile` leaves it as it is. The records build leaves it out.
 - The twin is embedded by cdc, in the collection's `embed_select` order. Once it is embedded, step 11 removes
-  the archive page. A twin declined by `embed_select` keeps its archive page answering for it.
+  the archive page. A twin declined by `embed_select` gets its archive page removed by step 11 too, once the
+  decline is final (operator, 2026-12-15).
 - "New or updated" is every page the dump run lists. 93.5 % were revised since the archive's cut (run 1). The
   text of the other 6.5 % still differs from the archive's: tables, and the archive's own cut, 61.8 % of rows
   kept.
@@ -108,12 +119,17 @@ louise hold snapshot create wikipedia.next                       # (S)
 **7. (S) The vectors:**
 
 ```bash
+louise dev carry wikipedia wikipedia.next --reconcile          # dry run: the counts below, nothing moved
 louise dev carry wikipedia wikipedia.next --reconcile --yes
 ```
 
-Expect to keep: every dump-layer page whose `content_hash` did not move. Expect to embed again:
+Expect to keep: every dump-layer page whose `content_hash` did not move, declined ones included. Expect to embed
+again:
 - the pages with a table;
 - the pages Wikimedia revised since S.
+
+Of those, `reset_declined` are pages the selection declines (operator, 2026-12-15). Their vectors go and they are not
+embedded again. They stay held and word-searchable. Report this count apart. It goes in the withdrawal counts by reason.
 
 Expect `degraded`: step 5's count, left as they are, vectors kept. The twins are new documents and embed in
 `embed_select` order.
@@ -162,7 +178,8 @@ louise dev embed-select wikipedia            # waiting and length_unknown fall t
 Report `selected`, `declined`, `waiting` and `length_unknown` at the start, and again after the redo.
 `--apply --redo` decides again by hand, though it is not needed.
 
-**11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded:**
+**11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded or
+declined:**
 
 ```bash
 python -m tools.wikipedia_supersede --collection wikipedia --retire           # dry run: removed, waiting, vectors
@@ -171,7 +188,14 @@ python -m tools.wikipedia_supersede --collection wikipedia --retire --apply
 
 - Removes, for each degraded archive document whose twin has `embed_done = 1`: its text-index entries, its
   catalogue entry, its vectors and its manifest rows.
-- Those still waiting for their twin keep answering for it.
+- Removes the same for each one whose twin the selection declines (operator, 2026-12-15). Two conditions:
+  - the decline is final: the selection has caught up and nothing waits for a length (10b's redo). Until then
+    the line `declined twins: NOT retired yet — <why>` says so;
+  - the twin is text-indexed, so the page stays word-searchable through it.
+- Counted apart: `declined_removed`, with its entries (`declined_with_vectors`, `declined_text_entries`,
+  `declined_catalogue_entries`). Report them separately for the operator's yes.
+- Those still waiting for their twin keep answering for it. `waiting_declined` counts those whose twin is declined
+  but not final yet.
 - It needs the index writers: stop the worker (`louise node stop`, RULE 1) if it says so.
 - Run it whenever disk is wanted back. Layer 1 is ~355 GB of the 389 GB vector table.
 
@@ -206,8 +230,9 @@ louise hold collection new wikipedia --name wikipedia-nemo --sister-of wikipedia
 
 | step | what | size |
 |---|---|---|
+| 7 | the vectors of revised pages the selection declines, not embedded again (`reset_declined`; ordered by the operator 2026-12-15, so reported, not asked) | the dry run's |
 | 10 | wikipedia's parser-6 parts and snapshots; the old wikipedia-articles | their dry runs' |
-| 11 | the archive documents whose twin is embedded: manifest rows, index entries, vectors | the dry run's |
+| 11 | the archive documents whose twin is embedded or declined: manifest rows, index entries, vectors | the dry run's |
 
 Not deleted: the corpus, archive shards included. Layer 1 still reads the articles the run no longer holds,
 and the shards are the origin of record for what they gave.

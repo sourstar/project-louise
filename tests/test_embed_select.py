@@ -398,3 +398,33 @@ def test_redo_goes_with_apply(monkeypatch):
     with pytest.raises(louise.CodexError, match="--redo goes with --apply"):
         louise.cmd_dev_embed_select(SimpleNamespace(collection="wikipedia", apply=False, redo=True,
                                                     root=None))
+
+
+def test_a_decline_is_final_only_once_the_pass_has_caught_up_and_nothing_waits(tmp_path):
+    """Operator, 2026-12-15, on Wikipedia's rebuild: "drop any embedding not
+    fitting the smart embedding profile if it requires rebuild effort". What
+    acts on a declined mark — the retire of a declined twin's archive page —
+    asks first whether the mark is the selection's last word: a WAITING
+    article carries the same -1 and may be given back."""
+    con = _manifest([("en", 1, 0, 0), ("de", 11, 0, 0), ("en", 2, 100, 0), ("de", 12, 50, 0)])
+    con.execute("UPDATE documents SET fts_done=0 WHERE uid IN ('u0','u1')")
+    c = _coll(tmp_path)
+    assert es.declines_final(con, c) == "the smart selection has not caught up with the manifest"
+    es.apply(con, c, qids_for=_qids)
+    assert _done(con) == [0, -1, 0, -1], "de 11 waits, de 12 is declined: one mark for both"
+    assert es.ready(con, c) and es.declines_final(con, c) == "1 article(s) still wait for the text index's lengths"
+    con.execute("UPDATE documents SET fts_done=1, tokens=500 WHERE uid='u0'")
+    con.execute("UPDATE documents SET fts_done=1, tokens=300 WHERE uid='u1'")
+    es.apply(con, c, qids_for=_qids)
+    assert _done(con) == [0, -1, 0, -1] and es.declines_final(con, c) is None
+    # a new document: not caught up again until the pass has seen it
+    con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done) VALUES ('u4', ?, 10, 0)",
+                (str(ids.native_id_of("it", 5)),))
+    assert es.declines_final(con, c) is not None
+
+
+def test_with_all_a_decline_is_final_once_the_slice_scope_has_caught_up(tmp_path):
+    con = _manifest([("en", 1, 10, 0), ("de", 11, 10, 0)])
+    assert es.declines_final(con, _coll(tmp_path, select="all")) is None, "nothing narrowed, nothing declined"
+    narrowed = _coll(tmp_path, select="all", slices=["lang=en"])
+    assert es.declines_final(con, narrowed).startswith("the slice scope has not caught up")

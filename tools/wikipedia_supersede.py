@@ -25,10 +25,23 @@ searchable until then; the updated version is returned." So, two actions:
   (`embed_done = 1`) goes with every trace — its text-index entries, its
   catalogue entry, its vectors, then its manifest row and its rows in the
   per-document tables in one BEGIN IMMEDIATE transaction (the steps of
-  tools/wikipedia_drop_twins.py). One whose twin is not embedded yet, or is
-  declined (`embed_done = -1`, the collection's `embed_select`), stays and
-  keeps answering for it. Repeatable as the twins embed; it is a deletion,
-  so `--apply` is the operator's yes with the dry run's sizes.
+  tools/wikipedia_drop_twins.py). One whose twin is not embedded yet stays
+  and keeps answering for it. Repeatable as the twins embed; it is a
+  deletion, so `--apply` is the operator's yes with the dry run's sizes.
+
+  A DECLINED TWIN RETIRES ITS ARCHIVE PAGE TOO (operator, 2026-12-15:
+  "Wikipedia rebuild: drop any embedding not fitting the smart embedding
+  profile if it requires rebuild effort, it will belong anyway to an
+  outdated entry"; it replaces "a declined twin keeps its archive page
+  answering"). No twin the embed selection declines is ever embedded, so its
+  archive page would answer for it for good, with the vectors of an
+  outdated entry. It goes as one whose twin is embedded goes, once:
+    - the decline is final (`embed_select.declines_final`): the pass that
+      owns the marks has caught up and nothing waits for a length — a
+      WAITING article carries the same mark and may be given back;
+    - the twin is text-indexed (`fts_done = 1`), so the page stays
+      word-searchable through the twin.
+  Until then it waits, counted apart (`waiting_declined`), with the reason.
 
 WHAT A SUPERSEDED DOCUMENT IS. A layer-1 row (native id < 10^12,
 app/plugins/wikipedia/ids.py) whose page the language's dump run lists AS AN
@@ -63,17 +76,19 @@ import threading
 import time
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice
 
 import numpy as np
 
-from app import catalog, collections as collections_mod, db, embeddings, fts
+from app import catalog, collections as collections_mod, db, embed_select, embeddings, fts
 from app.plugins.wikipedia.ids import DUMP_BASE, decode_native_id, native_id_of
 from app.superseded import SERVED_WHY
 from tools.wikipedia_drop_twins import WritersBusy, _busy, _held
 
 BATCH = 50_000
+#: the embed selection's DECLINED mark (app/embed_select.py, app/slice_scope.py)
+DECLINED = embed_select.DECLINED
 WINDOW = 200_000
 #: a walk's readers at most (`readers`): the node profile's cores bound them further
 READERS = 8
@@ -83,7 +98,8 @@ _LAYER1 = ("SELECT rowid, uid, native_id, lang FROM documents "
            "WHERE rowid > ? AND rowid <= ? AND CAST(native_id AS INTEGER) < ? AND +in_scope = 1")
 #: layer-1 rows degraded for their twin, with the twin's embed mark: a rowid
 #: range, then primary-key reads
-_SERVING = ("SELECT d.rowid, d.uid, d.native_id, d.lang, t.embed_done AS twin FROM documents d "
+_SERVING = ("SELECT d.rowid, d.uid, d.native_id, d.lang, t.embed_done AS twin, t.fts_done AS twin_fts "
+            "FROM documents d "
             "JOIN degraded g ON g.uid = d.uid JOIN documents t ON t.uid = g.by "
             "WHERE d.rowid > ? AND d.rowid <= ? AND CAST(d.native_id AS INTEGER) < ? "
             "AND +d.in_scope = ? AND g.why = ?")
@@ -104,6 +120,8 @@ class Superseded:
     uid: str
     book_id: int
     lang: str
+    #: retired because its twin is declined, not embedded (counted apart)
+    for_declined: bool = False
 
 
 def twin_of(book_id: int) -> str:
@@ -234,18 +252,24 @@ def judged(col, top: int, rule, *, window: int = WINDOW, workers: int = 1,
     yield from _walk(col, top, read, window=window, workers=workers, stop=stop)
 
 
-def serving(col, top: int, *, window: int = WINDOW, workers: int = 1,
+def serving(col, top: int, *, declined_final: bool = False, window: int = WINDOW, workers: int = 1,
             stop: threading.Event | None = None):
-    """`(embedded, waiting)` per window of rowids: the degraded archive
-    documents whose twin is embedded, and how many still answer for theirs."""
+    """`(retired, waiting, waiting_declined)` per window of rowids: the
+    degraded archive documents whose twin is embedded — or declined, where
+    `declined_final` says the selection's declines are its last word and the
+    twin is text-indexed — how many still answer for theirs, and how many of
+    those wait on a declined twin."""
     def read(con, lo: int, hi: int):
-        got, waiting = [], 0
+        got, waiting, on_declined = [], 0, 0
         for r in con.execute(_SERVING, (lo, hi, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
             if r["twin"] == 1:
                 got.append(_row(r))
+            elif r["twin"] == DECLINED and declined_final and r["twin_fts"] == 1:
+                got.append(replace(_row(r), for_declined=True))
             else:
                 waiting += 1
-        return got, waiting
+                on_declined += r["twin"] == DECLINED
+        return got, waiting, on_declined
     yield from _walk(col, top, read, window=window, workers=workers, stop=stop)
 
 
@@ -380,14 +404,19 @@ def _remove(con, col, batch: list[Superseded], vectors: np.ndarray, *, apply: bo
 def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: int = WINDOW,
            workers: int | None = None, stop: threading.Event | None = None, log=print) -> dict:
     """Counts: `removed` (or, dry, that would be) — the degraded archive
-    documents whose twin is embedded — `waiting` (still answering for a twin
-    not embedded), the entries each index held for the removed;
+    documents whose twin is embedded or finally declined — and of them
+    `declined_removed`; `waiting` (still answering for a twin), of them
+    `waiting_declined` (on a declined twin, and `declined_not_final` says
+    why); the entries each index held for the removed, all and `declined_*`;
     `interrupted` when `stop` ended it at a batch boundary."""
     _refuse_below_7(col, plugin)
     t0 = time.monotonic()
     workers = readers() if workers is None else workers
-    log(f"{col.name}: degraded archive documents whose dump twin is embedded — {workers} reader(s)"
-        f"{'' if apply else '  [DRY RUN]'}")
+    not_final = embed_select.declines_final(con, col)
+    log(f"{col.name}: degraded archive documents whose dump twin is embedded or declined — {workers} "
+        f"reader(s){'' if apply else '  [DRY RUN]'}")
+    log("  declined twins: " + (f"NOT retired yet — {not_final}" if not_final else
+                                "final (the selection has caught up, nothing waits for a length)"))
     vectors = layer1_vectors(col)
     log(f"  vector table: {vectors.size:,} layer-1 document(s) with vectors  [{time.monotonic() - t0:.0f} s]")
     total: Counter = Counter()
@@ -395,16 +424,23 @@ def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window:
     interrupted = False
 
     def take(part: list[Superseded]) -> None:
-        total.update(_remove(con, col, part, vectors, apply=apply))
-        log(f"  {total['removed']:,} {'removed' if apply else 'would be removed'}, {total['waiting']:,} "
-            f"waiting for their twin; entries: text {total['text_entries']:,}, catalogue "
-            f"{total['catalogue_entries']:,}, vectors {total['with_vectors']:,}  "
+        total.update(_remove(con, col, [t for t in part if not t.for_declined], vectors, apply=apply))
+        declined = _remove(con, col, [t for t in part if t.for_declined], vectors, apply=apply)
+        total.update(declined)
+        total.update({f"declined_{k}": v for k, v in declined.items()})
+        log(f"  {total['removed']:,} {'removed' if apply else 'would be removed'} "
+            f"({total['declined_removed']:,} for a declined twin), {total['waiting']:,} waiting for their "
+            f"twin ({total['waiting_declined']:,} on a declined one); entries: text {total['text_entries']:,}, "
+            f"catalogue {total['catalogue_entries']:,}, vectors {total['with_vectors']:,} "
+            f"({total['declined_with_vectors']:,} of a declined twin's page)  "
             f"[{(time.monotonic() - t0) / 60:.1f} min]")
 
-    walk = serving(col, _top(con), window=window, workers=workers, stop=stop)
+    walk = serving(col, _top(con), declined_final=not_final is None, window=window, workers=workers,
+                   stop=stop)
     try:
-        for got, waiting in walk:
+        for got, waiting, on_declined in walk:
             total["waiting"] += waiting
+            total["waiting_declined"] += on_declined
             pending.extend(got)
             while len(pending) >= batch and not interrupted:
                 take(pending[:batch])
@@ -422,11 +458,15 @@ def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window:
     if apply:
         fts.close_all()
         catalog.close_all()
-    out = dict(total) | {"interrupted": interrupted}
-    for k in ("removed", "waiting", "text_entries", "catalogue_entries", "with_vectors"):
+    out = dict(total) | {"interrupted": interrupted, "declined_not_final": not_final}
+    for k in ("removed", "waiting", "waiting_declined", "text_entries", "catalogue_entries", "with_vectors"):
         out.setdefault(k, 0)
+    for k in ("removed", "text_entries", "catalogue_entries", "with_vectors"):
+        out.setdefault(f"declined_{k}", 0)
     log(f"{'interrupted at a batch boundary; a re-run takes the rest' if interrupted else 'done'}: "
-        f"{out['removed']:,} {'removed' if apply else 'would be removed'}, {out['waiting']:,} waiting")
+        f"{out['removed']:,} {'removed' if apply else 'would be removed'} ({out['declined_removed']:,} for a "
+        f"declined twin, vectors {out['declined_with_vectors']:,}), {out['waiting']:,} waiting "
+        f"({out['waiting_declined']:,} on a declined twin)")
     return out
 
 
@@ -436,7 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--collection", required=True)
     ap.add_argument("--batch", type=int, default=BATCH)
     ap.add_argument("--retire", action="store_true",
-                    help="remove the degraded archive documents whose twin is embedded (a deletion)")
+                    help="remove the degraded archive documents whose twin is embedded or finally declined "
+                         "(a deletion)")
     ap.add_argument("--apply", action="store_true", help="write; without it, count and write nothing")
     ap.add_argument("--scan", action="store_true",
                     help="after degrading, scan once at parser 7 (the pages now read from the dump)")
