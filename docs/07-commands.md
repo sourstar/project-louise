@@ -186,6 +186,14 @@ louise hold
                  `show` reads quarantine until then). Resumable by its marker. No rollback in code: the dry run names
                  every dataset it writes by its real path and the host's source and mount point holding it
                  (/proc/self/mountinfo) — snapshot those (ZFS) first.
+              refit-weights --was OLD.gguf --weights NEW.gguf [--label TEXT] [--dry-run]
+                (added 2026-12-14, operator: "transform in place ... to adopt seamlessly the 3.5.1 nemo embedder";
+                 app/hold/reweigh.py) OFFLINE, as `refit`: every held collection whose encoder is the file OLD (its
+                 sha256 the Codexes' own) adopts NEW, proven the same tensors byte for byte before anything is
+                 written — ids, snapshots, bundles and statements re-keyed in place, nothing embedded again;
+                 --label sets the encoders' label in the new Codexes (default: kept). --dry-run prints the proof,
+                 the members in order and what each file becomes, writing nothing. A rerun continues where a crash
+                 stopped it; the ZFS snapshot taken first is the rollback.
               create <plugin> --recipe FILE --encoder URL [--query-encoder URL] [--api A] [--embed-model M] [--query-model M]
               [--space-from CODEX] [--calibration-set FILE]
                                                                        the model flags: required where a URL names no model (§7.8, amended 2026-10-09)
@@ -670,6 +678,11 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
+  embed-select <collection> [--apply [--redo]]                        what the collection's embed selection chooses (wikipedia: smart; app/embed_select.py): documents,
+                                                                       embedded here, declined, with a Wikidata item, English; read-only. --apply writes the marks,
+                                                                       under the collection's lock; --redo (added 2026-12-14) decides again from the first document
+                                                                       although nothing the pass is keyed on moved (the worker redoes it itself once the text
+                                                                       index has measured what waits)
   embed-first <collection> (--native-range LO:HI | --ids FILE)         these documents embedded before the rest (operator, 2026-12-02: wikidata's property records):
                                                                        each held and not yet embedded one queued in the worker's embed queue, which every embed
                                                                        selection reads before its rowid order — the worker embeds them under its own gates; one

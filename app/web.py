@@ -3940,12 +3940,41 @@ def _embedder_quant(collection) -> str | None:
         return None
 
 
+def _embedder_name(collection, quant: str | None = None) -> str | None:
+    """The embedder as the collection's Codex names its weights:
+    `space.encoder.label`'s name as its maker writes it (`display_names.
+    encoder_name`: no organisation, no parenthesis, its case and hyphens kept)
+    — "Nemotron 3.5.1 Embed 1B", "bge-m3" — without a trailing `quant`, which
+    the tag shows beside it ("Qwen3-Embedding-4B-Q4_K_M" is "Qwen3-Embedding-4B"
+    · Q4_K_M; München, 2026-12-15: the words read "Qwen3 Embedding 4B Q4 K M ·
+    Q4_K_M" and "bge m3"). None where the Codex names none (no Codex, no
+    space, an empty label).
+
+    Why the label and not the served name (operator, 2026-12-15: "Check that
+    all the nemo collections are now showing the right embedder's name"): the
+    model server's entry name is the platform's, and a refit that adopts
+    renamed weights in place keeps it (Nemotron 3.5.1, 2026-12-14: the entry
+    `vega-nemotron-3-embed-1b` now loads the 3.5.1 file, so the tag read
+    "nemotron-3-embed-1b"). The label travels with the weights' digest in the
+    Codex, and a vector is written only from a run the gate validated on
+    those weights (invariant 1), so it names what runs; the served name stays
+    in the tooltip — the worker's own resolution, `recipe_for` (invariant 10)."""
+    try:
+        label = collection.codex.space.encoder.label
+    except Exception:  # noqa: BLE001 — no Codex, no space (annotations), an older shape: nothing stated
+        return None
+    name = display_names.encoder_name(label)
+    if quant:
+        name = re.sub(rf"[-_.\s]+{re.escape(quant)}$", "", name, flags=re.IGNORECASE) or name
+    return name or None
+
+
 def _embedder_tag(collection, recipe) -> dict | None:
     """The Library's embedder tag (operator, 2026-11-02: "Library tab, add a
-    tag with the embedder used"): the document-side model `recipe_for`
-    resolves, without VeGa's prefix, and the quantization where the Codex
-    states it; the full served name(s) for the tooltip. None — no tag —
-    where no encoder resolves."""
+    tag with the embedder used"): the weights the Codex names (`_embedder_name`),
+    else the document-side model `recipe_for` resolves without VeGa's prefix,
+    and the quantization where the Codex states it; the full served name(s)
+    for the tooltip. None — no tag — where no encoder resolves."""
     model = getattr(recipe, "model", None) if recipe is not None else None
     if not model:
         return None
@@ -3953,8 +3982,9 @@ def _embedder_tag(collection, recipe) -> dict | None:
     query = getattr(recipe, "query_model", None)
     if query and query != model:
         served += f" · queries: {query}"
-    return {"name": model.removeprefix(_SERVED_PREFIX), "quant": _embedder_quant(collection),
-            "served": served}
+    quant = _embedder_quant(collection)
+    return {"name": _embedder_name(collection, quant) or model.removeprefix(_SERVED_PREFIX),
+            "quant": quant, "served": served}
 
 
 def _gate_times(g: dict) -> dict:

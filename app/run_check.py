@@ -1578,10 +1578,32 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
     if reference_vectors is None:
         reference_vectors = reference(root, name, codex, role)
     embed = answers(recipe, query=role == "query", stop=stop, name=name)
+    items = calibration_items(root, name, codex, role)
+
+    def asked() -> tuple[bool, int, float]:
+        return runs_mod.recheck(codex, body, reference=reference_vectors, embed=embed,
+                                role=role, items=items)
     try:
-        ok, passed, median = runs_mod.recheck(codex, body, reference=reference_vectors,
-                                              embed=embed, role=role,
-                                              items=calibration_items(root, name, codex, role))
+        try:
+            ok, passed, median = asked()
+        except embeddings.EndpointNoRoom:
+            # THE CARD REFUSED THE RE-CHECK MEMORY (2026-12-15, live: gutenberg's
+            # query run, re-checked at every settle since the worker's start at
+            # 08:23Z, met five 503 `no_room_on_device` in 50 min — the card full,
+            # the idle 35B describer on it — and its vector leg was withheld from
+            # every search meanwhile: nothing on this path made room). The
+            # operator's rule for a refusal (2026-11-29, "B": "Louise unloads its
+            # own least recently used idle model, then asks once more"), as a
+            # search's query (`embeddings.embed_query`) and the describer
+            # (`hold/describer._room_made`) take it: room made by
+            # `model_evict.room_for_refused`, the question's models kept, and the
+            # sample asked ONCE more. No room made: the deferral stands, as before
+            if not _room_for_refused(recipe, query=role == "query"):
+                raise
+            if log is not None:
+                log(f"{role} run {run_id[:23]}…: the card refused the re-check memory; "
+                    f"room made, its sample asked once more")
+            ok, passed, median = asked()
     except (runs_mod.RunRefused, emb.GateError):
         raise
     except Exception as e:                              # noqa: BLE001
@@ -1611,6 +1633,21 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
             f"({passed} of the sample, median {median:.6f}); set aside "
             f"{[p.name for p in moved]}, and the run is gated from scratch")
     return False
+
+
+def _room_for_refused(recipe, *, query: bool) -> bool:
+    """Room on the card of the side the card refused (`model_evict.
+    room_for_refused`: the least recently used idle model unloaded, the
+    question's models — the mode's chat, the translator — and the side's own
+    model kept). True where it was made. Never raises."""
+    from . import model_evict
+    try:
+        side = embeddings._side(recipe, query)
+        return bool(model_evict.room_for_refused(side.url, side.model,
+                                                 protect=model_evict.question_models(),
+                                                 asked_by="a re-check").fits)
+    except Exception:   # noqa: BLE001 — no room made: the refusal stands
+        return False
 
 
 def _foreign(root: Path, name: str, role: str, log: Callable[[str], None] | None) -> None:

@@ -777,6 +777,62 @@ def test_reconcile_keeps_the_vectors_of_every_unchanged_document_and_resets_the_
     assert (again["kept"], again["reset"]) == (out["kept"], out["reset"]), "resumed, not redone"
 
 
+def _revise(corpus_dir, uid):
+    book = corpus_dir / uid.split(":")[1]
+    txt = next(book.glob("*.txt*"))
+    data = txt.read_bytes()
+    i = data.index(b"*** END OF")
+    txt.write_bytes(data[:i] + b"A paragraph revised upstream.\n\n" + data[i:])
+
+
+def test_the_declined_mark_is_the_selections_own():
+    from app import embed_select, slice_scope
+    assert carry.DECLINED == slice_scope.DECLINED == embed_select.DECLINED == -1
+
+
+def test_a_revised_declined_document_loses_its_vectors_and_is_not_embedded_again(pair, corpus_dir):
+    """Operator, 2026-12-15, on Wikipedia's rebuild: "drop any embedding not
+    fitting the smart embedding profile if it requires rebuild effort, it
+    will belong anyway to an outdated entry". A declined document whose
+    content moved loses its vectors with every stale one, and keeps its
+    DECLINED mark — before, the reset wrote 0 over it and the encoder would
+    embed it unless the selection's pass ran again first. A declined one
+    whose content did not move keeps its vectors: that costs nothing. The
+    dry run counts the two kinds of reset apart."""
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    revised_declined, revised_embedded, unchanged_declined = uids[0], uids[1], uids[2]
+    for uid in (revised_declined, revised_embedded):
+        _revise(corpus_dir, uid)
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("UPDATE documents SET mtime=mtime+1 WHERE uid IN (?, ?)", (revised_declined, revised_embedded))
+        con.execute("UPDATE documents SET embed_done=-1 WHERE uid IN (?, ?)", (revised_declined, unchanged_declined))
+        con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (revised_embedded,))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+
+    said: list[str] = []
+    dry = carry.reconcile(root, "old", "re", apply=False, log=said.append)
+    assert (dry["reset"], dry["reset_embedded"], dry["reset_declined"]) == (2, 1, 1), dry
+    assert any("1 declined by the embed selection would lose any vectors" in m for m in said), said
+    out = carry.reconcile(root, "old", "re", window=1, log=quiet)
+    assert (out["reset"], out["reset_declined"], out["kept"]) == (2, 1, len(uids) - 2), out
+    con = db.connect(coll)
+    try:
+        marks = dict(con.execute("SELECT uid, embed_done FROM documents").fetchall())
+    finally:
+        con.close()
+    assert (marks[revised_declined], marks[revised_embedded], marks[unchanged_declined]) == (-1, 0, -1)
+    left = set(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    assert left == {c for c in ids if not c.startswith((revised_declined + ":", revised_embedded + ":"))}
+    assert any(c.startswith(unchanged_declined + ":") for c in left), "unchanged: its vectors stay"
+
+
 def test_reconcile_drops_the_vectors_of_a_book_the_rebuild_refused(pair, corpus_dir):
     """pg673 on gutenberg's parser-10 re-mint: refused at the rebuild (its
     encoding declared broken), so the target holds no record of it, and the
