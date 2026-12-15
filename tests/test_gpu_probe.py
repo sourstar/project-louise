@@ -104,6 +104,12 @@ def proc(tmp_path, monkeypatch) -> Path:
     return proc
 
 
+@pytest.fixture(autouse=True)
+def no_walk_yet(monkeypatch):
+    """Every test starts before the first walk (`gp._walked` restored after)."""
+    monkeypatch.setattr(gp, "_walked", None)
+
+
 # ---------------------------------------------------------------- fdinfo
 
 def test_fdinfo_prefers_resident_and_reads_every_unit():
@@ -591,3 +597,122 @@ def test_a_gpu_clients_parents_are_read_in_its_own_namespace(proc):
     assert gp.ns_ancestors(proc / "9317") == (4730, 4729, 7), "stops at the host's process"
     assert gp.ns_ancestors(proc / "9000") == (), "outside a container, its parent is init"
     assert gp.ns_ancestors(proc / "424242") == (), "gone: nothing"
+
+
+# ---------------------------------------------------------------- the walk
+# The node, 2026-12-15: GET /gpu took ~1.05 s at rest walking 1,491 processes'
+# 10,909 descriptors to find six that hold the card, against the worker's 1.5 s
+# bound; busy minutes passed it and the room check read "the card cannot be
+# read". The walk runs once per WALK_S; a reading opens what it cannot settle.
+
+def _opened(monkeypatch) -> list[int]:
+    """The pids whose descriptors are listed from here on."""
+    seen: list[int] = []
+    real = os.listdir
+
+    def listdir(path):
+        if Path(path).name == "fd":
+            seen.append(int(Path(path).parent.name))
+        return real(path)
+    monkeypatch.setattr(gp.os, "listdir", listdir)
+    return seen
+
+
+def test_after_a_walk_a_reading_opens_only_the_holders_and_the_new(proc, monkeypatch):
+    before = gp.scan()
+    w = gp.walk()
+    assert w.dri == {9317, 978631, 1034812, 555}, "sshd holds no /dev/dri; 555 holds one, empty"
+    opened = _opened(monkeypatch)
+    assert gp.scan() == before, "the same answer"
+    assert sorted(opened) == [555, 9317, 978631, 1034812], "sshd (777) not opened"
+    # a process started since the walk is opened by every reading — a model
+    # server among them shows at once
+    _process(proc, 888, ["/usr/bin/sleep"], "0::/", {"3": ("socket:[1]", "pos:\t0\n")})
+    _process(proc, 999, ["/app/llama-server", "-m", "/models/new.gguf"], "0::/",
+             {"3": ("/dev/dri/renderD128", xe_fdinfo(5, 1024))})
+    opened.clear()
+    assert 999 in {p.pid for p in gp.scan()[PDEV]}
+    assert sorted(opened) == [555, 888, 999, 9317, 978631, 1034812]
+
+
+def test_an_old_process_that_opens_the_card_shows_from_the_next_walk(proc):
+    gp.walk()
+    os.symlink("/dev/dri/renderD128", proc / "777" / "fd" / "4")
+    (proc / "777" / "fdinfo" / "4").write_text(xe_fdinfo(11, 2048))
+    assert 777 not in {p.pid for p in gp.scan()[PDEV]}, "within WALK_S: the bound"
+    gp.walk()
+    assert 777 in {p.pid for p in gp.scan()[PDEV]}
+
+
+def test_a_new_process_is_read_for_its_first_walks_then_left_to_the_walk(proc, monkeypatch):
+    gp.walk()                               # the baseline: nothing in it is new
+    _process(proc, 888, ["/usr/bin/llama-server"], "0::/", {"3": ("socket:[1]", "pos:\t0\n")})
+    for _ in range(gp.YOUNG_WALKS):
+        w = gp.walk()
+        assert gp.to_read(["888"]) == ["888"], f"young after {w.listed[888]} walks"
+    # a model server opens the card a few seconds after it starts, when asked
+    # to load: a walk between the two must not hide it
+    os.symlink("/dev/dri/renderD128", proc / "888" / "fd" / "4")
+    (proc / "888" / "fdinfo" / "4").write_text(xe_fdinfo(12, 4096))
+    assert 888 in {p.pid for p in gp.scan()[PDEV]}
+    os.unlink(proc / "888" / "fd" / "4")
+    w = gp.walk()
+    assert w.listed[888] == gp.YOUNG_WALKS + 1 and gp.to_read(["888"]) == []
+
+
+def test_before_any_walk_or_after_a_stale_one_every_process_is_opened(proc, monkeypatch):
+    from dataclasses import replace
+    opened = _opened(monkeypatch)
+    gp.scan()
+    assert 777 in opened, "no walk yet: everything, as before the walk existed"
+    monkeypatch.setattr(gp.os, "listdir", os.listdir)
+    w = gp.walk()
+    monkeypatch.setattr(gp, "_walked", replace(w, at=w.at - gp.STALE_S - 1))
+    opened = _opened(monkeypatch)
+    gp.scan()
+    assert 777 in opened, "a walk past STALE_S is not trusted"
+
+
+def test_a_process_refused_by_the_walk_is_still_counted_refused(proc, monkeypatch):
+    real_listdir, real_read = os.listdir, Path.read_text
+
+    def listdir(path):
+        if str(path).endswith(os.path.join("978631", "fd")):
+            raise PermissionError(13, "Permission denied")
+        return real_listdir(path)
+
+    def read_text(self, *a, **k):
+        if "fdinfo" in str(self) and "1034812" in str(self):
+            raise PermissionError(13, "Permission denied")
+        return real_read(self, *a, **k)
+    monkeypatch.setattr(gp.os, "listdir", listdir)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert 978631 in gp.walk().dri, "refused: read, and counted, by every reading"
+    denied: list[int] = []
+    assert [p.pid for p in gp.scan(denied)[PDEV]] == [9317]
+    assert sorted(denied) == [978631, 1034812]
+
+
+def test_the_busy_sampler_opens_what_the_walk_leaves_it(proc, monkeypatch):
+    from app import gpu_busy
+    full = gpu_busy.drm_files(proc, gp.holder)
+    gp.walk()
+    opened = _opened(monkeypatch)
+    narrowed = gpu_busy.drm_files(proc, gp.holder, select=gp.to_read)
+    assert sorted(narrowed, key=str) == sorted(full, key=str)
+    assert 777 not in opened
+
+
+def test_the_walker_walks_on_a_beat_and_outlives_a_failed_walk(monkeypatch, capsys):
+    stop, calls = threading.Event(), []
+
+    def walk():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("gone")
+        if len(calls) == 3:
+            stop.set()
+    monkeypatch.setattr(gp, "walk", walk)
+    gp.walker(stop, every_s=0.0)
+    assert len(calls) == 3
+    assert "walk failed: OSError: gone" in capsys.readouterr().err
