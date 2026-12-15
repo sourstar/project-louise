@@ -21,12 +21,13 @@ ENGINE = {"name": "llama.cpp", "build": "b1", "variant": "sycl", "image": "sha25
           "args": ["llama-server"], "env": {"GGML_SYCL_ENABLE_DNN": "0"}, "device": "B70"}
 
 
-@pytest.mark.parametrize("recipe", ["legi-recipe.toml", "met-recipe.toml", "eurlex5-recipe.toml",
-                                    "neuris-recipe.toml"])
+@pytest.mark.parametrize("recipe", ["legi-recipe.toml", "eurlex5-recipe.toml", "neuris-recipe.toml"])
 def test_the_default_is_the_space_the_legal_collections_run(recipe):
     """Normattiva was made into legi_F's space (`--space-from legi`, case J),
-    as NeuRIS and EUR-Lex5 were; met took the same block. The default is that
-    block byte for byte, the tolerance aside (measured by `new`, never typed)."""
+    as NeuRIS and EUR-Lex5 were; met took the same block (and from
+    2026-12-15 states none: the default is given it, with its figures side —
+    `test_the_museum_recipes_state_no_space`). The default is that block byte
+    for byte, the tolerance aside (measured by `new`, never typed)."""
     with open(ROOT / "docs" / "notes" / recipe, "rb") as f:
         space = tomllib.load(f)["space"]
     assert default_space.is_default(space), recipe
@@ -131,3 +132,15 @@ def test_a_recipe_stating_its_space_gets_no_figures_side_added():
     assert default_space.apply(own) is None and own["space"] == {"dim": 768}
     copied: dict = {"record_line": 3}
     assert default_space.apply(copied, space_from="met") is None and "space" not in copied
+
+
+@pytest.mark.parametrize("recipe", ["met-recipe.toml", "louvre-recipe.toml"])
+def test_the_museum_recipes_state_no_space_and_take_the_default_with_its_figures_side(recipe):
+    """Their records carry figures (line 3) and they state no [space]: `new`
+    gives each the default and the platform's figures side, typed nowhere
+    (RULE 2, D8)."""
+    with open(ROOT / "docs" / "notes" / recipe, "rb") as f:
+        r = tomllib.load(f)
+    assert "space" not in r and r["record_line"] == 3
+    assert "figures side" in (default_space.apply(r) or "")
+    assert r["space"]["figures"] == default_space.FIGURES and default_space.is_default(r["space"])
