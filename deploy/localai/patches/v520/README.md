@@ -676,3 +676,29 @@ projector, pooling mean, three PNGs after `"passage: "`: every vector byte-ident
 on the same build and files, and to a second request; the refusals answer as above, and the model's bytes are the
 same after them. Not done here: Nemotron-3-Embed-1B with 3.5-Embed's projector (#93's files, on the node), the card.
 Swapping engines and any new model entry need the operator's own word.
+
+## The CPU variants from the patched tree (`engine-520-figures-cpu`, 2026-12-15)
+
+`engine-520-figures-mtmd` (`bec12474de55`, live on the card) plus `0062` (#232: its CPU twin segfaulted loading
+bge-m3 and was rolled back). LocalAI's `cpu-variants` stage built `libggml-cpu-*.so` from the unpatched `7c02357`,
+while `libggml-base`, `libllama` and `grpc-server` come from the tree `prepare.sh` patches. Inner `1015`/`1023` add
+`park`/`unpark` to `ggml_backend_buffer_i`, which `ggml_backend_buffer` embeds by value: an unpatched variant reads
+`buft` 16 bytes off, takes `CPU_REPACK` for an F16 `token_embd` and faults in
+`ggml_backend_cpu_repack_buffer_set_tensor` (the node's gdb: `"token_embd.weight"` at `$rbx+0x100`). `0061`'s
+readahead in `ggml-cpu.c` was missing from every engine's variants for the same reason. The SYCL engine ships the same
+variants (its `token_embd` lands in SYCL host memory, so it did not fault): both twins change.
+
+| | base | patches | engine name |
+|---|---|---|---|
+| figure engine, CPU variants patched (`../staged/engine-520-figures-cpu.series`) | the same | mtmd + 0062 | `771df3f8b1a0` (cpu and sycl_f16) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0062` | — | `backend/cpp/llama-cpp/apply-patches.sh <src> <patches dir>`: `prepare.sh`'s loop (name order, `patch -p1`), now one script that `prepare.sh` calls; the `cpu-variants` stage mounts it and `patches/` and passes them to `llama-cpp-cpu-variants.sh` (as `Dockerfile.bonsai` does); the toolchain installs `patch`; the variants script writes `PATCHES` (sha256 of the `*.patch` files in name order, `none` without any) and `llama-cpp-cpu-all` refuses `CPU_VARIANTS_DIR` whose `PATCHES` is not that of its own `patches/`, beside the `LLAMA_VERSION` test |
+
+Checked here: the series applies to `238b1cbd` (57 commits, tree `a3d0d10f`). `apply-patches.sh` on a fresh `7c02357`
+applies the 80 inner patches and gives the same `ggml/src/ggml-cpu` and `ggml-backend-impl.h` as `prepare.sh`; the
+variants' digest and the compile step's agree (`ce1c79f4…` for the 80), and the compile step refuses another or a
+missing one. With `llama-embedding` and the patched libraries, bge-m3 F16 (`--pooling cls -c 512`): the patched
+`zen4` variant embeds (exit 0), the unpatched one exits 139 at the frame above. Not done here: the image builds,
+the twins' gates (a new engine name: invariant 12). Swapping engines needs the operator's own word.

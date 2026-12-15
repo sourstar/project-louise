@@ -136,6 +136,38 @@ Expect `degraded`: step 5's count, left as they are, vectors kept. The twins are
 
 Report the numbers.
 
+*Done 2026-12-15 21:06:56Z, exit 0, last rowid 103,087,063 (München). Every count equals the dry run's:*
+
+| kept | reset | reset_declined | rehashed | rederived | degraded |
+|---:|---:|---:|---:|---:|---:|
+| 30,865,510 | 22,506,939 | 157,945 | 22,326,962 | 22,506,939 | 21,877,657 |
+
+*Speed.* The first build ran at 2,033 rowids/s and 52 resets/s. That projected about 30 h, with ~94 % of the
+resets at rowid ≥ 80 M. A 60 s py-spy put 92 % of the time in the two tantivy commits paid per 500-rowid window:
+`catalog.delete_rows` 65 % and `fts.delete_books` 27 %.
+
+`reconcile-speed` (b505e982, live in dc1f5b2 at 20:27Z) closes a window at 20,000 rowids or 5,000 changed documents.
+It also deletes up to 5,000 Lance ids at a time. After it:
+
+| Region | Rowids/s | Resets/s |
+|---|---:|---:|
+| Sparse (46.6 → 81.1 M) | 57,436 | 570 |
+| Dense (82.0 → 83.5 M) | 15,833 | 15,833 (every row reset) |
+
+The run from cursor 41.66 M to the end took 38 min. The second py-spy, at 82 M:
+
+| Frame | Share |
+|---|---:|
+| The window's read of its rows | 28.9 % |
+| COMMIT | 17.6 % |
+| Mark UPDATE | 11.6 % |
+| `withdraw_many` | 11.3 % |
+| `catalog.delete_rows` | 5 % |
+| `fts.delete_books` | 5 % |
+| Lance | not visible |
+
+What is left is the pass's own reading and writing.
+
 **8. (S) The checks, before use:**
 
 ```bash
@@ -145,10 +177,36 @@ louise hold check wikipedia.next --checks roots,records,chunks,records-vs-origin
 
 Also check one record with a table by hand: the third form ("Column: value; …").
 
-**9. (S) wikipedia-articles follows:** as in [wikipedia-page-origin.md](wikipedia-page-origin.md) step 8.
-- Export the claims, then `create annotations --annotates wikipedia.next … --dry-run`.
-- A claim on a degraded archive uid no longer resolves to a record, since its page has a dump id now. If the dry
-  run refuses for that, re-derive instead: `louise hold annotations derive wikipedia-articles.next`.
+**9. (S) wikipedia-articles follows:** its claims are the method's own, run against wikipedia.next.
+
+```bash
+python -m tools.annotations_from_wikipedia wikipedia.next --count
+python -m tools.annotations_from_wikipedia wikipedia.next --out /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl --dry-run
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold config apply wikipedia-articles.next --set method=wikipedia-versions
+louise hold annotations derive wikipedia-articles.next --dry-run    # "not due", pinned to wikipedia.next 2026-11
+```
+
+- Why not the exported claims (corrected 2026-12-15, twice). Without `--repin` the dry run refused at line 439, a
+  pin to text parser 7 moved. With `--repin` it refused 21,755,889 ends. Every end shown was an archive uid
+  (`wikipedia:79599`, `wikipedia:10000000001`, …) that step 5 degraded for its dump twin. The records build leaves
+  those pages out, so no snapshot of wikipedia.next holds them. The method, run again, claims the twins instead.
+- The method could not run on main between 548f039c (2026-12-14) and `wiki-versions-held`.
+  `wiki_versions.from_manifest` called a reader `embed_select` no longer has. Its reader now leaves out every
+  degraded document (`wiki_versions.held_documents`).
+- No `--repin` is needed: the method's claims carry no pins, and `create` pins each one against 2026-11.
+- The twins have no length yet, because only the text index writes `tokens` (10b). An item whose versions are not
+  measured shows English, the method's rule for an unknown length. Once the text index has nothing left, run the
+  method again and `louise hold annotations update wikipedia-articles --claims <its output>`. That update is the
+  collection's next snapshot (one update a period).
+- If the dry run still refuses for ends the snapshot does not hold, stop and report its count and first eight.
+  Nothing is written.
+- The export of the old claims (/data/tmp) is no longer used. Deleting it is the operator's yes, with its size.
 
 **10. (S, the operator's yes with sizes) Forget, then take the names:**
 
