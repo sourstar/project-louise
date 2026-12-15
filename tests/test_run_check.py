@@ -781,8 +781,8 @@ def test_a_re_check_the_card_refused_makes_room_and_asks_once_more(node, endpoin
     assert run_check.recheck(root, "gutenberg", codex, collections_mod.recipe_for(collection), R2,
                              role="query", key=KEY, log=said.append) is True
     assert left["n"] == 0, "the card refused the first request"
-    assert asked == [("medcpt-query", "a re-check", [("http://encoder:30437", "chat")])], \
-        "room asked once, for the refused side, the question's models kept"
+    assert asked == [("medcpt-query", "a re-check", [])], \
+        "room asked once, for the refused side; a re-check has no question's models to keep (#228)"
     assert run_check.rechecked(codex, "query", R2, body), "marked: the web relies on it"
     assert any("room made, its sample asked once more" in m for m in said), said
     assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists()
