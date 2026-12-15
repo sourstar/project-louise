@@ -43,7 +43,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
-import re
 import io
 import json
 import math
@@ -924,23 +923,6 @@ def served_yaml(answer: dict[str, Any]) -> bytes:
     return config.encode("utf-8")
 
 
-#: `parallel:<n>` in a model file's options, a JSON string or a YAML scalar
-_PARALLEL = re.compile(r"(?<![\w-])parallel:\d+")
-
-
-def slots_neutral(text: bytes) -> bytes:
-    """THE SLOTS ARE THE RUN'S, NOT THE METHOD'S (operator, 2026-12-14: "Make
-    the describer read several figures at once"; amendment to 09 §9.3
-    `step_of.method.config`, docs/notes/describer-slots.md): the model file is
-    pinned with its `parallel:<n>` read as `parallel:1`, so a held Codex pinned
-    at one slot stays pinned, byte for byte, when the file runs more. Whether
-    the readings are the same at n slots is not assumed: the read gate
-    measures it at the run's own slots (03 §3.2 `read-gate`, "at the
-    producer's own batch and slots"), and the stage asks no more at once than
-    the passing gate measured."""
-    return _PARALLEL.sub("parallel:1", text.decode("utf-8")).encode("utf-8")
-
-
 def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = None
                   ) -> Callable[[], str]:
     """`config_digest` over the describer's model file AS THE NODE SERVES IT
@@ -956,7 +938,7 @@ def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = N
             raise DescribeError(f"the model server could not be asked: {type(e).__name__}: {e}") from e
         if r.status_code != 200:
             raise DescribeError(f"the model server answered HTTP {r.status_code} for {model}'s file")
-        return "sha256:" + hashlib.sha256(slots_neutral(served_yaml(r.json()))).hexdigest()
+        return "sha256:" + hashlib.sha256(served_yaml(r.json())).hexdigest()
     return digest
 
 

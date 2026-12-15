@@ -378,21 +378,3 @@ def test_a_reading_names_her_slice_and_an_object_going_on_view_is_carried_to_it(
     doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
     from app.pack import slicing
     assert slicing.slice_of(slicing.scheme_for("step"), doc, 0) == "view=on/photo=first"
-
-
-def test_the_pin_reads_the_files_slots_as_one_and_nothing_else_moves():
-    """09 §9.3 `step_of.method.config`, amended 2026-12-14
-    (docs/notes/describer-slots.md): a held Codex pinned at `parallel:1` stays
-    pinned when the file runs 4 slots; any other byte still moves the pin."""
-    one = b'{"options": ["use_jinja:true", "parallel:1", "cache_ram:0"]}'
-    four = b'{"options": ["use_jinja:true", "parallel:4", "cache_ram:0"]}'
-    assert d.slots_neutral(four) == one and d.slots_neutral(one) == one
-    assert d.slots_neutral(b'options: [parallel:12, cache_ram:0]') == b'options: [parallel:1, cache_ram:0]'
-    assert d.slots_neutral(b'"cache_ram:1"') == b'"cache_ram:1"'
-    assert d.slots_neutral(b'"no-parallel:3"') == b'"no-parallel:3"', "only the option itself"
-
-    def get(text):
-        return lambda url, timeout: SimpleNamespace(status_code=200, json=lambda: {"config": text})
-    assert d.served_digest("http://m", "x", get=get(four.decode()))() == \
-        d.served_digest("http://m", "x", get=get(one.decode()))() == \
-        "sha256:" + hashlib.sha256(one).hexdigest()

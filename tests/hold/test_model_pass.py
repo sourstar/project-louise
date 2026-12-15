@@ -4,7 +4,6 @@ asked (R5), a question first (R1), and idle when nothing is left (rule 6)."""
 from __future__ import annotations
 
 import threading
-import time
 from types import SimpleNamespace
 
 from app import sched as sched_mod
@@ -285,71 +284,3 @@ def test_a_producer_that_fails_its_walk_still_ends_its_turn():
     except OSError:
         pass
     assert p.ended == 1
-
-
-# --------------------------------------------------------------------------
-# several units at once (`slots`; 2026-12-14, docs/notes/describer-slots.md)
-
-def _slow_asks(n_slots):
-    """An ask that waits until `n_slots` are in flight together (or 2 s), and
-    records the most in flight at once."""
-    lock = threading.Lock()
-    state = {"now": 0, "most": 0}
-    full = threading.Barrier(n_slots, timeout=2)
-
-    def ask(unit, cancelled):
-        with lock:
-            state["now"] += 1
-            state["most"] = max(state["most"], state["now"])
-        try:
-            full.wait()
-        except threading.BrokenBarrierError:
-            pass
-        # later units answer FIRST: the commits must still come in order
-        time.sleep(0.05 * (10 - unit % 10) / 10)
-        with lock:
-            state["now"] -= 1
-        return f"a{unit}"
-    return ask, state
-
-
-def test_slots_ask_several_at_once_and_commit_in_the_order_given():
-    ask, state = _slow_asks(3)
-    p = Fake([1, 3, 5, 7, 9, 11], ask=ask)
-    p.slots = 3
-    r, spent = _turn(p)
-    assert r.asked == 6 and state["most"] == 3, "three asked at once"
-    assert [u for u, _, _ in p.committed] == [1, 3, 5, 7, 9, 11], "committed in next's order"
-    assert len([e for e in p.events if e == ("check", False)]) == 6, "a check after each unit (R4)"
-
-
-def test_a_unit_without_the_model_waits_for_those_in_flight():
-    ask, _ = _slow_asks(2)
-    p = Fake([1, 3, 4, 5], ask=ask)
-    p.slots = 2
-    _turn(p)
-    order = [e for e in p.events if e[0] == "commit"]
-    assert order == [("commit", 1), ("commit", 3), ("commit", 5)]
-    assert p.settled == [4]
-
-
-def test_a_deferral_writes_what_landed_before_it_and_gives_back_the_rest():
-    ask, _ = _slow_asks(2)
-    p = Fake([1, 3, 5, 7], ask=ask, checks=["t", "t", "moved", "moved", "moved"])
-    p.slots = 2
-    r, _ = _turn(p)
-    assert r.deferred and [u for u, _, _ in p.committed] == [1]
-    assert p.back[:2] == [3, 5], "the units not written are given again first, in order"
-
-
-def test_a_stop_lets_the_asks_in_flight_land():
-    ask, _ = _slow_asks(2)
-    stopped = {"n": 0}
-
-    def stop():
-        stopped["n"] += 1
-        return stopped["n"] > 2
-    p = Fake([1, 3, 5, 7], ask=ask)
-    p.slots = 2
-    r, _ = _turn(p, stop=stop)
-    assert r.stopped and [u for u, _, _ in p.committed] == [1, 3]
