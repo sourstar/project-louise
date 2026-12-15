@@ -1,0 +1,185 @@
+From 55baf27b6c1f6d79d8b831ecb199b232d2821bda Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 09:00:00 +0000
+Subject: [PATCH] fix(llama-cpp): the CPU variants are built from the patched
+ tree
+
+The cpu-variants stage built libggml-cpu-*.so from the unpatched llama.cpp
+commit, while libggml-base, libllama and grpc-server come from the tree
+prepare.sh patches. 1015-park-weights (and 1023) append park/unpark to
+ggml_backend_buffer_i, which ggml_backend_buffer embeds by value, so buft,
+context and size move by 16 bytes. An unpatched variant reads buft at the
+old offset: for the size-0 buffer extra_buffer_type probing makes it gets
+NULL, sees no extra buffer type, picks CPU_REPACK for an F16 token_embd,
+whose init_tensor leaves extra NULL, and set_tensor faults at 0:
+
+  #0 ggml_backend_cpu_repack_buffer_set_tensor
+  #1 llama_model_loader::load_all_data   ("token_embd.weight")
+
+Reproduced with llama-embedding on bge-m3 F16: the patched base with the
+patched zen4 variant embeds (exit 0); with the unpatched zen4 variant it
+exits 139 at that frame. 0061-fit-auto's ggml-cpu readahead was missing
+from the variants for the same reason.
+
+- apply-patches.sh <src> <patches dir>: the loop prepare.sh ran, now one
+  script for both trees (patch -p1, name order).
+- Dockerfile.llama-cpp: the cpu-variants stage mounts it and patches/ and
+  passes them to llama-cpp-cpu-variants.sh, as Dockerfile.bonsai does.
+- cpu-variants-toolchain.sh installs patch.
+- llama-cpp-cpu-variants.sh writes PATCHES, the sha256 of the *.patch files
+  in name order ("none" without any); llama-cpp-cpu-all refuses
+  CPU_VARIANTS_DIR whose PATCHES is not its own patches/' digest, beside the
+  LLAMA_VERSION check.
+---
+ .docker/cpu-variants-toolchain.sh      |  2 +-
+ .docker/llama-cpp-cpu-variants.sh      |  8 ++++++++
+ backend/Dockerfile.llama-cpp           |  9 ++++++++-
+ backend/cpp/llama-cpp/Makefile         |  1 +
+ backend/cpp/llama-cpp/PATCHES.md       |  7 ++++++-
+ backend/cpp/llama-cpp/apply-patches.sh | 28 ++++++++++++++++++++++++++
+ backend/cpp/llama-cpp/prepare.sh       |  9 ++-------
+ 7 files changed, 54 insertions(+), 10 deletions(-)
+ create mode 100755 backend/cpp/llama-cpp/apply-patches.sh
+
+diff --git a/.docker/cpu-variants-toolchain.sh b/.docker/cpu-variants-toolchain.sh
+index 52c4ab5..055cfee 100755
+--- a/.docker/cpu-variants-toolchain.sh
++++ b/.docker/cpu-variants-toolchain.sh
+@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
+ sh "$here/apt-mirror" || true
+ sh "$here/apt-mirror" apt-get update -qq
+ sh "$here/apt-mirror" apt-get install -y --no-install-recommends \
+-  ca-certificates curl gpg git cmake make ccache binutils
++  ca-certificates curl gpg git cmake make ccache binutils patch
+ 
+ if [ "${TARGETARCH}" = "arm64" ]; then
+   gcc_version=14
+diff --git a/.docker/llama-cpp-cpu-variants.sh b/.docker/llama-cpp-cpu-variants.sh
+index 8276f9f..d86a429 100755
+--- a/.docker/llama-cpp-cpu-variants.sh
++++ b/.docker/llama-cpp-cpu-variants.sh
+@@ -66,6 +66,14 @@ cmake --build build --config Release -j "$(nproc)" --target ggml
+ 
+ cp -av build/bin/libggml-cpu-*.so "$out"/
+ echo "$version" > "$out/LLAMA_VERSION"
++# The patches the variants were built with, as the sha256 of the *.patch files
++# concatenated in name order ("none" without any), so the compile step can refuse
++# variants built from other sources than its own tree.
++patches_digest=none
++if [ -n "$patch_script" ] && compgen -G "$patches_dir/*.patch" > /dev/null; then
++  patches_digest=$(cat "$patches_dir"/*.patch | sha256sum | cut -d' ' -f1)
++fi
++echo "$patches_digest" > "$out/PATCHES"
+ 
+ # The package runs on the loader and libc bundled from the GPU builder image (for
+ # example Ubuntu 22.04 on JetPack), which can be older than this stage. A variant that
+diff --git a/backend/Dockerfile.llama-cpp b/backend/Dockerfile.llama-cpp
+index 5fc0800..edeae7d 100644
+--- a/backend/Dockerfile.llama-cpp
++++ b/backend/Dockerfile.llama-cpp
+@@ -46,10 +46,17 @@ RUN --mount=type=bind,source=.docker/apt-mirror.sh,target=/usr/local/sbin/apt-mi
+     sh /usr/local/sbin/cpu-variants-toolchain.sh
+ 
+ ENV CC=/usr/local/bin/gcc CXX=/usr/local/bin/g++
++# The variants are built from the patched tree, as grpc-server and the GPU backend are
++# (prepare.sh): libggml-base is patched, and a variant built from the unpatched commit
++# reads its structs at the wrong offsets (1015-park-weights; a segfault in
++# ggml_backend_cpu_repack_buffer_set_tensor at the first weight).
+ RUN --mount=type=bind,source=.docker/llama-cpp-cpu-variants.sh,target=/usr/local/sbin/cpu-variants.sh \
+     --mount=type=bind,source=backend/cpp/llama-cpp/Makefile,target=/usr/local/share/llama-cpp.Makefile \
++    --mount=type=bind,source=backend/cpp/llama-cpp/apply-patches.sh,target=/usr/local/share/llama-cpp/apply-patches.sh \
++    --mount=type=bind,source=backend/cpp/llama-cpp/patches,target=/usr/local/share/llama-cpp/patches \
+     --mount=type=cache,target=/root/.ccache,id=llama-cpp-cpu-variants-${TARGETARCH},sharing=locked \
+-    bash /usr/local/sbin/cpu-variants.sh /usr/local/share/llama-cpp.Makefile /out
++    bash /usr/local/sbin/cpu-variants.sh /usr/local/share/llama-cpp.Makefile /out \
++      /usr/local/share/llama-cpp/apply-patches.sh /usr/local/share/llama-cpp/patches
+ 
+ 
+ 
+diff --git a/backend/cpp/llama-cpp/Makefile b/backend/cpp/llama-cpp/Makefile
+index 016365b..eef913b 100644
+--- a/backend/cpp/llama-cpp/Makefile
++++ b/backend/cpp/llama-cpp/Makefile
+@@ -181,6 +181,7 @@ llama-cpp-cpu-all: llama.cpp
+ 	$(info ${GREEN}I llama-cpp build info:cpu-all-variants${RESET})
+ ifneq ($(strip $(CPU_VARIANTS_DIR)),)
+ 	test "$$(cat $(CPU_VARIANTS_DIR)/LLAMA_VERSION)" = "$(LLAMA_VERSION)" || { echo "CPU variants in $(CPU_VARIANTS_DIR) were built for another llama.cpp commit than $(LLAMA_VERSION)" >&2; exit 1; }
++	test "$$(cat $(CPU_VARIANTS_DIR)/PATCHES 2>/dev/null)" = "$$(if ls $(CURRENT_MAKEFILE_DIR)/patches/*.patch > /dev/null 2>&1; then cat $(CURRENT_MAKEFILE_DIR)/patches/*.patch | sha256sum | cut -d' ' -f1; else echo none; fi)" || { echo "CPU variants in $(CPU_VARIANTS_DIR) were built from other patches than $(CURRENT_MAKEFILE_DIR)/patches" >&2; exit 1; }
+ 	$(MAKE) SHARED_LIBS=ON EXTRA_CMAKE_ARGS="-DGGML_BACKEND_DL=ON -DGGML_CPU=OFF $(CPU_ALL_RPC_CMAKE_ARGS)" TARGET="--target grpc-server --target ggml $(CPU_ALL_RPC_TARGET)" VARIANT="llama-cpp-cpu-all-build" build-llama-cpp-grpc-server
+ else
+ 	$(MAKE) SHARED_LIBS=ON EXTRA_CMAKE_ARGS="-DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON $(CPU_ALL_RPC_CMAKE_ARGS)" TARGET="--target grpc-server --target ggml $(CPU_ALL_RPC_TARGET)" VARIANT="llama-cpp-cpu-all-build" build-llama-cpp-grpc-server
+diff --git a/backend/cpp/llama-cpp/PATCHES.md b/backend/cpp/llama-cpp/PATCHES.md
+index 4122b93..6477761 100644
+--- a/backend/cpp/llama-cpp/PATCHES.md
++++ b/backend/cpp/llama-cpp/PATCHES.md
+@@ -2,7 +2,12 @@
+ 
+ The llama-cpp backend builds the llama.cpp commit pinned in `Makefile`
+ (`LLAMA_VERSION`). `prepare.sh` applies every `patches/*.patch` file to that
+-checkout, in name order, before the build. A patch that does not apply stops
++checkout, in name order, before the build, through `apply-patches.sh`. The
++CPU variants (`libggml-cpu-*.so`, the `cpu-variants` stage of
++`Dockerfile.llama-cpp`) are built from a checkout patched by the same script,
++and `llama-cpp-cpu-all` refuses variants whose `PATCHES` digest is not that of
++this directory: a patch that changes a struct the CPU backend reads must reach
++the variants too. A patch that does not apply stops
+ the build, so a llama.cpp bump fails loudly on the bump pull request.
+ 
+ This file is for the maintainer who bumps llama.cpp and has to keep the
+diff --git a/backend/cpp/llama-cpp/apply-patches.sh b/backend/cpp/llama-cpp/apply-patches.sh
+new file mode 100755
+index 0000000..e73d516
+--- /dev/null
++++ b/backend/cpp/llama-cpp/apply-patches.sh
+@@ -0,0 +1,28 @@
++#!/bin/bash
++# Apply the `*.patch` files of a patches directory to a llama.cpp checkout, in name
++# order, with `patch -p1`. A patch that does not apply stops the build here.
++#
++# Usage: apply-patches.sh <llama.cpp checkout> <patches dir>
++#
++# prepare.sh runs it on the tree grpc-server and the GPU backend are built from, and
++# .docker/llama-cpp-cpu-variants.sh on the checkout the CPU variants (libggml-cpu-*.so)
++# are built from, so both see the same sources. They must: a patch can change a struct
++# that ggml's CPU backend reads (1015-park-weights adds park/unpark to
++# ggml_backend_buffer_i, which moves ggml_backend_buffer's buft and context by 16
++# bytes), and a variant built from the unpatched commit then reads the wrong fields of
++# every buffer the patched libggml-base hands it.
++set -euo pipefail
++
++if [[ $# -ne 2 ]]; then
++    echo "usage: $0 <llama.cpp checkout> <patches dir>" >&2
++    exit 2
++fi
++src=$1
++patches_dir=$2
++
++[[ -d "$patches_dir" ]] || exit 0
++for patch in "$patches_dir"/*.patch; do
++    [[ -e "$patch" ]] || continue
++    echo "Applying patch $patch"
++    patch -d "$src" -p1 < "$patch"
++done
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index e04a0c7..387786f 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -9,13 +9,8 @@ set -e
+ ## under set -e so a rejected patch aborts the build here, loudly, instead of
+ ## surfacing later as a confusing compile error. A missing or empty patches
+ ## dir is a no-op. Other files in the directory are not applied. See PATCHES.md.
+-if [ -d "patches" ]; then
+-    for patch in patches/*.patch; do
+-        [ -e "$patch" ] || continue
+-        echo "Applying patch $patch"
+-        patch -d llama.cpp/ -p1 < "$patch"
+-    done
+-fi
++## The CPU variants are patched by the same script (.docker/llama-cpp-cpu-variants.sh).
++bash apply-patches.sh llama.cpp patches
+ 
+ ## Paged serving policy (serving_policy.h). patches/0002-paged-serving.patch
+ ## includes it from tools/server/server-context.cpp, so it goes next to that
+-- 
+2.43.0
+
