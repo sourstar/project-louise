@@ -733,6 +733,82 @@ def test_a_re_check_answered_by_another_run_decides_nothing(node, endpoint):
     assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists()
 
 
+def _refusing(endpoint, monkeypatch, url: str, n: int) -> dict:
+    """The card refuses the next `n` requests to `url` memory, as LocalAI
+    says it (503 `no_room_on_device`, app/httpc.py `no_room`)."""
+    left = {"n": n}
+
+    def post(u, **kw):
+        if u.startswith(url) and left["n"] > 0:
+            left["n"] -= 1
+            return httpx.Response(503, request=httpx.Request("POST", u), json={"error": {
+                "code": 503, "type": "no_room_on_device",
+                "message": "Compute error: the device had no memory for this computation, "
+                           "try again later."}})
+        return endpoint.post(u, **kw)
+    monkeypatch.setattr(embeddings.httpc, "post", post)
+    return left
+
+
+def _room(monkeypatch, fits: bool) -> list:
+    from app import model_evict
+    asked: list = []
+
+    def room_for_refused(server, model, *, protect=(), asked_by="a question"):
+        asked.append((model, asked_by, sorted(protect)))
+        return model_evict.Outcome(fits, unloaded=("louise-describe-qwen3.6-35b-a3b",) if fits else ())
+    monkeypatch.setattr(model_evict, "room_for_refused", room_for_refused)
+    monkeypatch.setattr(model_evict, "question_models", lambda: [("http://encoder:30437", "chat")])
+    return asked
+
+
+def test_a_re_check_the_card_refused_makes_room_and_asks_once_more(node, endpoint, monkeypatch):
+    """2026-12-15, live: gutenberg's query run was re-checked at every settle
+    since the worker's start and the card refused it memory every time (503
+    `no_room_on_device`, the idle 35B describer on the card); nothing on the
+    path made room, and the collection's vector leg was withheld from every
+    search for over an hour. The operator's rule for a refusal (2026-11-29,
+    "B"): Louise unloads its own least recently used idle model, then asks
+    ONCE more — the re-check too."""
+    root, collection, codex = node
+    endpoint.by_url[QUERY_URL] = R2
+    assert backend_gate.embed_allowed(db.connect(collection), collection) is True
+    body, = statements_kept(root, "query")
+    run_check.reset_cache()                              # a new process: re-checked again
+    left = _refusing(endpoint, monkeypatch, QUERY_URL, 1)
+    asked = _room(monkeypatch, True)
+    said: list[str] = []
+    assert run_check.recheck(root, "gutenberg", codex, collections_mod.recipe_for(collection), R2,
+                             role="query", key=KEY, log=said.append) is True
+    assert left["n"] == 0, "the card refused the first request"
+    assert asked == [("medcpt-query", "a re-check", [("http://encoder:30437", "chat")])], \
+        "room asked once, for the refused side, the question's models kept"
+    assert run_check.rechecked(codex, "query", R2, body), "marked: the web relies on it"
+    assert any("room made, its sample asked once more" in m for m in said), said
+    assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists()
+
+
+@pytest.mark.parametrize("fits, refusals", [(False, 1), (True, 2)])
+def test_a_re_check_refused_with_no_room_made_or_twice_is_deferred(node, endpoint, monkeypatch,
+                                                                    fits, refusals):
+    """No room made, or the card refusing the second asking too: a deferral
+    (GateDeferred), nothing set aside and nothing marked, asked again at the
+    next settle — as before; never asked a third time."""
+    root, collection, codex = node
+    endpoint.by_url[QUERY_URL] = R2
+    assert backend_gate.embed_allowed(db.connect(collection), collection) is True
+    body, = statements_kept(root, "query")
+    run_check.reset_cache()
+    left = _refusing(endpoint, monkeypatch, QUERY_URL, refusals)
+    asked = _room(monkeypatch, fits)
+    with pytest.raises(emb.GateDeferred, match="EndpointNoRoom"):
+        run_check.recheck(root, "gutenberg", codex, collections_mod.recipe_for(collection), R2,
+                          role="query", key=KEY)
+    assert left["n"] == 0 and len(asked) == 1
+    assert not run_check.rechecked(codex, "query", R2, body)
+    assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists()
+
+
 def test_a_statement_whose_sample_is_not_the_quorum_does_not_hold(node, endpoint):
     root, collection, codex = node
     assert backend_gate.embed_allowed(db.connect(collection), collection) is True
