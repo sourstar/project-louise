@@ -540,6 +540,54 @@ def test_an_idle_hand_load_seen_before_gives_way_to_the_refused_model(card):
     assert out.fits and "louise-describe" in r.unloaded
 
 
+def test_a_question_s_pre_emption_is_not_undone_by_a_use_stamped_after_its_call(card):
+    """#228: a question's horizon is "now" when it was called, before the
+    card's reads; a model work stamped in between read "used more recently,
+    +1 s from the horizon" and kept what pre-emption gives way. A question
+    decides as of its decision; work keeps its horizon as given."""
+    r = card({"louise-describe": 22_700}, extra_mib=7_000)
+    _used(louise_describe=0)                                     # stamped at NOW, after the call's horizon
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW - 5, for_what="m", exclude=("m",),
+                                unload=True)
+    assert not out.fits and r.unloaded == [] and "used more recently" in out.why, "work: as before"
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW - 5, for_what="m", exclude=("m",),
+                                unload=True, preempt=True)
+    assert out.fits and r.unloaded == ["louise-describe"], "a question: as of its decision"
+
+
+def test_a_question_refused_its_memory_pre_empts_work_and_keeps_what_it_asked_for(card):
+    """#228: refused memory for its query (503 `no_room_on_device`), a
+    person's question made room from idle models only, and a describe pass's
+    busy 35B kept the card. Where THIS process's question asks, the refusal
+    pre-empts as its load does (operator, 2026-12-07: "the query should have
+    the highest priority"); its own busy reranker stays. Not a question (the
+    worker's re-check): the busy describer is left alone."""
+    from app.rage import dispatch
+    r = card({"louise-describe": 22_700, "louise-rerank": 3_300}, extra_mib=7_000,
+             cpu={"louise-describe": 95.0, "louise-rerank": 90.0})
+    _used(louise_rerank=0.01)
+    out = model_evict.room_for_refused(S, "vega-qwen3", asked_by="a re-check")
+    assert not out.fits and r.unloaded == [], "work: a busy model stays"
+    with dispatch.searching():
+        model_evict.question_asked(S, "louise-rerank")                  # the question's own reranker
+        out = model_evict.room_for_refused(S, "vega-qwen3")
+    assert out.fits and r.unloaded == ["louise-describe"], "the question pre-empts, its reranker stays"
+    assert model_evict.question_asked(S, None) is None, "the question over: nothing noted"
+
+
+def test_the_hand_record_forgets_a_model_only_once_it_is_unloaded(card):
+    """#228: the worker knows a model the web does not (`resident.current()`
+    is the worker's keeper's); the worker's reading dropped its hand entry, and
+    the web's next found it "first seen now" — the one moment it may not give
+    way. An entry is forgotten only once its model is no longer held."""
+    card({"louise-describe": 22_700})
+    model_evict.hand_use(S, ["louise-describe"], now=NOW - 600)         # the web: a hand load
+    model_evict.hand_use(S, [], now=NOW, held=["louise-describe"])      # the worker, where it is known
+    assert model_evict.hand_use(S, ["louise-describe"], now=NOW) == {(S, "louise-describe"): NOW - 600}
+    model_evict.hand_use(S, [], now=NOW, held=[])                       # unloaded: forgotten
+    assert model_evict.hand_use(S, ["louise-describe"], now=NOW + 5) == {(S, "louise-describe"): NOW + 5}
+
+
 def test_the_hand_record_is_written_through_the_writer_s_own_temporary_file(card, monkeypatch):
     """A name shared by two processes' beats let one rename the other's
     half-written file into place; unreadable, every hand load reads "first
