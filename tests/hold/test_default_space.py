@@ -99,3 +99,35 @@ def test_the_command_refuses_it_before_anything_is_asked_or_written(tmp_path, mo
     with pytest.raises(CodexError, match="default encoder, Nemotron"):
         louise.create_from(tmp_path, "gutenberg", {"descriptive": {}}, encoder="http://enc:1/upstream/m")
     assert not any(tmp_path.iterdir()), "nothing written"
+
+
+# ---- D8: the figures side where the records carry figures -------------------
+
+def test_records_without_figures_take_the_text_space_alone():
+    for recipe in ({}, {"record_line": 1}):
+        note = default_space.apply(recipe)
+        assert note and "figures" not in note
+        assert recipe["space"] == default_space.SPACE, "byte-identical for a plugin carrying no figures"
+
+
+@pytest.mark.parametrize("line", [2, 3])
+def test_records_carrying_figures_take_the_platforms_figures_side_and_say_so(line):
+    """D8 (docs/notes/figure-embeddings.md): `new` gives a line-2 or line-3
+    recipe stating no [space] the default AND the platform's figures side —
+    nothing to type (RULE 2), and the line it says names the side."""
+    recipe: dict = {"record_line": line}
+    note = default_space.apply(recipe)
+    assert note and "figures side" in note and default_space.FIGURES["projector"][:23] in note
+    assert recipe["space"]["figures"] == default_space.FIGURES
+    assert default_space.is_default(recipe["space"]), "still the default (D8)"
+    recipe["space"]["figures"]["engine"] = ENGINE
+    recipe["space"]["figures"]["calibration"]["set"] = "x"
+    assert "engine" not in default_space.FIGURES and default_space.FIGURES["calibration"]["set"] != "x", \
+        "a copy: one collection's figure engine never reaches the next one's default"
+
+
+def test_a_recipe_stating_its_space_gets_no_figures_side_added():
+    own = {"record_line": 3, "space": {"dim": 768}}
+    assert default_space.apply(own) is None and own["space"] == {"dim": 768}
+    copied: dict = {"record_line": 3}
+    assert default_space.apply(copied, space_from="met") is None and "space" not in copied

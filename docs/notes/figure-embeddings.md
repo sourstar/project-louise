@@ -356,8 +356,10 @@ VEGA tag form `image` (09's tag section).
   (U+E002), not EUR-Lex's U+001E, which XML cannot carry through akn.py's
   re-serialized tree. On the node (München, 2026-12-13, central directories
   read): 446 of 5,679 zips hold image members, 2,518 jpg (in 441) and 39 gif
-  (in 6); no png, svg, tif, bmp or webp, so every one decodes (no fault). Not yet: `hold collection new` giving the figures side by
-  itself (D8's 06 §6.6 amendment).
+  (in 6); no png, svg, tif, bmp or webp, so every one decodes (no fault). `hold collection new` giving the figures side by
+  itself (D8's 06 §6.6 amendment): built 2026-12-15 — `default_space.apply` adds `FIGURES` where the recipe's
+  `record_line` ≥ 2 and says so in its line; a recipe stating its own [space] is untouched (the Louvre's states
+  none, so it changes nothing; the Met's states one without a figures side).
 - 2026-12-14, Nemotron 3.5.1 (operator: "call it 3.5.1 because that is what it
   is, a bug fix of the 3.5"; "Rename inside, change the embedder under rule 1").
   The live text GGUF and the projector renamed inside by tools/gguf_rename.py
