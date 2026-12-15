@@ -174,17 +174,6 @@ class ReadProducer:
 
     # --------------------------------------------------------------- blocked
 
-    @property
-    def slots(self) -> int:
-        """Figures asked at once (`model_pass.run_turn`): the slots the PASSING
-        gate of this run measured — never more than were measured
-        (docs/notes/describer-slots.md); one before a gate is held."""
-        g = getattr(self, "_gate", None) or {}
-        try:
-            return max(1, int(g.get("slots") or 1)) if g.get("passed") else 1
-        except (TypeError, ValueError):
-            return 1
-
     def blocked(self) -> str | None:
         why = self._blocked()
         if why:

@@ -101,7 +101,7 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     # question): the gate measures that mode, and one unstreamed reading of the
     # first figure is held to the same bytes (`read_gate`'s `unstreamed`)
     verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, cancelled), reload,
-                            slots=step_create.slots_of(load.engine), unstreamed=describer.read)
+                            slots=step_create.slots_of(m["engine"]), unstreamed=describer.read)
     after = step_create.load_in_force(server, model, vega_url, get=get)
     if after.run_id != load.run_id:
         raise CodexError("the describer's load changed during the gate (another run answered "
