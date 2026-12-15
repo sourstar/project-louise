@@ -136,6 +136,38 @@ Expect `degraded`: step 5's count, left as they are, vectors kept. The twins are
 
 Report the numbers.
 
+*Done 2026-12-15 21:06:56Z, exit 0, last rowid 103,087,063 (München). Every count equals the dry run's:*
+
+| kept | reset | reset_declined | rehashed | rederived | degraded |
+|---:|---:|---:|---:|---:|---:|
+| 30,865,510 | 22,506,939 | 157,945 | 22,326,962 | 22,506,939 | 21,877,657 |
+
+*Speed.* The first build ran at 2,033 rowids/s and 52 resets/s. That projected about 30 h, with ~94 % of the
+resets at rowid ≥ 80 M. A 60 s py-spy put 92 % of the time in the two tantivy commits paid per 500-rowid window:
+`catalog.delete_rows` 65 % and `fts.delete_books` 27 %.
+
+`reconcile-speed` (b505e982, live in dc1f5b2 at 20:27Z) closes a window at 20,000 rowids or 5,000 changed documents.
+It also deletes up to 5,000 Lance ids at a time. After it:
+
+| Region | Rowids/s | Resets/s |
+|---|---:|---:|
+| Sparse (46.6 → 81.1 M) | 57,436 | 570 |
+| Dense (82.0 → 83.5 M) | 15,833 | 15,833 (every row reset) |
+
+The run from cursor 41.66 M to the end took 38 min. The second py-spy, at 82 M:
+
+| Frame | Share |
+|---|---:|
+| The window's read of its rows | 28.9 % |
+| COMMIT | 17.6 % |
+| Mark UPDATE | 11.6 % |
+| `withdraw_many` | 11.3 % |
+| `catalog.delete_rows` | 5 % |
+| `fts.delete_books` | 5 % |
+| Lance | not visible |
+
+What is left is the pass's own reading and writing.
+
 **8. (S) The checks, before use:**
 
 ```bash
