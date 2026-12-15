@@ -80,13 +80,22 @@ def test_the_card_names_the_weights_the_codex_labels(client, monkeypatch):
         ("served model: vega-nemotron-3-embed-1b", "embedder: Nemotron 3.5.1 Embed 1B")]
 
 
-def test_the_name_is_display_names_own_reading_of_the_label(isolated_config):
+def test_the_name_is_the_label_s_name_as_its_maker_writes_it(isolated_config):
     from app import display_names
     c = _labelled(collections_mod.default_collection(), NEMOTRON_351)
     recipe = replace(TEST_ENCODER, model="vega-nemotron-3-embed-1b")
-    assert web._embedder_tag(c, recipe)["name"] == " ".join(display_names.encoder_words(NEMOTRON_351))
+    assert web._embedder_tag(c, recipe)["name"] == display_names.encoder_name(NEMOTRON_351) == \
+        "Nemotron 3.5.1 Embed 1B"
     assert web._embedder_tag(_labelled(c, "Qwen/Qwen3-Embedding-8B (abc; Q8_0)"), recipe)["name"] == \
-        "Qwen3 Embedding 8B", "the organisation and the parenthesis are left out"
+        "Qwen3-Embedding-8B", "the organisation and the parenthesis are left out"
+    # München, 2026-12-15, the live cards: "bge m3" (case and hyphen lost) and
+    # "Qwen3 Embedding 4B Q4 K M · Q4_K_M" (the quantization twice)
+    assert web._embedder_tag(_labelled(c, "BAAI/bge-m3 (x; f16)"), recipe)["name"] == "bge-m3"
+    quantised = _with_engine_options(_labelled(c, "Qwen3-Embedding-4B-Q4_K_M (x)"),
+                                     {"Model": "Qwen3-Embedding-4B-Q4_K_M.gguf", "ModelFile": "${WEIGHTS}"})
+    assert web._embedder_tag(quantised, recipe) == {
+        "name": "Qwen3-Embedding-4B", "quant": "Q4_K_M", "served": "vega-nemotron-3-embed-1b"}
+    assert web._embedder_name(_labelled(c, "Q4_K_M"), "Q4_K_M") == "Q4_K_M", "never emptied"
     assert web._embedder_tag(_labelled(c, ""), recipe)["name"] == "nemotron-3-embed-1b", \
         "no label: the served name, without VeGa's prefix"
     assert web._embedder_tag(replace(c, codex=None), recipe)["name"] == "nemotron-3-embed-1b"
@@ -160,7 +169,7 @@ def test_the_card_shows_the_quantization_where_the_codex_states_it(client, monke
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [c])
     _served_as(monkeypatch, "vega-qwen3-embedding-4b")
     assert _tags(client.get("/admin/library").text) == [
-        ("served model: vega-qwen3-embedding-4b", "embedder: Qwen3 Embedding 4B · Q4_K_M")]
+        ("served model: vega-qwen3-embedding-4b", "embedder: Qwen3-Embedding-4B · Q4_K_M")]
 
 
 def test_the_template_draws_the_tag_from_the_shelf():
