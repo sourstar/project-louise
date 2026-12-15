@@ -885,7 +885,10 @@ the reranker (05 §5.6) and the chat model read, by the record's own year.
    block (none, for a collection in the default encoder's space: a
    recipe that states no `space` block, and copies none with
    `--space-from`, takes Nemotron's, which `hold collection new`
-   measures — 02 §2.4, *amended 2026-11-29*), the descriptive block, the work parameter, the validation
+   measures — 02 §2.4, *amended 2026-11-29* — and, where its records
+   carry figures (`record_line` 2 or 3), the platform's figures side
+   with it, its engine the node's figure load — docs/notes/
+   figure-embeddings.md D8, *amended 2026-12-15*), the descriptive block, the work parameter, the validation
    plan, the publication kind, and the archives this collection will
    draw vectors from, by id, which `create` expands into `credits` from
    the platform's registry (02 §2.7) — and any default it tightens; the
