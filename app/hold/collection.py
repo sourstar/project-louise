@@ -583,10 +583,8 @@ def create_from_recipe(root: Path, plugin: str, recipe: dict[str, Any], *,
 
     figure_vectors = figures_hash = None
     if figures is not None:
-        from .describer import resizer_name
         figure_vectors, figures_hash = cal.build_figure_member(
-            figure_set, embed_figures,
-            rule={"format": "png", "resizer": resizer_name(), **(figures.get("input") or {})},
+            figure_set, embed_figures, rule=template.figure_input(figures),
             normalise=bool(space.get("normalise")), dim=int(space["dim"]))
 
     codex = template.from_recipe(plugin, recipe, platform_image=platform_image,

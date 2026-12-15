@@ -187,3 +187,36 @@ def test_the_figure_reference_is_outside_space_id(tmp_path):
                    embed_figures=lambda p: [list(np.roll(v, 1)) for v in fake_embed_figures(p)])
     assert a.space.figures.calibration["vectors"] != b.space.figures.calibration["vectors"]
     assert a.space_id == b.space_id and a.collection_id != b.collection_id
+
+
+def test_a_known_image_embedder_gives_its_own_input_to_codex_and_reference(tmp_path):
+    """RULE 2 and the operator's 2026-12-15 rule: a recipe naming Nemotron
+    3.5.1's projector and no input gets the embedder's own — bicubic straight
+    to its grid at 1,120 — in the Codex, and the figure reference is built
+    from the same rule (the gate compares like with like)."""
+    from app.hold import image_embedders
+    nem = image_embedders.NEMOTRON_351
+    r = figure_recipe(projector=nem.projector)
+    del r["space"]["figures"]["input"]
+    seen = []
+
+    def run(prepared):
+        seen.extend(prepared)
+        return fake_embed_figures(prepared)
+
+    codex, d = created(tmp_path, r, embed_figures=run)
+    fi = codex.space.figures
+    assert fi.input == nem.input() == {"max_side": 1120, "format": "png",
+                                       "resizer": describer.resizer_name("bicubic"),
+                                       "grid": 28}
+    images = cal.load_images()[1]
+    assert [p.input_sha256 for p in seen] == [
+        describer.prepare_by_rule(f, fi.input).input_sha256 for f in images]
+    for p in seen:
+        w, h_ = p.size
+        assert w % 28 == 0 and h_ % 28 == 0 and max(w, h_) <= 1120
+    member, _ = shard_mod.calibration_paths(codex.space.calibration.set)
+    want, h = cal.build_figure_member(images, fake_embed_figures, rule=fi.input,
+                                      normalise=True, dim=DIM)
+    assert h == fi.calibration["vectors"]
+    assert np.array_equal(cal.read_figure_vectors(d / member, expect=h), want)

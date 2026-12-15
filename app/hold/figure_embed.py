@@ -110,11 +110,10 @@ def rule_of(codex) -> dict[str, Any]:
             "this collection's space embeds no figures (09 §9.3 `space.figures`): "
             "it is re-created with a figures side to embed them (docs/notes/figure-embeddings.md D7)")
     rule = dict(fi.input)
-    if rule.get("resizer") != describer.resizer_name():
-        raise FigureEmbedRefused(
-            f"the space prepares its figures with {rule.get('resizer')!r} and this platform "
-            f"resizes with {describer.resizer_name()!r}: other pixels are other inputs "
-            f"(09 §9.3 `figures.input`)")
+    try:
+        describer.rule_filter(rule)
+    except ValueError as e:
+        raise FigureEmbedRefused(str(e)) from None
     return rule
 
 
@@ -264,7 +263,6 @@ def build(codex, *, parts: Sequence[Any],
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
     rule = rule_of(codex)
-    max_side, fmt = int(rule["max_side"]), rule.get("format", "png")
     faults = {} if faults is None else faults
     out = Built()
     indexes = _Indexes()
@@ -275,7 +273,7 @@ def build(codex, *, parts: Sequence[Any],
     def prepared(fig: Figure):
         try:
             raw = figs_mod.read_figure(fig.container, fig.sha256, indexes.of(fig.container))
-            return describer.prepare(raw, max_side=max_side, format=fmt), None
+            return describer.prepare_by_rule(raw, rule), None
         except Exception as e:                       # noqa: BLE001 — the figure's fault, said
             return None, f"{type(e).__name__}: {e}"[:300]
 

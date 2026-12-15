@@ -1700,19 +1700,30 @@ def _validate_step(codex: Codex) -> None:
         _validate_step_check(m["check"])
 
 
-def _validate_figure_input(ip: Any, where: str) -> None:
+def _validate_figure_input(ip: Any, where: str, *, figures: bool = False) -> None:
     """A figure's deterministic resize (09 §9.3 `step_of.method.input`, and
-    `space.figures.input` the same rule): `{max_side, format, resizer}`."""
+    `space.figures.input` the same rule): `{max_side, format, resizer}`. A
+    FIGURE VECTOR's (`figures`; amended 2026-12-15, operator: "Match the model:
+    bicubic at 1120") may name Pillow's BICUBIC and a `grid`, its engine's
+    patch × merge: the image embedder's own preprocessing, so the engine
+    resamples nothing more (app/hold/image_embedders.py)."""
     if not isinstance(ip, dict):
-        raise CodexError(f"{where} is {{max_side, format, resizer}}")
-    _only(ip, ("max_side", "format", "resizer"), where)
+        raise CodexError(f"{where} is {{max_side, format, resizer{', grid' if figures else ''}}}")
+    _only(ip, ("max_side", "format", "resizer") + (("grid",) if figures else ()), where,
+          optional=("grid",) if figures else ())
     if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
         raise CodexError(f"{where}.max_side is a positive integer (pixels)")
     if ip["format"] != "png":
         raise CodexError(f"{where}.format is \"png\" (09 §9.3); got {ip['format']!r}")
-    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
-        raise CodexError(f"{where}.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
-                         f"got {ip['resizer']!r}")
+    allowed = _FIGURE_RESIZER_RE if figures else _RESIZER_RE
+    if not isinstance(ip["resizer"], str) or not allowed.match(ip["resizer"]):
+        filters = "lanczos or bicubic" if figures else "lanczos"
+        raise CodexError(f"{where}.resizer is \"pillow-<version>/<filter>\", the filter {filters} "
+                         f"(09 §9.3); got {ip['resizer']!r}")
+    if "grid" in ip and (not isinstance(ip["grid"], int) or isinstance(ip["grid"], bool)
+                         or not 1 <= ip["grid"] <= ip["max_side"]):
+        raise CodexError(f"{where}.grid is a positive integer no larger than max_side: every "
+                         f"side is rounded up to a multiple of it (09 §9.3); got {ip['grid']!r}")
 
 
 #: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`;
@@ -2191,7 +2202,7 @@ def _validate_figures(codex: Codex) -> None:
             f"space.figures.engine.options loads the projector, \"MMProj\": "
             f"\"{FIGURES_PROJECTOR}\" (09 §9.3): it is the load's second file, covered by its "
             f"weights digest; got {(fi.engine.options or {}).get('MMProj')!r}")
-    _validate_figure_input(fi.input, "space.figures.input")
+    _validate_figure_input(fi.input, "space.figures.input", figures=True)
     ca = fi.calibration
     if not isinstance(ca, dict) or set(ca) != {"set", "vectors"} \
             or not all(isinstance(ca[k], str) and _DIGEST_RE.match(ca[k]) for k in ("set", "vectors")):
@@ -2202,6 +2213,9 @@ def _validate_figures(codex: Codex) -> None:
 
 #: 09 §9.3 `step_of.method.input.resizer`: Pillow's LANCZOS at an exact version
 _RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
+#: `space.figures.input.resizer` (amended 2026-12-15): LANCZOS, or BICUBIC — the
+#: filter an image embedder's engine resamples with (image_embedders.py)
+_FIGURE_RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/(?:lanczos|bicubic)$")
 
 
 def combined_terms_sha256(source, own) -> str | None:
