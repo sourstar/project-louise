@@ -69,6 +69,19 @@ def test_a_step_sister_is_offered_kept_and_taken_out(wired, tmp_path):
     assert p.offered[-1] == [] and worker._readers == {}
 
 
+def test_the_pass_and_the_reader_stand_aside_for_a_search_not_only_a_claim(wired, tmp_path):
+    """München, 2026-12-15: an API search holds a claim only while a model call
+    runs, and the read gate loaded the 35B in its gaps. Both the pass and the
+    reader's gate read `question_held` (the claim, or a search within its
+    linger)."""
+    from app.rage import dispatch
+    worker._sync_model_pass([_c("met-described", cx.STEP_PLUGIN, tmp_path)])
+    [p] = FakePass.made
+    [[prod]] = p.offered
+    assert p.question is dispatch.question_held and prod.question is dispatch.question_held
+    worker._model_pass_thread.join(5)
+
+
 def test_no_describer_named_is_said_and_offers_nothing(wired, monkeypatch, tmp_path):
     monkeypatch.setattr(worker.config, "image_to_text_model", lambda: None)
     worker._sync_model_pass([_c("met-described", cx.STEP_PLUGIN, tmp_path)])
