@@ -690,6 +690,17 @@ def revive(con, uid: str, *, at: int | None = None) -> None:
     con.execute("DELETE FROM degraded WHERE uid=?", (uid,))
 
 
+def makes_a_record(in_scope, error) -> bool:
+    """Whether the records build makes a record of a manifest row
+    (app/pack/build.py `_plan_rows`): in scope (1, or HELD 2), not
+    DEGRADED (its successor is the record), and no error — a withdrawn or
+    retracted page, a parse fault, is no record. ONE rule, so that what
+    names records from the manifest (the wikipedia-versions method's
+    claims) names the ones a snapshot holds (München, 2026-12-15: two
+    withdrawn pages refused a create of 12,441,439 claims)."""
+    return bool(in_scope) and in_scope != SCOPE_DEGRADED and error is None
+
+
 def is_degraded(row) -> bool:
     """A row held as degraded: by its scope, or by the error a manifest
     written before 2026-11-29 holds ("superseded by …", until migrated)."""

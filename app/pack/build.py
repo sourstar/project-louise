@@ -182,7 +182,7 @@ def _plan_rows(page, plugin, origin: str, scheme, context) -> tuple[list, list]:
         # DEGRADED (in_scope 3) is held out of every stage, the records
         # included (06 §6.1, 07 §7.8: "the newer is the record in use"; one
         # unit, one document): its successor is the record
-        if not row["in_scope"] or row["in_scope"] == db.SCOPE_DEGRADED or row["error"] is not None:
+        if not db.makes_a_record(row["in_scope"], row["error"]):
             continue
         slice_name = slicing.slice_hint(origin, row, context)
         if slice_name is None:
