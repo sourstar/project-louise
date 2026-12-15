@@ -680,7 +680,7 @@ def test_her_figures_asked_at_once_are_the_slots_her_passing_gate_measured(stage
     assert p.slots == 1
 
 
-def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(stage, isolated_config):
+def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(isolated_config, stage):
     """#228 (2026-12-15): the describer wrote no use row, so the eviction took
     it for a model loaded by hand and read its use off its CPU — a refused
     re-check found it "used more recently, +1 s from the horizon". A figure
