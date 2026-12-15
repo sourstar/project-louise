@@ -25,6 +25,13 @@ Normattiva runs it, its document prefix included. It replaces 2026-09-18's
   tests/test_no_default_encoder.py): there is no default at run time.
 - A recipe that states a `space` is the creator's, never merged with this
   one: half a space under another encoder's weights would be neither.
+- D8 (docs/notes/figure-embeddings.md): where the recipe's records carry
+  figures (`record_line` ≥ `codex.FIGURES_FROM_LINE`), `apply` gives the
+  space the platform's figures side too (`FIGURES`), and its line says so
+  (RULE 2: nothing to type). Its engine is the node's figure load, read by
+  `new` as the text engine is; its input the image embedder's own
+  (`template.figure_input`). A recipe that states its own `space` states its
+  own figures side, or none.
 
 Not touched: a held collection keeps its encoder; a re-creation keeps its
 predecessor's space, a sister and a step-sister their source's; an
@@ -39,7 +46,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .codex import CodexError
+from .codex import FIGURES_FROM_LINE, RECORD_LINE_BUILT, CodexError
 
 #: the decision this module is
 AMENDED = "2026-11-29"
@@ -107,10 +114,24 @@ def apply(recipe: dict[str, Any], *, space_from: str | None = None) -> str | Non
     if space_from or recipe.get("space") is not None:
         return None
     recipe["space"] = space()
-    return (f"space: the platform's default encoder, {NAME} "
+    line = (f"space: the platform's default encoder, {NAME} "
             f"({SPACE['encoder']['weights'][:23]}…, ctx {SPACE['ctx']} by {SPACE['cut']}, "
-            f"document instruction {SPACE['document']['instruction']!r}; operator, {AMENDED}): "
-            f"the recipe states no [space]")
+            f"document instruction {SPACE['document']['instruction']!r}; operator, {AMENDED})")
+    if _carries_figures(recipe):
+        recipe["space"]["figures"] = copy.deepcopy(FIGURES)
+        line += (f", with the platform's figures side (projector {FIGURES['projector'][:23]}…, "
+                 f"figure set {FIGURES['calibration']['set'][:23]}…; D8), as the records carry "
+                 f"figures (record_line {recipe.get('record_line')})")
+    return line + ": the recipe states no [space]"
+
+
+def _carries_figures(recipe: dict[str, Any]) -> bool:
+    """Do the recipe's records carry figures (09 §9.3 `record_line`)? An
+    unreadable line is not judged here: `template._record_line` refuses it."""
+    try:
+        return int(recipe.get("record_line", RECORD_LINE_BUILT)) >= FIGURES_FROM_LINE
+    except (TypeError, ValueError):
+        return False
 
 
 def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> None:
