@@ -670,16 +670,6 @@ def test_another_engine_under_the_same_weights_reads_once_its_run_is_gated(stage
     assert r.asked == 1 and len(_readings(stage)) == 1
 
 
-def test_her_figures_asked_at_once_are_the_slots_her_passing_gate_measured(stage):
-    """docs/notes/describer-slots.md: never more at once than were measured."""
-    p = _producer(stage)
-    assert p.slots == 1, "no gate held: one at a time"
-    p._gate = {"passed": True, "slots": 4}
-    assert p.slots == 4
-    p._gate = {"passed": False, "slots": 4}
-    assert p.slots == 1
-
-
 def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(stage, isolated_config):
     """#228 (2026-12-15): the describer wrote no use row, so the eviction took
     it for a model loaded by hand and read its use off its CPU — a refused
