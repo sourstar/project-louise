@@ -67,6 +67,19 @@ _COMPANIONS = ("-wal", "-shm")
 KEPT_STATES = ("imported", "verified")
 KEEP_KEY = "carry_keep:"
 WINDOW = 500
+#: THE RECONCILE'S WINDOW (2026-12-15, wikipedia.next's step 7: py-spy, 60 s,
+#: 92 % in the two tantivy commits of step 2a — catalogue 65 %, text index 27 % —
+#: one pair per 500-rowid window; 2,033 rowids/s, 52 resets/s). A commit costs
+#: the same for 13 deletes as for 7,000 (measured, tantivy 0.26, 2 M documents:
+#: 4.1 ms and 17.3 ms), so a window is read and judged a PAGE at a time and
+#: closed at RECONCILE_ROWS rowids or RECONCILE_CHANGED documents to reset or
+#: derive again, whichever comes first: one set of commits per up to 5,000
+#: documents, where the dense tail (rowid >= 80 M, ~95 % reset) paid one per
+#: 500. Every step stays repeatable, and a window stopped between its marks and
+#: its cursor is replayed as it was cut (`_reconcile_window`).
+RECONCILE_PAGE = 500
+RECONCILE_ROWS = 20_000
+RECONCILE_CHANGED = 5_000
 
 
 class CarryMismatch(CodexError):
@@ -1601,6 +1614,43 @@ def _judge(rows: list, side: sqlite3.Connection) -> _Judged:
     return _Judged(rows, degraded, same, stale, rehash, rederive)
 
 
+def _reconcile_window(con, side: sqlite3.Connection, after: int, *, rows: int, changed: int,
+                      upto: int | None = None) -> tuple[int | None, _Judged]:
+    """The reconcile's next window after rowid `after`: the manifest read and
+    judged RECONCILE_PAGE rowids at a time, closed once it holds `rows` rowids
+    or `changed` documents to reset or derive again. With `upto`, exactly the
+    rows `after < rowid <= upto` — a stopped window replayed as it was cut,
+    whatever `rows` and `changed` are now. Returns the window's last rowid
+    (None: nothing left) and the merged judgment of its pages, the same
+    judgment page by page as of the whole (`_judge` is per row)."""
+    page = max(1, min(RECONCILE_PAGE, rows))
+    parts: list[_Judged] = []
+    last, read, moved = after, 0, set()
+    while True:
+        if upto is None:
+            if read >= rows or len(moved) >= changed:
+                break
+            got = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
+                              "WHERE rowid > ? ORDER BY rowid LIMIT ?", (last, min(page, rows - read))).fetchall()
+        else:
+            got = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
+                              "WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+                              (last, upto, page)).fetchall()
+        if not got:
+            break
+        last, read = int(got[-1]["rowid"]), read + len(got)
+        j = _judge(got, side)
+        parts.append(j)
+        moved.update(r["uid"] for r in j.stale)
+        moved.update(j.rederive)
+    if not parts:
+        return None, _Judged([], 0, set(), [], [], [])
+    return last, _Judged(rows=[r for p in parts for r in p.rows], degraded=sum(p.degraded for p in parts),
+                         same=set().union(*(p.same for p in parts)), stale=[r for p in parts for r in p.stale],
+                         rehash=[h for p in parts for h in p.rehash],
+                         rederive=[u for p in parts for u in p.rederive])
+
+
 #: app/slice_scope.py's and app/embed_select.py's mark: out of the encoder's
 #: candidates (tests/hold/test_carry.py holds the three equal)
 DECLINED = -1
@@ -1707,7 +1757,8 @@ def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
             "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
 
 
-def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: bool = True,
+def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
+              changed: int = RECONCILE_CHANGED, apply: bool = True,
               span: int = PREVIEW_SPAN, processes: int | None = None,
               log: Callable[[str], None] = print) -> dict[str, Any]:
     """After `carry --rebuilt` and the target's own build and snapshot: every
@@ -1758,20 +1809,20 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                         {"rowid": 0, "kept": 0, "reset": 0, "rehashed": 0, "done": False})
         pair = state["pair"]
         while not state.get("done"):
-            rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
-                               "WHERE rowid > ? ORDER BY rowid LIMIT ?",
-                               (state["rowid"], window)).fetchall()
-            if not rows:
+            pending = state.get("pending") or {}
+            # a window whose marks committed and whose cursor did not (a stop
+            # between steps 1 and 3) is replayed AS IT WAS CUT: its rows, so
+            # its counts are the pending ones, whatever the window now is
+            upto = pending.get("rowid") if int(pending.get("rowid") or 0) > int(state["rowid"]) else None
+            last, j = _reconcile_window(con, side, int(state["rowid"]), rows=window, changed=changed,
+                                        upto=upto)
+            if last is None:
                 state["done"] = True
                 con.execute("BEGIN IMMEDIATE")
                 db.set_control(con, RECONCILE_KEY, json.dumps(state, sort_keys=True))
                 con.execute("COMMIT")
                 break
-            last = int(rows[-1]["rowid"])
-            j = _judge(rows, side)
-            rows, degraded, same, stale, rehash, rederive = \
-                j.rows, j.degraded, j.same, j.stale, j.rehash, j.rederive
-            pending = state.get("pending") or {}
+            degraded, same, stale, rehash, rederive = j.degraded, j.same, j.stale, j.rehash, j.rederive
             if pending.get("rowid") != last:
                 # step 1: marked not done (and rehashed) FIRST — a document
                 # marked whose vectors still exist is embedded again, never lost
@@ -1806,8 +1857,11 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
             # step 2: their rows, under the vector write lock
             if stale:
                 books = sorted({int(r["native_id"]) for r in stale})
+                # the set once, not once per chunk id: O(chunks × stale) at a
+                # window of 5,000 documents
+                stale_uids = {r["uid"] for r in stale}
                 gone = [c for c in embeddings.chunk_ids_of_books(books, collection=coll)
-                        if c.rsplit(":", 2)[0] in {r["uid"] for r in stale}]
+                        if c.rsplit(":", 2)[0] in stale_uids]
                 embeddings.delete_chunks(gone, collection=coll, lock_con=con)
                 # step 2b: EVERY row of theirs went (read, then deleted, under
                 # the lock this pass holds), so none holds an earlier version:

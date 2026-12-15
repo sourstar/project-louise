@@ -3031,6 +3031,13 @@ def upsert_chunks(rows: list[dict], collection=None, lock_con=None, *,
     return len(out)
 
 
+#: chunk ids per Lance delete: each delete is a table version. 5,000 rows in
+#: one delete took 48–57 ms against 163–252 ms in ten of 500 (lancedb 0.40,
+#: pylance 9.0.1, 2 M rows in 100 fragments, BTree on book_id; 2026-12-15,
+#: wikipedia.next's reconcile: 433 k documents' vectors to delete)
+DELETE_IDS = 5_000
+
+
 def delete_chunks(chunk_ids, collection=None, lock_con=None) -> int:
     """Empty specific rows — 02 §2.4's remedy for a vector that no longer
     reproduces (`hold vectors check --drop`).
@@ -3073,8 +3080,8 @@ def delete_chunks(chunk_ids, collection=None, lock_con=None) -> int:
                                        prefilter=True)
                     .select(["id"]).limit(_RESUME_SCAN_MAX).to_list()
                     if x["id"] in want]
-            for j in range(0, len(have), 500):
-                quoted = ",".join(f"'{c}'" for c in have[j:j + 500])
+            for j in range(0, len(have), DELETE_IDS):
+                quoted = ",".join(f"'{c}'" for c in have[j:j + DELETE_IDS])
                 tbl.delete(f"{BOOK_COLUMN_NAME} IN ({part}) AND id IN ({quoted})")
             gone += len(have)
     return gone
