@@ -199,6 +199,10 @@ louise hold annotations derive wikipedia-articles.next --dry-run    # "not due",
 - The method could not run on main between 548f039c (2026-12-14) and `wiki-versions-held`.
   `wiki_versions.from_manifest` called a reader `embed_select` no longer has. Its reader now leaves out every
   degraded document (`wiki_versions.held_documents`).
+- Then 2 ends refused out of 12,441,439 claims (wiki-versions-held, 22:09Z). Both were WITHDRAWN pages: frwiki's
+  and eswiki's 20261101 runs no longer held them (in scope, an error, no text), so the records build left them out.
+  The reader now keeps exactly what the records build plans, by one rule (`db.makes_a_record`, used by both):
+  in scope (1 or HELD 2), not DEGRADED, no error. Run `--count` and `--out` again before the create.
 - No `--repin` is needed: the method's claims carry no pins, and `create` pins each one against 2026-11.
 - The twins have no length yet, because only the text index writes `tokens` (10b). An item whose versions are not
   measured shows English, the method's rule for an unknown length. Once the text index has nothing left, run the
@@ -206,7 +210,7 @@ louise hold annotations derive wikipedia-articles.next --dry-run    # "not due",
   collection's next snapshot (one update a period).
 - If the dry run still refuses for ends the snapshot does not hold, stop and report its count and first eight.
   Nothing is written.
-- The export of the old claims (/data/tmp) is no longer used. Deleting it is the operator's yes, with its size.
+- The export of the old claims (/data/tmp) was deleted on the operator's yes (5,545,704,777 B).
 
 **10. (S, the operator's yes with sizes) Forget, then take the names:**
 

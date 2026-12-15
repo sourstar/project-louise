@@ -140,16 +140,19 @@ def _ordinals(nid: np.ndarray) -> np.ndarray:
 
 
 def held_documents(con) -> tuple[np.ndarray, np.ndarray]:
-    """`(native_id, tokens)` of every document whose record the collection's
-    snapshots hold, in rowid windows: all but a DEGRADED one (in_scope 3,
-    `db.SCOPE_DEGRADED`) and an id that is not Wikipedia's.
+    """`(native_id, tokens)` of every document the records build makes a
+    record of (`db.makes_a_record`, the build's own rule), in rowid windows,
+    and whose id is Wikipedia's.
 
-    A degraded document answers for another under another id — at parser 7
-    an archive page the dump now reads (docs/notes/wikipedia-parser7-recreation.md
-    step 5) — and the records build leaves it out, so a claim naming it names
-    a record no snapshot holds (München, 2026-12-15, step 9: 21,755,889 ends
-    refused, every one an archive uid degraded for its dump twin). The twin
-    is a document of its own and is claimed in its place.
+    A claim naming any other names a record no snapshot holds (München,
+    2026-12-15, step 9). A DEGRADED document answers for another under
+    another id — at parser 7 an archive page the dump now reads
+    (docs/notes/wikipedia-parser7-recreation.md step 5): 21,755,889 ends
+    refused, every one an archive uid degraded for its dump twin, which is a
+    document of its own and is claimed in its place. A WITHDRAWN page (its
+    run no longer holds it: in scope, an error, no text) is no record
+    either: 2 more ends refused once the degraded were gone. A page scoped
+    out (0) is not built here.
 
     Read here, not through `embed_select.columns`: the claims name the
     native id, and the columns keep only the language and page, which an
@@ -159,13 +162,13 @@ def held_documents(con) -> tuple[np.ndarray, np.ndarray]:
     toks: list[np.ndarray] = []
     cursor = 0
     while True:
-        rows = con.execute("SELECT rowid, native_id, tokens, in_scope FROM documents WHERE rowid > ? "
+        rows = con.execute("SELECT rowid, native_id, tokens, in_scope, error FROM documents WHERE rowid > ? "
                            "ORDER BY rowid LIMIT ?", (cursor, embed_select.WINDOW)).fetchall()
         if not rows:
             break
         cursor = int(rows[-1][0])
         kept = [(int(r[1]), int(r[2] or 0)) for r in rows
-                if r[3] != db.SCOPE_DEGRADED and str(r[1]).isdigit()]
+                if db.makes_a_record(r[3], r[4]) and str(r[1]).isdigit()]
         if kept:
             got = np.array(kept, dtype=np.int64)
             nids.append(got[:, 0])
