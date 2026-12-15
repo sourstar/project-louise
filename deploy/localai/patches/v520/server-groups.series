@@ -6,6 +6,10 @@
 # checks the group again under the card gate: an idle member is stopped first; one that cannot go (pinned, a failed
 # stop) refuses the load with no_room_on_device. pkg/model 370 of 370 under -race (six runs), go vet clean,
 # core/application builds. The tree after 0020 is 4ed0ed73.
+# 0021 (2026-12-15): a member whose stop timed out while it was still loading (the eviction waits 30 s for the load's
+# lock) was dropped by the watchdog and finished its load untracked, so the next member of its group loaded beside
+# it (the node, 2026-12-15 06:35Z, on 0019). A spawned model is tracked again once its load answers. pkg/model 372 of
+# 372 under -race (eight runs), go vet clean, core/application builds. The tree after 0021 is d00e3bee.
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
@@ -27,3 +31,4 @@ v520/server/0017-feat-config-llama-cpp-answers-speaker-recognition-fo.patch
 v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch
 v520/server/0019-feat-model-a-load-waits-until-no-other-model-is-comp.patch
 v520/server/0020-fix-model-one-model-of-a-concurrency-group-is-loaded.patch
+v520/server/0021-fix-model-a-model-that-finishes-its-load-is-tracked-.patch

@@ -442,7 +442,7 @@ The rollback is `27a992072e6e` (server 0018).
 - Build from a standalone clone. In a git worktree, `--version` reads `dev`, because the Dockerfile's
   `COPY ./.git` copies only the gitlink file.
 
-## One model of a concurrency group on the card: server 0020 (2026-12-14)
+## One model of a concurrency group on the card: server 0020 (2026-12-14), 0021 (2026-12-15)
 
 The operator: "Not more than one chat model is loaded a a time, make it permanent". Louise's chat models and the
 describer share the group `louise-large-chat` (`concurrency_groups` in their model files). After the files gained
@@ -457,11 +457,12 @@ it, two members were loaded together on the node (München, 2026-12-14), in two 
 
 | | base | patches | tree after the last |
 |---|---|---|---|
-| server (`server-groups.series`) | the same | P1 + 19 | `4ed0ed73` (`fdbfa5d1` before 0020) |
+| server (`server-groups.series`) | the same | P1 + 20 | `d00e3bee` (`fdbfa5d1` before 0020, `4ed0ed73` before 0021) |
 
 | commit | what it does |
 |---|---|
 | server `0020` | The watchdog keeps where the groups come from (the model configurations) and reads them again at every decision: the group eviction, `NeedsRoom` with model swap off, `GroupConflicts`. Under the card gate no other model computes, so the group is checked there again: an idle member is stopped before the new model starts; a member that cannot go (pinned, or a stop that failed) refuses the load with `no_room_on_device` (503, `Retry-After`, nothing started); with model swap off nothing is stopped and a loaded member refuses the load the same way. A parked member's return is checked the same way. With the gate on, a member left only because it is busy no longer holds the load for the retry window; a pinned member and a failed stop are retried for the window as before. LocalAI's docs page on VRAM management says so. |
+| server `0021` | A model is tracked again by the watchdog once its load answers. The group eviction can pick a member that is still loading (spawned, tracked, not yet in the loader); its stop waits 30 s for the load's lock and fails, the loader does not hold it yet, and the watchdog drops it. Its load then finished untracked, and the next member of its group loaded beside it (seen live on 0019: the other member started 1 s after the describer's load answered). A model whose load fails is untracked as before. |
 
 Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
 - `pkg/model`: 370 of 370 specs, six full runs under `-race`; the group and gate specs 25 times under `-race`;
@@ -473,5 +474,15 @@ Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
 - `go vet` is clean on `pkg/model`; `core/application` builds (tags `nosqlite,purego_utp`). Its own tests need
   testcontainers and were not run here.
 
+For 0021, the same way:
+- `pkg/model`: 372 of 372 specs in each of eight full runs under `-race`. Three of the runs exit 1 on a race inside
+  upstream's `process_exit_test.go` alone (its cleanup sets the logger while its own backend's stderr is still read);
+  it does so 20 times in 20 on the tree before 0021 too, and no report names the new specs;
+- the two new specs replay the live sequence (a member still loading, its stop timed out, then the next member):
+  without the call that tracks a loaded model the first fails at "tracked again", and with that assertion removed it
+  fails at "never the two together" (the next member starts while the first is loaded);
+- `go vet` is clean on `pkg/model`; `core/application` builds.
+
 Not checked here: anything on the node. Owed after the build: the "evicting model" line when a chat model is asked
-while the describer is loaded, never two members of the group in `/system`, and the worker's next start.
+while the describer is loaded, the "tracking it again" line when an eviction met a load, never two members of the
+group in `/system`, and the worker's next start.

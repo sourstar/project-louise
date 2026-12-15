@@ -890,26 +890,29 @@ def test_the_backend_answers_vad_as_audio_cpp():
 
 
 # One model of a concurrency group on the card (the operator, 2026-12-14: "Not more than one chat model is loaded a a
-# time, make it permanent"): the live server (0019, the card gate) plus 0020.
+# time, make it permanent"): the live server (0019, the card gate) plus 0020 and 0021.
 SERVER_CARD_GATE = PATCHES / "v520" / "server-card-gate.series"
 SERVER_GROUPS = PATCHES / "v520" / "server-groups.series"
 SERVER_0020 = "v520/server/0020-fix-model-one-model-of-a-concurrency-group-is-loaded.patch"
+SERVER_0021 = "v520/server/0021-fix-model-a-model-that-finishes-its-load-is-tracked-.patch"
 
 
-def test_the_groups_server_is_the_card_gate_server_plus_0020():
+def test_the_groups_server_is_the_card_gate_server_plus_0020_and_0021():
     gate, groups = _lines(SERVER_CARD_GATE), _lines(SERVER_GROUPS)
     assert groups[0] == gate[0] == BASE
-    assert groups[1] == gate[1] + [SERVER_0020]
-    assert "The tree after 0020 is 4ed0ed73." in " ".join(SERVER_GROUPS.read_text(encoding="utf-8").split())
-    assert "| P1 + 19 | `4ed0ed73` (`fdbfa5d1` before 0020) |" in README
-    text = (PATCHES / SERVER_0020).read_text(encoding="utf-8")
-    assert text.startswith("From 0000000000000000000000000000000000000000 ")
-    message = text[:text.index("\n---\n")]
-    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
-    assert "Assisted-by: Claude Code" in message
-    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
-    for word in PRIVATE:
-        assert word not in body, word
+    assert groups[1] == gate[1] + [SERVER_0020, SERVER_0021]
+    header = " ".join(SERVER_GROUPS.read_text(encoding="utf-8").split())
+    assert "The tree after 0020 is 4ed0ed73." in header and "The tree after 0021 is d00e3bee." in header
+    assert "| P1 + 20 | `d00e3bee` (`fdbfa5d1` before 0020, `4ed0ed73` before 0021) |" in README
+    for patch in (SERVER_0020, SERVER_0021):
+        text = (PATCHES / patch).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), patch
+        message = text[:text.index("\n---\n")]
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE), patch
+        assert "Assisted-by: Claude Code" in message, patch
+        body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+        for word in PRIVATE:
+            assert word not in body, (patch, word)
 
 
 def test_0020_reads_the_groups_at_each_load_and_checks_them_under_the_card_gate():
@@ -929,3 +932,22 @@ def test_0020_reads_the_groups_at_each_load_and_checks_them_under_the_card_gate(
     # the docs-with-code rule of LocalAI: the VRAM page says what changed
     assert "+the models (`POST /models/reload`) or installing one applies to the next" in (
         PATCHES / SERVER_0020).read_text(encoding="utf-8")
+
+
+def test_0021_tracks_a_model_again_once_its_load_answers():
+    """A group eviction that met a member still loading timed out on its lock and dropped it from the watchdog; the
+    load then finished untracked and the next member loaded beside it (live, 2026-12-15 06:35Z, on 0019)."""
+    code = _added_code(PATCHES / SERVER_0021)
+    for said in ("func (wd *WatchDog) TrackLoaded(address, model string, p *process.Process) {",
+                 "wd.addressModelMap[address] = model",
+                 "func (ml *ModelLoader) trackLoaded(modelID string, m *Model) {",
+                 "ml.trackLoaded(modelID, client)",
+                 "a model that finished its load was not tracked; tracking it again"):
+        assert said in code, said
+    text = (PATCHES / SERVER_0021).read_text(encoding="utf-8")
+    # an address-backed model keeps its own registration; only a spawned one is tracked again
+    assert (" \tif client.Process() == nil {\n \t\tml.trackAddressBackend(modelID, uri)\n+\t} else {\n"
+            "+\t\tml.trackLoaded(modelID, client)\n") in text
+    # the live sequence is replayed by a spec: a member's stop times out while it loads, then the next member loads
+    assert "pkg/model/watchdog_load_tracking_internal_test.go" in text
+    assert "is tracked again once its load answers" in text
