@@ -178,9 +178,18 @@ louise hold check wikipedia.next --checks roots,records,chunks,records-vs-origin
 Also check one record with a table by hand: the third form ("Column: value; …").
 
 **9. (S) wikipedia-articles follows:** as in [wikipedia-page-origin.md](wikipedia-page-origin.md) step 8.
-- Export the claims, then `create annotations --annotates wikipedia.next … --dry-run`.
-- A claim on a degraded archive uid no longer resolves to a record, since its page has a dump id now. If the dry
-  run refuses for that, re-derive instead: `louise hold annotations derive wikipedia-articles.next`.
+- Export the claims, then `create annotations --annotates wikipedia.next … --repin --dry-run`, then the same
+  without `--dry-run`.
+- `--repin` is needed (corrected 2026-12-15, after the dry run without it refused at line 439: "subject_hash
+  ba97f570… is not wikipedia:1000000021899's content_hash in snapshot 2026-11"). Parser 7 moved 22.3 M records'
+  text, so a claim's pin to the old text is refused line by line. `--repin` (07 §7.3, 2026-11-18, made for
+  gutenberg 10 -> 12) drops the pins and pins every claim anew against wikipedia.next's 2026-11, as `update`
+  re-pins at every snapshot. That is by the book for this method: its `same-work` claims come from page_props'
+  Wikidata items, not from the text. The dry run prints "re-pinned against wikipedia.next: text moved: wikidata
+  N, snapshot only M".
+- `hold annotations derive` is no fallback here: it needs wikipedia-articles.next to exist. If the `--repin` dry
+  run refuses for ends the snapshot does not hold (a degraded archive uid whose page has a dump id now, a
+  declined page), stop and report its count and first eight. Nothing is written.
 
 **10. (S, the operator's yes with sizes) Forget, then take the names:**
 
