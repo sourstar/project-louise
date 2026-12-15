@@ -10,6 +10,7 @@ instruction was gated on one function and searched with another, and nothing
 would have said so — both are honest vectors of the right width. The
 instruction now reaches the serving side from the Codex and only from it.
 """
+import zlib
 from dataclasses import replace
 
 import pytest
@@ -115,25 +116,30 @@ def test_search_sends_exactly_what_calibration_embedded(monkeypatch):
 # ---- the gate and the re-check run the function search runs (2026-10-21) -----------------
 
 def _wire(monkeypatch, dim):
-    """The endpoint: records every input as it reaches the wire."""
+    """The endpoint: records every input as it reaches the wire, and answers
+    each with a vector of its own — the reference's direction, a millionth
+    apart per text. One vector for every input is what an engine that read
+    nothing answers, and the gate refuses it (`calibration.ignored_inputs`,
+    2026-12-15); the cosines stay at the reference's (≥ 1 − 5·10⁻⁹)."""
     sent: list[str] = []
 
     class Answer:
         status_code = 200
 
-        def __init__(self, n):
-            self.n = n
+        def __init__(self, texts):
+            self.texts = texts
 
         def raise_for_status(self):
             pass
 
         def json(self):
-            return {"data": [{"index": i, "embedding": [1.0] + [0.0] * (dim - 1)}
-                             for i in range(self.n)]}
+            return {"data": [{"index": i, "embedding": [1.0, 1e-6 * (1 + zlib.crc32(t.encode()) % 100)]
+                              + [0.0] * (dim - 2)}
+                             for i, t in enumerate(self.texts)]}
 
     def post(url, json=None, timeout=None, headers=None):
         sent.extend(json["input"])
-        return Answer(len(json["input"]))
+        return Answer(list(json["input"]))
 
     monkeypatch.setattr(embeddings.httpc, "post", post)
     return sent
