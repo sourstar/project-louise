@@ -27,6 +27,18 @@ measured (published figures disagree).
   worker's start logs any chat model platform.toml names whose SERVED file is outside the group
   (app/chat_group.py, tests/test_large_chat_group.py). Merged (main e7ca2366); deployed after the operator's stop
   lifts, with the staged chat model files installed on the node. Owed: the start line.
+  **DEFECT found live (München): two members of the group loaded together**, by two ways around LocalAI's check:
+  its watchdog enforced the groups of its START (a reload of the model files never reached it), and a member busy
+  through the retry window let the load go on beside it, the card gate then starting it beside the member. LocalAI
+  restarted 22:15Z (groups read again); the permanent fix is server `0020` (`server-groups.series`, tree
+  `4ed0ed73`; deploy/localai/patches/v520/README.md): groups read at every load decision, checked again under the
+  card gate, a member that cannot go refusing the load with `no_room_on_device`. A THIRD way, seen live on 0019
+  (2026-12-15 06:35Z): the eviction picked the describer while it was still LOADING; its stop waited 30 s for the
+  load's lock and failed, the loader did not hold it yet, so the watchdog dropped it, and its load finished
+  untracked; the chat model started beside it 1 s later. Server `0021` tracks a spawned model again once its load
+  answers (tree `d00e3bee`, `server-groups.series` now 0020 + 0021; 372/372 specs under `-race`). Owed: München's
+  build and swap (rollback: the 0019 image, 88e0fc20de50), the "evicting model" line, the "tracking it again" line
+  when an eviction meets a load, never two members in `/system`.
 - **DECIDED (operator, "B"): engine `sycl_f16-bec12474de55` for every llama.cpp model** (35b2f17 + the Bug
   session's 0061 image-marker fix); vega.json swapped 19:00:54Z (München). Every embedder gate PASSED EXACT on 3
   fresh loads: bge-m3 (wikipedia) 19:25Z, after a host-floor deferral; nemotron (wikidata) 19:42Z; medcpt-query

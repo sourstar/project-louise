@@ -1,0 +1,448 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 06:59:24 +0000
+Subject: [PATCH] fix(model): a model that finishes its load is tracked again
+
+A group or LRU eviction can select a backend that is still loading:
+StartProcess registers it with the watchdog as soon as the process
+starts, before its health check and LoadModel. Its stop then waits on
+the model's lifecycle lock, which the load holds until LoadModel
+answers. When the load outlasts the stop's 30 s deadline the stop fails,
+the loader's store does not hold the model yet, and the watchdog stops
+tracking it ("model was already removed by the loader"). The load then
+finishes with nothing tracking the backend: no LRU or group eviction can
+stop it again, and the next member of its concurrency group loads beside
+it, under the card gate too, since the check there finds no conflict.
+
+Seen on a 35B model of a two-model group: its eviction failed at 30 s
+while it loaded, the other member started 1 s later and two members
+were loaded together.
+
+spawnGRPCModel now registers a spawned backend with the watchdog again
+when its LoadModel has answered (WatchDog.TrackLoaded), before the card
+gate is released, as it already did for a backend reached by address.
+Registering a tracked backend again changes nothing; a later stop
+untracks it by its process as usual, and a load that fails is untracked
+as before. The warning after a failed stop now says the model may still
+be loading.
+
+A model with a load in flight is still selected for eviction. Skipping
+it was tried and dropped: between LoadModel's answer and the store
+update the model would read as loading, and a load checked under the
+gate in that instant would be refused for a member it could evict.
+
+Tests: two specs run the real spawn path (a stand-in process; the
+backend is served in the test): a stop failing at its deadline while the
+model loads drops it, the load's answer tracks it again, and the next
+member of its group evicts it before its own LoadModel; a load that
+fails after such a drop stays untracked. Without the registration the
+first spec fails, and the next member starts while the first is still
+loaded. pkg/model under -race: 372 of 372 specs in each of 8 runs; go
+vet clean; core/application builds (tags nosqlite,purego_utp). The race
+detector reports a data race in process_exit_test.go in some full runs
+(3 of 8 here): the spec's cleanup replaces the global logger while its
+backend's stderr reader still logs. It is present without this change
+(20 of 20 runs of that file alone), and the new specs' backends write
+nothing to stderr.
+
+Assisted-by: Claude Code
+---
+ pkg/model/initializers.go                     |   5 +-
+ pkg/model/loader.go                           |  15 +
+ pkg/model/watchdog.go                         |  36 ++-
+ .../watchdog_load_tracking_internal_test.go   | 285 ++++++++++++++++++
+ 4 files changed, 335 insertions(+), 6 deletions(-)
+ create mode 100644 pkg/model/watchdog_load_tracking_internal_test.go
+
+diff --git a/pkg/model/initializers.go b/pkg/model/initializers.go
+index 6d47d3c9..a9224bdf 100644
+--- a/pkg/model/initializers.go
++++ b/pkg/model/initializers.go
+@@ -312,9 +312,12 @@ func (ml *ModelLoader) spawnGRPCModel(backend, uri string, o *Options, modelID,
+ 
+ 	// StartProcess registers a spawned backend with the watchdog. A backend
+ 	// reached by address has no process, so register it here or LRU and group
+-	// eviction never see it loaded.
++	// eviction never see it loaded. A spawned one is registered again: an
++	// eviction during its load may have dropped it.
+ 	if client.Process() == nil {
+ 		ml.trackAddressBackend(modelID, uri)
++	} else {
++		ml.trackLoaded(modelID, client)
+ 	}
+ 
+ 	return client, nil
+diff --git a/pkg/model/loader.go b/pkg/model/loader.go
+index 1ac0e2b6..1c5aac4b 100644
+--- a/pkg/model/loader.go
++++ b/pkg/model/loader.go
+@@ -985,6 +985,21 @@ func (ml *ModelLoader) isDistributed() bool {
+ 	return ml.modelRouter != nil
+ }
+ 
++// trackLoaded registers a spawned backend with the watchdog once its load has
++// answered. StartProcess registered it before the load; an eviction that
++// selected it while it loaded may have stopped tracking it since (see
++// WatchDog.TrackLoaded), and a model nothing tracks is one no LRU or group
++// eviction can ever stop.
++func (ml *ModelLoader) trackLoaded(modelID string, m *Model) {
++	ml.mu.Lock()
++	wd := ml.wd
++	ml.mu.Unlock()
++	if wd == nil || m == nil || m.Process() == nil {
++		return
++	}
++	wd.TrackLoaded(m.address, modelID, m.Process())
++}
++
+ // trackAddressBackend registers a backend reached by address with the
+ // watchdog, so LRU and group eviction see it loaded. In distributed mode an
+ // address-only backend is a remote replica, which the frontend's watchdog
+diff --git a/pkg/model/watchdog.go b/pkg/model/watchdog.go
+index e48fa07e..532b7f0b 100644
+--- a/pkg/model/watchdog.go
++++ b/pkg/model/watchdog.go
+@@ -781,11 +781,14 @@ func (wd *WatchDog) shutdownEvictedStopped(targets []evictionTarget, label strin
+ 			if wd.stillResident(t) {
+ 				wd.finishEviction(t, true)
+ 			} else {
+-				// The loader already dropped the model before the error was
+-				// returned (a failed remote unload, or the remote half of a
+-				// local+remote placement). Tracking it again would leave a
+-				// phantom entry that inflates LRU counts and group conflicts.
+-				xlog.Warn("[WatchDog] model was already removed by the loader despite the shutdown error, not tracking it again", "model", t.model, "address", t.address)
++				// The loader does not hold the model: it dropped it before the
++				// error was returned (a failed remote unload, or the remote half
++				// of a local+remote placement), or the model is still loading -
++				// a stop waits for the load, and a load that outlasts the stop's
++				// deadline is not in the store yet. Tracking it again here would
++				// leave a phantom entry for the first case; a load that answers
++				// registers its backend itself (TrackLoaded).
++				xlog.Warn("[WatchDog] model is not held by the loader after the shutdown error (removed, or its load has not answered yet), not tracking it again here", "model", t.model, "address", t.address)
+ 				wd.finishEviction(t, false)
+ 			}
+ 			continue
+@@ -811,6 +814,29 @@ func (wd *WatchDog) stillResident(t evictionTarget) bool {
+ 	return true
+ }
+ 
++// TrackLoaded registers a backend whose load has just answered. An eviction
++// selected while the model loaded could not stop it, since the load holds
++// the model's lifecycle lock, and, not finding it in the loader's store yet,
++// stopped tracking it: the model would then run with nothing counting it,
++// and the next member of its concurrency group would load beside it.
++// Registering the same backend again is harmless, and a later stop untracks
++// it by its process as usual.
++func (wd *WatchDog) TrackLoaded(address, model string, p *process.Process) {
++	wd.Lock()
++	defer wd.Unlock()
++	if p != nil {
++		wd.addressMap[address] = p
++	}
++	if tracked, ok := wd.addressModelMap[address]; !ok || tracked != model {
++		if ok {
++			xlog.Warn("[WatchDog] a loaded model replaces another at its address", "model", model, "previous", tracked, "address", address)
++		} else {
++			xlog.Info("[WatchDog] a model that finished its load was not tracked; tracking it again", "model", model, "address", address)
++		}
++	}
++	wd.addressModelMap[address] = model
++}
++
+ // shutdownTarget retains the address selected under the watchdog lock. The
+ // loader checks it under its per-model lifecycle lock so a queued eviction
+ // cannot stop a backend loaded after the original target exited.
+diff --git a/pkg/model/watchdog_load_tracking_internal_test.go b/pkg/model/watchdog_load_tracking_internal_test.go
+new file mode 100644
+index 00000000..4a274782
+--- /dev/null
++++ b/pkg/model/watchdog_load_tracking_internal_test.go
+@@ -0,0 +1,285 @@
++//go:build !windows
++
++package model
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"time"
++
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/LocalAI/pkg/system"
++	process "github.com/mudler/go-processmanager"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	ggrpc "google.golang.org/grpc"
++)
++
++// heldBackend answers Health and LoadModel only when the test lets it: a
++// backend that is still starting, then still loading its weights.
++type heldBackend struct {
++	pb.UnimplementedBackendServer
++	ready, loaded       chan struct{}
++	healthAsked, loadAt chan struct{}
++	healthOnce, loadOne sync.Once
++	onLoad              func()
++}
++
++func newHeldBackend() *heldBackend {
++	return &heldBackend{
++		ready:       make(chan struct{}),
++		loaded:      make(chan struct{}),
++		healthAsked: make(chan struct{}),
++		loadAt:      make(chan struct{}),
++	}
++}
++
++func (b *heldBackend) Health(ctx context.Context, _ *pb.HealthMessage) (*pb.Reply, error) {
++	b.healthOnce.Do(func() { close(b.healthAsked) })
++	select {
++	case <-b.ready:
++		return &pb.Reply{Message: []byte("OK")}, nil
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++}
++
++func (b *heldBackend) LoadModel(ctx context.Context, _ *pb.ModelOptions) (*pb.Result, error) {
++	b.loadOne.Do(func() {
++		if b.onLoad != nil {
++			b.onLoad()
++		}
++		close(b.loadAt)
++	})
++	select {
++	case <-b.loaded:
++		return &pb.Result{Success: true}, nil
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++}
++
++// servingLauncher starts the real backend process (a script that sleeps) and
++// serves the model's backend in this process at the address the loader gave
++// it, so that a spawned model goes through StartProcess and its watchdog
++// registration exactly as a real backend does.
++type servingLauncher struct {
++	inner    processLauncher
++	backends map[string]*heldBackend
++	mu       sync.Mutex
++	servers  []*ggrpc.Server
++}
++
++func (l *servingLauncher) launch(proc *process.Process, runtime *backendProcessRuntime, name string, args []string, workDir string, env []string) error {
++	var addr, id string
++	for i := 0; i+1 < len(args); i++ {
++		if args[i] == "--addr" {
++			addr = args[i+1]
++		}
++	}
++	for _, kv := range env {
++		if v, ok := strings.CutPrefix(kv, ModelNameEnv+"="); ok {
++			id = v
++		}
++	}
++	backend, ok := l.backends[id]
++	if !ok {
++		return fmt.Errorf("no backend for model %q", id)
++	}
++	lis, err := net.Listen("tcp", addr)
++	if err != nil {
++		return err
++	}
++	server := ggrpc.NewServer()
++	pb.RegisterBackendServer(server, backend)
++	go func() { _ = server.Serve(lis) }()
++	l.mu.Lock()
++	l.servers = append(l.servers, server)
++	l.mu.Unlock()
++	return l.inner.launch(proc, runtime, name, args, workDir, env)
++}
++
++func (l *servingLauncher) stop() {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	for _, s := range l.servers {
++		s.Stop()
++	}
++}
++
++// deadlineStopper stops models through the loader, except that a stop of
++// the model it holds fails the way it fails when that model's load outlasts
++// the stop's deadline: the load holds the model's lifecycle lock.
++type deadlineStopper struct {
++	ml      *ModelLoader
++	mu      sync.Mutex
++	holding string
++}
++
++func (d *deadlineStopper) hold(model string) {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	d.holding = model
++}
++
++func (d *deadlineStopper) ShutdownModel(name string) error      { return d.ml.ShutdownModel(name) }
++func (d *deadlineStopper) ShutdownModelForce(name string) error { return d.ml.ShutdownModelForce(name) }
++func (d *deadlineStopper) HasModelAtAddress(name, address string) bool {
++	return d.ml.HasModelAtAddress(name, address)
++}
++
++func (d *deadlineStopper) ShutdownModelAtAddress(name, address string, force bool) error {
++	d.mu.Lock()
++	held := d.holding == name
++	d.mu.Unlock()
++	if held {
++		return fmt.Errorf("waiting to shut down model %q: %w", name, context.DeadlineExceeded)
++	}
++	return d.ml.ShutdownModelAtAddress(name, address, force)
++}
++
++var _ = Describe("A model whose load outlasts an eviction's stop", func() {
++	const (
++		describer = "describer-35b"
++		chat      = "chat-35b"
++	)
++	ctx := context.Background()
++
++	var (
++		ml       *ModelLoader
++		wd       *WatchDog
++		stopper  *deadlineStopper
++		launcher *servingLauncher
++		backends map[string]*heldBackend
++	)
++
++	trackedAt := func(model string) string {
++		for address, name := range wd.GetState().AddressModelMap {
++			if name == model {
++				return address
++			}
++		}
++		return ""
++	}
++	load := func(model string) chan error {
++		done := make(chan error, 1)
++		go func() {
++			_, err := ml.Load(
++				WithContext(ctx),
++				WithModelID(model),
++				WithModel(model+".gguf"),
++				WithBackendString("held"),
++				WithGRPCAttempts(1),
++				WithGRPCAttemptsDelay(0),
++			)
++			done <- err
++		}()
++		return done
++	}
++
++	BeforeEach(func() {
++		dir := GinkgoT().TempDir()
++		script := filepath.Join(dir, "run.sh")
++		Expect(os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 300\n"), 0o700)).To(Succeed())
++
++		backends = map[string]*heldBackend{describer: newHeldBackend(), chat: newHeldBackend()}
++		launcher = &servingLauncher{inner: backendProcessLauncher, backends: backends}
++		previous := backendProcessLauncher
++		backendProcessLauncher = launcher
++
++		state, err := system.GetSystemState(system.WithModelPath(dir))
++		Expect(err).ToNot(HaveOccurred())
++		ml = NewModelLoader(state)
++		ml.card = newCardGate(time.Minute)
++		ml.SetExternalBackend("held", script)
++		ml.SetLRUEvictionRetrySettings(3, 10*time.Millisecond)
++
++		stopper = &deadlineStopper{ml: ml}
++		wd = NewWatchDog(WithProcessManager(stopper))
++		wd.ReplaceModelGroups(map[string][]string{
++			describer: {"large-chat"},
++			chat:      {"large-chat"},
++		})
++		ml.SetWatchDog(wd)
++
++		DeferCleanup(func() {
++			for _, b := range backends {
++				select {
++				case <-b.ready:
++				default:
++					close(b.ready)
++				}
++				select {
++				case <-b.loaded:
++				default:
++					close(b.loaded)
++				}
++			}
++			_ = ml.StopAllGRPC()
++			launcher.stop()
++			backendProcessLauncher = previous
++		})
++	})
++
++	It("is tracked again once its load answers, so the next member of its group evicts it before it starts", func() {
++		describerLoad := load(describer)
++		// the describer's process has started and is registered; its
++		// backend is not answering yet
++		Eventually(backends[describer].healthAsked, 5*time.Second).Should(BeClosed())
++		address := trackedAt(describer)
++		Expect(address).ToNot(BeEmpty(), "a spawned backend is tracked from its start")
++
++		// the chat model is asked for: its group eviction picks the describer,
++		// whose stop fails at its deadline while the load holds the lock. The
++		// loader's store does not hold the describer yet, so the watchdog
++		// stops tracking it, as a live server logged it
++		stopper.hold(describer)
++		res := wd.EnforceGroupExclusivity(chat)
++		Expect(res.EvictedCount).To(Equal(0))
++		Expect(res.NeedMore).To(BeTrue())
++		Expect(trackedAt(describer)).To(BeEmpty(), "dropped while it loads")
++		stopper.hold("")
++
++		// the describer's load answers
++		close(backends[describer].ready)
++		close(backends[describer].loaded)
++		Eventually(describerLoad, 5*time.Second).Should(Receive(BeNil()))
++		Expect(trackedAt(describer)).To(Equal(address),
++			"a model that finished its load is tracked: nothing else would ever stop it")
++
++		// the chat model loads: the describer is gone before it starts
++		var describerAtChatStart bool
++		backends[chat].onLoad = func() {
++			describerAtChatStart = ml.CheckIsLoaded(describer) != nil || trackedAt(describer) != ""
++		}
++		close(backends[chat].ready)
++		close(backends[chat].loaded)
++		Eventually(load(chat), 10*time.Second).Should(Receive(BeNil()))
++		Expect(describerAtChatStart).To(BeFalse(), "never the two together")
++		Expect(ml.CheckIsLoaded(describer)).To(BeNil())
++		Expect(ml.CheckIsLoaded(chat)).ToNot(BeNil())
++		Expect(wd.GetState().AddressModelMap).To(ConsistOf(chat))
++	})
++
++	It("is untracked as usual when its load fails after the eviction dropped it", func() {
++		describerLoad := load(describer)
++		Eventually(backends[describer].healthAsked, 5*time.Second).Should(BeClosed())
++		stopper.hold(describer)
++		wd.EnforceGroupExclusivity(chat)
++		stopper.hold("")
++		Expect(trackedAt(describer)).To(BeEmpty())
++
++		// the backend never answers its health check: the load fails and its
++		// process is stopped; nothing registers it again
++		launcher.stop()
++		Eventually(describerLoad, 15*time.Second).Should(Receive(HaveOccurred()))
++		Expect(trackedAt(describer)).To(BeEmpty())
++		Expect(ml.CheckIsLoaded(describer)).To(BeNil())
++	})
++})
+-- 
+2.43.0
+
