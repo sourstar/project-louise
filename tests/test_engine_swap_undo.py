@@ -7,6 +7,7 @@ group (control-group), INT, a second stop during the rollback, and a SIGKILL
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -136,3 +137,81 @@ def test_a_failed_step_stays_for_the_next_replay_and_the_others_still_run(tmp_pa
 
 def test_the_replay_alone_needs_a_directory():
     assert subprocess.run([str(UNDO)], capture_output=True, check=False).returncode == 2
+
+
+# ---- a package is put back IN PLACE (München, 2026-12-15) --------------------
+# The header's old line `rm -rf PKG && cp -a BAK PKG` replaced the package
+# directory: louise-vega's bind mount of run/ stayed on the deleted inode and
+# every receipt failed (HTTP 500, 11:55–12:07Z and ~12:44Z).
+
+def _package(root: Path) -> Path:
+    import socket
+    pkg = root / "vega pkg's"                    # a path a shell must quote
+    (pkg / "run").mkdir(parents=True)
+    (pkg / "neo-cache").mkdir()
+    (pkg / "neo-cache" / "kernel.bin").write_text("compiled")
+    (pkg / "file-digests.json").write_text('{"old": 1}')
+    (pkg / "run.sh").write_text("old run.sh")
+    (pkg / "app" / "vega").mkdir(parents=True)
+    (pkg / "app" / "vega" / "tag.py").write_text("old tag")
+    (pkg / "gone-later").write_text("kept by the old package")
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(pkg / "run" / "r.sock"))           # the receipts socket, live
+    s.close()
+    return pkg
+
+
+def _swap(tmp_path: Path, pkg: Path, tail: str) -> subprocess.CompletedProcess:
+    script = tmp_path / "swap.sh"
+    script.write_text(f"""#!/bin/bash
+set -euo pipefail
+source {UNDO}
+undo_init {tmp_path}/state
+PKG={shlex.quote(str(pkg))}
+undo_save_package "$PKG" {tmp_path}/bak
+printf 'new run.sh' > "$PKG/run.sh"
+printf 'new tag' > "$PKG/app/vega/tag.py"
+rm "$PKG/gone-later"
+printf 'new' > "$PKG/added-by-the-swap"
+printf '{{"new": 2}}' > "$PKG/file-digests.json"
+{tail}
+""", encoding="utf-8")
+    script.chmod(0o755)
+    return subprocess.run([str(script)], capture_output=True, text=True, timeout=60)
+
+
+def test_a_failed_swap_puts_the_package_back_in_its_own_directory(tmp_path):
+    pkg = _package(tmp_path)
+    before = (os.stat(pkg).st_ino, os.stat(pkg / "run").st_ino,
+              os.stat(pkg / "run" / "r.sock").st_ino)
+    r = _swap(tmp_path, pkg, "false")
+    assert r.returncode == 1 and "rolled back" in r.stderr, r.stderr
+    assert (os.stat(pkg).st_ino, os.stat(pkg / "run").st_ino,
+            os.stat(pkg / "run" / "r.sock").st_ino) == before, \
+        "the package, its run/ and the live socket are the same inodes"
+    assert (pkg / "run.sh").read_text() == "old run.sh"
+    assert (pkg / "app" / "vega" / "tag.py").read_text() == "old tag"
+    assert (pkg / "gone-later").read_text() == "kept by the old package"
+    assert not (pkg / "added-by-the-swap").exists()
+    assert (pkg / "file-digests.json").read_text() == '{"new": 2}', \
+        "the wrapper's digest cache is kept, as a rebuild keeps it"
+    assert (pkg / "neo-cache" / "kernel.bin").read_text() == "compiled"
+    assert not (tmp_path / "bak" / "run").exists(), "a socket is never copied"
+    assert not _log(tmp_path).exists()
+
+
+def test_a_kept_swap_leaves_the_new_package(tmp_path):
+    pkg = _package(tmp_path)
+    r = _swap(tmp_path, pkg, "undo_commit")
+    assert r.returncode == 0, r.stderr
+    assert (pkg / "run.sh").read_text() == "new run.sh"
+    assert (pkg / "added-by-the-swap").exists()
+
+
+def test_a_restore_without_its_backup_empties_nothing_and_stays_journalled(tmp_path):
+    pkg = _package(tmp_path)
+    r = _swap(tmp_path, pkg, f"rm -rf {tmp_path}/bak\nfalse")
+    assert r.returncode == 1 and "ROLLBACK INCOMPLETE" in r.stderr, r.stderr
+    assert (pkg / "run.sh").read_text() == "new run.sh", "nothing removed with no backup"
+    assert (pkg / "run" / "r.sock").exists()
+    assert "test -d" in _log(tmp_path).read_text(), "kept for the next replay"

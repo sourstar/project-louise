@@ -114,8 +114,9 @@ def test_one_plan_serves_every_collection_of_a_federated_search(isolated_config,
                         lambda q, langs: asked.append(langs) or {l: q for l in langs})
     plan = language_plan.plan("baleine", [a, b], True)
     assert asked == [["de", "en", "fr"]]
-    assert language_plan.plan("baleine", [a, b], True) is plan, \
-        "the answer's search reuses it: no second call, no second opinion"
+    assert language_plan.plan("baleine", [a, b], True) == \
+        dataclasses.replace(plan, reading_ms=0.0, translate_ms=0.0), \
+        "the answer's search reuses it: no second call, no second opinion (and no time of the first's)"
     assert asked == [["de", "en", "fr"]]
 
 

@@ -347,6 +347,7 @@ class Describer:
             raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
         if r.status_code != 200:
             raise DescribeError(f"the describer answered HTTP {r.status_code}: {r.text[:200]}")
+        _used(self.server, self.model)
         return reading_of(r.json())
 
     def read_stream(self, prepared: Prepared, cancelled: Callable[[], bool], *,
@@ -390,7 +391,9 @@ class Describer:
                             continue
                         raise DescribeError(f"the describer answered HTTP {r.status_code}: "
                                             f"{r.text[:200]}")
-                    return _consume(r, cancelled, poll_s)
+                    got = _consume(r, cancelled, poll_s)
+                    _used(self.server, self.model)
+                    return got
             except (DescribeError, ReadCancelled):
                 raise
             except Exception as e:                       # noqa: BLE001 — unreachable: a deferral
@@ -405,6 +408,18 @@ def _httpx_stream(url: str, body: dict[str, Any], timeout: float):
     from app import httpc
     with httpc.client().stream("POST", url, json=body, timeout=timeout) as r:
         yield r
+
+
+def _used(server: str, model: str) -> None:
+    """A FIGURE DESCRIBED: the describer's real use, in the one table every
+    role writes (app/model_use.py) — a gate's readings write nothing
+    (`model_use.not_work`, app/hold/read_run.py `gate`). Unwritten (#228,
+    2026-12-15), the describer was a model "loaded by hand" to the eviction,
+    its use read off its CPU at whichever process's reading: a refused
+    re-check at 13:03:22Z found it "used more recently, +1 s from the
+    horizon" and gutenberg's vector leg stayed withheld."""
+    from app import model_use
+    model_use.touch(server, model)
 
 
 def _room_made(server: str, model: str, r: Any) -> bool:

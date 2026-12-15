@@ -1043,6 +1043,37 @@ def reference_of(got, *, count: int, normalise: bool, dim: int, what: str):
     return v, tensor_hash(v)
 
 
+def ignored_inputs(items: Sequence, vectors: Sequence) -> bool:
+    """True when DIFFERENT inputs all came back as ONE vector, byte for byte:
+    the engine did not read what it was given (2026-12-15). An engine built
+    before v520/engine/0060 is handed a figure's Images and embeds the text
+    around them alone — the document instruction and the media marker — the
+    same answer for every figure, and reproducibly so: the twin repeats its
+    own bytes, so the reproducibility test passes it and a CPU reference of
+    32 copies of "passage: " would be kept, where no figure run could ever
+    reach it (or, made by a card run that read no picture either, every
+    figure vector would agree with it). No real encoder gives two different
+    inputs of a set one vector, so this refuses nothing honest: a set's
+    items are distinct, and this asks only whether ALL the answers are one.
+    """
+    if len(items) < 2 or len(vectors) != len(items):
+        return False
+    import numpy as np
+
+    def key(item) -> bytes:
+        if isinstance(item, (bytes, bytearray)):
+            return b"bytes\0" + bytes(item)
+        png = getattr(item, "png", None)
+        if isinstance(png, (bytes, bytearray)):
+            return b"image\0" + getattr(item, "text", "").encode("utf-8") + b"\0" + bytes(png)
+        return b"text\0" + json.dumps(item, ensure_ascii=False).encode("utf-8")
+
+    if len({key(i) for i in items}) < 2:
+        return False
+    first = np.asarray(vectors[0], dtype="<f4").tobytes()
+    return all(np.asarray(v, dtype="<f4").tobytes() == first for v in vectors[1:])
+
+
 def build_figure_member(figures: Sequence[bytes], embed_figures, *, rule: dict,
                         normalise: bool, dim: int):
     """The FIGURE reference vectors and their hash (09 §9.12): the figure
@@ -1054,8 +1085,15 @@ def build_figure_member(figures: Sequence[bytes], embed_figures, *, rule: dict,
     `space.figures.calibration.vectors` is this hash, never a recipe's."""
     if len(figures) != IMAGE_SIZE:
         raise CalibrationError(f"a figure set is {IMAGE_SIZE} figures, got {len(figures)}")
-    return reference_of(embed_figures(figure_inputs(figures, rule)), count=IMAGE_SIZE,
-                        normalise=normalise, dim=dim, what="calibration figures")
+    inputs = figure_inputs(figures, rule)
+    got = embed_figures(inputs)
+    if ignored_inputs([p.encoded for p in inputs], got):
+        raise CalibrationError(
+            f"the figure run answered the {len(inputs)} calibration figures with one "
+            f"vector: it did not read the pictures (an engine without the image path, "
+            f"v520/engine/0060); no member is made")
+    return reference_of(got, count=IMAGE_SIZE, normalise=normalise, dim=dim,
+                        what="calibration figures")
 
 
 def read_figure_vectors(path, *, expect: str):

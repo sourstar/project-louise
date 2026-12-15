@@ -10,6 +10,7 @@ QUESTION'S PATH, once no question runs (RFC 5861's stale-while-revalidate).
 And the web counts every collection at its start (app/warmup.py)."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import threading
 import time
@@ -73,7 +74,8 @@ def test_a_plan_its_cache_answers_asks_no_reading(cols, monkeypatch):
     monkeypatch.setattr(llm, "language_restriction", lambda q: asked.append(q) or llm.Reading([], q, "it"))
     monkeypatch.setattr(language_plan, "_translations", lambda core, ask: ({t: core for t in ask}, "test"))
     first = language_plan.plan("Chi era Giulio Cesare?", cols, translate=True)
-    assert language_plan.plan("Chi era Giulio Cesare?", cols, translate=True) is first
+    assert language_plan.plan("Chi era Giulio Cesare?", cols, translate=True) == \
+        dataclasses.replace(first, reading_ms=0.0, translate_ms=0.0)
     time.sleep(language_plan.SKIP_WAIT_S + 0.3)
     assert asked == ["Chi era Giulio Cesare?"], "the second, cached, never reached the model"
 
@@ -176,3 +178,26 @@ def test_a_count_that_fails_at_the_start_fails_nothing(monkeypatch):
     from app import collections as collections_mod
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: (_ for _ in ()).throw(OSError("no file")))
     assert language_plan.warm()[0] == 0
+
+
+def test_a_cached_plan_says_its_model_calls_took_nothing(cols, monkeypatch):
+    """München, 2026-12-15: four gutenberg runs minutes apart each said
+    languages_reading 42,948.5 and languages_translation 69,979.8 — the first
+    run's waits, carried by the cached plan into every later search's
+    timings. A plan its cache answers asked nothing: 0, and no split."""
+    from app import retrieval
+    monkeypatch.setattr(fts, "group_documents", lambda c=None: {"en": 9, "fr": 1})
+
+    def slow_reading(q):
+        time.sleep(0.15)
+        return llm.Reading([], q, "it")
+
+    monkeypatch.setattr(llm, "language_restriction", slow_reading)
+    monkeypatch.setattr(language_plan, "_translations", lambda core, ask: ({t: core for t in ask}, "test"))
+    first = language_plan.plan("Chi era Giulio Cesare?", cols, translate=True)
+    assert first.reading_ms >= 100 and retrieval._plan_split(first)
+    again = language_plan.plan("Chi era Giulio Cesare?", cols, translate=True)
+    assert (again.reading_ms, again.translate_ms) == (0.0, 0.0)
+    assert retrieval._plan_split(again) == {}, "a cached plan asked nothing"
+    assert again.translations == first.translations and first.reading_ms >= 100, \
+        "the plan itself is the cached one; the first keeps its own times"

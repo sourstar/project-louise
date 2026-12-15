@@ -986,6 +986,10 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
         if len(v) != codex.space.dim:
             raise GateError(f"item {i}: the encoder returned {len(v)} "
                             f"dimensions, the space is {codex.space.dim}")
+    if cal.ignored_inputs(texts, got):
+        raise GateError(f"the run answered the {size} {role} items with one vector: it "
+                        f"did not read them (for figures, an engine without the image "
+                        f"path, v520/engine/0060)")
 
     all_cos = tuple(cosine(got[i], reference[i]) for i in range(size))
     cpu_run = cpu_cos = None

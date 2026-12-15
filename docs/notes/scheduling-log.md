@@ -4299,3 +4299,43 @@ how many Met records the fetch landed since the last snapshot.
   held;
 - whether the first period was made or MISSED, and the first within
   snapshot's "made, N records changed" or "not made" line.
+
+
+## 2026-12-15 — a person's search holds the model pass (search-holds-pass)
+
+**What changed.** No round-loop stage, selection, pool or batch changed. The
+model pass (app/hold/model_pass.py) and the step-sisters' read stage
+(app/hold/read_stage.py, its read gate's `cancelled`) read
+`dispatch.question_held` instead of `dispatch.interactive_active`:
+- held while the node's claim holds (a model call running, an Ask question's
+  five-minute linger) — as before;
+- AND while any process's `search_held:<pid>@<ns>` row is ahead of now: a
+  search (`dispatch.searching`, every `query_service.run_search`) writes it
+  QUESTION_LINGER_S (300 s) ahead at its start and again at its end; not a
+  harness's search, not one made ahead, never a keeper's warm.
+The claim's readers (`claims`, `interactive_active`, `live_anywhere`) do not
+read the new rows: corpus embedding, the GPU governor and the mode switch
+behave as before (operator, 2026-10-25: corpus fills a query's gaps).
+
+**BEFORE** (München, 2026-12-15, 14:09–14:13Z and 15:12 CET, the worker log
+and LocalAI's):
+- 3 of 4 reranks of a Gutenberg search missed their 13.76 s budget; every
+  miss fell in a 35B describer (re)load, LocalAI's rerank answering 500 while
+  "A load waited for the device's other models to be idle";
+- the two step-sisters (met-described, louvre-described) alternated read
+  gates: gates given up for a question after 88 s, 74 s and 40 s; cold
+  starts 85.1, 67.6, 37.1 and 38.0 s; each load evicted MADLAD and
+  rerank-medcpt;
+- 15:12:25 both sisters stood aside; 15:12:30, between the search's model
+  calls, louvre-described began her gate.
+
+**Scenario owed with the AFTER.** Node mode; which step-sisters had figures
+to read; how many API searches in the window and from whom.
+
+**AFTER owed** (the first API search after deploy):
+- the reranker's time per list and whether any list kept its fused order
+  (`rerank_withheld`);
+- no `read gate begins` line between a search's start and 300 s after its
+  end; the pass's `stands aside: a person's question or search` lines in
+  that window, then its next gate or reading after it;
+- any 35B load (`cold start`) in the window: none expected.
