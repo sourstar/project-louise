@@ -166,6 +166,7 @@ LocalAI sees every load. Then this module could go.
 from __future__ import annotations
 
 import contextvars
+import os
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -353,6 +354,25 @@ def _ago(now: float, t: float | None) -> str:
     s = max(0.0, now - t)
     return (f"last used {s / 60:.0f} min ago" if s < 3600 else
             f"last used {s / 3600:.1f} h ago" if s < 2 * 86400 else f"last used {s / 86400:.0f} days ago")
+
+
+def _kept_why(v: Loaded, horizon: float | None, cpu: dict[str, float], *, preempt: bool = False,
+              own: bool = False) -> str:
+    """WHY a loaded model did not give way, said beside it in the line —
+    one reason, the one `eligible` applied, never the three at once (#228,
+    2026-12-15: "were used more recently, are busy, or hold none" left the
+    35B describer's case to a dump). Pure."""
+    if v.busy and not preempt:
+        return f"busy, cpu {cpu.get(v.model, 0.0):.0f} %"
+    if horizon is None:
+        return "the model to load was never used: nothing used gives way to it"
+    if v.last_used is not None and v.last_used >= horizon:
+        return ("used more recently, at "
+                + time.strftime("%H:%M:%SZ", time.gmtime(v.last_used))
+                + f", {v.last_used - horizon:+.0f} s from the horizon")
+    if own:
+        return "the question's own, and it cannot park"
+    return "kept"
 
 
 def _say(level: str, text: str) -> None:
@@ -838,6 +858,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                     break
     if free + sum(v.size for v in order) < need and not (embed and not stuck and not no_page) and not page_rest:
         newer = [v for v in loaded if v not in order and v.size > 0]
+
+        def own(v: Loaded) -> bool:     # a live question's own model, left out because it cannot park
+            return bool(q_pages and ahead is not None and ahead(v.model) is not None and not v.parks)
         if q_pages:
             # the host's floor first: no wait gives it back, and the step may then go on without the model
             host = host_short(need - free - sum(v.size for v in order), strict=True)
@@ -850,10 +873,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
-            + (f" — {', '.join(v.model for v in newer)} were used more recently, are busy, are the question's "
-               f"own and cannot park, or hold none" if newer and q_pages else
-               f" — {', '.join(v.model for v in newer)} were used more recently, are busy, or hold none"
-               if newer else "")
+            + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon, cpu, preempt=preempt, own=own(v))})"
+                                       for v in newer) if newer else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
                f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")
@@ -1300,7 +1321,10 @@ def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = 
     if kept != rec:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
+            # THE WRITER'S OWN temporary file: a name shared by the worker's and the web's beats let one
+            # rename the other's half-written bytes into place, and an unreadable record makes every hand
+            # load "first seen now" — the one moment it may not give way (#228, 2026-12-15)
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_text(json.dumps(kept, sort_keys=True), encoding="utf-8")
             tmp.replace(path)
         except Exception:   # noqa: BLE001 — a recency, never a load's failure

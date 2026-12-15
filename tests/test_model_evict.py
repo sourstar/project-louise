@@ -504,6 +504,58 @@ def test_a_refusal_never_unloads_an_encoder_a_gate_holds(card, monkeypatch):
     assert out.fits
 
 
+# ---- #228: the line names why each model stayed (2026-12-15) ----------------------
+# München's 11:40:10 line said "louise-describe-qwen3.6-35b-a3b were used more recently, are busy, or hold
+# none": three reasons for one model, and a dump to tell which.
+
+def _refused_beside_the_describer(card, *, cpu: float):
+    r = card({"louise-describe": 22_700, "vega-medcpt-query": 482}, extra_mib=8_000,
+             cpu={"louise-describe": cpu})
+    _used(vega_medcpt_query=1)          # the describer has no use row: a hand load, as on the node
+    return r
+
+
+def test_a_busy_hand_load_is_named_busy_with_its_cpu(card):
+    r = _refused_beside_the_describer(card, cpu=37.0)
+    model_evict.hand_use(S, ["louise-describe"], now=NOW - 600)        # seen idle ten minutes ago
+    out = model_evict.room_for_refused(S, "vega-qwen3", asked_by="a re-check")
+    line = next(t for t in card.said if "refused vega-qwen3" in t)
+    assert not out.fits and "louise-describe" not in r.unloaded
+    assert "kept: louise-describe (busy, cpu 37 %)" in line and "hold none" not in line
+
+
+def test_a_hand_load_first_seen_at_the_refusal_is_named_used_more_recently(card):
+    r = _refused_beside_the_describer(card, cpu=0.0)                   # no hand record yet
+    out = model_evict.room_for_refused(S, "vega-qwen3", asked_by="a re-check")
+    line = next(t for t in card.said if "refused vega-qwen3" in t)
+    assert not out.fits and "kept: louise-describe (used more recently, at " in line and not r.unloaded
+
+
+def test_an_idle_hand_load_seen_before_gives_way_to_the_refused_model(card):
+    """Rule B on the node's case: the 35B describer, idle and seen before the
+    refusal, is unloaded for the re-check's context."""
+    r = _refused_beside_the_describer(card, cpu=0.0)
+    model_evict.hand_use(S, ["louise-describe"], now=NOW - 600)
+    out = model_evict.room_for_refused(S, "vega-qwen3", asked_by="a re-check")
+    assert out.fits and "louise-describe" in r.unloaded
+
+
+def test_the_hand_record_is_written_through_the_writer_s_own_temporary_file(card, monkeypatch):
+    """A name shared by two processes' beats let one rename the other's
+    half-written file into place; unreadable, every hand load reads "first
+    seen now" — the moment it may not give way."""
+    import os
+    import threading
+    from pathlib import Path
+    card({"louise-describe": 22_700})
+    moved: list[str] = []
+    real = Path.replace
+    monkeypatch.setattr(Path, "replace", lambda self, target: (moved.append(self.name), real(self, target))[1])
+    model_evict.hand_use(S, ["louise-describe"], now=NOW)
+    assert moved and all(f".{os.getpid()}.{threading.get_ident()}." in n for n in moved)
+    assert model_evict.hand_use(S, ["louise-describe"], now=NOW + 5) == {(S, "louise-describe"): NOW}
+
+
 def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch):
     """A streamed answer holds its connection until it is closed
     (architecture's review of #1090)."""

@@ -1638,14 +1638,20 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
 def _room_for_refused(recipe, *, query: bool) -> bool:
     """Room on the card of the side the card refused (`model_evict.
     room_for_refused`: the least recently used idle model unloaded, the
-    question's models — the mode's chat, the translator — and the side's own
-    model kept). True where it was made. Never raises."""
+    side's own model kept). True where it was made. Never raises.
+
+    NOTHING ELSE IS KEPT (#228, 2026-12-15): a re-check asks for no
+    question, so the mode's chat and the translator are not its own — the
+    rule is "Louise unloads its own least recently used idle model" (operator,
+    2026-11-29, B). Kept as a question's models, MADLAD idle since 09:28Z
+    (4,850 MiB on the card) stayed while gutenberg's re-check found 859 MiB
+    of the 3,262 it needed (10:40:10Z). A model a person's question is using
+    is busy or pinned, and stays as any; the keeper loads the translator
+    back once the re-check's pin is gone (nothing pages beside work)."""
     from . import model_evict
     try:
         side = embeddings._side(recipe, query)
-        return bool(model_evict.room_for_refused(side.url, side.model,
-                                                 protect=model_evict.question_models(),
-                                                 asked_by="a re-check").fits)
+        return bool(model_evict.room_for_refused(side.url, side.model, asked_by="a re-check").fits)
     except Exception:   # noqa: BLE001 — no room made: the refusal stands
         return False
 
