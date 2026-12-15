@@ -6,6 +6,7 @@ deployment.
 """
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -567,8 +568,31 @@ def _codex_template():
         codex = col.create_from_recipe(tmpl / "collections", "gutenberg", recipe(), platform_image=PLATFORM,
                                        embed=fake_embed, embed_query=fake_query_embed, name="gutenberg",
                                        key=KEY, now=NOW)
+        _template_built(tmpl, col)
         _CODEX_TEMPLATE.update(root=tmpl, id=codex.collection_id)
     return _CODEX_TEMPLATE
+
+
+def _template_built(tmpl: Path, col) -> None:
+    """The template is cached for the whole session, so a broken one fails
+    every later test at setup (staging 2026-12-15: 57 errors, one cause — a
+    fixture had patched `app.hold.collection.shard_dir_of` before
+    isolated_config built it, and the tree went to that test's tmp). Checked
+    on disk, never through `col`, which may be the patched thing: on a miss
+    nothing is cached, the next test builds again, and this one names why."""
+    if (tmpl / "collections" / "gutenberg" / "shard" / "codex.json").is_file():
+        return
+    shutil.rmtree(tmpl, ignore_errors=True)
+    here = Path(__file__).resolve().parent
+
+    def from_a_test(f) -> bool:
+        m = sys.modules.get(str(getattr(f, "__module__", "")))
+        return m is not None and Path(getattr(m, "__file__", None) or "/").resolve().is_relative_to(here)
+    patched = sorted(f"{n} (from {f.__module__})" for n, f in vars(col).items() if callable(f) and from_a_test(f))
+    raise RuntimeError(
+        "the session's Codex template was not built: no collections/gutenberg/shard/codex.json under "
+        f"{tmpl}. app.hold.collection is patched here: {', '.join(patched) or 'nothing found'} — a fixture "
+        "that patches it must come AFTER isolated_config in the test's arguments")
 
 
 def codex_collection(name: str = "gutenberg", *, louise_root: Path, config_dir: Path, corpus_dir: Path | None = None,
