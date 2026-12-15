@@ -311,6 +311,48 @@ def _f4(vectors: Sequence[Sequence[float]]) -> bytes:
     return np.asarray(vectors, dtype="<f4").tobytes()
 
 
+@dataclass(frozen=True)
+class Compared:
+    """A CPU twin's answers to the sixteen fingerprint texts against a kept
+    reference's rows for them (`compare`)."""
+    kept: CpuReference
+    run_id: str
+    total: int
+    same: int
+    worst: float
+
+    @property
+    def identical(self) -> bool:
+        return self.total > 0 and self.same == self.total
+
+
+def compare(kept: CpuReference, texts: Sequence[Any], *, run_id: str, embed) -> Compared:
+    """READ-ONLY (München, 2026-12-15, before the CPU twins move to the
+    engine of bec12474de55): the twin's answers to the sixteen fingerprint
+    texts of `texts` against `kept`'s rows for them, as little-endian f4
+    bytes and as a cosine, writing nothing. `identical` is exactly the test
+    `obtain` carries a file of another run on. It decides nothing for a
+    gate: a gate reads the reference by the space's key, never by the twin's
+    run (app/rage/reference.py), so a kept reference stays the reference
+    whatever engine the twin runs next; a difference says only that this
+    twin would not carry it."""
+    import numpy as np
+
+    from . import fingerprint
+    idx = fingerprint.indices(texts)
+    got = embed([texts[i] for i in idx]) if idx else []
+    if idx and embed.runs != {run_id}:
+        raise Deferred(f"answers came from another run than {run_id[:23]}…; nothing compared")
+    same, worst = 0, 1.0
+    for g, i in zip(got, idx):
+        k = kept.vectors[i]
+        same += _f4([g]) == _f4([k])
+        a, b = np.asarray(g, dtype="float64"), np.asarray(k, dtype="float64")
+        n = float(np.linalg.norm(a) * np.linalg.norm(b))
+        worst = min(worst, float(a @ b) / n if n else 0.0)
+    return Compared(kept, run_id, len(idx), same, worst)
+
+
 def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str,
            run: dict[str, Any], embed, one, again: bool = False, say=None) -> Obtained:
     """The CPU twin's answers to `texts`, from the node's store `d` when they

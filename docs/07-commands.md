@@ -413,7 +413,7 @@ louise hold
   embedder    check <collection>                                       the calibration gate (§3.3) against the run the endpoint states; a pass validates it and keeps its signed statement in `state/`
   embedder    tree-diff <before> <after>                               what differs between two backend trees, path by path: digests read from VEGA_URL or JSON files (vega.md §12); exit 1 when they differ
               benchmark <collection>                                   tokens per second on the calibration set
-              cpu-reference <collection> [--model M] [--query-model Q] [--again]   the calibration set as the encoder's CPU twin embeds it, kept for every later gate to compare
+              cpu-reference <collection> [--model M] [--query-model Q] [--again|--compare]   the calibration set as the encoder's CPU twin embeds it, kept for every later gate to compare
                                                                        its run with (near-exact-runs.md §2); refused unless the twin states a CPU run of the space's
                                                                        weights and gives back its own bytes; writes (added 2026-10-31). PER MODEL, NOT PER COLLECTION
                                                                        (operator, 2026-11-22): kept once in the node's store, <LOUISE_ROOT>/state/cpu-reference/<key>/,
@@ -423,6 +423,10 @@ louise hold
                                                                        --check, the collection optional (every one held where none is named): read-only, per role
                                                                        its space declares, whether the gate would find its reference and, where not, the command
                                                                        that makes it; exit 1 when one is missing (added 2026-11-24, before an engine cut-over)
+                                                                       --compare: read-only, per role the node keeps a reference for, the twin's answers to the
+                                                                       sixteen fingerprint texts against the kept rows, byte for byte and worst cosine; exit 1 when
+                                                                       one differs or none is kept. A gate reads the reference by its key, never by the twin's run,
+                                                                       so a difference changes no gate (added 2026-12-15, before the CPU twins' engine swap)
                                                                        A space with `figures` (09 §9.3) adds the figures role to `check` and to `cpu-reference`:
                                                                        the figure set's raw bytes, embedded by the figure load (`[encoder] figures_model`) and
                                                                        its twin `<figures_model>-cpu`, keyed on the figure load's weights and `figures.input`
