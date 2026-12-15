@@ -3931,11 +3931,15 @@ def _embedder_quant(collection) -> str | None:
         return None
 
 
-def _embedder_name(collection) -> str | None:
+def _embedder_name(collection, quant: str | None = None) -> str | None:
     """The embedder as the collection's Codex names its weights:
-    `space.encoder.label` in the words `display_names` already reads (no
-    organisation, no parenthesis) — "Nemotron 3.5.1 Embed 1B". None where the
-    Codex names none (no Codex, no space, an empty label).
+    `space.encoder.label`'s name as its maker writes it (`display_names.
+    encoder_name`: no organisation, no parenthesis, its case and hyphens kept)
+    — "Nemotron 3.5.1 Embed 1B", "bge-m3" — without a trailing `quant`, which
+    the tag shows beside it ("Qwen3-Embedding-4B-Q4_K_M" is "Qwen3-Embedding-4B"
+    · Q4_K_M; München, 2026-12-15: the words read "Qwen3 Embedding 4B Q4 K M ·
+    Q4_K_M" and "bge m3"). None where the Codex names none (no Codex, no
+    space, an empty label).
 
     Why the label and not the served name (operator, 2026-12-15: "Check that
     all the nemo collections are now showing the right embedder's name"): the
@@ -3950,7 +3954,10 @@ def _embedder_name(collection) -> str | None:
         label = collection.codex.space.encoder.label
     except Exception:  # noqa: BLE001 — no Codex, no space (annotations), an older shape: nothing stated
         return None
-    return " ".join(display_names.encoder_words(label)) or None
+    name = display_names.encoder_name(label)
+    if quant:
+        name = re.sub(rf"[-_.\s]+{re.escape(quant)}$", "", name, flags=re.IGNORECASE) or name
+    return name or None
 
 
 def _embedder_tag(collection, recipe) -> dict | None:
@@ -3966,8 +3973,9 @@ def _embedder_tag(collection, recipe) -> dict | None:
     query = getattr(recipe, "query_model", None)
     if query and query != model:
         served += f" · queries: {query}"
-    return {"name": _embedder_name(collection) or model.removeprefix(_SERVED_PREFIX),
-            "quant": _embedder_quant(collection), "served": served}
+    quant = _embedder_quant(collection)
+    return {"name": _embedder_name(collection, quant) or model.removeprefix(_SERVED_PREFIX),
+            "quant": quant, "served": served}
 
 
 def _gate_times(g: dict) -> dict:

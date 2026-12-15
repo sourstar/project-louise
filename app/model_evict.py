@@ -1327,14 +1327,16 @@ def note_hand_use(servers: Iterable[str]) -> None:
         pass
 
 
-def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, str]] = ()) -> Outcome:
+def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, str]] = (),
+                     asked_by: str = "a question") -> Outcome:
     """THE CARD REFUSED `model` MEMORY FOR A QUESTION (503 `no_room_on_device`;
     operator, 2026-11-29, "B": "Louise unloads its own least recently used
     idle model, then asks once more"). The driver could not page it, so the
     room is made by UNLOADING, in query mode too — a context's worth
     (`resident.CONTEXT_RESERVE`), oldest real use first, as for work (the
     horizon is now), the question's own models (`protect`) and `model` kept.
-    A hand load is a candidate as any (`hand_use`). Never raises."""
+    A hand load is a candidate as any (`hand_use`). `asked_by` names who was
+    refused, in the line said ("a question", "a re-check"). Never raises."""
     from app import model_load, resident
     try:
         server = model_load.server_of(server)
@@ -1345,7 +1347,7 @@ def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, st
     out = make_room(server, need=resident.CONTEXT_RESERVE, horizon=time.time(),
                     for_what=f"{model}'s working memory (the card refused it)",
                     protect=protect, exclude=(model,), unload=True)
-    _say("info", f"card: the card refused {model} memory for a question — "
+    _say("info", f"card: the card refused {model} memory for {asked_by} — "
                  + (f"unloaded {', '.join(out.unloaded)}" if out.unloaded else
                     f"parked {', '.join(out.parked)}" if out.parked else
                     f"no room made: {out.why or 'nothing could give way'}")
