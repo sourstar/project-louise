@@ -2469,13 +2469,22 @@ def _attach_figures(result: dict) -> None:
     hits = result.get("hits") or []
     if not hits:
         return
-    from app.ask import results as ask_results
+    from app.ask import pictures, results as ask_results
     by_name = {c.name: c for c in collections_mod.load_all()}
     source_of: dict[int, object] = {}
     contexts: dict[str, dict] = {}
     for h in hits:
         c = by_name.get(h.get("source_collection") or "")
         codex = getattr(c, "codex", None)
+        mf = h.get("matched_figure")
+        if mf:
+            # the picture that found the record (05 §5.3, amended 2026-12-13):
+            # where this node serves it, never a red-class one's
+            if codex is None or codex.license.cls == "red" or not h.get("chunk_id"):
+                h.pop("matched_figure", None)
+            else:
+                h["matched_figure"] = dict(mf, url=pictures.figure_url(
+                    c.name, retrieval.record_of(h), mf["hash"]))
         if codex is None or not h.get("chunk_id") or getattr(codex, "record_line", 1) == 1:
             continue
         if codex.license.cls == "red":

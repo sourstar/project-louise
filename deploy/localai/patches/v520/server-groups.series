@@ -1,0 +1,34 @@
+# ONE MODEL OF A CONCURRENCY GROUP ON THE CARD (2026-12-14): server-card-gate.series (the tree after 0019, fdbfa5d1,
+# the live server v5.2.0-19-gb356875e7) plus 0020. Two members of the group louise-large-chat were loaded together on
+# the node: the watchdog enforced the groups of its start, so the groups the model files gained and reloaded were
+# ignored by every load; and a member busy through the retry window let the load go on beside it, the card gate then
+# starting it beside the member once idle. 0020 reads the groups from the configurations at every load decision and
+# checks the group again under the card gate: an idle member is stopped first; one that cannot go (pinned, a failed
+# stop) refuses the load with no_room_on_device. pkg/model 370 of 370 under -race (six runs), go vet clean,
+# core/application builds. The tree after 0020 is 4ed0ed73.
+# 0021 (2026-12-15): a member whose stop timed out while it was still loading (the eviction waits 30 s for the load's
+# lock) was dropped by the watchdog and finished its load untracked, so the next member of its group loaded beside
+# it (the node, 2026-12-15 06:35Z, on 0019). A spawned model is tracked again once its load answers. pkg/model 372 of
+# 372 under -race (eight runs), go vet clean, core/application builds. The tree after 0021 is d00e3bee.
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
+v520/server/0003-fix-voiceprofile-the-leases-of-a-process-that-is-gon.patch
+v520/server/0004-fix-model-a-started-backend-is-asked-whether-it-is-r.patch
+v520/server/0005-feat-model-a-model-that-can-park-is-parked-where-it-.patch
+v520/server/0006-fix-model-a-park-refused-for-the-host-s-memory-floor.patch
+v520/server/0007-feat-model-a-park-counts-the-ZFS-ARC-s-evictable-par.patch
+v520/server/0008-feat-model-every-backend-can-read-the-host-s-floor-t.patch
+v520/server/0009-feat-model-every-backend-knows-its-model-s-name-the-.patch
+v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch
+v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch
+v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch
+v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch
+v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch
+v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch
+v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch
+v520/server/0017-feat-config-llama-cpp-answers-speaker-recognition-fo.patch
+v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch
+v520/server/0019-feat-model-a-load-waits-until-no-other-model-is-comp.patch
+v520/server/0020-fix-model-one-model-of-a-concurrency-group-is-loaded.patch
+v520/server/0021-fix-model-a-model-that-finishes-its-load-is-tracked-.patch

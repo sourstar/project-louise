@@ -823,6 +823,36 @@ def materialize_deletions(collection, lock_con=None, *, log=None, force: bool = 
             "version": after["version"] if after else None}
 
 
+def compact_table(tbl, *, vectors: bool = False) -> dict:
+    """A small table's fragments compacted and its `book_id` BTREE rebuilt,
+    in one call: the `figures` table after a pass (app/figure_vectors.py,
+    docs/notes/figure-embeddings.md D3), whose commits are a few hundred
+    figures each. Lance's own `compact_files`, in a child (lance_child).
+    `vectors`: from `config.VECTOR_INDEX_MIN_ROWS` rows its IVF index is
+    built again by `build_table`'s rule, in its own child as every build."""
+    from . import lance_child
+    t0 = time.monotonic()
+    metrics = lance_child.compact_files(_dataset(tbl))
+    tbl.checkout_latest()
+    scalar = build_scalar_table(tbl)
+    out = {"compacted": True, "seconds": round(time.monotonic() - t0, 1), "rows": scalar["rows"],
+           **{k: getattr(metrics, k, None) for k in lance_child.METRICS}}
+    if vectors and scalar["rows"] >= config.VECTOR_INDEX_MIN_ROWS:
+        out["vector_index"] = build_table(tbl)
+        tbl.checkout_latest()
+    return out
+
+
+def query_table(q, tbl):
+    """`query` for a table by handle (the `figures` table): its probing
+    parameters where it has an IVF index, a flat scan otherwise."""
+    if _vector_indices(tbl):
+        q = q.nprobes(config.VECTOR_INDEX_NPROBES)
+        if (config.VECTOR_INDEX_TYPE or "").lower() != "ivf_flat" and config.VECTOR_INDEX_REFINE > 0:
+            q = q.refine_factor(config.VECTOR_INDEX_REFINE)
+    return q
+
+
 def _vector_indices(tbl) -> list:
     try:
         return [ix for ix in tbl.list_indices()

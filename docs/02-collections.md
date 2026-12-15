@@ -644,6 +644,22 @@ share one reference. The query side is
 in the space the same way: its weights and its instruction, never its
 engine.
 
+**A collection's figures are in its space too** (*amended 2026-12-13*,
+operator: "Add the image embedding to each collection holding images";
+Codex version 16; docs/notes/figure-embeddings.md). Where a collection's
+records carry figures (09 §9.5, `record_line` 2 or 3) its space may embed
+them: `space.figures` names the projector file loaded beside the
+encoder's own weights and the figure's deterministic resize, and each
+figure gets one vector in the same space as the text, so a text query
+meets a figure by cosine — one collection, one space, never a second
+space for its pictures. The projector and the resize are the function's
+and inside `space_id`; the engine that computed the figure reference and
+the image calibration set are outside, as the text side's are, and a run
+that embeds figures passes the gate on the image set as a text run does
+on the text set (03 §3.3). A space without the side hashes as it always
+did. A step-sister's records carry descriptions, not figures: she embeds
+none, and her source's figures are her source's.
+
 **The default encoder** (*amended 2026-11-29*, operator: "Nemotron is
 the default embedder now", choice A; it replaces 2026-09-18's "A
 default embedder is wrong" for creation). A new collection whose recipe
@@ -827,6 +843,17 @@ anyone from the Codex alone (`admitted_spaces`). Its bundles pass T0 (03
 changes and nobody fetches them again; the carry moves `state/bundles` and
 `state/share` too and re-keys the coverage rows to the new collection
 instead of clearing them. Gutenberg's 43 GB of bundles are the case.
+*Amendment A1m (RULE 1, 2026-12-13, the operator's "Add the image embedding to
+each collection holding images", run unattended; docs/notes/figure-embeddings.md
+D7):* the space may also differ by a declared FIGURES side (`space.figures`,
+Codex version 16), and only that way. A figures side makes figure vectors
+and no document vector, so every row of the table is the target's by the
+book and stays; the target embeds its figures alone (`hold figures embed`,
+07 §7.3), its figure run gated on the figure set (03 §3.3). As for A1f, the
+share crosses with the table: a space with figures ADMITS the space it would
+be without them (and, with an instruction, without either, `admitted_spaces`),
+so its text bundles stay filed and offered and no peer fetches them again.
+gutenberg, EUR-Lex, the Met and the Louvre are the case.
 *Amendment A1k (RULE 1; proposed 2026-11-21, ADOPTED by architecture
 2026-11-23 under RULE 1, the operator told; docs/notes/legal-chunker-v4.md
 §4.3. When the shared legal space moves is the operator's decision, M1 of

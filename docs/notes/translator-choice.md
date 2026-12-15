@@ -597,3 +597,471 @@ with no exception.
   - A cut answer keeps every pair it finished.
   - Whatever is lost is named in one `[query]` line, with the reason. The
     query's text is not logged.
+
+## 2026-12-12: MADLAD pushed off the card in a search; its Q8_0 measured 2026-11-11
+
+**The cost** (München, 2026-12-12, B70, node paused; /root/measure/madlad/):
+- A translation on the card costs about 90 ms plus 16 ms per output token: one segment 260 ms back to back, four
+  targets 0.34–0.45 s. Four slots decoding together cost 1.3× one slot per step: the weight reads are shared.
+- Inside a search it took 1.47–1.67 s about one search in two. This is NOT the chat model's own request: six
+  readings alone moved no bytes. It is plain OVERCOMMIT: chat 23.5 + MADLAD 6.9 + reranker ~3.5 GB + encoders
+  want about 34 GB on the card's 32.6. The driver keeps paging out whichever model is idle; the reranker at the
+  end of one search pages MADLAD out for the next. The chat's reading pays too: 0.96–1.73 s against 0.26–0.32.
+- MADLAD's 0.7–1.0 GiB in GTT while resident is its host part, kept by design, not paging.
+
+**Q8_0, measured 2026-11-11** (tools/measure/madlad_variants.py; WMT24++, 8 pairs: it, de, fr, es_MX, pt, ru,
+ja, zh; 30 segments each, both directions, n = 240 per direction; through app.translate, on the engine of that
+date, before the 11-24 cut-over; driver /root/measure/madlad-variants.sh, outputs
+/mnt/ssd4/apps/louise-rag/data/madlad-bench/<variant>.jsonl). The results were not recorded here until now.
+
+| variant | file | en→xx chrF++ / BLEU | xx→en chrF++ / BLEU | output same as f16 (en→xx / xx→en) | s / segment |
+|---|---|---|---|---|---|
+| f16 (live) | 5,887,327,488 B | 53.58 / 31.19 | 52.37 / 28.21 | 100 % | 0.953 |
+| Q8_0 | 3,130,883,392 B | 53.68 / 31.29 | 52.31 / 28.14 | 98.94 / 99.05 % | 0.788 |
+| Q8_0, ctx 1024 | the same | as Q8_0 | as Q8_0 | as Q8_0 | 0.784 |
+| Q6_K, ctx 2048 | 2,418,801,920 B | 53.56 / 31.26 | 52.07 / 27.87 | 97.47 / 97.69 % | 0.964 |
+| Q4_K_M, ctx 2048 | 1,858,125,056 B | 53.56 / 31.07 | 52.12 / 27.88 | 94.08 / 94.78 % | 1.223 |
+
+Q8_0 kept the quality (chrF++ within ±0.1), gave f16's output 99 % of the time, ran 17 % faster per segment,
+and holds 2.76 GB less weight. The file is /mnt/ssd5/apps/models/madlad/madlad400-3b-mt-q8_0.gguf (sha256
+b518de4d39aa9c42b8a14df3c336fb8da6a7ba4f3154825eabfdf5a7c775dc7b). Its model entry `louise-translate-madlad-q8`
+runs on the live engine (2e4a80fb0fc3) and is not the live translator.
+
+**The reranker's Q8_0** (llama-nemotron-rerank-1b-v2-q8_0.gguf, 1,321,081,856 B against the f16's 2,479,596,416,
+sha256 727b196894b6f465333b33349c638700771fa6c8cfa65f85d2f0d0dc046691ee, made 2026-11-11) has never been measured:
+no model entry uses it, and there is no parity or speed row.
+
+**Next, the operator's choice 2026-12-12 ("A and C, measure first, then we talk about the qualification"):**
+measure both 8-bit files on the live engine first: memory at rest, speed, the reranker's score agreement with
+f16, and whether the page rotation in a search stops with both. Qualification comes after.
+
+**Measured and adopted, 2026-12-12** (München, the live engine 2e4a80fb0fc3, node paused; raw
+/root/measure/q8/{out.txt,samples.txt,lists.jsonl}). The operator, in München's session: "Measure both now and
+adopt MADLAD 8bit anyway". **MADLAD Q8_0 is LIVE** under `louise-translate-madlad`: the model file now names
+madlad400-3b-mt-q8_0.gguf, the f16 backup is in /root/measure/q8/, and a cold load takes 6.1 s.
+
+| MADLAD | f16 | Q8_0 |
+|---|---|---|
+| one segment ×10, median | 262 ms | 201 ms |
+| a wave of 1 / 2 / 3 / 4 slots, 24 tokens | 456 / 555 / 531 / 587 ms | 356 / 474 / 468 / 494 ms |
+| per step at 4 slots | 24.5 ms | 20.6 ms |
+| at rest, VRAM / GTT | 6.8 / 1.0 GiB | 4.8 / 0.4–0.65 GiB |
+
+The reranker's Q8_0, as the test entry `louise-rerank-nemotron-1b-q8`, NOT live. 22 real lists captured from 3
+live searches (2–31 documents each):
+- time per rerank: 366 ms for f16 against 435 ms (+19 %, slower on every list);
+- at rest: 2.8 / 1.1 GiB against 2.1 / 0.5 GiB;
+- agreement with f16: Kendall tau median 1.000 (min 0.989), the same top 1 on 22 of 22;
+- each list's largest score difference is 0.06–0.28. That matters wherever scores are compared across lists: the
+  calibrated merge across collections (05 §5.6) would need its calibration measured again.
+
+With Q8_0 MADLAD and the f16 reranker, three gutenberg-nemo main searches, sampled every 0.2 s:
+- translation 1,062 / 1,041 / 1,119 ms (it was 1,347–2,404); reading 1,936 / 941 / 1,026 ms; the whole search
+  12.1 / 12.9 / 11.1 s;
+- the rotation goes on: MADLAD 4.9 → 2.5 GiB at each rerank stage, the chat 23.6 ↔ 19.1 GiB;
+- the card: chat 23,102 MiB, reranker 2,872, MADLAD 2,497 (it wants 4,915), the nemotron embedder 2,230, free
+  1,924 of 32,656. **About 0.5 GiB is still missing.**
+
+### Why the reranker is slower at 8 bits (read in the engine, 2026-12-12)
+
+The operator, 2026-12-12: "Chat context stays, dig why reranker is slower at 8 bits".
+
+**Read in the engine's SYCL backend (llama.cpp 7c02357, `ggml-sycl.cpp` `ggml_sycl_mul_mat`,
+`ggml_sycl_op_mul_mat_sycl`; `fused-gemm.cpp` `fg_plain_ok`), not yet measured.** A reranker only runs
+prompts: each document is one forward pass of its whole pair (`parallel:1`, one pair per ubatch), tens to
+thousands of tokens wide. At that width a Q8_0 weight has no 8-bit kernel on this backend:
+- the integer kernels stop at 8 columns (MMVQ), 32 (MMQ, with XMX built in) and 80 (the XMX batch path);
+- the fused dequantize-in-GEMM kernel takes at most 64 columns, and never takes Q8_0 for a dense batch
+  (`fg_plain_ok`: "for these formats that costs more than the one dequantization of the library GEMM");
+- so every matrix goes the conversion route: the whole Q8_0 matrix is dequantized into an f16 scratch
+  buffer (`dequantize_block_sycl<QK8_0>`, two values per work-item), then the SAME f16 × f16 oneMKL GEMM
+  the f16 model runs (`GGML_SYCL_ENABLE_DNN=0`).
+
+So Q8_0 does the f16 model's work plus one full dequantization of its weights per document: 112 matrices
+(7 per layer × 16), 973 M weights, about 1.03 GB read and 1.95 GB written, about 3 GB of memory traffic.
+At the B70's 608 GB/s that is 4.9 ms per document at best (modelled). The 69 ms per rerank fits 9–14
+documents a list at 5–8 ms each. A rerank's cost in Q8_0 therefore cannot fall below f16's on this
+engine, whatever the length; only fewer forward passes (several documents in one) or an 8-bit kernel at
+this width would change it.
+
+**Measured by München, 2026-12-12** (the live f16 entry and the q8 test entry; node paused, warm, one job,
+f16 and q8 alternating; raw: /root/measure/q8/rrwhy.out on the node):
+- the 22 captured lists (2–31 documents, 150–30,086 tokens), median of 3 each: f16 11,695 ms in all, Q8_0
+  12,998 (+11 %). Fit with no intercept: Δ = 4.01 ms a document + 1.65 ms per 1,000 tokens, residual sd 4.1 ms;
+- one document, 10 warm calls each:
+
+| tokens | f16 | Q8_0 | Δ |
+|---|---|---|---|
+| 76 | 13.0 ms | 13.3 ms | 0.2 ms |
+| 268 | 23.9 ms | 28.9 ms | 5.0 ms |
+| 1,036 | 67.6 ms | 72.8 ms | 5.3 ms |
+| 2,060 | 159.2 ms | 165.9 ms | 6.7 ms |
+
+The prediction holds. Above 80 tokens a document, Q8_0 pays f16's work plus a near-fixed 5–7 ms for the
+dequantization. Under 80 tokens, the XMX batch path's 8-bit kernel takes the matrix and costs nothing more.
+The +19 % of the first measurement was +11 % on the same lists here. An 8-bit reranker can match f16 on
+this engine only with a new kernel for wide batches (an 8-bit XMX GEMM, or a fused dequantize-in-GEMM that
+decodes each weight tile once for a wide N), or with several documents in one forward pass, which changes
+the batch and so the scores' last bits.
+
+### Is an 8-bit kernel for wide batches already available? (2026-12-12)
+
+The operator: "Check if such a kernel is already available, check also vllm". Read in each source tree:
+- **llama.cpp: no.** Neither our pin (7c02357) nor master of 2026-12-12 (b7eeced) has one. Master
+  rewrote the fused dequant-GEMM (+768/−522 lines) and still sends Q8_0 to it only for MoE experts
+  ("q8_0 and the k-quants are not handled here, only in the grouped path").
+- **vLLM: no.** Its quantization table (docs/features/quantization/README.md) marks INT8 W8A8 and GGUF
+  unsupported on Intel GPU. Its Intel kernels (vllm-xpu-kernels, 2026-12-11) have five dense GEMMs: fp8
+  W8A16 and W8A8, int4 W4A16 and W4A8, fp4 W4A4. All five are oneDNN calls, and none takes int8 weights.
+- **oneDNN: yes, as a library call.** A matmul with f16 activations and s8 weights with K-grouped f16
+  scales ("weights decompression"), on Intel GPUs since v3.5. vLLM's int4_gemm_w4a16.h is the same call
+  for u4 (`set_scales` with `{group_size, 1}`, `fpmath_mode::f16, true`). Q8_0 is exactly s8 with one
+  f16 scale per 32 along K, and no zero point. Our engine already links oneDNN (oneAPI 2025.3: DPC++
+  2025.3.3, oneDNN 3.9.1, read on the live engine by München; `DnnlGemmWrapper`).
+  - It needs the weights laid out once: the int8 values apart from the scales, and the scales as
+    [K/32][N]. The bytes and the size stay the same.
+  - It computes in f16, so at best it matches f16's time; it removes the 5–7 ms a document, it is not
+    faster.
+  - The reranker and the encoders run with `GGML_SYCL_ENABLE_DNN=0` because oneDNN's choice of kernel
+    drifted run to run (invariant 12's Intel mode). This path must therefore pass the reproducibility
+    measurement before any use.
+- **sycl-tla (Intel's CUTLASS for SYCL, 2026-12-03): dense BMG examples exist, but none matches.**
+  bf16 × s8 has group-wise scales (02_bmg_gemm_bf16_s8_bf16; the group must be a multiple of the
+  k-block, scales [K/g][N]). f16 × s8 is tensor-wise only. It would be a new, header-only dependency,
+  and bf16 activations change the scores against f16.
+- **Faster than f16 would need int8 × int8 (int8 XMX):** oneDNN's s8 × s8 matmul with grouped scales,
+  as vLLM's int4_gemm_w4a8.h does for int4. The activations are then quantized to int8 per token, so
+  the scores move further than Q8_0's 0.06–0.28.
+- **Which would be fastest (2026-12-12, modelled, not measured).**
+  - The B70's XMX units do int8 at 367 TOPS dense (Intel's datasheet), and f16 at half that, about
+    183 TFLOPS.
+  - **The f16 reranker today runs at about 29–30 TFLOPS** (M2: 1,036 tokens in 67.6 ms and 2,060 in
+    159.2 ms; 2 × 973 M weights × tokens, plus bidirectional attention). That is about 16 % of the f16
+    peak, before any 8-bit question.
+  - Ranking:
+    1. int8 × int8 on the XMX units, scaled per 32 along K (2× f16's peak at best; the scores move);
+    2. f16 × s8 with in-kernel dequantization (about f16's speed);
+    3. today's dequantize-then-GEMM.
+  - Who writes the kernel matters as much as the type:
+    - oneDNN's GEMMs are machine code generated and tuned per card;
+    - hand-written SYCL (`joint_matrix`) is portable but leaves speed on the table — upstream's own
+      Q8_0 fused kernel lost to dequantize-then-GEMM at wide batches;
+    - ESIMD can approach library speed, at the most work.
+  - Profile the f16 path first. The benchmark should time oneMKL f16 against oneDNN f16 (deterministic)
+    as well as the 8-bit calls.
+- **The benchmark (2026-12-12): `tools/measure/rerank_gemm_bench.cpp`**, the operator: "Write the
+  benchmark and send it to München".
+  - It times the reranker's 7 products a layer at 76–3,072 tokens, ten ways. The ways are today's
+    oneMKL f16, today's Q8_0 route, llama.cpp's own oneDNN call, oneDNN f16, oneDNN with s8 weights, and
+    oneDNN fully 8-bit, each with and without `set_deterministic`.
+  - It hashes every answer, so three runs show which ways reproduce themselves.
+  - Checked here on the CPU SYCL device (dpcpp 2026.1.1, oneMKL 2026.1, oneDNN 3.13.2):
+    - `--selftest` passes;
+    - every way is bit-stable within a run and on a rebuilt primitive;
+    - against the double reference: f16 3.1–3.8e-4, W8A16 1.6–2.2e-4, W8A8 with q8_1 grouping 0.8–1.0 %,
+      W8A8 with one scale a token 3.0–3.5 % (the outlier channels).
+  - **On the card (München, 2026-12-12 20:59–21:02Z):**
+    - Setup:
+      - 3 fresh-load runs; node paused;
+      - built with oneAPI 2025.3 and run on the LIVE engine's own libraries (DPC++ 2025.3.3, oneMKL .so.5,
+        oneDNN 3.9.1, libze_intel_gpu 26.40; a 2026.2 build cannot load them);
+      - the card held 31,182 of 32,656 MiB of resident models throughout.
+    - Every way built on a `jit:gemm` kernel; none skipped. Raw: /root/measure/q8/gemmbench/ on the node.
+    - One forward pass's products + activation preparation (ms):
+
+| way | 268 | 1,036 | 2,060 | 3,072 |
+|---|---|---|---|---|
+| mkl_f16 (live f16 path) | 11.30 | 25.38 | 45.42 | 61.50 |
+| q8_mkl (live Q8_0 path) | 15.66 | 30.30 | 49.61 | 65.46 |
+| q8_dequant alone | 6.05 | 6.27 | 6.25 | 6.32 |
+| dnn_f16, deterministic | 10.99 | 25.17 | 47.07 | 60.39 |
+| dnn_w8a16, deterministic (Q8_0's numbers) | 11.58 | 24.29 | 46.15 | 63.82 |
+| dnn_w8a8_tok, deterministic | 12.24 | 31.85 | 57.53 | 81.41 |
+| dnn_w8a8_g32, deterministic | 13.53 | 36.69 | 68.07 | 97.10 |
+| dnn_w8a8_pc (ceiling, not Q8_0's numbers) | 8.36 | 16.83 | 29.43 | 39.94 |
+
+    - **The products are a third of a document's time.** mkl_f16 gives 25.4 ms at 1,036 tokens and
+      45.4 ms at 2,060, against München's whole forward of 67.6 and 159.2 ms. About 42 and 114 ms are
+      elsewhere, and that part grows faster than the length: attention is the likely place, not yet
+      profiled.
+    - **The 8-bit cost is the dequantization, about 6.3 ms a forward pass** at every length (M2 measured
+      5–7). oneDNN's s8-weight call removes it: Q8_0 at f16's speed, within ±3 %.
+      - It even gives the live Q8_0 route's bytes for ffn_gate at 268–3,072 tokens and attn_k at 2,060
+        and 3,072. The same f16 values meet a kernel from the same generator.
+      - Not everywhere: ffn_gate at 76 tokens and attn_k at 1,036 differ.
+    - **8-bit × 8-bit is slower than f16 with Q8_0's numbers** (one scale per 32 along K, or per token):
+      the per-group scaling costs more than the int8 units save. Only the per-channel ceiling is faster
+      (−34 % at 1,036, −35 % at 2,060). It needs other weights (one scale a row) and int8 activations,
+      with 3–4 % error on the synthetic outlier channels.
+    - **Reproducibility:**
+      - Without `set_deterministic`, oneDNN's answers vary: within a run (0/2) and across loads (dnn_f16
+        6 of 35 cells, dnn_w8a16 7, each W8A8 1). That is the drift that switched oneDNN off.
+      - With it, every oneDNN way is identical within runs and across the 3 loads, as mkl_f16 and q8_mkl
+        are.
+    - **A row's bytes depend on the batch size** for oneMKL and oneDNN f16 (0/7 products equal across
+      M). They are the same only for the per-channel ceiling and the reordered s8 weights. One document
+      per forward pass is therefore what keeps a score's bytes (`parallel:1`).
+
+### The engine change: Q8_0 through oneDNN's s8 weights (2026-12-12)
+
+The operator: "2 first then 3". `engine-520-q8-dnn` is the live `engine-520-speech-vad62` plus
+v520/engine/0055 (inner 1053), engine `sycl_f16-276c6daa661e` (deploy/localai/patches/v520/README.md).
+- **What it does.** Under `GGML_SYCL_Q8_0_DNN=1` in a model's YAML `env`, a Q8_0 product wider than
+  XMX's 80 columns goes to oneDNN's s8-weight matmul. This is the benchmark's `dnn_w8a16`,
+  deterministic: Q8_0 at f16's speed, within ±3 %. It replaces dequantizing every weight to f16 at
+  every product. Off by default: no live model's bytes change.
+- **How.**
+  - The weights are read in place: the reordered layout already holds the s8 matrix.
+  - A weight is reordered at its first product. Otherwise a reranker's first wide product would take
+    another route than its later ones, and the same input could give other bytes on its first call.
+  - The scales are transposed once into a copy beside the weight. That is N·K/16 bytes: 60.8 MB for the
+    1B reranker. The pool no longer holds the f16 copy of a weight, up to 32 MB for the largest matrix.
+  - The copy is freed when the buffer is parked, reset or freed, and made again at the next product.
+  - Primitives are cached per shape. oneDNN keys its compiled kernel without M, N or K, so a new
+    length costs only the descriptor.
+  - A shape with only oneDNN's `ref`, or refused, takes the f16 route and says so in the log.
+  - Only a `MUL_MAT` of the weight itself. `MUL_MAT_ID`'s per-expert fallback passes copies of the
+    expert tensor that share its extra: a first draft would have reordered one expert's slice under the
+    whole tensor's flag and given every expert one expert's scales. Found reading the fallback, fixed
+    before any build left this machine.
+  - No SYCL graph is recorded over it, whatever oneDNN's version: it allocates a weight's scales and
+    builds its primitive at the weight's first product. With `GGML_SYCL_ENABLE_GRAPH=1` (LocalAI-wide
+    on the node) the f16 reranker may record graphs today; the route gives that up, so the card's
+    per-document time is the number that decides.
+  - `GGML_SYCL_ENABLE_DNN=0` stays: invariant 12's Intel mode keeps oneDNN's f16 GEMMs off, and this
+    route is deterministic by its own attribute.
+- **Checked here.** 1053 applies after the 80 inner patches with no fuzz; it builds with oneAPI 2025.3,
+  the live engine's toolchain. On the CPU SYCL device with the switch on, test-backend-ops passes every Q8_0
+  `MUL_MAT` case at batch 1 (81/81, the wide ones included) and the three reorder-then-wide cases (3/3). oneMKL's
+  f16 GEMM fails on that device, so the switch-off route is compared on the card only.
+- **On the card, before any use (München).** Build; test-backend-ops `MUL_MAT` Q8_0 with the switch on
+  and off. Then the reranker's Q8_0 file in a copy entry with the switch: time a document over the 22
+  lists, against f16 and against the live Q8_0 route; score bytes; reproducibility over 3 fresh loads
+  and both orders. Then park and unpark with the switch, and the log line. No live YAML changes without
+  the operator's word. Option 1 (the reranker at Q8_0 live, 0.7 GiB freed) waits for these numbers.
+- **On the card (München, 2026-12-13 08:12–08:21Z, the operator's window; raw: /root/measure/q8/dnn/ on the
+  node).** Built from 039acbb9: NAME_ONLY `276c6daa661e`, installed beside the live engine, no swap.
+  - test-backend-ops (DNN=0, FA_ONEDNN=0): `MUL_MAT` q8_0 119/119 with the switch off and on; `MUL_MAT_ID` q8_0
+    134/134 both ways (a first run's one failure was the card refusing 1,022 MiB for the pool at 31.2 of 32.6 GiB
+    in use; passed with room); the reorder-then-wide `ADD` cases 3/3. The switch's line once, no "oneDNN has only",
+    no "refused".
+  - The reranker, three arms, warm, node paused, rotating order (F16 the live entry; Q8 the Q8_0 copy on the live
+    engine; DNN the Q8_0 copy on `276c6daa661e` with `GGML_SYCL_Q8_0_DNN=1`):
+
+| | F16 | Q8 | DNN |
+|---|---|---|---|
+| 22 lists, 250 documents, ms a document | 46.7 | 52.0 | 49.6 |
+| median list | 364 ms | 427 ms | 381 ms |
+| one document, 76 / 268 / 1,036 / 2,060 tokens (ms, median of 10) | 10.0 / 21.0 / 63.4 / 157.1 | 14.1 / 25.9 / 69.7 / 165.2 | 10.5 / 22.3 / 66.2 / 162.6 |
+| VRAM at rest (`size_vram`) | 3,337 MB | 2,230 MB | 2,276 MB |
+| host RSS | 460 MB | 499 MB | 953 MB |
+
+  - **The route works and reproduces itself:** DNN's bytes are identical over 3 fresh loads with the lists
+    forward and reversed. Against Q8: Kendall tau median 1.000 (min 0.995), max |diff| 0.021. Against F16: tau
+    median 1.000 (min 0.989), max |diff| 0.285, the same top 1 on 22 of 22.
+  - **It removes most of Q8_0's cost, not all:** +6 % a document against f16 (Q8: +11 %). The gap grows with the
+    length (0.5 ms at 76 tokens, 5.5 at 2,060), so it is not the SYCL graphs the route gives up (a fixed cost a
+    pass); the benchmark had the products within ±3 %. Not yet explained.
+  - **It frees 1,061 MB of VRAM against f16**, more than the 0.5 GiB a search still lacked with MADLAD at Q8_0.
+  - Host memory +450 MB against Q8: not yet split into the library's file pages (shared, reclaimable) and the
+    process's own (`smaps_rollup` `RssFile`/`RssAnon`).
+  - Parking could not be tested: the copy entry's backend answers 412 "does not park". The lists gave the same
+    bytes after each attempt.
+  - Graphs: the f16 reranker records them ("[SYCL-GRAPH] warmup complete"); with the switch, none is recorded, as
+    designed. Its "disabling SYCL graphs" line is at ggml's debug level, which llama-bench does not print.
+
+### Where a reranker document's time goes (München's profile, 2026-12-12)
+
+The operator: "then 3". München profiled one pass of the live f16 reranker (llama-nemotron-rerank-1b-v2: 16
+layers, 32 query heads on 8 KV heads, head size 64) with VTune: llama-bench built from `2e4a80fb0fc3`'s tree,
+`GGML_SYCL_ENABLE_DNN=0`, `GGML_SYCL_FA_ONEDNN=0`, `GGML_SYCL_ENABLE_GRAPH=1`, node paused. Raw:
+/root/measure/q8/profile/ on the node. With graphs on, VTune shows one pass.
+
+| ms a pass | 1,036 tokens | 2,060 tokens |
+|---|---|---|
+| wall | 68.5 | 159.5 |
+| kernels | 57.5 | 137.2 |
+| between kernels (host, launches) | ~11 | ~22 |
+| projections, oneMKL GEMM ×112 | 21.0 | 36.5 |
+| **attention (the oneMKL flash-attention path)** | **23.6** | **74.9** |
+| of which `online_softmax_chunk` ×128 | 10.3 | 39.2 |
+| of which its two GEMMs | 6.0 | 27.2 |
+| of which `normalize_head` and `pack_q` ×512 each | 6.8 | 7.5 |
+| f32 → f16 conversions before each GEMM | 6.0 | 12.5 |
+| swiglu, rms_norm, rope, pad | 6.5 | 12.9 |
+
+**Attention is what grows: 3.2× for 2× the tokens, 47 % of the pass at 2,060.** Read in the engine
+(`fattn.cpp`, `fattn-mkl.cpp`):
+- From a KV length of 1,024 (a document of more than 768 tokens), this model's attention takes the oneMKL
+  path. It writes every score to memory: Q·Kᵀ in f32, then a softmax kernel reads it back and writes it in
+  f16, then a second GEMM reads that. That is at least 12 bytes a score, and 2.2–2.4 billion scores a pass at
+  2,060 tokens: 26–29 GB, 43–48 ms at the card's 608 GB/s before any arithmetic. The softmax and both GEMMs
+  run at the memory's speed, not the XMX units'.
+- It also launches more than ten kernels per KV head and layer (`pack_q` and `normalize_head` four times each):
+  1,300 or more a pass.
+- Below 1,024 the attention takes the TILE kernel, which has no XMX path. Not profiled yet.
+- `GGML_SYCL_FA_ONEDNN=0` is what keeps it there: oneDNN's fused attention (SDPA) keeps the scores on the
+  chip. It is switched off for every Louise model since 2026-10-31 (NaN and wrong vectors on the embedders of
+  the time). On 2026-11-07 it was exact over 3 fresh loads with 0 NaN on louise-rerank-bge and -lamar, but a
+  different score function (up to 0.017 apart) for −3 % on their short documents, so it was not adopted
+  (approved-encoders.md, "oneDNN switched on, measured"). The nemotron reranker was not live then.
+- **A fused attention would cost the arithmetic alone** (modelled): 560–620 GFLOP at 2,060 tokens and
+  140–175 at 1,036 (the KV length is padded), 19–21 and 5–6 ms at the 29–30 TFLOPS the projections reach.
+  That is about −54 ms of 159.5 (−34 %) and −18 ms of 68.5 (−26 %) a document, before the launches saved.
+- Any change of the attention kernel changes the scores' last bits. So oneDNN's SDPA, or a kernel of our own,
+  is a new score function: the judged query set and the calibrated merge across collections (05 §5.6) are
+  measured again before use (the reranker's exception rule, approved-encoders.md). The Q8_0 reranker (option 1)
+  is one too; one re-calibration can cover both.
+- Second in line: the conversions, 9–10 % of the kernels. q, k and v convert the same input three times,
+  gate and up twice: done once each, about 2.5 % of a pass, with the same bytes.
+
+**oneDNN's fused attention, measured (München, 2026-12-13; llama-bench on the live tree, f16, `-b/-ub 3072`,
+`-r 5`, DNN=0, GRAPH=1; tokens a second):**
+
+| arm | 76 | 268 | 512 | 1,036 | 2,060 |
+|---|---|---|---|---|---|
+| flash attention on, `FA_ONEDNN=0` (live) | 8,180 ± 2,034 | 14,434 ± 1,607 | 16,679 ± 952 | 16,394 ± 2,586 | 13,041 ± 958 |
+| flash attention on, `FA_ONEDNN=1` | 8,924 ± 564 | 18,671 ± 1,074 | 24,724 ± 211 | 21,553 ± 123 | 18,154 ± 143 |
+| flash attention off | 5,160 ± 2,092 | 10,392 ± 2,728 | 14,210 ± 2,996 | 8,699 ± 847 | 7,498 ± 350 |
+
+- **+29 % at 268 tokens, +48 % at 512, +31 % at 1,036, +39 % at 2,060** (a pass 63.2 → 48.1 ms at 1,036,
+  158 → 113.5 at 2,060), with a much smaller spread. The model predicted about a third at 2,060.
+- oneDNN 3.9.1: one "sdp" partition (bmm1, scale, mask add, softmax, bmm2), implementation `ocl:micro:reusable`
+  (micro_sdpa), not `ref`.
+- The 22 lists' documents (query and document, template excluded): 250, 114 under 769 tokens, median 852, p10 121,
+  p90 1,258, max 1,958. So most take the oneMKL path today, and all the long ones.
+- Not measured yet: whether it reproduces itself over fresh loads on this model (it did on louise-rerank-bge and
+  -lamar, 2026-11-07), NaN in batches, and its scores against today's.
+
+### Both at 8 bits in a search: the card still does not fit (München, 2026-12-13)
+
+The operator: "Measure before the performance with both MADLAD and reranker at 8 bit. Use gutenberg nemo instead of
+qwen and do not load any other embedder." München, 10:14–10:22Z, the live engine 2e4a80, node paused; raw
+/root/measure/q8b/. Loaded in every arm: the 35B chat, MADLAD Q8_0, the nemotron reranker, the nemotron embedder, and
+nothing else. Arms: A the reranker f16 (live), B its Q8_0 file in the live entry (same options; f16 restored after), A2
+f16 again. Six real gutenberg-nemo searches (main, Quality) and their answers; the first search after each change left
+out.
+
+| ms, per search | q0 | q1 | q2 | q3 | q4 | q5 |
+|---|---|---|---|---|---|---|
+| rerank, A (f16) | 4,622 | 5,830 | 3,687 | 5,269 | 5,401 | 5,646 |
+| rerank, B (Q8_0) | 4,971 | 6,335 | 4,162 | 5,729 | 5,374 | 5,590 |
+| rerank, A2 (f16) | 4,511 | 5,793 | 3,660 | | | |
+| the whole search, A | 6,315 | 7,119 | 7,065 | 7,978 | 10,590 | 12,070 |
+| the whole search, B | 6,277 | 8,197 | 6,891 | 8,196 | 7,204 | 8,442 |
+
+- **Q8_0 costs the rerank 0.35–0.5 s a search (+8–10 %)** where the f16 reranker stayed on the card (q0–q3; A2 within
+  0.1 s of A). At q4 and q5 the two are level only because in A a translation pushed the f16 reranker off the card
+  (3,277 → 636 MiB) and its page-in was paid in the rerank.
+- **B does not show the card fitting.** The language step and its translation are served from a cache per query
+  (`languages_reading` 1,936.1 ms in every arm): MADLAD ran only in A's q4 and q5. Through B, MADLAD stayed half on the
+  host (2,498 MiB of its 4,852 on the card), so B's quiet card (the chat flat at 23,733 MiB, 17 moves, all the
+  embedder's own) is MADLAD never being asked, not room. A: 51 moves over 300 MiB, the same rotation as 2026-12-12.
+- **Measured residency, MADLAD whole:** chat 23,734 + MADLAD 4,852 + reranker Q8_0 2,212 + embedder 2,233 = 33,031 MiB
+  against 32,656: **~0.4 GiB over at rest with the reranker at 8 bits**, and ~1.7 GiB over at each search's peak, when
+  the embedder's compute grows by 1,355 MiB for about a second (its entry runs `ubatch:8192`, sized for documents). The
+  "0.5 GiB missing" of 2026-12-12 counted the chat at 23,102 and not the embedder's peak.
+
+So the reranker at Q8_0 alone does not stop the rotation. The ~1.7 GiB must come from somewhere else as well; the
+cheapest is not known yet (what MADLAD's 4,852 and the embedder's 1,355 are made of: weights, KV cache, compute).
+
+**What the peak and the rotation cost (München's logs, 2026-12-13; no card used).** The embedder's +1,355 MiB (and
+~420 MiB GTT) is its context on demand: each query creates the entry's 8192-token context (`ubatch:8192`, sized for
+documents) for an 18–60-token query, in 160 ms (804 ms the first time), and frees it 0.8 s later. MADLAD runs
+`context_size 2048`, 4 slots of 512, `ubatch 1024`, flash attention off; the chat 131,072 tokens (the operator: "Chat
+context stays"). The buffer lines (weights, KV, compute) are hidden at this verbosity, so MADLAD's 4,852 MiB is not
+split. What the rotation costs where it was measured: the chat's page-in barely shows in its first word (A against
+A2, where the chat stayed on the card: q1 7,731 against 7,581 ms, q2 6,167 against 6,104); MADLAD's page-in is paid
+by a search that translates and misses the language cache (with Q8_0, 1.04–1.12 s in a search against 0.2–0.5 s on a
+card it already holds, 2026-12-12).
+
+### A full 8-bit reranker: int8 weights AND int8 activations (2026-12-13, measured: faster, ranks differently)
+
+The operator: "Test a full 8bit reranker". Everything measured so far at 8 bits kept the activations in f16 (Q8_0
+through oneMKL, or through oneDNN's s8 weights, `engine-520-q8-dnn`). The benchmark's fastest arm was int8 on both
+sides with one scale a weight row and one a token (`dnn_w8a8_pc`): the products of one pass 8.4 / 16.8 / 29.4 / 39.9 ms
+at 268 / 1,036 / 2,060 / 3,072 tokens against 11.3 / 25.4 / 45.4 / 61.5 in f16. The products are about a third of a
+document (München's profile above), so expect roughly −10 % a document, by arithmetic, before the quality is known.
+
+- **The engine** (`engine-520-w8a8`, `sycl_f16-17443616ab5e`; deploy/localai/patches/v520/README.md): under
+  `GGML_SYCL_W8A8=1` in a model's env, an F16 weight's product wider than one column is oneDNN's s8 × s8 matmul in its
+  deterministic mode. The weight's s8 copy (one f16 scale a row) is made from the f16 GGUF's bytes at its first
+  product; the activations are quantized at every product (one f32 scale a token). `=2` leaves `ffn_down` in f16 (its
+  input after the GLU has the widest outliers). The source is the live f16 file: no new model file.
+- **It costs VRAM in this form**: the f16 bytes stay, so the copy adds ~0.9 GiB to the reranker (973 M weights).
+  This test answers speed and quality only. If it wins, the memory comes from loading the s8 weights instead of the
+  f16 (a stored per-row s8 form), a separate change.
+- **Checked here** (CPU SYCL device, oneAPI 2025.3): test-backend-ops F16 `MUL_MAT`, every case wider than one column
+  through the route (85 shapes; the CPU device's oneDNN has only its reference int8 kernel, allowed by a local hack
+  that is not in the patch): 139/139 with `=1` and with `=2`. Without the hack the route declines every shape there
+  and the f16 GEMM answers, 258/258. One one-column case on a strided view (`m=129,n=1,k=1057`) fails or crashes on
+  that device intermittently with the switch OFF as well: the device's, not the route's.
+- **On the card (München, 2026-12-13 11:43–11:51Z, the operator's "Run it"; raw /root/measure/q8/w8a8/ on the
+  node).** Engine `17443616ab5e` installed beside the live one; node paused; DNN=0, FA_ONEDNN=0; arms rotated per
+  list and call, warm; the test entries moved out afterwards, live untouched. test-backend-ops `MUL_MAT` F16: 258/258
+  with the switch unset and with `=1`, no "oneDNN has only", no "refused".
+
+| | F16 (live) | DNN (Q8_0, s8 weights) | W8A8=1 | W8A8=2 (`ffn_down` f16) |
+|---|---|---|---|---|
+| 22 lists, 250 documents, ms a document | 46.8 | 49.3 | **40.1 (−14 %)** | 43.0 (−8 %) |
+| median list | 365 ms | 381 | 302 | 328 |
+| one document, 76 / 268 / 1,036 / 2,060 tokens (ms, median of 10) | 10.2 / 21.0 / 64.3 / 158.3 | 10.5 / 22.2 / 65.6 / 162.4 | 8.0 / 16.7 / 54.0 / 142.9 | 8.6 / 18.2 / 58.4 / 148.7 |
+| Kendall tau against F16, median / min | — | 1.000 / 0.989 | **0.944 / 0.600** | 1.000 / 0.800 |
+| the same top 1 as F16 | — | 22 of 22 | **18 of 22** | 21 of 22 |
+| largest score difference | — | 0.285 | **1.781** | 1.039 |
+| bytes over 3 fresh loads, both orders | exact | exact | exact | exact |
+| VRAM at rest (`size_vram`) | 3,337 MB | 2,253 MB | 4,334 MB (+952 MiB) | 4,064 MB (+694 MiB) |
+
+  - **Faster, as predicted** (−14 %; −10 % was the arithmetic), and the gain holds at every length (−22 % at 76
+    tokens, −10 % at 2,060, where attention dominates). No SYCL graph is recorded with the switch, as designed.
+  - **It ranks differently.** Int8 activations with one scale a token move whole lists (tau 0.600 on one, a different
+    top 1 on 4 of 22). Keeping `ffn_down` in f16 halves the drift but keeps a different top 1 on 1 list. Whether the
+    new order is worse or only different is the judged query set's question, not answered here; drift of this size
+    is a new score function by any measure (05 §5.6 recalibration before any use).
+  - **Reproducible:** every arm gives its own bytes over fresh loads (invariant 12 holds; `exact`).
+  - **Memory goes the wrong way** in this form (+0.7–0.95 GiB).
+  - **Against the alternatives measured:** oneDNN's fused attention gave +29–48 % tokens a second at 268–2,060 tokens
+    (above, 2026-12-13), larger than W8A8's −8 to −14 %, with a score change of at most 0.017 where it was measured on
+    other rerankers. Not proposed: W8A8 as it stands. The engine stays staged.
+
+### The reranker's choice: f16 plus fused attention (operator, 2026-12-13)
+
+The operator: "I agree f16 plus fused attention" (choice C of the four: A f16, B Q8_0 with the oneDNN route, C f16 with
+`GGML_SYCL_FA_ONEDNN=1`, D both). The live engine already carries the switch. As a reranker exception to the exact
+mode (approved-encoders.md, "oneDNN switched on, measured"), it goes live after its checks, asked of München: exact
+over 3 fresh loads on the 22 lists; 0 NaN in requests of 40 / 56 / 72 (the SDPA path gave the 10-21 NaN on qwen3);
+speed on the served path; the judged sets (gutenberg 490, jurifindit 175) through `rerank_bench` on identical
+candidates, MRR@10 and R@10 with no significant loss. No collection carries a reranker calibration (STATUS,
+2026-11-11), so none is refitted. Then the EXCEPTIONS entry in tests/vega/test_engine_settings.py, the staged YAML and
+the live switch, with the operator's word in München's session.
+
+München's first checks (2026-12-13 from 12:38Z, entry `louise-rerank-nemotron-1b-fa1` = the live YAML with
+`GGML_SYCL_FA_ONEDNN` "1", live engine 2e4a80, `/root/measure/fa1/`): the same bytes over 3 fresh loads, forward and
+reversed; against f16, Kendall tau median 1.000 (min 1.000), max |d| 0.0469, the same top 1 on 22 of 22 lists; 0 NaN or
+error in 135 requests of 40 / 56 / 72. Speed fails: on the 22 lists, 169.9 ms a document against 46.3 (f16), every list
+2.9-16× slower; one document sent again and again, 9.6 / 16.7 / 55.8 / 196.5 ms at 76 / 268 / 1,036 / 2,060 tokens
+against 9.8 / 20.5 / 62.4 / 156.8. So it does not go live as measured.
+
+The cause, read in `fattn-onednn.cpp` (the same upstream): the SDPA partition is compiled per shape, keyed on the query
+length (the document's tokens) and the KV length (padded to 256 by the cache). One document again and again compiles
+once; a list of documents of new lengths compiles at each one, about 140 ms each (the excess per document is 138-147 ms
+on lists of 2, 6 and 31). The engine fix, staged as `engine-520-fa-bucket` (`sycl_f16-ff7e15f1e2d0`, v520/engine/0058,
+inner 1056): `GGML_SYCL_FA_ONEDNN_BUCKET=N` pads the query rows to a multiple of N (zero rows, zero mask rows, computed
+apart and dropped), so one compile serves every length in a bucket: N = 256 bounds the reranker's 3,072-token context
+to 12 compiles. Off by default. On the CPU SYCL device with oneDNN admitted (a local switch, not in the patch),
+test-backend-ops `FLASH_ATTN_EXT` F16 at 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, unset, 64
+and 256. Asked of München: the same checks with N = 256 (and 64), and the 2,060-token loss, which the padding does not
+cure: `GGML_SYCL_FA_ONEDNN_MAX_KV` already sends KV lengths above a cap to the TILE kernel, to be measured with it.
+
+Stopped by the operator at 13:53Z ("Stop here", München's session), before the bucket arms ran. What the stopped
+quality run gave (München, `rerank_bench` gutenberg, 245 of 490 paired queries, live f16 against fa1 on 2e4a80,
+`/root/measure/fa1/runs/gutenberg-speed.{L16,FA1}.jsonl`): MRR@10 0.579 against 0.581 (Δ +0.002 [+0.000, +0.006]),
+nDCG@10 0.644 / 0.645, R@1 0.449 / 0.453, R@10 0.845 / 0.845, so quality unchanged. List ms p50 4678 / 4937 and p95
+5863 / 9745. The fa1 / f16 ratio of median list ms falls with position, as lengths repeat in the process: 1.43 for
+lists 1-50, 1.15 for 51-100, 1.00 for 101-150 and 0.99 for 151-245. So the slowdown is the per-length compile, as read in
+the code, and it wears off. But once warm, fused attention is no faster than f16 on the lists the reranker serves: the
+one-document gain at 268-1,036 tokens is cancelled by the loss on longer documents. The bucket switch removes only
+the warm-up, so it cannot make C faster than A. Result: the reranker stays f16 with `GGML_SYCL_FA_ONEDNN` "0" (live,
+unchanged), and `engine-520-fa-bucket` is not proposed. Its build (`sycl_f16-ff7e15f1e2d0`, 478 s) exists on the node
+but is not installed. Not measured: bucket plus `GGML_SYCL_FA_ONEDNN_MAX_KV`, which keeps long documents on TILE. By
+the single-document figures, it would gain at most the 10-18 % of the documents under about 1,000 tokens.

@@ -469,7 +469,9 @@ MLEB and on German case law here (§2, §3), and the 1B is distilled from it.
 node's one engine, LocalAI 16acc89 / llama.cpp ddf48f8, exact over three
 fresh loads (nemotron-embed.md; approved-encoders.md). (2) The document
 prefix: Codex version 11 states it, `space.document.instruction`, inside
-`space_id` (09 §9.3). (3) is still open.
+`space_id` (09 §9.3). (3) Settled 2026-12-13 (nemotron-embed.md, "Nemotron-3.5-Embed-1B"): for text it is
+Nemotron-3-Embed-1B, with 145 of 146 text tensors byte-identical and the token embeddings scaled by ~0.9925. NVIDIA froze
+the language model and trained only the vision side, so nothing is gained for text.
 
 **The runs (operator, 2026-11-03: "if any benchmark is available (with other
 models but Nemotron) with the test pool, repeat the benchmark with Nemotron

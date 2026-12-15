@@ -34,6 +34,7 @@ from .rage import keep as rage_keep
 from . import layers as layers_mod
 from .hold import runs as hold_runs
 from .vega import client as vclient
+from .vega import tag as vtag
 
 TABLE = "chunks"
 #: How every vector table is CREATED (Lance's own feature, lancedb's storage
@@ -780,7 +781,10 @@ def _numeric_failure(response) -> bool:
 
 
 def _flat(item: Item) -> str:
-    """The characters an input sends, for the budget's estimate."""
+    """The characters an input sends, for the budget's estimate (a figure's:
+    its text, the instruction before it; its pixels are not characters)."""
+    if isinstance(item, vtag.Image):
+        return item.text
     return item if isinstance(item, str) else item[0] + item[1]
 
 
@@ -790,6 +794,8 @@ def _cut(item: Item, budget: int) -> Item:
     title is short and whole, the abstract is what runs long."""
     if isinstance(item, str):
         return item[:budget]
+    if isinstance(item, vtag.Image):
+        return item                  # never cut: its tokens are fixed by its size
     first, second = item
     return (first[:budget], second[:max(0, budget - len(first))])
 
@@ -863,6 +869,13 @@ def _embed_batch(batch: list[Item], timeout: float,
     # calibration reference was made with: the cut is part of the function, and
     # changing it under a Codex made gutenberg's re-check fail on the node.
     vouched = recipe.api == VEGA and recipe.cut == TOKEN_CUT
+    if recipe.api != VEGA and any(isinstance(t, vtag.Image) for t in batch):
+        # A FIGURE travels only as VeGa's `image` tag (09 §9.12; figure-
+        # embeddings.md D4): the wrapper checks the PNG against its digest and
+        # vouches for the answer; no other api carries one
+        raise EndpointMisconfigured(
+            f"{recipe.url}: a figure is embedded through VeGa (`api = \"vega\"`, 09 §9.12), "
+            f"and this `[encoder]` names api {recipe.api!r}; nothing is embedded through it")
     if recipe.cut == TOKEN_CUT and not vouched:
         # the cut a token space names is the ENCODER's (VeGa's wrapper); any
         # other endpoint would get the character cut below, a vector of
@@ -988,6 +1001,35 @@ def batch_size(recipe) -> int:
     return max(1, int(getattr(recipe, "batch", 0) or 0) or int(config.EMBED_BATCH))
 
 
+#: the figure load of an encoder is served under the encoder's name with this
+#: suffix (vega-nemotron-3-embed-1b-figures): the text file and the space's
+#: projector (docs/notes/figure-embeddings.md D8), as the CPU twin is `-cpu`
+FIGURES_SUFFIX = "-figures"
+
+
+def figures_model_of(recipe: "collections_mod.EmbedRecipe") -> str:
+    """The model that embeds the figures: the file's `figures_model`, else
+    the encoder's name with FIGURES_SUFFIX (RULE 2: determined, not asked)."""
+    if recipe.figures_model:
+        return recipe.figures_model
+    if not recipe.model:
+        raise collections_mod.NoEncoder(
+            f"{recipe.url}: the encoder names no model, so its figure load cannot be named")
+    return recipe.model if recipe.model.endswith(FIGURES_SUFFIX) else f"{recipe.model}{FIGURES_SUFFIX}"
+
+
+def figures_side(recipe: "collections_mod.EmbedRecipe") -> "collections_mod.EmbedRecipe":
+    """The recipe a FIGURE is embedded with (09 §9.3 `space.figures`): the
+    document side's in every field — its url, instruction, cut, exactness —
+    but the figure load's model (`figures_model_of`), and no query side: a
+    figure is a document. Its batch is one figure a request unless the file
+    states another: the figure load runs `parallel: 1` (D8)."""
+    model = figures_model_of(recipe)
+    batch = recipe.batch if "batch" in recipe.stated else 1
+    return replace(recipe, model=model, query_url=None, query_model=model,
+                   figures_model=model, batch=batch, concurrency=1)
+
+
 def _side(recipe: "collections_mod.EmbedRecipe", query: bool) -> "collections_mod.EmbedRecipe":
     """The recipe of the side that is asked: the query encoder's when the
     collection declares one and a query is being embedded, else the recipe.
@@ -1061,14 +1103,21 @@ def _documents(texts: list[Item], recipe: "collections_mod.EmbedRecipe") -> list
 
     A pair is refused: its documents are pairs (09 §9.3, input forms), and a
     prefix on one half is a function no space names (`validate` refuses such
-    a Codex)."""
+    a Codex).
+
+    A FIGURE (`vega.tag.Image`, 09 §9.3 `space.figures`, amended 2026-12-13)
+    is a document too: the instruction is the text before its image, so a
+    figure's input is `"passage: "` + the image, as the figure reference was
+    made (09 §9.12)."""
     instruction = getattr(recipe, "document_instruction", None)
     if not instruction:
         return texts
-    if any(not isinstance(t, str) for t in texts):
-        raise InputFormError("a document instruction prefixes a text; a pair is a "
-                             "document of a pair layer (09 §9.3, input forms)")
-    return [f"{instruction}{t}" for t in texts]
+    from app.vega import tag as vtag
+    if any(not isinstance(t, (str, vtag.Image)) for t in texts):
+        raise InputFormError("a document instruction prefixes a text or a figure; a pair "
+                             "is a document of a pair layer (09 §9.3, input forms)")
+    return [vtag.Image(text=f"{instruction}{t.text}", png=t.png) if isinstance(t, vtag.Image)
+            else f"{instruction}{t}" for t in texts]
 
 
 def _sent(texts: list[Item], recipe: "collections_mod.EmbedRecipe", query: bool,
@@ -1602,6 +1651,19 @@ def embed_calibration(recipe: "collections_mod.EmbedRecipe", texts: list[Item], 
             if asked:
                 kw["asked"] = True
         return _embed_texts(texts, recipe=recipe, **kw)
+
+def embed_figures(images: list[Item], *, recipe: "collections_mod.EmbedRecipe",
+                  runs: set | None = None, timeout: float = 300) -> list[list[float]]:
+    """A collection's FIGURES, embedded by its figure side (09 §9.3
+    `space.figures`; app/hold/figure_embed.py): each a `vega.tag.Image` with
+    no text, the space's document instruction put before it here
+    (`_documents`), as the figure reference and the gate made theirs.
+    `recipe` is the figure side (`figures_side`); unit-normalised as a
+    chunk's vector is. Work, not a check: the model's use counts it."""
+    if any(not isinstance(t, vtag.Image) for t in images):
+        raise InputFormError("embed_figures embeds figures (vega.tag.Image), nothing else")
+    return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+
 
 # A document with more chunks than this is not resumed by reading its text
 # back — the read would cost more than the re-embedding it saves.

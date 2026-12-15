@@ -188,7 +188,43 @@ class Unit:
             return f.read()
 
 
-def place(sections: Iterable[tuple[str, str]], refs: list[Ref], unit: Unit, *,
+class Members:
+    """A unit already read into memory, `{name: bytes}` — the members of a
+    package the plugin's parse holds anyway (NeuRIS: the manifestation zip,
+    its members read and hashed by `fetch`). `place` reads it as it reads a
+    `Unit`, so the plates a record names are the bytes its `origin_hash`
+    covered, never a second read of the file that may have changed since."""
+
+    def __init__(self, files: Mapping[str, bytes]) -> None:
+        self._files = dict(files)
+        self._sha: dict[str, str] = {}
+
+    def names(self) -> set[str]:
+        return set(self._files)
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._files
+
+    def size(self, name: str) -> int:
+        if name not in self._files:
+            raise PlatesError(f"the unit holds no {name!r}")
+        return len(self._files[name])
+
+    def sha256(self, name: str) -> str:
+        got = self._sha.get(name)
+        if got is None:
+            if name not in self._files:
+                raise PlatesError(f"the unit holds no {name!r}")
+            got = self._sha[name] = hashlib.sha256(self._files[name]).hexdigest()
+        return got
+
+    def read(self, name: str) -> bytes:
+        if name not in self._files:
+            raise PlatesError(f"the unit holds no {name!r}")
+        return self._files[name]
+
+
+def place(sections: Iterable[tuple[str, str]], refs: list[Ref], unit: Unit | Members, *,
           held_images: Iterable[str] | None = None) -> Placed:
     """The text with its markers, its figures and the gaps, from the plugin's
     SENTINELs and `refs` (one per sentinel, the same order). `held_images`:
@@ -227,7 +263,7 @@ def place(sections: Iterable[tuple[str, str]], refs: list[Ref], unit: Unit, *,
                                  for p in sorted(gaps, key=lambda s: s.encode("utf-8"))])
 
 
-def iter_figures(unit: Unit, hrefs: Mapping[str, str]) -> Iterator[tuple[str, bytes]]:
+def iter_figures(unit: Unit | Members, hrefs: Mapping[str, str]) -> Iterator[tuple[str, bytes]]:
     """`(hash, bytes)` for each `{hash: name}`, one plate at a time — the
     container pass (`plugin_io.figure_items`). Each is checked against its
     hash by the spool before it is stored."""
@@ -235,6 +271,6 @@ def iter_figures(unit: Unit, hrefs: Mapping[str, str]) -> Iterator[tuple[str, by
         yield h, unit.read(name)
 
 
-def read_figures(unit: Unit, hrefs: Mapping[str, str]) -> dict[str, bytes]:
+def read_figures(unit: Unit | Members, hrefs: Mapping[str, str]) -> dict[str, bytes]:
     """`iter_figures`, all at once — for a record whose plates are small."""
     return dict(iter_figures(unit, hrefs))

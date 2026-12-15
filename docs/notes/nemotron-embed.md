@@ -1319,3 +1319,144 @@ the old one)".
   - louvre-described waits on the describer's engine fix.
   - The old 2.29 GB GGUF is deleted only on the operator's yes. Every YAML,
     cod-test's included, now names the 3.5.1 file.
+
+## Nemotron-3.5-Embed-1B: for text, the same model with its token embeddings rescaled (2026-12-13)
+
+The operator, 2026-12-13: "Do a quick speed test for 3.5-Embed-1B and Gutenberg, just one book per main language. Check
+online the comparison from Nvidia". The speed test was not run, because the weights answer it (below).
+
+**NVIDIA's comparison.** The card (nvidia/Nemotron-3.5-Embed-1B-BF16, released 2026-10-20) compares it only on visual
+documents. On ViDoRe v3 (nDCG@10, image / text / image+text) it scores 58.02 / 57.80 / 58.82, and on MIRACL-VISION 68.93,
+against Qwen3-VL-Embedding-2B and -8B. It gives no text-only comparison with Nemotron-3-Embed-1B, because "its
+language-model component was initialized from Nemotron-3-Embed-1B-BF16 and kept frozen during distillation.
+Consequently, Nemotron-3.5-Embed-1B-BF16 shares the same text embedding space as Nemotron-3-Embed-1B-BF16 while adding
+image retrieval capabilities". The technical report (arXiv 2612.02850) says the same: "frozen language backbones". What
+3.5 adds is the Pixtral vision tower and its projector (1.55 B parameters in all).
+
+**What the weights say** (here, by HTTP range reads of both Hub checkpoints, nothing downloaded to disk):
+- the text tensors: 146 in Nemotron-3-Embed-1B against `language_model.*` in 3.5, with the same names, shapes and
+  dtypes. **145 are byte-identical** (sha256 of each tensor's bytes; 2.28 GB a side), every layer and the final norm
+  included;
+- the one that differs is `embed_tokens.weight` (131,072 × 2,048, bf16), in every row. Sampled on 4,096 rows (16
+  blocks of 256 across the table), each 3.5 row is the 3 row scaled: cosine 0.999999 (min = max), norm ratio
+  0.9921 – 0.9928 (median 0.9925), relative L2 difference 0.74 – 0.81 %. So it is a near-uniform rescale by ~0.9925, not
+  retraining.
+- the text config: the same apart from bookkeeping fields. The 1_Pooling config (mean) and the sentence-transformers
+  prompts (`query: ` / `passage: `) are the same.
+- the tokenizer: the same BPE apart from two reserved names (ids 34 and 35, `<SPECIAL_34/35>` in 3.5 and
+  `[THINK]` / `[/THINK]` in 3). 3.5 adds what the 3.5 reranker has: a chat template that puts U+200C after every `[`
+  and `<` of the text, and a normalizer that removes it before BPE, so a text never forms a control token
+  (`nemo_control_token_escape_policy = mistral_retrieval_zwnj_prefix_v1`). Through sentence-transformers' prompts
+  (no chat template) nothing is escaped, as in 3.
+
+**What follows.**
+- **Speed: the same as the live embedder, by construction.** The text GGUF would have the same tensors, shapes and
+  types, so the engine runs the same graph. Values do not change a kernel's time. A timing would measure the live
+  model twice.
+- **Vectors: close to the live ones, but not the same bytes.** RMSNorm hides the 0.75 % scale from each layer's input,
+  but not from the first residual. **Measured** (below): cosine 0.99998–0.999999 between the two models' vectors of
+  the same text. The weights digest differs, so a 3.5 collection is a different `space_id` (09 §9.3) whatever that
+  cosine is.
+
+**The two models' vectors of the same text** (2026-12-13, the operator: "Beyond the vision part, is the text embedding
+space equivalent?"). Here, on the CPU: the 3-Embed text weights streamed into RAM from the Hub, run in float32 through
+transformers 5.27.1's `Ministral3Model` with the mask removed (bidirectional, checked: changing the last token moves the
+first token's state), mean pooling and L2 norm, once with 3's `embed_tokens` and once with 3.5's. Each model's own
+`tokenizer.json` gave the same ids for every text. 24 passages of 303–498 tokens, three from one Gutenberg book in each
+of en (2701), it (1012), de (2229), fr (17489), es (2000), nl (18066), pt (3333), fi (7000), with the `passage: `
+prompt, and for each a sentence of it as the query, with `query: `.
+
+| | min | median | max |
+|---|---|---|---|
+| cosine 3 vs 3.5, passages | 0.999984 | 0.999997 | 0.999999 |
+| cosine 3 vs 3.5, queries | 0.999978 | 0.999997 | 0.999999 |
+
+- Lowest language: nl (0.999984); the others 0.999993 or more.
+- Query-to-passage scores: at most 0.0021 apart, whether 3.5's queries are scored against 3's passages or 3.5 against
+  3.5.
+- Top-1 of each query among the 24 passages: the same in all three cases (20 of 24 right).
+- The full order of the 24 is identical for 16 of 24 queries (3.5 queries on 3 passages) and for 10 of 24 (3.5 on
+  3.5). The others swap passages whose scores are within ~0.004.
+
+**On the card** (München, 2026-12-13; `tools/measure/embed_space_compare.py` at 4168aac9; engine
+`louise-sycl-f16-llama-cpp-2e4a80fb0fc3-stack-7c301a7ba437` on the B70, query mode; A = `vega-nemotron-3-embed-1b`,
+B = a twin of its entry with only the name and the model file changed). The 3.5 text GGUF, converted with the engine's
+converter: 2,289,844,352 B, sha256 `81752f5510cb17ad1a0aab08bfd1f411c95dc36fda8259b719c5e69277ac0a91`; 145 of its 146
+tensors are byte-identical to the live GGUF's, only `token_embd.weight` differs.
+
+| | card min | card median | card max | CPU min | CPU median |
+|---|---|---|---|---|---|
+| cosine 3 vs 3.5, passages | 0.9999836 | 0.9999971 | 0.9999986 | 0.9999844 | 0.9999971 |
+| cosine 3 vs 3.5, queries | 0.9999783 | 0.9999966 | 0.9999991 | 0.9999775 | 0.9999968 |
+
+- Largest score gap: 0.00194 (3.5's queries on 3's passages), 0.00190 (3.5 on 3.5).
+- Own passage first: 20 of 24 in all three cases. Top-1 as 3's: 24 of 24 both ways.
+- Full order of the 24 as 3's: 17 of 24 (3.5's queries on 3's passages), 11 of 24 (3.5 on 3.5).
+- Both models gave back their own bytes in both passes.
+
+The card agrees with the CPU to the sixth decimal. So the text space is the same in practice: the difference is smaller
+than the 0.999 a run must reach to the CPU reference, though not within 0.99999, the bound a run must keep with itself
+(invariant 12). It is still a different `space_id`, so a 3 collection does not take 3.5 vectors.
+- **For our text collections, nothing to gain**, apart from the escape (literal `[INST]` or `<s>` in a document read as
+  text, not as a control token), which a template-free path does not use anyway. The gain is images, page images,
+  charts and tables, which no collection embeds today. Answers legal-embedders-fr-de-eu.md item (3).
+
+**The image encoder on our engine** (2026-12-13, the operator: "Check if the image encoder runs on the B70").
+3.5's image encoder is Pixtral: 24 layers, hidden 1024, 16 heads, D 64, 14 px patches, images cut to 1120 px on the
+longest edge (processor_config.json; at most 80 × 80 = 6,400 patches, 1,600 tokens after the 2 × 2 merger), then a
+GELU projector to the text tower's 2,048.
+- **Code read** (engine line, `ggml-sycl.cpp` `supports_op`): every op of the graph (`tools/mtmd/models/pixtral.cpp`)
+  is taken by SYCL. They are IM2COL + MUL_MAT for the patches, RMS_NORM, MUL/ADD, MUL_MAT, ROPE with the 2D offset
+  (`rope.cpp` reads `n_offs`), FLASH_ATTN_EXT (no mask, GQA 1, D 64), SWIGLU, PERMUTE/CONT, IM2COL for the merger,
+  GELU, and REPEAT + CONCAT for `[IMG_BREAK]`.
+- **The path, on the CPU** (a tiny random model of 3.5's shape, converted by the engine's converter to a text GGUF and an
+  mmproj; a CPU llama-server of the engine line): `POST /embeddings` with `{"input": [{"content": [{"type":
+  "image_url", ...}]}]}` gives a unit-norm, finite vector for an image, a text, and an image with text, the same bytes
+  when asked twice. A bare top-level `content` is refused (400). The converter maps the projector's `linear_2` only
+  for an encoder of 3 layers or more (a tiny-model trap, not a defect: the real one has 24).
+- **Not here:** the run on the B70 (München: the unsupported-ops warning at load, the time of one image at its own size
+  and at the cap, the same bytes twice and after a restart); the vectors against NVIDIA's own code for an image (its
+  template puts the image first: `passage: ` + `[IMG]` + text); LocalAI and VeGa, which take text only.
+
+**The transplant on the card** (#93; München, 2026-12-13, on the operator's word in its session; the B70 in embed mode
+beside the node's work; `tools/measure/embed_image_transplant.py` at eedd5795, 100 s). The operator: "Can we add the
+images to our embedder? A sort of transplant?", then "A. Measure". A = 3.5's text GGUF + 3.5's mmproj; B = the LIVE
+text GGUF + the same mmproj.
+- mmproj: `nemotron-3.5-embed-1b-mmproj-f16.gguf`, 827,710,592 B, sha256
+  `646fcaf14105f36682717792e830f7f7bfe0b2994955914d6ebcf60294bdd723`, 223 tensors; converted from the tree of the e35
+  text GGUF (llama.cpp `7c02357ab` + patches, `--mmproj --outtype f16`). Projector pixtral, image_size 1540,
+  preproc_image_size 1120, patch 14, spatial merge 2, projection 2048, 24 blocks, 1024 wide.
+- Servers: a SYCL f16 llama-server built from that tree on stack `7c301a7ba437` — NOT the `2e4a80fb0fc3` binaries,
+  which carry no standalone server. `--embeddings --pooling mean -np 1 -c 4096 -b 4096 -ub 4096 -ngl 999 -fa on --seed
+  0`, `GGML_SYCL_ENABLE_DNN=0`, `GGML_SYCL_FA_ONEDNN=0`. No unsupported-op warning (no CPU fallback). VRAM 4.38 GB
+  each.
+- Manifest: 42 illustrations of 27 Gutenberg books (the books' own HTML zips; caption = the figure's caption, else its
+  alt text); en 16, fr 8, de 8, es 4, nl 2, fi 2, la 1, pt 1.
+
+| A vs B, cosine | min | median | max |
+|---|---|---|---|
+| image | 0.9999991 | 0.9999998 | 0.9999999 |
+| image + caption | 0.9999907 | 0.9999994 | 0.9999998 |
+| caption (text only) | 0.9999913 | 0.9999985 | 0.9999992 |
+| caption as query | 0.9999857 | 0.9999981 | 0.9999994 |
+
+- Both gave back their own bytes in both passes.
+- Caption → its own image among the 42: R@1 0.500, R@5 0.738, MRR 0.611, the same under A and B; the same first image
+  for 42 of 42.
+- Time per image call (server log, warm): median 140 ms (A) / 146 ms (B), p90 417 / 527 ms, the first (cold) 3.9 /
+  3.1 s; a text call 10 ms. Image calls ran a median of 334 prompt tokens, max 1,238.
+
+**So the transplant works**: an image through the live text model sits where 3.5 puts it (closer than 3.5's own text
+side is to 3's), and the text vectors are the live ones by construction, which is the operator's condition for "use
+the new embedder as the default". At ~0.15 s an image, ~2.1 M figures are ~3.6 card-days at the median (the p90 is
+3×). Still open: our vectors against NVIDIA's own code.
+
+**Our engine on the card** (#96; München, 2026-12-13, on the operator's word in its session; nothing went live). The
+engine `sycl_f16-35b2f17b5952` (the live series + v520 0060, `staged/engine-520-figures.series`) built from 5221fe54 in
+531 s (`louise-llama-cpp:sycl_f16-35b2f17b5952-stack-7c301a7ba437`); LocalAI's gRPC `Embedding` with `Images`, the live
+text GGUF + the mmproj above, `GGML_SYCL_ENABLE_DNN=0`. Results on the node in /root/measure/e96/.
+- The 42 illustrations: every vector byte-identical to llama-server B's (42/42).
+- The figure set (`calibration/image.jsonl`, 32) at 1,120: all answered, own bytes 32/32 — the 18×14 and 18×150 plates
+  included — and the same bytes 32/32 after a restart.
+- 560 against 1,120 on the 42: median 137.8 / 156.4 ms, p90 153.4 / 432.5 ms; caption → image R@1 0.476 / 0.500, MRR
+  0.593 / 0.611 (one query of 42). The choice, 1,120: docs/notes/figure-embeddings.md D9.

@@ -119,7 +119,9 @@ def read_endpoint(path: str | Path, *, weights: str | None = None) -> Endpoint:
 def load_set(set_id: str | None) -> tuple[str, list[str]]:
     """The calibration set: the one the platform ships for text, or the one
     `--set` names, refused when this platform carries no set of that id."""
-    shipped = sorted(cal.SETS_DIR.glob("*.jsonl"))
+    # the figure set is a list of files, not of texts (09 §9.12 "The
+    # figure set"): it is no text set's candidate
+    shipped = sorted(p for p in cal.SETS_DIR.glob("*.jsonl") if p.stem != cal.IMAGE)
     for p in shipped:
         got, texts = cal.load(p.stem)
         if set_id is None and p.stem == "text":

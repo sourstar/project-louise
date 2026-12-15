@@ -1,0 +1,646 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 22:43:08 +0000
+Subject: [PATCH] fix(model): one model of a concurrency group is loaded at a
+ time
+
+Two members of one concurrency group were loaded together on a node, by
+two ways around the group check.
+
+The groups the watchdog enforced were those of its start. The loader's
+group check reads them from the watchdog, and the application gave them
+to it only when the watchdog started (SyncModelGroupsToWatchdog), so a
+group added to the model files and reloaded (POST /models/reload), set
+by an edit or brought by an install was shown by the configuration and
+ignored by every load. The watchdog now keeps where the groups come
+from, the model configurations, and every decision that reads them -
+the group eviction, NeedsRoom with model swap off, GroupConflicts - asks
+it again first.
+
+A member that stayed busy through the retry window let the load go on
+beside it ("enforcement incomplete after max retries"), and the card
+gate (LOCALAI_CARD_LOAD_WAIT) then started the new model beside it once
+it was idle. Under the gate no other model computes, so the group is
+checked there again: a member that was busy is idle and is stopped
+before the new model starts; a member that cannot go - pinned, or a stop
+that failed - refuses the load with no_room_on_device (503, Retry-After,
+no cooldown, nothing started); with model swap off nothing is stopped
+and a member still loaded refuses the load the same way. A parked
+member's return is checked the same way before its weights come back.
+With the gate on, a member left only because it is busy
+(EnforceLRULimitResult.OnlyBusy) no longer holds the load for the retry
+window: the gate's own wait ends when it is idle. A pinned member and a
+stop that failed are still retried for the window, as before. With the
+gate off nothing changes.
+
+The docs page on VRAM management says the groups apply at the next load
+without a restart, and what the gate does with a group.
+
+Checked: pkg/model 370 of 370 specs, six full runs under -race, and 25
+runs of the group and gate specs under -race; go vet clean on
+pkg/model; core/application builds (tags nosqlite,purego_utp). Its own
+tests need testcontainers and were not run here. Without the check under
+the gate, 3 of the 10 new specs fail: the load waiting for a busy
+member starts beside it, the pinned member is not refused, and a parked
+member's return comes back beside the loaded one.
+
+Assisted-by: Claude Code
+---
+ core/application/watchdog.go                |   6 +
+ docs/content/models/vram-management.md      |  19 +-
+ pkg/model/card_gate.go                      |  33 +++
+ pkg/model/card_gate_groups_internal_test.go | 309 ++++++++++++++++++++
+ pkg/model/initializers.go                   |  26 +-
+ pkg/model/park.go                           |   5 +
+ pkg/model/watchdog.go                       |  60 ++++
+ 7 files changed, 453 insertions(+), 5 deletions(-)
+ create mode 100644 pkg/model/card_gate_groups_internal_test.go
+
+diff --git a/core/application/watchdog.go b/core/application/watchdog.go
+index 13473c14..9e29726d 100644
+--- a/core/application/watchdog.go
++++ b/core/application/watchdog.go
+@@ -44,6 +44,12 @@ func (a *Application) SyncModelGroupsToWatchdog() {
+ 	}
+ 	groups := extractModelGroupsFromConfigs(cl.GetAllModelsConfigs())
+ 	wd.ReplaceModelGroups(groups)
++	// The configurations stay the source: a reload of the model files, an
++	// edit or an install changes them without restarting the watchdog, and
++	// each load is judged by the groups they declare then.
++	wd.SetGroupsSource(func() map[string][]string {
++		return extractModelGroupsFromConfigs(cl.GetAllModelsConfigs())
++	})
+ 	xlog.Debug("Synced concurrency groups to watchdog", "count", len(groups))
+ }
+ 
+diff --git a/docs/content/models/vram-management.md b/docs/content/models/vram-management.md
+index 84bf8644..a583c77d 100644
+--- a/docs/content/models/vram-management.md
++++ b/docs/content/models/vram-management.md
+@@ -198,12 +198,25 @@ your hardware (`vram-heavy`, `gpu-1`, `large-context`, ...).
+ - **`--max-active-backends`**: groups are checked *before* the LRU cap. Group
+   evictions may already make room; LRU then enforces the global count.
+ - **`pinned: true`**: a pinned model is never evicted, including by a group
+-  conflict. The new request is loaded with a warning logged - pinning two
+-  models in the same group is a configuration mismatch.
++  conflict. Pinning two models in the same group is a configuration
++  mismatch: with the card gate off the new request is loaded with a warning
++  logged; with it on (below) the load is refused.
+ - **`--force-eviction-when-busy`**: same retry semantics as LRU. A busy
+   conflict is skipped and retried (`--lru-eviction-max-retries`,
+   `--lru-eviction-retry-interval`); after retries exhaust, the load proceeds
+-  with a warning.
++  with a warning when the card gate is off.
++- **The card gate (`LOCALAI_CARD_LOAD_WAIT`, 5m unset, `0` off)**: a load
++  waits until no other model computes. Under it a group is held to one
++  loaded model: a member that was busy is idle there and is evicted before
++  the new model starts; a member that cannot go (pinned, or a stop that
++  failed) refuses the load with `no_room_on_device` (503 with
++  `Retry-After`), nothing started. A busy member does not hold the load for
++  the retry window: the gate's own wait ends when it is idle.
++
++The groups a load is judged by are those the model configurations declare
++at that load: a group added or changed by editing a model's file, reloading
++the models (`POST /models/reload`) or installing one applies to the next
++load, without a restart.
+ 
+ ### Distributed mode
+ 
+diff --git a/pkg/model/card_gate.go b/pkg/model/card_gate.go
+index 97a200e8..7daedacd 100644
+--- a/pkg/model/card_gate.go
++++ b/pkg/model/card_gate.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"os"
++	"strings"
+ 	"sync"
+ 	"time"
+ 
+@@ -167,6 +168,38 @@ func (ml *ModelLoader) loadOnCard(ctx context.Context, modelID string) (func(),
+ 	return ml.card.load(ctx, modelID)
+ }
+ 
++// groupsOnCard keeps a concurrency group to one loaded model where a load
++// holds the card gate. There no other model computes, so a member of the
++// group that the load's first pass could not evict because it was busy is
++// idle now: it goes before this model starts, and the two are never loaded
++// together. A member that still cannot go - pinned, or a stop that failed -
++// refuses this load as a refusal of the moment, nothing started; with model
++// swap off nothing is evicted and a member still loaded refuses it the same
++// way. Upstream let a load go ahead beside a member that stayed busy through
++// the retry window, and the card gate then started it beside that member once
++// idle (two of one group on a node, 2026-12-14).
++func (ml *ModelLoader) groupsOnCard(modelID string) error {
++	ml.mu.Lock()
++	wd := ml.wd
++	ml.mu.Unlock()
++	if wd == nil {
++		return nil
++	}
++	if ml.ModelSwapEnabled() {
++		if res := wd.EnforceGroupExclusivity(modelID); res.EvictedCount > 0 {
++			xlog.Info("A load evicted its concurrency group's other members once they were idle", "model", modelID, "evicted", res.EvictedCount)
++		}
++	}
++	conflicts := wd.GroupConflicts(modelID)
++	if len(conflicts) == 0 {
++		return nil
++	}
++	xlog.Warn("A load was refused: a model of its concurrency group is still loaded", "model", modelID, "loaded", conflicts)
++	return &NoRoomOnDeviceError{Model: modelID, Message: fmt.Sprintf(
++		"%s shares a concurrency group with it and is still loaded (pinned, or it could not be stopped); one model of a group is loaded at a time",
++		strings.Join(conflicts, ", "))}
++}
++
+ // cardGatedClient passes every inference call through the card gate. As
+ // core/services/nodes.InFlightTrackingClient, it embeds only ControlBackend:
+ // an inference method left out of it fails the build (the assertion below).
+diff --git a/pkg/model/card_gate_groups_internal_test.go b/pkg/model/card_gate_groups_internal_test.go
+new file mode 100644
+index 00000000..c439873b
+--- /dev/null
++++ b/pkg/model/card_gate_groups_internal_test.go
+@@ -0,0 +1,309 @@
++package model
++
++import (
++	"context"
++	"errors"
++	"net"
++	"sync"
++	"time"
++
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/LocalAI/pkg/system"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	ggrpc "google.golang.org/grpc"
++)
++
++// orderedEvicter stops a model as storeEvicter does and records, for each
++// stop, whether the new model's LoadModel had already been sent: a group's
++// other member must be gone BEFORE the new one starts.
++type orderedEvicter struct {
++	storeEvicter
++	sent        func() bool
++	mu          sync.Mutex
++	afterStarts []string
++}
++
++func (o *orderedEvicter) ShutdownModel(name string) error {
++	if o.sent() {
++		o.mu.Lock()
++		o.afterStarts = append(o.afterStarts, name)
++		o.mu.Unlock()
++	}
++	return o.storeEvicter.ShutdownModel(name)
++}
++
++func (o *orderedEvicter) ShutdownModelForce(name string) error { return o.ShutdownModel(name) }
++
++func (o *orderedEvicter) stoppedAfterStart() []string {
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	return append([]string(nil), o.afterStarts...)
++}
++
++var _ = Describe("One model of a concurrency group on the card", func() {
++	const (
++		describer = "describer-35b"
++		chat      = "chat-9b"
++		other     = "embedder"
++		address   = "127.0.0.1:65011"
++	)
++	ctx := context.Background()
++
++	Describe("the groups a load is judged by", func() {
++		var (
++			wd      *WatchDog
++			current map[string][]string
++			mu      sync.Mutex
++		)
++		set := func(groups map[string][]string) {
++			mu.Lock()
++			defer mu.Unlock()
++			current = groups
++		}
++
++		BeforeEach(func() {
++			wd = NewWatchDog(WithProcessManager(&storeEvicter{ml: NewModelLoader(&system.SystemState{})}))
++			wd.AddAddressModelMap(address, describer)
++			set(map[string][]string{})
++			wd.SetGroupsSource(func() map[string][]string {
++				mu.Lock()
++				defer mu.Unlock()
++				return current
++			})
++		})
++
++		It("are those the configurations declare at the load, not at the watchdog's start", func() {
++			Expect(wd.GroupConflicts(chat)).To(BeEmpty(), "no group declared yet")
++			Expect(wd.NeedsRoom(chat, 0)).To(BeFalse())
++
++			// the model files gain the group and are reloaded: the watchdog
++			// is not restarted
++			set(map[string][]string{describer: {"large-chat"}, chat: {"large-chat"}})
++
++			Expect(wd.GroupConflicts(chat)).To(Equal([]string{describer}))
++			Expect(wd.NeedsRoom(chat, 0)).To(BeTrue())
++			Expect(wd.GetModelGroups(chat)).To(Equal([]string{"large-chat"}))
++		})
++
++		It("leave a model alone that is in no group of the load", func() {
++			set(map[string][]string{describer: {"large-chat"}, chat: {"large-chat"}})
++			Expect(wd.GroupConflicts(other)).To(BeEmpty())
++		})
++	})
++
++	// Only a member that is busy may skip the retry window for the card
++	// gate's wait; a pinned member and a stop that failed are retried as
++	// before (Load with concurrency groups, "stops a resident model that first
++	// refused to stop on a later attempt").
++	Describe("a pass that leaves a member", func() {
++		var (
++			wd   *WatchDog
++			evic *storeEvicter
++		)
++		BeforeEach(func() {
++			evic = &storeEvicter{ml: NewModelLoader(&system.SystemState{})}
++			wd = NewWatchDog(WithProcessManager(evic))
++			wd.ReplaceModelGroups(map[string][]string{describer: {"large-chat"}, chat: {"large-chat"}})
++			wd.AddAddressModelMap(address, describer)
++		})
++
++		It("says it left only a busy one", func() {
++			done := wd.TrackRequest(address)
++			defer done()
++			res := wd.EnforceGroupExclusivity(chat)
++			Expect(res.NeedMore).To(BeTrue())
++			Expect(res.OnlyBusy).To(BeTrue())
++		})
++
++		It("does not say so for a pinned one", func() {
++			wd.SetPinnedModels([]string{describer})
++			res := wd.EnforceGroupExclusivity(chat)
++			Expect(res.NeedMore).To(BeTrue())
++			Expect(res.OnlyBusy).To(BeFalse())
++		})
++
++		It("does not say so for one whose stop failed", func() {
++			evic.setFailure(describer, errors.New("waiting to shut down model: context deadline exceeded"))
++			res := wd.EnforceGroupExclusivity(chat)
++			Expect(res.NeedMore).To(BeTrue())
++			Expect(res.OnlyBusy).To(BeFalse())
++		})
++	})
++
++	Describe("a load while another member of its group computes", func() {
++		var (
++			ml   *ModelLoader
++			wd   *WatchDog
++			back *recordingBackend
++			evic *orderedEvicter
++		)
++
++		received := func() bool {
++			back.mu.Lock()
++			defer back.mu.Unlock()
++			return back.received != nil
++		}
++		load := func() error {
++			_, err := ml.Load(
++				WithContext(ctx),
++				WithModelID(chat),
++				WithModel("chat.gguf"),
++				WithBackendString("recording"),
++				WithGRPCAttempts(1),
++				WithGRPCAttemptsDelay(0),
++			)
++			return err
++		}
++
++		BeforeEach(func() {
++			lis, err := net.Listen("tcp", "127.0.0.1:0")
++			Expect(err).ToNot(HaveOccurred())
++			back = &recordingBackend{}
++			server := ggrpc.NewServer()
++			pb.RegisterBackendServer(server, back)
++			go func() { _ = server.Serve(lis) }()
++			DeferCleanup(server.Stop)
++
++			state, err := system.GetSystemState(system.WithModelPath(GinkgoT().TempDir()))
++			Expect(err).ToNot(HaveOccurred())
++			ml = NewModelLoader(state)
++			ml.card = newCardGate(time.Minute)
++			ml.SetExternalBackend("recording", lis.Addr().String())
++			// a long retry window: a refusal must not wait it out
++			ml.SetLRUEvictionRetrySettings(1000, 10*time.Millisecond)
++
++			evic = &orderedEvicter{storeEvicter: storeEvicter{ml: ml}, sent: received}
++			wd = NewWatchDog(WithProcessManager(evic))
++			wd.ReplaceModelGroups(map[string][]string{
++				describer: {"large-chat"},
++				chat:      {"large-chat"},
++			})
++			ml.SetWatchDog(wd)
++
++			resident := NewModel(describer, address, nil)
++			resident.MarkHealthy()
++			resident.cardGatedModel()
++			ml.mu.Lock()
++			ml.store.Set(describer, resident)
++			ml.mu.Unlock()
++			wd.AddAddressModelMap(address, describer)
++		})
++
++		It("waits for it to be idle, evicts it, and only then starts: never the two together", func() {
++			// a call longer than the retry window: upstream let the load go
++			// ahead after it, and the gate started it beside the describer
++			ml.SetLRUEvictionRetrySettings(3, 10*time.Millisecond)
++			// the describer reads a figure: a call through the gate, busy in
++			// the watchdog
++			running, err := ml.card.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++			busy := wd.TrackRequest(address)
++
++			done := make(chan error, 1)
++			go func() { done <- load() }()
++			Consistently(received, 300*time.Millisecond).Should(BeFalse(), "the describer computes")
++			Expect(evic.names()).To(BeEmpty(), "a busy model is not stopped under its call")
++
++			busy()
++			running()
++			Eventually(done, 3*time.Second).Should(Receive(BeNil()),
++				"the load goes once the describer is idle")
++			Expect(evic.names()).To(Equal([]string{describer}))
++			Expect(evic.stoppedAfterStart()).To(BeEmpty(), "the describer was gone before the chat model started")
++			Expect(ml.CheckIsLoaded(describer)).To(BeNil())
++			Expect(wd.GetState().AddressModelMap).ToNot(ContainElement(describer))
++		})
++
++		It("is refused as a deferral, nothing started, when the member cannot go (pinned)", func() {
++			wd.SetPinnedModels([]string{describer})
++
++			err := load()
++			message, noRoom := NoRoomOnDevice(err)
++			Expect(noRoom).To(BeTrue(), "a refusal of the moment, not a failure")
++			Expect(message).To(ContainSubstring(describer))
++			Expect(received()).To(BeFalse(), "nothing was started beside it")
++			Expect(ml.CheckIsLoaded(chat)).To(BeNil())
++			Expect(ml.CheckIsLoaded(describer)).ToNot(BeNil(), "the pinned member stays")
++
++			wd.SetPinnedModels(nil)
++			Expect(load()).To(Succeed(), "no cooldown: once it can go, the next load evicts it and starts")
++			Expect(evic.names()).To(Equal([]string{describer}))
++		})
++
++		It("with model swap off evicts nothing and is refused while the member is loaded", func() {
++			ml.SetModelSwap(false)
++			ml.SetLRUEvictionRetrySettings(2, time.Millisecond)
++
++			var swapOff *ModelSwapDisabledError
++			Expect(errors.As(load(), &swapOff)).To(BeTrue(), "upstream's retryable refusal, before the gate")
++			Expect(evic.names()).To(BeEmpty())
++			Expect(received()).To(BeFalse())
++		})
++	})
++
++	Describe("the check under the gate with model swap off", func() {
++		It("evicts nothing and refuses a load whose group member got loaded meanwhile", func() {
++			ml := NewModelLoader(&system.SystemState{})
++			ml.card = newCardGate(time.Minute)
++			ml.SetModelSwap(false)
++			evic := &storeEvicter{ml: ml}
++			wd := NewWatchDog(WithProcessManager(evic))
++			wd.ReplaceModelGroups(map[string][]string{describer: {"g"}, chat: {"g"}})
++			ml.SetWatchDog(wd)
++			wd.AddAddressModelMap(address, describer)
++
++			_, noRoom := NoRoomOnDevice(ml.groupsOnCard(chat))
++			Expect(noRoom).To(BeTrue())
++			Expect(evic.names()).To(BeEmpty())
++			Expect(ml.groupsOnCard(other)).To(Succeed(), "a model in no group of it is not held back")
++		})
++	})
++
++	Describe("a parked member's return", func() {
++		It("evicts the loaded member of its group under the gate before its weights come back", func() {
++			ml := NewModelLoader(&system.SystemState{})
++			ml.card = newCardGate(time.Minute)
++			ml.SetLRUEvictionRetrySettings(3, time.Millisecond) // shorter than the describer's call
++			evic := &storeEvicter{ml: ml}
++			wd := NewWatchDog(WithProcessManager(evic))
++			wd.ReplaceModelGroups(map[string][]string{
++				describer: {"large-chat"},
++				chat:      {"large-chat"},
++			})
++			ml.SetWatchDog(wd)
++
++			resident := NewModel(describer, address, nil)
++			resident.MarkHealthy()
++			resident.cardGatedModel()
++			ml.store.Set(describer, resident)
++			wd.AddAddressModelMap(address, describer)
++
++			backend := newParkBackend()
++			m := NewModelWithClient(chat, "127.0.0.1:65012", backend)
++			m.MarkHealthy()
++			m.SetParks(true)
++			m.SetLoadOptions(&pb.ModelOptions{Model: chat, ModelFile: "chat.gguf"})
++			m.markParked(6<<30, time.Now())
++			m.cardGatedModel()
++			ml.store.Set(chat, m)
++
++			// the describer computes while the chat model is asked back
++			running, err := ml.card.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++			busy := wd.TrackRequest(address)
++
++			back := make(chan error, 1)
++			go func() { back <- ml.unpark(ctx, m) }()
++			Consistently(back, 150*time.Millisecond).ShouldNot(Receive())
++			Expect(evic.names()).To(BeEmpty())
++
++			busy()
++			running()
++			Eventually(back, 3*time.Second).Should(Receive(BeNil()))
++			Expect(evic.names()).To(Equal([]string{describer}))
++			Expect(backend.loads).To(Equal(1))
++		})
++	})
++})
+diff --git a/pkg/model/initializers.go b/pkg/model/initializers.go
+index 7d64b780..6d47d3c9 100644
+--- a/pkg/model/initializers.go
++++ b/pkg/model/initializers.go
+@@ -218,6 +218,11 @@ func (ml *ModelLoader) spawnGRPCModel(backend, uri string, o *Options, modelID,
+ 			return nil, err
+ 		}
+ 		defer release()
++		if ml.card != nil {
++			if err := ml.groupsOnCard(modelID); err != nil {
++				return nil, err
++			}
++		}
+ 	}
+ 
+ 	// Check if the backend is provided as external
+@@ -542,11 +547,28 @@ func (ml *ModelLoader) enforceGroupExclusivity(modelID string) {
+ 	ml.mu.Lock()
+ 	maxRetries := ml.lruEvictionMaxRetries
+ 	retryInterval := ml.lruEvictionRetryInterval
++	card := ml.card
+ 	ml.mu.Unlock()
+ 
+-	retryEnforce(func() EnforceLRULimitResult {
++	enforce := func() EnforceLRULimitResult {
+ 		return ml.wd.EnforceGroupExclusivity(modelID)
+-	}, maxRetries, retryInterval, "group-exclusivity")
++	}
++	if card != nil {
++		// With the card gate on, a member left only because it is busy goes
++		// under the gate once it is idle (groupsOnCard): waiting here for it
++		// would hold the load for the retry window before the gate's own wait,
++		// the one that ends when it is idle. A stop that failed, or a pinned
++		// member, is retried for the window as before.
++		enforce = func() EnforceLRULimitResult {
++			res := ml.wd.EnforceGroupExclusivity(modelID)
++			if res.OnlyBusy {
++				xlog.Info("[ModelLoader] A model of the concurrency group is busy; it goes under the card gate once idle", "model", modelID)
++				res.NeedMore = false
++			}
++			return res
++		}
++	}
++	retryEnforce(enforce, maxRetries, retryInterval, "group-exclusivity")
+ }
+ 
+ // waitForRoom is the load gate with model swap off. It never unloads a
+diff --git a/pkg/model/park.go b/pkg/model/park.go
+index 4a34bab8..249d06df 100644
+--- a/pkg/model/park.go
++++ b/pkg/model/park.go
+@@ -455,6 +455,11 @@ func (ml *ModelLoader) unpark(ctx context.Context, m *Model) error {
+ 			return err
+ 		}
+ 		defer release()
++		if ml.card != nil {
++			if err := ml.groupsOnCard(m.ID); err != nil {
++				return err // still parked: a deferral, as a refused gate
++			}
++		}
+ 	}
+ 
+ 	// One of the loaded models from here on, before its weights move.
+diff --git a/pkg/model/watchdog.go b/pkg/model/watchdog.go
+index f3565113..e48fa07e 100644
+--- a/pkg/model/watchdog.go
++++ b/pkg/model/watchdog.go
+@@ -74,6 +74,11 @@ type WatchDog struct {
+ 	// Two loaded models that share at least one group cannot coexist on this
+ 	// node — see EnforceGroupExclusivity.
+ 	modelGroups map[string][]string
++	// groupsSource, when set, gives the groups the model configurations
++	// declare now. Every decision that reads modelGroups asks it first, so a
++	// configuration changed after the watchdog started - a reload, an edit,
++	// an install - is the one enforced (refreshGroups).
++	groupsSource func() map[string][]string
+ }
+ 
+ type ProcessManager interface {
+@@ -148,6 +153,7 @@ func (wd *WatchDog) GetLRULimit() int {
+ // loaded model shares a concurrency group with it. Model swap off uses it to
+ // wait without evicting.
+ func (wd *WatchDog) NeedsRoom(requestedModel string, pendingLoads int) bool {
++	wd.refreshGroups()
+ 	wd.Lock()
+ 	defer wd.Unlock()
+ 	if wd.lruLimit > 0 && len(wd.addressModelMap)+pendingLoads+1 > wd.lruLimit {
+@@ -245,6 +251,54 @@ func (wd *WatchDog) ReplaceModelGroups(groups map[string][]string) {
+ 	}
+ }
+ 
++// SetGroupsSource gives the watchdog where the concurrency groups come from.
++// Each decision that reads them asks it again: the groups a load is judged by
++// are those the configurations declare at that load, not those of the
++// watchdog's start. Upstream synced them only when the watchdog started, so a
++// group added by a reload of the model files was served by the configuration
++// and ignored by every load (two members of one group loaded together on a
++// node, 2026-12-14).
++func (wd *WatchDog) SetGroupsSource(source func() map[string][]string) {
++	wd.Lock()
++	wd.groupsSource = source
++	wd.Unlock()
++	wd.refreshGroups()
++}
++
++// refreshGroups reads the groups from their source, when there is one. The
++// source is asked outside the watchdog's lock: it reads the configurations
++// under their own.
++func (wd *WatchDog) refreshGroups() {
++	wd.Lock()
++	source := wd.groupsSource
++	wd.Unlock()
++	if source == nil {
++		return
++	}
++	wd.ReplaceModelGroups(source())
++}
++
++// GroupConflicts names the loaded models that share a concurrency group with
++// requestedModel, the groups read afresh: those a load of it would start
++// beside.
++func (wd *WatchDog) GroupConflicts(requestedModel string) []string {
++	wd.refreshGroups()
++	wd.Lock()
++	defer wd.Unlock()
++	groups := wd.modelGroups[requestedModel]
++	if len(groups) == 0 {
++		return nil
++	}
++	var names []string
++	for _, name := range wd.addressModelMap {
++		if name != requestedModel && groupsOverlap(groups, wd.modelGroups[name]) && !slices.Contains(names, name) {
++			names = append(names, name)
++		}
++	}
++	slices.Sort(names)
++	return names
++}
++
+ // GetModelGroups returns a copy of the concurrency groups configured for
+ // the given model, or nil if the model has no groups. The result may be
+ // freely mutated by the caller.
+@@ -595,6 +649,9 @@ func (wd *WatchDog) finishEviction(t evictionTarget, keep bool) {
+ type EnforceLRULimitResult struct {
+ 	EvictedCount int  // Number of models successfully evicted
+ 	NeedMore     bool // True if more evictions are needed but couldn't be done (e.g., all models are busy)
++	// OnlyBusy is set by EnforceGroupExclusivity when every conflict left is
++	// one skipped because it was busy: none pinned, no stop that failed.
++	OnlyBusy bool
+ }
+ 
+ // EnforceLRULimit ensures we're under the LRU limit by evicting least recently used models.
+@@ -806,6 +863,7 @@ func (wd *WatchDog) stopTarget(t evictionTarget) error {
+ // concurrency group with the requested model. The pinned/busy/retry semantics
+ // match EnforceLRULimit so the loader's retry loop can stay generic.
+ func (wd *WatchDog) EnforceGroupExclusivity(requestedModel string) EnforceLRULimitResult {
++	wd.refreshGroups()
+ 	wd.Lock()
+ 
+ 	requestedGroups := wd.modelGroups[requestedModel]
+@@ -865,6 +923,8 @@ func (wd *WatchDog) EnforceGroupExclusivity(requestedModel string) EnforceLRULim
+ 	return EnforceLRULimitResult{
+ 		EvictedCount: stopped,
+ 		NeedMore:     needMore,
++		OnlyBusy: needMore && skippedBusyCount > 0 && stopped == len(modelsToShutdown) &&
++			len(modelsToShutdown)+skippedBusyCount == len(conflicts),
+ 	}
+ }
+ 
+-- 
+2.43.0
+

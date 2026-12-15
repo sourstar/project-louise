@@ -30,6 +30,18 @@
 #
 #   hold fetch neuris --profile full
 #
+# PARSER 6 (2026-12-13; docs/notes/figure-embeddings.md step 8, operator: "even
+# the legal collections, if they hold images they get them embedded"): the zip's
+# images are the record's figures, RAGE's plates — so this collection is made at
+#   - record_line = 3: `figures` and `origin_gaps` (an image the text places
+#     and the zip does not hold is "absent", one no text places "unplaced");
+#   - "figures" in validation.checks (template: line >= 2 must check its plates);
+#   - [space.figures]: the figures side (D3, D9), OUTSIDE the shared block, so
+#     the text space stays legi's and eurlex's byte for byte and the held
+#     collection's text vectors are carried (02 §2.4 A1m).
+# A collection on parser 5 is re-created on 6 (`hold collection recreate`): the
+# articles without an image are the same text and keep their vectors.
+#
 # OWED FROM THE NODE before `create` (the template's §11 checklist):
 #   - the busiest point-in-time day (the id's width, eli.py) and the versions
 #     per act NeuRIS lists;
@@ -37,6 +49,8 @@
 #   - whether the API sends ETag or Last-Modified headers (a cheaper delta);
 #   - whether `ris:verweise` and `akn:analysis` are filled on real acts;
 #   - the articles' token lengths under the encoder's tokenizer (ctx).
+
+record_line = 3
 
 [descriptive]
 title = "NeuRIS — German federal law, every expression"
@@ -75,6 +89,23 @@ weights = "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38b
 label = "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
 # [space.encoder.engine]: read on the node with `louise hold embedder run --encoder http://192.168.178.10:30286 --api vega --model vega-nemotron-3-embed-1b`; `new` holds the endpoint to it.
 
+# THE FIGURES SIDE (docs/notes/figure-embeddings.md D3, D9): the live text
+# weights above with Nemotron-3.5-Embed's projector (the transplant measured on
+# the B70, #93), each figure resized to 1,120 px on its longer side, the figure
+# reference made over the platform's figure set (09 §9.12). Not part of the
+# shared block: a legal recipe without figures keeps the same text space.
+[space.figures]
+projector = "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf"
+
+[space.figures.input]
+max_side = 1120
+
+[space.figures.calibration]
+set = "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"
+# [space.figures.engine]: not typed — `new` reads it from the node's figure load
+# (`vega-nemotron-3-embed-1b-figures`: the text GGUF + the projector, the same
+# env, engine 35b2f17b5952; app/louise.py `_figures_engine`).
+
 # The ONGOING work per month, in chunks x ctx: TO MEASURE a month after the
 # first fetch. Draft: NeuRIS lists ~5,511 expressions; federal law in force
 # held 52,401 provisions of laws and 44,475 of ordinances (May 2024, §3.5);
@@ -100,7 +131,7 @@ jurisdiction = "DE"
 class = "green"
 
 [validation]
-checks = ["roots", "records", "chunks", "records-vs-origin", "license", "signature", "calibration", "vectors-sample"]
+checks = ["roots", "records", "chunks", "records-vs-origin", "license", "signature", "calibration", "vectors-sample", "figures"]
 required = []
 
 [validation.sample.records]
@@ -113,6 +144,9 @@ shards = "0.05"
 shards = "0.05"
 
 [validation.sample."records-vs-origin"]
+shards = "0.05"
+
+[validation.sample.figures]
 shards = "0.05"
 
 # Layers (`akn_article`, the shared space's), slicing (`neuris`: the year of

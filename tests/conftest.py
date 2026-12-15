@@ -553,6 +553,7 @@ def _codex_template():
     its calibration member, its SHARD) and copied wherever a test wants a
     Codex collection: the tree is content-addressed, so every copy is the
     same collection."""
+    import atexit
     import tempfile
 
     from app.hold import collection as col
@@ -560,6 +561,8 @@ def _codex_template():
     from tests.hold.test_template import recipe
     if "root" not in _CODEX_TEMPLATE:
         tmpl = Path(tempfile.mkdtemp(prefix="codex-default-"))
+        # removed when the session ends: 507 runs left 1.5 GB of these in /tmp
+        atexit.register(shutil.rmtree, tmpl, ignore_errors=True)
         (tmpl / "collections").mkdir()
         codex = col.create_from_recipe(tmpl / "collections", "gutenberg", recipe(), platform_image=PLATFORM,
                                        embed=fake_embed, embed_query=fake_query_embed, name="gutenberg",

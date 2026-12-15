@@ -264,6 +264,15 @@
     {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at {{ pics.at or 'the Met' }} ↗</a>{% endif %}
   </div>
   {% endif %}
+  {# THE PICTURE THAT FOUND IT (05 §5.3 `matched_figure`, amended 2026-12-13;
+     docs/notes/figure-embeddings.md D6): the figure leg ranked this record by
+     one of its pictures; shown as this node's view of it, the file a click
+     away. Never on a red-class hit: the result carries none. #}
+  {% if h.matched_figure and h.matched_figure.url %}
+  <div class="figures matched-figure">
+    <figure class="plate"><a href="{{ h.matched_figure.url }}" target="_blank" rel="noopener" title="the picture of this record that matched the question"><img src="{{ h.matched_figure.url }}&amp;view=1" loading="lazy" alt="the picture that found this record"></a><figcaption>found by this picture</figcaption></figure>
+  </div>
+  {% endif %}
   {# EVERY HIT MERGED INTO THIS ONE, in rank order, whole: nothing is removed
      (invariant 4 (4); Architecture, 2026-11-29) #}
   {% if h.merged %}

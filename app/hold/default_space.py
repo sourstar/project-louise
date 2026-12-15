@@ -66,9 +66,29 @@ SPACE: dict[str, Any] = {
     "query": {"instruction": "query: "},
     "encoder": {
         "weights": "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce",
+        # Nemotron 3.5.1 (operator, 2026-12-14): the GGUF above is 09596ced…'s
+        # tensors byte for byte, its descriptive keys renamed
+        # (tools/gguf_rename.py) — the same space, adopted by the weights
+        # refit (`hold collection refit-weights`, RULE 1).
         "label": "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; "
                  "f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)",
     },
+}
+
+
+#: D8 (docs/notes/figure-embeddings.md, 2026-12-13): the figures side the
+#: platform gives a space whose records carry figures — the text weights above
+#: with Nemotron-3.5-Embed's projector (the transplant measured on the B70,
+#: #93), each figure at 1,120 px on its longer side (D9), the figure reference
+#: over the platform's figure set (09 §9.12). Its engine is the node's figure
+#: load, read there as the text engine is. A space with this side is still the
+#: default: the side makes figure vectors and no document vector (A1m).
+#: The projector is Nemotron 3.5.1's (2026-12-14): 646fcaf1…'s tensors byte for
+#: byte, its descriptive keys renamed.
+FIGURES: dict[str, Any] = {
+    "projector": "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf",
+    "input": {"max_side": 1120},
+    "calibration": {"set": "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"},
 }
 
 
@@ -110,13 +130,21 @@ def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> N
 
 
 def is_default(space_block: Any) -> bool:
-    """Is this recipe space the default one, engine and tolerance aside?"""
+    """Is this recipe space the default one, engine and tolerance aside — and
+    the platform's figures side (`FIGURES`, its engine aside), where it has one?"""
     if not isinstance(space_block, dict):
         return False
     mine = copy.deepcopy(space_block)
     mine.pop("tolerance", None)
     if isinstance(mine.get("encoder"), dict):
         mine["encoder"].pop("engine", None)
+    if "figures" in mine:
+        side = mine.pop("figures")
+        if not isinstance(side, dict):
+            return False
+        side.pop("engine", None)
+        if side != FIGURES:
+            return False
     return mine == SPACE
 
 

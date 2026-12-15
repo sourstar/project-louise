@@ -227,6 +227,27 @@ batches, the re-check of a kept statement, T2's challenge and the probe
 that asks which run answers all embed a pair as a pair; the query side,
 whose input is one text in every space, embeds each pair as one text.
 
+A space that embeds FIGURES (`space.figures`, Codex version 16; *amended
+2026-12-13*, operator: "adapt VeGa to certify the image embedding";
+docs/notes/figure-embeddings.md D5) has a third run to gate, its figure
+run: the load of the encoder's weights with the projector (09 §9.3). It is
+gated as the text side is — the quorum, the fingerprint, the single and
+reversed passes, the fresh loads, the batches, the stored CPU reference,
+bytes by default — on the figure set (09 §9.12): 32 corpus-independent
+figures shipped with the platform, each prepared by the space's
+`figures.input` as every figure of a collection is, and embedded after
+`space.document.instruction` where the space declares one. Where this
+section says "texts", a figure run's are those 32: its quorum draws 16 of
+them, its sixteen fingerprint figures are ranked by pixels as texts are by
+bytes, its batches carry the largest figures as a text run's carry the
+longest texts, and its fresh loads sweep no prefixes, since a figure has
+none and the set spans the sizes. Its reference is the member's
+`figure_vectors`; its statement says `role: "figures"` and names the
+figure set; its benchmark counts an image's tokens as its 28-pixel squares
+(an estimate, as a text's four characters a token is). A figure vector is
+written only from an answer naming a run with a passing `figures`
+statement, as a document vector is from a `document` one.
+
 **The gate.** A peer that wants to embed for a collection first passes
 the **calibration** check: it embeds the whole calibration set with its
 own encoder and must reach the tolerance on the **quorum**. The quorum

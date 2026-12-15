@@ -59,3 +59,12 @@ def test_run_sends_the_same_cut_documents_to_both_and_reverses_for_the_order_che
 
 def test_the_template_is_the_model_cards():
     assert par.TEMPLATE.format(q="Q", p="P") == "question:Q \n \n passage:P"
+
+
+def test_the_3_5_pair_is_the_model_cards_messages_and_the_variant_is_checked():
+    assert par.messages_35("Q", "P") == [{"role": "query", "content": [{"type": "text", "text": "Q"}]},
+                                         {"role": "document", "content": [{"type": "text", "text": "P"}]}]
+    assert par.VARIANTS == ("1b-v2", "3.5")
+    import pytest
+    with pytest.raises(ValueError):
+        par.reference_scorer("/nonexistent", "3.0")

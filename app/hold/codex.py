@@ -43,7 +43,7 @@ CODEX_VERSION = 5
 #: so inside `collection_id` — changing it does not upgrade a collection, it
 #: names a different one" (§9.3). So 1 and 2 are read forever and never
 #: rewritten.
-CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
 
 #: THE ENGINE AMENDMENT (0d85f7f; 02 §2.4, 09 §9.3). From this version a
 #: space's encoder is `{weights, engine, label}`: the ENGINE the reference
@@ -221,6 +221,31 @@ STEP_VERSIONS = (STEP_VERSION, RELIABILITY_VERSION)
 ORIGIN_ONLY_VERSION = 15
 #: the closed enum of what may be origin-only (09 §9.3)
 ORIGIN_ONLY = ("figures",)
+#: THE FIGURES AMENDMENT (operator, 2026-12-13: "Add the image embedding to
+#: each collection holding images", then "Run unattended"; 02 §2.4, 09 §9.3,
+#: docs/notes/figure-embeddings.md D1). A space may embed its records' FIGURES
+#: in the space its text is in, so that a text query meets a figure by cosine
+#: (invariant 1: one collection, one space): `space.figures` `{projector,
+#: engine, input: {max_side, format, resizer}, calibration: {set, vectors}}`.
+#: A figure is embedded by the LOAD of `space.encoder`'s weights with the
+#: projector as its `${WEIGHTS:MMProj}` — whose weights digest is therefore
+#: H({"${WEIGHTS}": space.encoder.weights, "${WEIGHTS:MMProj}": projector})
+#: (`figures_load_weights`) — prefixed with `space.document.instruction`
+#: where declared, its input the figure prepared by the describer's rule
+#: (`step_of.method.input`, byte for byte). `projector` and `input` are INSIDE
+#: `space_id` where declared; `engine` and `calibration` outside, as the text
+#: side's are. ABSENT, never null, where a space declares none, so no Codex,
+#: space or `collection_id` already written moves. Written for a Codex that
+#: declares it ALONE, and required there: a version-16 Codex is the version-10,
+#: -11 or -15 object with `space.figures` — `exactness` required, `document`
+#: and `license.origin_only` present exactly where declared. Its engine is a
+#: backend engine (VeGa's wrapper certifies an image answer) whose options load
+#: the projector; its records carry figures (`record_line` 2 or 3).
+FIGURES_VERSION = 16
+#: the versions that may carry `license.origin_only`: 15, and 16 where declared
+ORIGIN_ONLY_VERSIONS = (ORIGIN_ONLY_VERSION, FIGURES_VERSION)
+#: the one second file a figure load names, as its options write it
+FIGURES_PROJECTOR = "${WEIGHTS:MMProj}"
 #: The plugin (uid prefix) of every step-sister, as `annotations` is of every
 #: annotations collection; her uids are `step:<n>` (app/plugins/step.py).
 STEP_PLUGIN = "step"
@@ -592,6 +617,40 @@ class Calibration:
 
 
 @dataclass(frozen=True)
+class Figures:
+    """`space.figures` (FIGURES_VERSION; 09 §9.3): how the space embeds its
+    records' figures. `projector` is the sha256 of the projector file the
+    encoder's weights are loaded with; `input` the figure's deterministic
+    resize, as `step_of.method.input`; `engine` the engine the figure
+    reference vectors were computed with; `calibration` `{set, vectors}`, the
+    image set's id and those reference vectors' hash (09 §9.12)."""
+    projector: str
+    engine: Engine
+    input: dict[str, Any]
+    calibration: dict[str, str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"projector": self.projector, "engine": self.engine.to_dict(),
+                "input": dict(self.input), "calibration": dict(self.calibration)}
+
+    def in_space_id(self) -> dict[str, Any]:
+        """What of it the function is: the projector and the input rule."""
+        return {"input": dict(self.input), "projector": self.projector}
+
+
+def figures_load_weights(space: "Space") -> str | None:
+    """The weights digest of the load that embeds `space`'s figures (09 §9.3,
+    *the weights digest*, amended 2026-10-31): `H` of `{"${WEIGHTS}":
+    space.encoder.weights, "${WEIGHTS:MMProj}": projector}` — what a figure
+    run states, so the text weights and the projector are both bound. None
+    where the space embeds no figures."""
+    if space.figures is None:
+        return None
+    return digest(canonical_json({"${WEIGHTS}": space.encoder.weights,
+                                  FIGURES_PROJECTOR: space.figures.projector}))
+
+
+@dataclass(frozen=True)
 class Space:
     encoder: Encoder
     dim: int
@@ -615,6 +674,9 @@ class Space:
     #: `space.document.instruction` at DOCUMENT_VERSION: prepended to every
     #: document input; None — absent — documents are sent as they are
     document_instruction: str | None = None
+    #: `space.figures` at FIGURES_VERSION; None — absent — the space embeds
+    #: no figures
+    figures: Figures | None = None
 
     @property
     def has_engine(self) -> bool:
@@ -655,6 +717,10 @@ class Space:
             # ABSENT, never null, where documents are sent as they are
             # (DOCUMENT_VERSION)
             out["document"] = {"instruction": self.document_instruction}
+        if self.figures is not None:
+            # ABSENT, never null, where the space embeds no figures
+            # (FIGURES_VERSION)
+            out["figures"] = self.figures.to_dict()
         return out
 
 
@@ -1162,6 +1228,11 @@ class Codex:
             # every document vector is a function of it (DOCUMENT_VERSION):
             # inside where declared, absent where not
             space["document"] = {"instruction": sp.document_instruction}
+        if sp.figures is not None:
+            # every figure vector is a function of the projector and the
+            # input rule (FIGURES_VERSION): inside where declared, absent
+            # where not, so no `space_id` already written moves
+            space["figures"] = sp.figures.in_space_id()
         return digest(canonical_json({
             "cleaning_version": self.cleaning_version,
             "encoder": encoder,
@@ -1186,15 +1257,31 @@ class Codex:
         gutenberg's re-pin with Qwen3's instruction would otherwise have
         re-exported and re-seeded 43 GB of bundles, and every peer fetched
         them again, for the same bytes. Computable by anyone from this Codex
-        alone; empty without a space."""
+        alone; empty without a space.
+
+        A1m (2026-12-13, docs/notes/figure-embeddings.md D7): a FIGURES side
+        (Codex version 16) makes figure vectors and no document vector — the
+        space without it has the same document vectors too, so a collection
+        re-created with figures keeps its text bundles and its peers keep
+        theirs. Each of the two removed alone, then both."""
         sid = self.space_id
         if sid is None:
             return ()
         sp = self.space
-        if sp.query.instruction is None:
-            return (sid,)
-        bare = self._space_id_of(replace(sp, query=replace(sp.query, instruction=None)))
-        return (sid,) if bare == sid else (sid, bare)
+        variants = []
+        if getattr(sp, "figures", None) is not None:
+            variants.append(replace(sp, figures=None))
+        if sp.query.instruction is not None:
+            bare_q = replace(sp, query=replace(sp.query, instruction=None))
+            variants.append(bare_q)
+            if getattr(sp, "figures", None) is not None:
+                variants.append(replace(bare_q, figures=None))
+        out = [sid]
+        for v in variants:
+            other = self._space_id_of(v)
+            if other not in out:
+                out.append(other)
+        return tuple(out)
 
     @property
     def admitted_segments(self) -> tuple[str, ...]:
@@ -1255,7 +1342,11 @@ def written_version(space: Space, version: int) -> int:
 
     A step-sister stays at STEP_VERSION: it is the version that carries
     `step_of`, whatever its space declares."""
-    if version in STEP_VERSIONS or version == ORIGIN_ONLY_VERSION:
+    if version in STEP_VERSIONS:
+        return version
+    if space.figures is not None:
+        return FIGURES_VERSION              # a figures side makes a Codex 16
+    if version == ORIGIN_ONLY_VERSION:
         return version
     if space.document_instruction is not None:
         return DOCUMENT_VERSION             # a document instruction makes a Codex 11
@@ -1440,24 +1531,31 @@ def origin_only(codex) -> tuple[str, ...]:
 
 def keeps_origin_only(of: Codex, version: int) -> int:
     """The version a Codex made from `of` (a sister, a refit) is written at:
-    ORIGIN_ONLY_VERSION where `of` carries the mark, `version` otherwise. The
+    ORIGIN_ONLY_VERSION where `of` carries the mark, `version` otherwise —
+    FIGURES_VERSION staying 16, which carries the mark where declared. The
     mark is a term of the origin, so no new space drops it; a near-exact one
     is then refused by `_validate_origin_only` (09 §9.3)."""
-    return ORIGIN_ONLY_VERSION if of.version == ORIGIN_ONLY_VERSION else version
+    if not origin_only(of) or version == FIGURES_VERSION:
+        return version
+    return ORIGIN_ONLY_VERSION
 
 
 def _validate_origin_only(codex: Codex) -> None:
     """09 §9.3 `license.origin_only` (ORIGIN_ONLY_VERSION): present exactly at
-    15, non-empty, drawn from ORIGIN_ONLY, each once; on the version-10 or -11
+    15 — and at 16 where declared (FIGURES_VERSION) — non-empty, drawn from
+    ORIGIN_ONLY, each once; on the version-10 or -11
     object (bit-exact; `document` where declared)
     of a collection that is neither a derived work nor an annotations one; its
     records at `record_line` 3 (`figures: []`, §9.5); never green (the
     content's terms are a condition, 04 §4.4)."""
     oo = codex.license.origin_only
-    if codex.version != ORIGIN_ONLY_VERSION:
+    if codex.version not in ORIGIN_ONLY_VERSIONS:
         if oo is not None:
             raise CodexError(f"`license.origin_only` is carried by a version {ORIGIN_ONLY_VERSION} Codex "
-                             f"alone (09 §9.3); this one is version {codex.version}")
+                             f"alone, or a version {FIGURES_VERSION} one where declared (09 §9.3); "
+                             f"this one is version {codex.version}")
+        return
+    if codex.version == FIGURES_VERSION and oo is None:
         return
     if not oo or not all(isinstance(x, str) for x in oo) or len(set(oo)) != len(oo) \
             or not set(oo) <= set(ORIGIN_ONLY):
@@ -1589,17 +1687,7 @@ def _validate_step(codex: Codex) -> None:
     for k, low in (("seed", 0), ("max_tokens", 1)):
         if not isinstance(de[k], int) or isinstance(de[k], bool) or de[k] < low:
             raise CodexError(f"step_of.method.decoding.{k} is an integer >= {low}; got {de[k]!r}")
-    ip = m["input"]
-    if not isinstance(ip, dict):
-        raise CodexError("step_of.method.input is {max_side, format, resizer}")
-    _only(ip, ("max_side", "format", "resizer"), "step_of.method.input")
-    if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
-        raise CodexError("step_of.method.input.max_side is a positive integer (pixels)")
-    if ip["format"] != "png":
-        raise CodexError(f"step_of.method.input.format is \"png\" (09 §9.3); got {ip['format']!r}")
-    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
-        raise CodexError(f"step_of.method.input.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
-                         f"got {ip['resizer']!r}")
+    _validate_figure_input(m["input"], "step_of.method.input")
     if not isinstance(m["set"], str) or not _DIGEST_RE.match(m["set"]):
         raise CodexError("step_of.method.set is the read set's id, sha256:<64 hex>")
     # option B (operator, 2026-11-29: "Louise knows what's the fucking model"):
@@ -1610,6 +1698,21 @@ def _validate_step(codex: Codex) -> None:
                          "pinned by sha256:<64 hex>")
     if "check" in m:
         _validate_step_check(m["check"])
+
+
+def _validate_figure_input(ip: Any, where: str) -> None:
+    """A figure's deterministic resize (09 §9.3 `step_of.method.input`, and
+    `space.figures.input` the same rule): `{max_side, format, resizer}`."""
+    if not isinstance(ip, dict):
+        raise CodexError(f"{where} is {{max_side, format, resizer}}")
+    _only(ip, ("max_side", "format", "resizer"), where)
+    if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
+        raise CodexError(f"{where}.max_side is a positive integer (pixels)")
+    if ip["format"] != "png":
+        raise CodexError(f"{where}.format is \"png\" (09 §9.3); got {ip['format']!r}")
+    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
+        raise CodexError(f"{where}.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
+                         f"got {ip['resizer']!r}")
 
 
 #: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`;
@@ -1981,8 +2084,9 @@ def _validate_encoder_shape(codex: Codex) -> None:
         raise CodexError(f"space.exactness is \"{EXACT_REQUIRED}\" (09 §9.3), got {sp.exactness!r}")
     # THE DOCUMENT INSTRUCTION (09 §9.3, DOCUMENT_VERSION): declared exactly
     # at versions 11-14, a non-empty text, and on text layers only; at
-    # ORIGIN_ONLY_VERSION present exactly where the space declares one
-    if codex.version != ORIGIN_ONLY_VERSION \
+    # ORIGIN_ONLY_VERSION and FIGURES_VERSION present exactly where the space
+    # declares one
+    if codex.version not in ORIGIN_ONLY_VERSIONS \
             and (sp.document_instruction is not None) != (codex.version >= DOCUMENT_VERSION):
         raise CodexError(
             f"space.document is declared exactly in a version {DOCUMENT_VERSION} Codex, which "
@@ -2044,6 +2148,56 @@ def _validate_space(codex: Codex) -> None:
         raise CodexError(f"space.tolerance must be a decimal string, got {sp.tolerance!r}")
     if not 0 < sp.calibration.min_pass <= sp.calibration.n:
         raise CodexError("space.calibration.quorum: 0 < min_pass <= n")
+    _validate_figures(codex)
+
+
+def _validate_figures(codex: Codex) -> None:
+    """09 §9.3 `space.figures` (FIGURES_VERSION): declared exactly at 16 and
+    required there; on a collection's own Codex whose records carry figures
+    (`record_line` 2 or 3), never a step-sister's; its projector a digest; its
+    engine a backend engine — VeGa's wrapper certifies an image answer —
+    loading the projector as `${WEIGHTS:MMProj}`; its input the describer's
+    rule; its calibration the image set's id and reference vectors' hash."""
+    sp = codex.space
+    fi = sp.figures
+    if (fi is not None) != (codex.version == FIGURES_VERSION):
+        raise CodexError(
+            f"space.figures is declared exactly in a version {FIGURES_VERSION} Codex, which is "
+            f"written for a space that embeds its records' figures (09 §9.3); this version "
+            f"{codex.version} Codex {'declares it' if fi is not None else 'does not'}")
+    if fi is None:
+        return
+    if codex.step_of is not None or codex.record_line not in (FIGURES_FROM_LINE, GAPS_FROM_LINE):
+        raise CodexError(
+            f"space.figures embeds the figures a collection's records carry, record_line "
+            f"{FIGURES_FROM_LINE} or {GAPS_FROM_LINE} (09 §9.5); this Codex's records carry none "
+            f"(record_line {codex.record_line}{', a step-sister' if codex.step_of is not None else ''})")
+    if not isinstance(fi.projector, str) or not _DIGEST_RE.match(fi.projector):
+        raise CodexError(f"space.figures.projector is the projector file's sha256:<64 hex>, "
+                         f"got {fi.projector!r}")
+    if fi.projector == sp.encoder.weights:
+        raise CodexError("space.figures.projector is the second file the encoder's weights are "
+                         "loaded with, not the weights themselves")
+    if not isinstance(fi.engine, Engine):
+        raise CodexError("space.figures.engine is an engine block as space.encoder.engine")
+    _validate_engine(fi.engine, "space.figures.engine")
+    if not fi.engine.is_backend:
+        raise CodexError(
+            f"space.figures.engine is a backend engine ({_BACKEND_PREFIX} in its program): an "
+            f"image answer is certified by VeGa's wrapper, which no argv engine is behind "
+            f"(09 §9.3, docs/notes/figure-embeddings.md D4)")
+    if (fi.engine.options or {}).get("MMProj") != FIGURES_PROJECTOR:
+        raise CodexError(
+            f"space.figures.engine.options loads the projector, \"MMProj\": "
+            f"\"{FIGURES_PROJECTOR}\" (09 §9.3): it is the load's second file, covered by its "
+            f"weights digest; got {(fi.engine.options or {}).get('MMProj')!r}")
+    _validate_figure_input(fi.input, "space.figures.input")
+    ca = fi.calibration
+    if not isinstance(ca, dict) or set(ca) != {"set", "vectors"} \
+            or not all(isinstance(ca[k], str) and _DIGEST_RE.match(ca[k]) for k in ("set", "vectors")):
+        raise CodexError(f"space.figures.calibration is {{set, vectors}}, the image set's id and "
+                         f"the figure reference vectors' hash, each sha256:<64 hex> (09 §9.12); "
+                         f"got {ca!r}")
 
 
 #: 09 §9.3 `step_of.method.input.resizer`: Pillow's LANCZOS at an exact version
@@ -2529,15 +2683,23 @@ def from_dict(d: dict[str, Any]) -> Codex:
                                 "envelope", "epoch", "evaluation")
                    + (("cut",) if version == CUT_VERSION or (graph and "cut" in d["space"]) else ())
                    + (("exactness",) if version >= EXACTNESS_VERSION else ())
-                   + (("document",) if version >= DOCUMENT_VERSION else ()),
+                   + (("document",) if version >= DOCUMENT_VERSION else ())
+                   + (("figures",) if version == FIGURES_VERSION else ()),
                    "space",
-                   # at ORIGIN_ONLY_VERSION `document` is present exactly where
-                   # declared (the version-10 or -11 object); when present, the same dict
-                   optional=("document",) if version == ORIGIN_ONLY_VERSION else ())
+                   # at ORIGIN_ONLY_VERSION and FIGURES_VERSION `document` is present
+                   # exactly where declared (the version-10 or -11 object); when
+                   # present, the same dict
+                   optional=("document",) if version in ORIGIN_ONLY_VERSIONS else ())
+        # 09 §9.3: `figures` at version 16, required there; elsewhere an
+        # unknown key, which `_only` has refused
+        if version == FIGURES_VERSION and not isinstance(sp.get("figures"), dict):
+            raise CodexError(f"a version {FIGURES_VERSION} Codex's space embeds its records' figures, "
+                             f"\"figures\": {{projector, engine, input, calibration}} (09 §9.3); "
+                             f"this one says {sp.get('figures')!r}")
         # 09 §9.3: `document` from version 11, required there, `{instruction}`
         # only; below it an unknown key, which `_only` has refused
         if version >= DOCUMENT_VERSION and not isinstance(sp.get("document"), dict) \
-                and not (version == ORIGIN_ONLY_VERSION and "document" not in sp):
+                and not (version in ORIGIN_ONLY_VERSIONS and "document" not in sp):
             raise CodexError(f"a version {DOCUMENT_VERSION} Codex's space states its document "
                              f"instruction, \"document\": {{\"instruction\": \"…\"}} (09 §9.3); "
                              f"this one says {sp.get('document')!r}")
@@ -2582,8 +2744,9 @@ def from_dict(d: dict[str, Any]) -> Codex:
               if isinstance(t, dict) else _bad_target(i, t) for i, t in enumerate(d["annotates"])]
     va = _only(d["validation"], ("checks", "sample", "required"), "validation")
     li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version in STEP_VERSIONS else ())
-               + (("origin_only",) if version == ORIGIN_ONLY_VERSION else ()),
-               "license", optional=("terms",) if version in STEP_VERSIONS else ())
+               + (("origin_only",) if version in ORIGIN_ONLY_VERSIONS else ()),
+               "license", optional=(("terms",) if version in STEP_VERSIONS else ())
+               + (("origin_only",) if version == FIGURES_VERSION else ()))
     up = _only(d["update"], ("cadence", "day", "grace_days"), "update")
 
     return Codex(
@@ -2737,7 +2900,25 @@ def _space(sp: dict[str, Any]) -> Space:
         envelope=sp["envelope"], epoch=sp["epoch"], evaluation=sp["evaluation"],
         cut=sp.get("cut"), exactness=sp.get("exactness"),
         document_instruction=_document_instruction(sp.get("document")),
+        figures=_figures(sp.get("figures")),
     )
+
+
+def _figures(block: Any) -> Figures | None:
+    """`space.figures` -> Figures; None where the space embeds none
+    (FIGURES_VERSION). Its values are checked by `_validate_figures`."""
+    if block is None:
+        return None
+    if not isinstance(block, dict):
+        raise CodexError(f"space.figures is {{projector, engine, input, calibration}} (09 §9.3), "
+                         f"got {block!r}")
+    f = _only(block, ("projector", "engine", "input", "calibration"), "space.figures")
+    if not isinstance(f["calibration"], dict):
+        raise CodexError(f"space.figures.calibration is {{set, vectors}} (09 §9.12), "
+                         f"got {f['calibration']!r}")
+    return Figures(f["projector"], _engine(f["engine"], "space.figures.engine"),
+                   f["input"] if not isinstance(f["input"], dict) else dict(f["input"]),
+                   dict(f["calibration"]))
 
 
 def _document_instruction(block: Any) -> str | None:
