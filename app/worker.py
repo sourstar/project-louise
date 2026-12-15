@@ -7119,13 +7119,13 @@ def _sync_model_pass(collections) -> None:
                 root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
                 vega_url=config.VEGA_URL, mode_chat=_mode_chats,
                 stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name],
-                question=dispatch.interactive_active, stop=_stop.is_set,
+                question=dispatch.question_held, stop=_stop.is_set,
                 landed=lambda n=c.name: _reading_landed(n)))
         live[c.name] = held
     _readers.clear()
     _readers.update(live)
     if _model_pass is None:
-        _model_pass = model_pass.Pass(question=dispatch.interactive_active, stop=_stop.is_set,
+        _model_pass = model_pass.Pass(question=dispatch.question_held, stop=_stop.is_set,
                                       say=_say_read)
     _model_pass.offer([p for _, p in live.values()])
     if live and (_model_pass_thread is None or not _model_pass_thread.is_alive()):
