@@ -8527,12 +8527,26 @@ def cmd_embedder_cpu_reference(a) -> int:
     is asked. The twin is the encoder's model with -cpu unless --model names
     it, and must run the space's weights. Exit 0 when kept, 1 when the twin is
     not reproducible, 2 when it is not a CPU run of the space's weights, 3
-    when it could not be asked."""
+    when it could not be asked.
+
+    `--compare` (München, 2026-12-15, before the CPU twins move to the engine
+    of bec12474de55) writes nothing: per role whose reference the node keeps,
+    the twin's answers to the sixteen fingerprint texts against the kept
+    rows, byte for byte (`cpu_reference.compare`). Exit 0 when every role's
+    sixteen are the kept bytes, 1 when one differs or has no reference. A
+    gate reads the reference by the space's key, never by the twin's run, so
+    a difference changes no gate: it says that this twin would not carry
+    the file, and that `--again` would make another."""
     import httpx
 
     from app import config, embeddings, encoder_use, run_check
     from app.hold import collection as col, cpu_reference as cpu_ref, embedder as emb
     from app.rage import reference as rage_reference
+    compare = bool(getattr(a, "compare", False))
+    if compare and (getattr(a, "check", False) or getattr(a, "again", False)):
+        print("louise: hold embedder cpu-reference --compare writes nothing: it takes no --check "
+              "or --again", file=sys.stderr)
+        return 2
     if getattr(a, "check", False):
         return _cpu_reference_check(a.root, [a.collection] if a.collection else None)
     if not a.collection:
@@ -8559,6 +8573,7 @@ def cmd_embedder_cpu_reference(a) -> int:
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
+    unlike = 0   # --compare: roles whose sixteen are not the kept bytes, or have none kept
     for role in roles:
         query = role == "query"
         items = run_check.calibration_items(a.root, name, codex, role)
@@ -8575,7 +8590,17 @@ def cmd_embedder_cpu_reference(a) -> int:
         want = (codex.space.query.encoder.weights if query and codex.space.query.encoder
                 else cx.figures_load_weights(codex.space) if role == "figures"
                 else codex.space.encoder.weights)
-        held = None if getattr(a, "again", False) else rage_reference.resolve(codex, role, want, len(items))
+        if compare:
+            # at the encoder's width, as the store keeps it and as the twin
+            # answers below (keep=None), uncut for a truncated space
+            kept = rage_reference.resolve(codex, role, want, len(items), whole=True)
+            if kept is None:
+                print(f"none     {role}  the node keeps no reference for it: nothing to compare "
+                      f"(`louise hold embedder cpu-reference {name}` makes it)")
+                unlike += 1
+                continue
+        held = (None if compare or getattr(a, "again", False)
+                else rage_reference.resolve(codex, role, want, len(items)))
         if held is not None:
             print(f"kept  {role}  run {held.run_id[:23]}…  {len(held.vectors)} vectors  "
                   f"(inherited: the node's store holds it for these inputs: {held.path})")
@@ -8613,6 +8638,14 @@ def cmd_embedder_cpu_reference(a) -> int:
                 embed = run_check.answers(cpu, query=query, name=name, timeout=timeout)
                 one = run_check.answers(cpu, how="one", query=query, name=name,
                                         timeout=timeout)
+                if compare:
+                    seen = cpu_ref.compare(kept, texts, run_id=stated.run_id, embed=embed)
+                    unlike += 0 if seen.identical else 1
+                    print(f"{'same    ' if seen.identical else 'differs '} {role}  {seen.same} of "
+                          f"{seen.total} fingerprint answers are the kept bytes, worst cosine "
+                          f"{seen.worst:.9f}  (this run {stated.run_id[:23]}…, kept from run "
+                          f"{kept.run_id[:23]}…: {kept.path}; nothing written)")
+                    continue
                 # THE NODE'S STORE, BY ITS KEY, through RAGE's API (operator,
                 # 2026-11-06 and 2026-11-22): what `hold embedder calibrate` or
                 # another collection of this encoder already made is taken
@@ -8640,7 +8673,7 @@ def cmd_embedder_cpu_reference(a) -> int:
         # (app/rage/reference.py), none keeps a copy
         print(f"kept  {role}  run {got.run_id[:23]}…  {len(got.vectors)} vectors  "
               f"({got.how}; the node's store: {got.path})")
-    return 0
+    return 1 if compare and unlike else 0
 
 
 def cmd_embedder_benchmark(a) -> int:
@@ -10292,6 +10325,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                           "encoder's with -cpu, where the space has one)")
     p.add_argument("--again", action="store_true",
                    help="make a role again even where this run already kept it")
+    p.add_argument("--compare", action="store_true",
+                   help="read-only: the twin's answers to the sixteen fingerprint texts against the "
+                        "kept reference, byte for byte (before a CPU engine swap); writes nothing")
     p.set_defaults(fn=cmd_embedder_cpu_reference)
 
     p = everbs.add_parser("benchmark", help="tokens per second on the calibration set")
