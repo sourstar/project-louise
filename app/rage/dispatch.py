@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import contextvars
 import itertools
+import math
 import os
 import sqlite3
 import threading
@@ -698,6 +699,10 @@ _searches = {"live": 0, "ended": float("-inf")}
 #: `interactive_active`, `live_anywhere`, the GPU governor): corpus embedding
 #: still fills a search's gaps (operator, 2026-10-25). A search longer than
 #: the linger loses the hold for its tail, as a dead process's row expires.
+#: A QUESTION'S END WRITES IT TOO (2026-12-15, `question`): the row then says
+#: when a person last asked anything, node-wide — `question_quiet_s` — which
+#: the claim cannot (a later call in the process writes 0 over it once its
+#: linger is past).
 SEARCH_KEY = "search_held"
 _SEARCH_ROW_BOUNDS = (SEARCH_KEY + ":", SEARCH_KEY + ";")
 _search_pruned_at: list[float] = []
@@ -769,6 +774,32 @@ def question_held() -> bool:
     with _claim_lock:
         _claim_seen["search"] = (now, held)
     return held
+
+
+def question_quiet_s() -> float:
+    """HOW LONG SINCE A PERSON'S LAST QUESTION OR SEARCH ENDED, ANYWHERE ON THE
+    NODE (seconds): the newest search row (`SEARCH_KEY`, written
+    QUESTION_LINGER_S ahead at a search's start and end and at a question's
+    end) less its linger. 0.0 while one is held (`question_held`) and when the
+    store cannot be read — on doubt, a person is here; inf when no row says
+    one ran (none since its process's row was pruned, CLAIM_ROW_GONE_S, or no
+    store). A harness's searches and questions write no row. Read now, never
+    memoised beyond `question_held`'s own GATE_POLL_S. Read by the step-
+    sisters' reader before it wakes the describer, which unloads the chat
+    model a person would ask next (app/hold/read_stage.py `WAKE_QUIET_S`)."""
+    if question_held():
+        return 0.0
+    try:
+        con = _node_con()
+        if con is None:
+            return math.inf
+        with closing(con):
+            rows = _search_holds_of(con)
+    except Exception:   # noqa: BLE001 — unread: taken as a person here, never as quiet
+        return 0.0
+    if not rows:
+        return math.inf
+    return max(0.0, time.time() - (max(rows) - QUESTION_LINGER_S))
 
 
 @contextmanager
@@ -914,6 +945,10 @@ def question(linger: float | None = None, *, voice: bool = False):
         yield
     finally:
         _board.leave(linger=QUESTION_LINGER_S if linger is None else linger)
+        if linger is None:
+            # when a person last asked, node-wide (`question_quiet_s`): outside
+            # the board's lock, after the answer — never on its path
+            _write_search_hold(time.time() + QUESTION_LINGER_S)
 
 
 #: called once by the first corpus request that stands aside for a claim

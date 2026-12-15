@@ -7120,7 +7120,7 @@ def _sync_model_pass(collections) -> None:
                 vega_url=config.VEGA_URL, mode_chat=_mode_chats,
                 stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name],
                 question=dispatch.question_held, stop=_stop.is_set,
-                landed=lambda n=c.name: _reading_landed(n)))
+                landed=lambda n=c.name: _reading_landed(n), quiet=dispatch.question_quiet_s))
         live[c.name] = held
     _readers.clear()
     _readers.update(live)

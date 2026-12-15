@@ -150,3 +150,61 @@ def test_the_pass_still_stands_aside_for_a_question_and_says_search(node):
         assert not p.round() and a.events == []
     assert said[-1] == ("met-described", "stands aside: a person's question or search, or its five "
                                          "minutes after, holds the node")
+
+
+# ---- when a person last asked, node-wide (2026-12-15, operator "A") ----------
+# The describer and every chat model share one concurrency group: the reader's
+# wake unloaded the chat model and the next question waited 70–240 s for it. It
+# is woken only after 30 quiet minutes (app/hold/read_stage.py WAKE_QUIET_S),
+# measured here.
+
+def test_quiet_is_measured_from_the_last_question_or_search_anywhere(node):
+    assert dispatch.question_quiet_s() == float("inf"), "none ran: quiet"
+    with dispatch.question():
+        assert dispatch.question_quiet_s() == 0.0, "a question running: not quiet"
+    assert dispatch.question_quiet_s() == 0.0, "its five minutes after: held"
+    # the question's END is the row, not its search's (an answer, a reading
+    # aloud, run past the search)
+    ended = time.time()
+    [until] = _search_rows(node).values()
+    assert ended + dispatch.QUESTION_LINGER_S - 5 < until <= ended + dispatch.QUESTION_LINGER_S
+    # twenty minutes on: this process's row ended then; another process's,
+    # newer, ended twelve minutes ago — the newest counts
+    node.execute("UPDATE control SET value='0' WHERE key = ? OR (key >= ? AND key < ?)",
+                 (dispatch.CLAIM_KEY, *dispatch._ROW_BOUNDS))        # the claim's linger past
+    node.execute("UPDATE control SET value=? WHERE key >= ? AND key < ?",
+                 (repr(until - 20 * 60), *dispatch._SEARCH_ROW_BOUNDS))
+    node.execute("INSERT INTO control(key, value) VALUES(?, ?)",
+                 (dispatch.SEARCH_KEY + ":999@1", repr(time.time() - 12 * 60 + dispatch.QUESTION_LINGER_S)))
+    assert dispatch.question_quiet_s() == pytest.approx(12 * 60, abs=5)
+
+
+def test_a_later_call_in_the_process_never_erases_when_the_question_ended(node):
+    """The claim cannot say it: past the linger, a call that ends writes 0
+    over the process's claim row (`_Board.leave`)."""
+    with dispatch.question():
+        pass
+    dispatch._board.until = 0.0                   # its linger past
+    with dispatch.interactive(Level.TRANSLATE):
+        pass
+    assert set(dispatch.claims()) == {0.0}, "the claim says nothing of the question now"
+    node.execute("UPDATE control SET value=value-600 WHERE key >= ? AND key < ?",
+                 dispatch._SEARCH_ROW_BOUNDS)
+    assert dispatch.question_quiet_s() == pytest.approx(600, abs=5)
+
+
+def test_a_probe_or_a_harness_question_says_nothing_of_a_person(node, monkeypatch):
+    with dispatch.question(linger=0.0):
+        pass
+    assert _search_rows(node) == {}
+    monkeypatch.setattr(dispatch, "_harness", True)
+    with dispatch.question():
+        pass
+    assert _search_rows(node) == {} and dispatch.question_quiet_s() == float("inf")
+
+
+def test_an_unreadable_store_is_a_person_here(node, monkeypatch):
+    def broken():
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(dispatch, "_node_con", broken)
+    assert dispatch.question_quiet_s() == 0.0

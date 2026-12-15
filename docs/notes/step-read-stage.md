@@ -160,6 +160,25 @@ chat model is resident.
   names a model that no mode keeps resident, the reader says so ONCE (log
   and `woken.json`: "the describer <name> is not the chat model of any
   mode; no figure is read") and stays idle. It never stalls silently.
+- **THE WAKE RULE (operator, 2026-12-15, "A": "Pause both step-sisters now
+  and build the 30-minute wake").** This section's premise, that a mode
+  "keeps the describer resident", stopped holding when every chat model joined
+  one LocalAI concurrency group (app/chat_group.py, 2026-12-14). Waking the
+  describer now unloads the chat model a person asks next. On the node,
+  2026-12-15 16:48–16:53 CET, the chat model came back after 70.6 s and then
+  240.6 s, no figure was read, and a search was cancelled at 150.1 s.
+  - A describer NOT loaded (VeGa's 404) is woken only after `WAKE_QUIET_S`
+    (30 min) with no question or search anywhere on the node
+    (`dispatch.question_quiet_s`). This reads the search rows, which a
+    question's end now writes too.
+  - Until then the reader says why on her card ("waits: the describer is not
+    loaded, and the node's last question ended N min ago…").
+  - A describer already loaded is read as before.
+  - At a turn's first check, a describer gone since `blocked` is asked about
+    without waking it, and the turn defers.
+  - Cost kept: the first question after a 30-minute quiet in which the
+    describer was woken still waits for the chat model's cold load.
+  - Option C (one model for both) removes that cost and was left for later.
 
 ## 4. The cursor (scheduling.md rule 1)
 
