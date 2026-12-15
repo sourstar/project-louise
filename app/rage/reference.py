@@ -86,9 +86,13 @@ def store(codex, role: str, weights: str) -> Path:
     return files.node_directory(key(codex, role, weights))
 
 
-def resolve(codex, role: str, weights: str, count: int) -> files.CpuReference | None:
+def resolve(codex, role: str, weights: str, count: int, *,
+            whole: bool = False) -> files.CpuReference | None:
     """THE REFERENCE for this role's inputs on this node, whichever
-    collection made it, or None. Nothing is created on a miss."""
+    collection made it, or None. Nothing is created on a miss. `whole`
+    gives it at the encoder's width, as the store keeps it, uncut for a
+    truncated space (what a CPU twin, asked at that width, is compared with:
+    `hold embedder cpu-reference --compare`)."""
     d = files.node_directory(key(codex, role, weights), make=False)
     if not d.is_dir():
         return None
@@ -101,7 +105,7 @@ def resolve(codex, role: str, weights: str, count: int) -> files.CpuReference | 
     # truncated space's gate holds its cut answers to the same cut of them
     # (cosines are blind to the norm the cut changes)
     keep = codex_mod.truncated_to(codex)
-    if keep is None:
+    if keep is None or whole:
         return got
     return dataclasses.replace(got, vectors=[list(v[:keep]) for v in got.vectors])
 
