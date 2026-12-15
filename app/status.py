@@ -415,6 +415,16 @@ def from_counts(counts: dict | None, *, fetched: dict | None = None,
             declined=declined if k == "embed" else None,
             superseded=_n(counts, f"superseded_{k}") if k != "rdf" else None,
             reembed=_n(counts, "reembed") if k == "embed" else None)
+    # WHAT HER DOCUMENTS COUNT UP TO, a step-sister's (operator, 2026-12-15:
+    # "The total of the elements of the described collection must match the
+    # total of the elements that the step-sister has to download in total"):
+    # every figure of her source she reads becomes one document, so her
+    # parsed, indexed and embedded rows count up to that total
+    # (app/rage/read_progress.py `expected`), never to what she holds so far
+    expected = int((fetched or {}).get("expected") or 0)
+    if expected:
+        for k in DOC_STAGES:
+            out[k].target = max(out[k].target or 0, expected)
     if out["embed"].superseded and holds_no_vector(lance_dir):
         out["embed"].superseded = 0
     # FILES, always — the unit that moves when bytes move, and the one
