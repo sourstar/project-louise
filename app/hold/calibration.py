@@ -1017,13 +1017,11 @@ def figure_inputs(figures: Sequence[bytes], rule: dict) -> list:
     A platform whose Pillow is not the one the Codex names refuses rather
     than calibrating something else."""
     from . import describer
-    if rule.get("resizer") != describer.resizer_name():
-        raise CalibrationError(
-            f"the space prepares its figures with {rule.get('resizer')!r} and this "
-            f"platform resizes with {describer.resizer_name()!r}: other pixels are "
-            f"other inputs (09 §9.3 `figures.input`)")
-    return [describer.prepare(raw, max_side=int(rule["max_side"]),
-                              format=rule.get("format", "png")) for raw in figures]
+    try:
+        describer.rule_filter(rule)
+    except ValueError as e:
+        raise CalibrationError(str(e)) from None
+    return [describer.prepare_by_rule(raw, rule) for raw in figures]
 
 
 def reference_of(got, *, count: int, normalise: bool, dim: int, what: str):

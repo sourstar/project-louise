@@ -127,6 +127,46 @@ The quality gap on the 42 is one query (noise); the 42 are book illustrations,
 mostly small, and do not test what 560 loses on the large images. The extra cost
 is paid once, on the card; the loss would be permanent.
 
+**D10 — the input is the image embedder's own** (operator, 2026-12-15,
+relayed verbatim by München: "Match the model: bicubic at 1120, tell
+Architecture and make is permanent: an image embedder must carry these
+information so that a collection using it adopts the optimal setting
+automatically. If the original image is smaller it shall not be upscaled since
+no new details can be generated, only embedding time will increase"). The size
+measurement on 100 pictures was cancelled by the operator; D9's 1,120 stands.
+
+- WHAT THE ENGINE DOES (llama.cpp `7c02357`, `mtmd_image_preprocessor_longest_edge`,
+  Nemotron 3.5.1's projector `PROJECTOR_TYPE_PIXTRAL`: `preproc_image_size`
+  1,120, patch 14, spatial merge 2): if the longer side L > 1,120, r = L/1,120
+  and each side is ⌊side/r⌋; each side is then rounded UP to a multiple of 28;
+  the resample is BICUBIC (`resize_pillow`, Pillow-compatible); a figure
+  already at its target size is COPIED, not resampled.
+- WHAT LOUISE DOES: exactly that, with Pillow (`describer.fitted`,
+  `prepare(..., filter="bicubic", grid=28)`). MEASURED (scratchpad harness, the
+  engine's `resize_pillow` extracted verbatim against Pillow 12.3.0, the pinned
+  one): 88 resizes, the figure set's 32 plates and 12 noise images from 5×300
+  to 8192×5461, BICUBIC and LANCZOS, 0 bytes differ. So the figure is resampled
+  ONCE, by us, the engine copies it, and `input_sha256` covers the pixels the
+  model sees. Our Python transcription of the engine's arithmetic agrees on
+  10,000 random shapes (tests/hold/test_figure_input.py).
+- NEVER ENLARGED, but for the grid: a figure under 1,120 keeps its size,
+  rounded up to the next multiple of 28 (at most 27 pixels a side) — the
+  enlargement the engine itself makes to anything it is sent; nothing else.
+- CARRIED BY THE EMBEDDER, keyed on the projector's digest
+  (app/hold/image_embedders.py `NEMOTRON_351`: max_side 1,120, bicubic, grid
+  28). `hold collection new`/`create` write it into the Codex where the
+  recipe states no `input` (`template.figure_input`, RULE 2); the figure
+  reference is built through the same function. The model entry gains no
+  field and must NOT set `image_min_tokens`/`image_max_tokens` (the engine's
+  defaults are the rule above). Readings (`step_of.method.input`) are
+  unchanged: LANCZOS, no grid.
+- STANDARD, WRITTEN DOWN: the GGUF projector states these values itself
+  (`clip.vision.preproc_image_size`, `patch_size`, `spatial_merge_size`,
+  `clip.projector_type`); reading them from the file pays once a second image
+  embedder is served. Until then one entry, checked by test.
+- Codex 16 amended in place (09 §9.3 `figures`: `resizer` admits `bicubic`,
+  optional `grid`): no Codex with `figures` had been written (RULE 1).
+
 ## 3. Spec amendments (written when each part lands)
 
 02 §2.4 (the figures side, A1m); 03 §3.3 (the figure gate); 05 (the figure
@@ -337,3 +377,8 @@ VEGA tag form `image` (09's tag section).
   default (app/hold/default_space.py, both sides) and the Nemotron recipes
   (eurlex, eurlex5, legi, met, neuris) name the new files, so a collection made
   or re-created now is in the refit space.
+- 2026-12-15, D10: the image embedder's own input (app/hold/image_embedders.py,
+  `describer.fitted`/`prepare_by_rule`, `template.figure_input`; Codex 16's
+  `figures.input` admits `bicubic` and `grid`). Tests:
+  tests/hold/test_figure_input.py (31), one in
+  tests/hold/test_calibration_figures.py. Amended: 09 §9.3 `figures`.
