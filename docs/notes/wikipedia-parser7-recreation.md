@@ -177,19 +177,36 @@ louise hold check wikipedia.next --checks roots,records,chunks,records-vs-origin
 
 Also check one record with a table by hand: the third form ("Column: value; …").
 
-**9. (S) wikipedia-articles follows:** as in [wikipedia-page-origin.md](wikipedia-page-origin.md) step 8.
-- Export the claims, then `create annotations --annotates wikipedia.next … --repin --dry-run`, then the same
-  without `--dry-run`.
-- `--repin` is needed (corrected 2026-12-15, after the dry run without it refused at line 439: "subject_hash
-  ba97f570… is not wikipedia:1000000021899's content_hash in snapshot 2026-11"). Parser 7 moved 22.3 M records'
-  text, so a claim's pin to the old text is refused line by line. `--repin` (07 §7.3, 2026-11-18, made for
-  gutenberg 10 -> 12) drops the pins and pins every claim anew against wikipedia.next's 2026-11, as `update`
-  re-pins at every snapshot. That is by the book for this method: its `same-work` claims come from page_props'
-  Wikidata items, not from the text. The dry run prints "re-pinned against wikipedia.next: text moved: wikidata
-  N, snapshot only M".
-- `hold annotations derive` is no fallback here: it needs wikipedia-articles.next to exist. If the `--repin` dry
-  run refuses for ends the snapshot does not hold (a degraded archive uid whose page has a dump id now, a
-  declined page), stop and report its count and first eight. Nothing is written.
+**9. (S) wikipedia-articles follows:** its claims are the method's own, run against wikipedia.next.
+
+```bash
+python -m tools.annotations_from_wikipedia wikipedia.next --count
+python -m tools.annotations_from_wikipedia wikipedia.next --out /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl --dry-run
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold config apply wikipedia-articles.next --set method=wikipedia-versions
+louise hold annotations derive wikipedia-articles.next --dry-run    # "not due", pinned to wikipedia.next 2026-11
+```
+
+- Why not the exported claims (corrected 2026-12-15, twice). Without `--repin` the dry run refused at line 439, a
+  pin to text parser 7 moved. With `--repin` it refused 21,755,889 ends. Every end shown was an archive uid
+  (`wikipedia:79599`, `wikipedia:10000000001`, …) that step 5 degraded for its dump twin. The records build leaves
+  those pages out, so no snapshot of wikipedia.next holds them. The method, run again, claims the twins instead.
+- The method could not run on main between 548f039c (2026-12-14) and `wiki-versions-held`.
+  `wiki_versions.from_manifest` called a reader `embed_select` no longer has. Its reader now leaves out every
+  degraded document (`wiki_versions.held_documents`).
+- No `--repin` is needed: the method's claims carry no pins, and `create` pins each one against 2026-11.
+- The twins have no length yet, because only the text index writes `tokens` (10b). An item whose versions are not
+  measured shows English, the method's rule for an unknown length. Once the text index has nothing left, run the
+  method again and `louise hold annotations update wikipedia-articles --claims <its output>`. That update is the
+  collection's next snapshot (one update a period).
+- If the dry run still refuses for ends the snapshot does not hold, stop and report its count and first eight.
+  Nothing is written.
+- The export of the old claims (/data/tmp) is no longer used. Deleting it is the operator's yes, with its size.
 
 **10. (S, the operator's yes with sizes) Forget, then take the names:**
 
