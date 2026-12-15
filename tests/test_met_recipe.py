@@ -1,32 +1,50 @@
 """docs/notes/met-recipe.toml passes `new` as it is (München, 2026-11-29: the
-dry run on the node refused a planned check with no sample size). The engine
-is read on the node (`hold embedder run`), and `new` measures the tolerance,
-so this test supplies both and nothing else."""
+dry run on the node refused a planned check with no sample size). It states
+no [space] (2026-12-15): `new` gives the default and, its records carrying
+figures, the figures side (default_space.apply, D8). The engines are read on
+the node and `new` measures the tolerance, so this test supplies those and
+nothing else."""
 from __future__ import annotations
 
 import tomllib
 from pathlib import Path
 
-from app.hold import codex as cx, template as tpl
+from app.hold import codex as cx, default_space, template as tpl
 from tests.hold.conftest import PLATFORM
 from tests.hold.test_backend_engine import _backend_recipe
 
 RECIPE = Path(__file__).resolve().parent.parent / "docs" / "notes" / "met-recipe.toml"
 
 
-def test_the_met_recipe_builds_and_validates_with_only_the_nodes_engine_added():
-    r = tomllib.loads(RECIPE.read_text(encoding="utf-8"))
-    sp = r["space"]
-    assert sp["ctx"] > 0 and sp["calibration"]["set"] and sp["encoder"]["weights"], \
-        "`new` measures with ctx, the set and the weights the recipe states"
-    assert "engine" not in sp["encoder"], "the engine is read on the node"
-    sp["encoder"]["engine"] = _backend_recipe()["space"]["encoder"]["engine"]
-    sp["tolerance"] = "0.999995"
-    c = tpl.from_recipe("met", r, platform_image=PLATFORM,
-                        calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None))
+#: what `create` computes and the node reads: the reference vectors' hashes
+#: (text, envelope, query — none in a symmetric space — and the figures')
+CALIBRATION = ("sha256:" + "1" * 64, "sha256:" + "2" * 64, None, "sha256:" + "3" * 64)
+
+
+def defaulted(recipe_path: Path = RECIPE) -> dict:
+    """The recipe as `new` holds it before it measures: the default space and
+    its figures side given (`default_space.apply`), the engines the node's
+    runs state, the tolerance `new` measures."""
+    from tests.hold.test_calibration_figures import FIGURE_ENGINE
+    r = tomllib.loads(recipe_path.read_text(encoding="utf-8"))
+    assert "space" not in r, "the recipe states no space: the default is given"
+    line = default_space.apply(r)
+    assert line and "figures side" in line
+    r["space"]["encoder"]["engine"] = _backend_recipe()["space"]["encoder"]["engine"]
+    r["space"]["figures"]["engine"] = dict(FIGURE_ENGINE)
+    r["space"]["tolerance"] = "0.999995"
+    return r
+
+
+def test_the_met_recipe_builds_and_validates_with_only_the_nodes_engines_added():
+    r = defaulted()
+    assert default_space.is_default(r["space"]) and r["space"]["figures"]["projector"] == \
+        default_space.FIGURES["projector"]
+    c = tpl.from_recipe("met", r, platform_image=PLATFORM, calibration=CALIBRATION)
     cx.validate(c)
     assert c.record_line == 3 and c.license.cls == "green" and c.plugin == "met"
     assert "figures" in c.validation.checks
+    assert c.version == cx.FIGURES_VERSION and c.space.figures is not None
 
 
 def test_a_met_file_holding_every_slice_reads_full_on_the_card_and_hand_populated_without(isolated_config):
@@ -38,11 +56,7 @@ def test_a_met_file_holding_every_slice_reads_full_on_the_card_and_hand_populate
     from types import SimpleNamespace
 
     from app import collections as collections_mod, web
-    r = tomllib.loads(RECIPE.read_text(encoding="utf-8"))
-    r["space"]["encoder"]["engine"] = _backend_recipe()["space"]["encoder"]["engine"]
-    r["space"]["tolerance"] = "0.999995"
-    codex = tpl.from_recipe("met", r, platform_image=PLATFORM,
-                            calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None))
+    codex = tpl.from_recipe("met", defaulted(), platform_image=PLATFORM, calibration=CALIBRATION)
     for slices, label, fetches in (("all", "full", True), ([], "(hand-populated)", False)):
         d = collections_mod.codex_defaults(codex, "met", slices, ("records", "vectors"))
         assert d["profile"] == (None if label.startswith("(") else label) and d["acquire_enabled"] is fetches
