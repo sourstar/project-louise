@@ -5,6 +5,7 @@ VeGa faked; the figures containers and the reading files real."""
 from __future__ import annotations
 
 import hashlib
+import time
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -677,3 +678,20 @@ def test_her_figures_asked_at_once_are_the_slots_her_passing_gate_measured(stage
     assert p.slots == 4
     p._gate = {"passed": False, "slots": 4}
     assert p.slots == 1
+
+
+def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(stage, isolated_config):
+    """#228 (2026-12-15): the describer wrote no use row, so the eviction took
+    it for a model loaded by hand and read its use off its CPU — a refused
+    re-check found it "used more recently, +1 s from the horizon". A figure
+    the stage describes writes the row (app/model_use.py); the gate's readings
+    (`model_use.not_work`) write none."""
+    from app import model_use, node_state
+    node_state.set_worker_state("running")              # the node's store, as on the node
+    model_use.reset()
+    stage["src"].put(1, [("met:1", _figs(2))])
+    _gate(stage)
+    assert ("http://m", "describer") not in model_use.last_used(), "a gate's readings are no use"
+    before = time.time()
+    _turn(_producer(stage))
+    assert model_use.last_used()[("http://m", "describer")] >= before - 1, "a figure described is"
