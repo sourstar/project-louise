@@ -46,6 +46,7 @@ some of them.
 from __future__ import annotations
 
 import contextvars
+import dataclasses
 import re
 import threading
 import time
@@ -646,7 +647,11 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
     if reading is not None:
         reading.go(hit is None)            # a cached plan asks nothing
     if hit is not None:
-        return hit
+        # a cached plan ASKED NOTHING: its reading and translation times are
+        # this search's 0, never the first search's (München, 2026-12-15:
+        # four gutenberg runs each said languages_reading 42,948.5 and
+        # languages_translation 69,979.8, the first run's two waits)
+        return dataclasses.replace(hit, reading_ms=0.0, translate_ms=0.0)
 
     status = "ok"
     t_reading = time.monotonic()
