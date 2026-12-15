@@ -13,10 +13,10 @@ H = "blake2b:" + "ab" * 16
 
 
 def _page(client, monkeypatch, place, *, record_line=2, cls="green",  # noqa: F811
-          text="[Illustration: The whale] …"):
+          text="[Illustration: The whale] …", extra=None):
     from app.ask import annotations as annotation_facts
     hit = {"chunk_id": "gutenberg:2701:4:1", "book_id": 2701, "lang": "en", "title": "Moby Dick",
-           "text": text, "source_collection": "gutenberg"}
+           "text": text, "source_collection": "gutenberg", **(extra or {})}
     codex = SimpleNamespace(collection_id="cid-gutenberg", record_line=record_line,
                             license=SimpleNamespace(cls=cls))
     coll = SimpleNamespace(name="gutenberg", plugin="gutenberg", codex=codex)
@@ -157,3 +157,22 @@ def test_the_reader_offers_a_plate_it_may_not_show_as_a_download(client, monkeyp
         {"hash": H, "media_type": "image/gif", "bytes": 300, "caption": "Map", "state": "held"}]})
     assert html.count("<img") == 1, "the jpeg is drawn, the gif is not"
     assert "Map — not displayable (image/gif, 300 bytes) — download" in html and "download=1" in html
+
+
+def test_the_picture_that_found_a_record_is_shown_on_its_hit(client, monkeypatch):  # noqa: F811
+    """05 §5.3 `matched_figure` (amended 2026-12-13): the figure leg's
+    picture, drawn as this node's view and linked to the file."""
+    found = {"leg_ranks": {"figure": 1}, "matched_figure": {"hash": "sha256:" + "cd" * 32, "seq": 4}}
+    place, _ = _placing()
+    html = _page(client, monkeypatch, place, extra=found)
+    url = f"/api/ask/figure?collection=gutenberg&amp;uid=gutenberg%3A2701&amp;hash=sha256%3A{'cd' * 32}"
+    assert f'<img src="{url}&amp;view=1"' in html and f'href="{url}"' in html
+    assert "found by this picture" in html
+    place, _ = _placing()
+    red = _page(client, monkeypatch, place, cls="red", extra=found)
+    assert "found by this picture" not in red, "a red collection's figures are never served"
+
+
+def test_no_picture_is_said_where_the_figure_leg_did_not_rank_the_record(client, monkeypatch):  # noqa: F811
+    place, _ = _placing()
+    assert "found by this picture" not in _page(client, monkeypatch, place)

@@ -75,6 +75,25 @@ measured (published figures disagree).
 
 ### 2026-12-13
 
+- **The reranker on the card (München, 08:12–08:21Z, the operator's window; nothing live changed).**
+  - #83's route (`sycl_f16-276c6daa661e`, Q8_0 through oneDNN's s8 weights) passes every test-backend-ops case on
+    the card and reproduces its bytes over 3 fresh loads. Against the live f16 reranker: 1,061 MB less VRAM, +6 %
+    a document (49.6 against 46.7 ms; the Q8_0 copy without it +11 %), the same top 1 on 22 of 22 lists, scores
+    up to 0.285 apart. Host memory +450 MB, not yet split.
+  - #84: oneDNN's fused attention (`GGML_SYCL_FA_ONEDNN=1`, off in every Louise model since 2026-10-31) makes
+    the f16 reranker's pass 29–48 % faster from 268 tokens up (llama-bench). Its reproducibility on this model is
+    not measured yet.
+  - Both are new score functions for the reranker: the judged set and the calibrated merge are measured again
+    before either is used (approved-encoders.md, the reranker's exception rule). The operator's choice.
+    [translator-choice.md](translator-choice.md).
+- **No driver-level VRAM pin on this kernel (München, read-only).** Linux's pin for VRAM is the cgroup v2 dmem
+  controller: xe registers its VRAM as a dmem region (6.18 `xe_ttm_vram_mgr.c`), and TTM's eviction skips a
+  cgroup's buffers under its `dmem.min` (under `dmem.low` only as a last resort; `ttm_bo.c`, `kernel/cgroup/dmem.c`).
+  The node's kernel 6.18.65-production+truenas is built without it (`# CONFIG_CGROUP_DMEM is not set`;
+  `cgroup.controllers`: cpuset cpu io memory hugetlb pids rdma misc), and the LocalAI container sees its cgroup
+  tree read-only, every backend in its root (`0::/`). Using it would take a TrueNAS kernel built with it, a
+  writable cgroup per backend and a LocalAI patch mapping pin to `dmem.min`. Without it, the only way the driver
+  evicts nothing is a set that fits: the search lacks ~0.5 GiB, and the reranker at Q8_0 (#83) frees 1,061 MB.
 - **FOUND: Wikipedia's archive layer holds no tables** (invariant 11; München, kin_timeline's gold step at
   9c365d3).
   - What was checked: the 10 list articles the timeline test checks against ("List of governors of Delaware", "List of
@@ -143,6 +162,17 @@ measured (published figures disagree).
 
 ### 2026-12-12
 
+- **The reranker's 8-bit cost, removed in the engine: staged, not live** (operator: "2 first then 3").
+  `engine-520-q8-dnn` (`sycl_f16-276c6daa661e`) is the live engine plus 0055: Q8_0 products past 80 columns go
+  to oneDNN's s8-weight matmul, deterministic, behind `GGML_SYCL_Q8_0_DNN=1` (off by default). test-backend-ops passes on the CPU SYCL device (81/81 Q8_0
+  products, 3/3 reorder-then-wide). It waits for München's card qualification, and the reranker at Q8_0 (option 1) waits for that.
+  [translator-choice.md](translator-choice.md), "The engine change".
+- **Where a reranker document's time goes (#84, München's profile).** Attention, not the products: 23.6 of 68.5 ms
+  at 1,036 tokens, 74.9 of 159.5 at 2,060. The oneMKL flash-attention path writes every score to memory and reads
+  it back, so it runs at the memory's speed; a fused attention (oneDNN's SDPA, off by `GGML_SYCL_FA_ONEDNN=0`, or
+  our own) would save about a third at 2,060 tokens, modelled. It is a new score function either way. Timing of
+  oneDNN's SDPA on the card is next. [translator-choice.md](translator-choice.md), "Where a reranker document's
+  time goes".
 - **Wikidata parser 4: `keys` sorted by bytes** (operator: "B", collection-fields.md D1). Parser 3 wrote an
   entity's own id first, against 09 §9.5. The re-creation is a line carry: `keys` is outside `content_hash`,
   so no chunk or vector moves and nothing is embedded again. A build at the image's parser now stops on unsorted

@@ -694,10 +694,14 @@ def _member(root: Path, name: str, codex: Codex) -> Path:
         codex.space.calibration.set)[0]
 
 
-def calibration_items(root: Path, name: str, codex: Codex) -> list:
+def calibration_items(root: Path, name: str, codex: Codex, role: str = "document") -> list:
     """The space's calibration set as its encoder is fed it (09 §9.12): the
     platform's texts, or a pair space's pairs from its member — refused (exit
-    2, a rule in the way) when the member does not carry them."""
+    2, a rule in the way) when the member does not carry them. The FIGURES
+    role's is the figure set's bytes, as published (`calibration.verify_images`):
+    `embedder.gate_texts` prepares them by `space.figures.input`."""
+    if role == emb.FIGURES:
+        return cal.verify_images(emb.gate_set(codex, role))
     return cal.items(codex, _member(root, name, codex))
 
 
@@ -711,6 +715,11 @@ def reference(root: Path, name: str, codex: Codex, role: str):
     if role == "query":
         return cal.read_query_vectors(
             member, expect=codex.space.calibration.query_vectors).tolist()
+    if role == emb.FIGURES:
+        # the figure reference (09 §9.12 `figure_vectors`), by the hash the
+        # Codex pins (`space.figures.calibration.vectors`)
+        return cal.read_figure_vectors(
+            member, expect=emb.figures_of(codex).calibration["vectors"]).tolist()
     return cal.read_member(member, expect_vectors=codex.space.calibration.vectors,
                            expect_envelope=codex.space.envelope)[0].tolist()
 
@@ -1217,7 +1226,7 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         # the set as the space's encoder is fed it — a pair space's from its
         # member (09 §9.12, amended 2026-10-08) — read where the gate always
         # read it, so a text space fails here exactly as it did
-        items = calibration_items(root, name, codex)
+        items = calibration_items(root, name, codex, role)
         # the stored CPU reference for these weights, when one was made
         # (docs/notes/near-exact-runs.md §2): every answer is held to it,
         # BY ITS KEY, whichever collection made it, through RAGE's API
@@ -1572,7 +1581,7 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
     try:
         ok, passed, median = runs_mod.recheck(codex, body, reference=reference_vectors,
                                               embed=embed, role=role,
-                                              items=calibration_items(root, name, codex))
+                                              items=calibration_items(root, name, codex, role))
     except (runs_mod.RunRefused, emb.GateError):
         raise
     except Exception as e:                              # noqa: BLE001
@@ -1981,8 +1990,10 @@ def answering(collection) -> dict[str, str | None]:
         recipe = collections_mod.recipe_for(collection)
     except Exception:                                   # noqa: BLE001
         return {}
+    # the text sides: a figure run is heard and gated by the figure stage,
+    # whose model is a load of its own (docs/notes/figure-embeddings.md D8)
     return {role: _last_heard((_who(recipe, role == "query"), role))
-            for role in runs_mod.ROLES}
+            for role in (emb.DOCUMENT, emb.QUERY)}
 
 
 def _models(collection) -> list[tuple[str, str]]:

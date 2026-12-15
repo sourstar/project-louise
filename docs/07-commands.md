@@ -415,6 +415,10 @@ louise hold
                                                                        --check, the collection optional (every one held where none is named): read-only, per role
                                                                        its space declares, whether the gate would find its reference and, where not, the command
                                                                        that makes it; exit 1 when one is missing (added 2026-11-24, before an engine cut-over)
+                                                                       A space with `figures` (09 §9.3) adds the figures role to `check` and to `cpu-reference`:
+                                                                       the figure set's raw bytes, embedded by the figure load (`[encoder] figures_model`) and
+                                                                       its twin `<figures_model>-cpu`, keyed on the figure load's weights and `figures.input`
+                                                                       (added 2026-12-13, docs/notes/figure-embeddings.md)
   rage-settings show <collection> [--card D:V:P]                       every signer's recommended RAGE settings in the SHARD (09 §9.19), the entry this node's
                                                                        card type takes, and what the collection file states (its keys win); exit 1 when a file was set aside
               record <collection> [--batch N] [--concurrency M] [--busy F] [--chunks-per-s F] [--window-s S] [--card D:V:P]
@@ -436,6 +440,16 @@ louise hold
                                                                        recipe's `space.encoder`; exit 3 when unreachable. `create` (and `derive`) hold the runs that
                                                                        embedded a new reference at an `api = "vega"` endpoint to the recipe's engine and weights,
                                                                        and refuse a mismatch before anything is written (added 2026-10-09)
+  figures     embed <collection> [--snapshot ID] [--shard <slice>/<n>] [--slice S …] [--dry-run]
+                                                                       the space's `figures` (09 §9.3): every figure the records carry, at its own resolution
+                                                                       (the space's `figures.input`), embedded once by the figure load and written to the
+                                                                       collection's `figures` table (09 §9.6), each only from an answer whose run the gate
+                                                                       validated for the figures role (03 §3.3). Re-run, it asks for no figure already held
+                                                                       at the same sha256; a changed figure is replaced, a vanished one dropped. A figure that
+                                                                       does not decode is that figure's fault (`state/figure-faults.json`), skipped until it
+                                                                       changes; it never stalls the others. Refused (exit 2) where the space has no `figures`;
+                                                                       exit 3 on a deferral (no validated run); writes (added 2026-12-13,
+                                                                       docs/notes/figure-embeddings.md)
   vectors     build <collection> [--shard <slice>/<n> | --delta ID]    embed; a signed bundle about every 15,000 chunks
               import <collection> (--bundle DIR | --archive ID [--retry] [--corpus DIR] [--shards …]) [--snapshot ID]
                      [--strict --allow KEY …] [--require-t3] [--budget] [--seed HEX]
@@ -2563,6 +2577,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13) |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |
@@ -3000,6 +3015,10 @@ query_model = "medcpt-query"                   # required: the model questions a
                                                # each side its own (amended 2026-10-08: one `model` key named the
                                                # document side only; no alias, an old file is refused until
                                                # tools/migrate_model_keys.py rewrites it)
+figures_model = "medcpt-article-figures"      # optional, a space with `figures` only (09 §9.3): the model its figures are
+                                               # embedded with; absent, `<embed_model>-figures`, and its CPU twin that name
+                                               # with -cpu. Refused where the URL names a model (added 2026-12-13,
+                                               # docs/notes/figure-embeddings.md)
 api = "openai"                                 # openai (default) · ollama · vega: LocalAI's /v1/embeddings with a `vega-` model
                                                # named by `embed_model`/`query_model`; every vector, a query's too, taken only with its VeGa
                                                # receipt, whose run is the answer's (amended 2026-10-08, docs/notes/vega.md)

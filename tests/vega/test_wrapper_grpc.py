@@ -7,6 +7,7 @@ Skipped where grpcio, protobuf and grpcio-tools are absent (conftest.py).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
@@ -1260,3 +1261,71 @@ def test_a_parked_model_is_still_its_load(make_node):
     assert _load_of(node).json() == first
     assert stub.LoadModel(opts, timeout=60).success     # the return: "Model already loaded"
     assert _load_of(node).json() == first
+
+
+# ---- the image form (docs/notes/figure-embeddings.md D4) ---------------------------------
+
+def _figure_node(make_node, tmp_path):
+    from .test_tag_image import png
+    projector = tmp_path / "models-mm" / "mmproj.gguf"
+    projector.parent.mkdir()
+    projector.write_bytes(b"projector " * 50)
+    node = make_node(extra={"MMProj": str(projector)})
+    return node, projector, vtag.Image("passage: ", png())
+
+
+def test_an_image_is_embedded_by_a_load_with_its_projector_and_vouched_for(make_node, tmp_path):
+    node, projector, img = _figure_node(make_node, tmp_path)
+    batch, r = node.embed([img, "a caption"])
+    assert r.status_code == 200, r.text
+    vectors, (run_id,) = node.verify(batch, r)
+    image_call, text_call = node.calls("Embedding")
+    assert image_call["text"] == "passage: ", "the text before the image, the tag stripped"
+    assert image_call["images"] == [base64.b64encode(img.png).decode()], "the PNG as the engine reads it"
+    assert "images" not in text_call
+    run = node.vega_http.get(f"/vega/runs/{run_id}").json()
+    assert run["engine"]["options"]["MMProj"] == "${WEIGHTS:MMProj}"
+    sha = lambda b: "sha256:" + hashlib.sha256(b).hexdigest()
+    assert run["weights"] == digest(canonical_json({
+        "${WEIGHTS}": sha(node.weights.read_bytes()),
+        "${WEIGHTS:MMProj}": sha(projector.read_bytes())})), "09 §9.3: the load's weights"
+    assert vectors[0] != vectors[1]
+
+
+def test_an_image_to_a_load_without_a_projector_is_refused(make_node):
+    from .test_tag_image import png
+    node = make_node()
+    _batch, r = node.embed([vtag.Image("passage: ", png())])
+    assert r.status_code == 500 and "without a projector" in r.text
+    assert node.calls("Embedding") == []
+
+
+def test_an_image_beside_the_tag_is_refused(make_node):
+    from .test_tag_image import png
+    node = make_node()
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    _b, r = node.embed(["load"])
+    assert r.status_code == 200
+    _tid, tagged = vtag.tag(vtag.TEXT, "hello")
+    with pytest.raises(grpc.RpcError) as e:
+        stub.Embedding(node.stubs.pb.PredictOptions(Embeddings=tagged,
+                                                    Images=[base64.b64encode(png()).decode()]),
+                       timeout=10)
+    assert e.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert "inside its tag" in e.value.details()
+
+
+def test_a_batch_of_figures_is_one_runner_call_with_vega1_receipts(make_node, tmp_path):
+    from .test_tag_image import png
+    node, _p, img = _figure_node(make_node, tmp_path)
+    other = vtag.Image("passage: ", png(rgb=b"\x00\x00\xff"))
+    one, r1 = node.embed([img, other], encoding_format="base64")
+    assert r1.status_code == 200, r1.text
+    v1, _ = node.verify(one, r1)
+    batch = client.tag_batch([img, other], batched=True)
+    r = node.localai.post("/v1/embeddings", json={"model": "vega-fake", "input": list(batch.inputs),
+                                                   "encoding_format": "base64"})
+    assert r.status_code == 200, r.text
+    v2, _ = node.verify(batch, r)
+    assert [bytes(vtag.f32_bytes(v)) for v in v2] == [bytes(vtag.f32_bytes(v)) for v in v1]

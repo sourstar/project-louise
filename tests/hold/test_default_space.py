@@ -34,6 +34,21 @@ def test_the_default_is_the_space_the_legal_collections_run(recipe):
     assert default_space.SPACE["query"] == {"instruction": "query: "}
 
 
+def test_the_figures_side_is_the_default_only_as_the_platform_gives_it():
+    """D8 (docs/notes/figure-embeddings.md): a space whose records carry
+    figures is the default with the platform's figures side, its engine aside
+    (the node's figure load); another projector or size is not."""
+    import copy as _copy
+    block = default_space.space()
+    block["figures"] = dict(_copy.deepcopy(default_space.FIGURES), engine=ENGINE)
+    assert default_space.is_default(block)
+    for key, value in (("projector", "sha256:" + "9e" * 32), ("input", {"max_side": 560})):
+        other = _copy.deepcopy(block)
+        other["figures"][key] = value
+        assert not default_space.is_default(other), key
+    assert not default_space.is_default(dict(block, figures="x"))
+
+
 def test_a_recipe_stating_no_space_takes_it_and_says_so():
     recipe: dict = {"descriptive": {"title": "t"}}
     note = default_space.apply(recipe)

@@ -486,3 +486,193 @@ For 0021, the same way:
 Not checked here: anything on the node. Owed after the build: the "evicting model" line when a chat model is asked
 while the describer is loaded, the "tracking it again" line when an eviction met a load, never two members of the
 group in `/system`, and the worker's next start.
+
+## Q8_0 past the 8-bit kernels through oneDNN (`engine-520-q8-dnn`, 2026-12-12)
+
+`engine-520-speech-vad62` plus `0055`. The operator: "2 first then 3" (`docs/notes/translator-choice.md`, "The engine
+change: Q8_0 through oneDNN's s8 weights"). A Q8_0 product wider than the 8-bit kernels take (more than XMX's 80
+columns) goes to oneDNN's matmul on the s8 weights, in oneDNN's deterministic mode, instead of dequantizing every weight
+to f16 at every product. It is behind `GGML_SYCL_Q8_0_DNN=1` in a model's YAML `env`, off by default: no live model's
+bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| Q8_0 engine (`../staged/engine-520-q8-dnn.series`) | the same | P1 + 54 | `d777c737` (`41946810` before 0055) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0055` | 1053 | `ggml-sycl`: under `GGML_SYCL_Q8_0_DNN=1`, a Q8_0 product that reaches `ggml_sycl_op_mul_mat_sycl` (past MMVQ and XMX) is oneDNN's matmul: src f16 `{M,K}`, weights s8 `{K,N}` read in place from the reordered layout, f16 scales per 32 along K (`set_scales` on `DNNL_ARG_WEIGHTS`, groups `{32,1}`), `fpmath f16`, `set_deterministic(true)`, f32 out. A weight is reordered at its first product. The scales are transposed once into a copy beside the weight (N·K/16 bytes), freed when the buffer is freed, reset or parked. One primitive per shape `{M,N,K,ldc}`, at most 4,096. A shape oneDNN has only `ref` for, or refuses, goes through the f16 route with a warning. Only a `MUL_MAT` of the weight itself: `MUL_MAT_ID`'s per-expert rows share the expert tensor's extra. No SYCL graph is recorded over it, whatever oneDNN's version. `GGML_SYCL_ENABLE_DNN` is not read. test-backend-ops: Q8_0 at 81, 128 and 268 columns, reordered first and not, src1 over a batch of two, and 268 × a 512 × 2048 weight |
+
+Engine name `276c6daa661e` (`NAME_ONLY=1`): `sycl_f16-276c6daa661e`.
+
+Checked here: the 80 inner patches and 1053 apply to `7c02357` with no fuzz; `ggml-sycl` and test-backend-ops build
+with oneAPI 2025.3 (the live engine's toolchain: icpx 2025.3, oneDNN 3.9, oneMKL 2025.3), `GGML_SYCL_F16=ON`, with no
+error or new warning. On the CPU SYCL device (oneAPI 2025.3's OpenCL CPU runtime, the reorder forced on there by a
+local hack that is not in the patch), with `GGML_SYCL_Q8_0_DNN=1` and `GGML_SYCL_ENABLE_DNN=0`: every Q8_0 `MUL_MAT`
+case at batch 1, 81/81 passed, the new wide ones included; the three reorder-then-wide cases (`ADD`, n = 81, 128,
+268), 3/3. oneMKL's f16 GEMM fails on that device, so the switch-off route cannot be compared there: the card does it.
+
+On the card (München, 2026-12-13): built from 039acbb9, the name above; test-backend-ops `MUL_MAT` q8_0 119/119 with
+the switch off and on, `MUL_MAT_ID` q8_0 134/134 both ways, the reorder-then-wide cases 3/3; the reranker's Q8_0
+copy with the switch gives the same bytes over 3 fresh loads, 49.6 ms a document against f16's 46.7 and 1,061 MB
+less VRAM (`docs/notes/translator-choice.md`). Swapping engines and any model's `env` need the operator's own word.
+
+## The engine pages its own overflow, on the live line (`engine-520-overflow`, 2026-12-13)
+
+`engine-520-speech-vad62` plus `0056` (#85). Staged `0054` (`../staged/engine-qwen4-overflow.series`, inner 0041; the
+operator's "A", 2026-12-06; `docs/notes/qwen4.md`, "The engine's part: A that keeps paging") was card-checked on the
+Qwen4 line and never reached v5.2.0. Carried here as inner 1054, rebased onto `7c02357`: the very lines it added and
+removed, file by file. Under `GGML_SYCL_HOST_OVERFLOW=1` a buffer is a reserved range in pieces, on the card as far as
+its usable memory goes less `GGML_SYCL_HOST_OVERFLOW_MARGIN_MB` (1024), in Level Zero host physical memory
+(`ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) after that, so the driver never evicts another process's memory; between two
+graphs, at most once a second, host pieces go back to the card when it has room. Off by default.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| overflow engine (`../staged/engine-520-overflow.series`) | the same | P1 + 54 | `02354e99` (`41946810` before 0056) |
+
+Engine name `793262e06443` (`NAME_ONLY=1`): `sycl_f16-793262e06443`.
+
+Checked here: 1054 applies to `7c02357` with the 80 inner patches with no fuzz, and after 1053 too, at offsets;
+`ggml-sycl` and test-backend-ops build with oneAPI 2025.3 and Level Zero 1.27's headers (the builder's loader; 1.9's
+lack `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) with no new warning; the rules' own test passes, 31 cases. On the CPU SYCL device
+(no Level Zero) with the switch on, the engine says "SYCL0 is not a GPU on a Level Zero driver of API 1.11 or later,
+nothing overflows to the host" and computes: test-backend-ops `ADD` 2/2, as with it off. The card checks are
+`engine-qwen4-overflow.series`'s.
+
+On the card (München, 2026-12-13 09:45–10:11Z, `/root/measure/overflow520/card/`): no GT reset. A 35B twin loaded
+beside a busy resident in 196.2 s; the resident unloaded, "11636.00 MiB back on the card from the host, 27 pieces in
+1003.5 ms", the twin's long prompt 14.9 → 919.3 pp and 7.31 → 107.67 tg t/s, the same text; SYCL graphs made again
+after the move, same topologies; park and unpark, plain and refused, the same bytes; switch unset, the reranker's
+scores identical to 2e4a80's. Two 35Bs loaded at once: one died at its warm-up with SIGBUS (exit 135). **The harness's,
+not 0054's** (its core: `__kmp_register_library_startup`, writing into `/dev/shm/__KMP_REGISTERED_LIB_1_0`): the test
+bind-mounted the host's whole `/dev/shm` into both containers for the lock file, both servers were pid 1, and libomp
+names its registration file by pid and uid, so the second server truncated the file the first was writing into. Not
+LocalAI's case (its backends share one pid namespace). Processes in different containers share the lock through ONE
+directory bind-mounted for it and named by `GGML_SYCL_HOST_OVERFLOW_LOCK`, never through the whole `/dev/shm`.
+Repeated that way (10:22–10:27Z, `card-c7r/`, each container its own `/dev/shm`, the lock in
+`/run/ggml-sycl-lock/b70.lock`): both 35Bs up, every buffer of the first on the card, the second "2008.35 MiB: 454.00
+MiB on the card, 1556.00 MiB on the host" and then the host, the same text (27.25 and 5.20 tg t/s). Check 2 at margin
+65536: bge-m3 all on the host ("0.00 MiB on the card, 578.00 MiB on the host", 418 and the pool's likewise), the same
+bytes as off. **Every check passes.** No startup line: this llama-server shows ggml's INFO lines only at verbosity 4, and the on-the-card lines,
+printed only with the switch on, were there. Swapping engines and any model's `env` need the operator's own word.
+
+## A full 8-bit reranker: F16 weights as s8 × s8 through oneDNN (`engine-520-w8a8`, 2026-12-13)
+
+`engine-520-q8-dnn` plus `0057` (#86). The operator: "Test a full 8bit reranker" (`docs/notes/translator-choice.md`,
+"A full 8-bit reranker"). An F16 weight's product wider than one column goes to oneDNN's s8 × s8 matmul in its
+deterministic mode instead of oneMKL's f16 GEMM. Behind `GGML_SYCL_W8A8` in a model's YAML `env`, off by default: no
+live model's bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| W8A8 engine (`../staged/engine-520-w8a8.series`) | the same | P1 + 55 | `8b35175b` (`d777c737` before 0057) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0057` | 1055 | `ggml-sycl`: under `GGML_SYCL_W8A8=1`, an F16 weight's product that reaches `ggml_sycl_op_mul_mat_sycl` (more than one column) is oneDNN's matmul with s8 on both sides: the weight's s8 copy `{K,N}` with one f16 scale a row (`d` = max\|w\|/127 rounded to f16, `q` = round(w/d)), made from its f16 bytes at its first product and kept beside them (half the weight's f16 size), freed when the buffer is freed, reset or parked; the activations in s8 with one f32 scale a token, made at every product (`set_scales` on `DNNL_ARG_SRC`, groups `{1,K}`; on `DNNL_ARG_WEIGHTS`, mask `1<<1`); s32 sums, f32 out, `set_deterministic(true)`. `=2`: the same, tensors named `ffn_down` left in f16. A weight: an F16 tensor outside a compute buffer (its extra made only under the switch), not a view, one matrix; a `MUL_MAT` of it with f32 src1 of one matrix and no f32-precision request. One primitive per shape, at most 4,096, its own map; a shape oneDNN has only `ref` for, or refuses, goes through the f16 route with a warning. No SYCL graph is recorded over it. test-backend-ops: F16 at 2, 81 and 268 columns of 64 × 256, 268 of 512 × 2048, 76 of 256 × 8192 |
+
+Engine name `17443616ab5e` (`NAME_ONLY=1`): `sycl_f16-17443616ab5e`.
+
+Checked here: 1055 applies after the 80 inner patches and 1053 with no fuzz; `ggml-sycl` and test-backend-ops build with
+oneAPI 2025.3, `GGML_SYCL_F16=ON`, with no new warning. On the CPU SYCL device, oneDNN has only `ref_int8:any` for this
+matmul, so the route declines every shape and the f16 GEMM answers (`MUL_MAT` F16 258/258 with the switch on). With a
+local hack admitting `ref` (not in the patch), every F16 `MUL_MAT` case wider than one column, 85 shapes through the
+route: 139/139 with `=1` and with `=2`. One one-column case on a strided view (`m=129,n=1,k=1057,bs=[4,3]`) fails
+(`ERR = inf`) or crashes intermittently on that device with the switch OFF as well.
+
+On the card (München, 2026-12-13 11:43–11:51Z, `/root/measure/q8/w8a8/`): built 557 s, installed beside the live
+engine; test-backend-ops `MUL_MAT` F16 258/258 with the switch unset and `=1`, no fallback, no refusal. The reranker's
+f16 file: 40.1 ms a document with `=1` and 43.0 with `=2` against 46.8 (F16) and 49.3 (Q8_0 + `GGML_SYCL_Q8_0_DNN=1`);
+the same bytes over 3 fresh loads in every arm; against F16, Kendall tau median 0.944 (min 0.600) and the same top 1 on
+18 of 22 lists with `=1`, 1.000 (min 0.800) and 21 of 22 with `=2`; VRAM +952 / +694 MiB. Faster, but it ranks
+differently (`docs/notes/translator-choice.md`, "A full 8-bit reranker"). Not proposed for use. Swapping engines and
+any model's `env` need the operator's own word.
+
+## Fused attention compiled per bucket of query lengths (`engine-520-fa-bucket`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0058` (#87). The operator chose f16 with fused attention
+(`GGML_SYCL_FA_ONEDNN=1`) for the reranker, "Measure first"; measured, its lists ran 3.7× slower per document, one
+oneDNN SDPA compile per document length (`docs/notes/translator-choice.md`, "The reranker's choice: f16 plus fused
+attention"). Behind `GGML_SYCL_FA_ONEDNN_BUCKET` in a model's YAML `env`, off by default: no live model's bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| bucket engine (`../staged/engine-520-fa-bucket.series`) | the same | P1 + 53 + 0058 | `882eaf91` (`41946810` before 0058) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0058` | 1056 | `ggml-sycl`: under `GGML_SYCL_FA_ONEDNN_BUCKET=N` (N > 1), the oneDNN SDPA runs on Q padded up to a multiple of N rows: the padding's Q rows zeros (a `memset` before the f16 copy, which writes the real rows at their place in qb rows), the mask copied with q rows as the SDPA read it before and the padding's rows zeros (only when padded), the partition compiled and keyed for qb, the output permuted from qb rows with the padding's not read. The op's reservation (`ggml_sycl_fattn_get_extra`) sizes Q and the output for qb and adds the padded mask. 0 or 1: the exact length, as before |
+
+Engine name `ff7e15f1e2d0` (`NAME_ONLY=1`): `sycl_f16-ff7e15f1e2d0`.
+
+Checked here: 1056 applies after the 80 inner patches with no fuzz; `ggml-sycl` and test-backend-ops build with oneAPI
+2025.3, `GGML_SYCL_F16=ON`, with no new warning. On the CPU SYCL device oneDNN has no optimized matmul, so the fused
+path is never taken there; with a local switch admitting it (not in the patch), `FLASH_ATTN_EXT` F16, head sizes 64 /
+128 / 256, 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, with the switch unset, 64 and 256. The
+cases that fall to the TILE or VEC kernel end in SIGFPE on that device whatever the switch (`nsm` = compute units / 16
+= 0 there), as before this patch. Swapping engines and any model's `env` need the operator's own word.
+
+On the card it was built (München, 478 s) but never measured: the operator stopped the run (2026-12-13 13:53Z). The
+unbucketed fused attention's quality run had already shown that the per-length compile wears off as lengths repeat,
+and that warm it is no faster than f16 on the reranker's lists (fa1 / f16 median list ms 0.99 after 150 lists). The
+bucket removes only the warm-up, so it is not proposed (`docs/notes/translator-choice.md`, "The reranker's choice").
+
+## Nemotron-3.5-Rerank-1B on our engine (`engine-520-nemo35-rerank`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0059` (#89, the operator: "arrange the import of the newer nemo
+reranker"). `nvidia/Nemotron-3.5-Rerank-1B` (`Mistral3ForSequenceClassification`, released 2026-11-30) is the
+bidirectional Ministral 3 text tower of Nemotron-3.5-Embed, which upstream already converts, with a one-logit `score`
+head on the mean of the last hidden states (`docs/notes/reranker-survey-2026-12.md`, "The port"). No live model
+changes: the live reranker (1b-v2) is a llama-embed model with no `parse_special` key, and the mistral3 head is
+optional.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| 3.5 reranker engine (`../staged/engine-520-nemo35-rerank.series`) | the same | P1 + 53 + 0059 | `41946810` + 1057 |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0059` | 1057 | conversion: `Mistral3ForSequenceClassification` (and its text config's `Ministral3ForSequenceClassification`) on a subclass of the Nemotron embed class: pooling RANK, classifier pooling MEAN, the rerank template `query: {query}\n\npassage: {document}`, `tokenizer.chat_template.rerank.parse_special = false`, `language_model.score.weight` → `cls.output.weight`, the vision tower left out; the conversion refuses a checkpoint whose chat template or tokenizer normalizer no longer says what the port reads. gguf-py: `CLS_OUT` among MISTRAL3's tensors. mistral3: the optional `cls.output` head. server: a rerank template's prompt is tokenized with control tokens parsed unless the model's `parse_special` key is false |
+
+Engine name `9af7dde4f77e` (`NAME_ONLY=1`): `sycl_f16-9af7dde4f77e`.
+
+Why `parse_special = false`: the checkpoint's chat template puts U+200C after every `[` and `<` of the query and of the
+document, so a text never matches a control token, and its tokenizer's normalizer removes the U+200C again before BPE.
+Both texts are therefore tokenized as plain text, which is what llama.cpp does with special parsing off; all 1,000
+control tokens start with `[` or `<`. Inserting the U+200C without undoing it (the first cut) gave 67 tokens where
+the checkpoint gives 57 on a text with `[INST]`, `<s>` and `</s>`, and a score of −0.130 against −0.007.
+
+Checked here: 1057 applies with `patch -p1` after the 80 inner patches (and beside 1056). On the CPU (llama-server
+built from that tree), a 2-layer random model with the checkpoint's own config, tokenizer and template, converted
+at f32, against the checkpoint's own Transformers code in float32 (transformers 5.27.1): six pairs (a 688-token
+Italian document, `[INST]`/`<s>`/`</s>` text, emoji and tabs, an empty query), token ids identical, scores within
+1.4e-7 with an f32 KV cache and flash attention off (within 9e-5 with the f16 cache). `tools/measure/
+nemotron_rerank_parity.py --variant 3.5` against that server, one slot: tau 1.0, the same top 1, and the engine
+reproducing itself exactly (with llama-server's default four slots it did not; the node's entries run `parallel:1`).
+Not done here: the real weights (a 3.11 GB checkpoint), the card. Swapping engines and any new model entry need the operator's own
+word.
+
+## Figure embeddings on our engine (`engine-520-figures`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0060` (#96, the operator: "Add the image embedding to each
+collection holding images", then "Run unattended"; `docs/notes/figure-embeddings.md`). The backend's `Embedding`
+took text only; a figure is embedded as an image after its space's document instruction. No live model changes: a
+request without `Images` is answered as before.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| figure engine (`../staged/engine-520-figures.series`) | the same | P1 + 53 + 0060 | `41946810` (no inner patch) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0060` | — | `grpc-server.cpp`, `Embedding`: a request's `Images` (base64) are embedded after its text, each where a media marker stands, as llama-server's `/embeddings` reads an OpenAI content array `[text, image, …]` (`tokenize_oai_content_array`: the text parts and a marker per image joined, then `process_mtmd_prompt`), so a vector is the one that route gives for the same files and input. Refused (`INVALID_ARGUMENT`): images with token ids or a text pair, images to a model loaded without a vision projector, an image that is not base64 or that the projector cannot read |
+
+Engine name `35b2f17b5952` (`NAME_ONLY=1`): `sycl_f16-35b2f17b5952`.
+
+Checked here: the 80 inner patches apply to `7c02357` as for the live engine; `grpc-server` and `llama-server` built
+from that tree on the CPU (`GGML_NATIVE`, no new warning in `Embedding`). SmolVLM-256M-Instruct Q8_0 with its
+projector, pooling mean, three PNGs after `"passage: "`: every vector byte-identical to llama-server's `/embeddings`
+on the same build and files, and to a second request; the refusals answer as above, and the model's bytes are the
+same after them. Not done here: Nemotron-3-Embed-1B with 3.5-Embed's projector (#93's files, on the node), the card.
+Swapping engines and any new model entry need the operator's own word.

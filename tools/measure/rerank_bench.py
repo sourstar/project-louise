@@ -12,7 +12,8 @@ send them to the reranker, and every arm reranks those very texts.
         [--name NAME] [--collection C] [--works works.json] [--limit N] [--no-translate] [--speed]
     python -m tools.measure.rerank_bench rerank SET.jsonl --arm NAME --model MODEL
         [--instruction TEXT | --instruction collection] [--instructions FILE.json]
-        [--instruction-form FORM] [--queries live|typed] [--url URL] [--window N]
+        [--instruction-form FORM] [--queries live|typed] [--questions builtin|FILE.json]
+        [--url URL] [--window N]
         [--runs DIR] [--limit N] [--concurrency 1] [--timeout 300]
     python -m tools.measure.rerank_bench score SET.jsonl [SET2.jsonl ...] --arms A0,A1,A2
         [--base A1] [--runs DIR] [--raw] [--out PREFIX]
@@ -187,7 +188,7 @@ PLAN_V = 2
 #: before `--speed` was a Quality capture, one before `plan_v` the first plan
 PINNED_DEFAULTS = {"speed": False, "plan_v": 1}
 #: the arm's settings a resume must share
-ARM_PINNED = ("arm", "model", "instruction", "instructions", "form", "queries", "url", "window",
+ARM_PINNED = ("arm", "model", "instruction", "instructions", "form", "queries", "questions", "url", "window",
               "capture")
 #: Qwen3-Reranker's documented input (its card's `format_instruction`): what
 #: an instructed arm puts in the query, after the GGUF template's default line
@@ -195,6 +196,40 @@ DOCUMENTED_FORM = "\n<Instruct>: {instruction}\n<Query>: {query}"
 #: one task description per collection, Qwen's "Given a ..., retrieve ..."
 #: shape; gutenberg's is the "library" instruction query_instruction_probe.py
 #: measured on the encoder's query side
+#: QUESTION ARMS (operator, 2026-12-13: "Try", on testing Nemotron-3.5-Rerank
+#: with gutenberg's queries phrased as questions). 3.5 scores "how strongly it
+#: predicts that the passage or document contains the information required to
+#: answer the question" (its card) and its training queries are questions
+#: (arXiv 2612.02850 §5.1, §5.3); gutenberg's are descriptions of a book. Each
+#: query goes out inside its OWN language's question, the language it is in
+#: (the record's translation, else the query's): the passage's title line then
+#: answers it. A language with no form takes QUESTION_FALLBACK's, and the call
+#: says so (`form_lang`). One neutral wording for titles and descriptions
+#: alike, so the kinds are compared on one form.
+QUESTION_FALLBACK = "en"
+QUESTION_FORMS: dict[str, str] = {
+    "en": "Which book matches this description: {query}?",
+    "it": "Quale libro corrisponde a questa descrizione: {query}?",
+    "fr": "Quel livre correspond à cette description : {query} ?",
+    "de": "Welches Buch passt zu dieser Beschreibung: {query}?",
+    "es": "¿Qué libro corresponde a esta descripción: {query}?",
+    "pt": "Que livro corresponde a esta descrição: {query}?",
+    "ca": "Quin llibre correspon a aquesta descripció: {query}?",
+    "nl": "Welk boek past bij deze beschrijving: {query}?",
+    "fi": "Mikä kirja vastaa tätä kuvausta: {query}?",
+    "sv": "Vilken bok motsvarar denna beskrivning: {query}?",
+    "no": "Hvilken bok passer til denne beskrivelsen: {query}?",
+    "da": "Hvilken bog passer til denne beskrivelse: {query}?",
+    "la": "Quis liber huic descriptioni respondet: {query}?",
+    "el": "Ποιο βιβλίο αντιστοιχεί σε αυτή την περιγραφή: {query};",
+    "eo": "Kiu libro respondas al ĉi tiu priskribo: {query}?",
+    "hu": "Melyik könyv felel meg ennek a leírásnak: {query}?",
+    "pl": "Która książka odpowiada temu opisowi: {query}?",
+    "ru": "Какая книга соответствует этому описанию: {query}?",
+    "zh": "哪本书符合以下描述：{query}？",
+    "tl": "Aling aklat ang tumutugma sa paglalarawang ito: {query}?",
+}
+
 COLLECTION_INSTRUCTIONS: dict[str, str] = {
     "gutenberg": ("Given a search for a book by its title, its author or a description of its "
                   "content, retrieve passages of that book"),
@@ -649,11 +684,43 @@ class Arm:
     #: "live": each record against its language's variant, as the node;
     #: "typed": every record against the core query, one call
     queries: str = "live"
+    #: or each query inside a question in its own language ({lang: form with
+    #: {query}}, QUESTION_FORMS); never with an instruction
+    questions: dict[str, str] | None = None
 
-    def query_for(self, collection: str, query: str) -> str:
+    def __post_init__(self) -> None:
+        if self.questions is None:
+            return
+        if self.instruction or self.instructions:
+            raise Refused("an arm takes an instruction or questions, not both")
+        if QUESTION_FALLBACK not in self.questions:
+            raise Refused(f"the question forms need one for {QUESTION_FALLBACK!r}, the fallback")
+        bad = sorted(k for k, v in self.questions.items() if "{query}" not in v)
+        if bad:
+            raise Refused(f"question forms without {{query}}: {', '.join(bad)}")
+
+    def question_lang(self, lang: str | None) -> str:
+        """The language whose question form a query in `lang` goes out in."""
+        lang = (lang or "").lower()
+        return lang if self.questions is not None and lang in self.questions else QUESTION_FALLBACK
+
+    def query_for(self, collection: str, query: str, lang: str | None = None) -> str:
+        if self.questions is not None:
+            return self.questions[self.question_lang(lang)].format(query=query)
         instruction = _instruction_of(self.instructions, collection) if self.instructions is not None \
             else self.instruction
         return self.form.format(instruction=instruction, query=query) if instruction else query
+
+
+def query_lang(row: dict[str, Any], cand: dict[str, Any], query: str) -> str:
+    """The language `query`, sent for `cand`, is in: the record's language
+    where it is the plan's translation into it, else the query's own."""
+    plan = row.get("plan") or {}
+    lang = (cand.get("lang") or "").lower()
+    translations = {k.lower(): v for k, v in (plan.get("translations") or {}).items() if v}
+    if lang and translations.get(lang) == query:
+        return lang
+    return (plan.get("query_lang") or row.get("lang") or "").lower()
 
 
 def _plugin_of(collection: str) -> str | None:
@@ -723,21 +790,27 @@ def rerank_row(row: dict[str, Any], arm: Arm, recipe: Any, *,
     # the window of the ARM's tokens, before the clock (as the live path:
     # warmed, cut, then the calls)
     sent = cut(texts, recipe)
-    groups: dict[str, list[int]] = {}
+    # a question arm splits a text sent for two languages into each one's
+    # question; every other arm keys on the text alone, as the live path
+    groups: dict[tuple[str, str | None], list[int]] = {}
     for t, (ci, _) in enumerate(owner):
         q = row["plan"]["core"] if arm.queries == "typed" else row["candidates"][ci]["query_sent"]
-        groups.setdefault(q, []).append(t)
+        lang = arm.question_lang(query_lang(row, row["candidates"][ci], q)) if arm.questions is not None else None
+        groups.setdefault((q, lang), []).append(t)
     flat: dict[int, float] = {}
     calls = []
     with dispatch.interactive(dispatch.Level.RERANK):      # one list, one claim (_rerank_list)
-        for q, idx in groups.items():
+        for (q, lang), idx in groups.items():
             part = [sent[t] for t in idx]
             distinct = list(dict.fromkeys(part))
-            query = arm.query_for(row["collection"], q)
+            query = arm.query_for(row["collection"], q, lang)
             t0 = time.perf_counter()
             got = post(recipe, query, distinct, timeout)
             ms = (time.perf_counter() - t0) * 1000.0
-            calls.append({"query": query, "documents": len(distinct), "ms": round(ms, 2)})
+            call = {"query": query, "documents": len(distinct), "ms": round(ms, 2)}
+            if lang is not None:
+                call["form_lang"] = lang
+            calls.append(call)
             at = {text: i for i, text in enumerate(distinct)}
             for local, t in enumerate(idx):
                 flat[t] = got[at[part[local]]]
@@ -779,8 +852,8 @@ def rerank(capture_path: Path, arm: Arm, *, runs: Path | None = None, url: str |
     out = arm_path(runs or capture_path.parent, capture_path, arm.name)
     header = {"tool": "rerank_bench rerank", "arm": arm.name, "model": arm.model,
               "instruction": arm.instruction, "instructions": arm.instructions, "form": arm.form,
-              "queries": arm.queries, "url": url, "window": window, "capture": _digest(cap_header),
-              "capture_file": capture_path.name, "concurrency": concurrency}
+              "queries": arm.queries, "questions": arm.questions, "url": url, "window": window,
+              "capture": _digest(cap_header), "capture_file": capture_path.name, "concurrency": concurrency}
     done = {r["key"] for r in _rows_after(out, header, ARM_PINNED)}
     todo = [r for r in picked if r["key"] not in done]
     stats = {"arm": arm.name, "queries": len(picked), "already": len(picked) - len(todo), "reranked": 0,
@@ -1094,6 +1167,17 @@ def _instructions(spec: str | None, path: Path | None) -> tuple[str | None, dict
     return (spec or None), None
 
 
+def _questions(spec: str | None) -> dict[str, str] | None:
+    if spec is None:
+        return None
+    if spec == "builtin":
+        return dict(QUESTION_FORMS)
+    table = json.loads(Path(spec).read_text(encoding="utf-8"))
+    if not isinstance(table, dict) or not all(isinstance(v, str) for v in table.values()):
+        raise Refused(f"{spec}: an object {{lang: form with {{query}}}}")
+    return {k.lower(): v for k, v in table.items()}
+
+
 def _node_pid(url: str, model: str) -> int | None:
     from app import model_load
     return model_load.backend_pid(url, model, 0.0)
@@ -1133,6 +1217,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--instructions", type=Path, help="FILE.json {collection: instruction}")
     r.add_argument("--instruction-form", default=DOCUMENTED_FORM, dest="form")
     r.add_argument("--queries", choices=("live", "typed"), default="live")
+    r.add_argument("--questions", help="each query inside a question in its own language: `builtin` "
+                                       "(QUESTION_FORMS) or FILE.json {lang: form with {query}}")
     r.add_argument("--url", help="the /v1/rerank endpoint (default: the captured reranker's)")
     r.add_argument("--window", type=int, help="the cut, in the arm's tokens (default: the captured window)")
     r.add_argument("--runs", type=Path, help="where the arm's file goes (default: beside the capture)")
@@ -1171,7 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "rerank":
             instruction, table = _instructions(a.instruction, a.instructions)
             arm = Arm(name=a.arm, model=a.model, instruction=instruction, instructions=table, form=a.form,
-                      queries=a.queries)
+                      queries=a.queries, questions=_questions(a.questions))
             got = rerank(a.capture, arm, runs=a.runs, url=a.url, window=a.window, limit=a.limit,
                          concurrency=a.concurrency, timeout=a.timeout, pid=_node_pid, pin=_node_pin,
                          stop=_stopping.is_set)

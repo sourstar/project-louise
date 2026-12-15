@@ -109,8 +109,10 @@ class Servicer(backend_pb2_grpc.BackendServicer):
 
     def Embedding(self, request, context):  # noqa: N802
         ids = list(request.EmbeddingTokens)
+        images = list(request.Images)
         note(context, method="Embedding", text=request.Embeddings, tokens=ids,
-             keep=dict(request.Metadata).get("keep_context_ms"))
+             keep=dict(request.Metadata).get("keep_context_ms"),
+             **({"images": images} if images else {}))
         if self.loaded is None:
             context.abort(grpc.StatusCode.FAILED_PRECONDITION, "no model is loaded")
         text = (" ".join(_words[t] for t in ids) if ids and os.environ.get("FAKE_TOKEN_IDS")
@@ -118,7 +120,8 @@ class Servicer(backend_pb2_grpc.BackendServicer):
         if ids and not text:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Input content cannot be empty")
         self._context(request, context)
-        h = hashlib.sha256(text.encode("utf-8")).digest()
+        # an image after the text, as the engine places it: both make the vector
+        h = hashlib.sha256((text + "".join("\x00" + i for i in images)).encode("utf-8")).digest()
         vector = [(b - 128) / 256 for b in h[:5]] + [-0.0, HALFWAY, 0.1]
         counted = len(_ids(text)) + SPECIALS if os.environ.get("FAKE_TOKENIZER") else 0
         return backend_pb2.EmbeddingResult(embeddings=vector, dim=len(vector), tokens=1,
