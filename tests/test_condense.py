@@ -208,7 +208,9 @@ def test_the_page_sends_its_conversation_and_new_conversation_ends_it():
     assert "function newConversation(){convo=[]" in page
     # Ask starts a new conversation, Follow up keeps it (operator, 2026-12-12)
     assert 'id="follow-btn"' in page and 'id="new-convo"' not in page
-    assert "function askOrAbort(){if(asking)return abortAsk(); newConversation(); return go()}" in page
+    assert "function askNew(){newConversation(); return go()}" in page, "Ask stands alone"
+    assert "function askOrAbort(){return asking?abortAsk():askNew()}" in page
+    assert "event.preventDefault();askNew()}" in page, "Ctrl/Cmd+Enter is Ask, never Abort"
     assert "function followUp(){if(!asking)return go()}" in page
     assert f"CONVO_TURNS={condense.TURNS}" in page, "the page sends as many turns as the rewrite reads"
 
