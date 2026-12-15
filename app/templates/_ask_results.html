@@ -49,6 +49,18 @@
   {% endfor %}
 </div>
 {% endif %}
+{# A LIST LEFT IN ITS FUSED ORDER (05 §5.6 `rerank_withheld`; München,
+   2026-12-15: two gutenberg searches minutes apart shared 1 hit of 10, one
+   reranked and one not, and the page said neither). The API always carried
+   the reason; the page now says it, so two orders of one query say why. #}
+{% if result.rerank_withheld %}
+<div class="panel" id="rerank-withheld">
+  <b>Some collections' results are not reranked: they keep the order their searches gave.</b>
+  {% for w in result.rerank_withheld %}
+  <div class="note"><span class="badge brass">{{ label(w.collection) }}</span> {{ w.reason }}</div>
+  {% endfor %}
+</div>
+{% endif %}
 <div class="note">
   {% for k,v in (result.timings or {}).items() if k not in ('per_collection', 'rerank_parts') %}<span class="badge">{{ k }} {{ v }} ms</span>{% endfor %}
   {# how many languages the question went out in, and who translated it —
