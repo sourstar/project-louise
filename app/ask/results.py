@@ -358,7 +358,14 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     contexts = {n: context_for(c, root=root, now=now, own_key=own_key) for n, c in by_name.items()}
     for n, r in dated.items():
         contexts[n]["snapshot_id"] = r.snapshot.snapshot_id       # the snapshot that answered
-    reranked = bool(result.get("reranked"))
+    # 05 §5.6: each hit says whether ITS list was reranked. A search over
+    # several collections answers `reranked` per collection ({name: bool});
+    # `bool()` of that map was True whenever it was not empty, so a list kept
+    # in its fused order said `reranked: true` (München, 2026-12-15)
+    done = result.get("reranked")
+
+    def reranked(name: str) -> bool:
+        return bool(done.get(name, False)) if isinstance(done, dict) else bool(done)
     per_space: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
     excluded: dict[str, int] = {}
@@ -391,7 +398,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
             excluded[c.name] = excluded.get(c.name, 0) + 1   # changed since: never answered from a later state
             continue
         ctx = contexts[c.name]
-        r = result_of(c, ctx, hit, 0, own_key=own_key, reranked=reranked)
+        r = result_of(c, ctx, hit, 0, own_key=own_key, reranked=reranked(c.name))
         source_of[id(r)] = c
         per_space.setdefault(ctx["space_id"], []).append(r)
     if by_validity:

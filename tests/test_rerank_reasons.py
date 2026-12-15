@@ -116,3 +116,22 @@ def test_no_second_try_without_budget_and_none_for_a_client_error(monkeypatch):
     monkeypatch.setattr(retrieval.httpc, "post", post)
     ranked, ok, why = retrieval._reranked("q", list(HITS), RECIPE, 8.0, 50)
     assert ok is False and len(calls) == 1 and why == "the reranker refused the request (HTTP 422: bad)"
+
+
+def test_the_ask_page_says_which_lists_kept_their_fused_order():
+    """München, 2026-12-15: two gutenberg searches minutes apart shared 1 hit
+    of 10 — one reranked, one not — and the page said neither; the API's
+    `rerank_withheld` had the reason. The page now shows it (05 §5.6)."""
+    from app import web
+    t = web.TEMPLATES.env.get_template("_ask_results.html")
+    why = "the reranker was evicted before the request and loaded again inside its 9.6 s budget"
+    html = t.render(result={"hits": [], "withheld": [], "timings": {}, "legs_withheld": [],
+                            "reranked": {"gutenberg": False, "met": True},
+                            "rerank_withheld": [{"collection": "gutenberg", "reason": why}]},
+                    label=lambda n: n)
+    text = " ".join(html.split())
+    assert "Some collections' results are not reranked: they keep the order their searches gave." in text
+    assert f"gutenberg</span> {why}" in text
+    quiet = t.render(result={"hits": [], "withheld": [], "timings": {}, "legs_withheld": [],
+                             "reranked": {"met": True}}, label=lambda n: n)
+    assert "rerank-withheld" not in quiet, "a search whose lists were all reranked says nothing"
