@@ -38,8 +38,13 @@ def legi(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
 def neuris(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
     from app import plugin_io
     from app.plugins.base import DiscoverState
-    from app.plugins.neuris import SOURCE
+    # Read by PARSER 5: the goldens pin the CHUNKERS over fixed input, and
+    # parser 6 (figures) changed the input — an `[Illustration]` marker where
+    # an <img> stands. Whoever removes NeurisSourceV5 re-pins the goldens on
+    # the newest parser in that same commit, the chunkers untouched.
+    from app.plugins.neuris.source import NeurisSourceV5
     from tests import neuris_support as ns
+    SOURCE = NeurisSourceV5()
     root = ns.corpus(tmp / "neuris")
     out = []
     for r in SOURCE.discover(DiscoverState(corpus_root=root)):
