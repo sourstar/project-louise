@@ -75,3 +75,16 @@ def test_the_card_draws_her_row_with_its_own_label_and_her_source_s_total():
         c=c, label=lambda n: n, readonly=True, mode_fetches=True)
     assert "described (figures of met)" in html and "fetched (" not in html
     assert "186" in html and "647" in html and "objects" in html
+
+
+def test_her_parsed_indexed_and_embedded_rows_count_up_to_her_source_s_figures():
+    """The operator, 2026-12-15: the described collection's total matches the
+    total she has to read — 788 / 186,775, never 788 / 788."""
+    from app import status
+    counts = {"in_scope": 788, "unindexable": 0, "declined": 0, "rdf_done": 788,
+              "fts_done": 788, "embed_done": 780}
+    got = status.from_counts(counts, fetched={"done": 788, "remote_total": 186775, "expected": 186775})
+    assert {k: got[k].target for k in ("rdf", "fts", "embed")} == {k: 186775 for k in ("rdf", "fts", "embed")}
+    assert got["rdf"].done == 788
+    plain = status.from_counts(counts, fetched={"done": 3, "remote_total": 9})
+    assert plain["rdf"].target == 788, "any other collection: its documents, as before"

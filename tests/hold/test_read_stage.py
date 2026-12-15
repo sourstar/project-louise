@@ -667,3 +667,13 @@ def test_another_engine_under_the_same_weights_reads_once_its_run_is_gated(stage
     r = _turn(_producer(stage, reload=lambda: None))
     assert read_run.gate_record(stage["root"], NAME)["run_id"] == stage["run"]
     assert r.asked == 1 and len(_readings(stage)) == 1
+
+
+def test_her_figures_asked_at_once_are_the_slots_her_passing_gate_measured(stage):
+    """docs/notes/describer-slots.md: never more at once than were measured."""
+    p = _producer(stage)
+    assert p.slots == 1, "no gate held: one at a time"
+    p._gate = {"passed": True, "slots": 4}
+    assert p.slots == 4
+    p._gate = {"passed": False, "slots": 4}
+    assert p.slots == 1
