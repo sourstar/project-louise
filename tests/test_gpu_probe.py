@@ -687,10 +687,52 @@ def test_a_process_refused_by_the_walk_is_still_counted_refused(proc, monkeypatc
         return real_read(self, *a, **k)
     monkeypatch.setattr(gp.os, "listdir", listdir)
     monkeypatch.setattr(Path, "read_text", read_text)
-    assert 978631 in gp.walk().dri, "refused: read, and counted, by every reading"
+    w = gp.walk()
+    assert 978631 in w.refused and 978631 not in w.dri, "refused by the walk: no holder"
+    opened = _opened(monkeypatch)
     denied: list[int] = []
     assert [p.pid for p in gp.scan(denied)[PDEV]] == [9317]
-    assert sorted(denied) == [978631, 1034812]
+    assert sorted(denied) == [978631, 1034812], "counted refused as before"
+    assert 978631 not in opened, "not opened again: it would refuse the same way"
+    # one refused at a descriptor's fdinfo is a holder the walk saw: read, and
+    # counted by the reading itself, once
+    assert 1034812 in w.dri and 1034812 in opened and denied.count(1034812) == 1
+
+
+def test_a_refuser_too_new_to_be_judged_is_opened_and_counted_once(proc, monkeypatch):
+    gp.walk()
+    _process(proc, 888, ["/usr/bin/sleep"], "0::/", {"3": ("socket:[1]", "pos:\t0\n")})
+    real = os.listdir
+
+    def listdir(path):
+        if str(path).endswith(os.path.join("888", "fd")):
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+    monkeypatch.setattr(gp.os, "listdir", listdir)
+    assert 888 in gp.walk().refused and gp.to_read(["888"]) == ["888"], "young: opened"
+    denied: list[int] = []
+    gp.scan(denied)
+    assert denied == [888], "refused by the reading; not counted a second time"
+
+
+def test_a_refuser_that_becomes_readable_is_read_from_the_next_walk(proc, monkeypatch):
+    real = os.listdir
+    refusing = {"on": True}
+
+    def listdir(path):
+        if refusing["on"] and str(path).endswith(os.path.join("777", "fd")):
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+    monkeypatch.setattr(gp.os, "listdir", listdir)
+    gp.walk()
+    os.symlink("/dev/dri/renderD128", proc / "777" / "fd" / "4")
+    (proc / "777" / "fdinfo" / "4").write_text(xe_fdinfo(11, 2048))
+    refusing["on"] = False
+    denied: list[int] = []
+    assert 777 not in {p.pid for p in gp.scan(denied)[PDEV]} and denied == [777], "within WALK_S"
+    gp.walk()
+    denied.clear()
+    assert 777 in {p.pid for p in gp.scan(denied)[PDEV]} and denied == []
 
 
 def test_the_busy_sampler_opens_what_the_walk_leaves_it(proc, monkeypatch):
@@ -701,6 +743,28 @@ def test_the_busy_sampler_opens_what_the_walk_leaves_it(proc, monkeypatch):
     narrowed = gpu_busy.drm_files(proc, gp.holder, select=gp.to_read)
     assert sorted(narrowed, key=str) == sorted(full, key=str)
     assert 777 not in opened
+
+
+def test_the_busy_sampler_counts_the_walks_refusers_unread_as_before(proc, monkeypatch):
+    from app import gpu_busy
+    real = os.listdir
+
+    def listdir(path):
+        if str(path).endswith(os.path.join("777", "fd")):
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+    monkeypatch.setattr(gp.os, "listdir", listdir)
+    full = gpu_busy.drm_files(proc, gp.holder)
+    assert full.unreadable == 1
+    gp.walk()
+    seen: list[str] = []
+    narrowed = gpu_busy.drm_files(
+        proc, gp.holder, select=lambda n: (seen.extend(gp.to_read(n)) or gp.to_read(n)),
+        refused=lambda names, read: len(gp.refused_unread(names, read)))
+    assert "777" not in seen, "not opened"
+    assert narrowed.unreadable == 1 and sorted(narrowed, key=str) == sorted(full, key=str)
+    assert gpu_busy.drm_files(proc, gp.holder, select=gp.to_read).unreadable == 0, \
+        "without the count the refuser would vanish from the note"
 
 
 def test_the_walker_walks_on_a_beat_and_outlives_a_failed_walk(monkeypatch, capsys):
