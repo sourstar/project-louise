@@ -18,6 +18,25 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-15
+
+- **DECIDED (operator, via München): Wikipedia's rebuild drops a declined article's vectors where keeping them
+  costs work.** "Wikipedia rebuild: drop any embedding not fitting the smart embedding profile if it requires
+  rebuild effort, it will belong anyway to an outdated entry." It amends 12-13's "keep the old embeddings" for
+  the articles `embed_select` declines. Built:
+  - `carry --reconcile`: a revised declined document loses its vectors, as every revised one does, and keeps
+    its DECLINED mark. Before this, the reset set it to 0, a latent defect: the encoder would have embedded
+    it before the selection's redo declined it again. Counted apart: `reset_declined` in the dry run and the
+    run. `reset_embedded` no longer counts -1 as embedded. An unchanged declined document keeps its vectors.
+  - `--retire`: an archive page whose twin is declined is retired too. The conditions:
+    - the decline is final (`embed_select.declines_final`): the selection has caught up, and nothing waits
+      for a length, since waiting articles carry the same -1;
+    - the twin is text-indexed.
+  - Counted apart (`declined_removed`, `declined_with_vectors`, …); `waiting_declined` counts those not final
+    yet. Still a deletion: the operator's yes with the dry run's sizes.
+  - Runbook steps 7 and 11 updated (docs/notes/wikipedia-parser7-recreation.md), and so is
+    wikipedia-smart-embedding.md.
+
 ### 2026-12-14
 
 - **DECIDED (operator): one chat model on the card at a time, every chat model.** "Not more than one chat model is
@@ -134,7 +153,7 @@ measured (published figures disagree).
       id.
     - `carry --reconcile` leaves degraded documents and their vectors alone.
     - `--retire` removes an archive page once its twin is embedded. It is a deletion: the operator's yes with
-      its dry run's size. A twin declined by `embed_select` keeps its archive page answering.
+      its dry run's size. A twin declined by `embed_select` kept its archive page answering (amended 12-15).
     - Defect fixed on the way: the records build planned degraded rows (`not in_scope` lets 3 through), against
       06 §6.1's "out of every stage". EUR-Lex's next snapshot withdraws any record it built for one.
     - The runbook was rewritten:

@@ -6,8 +6,9 @@ embeddings as long as the updated articles are not re-embedded with cdc
 chunker. The articles remain searchable until then; the updated version is
 returned"). At parser 7 a page the dump run holds is read from the dump
 (layer 2, cdc); its archive document (layer 1) is degraded `by` that twin
-and KEEPS its vectors and index entries until the twin is embedded
-(tools/wikipedia_supersede.py `--retire` removes them then). Meanwhile a
+and KEEPS its vectors and index entries until the twin is embedded, or
+declined for good (operator, 2026-12-15; tools/wikipedia_supersede.py
+`--retire` removes them then). Meanwhile a
 search that reaches the page through the archive's vectors or text answers
 with the twin: its record, title and link, one record with the twin's own
 hits (`record`), the archive chunk that matched kept as the passage, with

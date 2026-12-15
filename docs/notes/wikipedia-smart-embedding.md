@@ -25,7 +25,19 @@ Declined (`embed_done = -1`, the mark `embed_slices` already uses) means:
 - still held, word-searchable and shared;
 - its record untouched (invariant 11: this chooses what to EMBED, not what
   is held);
-- vectors it already has are kept.
+- vectors it already has are kept while its content stays the same.
+
+**Amended by the operator, 2026-12-15, on Wikipedia's rebuild:** "drop any
+embedding not fitting the smart embedding profile if it requires rebuild
+effort, it will belong anyway to an outdated entry." Keeping a declined
+article's vectors is allowed only where it costs nothing.
+- A declined article whose content moved loses its vectors. This happens in
+  `carry --reconcile` (`reset_declined`), and the article is not embedded
+  again: the reset keeps its DECLINED mark.
+- An archive page degraded for a declined twin is retired
+  (`tools/wikipedia_supersede.py --retire`), once the decline is final
+  (`embed_select.declines_final`).
+- A WAITING article (below) has the same mark and is not final.
 
 ## The measures
 

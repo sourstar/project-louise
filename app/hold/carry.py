@@ -1566,7 +1566,7 @@ class _Judged:
     rows: list                      # the window less its degraded rows
     degraded: int
     same: set[str]                  # keep their vectors
-    stale: list                     # lose them, marked to embed again
+    stale: list                     # lose them, marked to embed again — the declined stay declined
     rehash: list[tuple[str, str]]   # (origin_hash, uid): txt_hash moves
     rederive: list[str]             # derived again at the target's parser
 
@@ -1601,6 +1601,31 @@ def _judge(rows: list, side: sqlite3.Connection) -> _Judged:
     return _Judged(rows, degraded, same, stale, rehash, rederive)
 
 
+#: app/slice_scope.py's and app/embed_select.py's mark: out of the encoder's
+#: candidates (tests/hold/test_carry.py holds the three equal)
+DECLINED = -1
+#: A STALE DOCUMENT THE EMBED SELECTION DECLINES LOSES ITS VECTORS AND IS NOT
+#: EMBEDDED AGAIN (operator, 2026-12-15, on Wikipedia's rebuild: "drop any
+#: embedding not fitting the smart embedding profile if it requires rebuild
+#: effort, it will belong anyway to an outdated entry"). Its vectors are of
+#: the old content and go with every stale document's; its DECLINED mark
+#: (`embed_done = -1`) is left to the pass that owns it (app/embed_select.py,
+#: app/slice_scope.py), which gives it back if the document is selected again.
+#: Before, the reset wrote 0 over it, and only a redo of that pass — none
+#: comes unless the manifest's last row or the page_props run moves — kept
+#: the encoder off it. A declined document whose content did NOT move keeps
+#: its vectors: keeping them costs nothing.
+_RESET_MARK = f"embed_done=CASE WHEN embed_done={DECLINED} THEN {DECLINED} ELSE 0 END"
+
+
+def _reset_counts(stale: list) -> tuple[int, int]:
+    """(embedded, declined) among a window's stale rows: the vectors that go
+    and are made again, and those that go for good (whatever a declined
+    document held: it may have been embedded before it was declined)."""
+    return (sum(1 for r in stale if (r["embed_done"] or 0) > 0),
+            sum(1 for r in stale if r["embed_done"] == DECLINED))
+
+
 #: the dry run's read: rowids a pool child judges at a time. PROCESSES, not
 #: threads: sqlite3 lets go of the GIL for every row it returns, and threads
 #: queued for it — 400 k rows judged in 4.5 s on one thread, 12.3 s on two,
@@ -1622,8 +1647,11 @@ def _preview_span(manifest: str, side_path: str, lo: int, hi: int) -> dict[str, 
             j = _judge(rows[i:i + WINDOW], side)
             n["kept"] += len(j.same)
             n["reset"] += len(j.stale)
-            # the vectors that actually go: a reset row the worker had embedded
-            n["reset_embedded"] += sum(1 for r in j.stale if r["embed_done"])
+            # the vectors that actually go: a reset row the worker had
+            # embedded (embedded again), and a declined one (not embedded again)
+            embedded, declined = _reset_counts(j.stale)
+            n["reset_embedded"] += embedded
+            n["reset_declined"] += declined
             n["rehashed"] += len(j.rehash)
             n["rederived"] += len(j.rederive)
             n["degraded"] += j.degraded
@@ -1633,7 +1661,7 @@ def _preview_span(manifest: str, side_path: str, lo: int, hi: int) -> dict[str, 
         con.close()
 
 
-PREVIEW_COUNTS = ("kept", "reset", "reset_embedded", "rehashed", "rederived", "degraded")
+PREVIEW_COUNTS = ("kept", "reset", "reset_embedded", "reset_declined", "rehashed", "rederived", "degraded")
 
 
 def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
@@ -1668,8 +1696,10 @@ def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
     finally:
         side.close()
     log(f"[carry] {to_name} (dry run, {len(tasks)} span(s) in {time.monotonic() - t0:.0f} s): "
-        f"{totals['kept']} would keep their vectors, {totals['reset']} would be embedded again "
-        f"({totals['reset_embedded']} of them embedded now: their vectors would go), "
+        f"{totals['kept']} would keep their vectors, {totals['reset'] - totals['reset_declined']} would be "
+        f"embedded again ({totals['reset_embedded']} of them embedded now: their vectors would go), "
+        f"{totals['reset_declined']} declined by the embed selection would lose any vectors they hold and "
+        f"not be embedded again, "
         f"{totals['rederived']} derived again, {totals['rehashed']} txt_hash(es) set, "
         f"{totals['degraded']} degraded left as they are; the side table {side_path.name} stays "
         f"for the run with --yes")
@@ -1728,7 +1758,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                         {"rowid": 0, "kept": 0, "reset": 0, "rehashed": 0, "done": False})
         pair = state["pair"]
         while not state.get("done"):
-            rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope FROM documents "
+            rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
                                "WHERE rowid > ? ORDER BY rowid LIMIT ?",
                                (state["rowid"], window)).fetchall()
             if not rows:
@@ -1749,7 +1779,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                 for i in range(0, len(stale), 500):
                     part = [r["uid"] for r in stale[i:i + 500]]
                     marks = ",".join("?" * len(part))
-                    con.execute(f"UPDATE documents SET embed_done=0 WHERE uid IN ({marks})", part)
+                    con.execute(f"UPDATE documents SET {_RESET_MARK} WHERE uid IN ({marks})", part)
                     con.execute(f"DELETE FROM chunk_verification WHERE uid IN ({marks})", part)
                 con.executemany("UPDATE documents SET txt_hash=? WHERE uid=?", rehash)
                 for i in range(0, len(rederive), 500):
@@ -1764,7 +1794,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                 for uid in rederive:
                     validity_mod.forget(con, uid, day=vday)
                 pending = {"rowid": last, "reset": len(stale), "rehashed": len(rehash),
-                           "rederived": len(rederive)}
+                           "rederived": len(rederive), "reset_declined": _reset_counts(stale)[1]}
                 db.set_control(con, RECONCILE_KEY,
                                json.dumps({**state, "pending": pending}, sort_keys=True))
                 con.execute("COMMIT")
@@ -1787,6 +1817,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
             state = {"rowid": last, "kept": state["kept"] + len(same),
                      "degraded": state.get("degraded", 0) + degraded,
                      "reset": state["reset"] + pending["reset"],
+                     "reset_declined": state.get("reset_declined", 0) + pending.get("reset_declined", 0),
                      "rehashed": state["rehashed"] + pending["rehashed"],
                      "rederived": state.get("rederived", 0) + pending.get("rederived", 0), "done": False,
                      "pair": pair}
@@ -1801,11 +1832,13 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
     for suffix in ("", "-wal", "-shm"):
         Path(str(side_path) + suffix).unlink(missing_ok=True)
     out = {"collection": to_name, "kept": state["kept"], "reset": state["reset"],
+           "reset_declined": state.get("reset_declined", 0),
            "rehashed": state["rehashed"], "rederived": state.get("rederived", 0),
            "degraded": state.get("degraded", 0),
            "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
     log(f"[carry] {to_name}: {state['kept']} document(s) keep their vectors (same "
-        f"content_hash as {from_name}), {state['reset']} to embed again, "
+        f"content_hash as {from_name}), {state['reset'] - state.get('reset_declined', 0)} to embed again, "
+        f"{state.get('reset_declined', 0)} declined by the embed selection whose vectors went for good, "
         f"{state.get('rederived', 0)} whose parse moved derived again (validity, catalogue, text index), "
         f"{state['rehashed']} txt_hash(es) set to their record's origin_hash, "
         f"{state.get('degraded', 0)} degraded left as they are. Before use: "
@@ -2076,7 +2109,7 @@ def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof:
         log(f"[carry] {to_name} (dry run): {docs} document(s) would keep their vectors — the line "
             f"carry proved the records the same (state/{_LINE_CARRY_MARKER}); 0 to embed again")
         return {"collection": to_name, "would": True, "kept": docs, "reset": 0, "reset_embedded": 0,
-                "rehashed": 0, "records_before": proof["records"], "records_after": proof["records"],
+                "reset_declined": 0, "rehashed": 0, "records_before": proof["records"], "records_after": proof["records"],
                 "by": "line-carry"}
     con = db.connect(coll)
     try:
@@ -2092,7 +2125,7 @@ def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof:
         f"{proof['to_snapshot']['id']}'s records {proof['records']:,} of {proof['from_snapshot']['id']}'s, "
         f"content hash for content hash (state/{_LINE_CARRY_MARKER}); nothing read again, 0 to embed again. "
         f"Before use: `hold check {to_name} --checks vectors-sample` (A1c)")
-    return {"collection": to_name, "kept": docs, "reset": 0, "rehashed": 0,
+    return {"collection": to_name, "kept": docs, "reset": 0, "reset_declined": 0, "rehashed": 0,
             "records_before": proof["records"], "records_after": proof["records"], "by": "line-carry"}
 
 
