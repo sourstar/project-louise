@@ -27,6 +27,13 @@ completeness gate. What it adds:
   describer's weights resident — the mode's chat model loads the same weights
   file — and otherwise stands aside, saying which mode would read, or that
   none would.
+- THE WAKE RULE (operator, 2026-12-15, "A": "Pause both step-sisters now and
+  build the 30-minute wake"): every chat model is in one LocalAI concurrency
+  group (app/chat_group.py), so waking the describer unloads the chat model a
+  person asks next — 70–240 s of a cold load at their next question (the node,
+  2026-12-15, 16:48–16:53 CET). A describer NOT loaded is woken only after
+  WAKE_QUIET_S with no question or search anywhere on the node
+  (`dispatch.question_quiet_s`); one already loaded is read as before.
 - A STREAMED READING, CANCELLED FOR A QUESTION (R1): the gate measured that
   mode (`gate_passed(..., stream=True)`).
 - ONE READER AT A TIME: `read_run.read_lock`, also taken by the hand command.
@@ -35,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import time
 from collections import OrderedDict
@@ -51,6 +59,9 @@ from .codex import CodexError
 WAITING_KEEP = 5000
 #: the containers' indexes kept (a part's figures are read in a row)
 INDEX_KEEP = 4
+#: THE WAKE RULE (module docstring): how long the node has had no question
+#: before a describer not loaded is woken (operator, 2026-12-15, "A")
+WAKE_QUIET_S = 1800.0
 
 STAGE = "stage"
 
@@ -95,7 +106,8 @@ class ReadProducer:
                  question: Callable[[], bool] = lambda: False,
                  stop: Callable[[], bool] = lambda: False,
                  reload: Callable[[], None] | None = None,
-                 landed: Callable[[], None] = lambda: None) -> None:
+                 landed: Callable[[], None] = lambda: None,
+                 quiet: Callable[[], float] = lambda: math.inf) -> None:
         self.root = Path(root)
         self.name = name
         self.corpus_root = Path(corpus_root)
@@ -116,6 +128,9 @@ class ReadProducer:
         #: told after each reading is written: the worker owes her a scan, so
         #: her manifest and card follow her readings, not the 6 h interval
         self.landed = landed
+        #: seconds since a person's last question ended, node-wide
+        #: (`dispatch.question_quiet_s`): THE WAKE RULE
+        self.quiet = quiet
         self._state: dict[str, Any] | None = None
         self._walk = None
         self._back: list[Unit] = []
@@ -256,6 +271,9 @@ class ReadProducer:
             # taken on trust — the load the first reading wakes is another
             # run, and every turn deferred at `check` without a gate run
             # (2026-12-14, both sisters idle in query mode)
+            why = self._may_wake()
+            if why:
+                return why
             from . import step_create
             try:
                 load = step_create.load_in_force(self.server, self.model, self.vega_url,
@@ -296,6 +314,21 @@ class ReadProducer:
             return (f"her read gate FAILED on the describer's load {str(body.get('run_id'))[:23]}…: "
                     f"nothing is read (`louise hold collection show {self.name}`)")
         return None
+
+    def _may_wake(self) -> str | None:
+        """THE WAKE RULE (module docstring): None where the describer may be
+        woken now — WAKE_QUIET_S since a person's last question, node-wide;
+        else what it waits for, in plain words."""
+        quiet = self.quiet()
+        if quiet >= WAKE_QUIET_S:
+            return None
+        rule = (f"it is woken after {WAKE_QUIET_S / 60:.0f} minutes with no question, as waking it "
+                f"unloads the chat model a person would ask next")
+        if quiet <= 0.0:
+            return (f"waits: the describer is not loaded, and a person's question holds the node "
+                    f"(or when the last one ended could not be read); {rule}")
+        return (f"waits: the describer is not loaded, and the node's last question ended "
+                f"{quiet / 60:.0f} min ago; {rule}")
 
     def _mode_rule(self) -> str | None:
         """§3 and R6: None where the node's mode of use keeps the describer's
@@ -347,8 +380,17 @@ class ReadProducer:
             raise model_pass.Deferred(f"the describer's model file is {config[:19]}…, not her Codex's")
         try:
             if first:
-                load = step_create.load_in_force(self.server, self.model, self.vega_url,
-                                                 get=self.get, post=self.post)
+                wake = self._may_wake()
+                if wake:
+                    # not loaded since `blocked` (a question's chat took the
+                    # group): asked without waking it, deferred if gone
+                    try:
+                        load = self._load_now()
+                    except model_pass.Deferred as e:
+                        raise model_pass.Deferred(wake) from e
+                else:
+                    load = step_create.load_in_force(self.server, self.model, self.vega_url,
+                                                     get=self.get, post=self.post)
                 self._runs[load.run_id] = load
             else:
                 load = self._load_now()

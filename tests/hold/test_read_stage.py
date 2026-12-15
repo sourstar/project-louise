@@ -685,3 +685,62 @@ def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(isol
     before = time.time()
     _turn(_producer(stage))
     assert model_use.last_used()[("http://m", "describer")] >= before - 1, "a figure described is"
+
+
+# ---- THE WAKE RULE (operator, 2026-12-15, "A") --------------------------------
+# Every chat model shares the describer's concurrency group: waking it unloaded
+# the chat model and the next question waited 70–240 s. A describer not loaded
+# is woken only after WAKE_QUIET_S with no question anywhere on the node.
+
+def test_a_describer_not_loaded_is_not_woken_within_thirty_quiet_minutes(stage):
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    stage["warms"] = 0
+    quiet = {"s": 12 * 60.0}
+    stage["unloaded"] = True
+    p = _producer(stage, quiet=lambda: quiet["s"])
+    why = _turn(p)
+    assert why.startswith("waits: the describer is not loaded, and the node's last question "
+                          "ended 12 min ago") and "30 minutes" in why
+    assert stage["warms"] == 0 and _readings(stage) == [], "not woken, nothing read"
+    assert read_run.progress(stage["root"], NAME)["why"] == why, "said on her card"
+    quiet["s"] = read_stage.WAKE_QUIET_S
+    stage["unloaded"] = True
+    r = _turn(p)
+    assert stage["warms"] >= 1 and r.asked == 1 and len(_readings(stage)) == 1, "quiet: woken, read"
+
+
+def test_a_describer_already_loaded_is_read_whatever_the_quiet(stage):
+    """Reading a loaded describer unloads nothing: the rule is the wake's."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    stage["warms"] = 0
+    r = _turn(_producer(stage, quiet=lambda: 60.0))
+    assert r.asked == 1 and len(_readings(stage)) == 1
+    assert stage["warms"] == 0, "asked without the waking call"
+
+
+def test_a_describer_gone_by_the_turn_s_check_is_not_woken_and_nothing_is_written(stage):
+    """Loaded when `blocked` asked, unloaded by a question's chat before the
+    turn's first check: the check asks without waking and defers."""
+    stage["src"].put(1, [("met:1", [_jpeg(3)])])
+    _gate(stage)
+    stage["warms"] = 0
+    real, n = stage["get"], {"loads": 0}
+
+    def get(url, timeout=None, params=None):
+        if url.endswith("/vega/loads"):
+            n["loads"] += 1
+            if n["loads"] > 1:
+                return SimpleNamespace(status_code=404, json=lambda: {})
+        return real(url, timeout=timeout, params=params)
+    stage["get"] = get
+    r = _turn(_producer(stage, quiet=lambda: 0.0))
+    assert "the describer is not loaded, and a person's question holds the node" in r.deferred
+    assert stage["warms"] == 0 and _readings(stage) == []
+
+
+def test_the_worker_gives_the_reader_the_node_s_quiet():
+    import inspect
+    from app import worker
+    assert "quiet=dispatch.question_quiet_s" in inspect.getsource(worker._sync_model_pass)
