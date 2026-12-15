@@ -30,7 +30,7 @@
      browser that will open a microphone for this page. #}
   <div class="q-row">
   <textarea id="q" rows="2" placeholder="Ask across every collection in scope… Ctrl/Cmd+Enter to ask"
-    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();askOrAbort()}"></textarea>
+    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();askNew()}"></textarea>
   {% if voice.input.available %}
   <button id="mic" class="voice-btn" type="button" hidden aria-pressed="false" aria-label="speak the question"
           title="speak the question"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none"
@@ -711,7 +711,11 @@ function askButton(){
 }
 // Ask: a new question. Follow up: the same, with the conversation before it.
 // Hands-free speech keeps the conversation (the voice script calls go()).
-function askOrAbort(){if(asking)return abortAsk(); newConversation(); return go()}
+// Ask is a new question standing alone (the conversation forgotten). The
+// button is Abort while a question runs; Ctrl/Cmd+Enter is always Ask, so a
+// question typed over a running one replaces it (`replaces`), never aborts it.
+function askNew(){newConversation(); return go()}
+function askOrAbort(){return asking?abortAsk():askNew()}
 function followUp(){if(!asking)return go()}
 convoButton();                                // the buttons stand above this script
 async function running(fn){
