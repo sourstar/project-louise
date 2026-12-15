@@ -382,3 +382,23 @@ VEGA tag form `image` (09's tag section).
   `figures.input` admits `bicubic` and `grid`). Tests:
   tests/hold/test_figure_input.py (31), one in
   tests/hold/test_calibration_figures.py. Amended: 09 §9.3 `figures`.
+- 2026-12-15, the figure CPU twin (München's step 3). Three findings:
+  (1) The CPU engine (`louise-cpu-llama-cpp-ea2417d91dcc`, 2026-11-06)
+  predates v520/engine/0060. Handed Images, it would embed the instruction
+  and the media marker alone: one vector for every figure, reproducibly. So
+  `cpu-reference` would have KEPT 32 copies of "passage: " as the figures
+  reference. Guard: `calibration.ignored_inputs` (different inputs all
+  answered by one vector, byte for byte) refuses in `cpu_reference.obtain`
+  (`InputsIgnored`, handled as `NotReproducible`: nothing kept, exit 1), in
+  `build_figure_member` (create) and in the gate. The CPU twin of
+  bec12474de55, with the figures series, is the operator's A/B/C.
+  (2) The CPU reference journal's `_digest` took only JSON, so the figures
+  role raised TypeError on its first window. A figure is now digested as
+  its text and its PNG's sha256.
+  (3) The `-figures` entry cannot keep `context_on_demand` (llama.cpp:
+  "--context-on-demand does not support speculative decoding or a
+  multimodal projector yet"). München removed it from that entry only. The
+  gate reads the option from the run (`embedder.on_demand`), so the figure
+  run is gated without fresh contexts (statement version 5), and the keeper
+  counts the figure load with its context. Tests:
+  tests/hold/test_ignored_inputs.py (7).

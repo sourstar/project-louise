@@ -158,7 +158,13 @@ def journal_in(d: Path, *, run_id: str, set_id: str) -> Path:
 
 
 def _digest(text: Any) -> str:
-    # a text, or a pair space's item: the journal answers only the same input
+    # a text, or a pair space's item: the journal answers only the same input.
+    # A FIGURE (vega.tag.Image, the figures role, 2026-12-15) is its text and
+    # its PNG's bytes: JSON has no bytes, and the first window of the figures
+    # role raised TypeError here before a single answer was journalled
+    png = getattr(text, "png", None)
+    if isinstance(png, (bytes, bytearray)):
+        text = {"image": hashlib.sha256(bytes(png)).hexdigest(), "text": text.text}
     return hashlib.sha256(json.dumps(text, ensure_ascii=False, sort_keys=True)
                           .encode("utf-8")).hexdigest()
 
@@ -218,6 +224,13 @@ def embed_resumable_in(d: Path, role: str, *, run_id: str, set_id: str,
 
 class NotReproducible(Exception):
     """The twin did not give back its own bytes: nothing is kept."""
+
+
+class InputsIgnored(NotReproducible):
+    """The twin answered every item of the set with one vector: it did not
+    read its inputs (`calibration.ignored_inputs`; an engine without the
+    image path handed figures). Nothing is kept, as for a twin that does not
+    reproduce itself, and every caller handles it the same way."""
 
 
 @dataclass(frozen=True)
@@ -306,6 +319,7 @@ def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str
     answers now, `run` its object (driver, engine, weights). `again` makes
     them anew."""
     from . import fingerprint
+    from .calibration import ignored_inputs
     from .embedder import reproduces
     say = say or (lambda line: None)
     if again:
@@ -337,6 +351,11 @@ def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str
     if not reproduces(first, back):
         raise NotReproducible(f"{role}: the CPU twin did not give back its own bytes "
                               f"(invariant 12): nothing is kept")
+    if ignored_inputs(texts, vectors):
+        raise InputsIgnored(f"{role}: the CPU twin answered the {len(texts)} items of the "
+                            f"set with one vector: it did not read them (for figures, an "
+                            f"engine without the image path, v520/engine/0060): nothing "
+                            f"is kept")
     path = write_in(d, role, run_id=run_id, run=run, set_id=set_id, vectors=vectors)
     journal_in(d, run_id=run_id, set_id=set_id).unlink(missing_ok=True)
     return Obtained(vectors, run_id, run, "computed", path)

@@ -27,7 +27,7 @@
 #
 #   source deploy/engine-swap/undo.sh
 #   undo_init /mnt/…/state/engine-swap      # exit 2 if an earlier swap there was never undone
-#   cp -a "$PKG" "$BAK"; undo_push "rm -rf '$PKG' && cp -a '$BAK' '$PKG'"
+#   undo_save_package "$PKG" "$BAK"          # put back IN PLACE, run/ kept (below)
 #   # Ask on hold, never the web stopped (operator, 2026-12-06: TrueNAS read the app
 #   # "crashed" while the web was stopped; app/ask_hold.py): questions wait, pages stay up
 #   # (`louise` is not on the web container's PATH: `python -m app.louise`)
@@ -85,6 +85,42 @@ undo_push() {
 
 undo_commit() {
     rm -f "$(_undo_log)"
+}
+
+# A VeGa PACKAGE IS PUT BACK IN PLACE (München, 2026-12-15). The line this
+# header used to show, `rm -rf '$PKG' && cp -a '$BAK' '$PKG'`, REPLACES the
+# package directory, `run/` with it: the receipts service (louise-vega) has
+# `run/` bind-mounted, its mount stays on the deleted inode, the wrapper's
+# new socket is one it cannot see, and every receipt fails — HTTP 500 at
+# 11:55–12:07Z and again near 12:44Z, searches without their vector legs,
+# gates deferred. A package is saved and restored the way
+# deploy/vega/stage/build_vega_package.sh rebuilds it: everything but
+# `run/` (that inode), `neo-cache/` and `file-digests.json` (the wrapper's
+# caches, true of the files they name whatever the package holds), inside
+# the same directory. rsync -a --delete --exclude=/run/ does the same where
+# rsync is installed (the node's hand fix); find and cp are everywhere.
+_UNDO_PKG_KEEP=(run neo-cache file-digests.json)
+
+_undo_pkg_not_kept() {
+    local k
+    for k in "${_UNDO_PKG_KEEP[@]}"; do printf ' ! -name %q' "$k"; done
+}
+
+undo_save_package() {
+    local pkg=${1:?undo_save_package: the package directory}
+    local bak=${2:?undo_save_package: a backup directory}
+    [[ -d $pkg ]] || { echo "undo: no package at $pkg" >&2; return 1; }
+    rm -rf "$bak"
+    mkdir -p "$bak"
+    local not_kept=() k
+    for k in "${_UNDO_PKG_KEEP[@]}"; do not_kept+=(! -name "$k"); done
+    find "$pkg" -mindepth 1 -maxdepth 1 "${not_kept[@]}" -exec cp -a {} "$bak"/ \;
+    local q_pkg q_bak
+    printf -v q_pkg '%q' "$pkg"
+    printf -v q_bak '%q' "$bak"
+    # refused, and kept for the next replay, when either directory is gone:
+    # an empty restore would leave a package of nothing but its caches
+    undo_push "test -d $q_bak && test -d $q_pkg && find $q_pkg -mindepth 1 -maxdepth 1$(_undo_pkg_not_kept) -exec rm -rf {} + && cp -a $q_bak/. $q_pkg/"
 }
 
 # A child a stop reaches at once: bash runs a trap only between commands, so
