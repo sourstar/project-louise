@@ -36,7 +36,10 @@ Normattiva runs it, its document prefix included. It replaces 2026-09-18's
 Not touched: a held collection keeps its encoder; a re-creation keeps its
 predecessor's space, a sister and a step-sister their source's; an
 annotations collection has none; a deposit collection's is `[deposit]`'s
-(02 §2.9).
+(02 §2.9). A re-creation whose recipe states no space takes this default
+too (amended 2026-12-15, D7) and is held to its predecessor's space by
+`recreate.refusal`: it goes on only where this IS that space, or that space
+with the figures side added (A1m).
 
 Kept as a Python literal, not a file: it ships in the release, which is
 what fixes it (`tests/hold/test_default_space.py` holds it to the legal
