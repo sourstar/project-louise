@@ -686,7 +686,13 @@ time: a collection file that names no `[encoder]` is refused (07 §7.8).
 A held collection keeps its encoder; a re-creation keeps its
 predecessor's space, a sister and a step-sister their source's; an
 annotations collection has none; a deposit collection's is the
-platform's `[deposit]` (§2.9).
+platform's `[deposit]` (§2.9). A re-creation whose recipe states no
+`space` takes the default too (*amended 2026-12-15*, D7 of
+docs/notes/figure-embeddings.md), and is refused in words unless the
+default IS its predecessor's space — or that space with the figures side
+the default adds where the records carry figures (A1m): the predecessor's
+text vectors are then carried and only its figures embedded, with nothing
+typed (RULE 2).
 
 **The encoder must be obtainable, and stay so.** A space is a function,
 and a function nobody can run is a function nobody can check: every gate

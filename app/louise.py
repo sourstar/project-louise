@@ -696,8 +696,9 @@ def preflight_create(recipe: dict, platform_image: str | None) -> str:
 
 def _default_space(recipe: dict, *, say) -> bool:
     """THE DEFAULT ENCODER (02 §2.4, 06 §6.6, amended 2026-11-29;
-    app/hold/default_space.py): give a case A recipe that states no space
-    Nemotron's — and say so. A creation default only: the Codex and the
+    app/hold/default_space.py): give a case A or case F recipe that states
+    no space Nemotron's — and say so (a re-creation's is then held to its
+    predecessor's space, `recreate.refusal`). A creation default only: the Codex and the
     file name it from then on, and a file naming no `[encoder]` is still
     refused at load (07 §7.8)."""
     note = default_space.apply(recipe)
@@ -975,9 +976,14 @@ def cmd_collection_new(a) -> int:
     recipe = _recipe(a.recipe)
     re_create = bool(getattr(a, "re_create", False))
     space_from = getattr(a, "space_from", None)
-    # THE DEFAULT ENCODER, case A only (02 §2.4, amended 2026-11-29): a
-    # re-creation keeps its predecessor's space, a copy takes the held one's
-    defaulted = not re_create and not space_from and _default_space(recipe, say=say)
+    # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29), where the recipe
+    # states no space: case A's, and case F's too (amended 2026-12-15, D7) — a
+    # re-creation KEEPS its predecessor's space, so a defaulted one is held
+    # to it (`recreate.refusal`, in words) and goes on only where the default
+    # IS that space, with the figures side D8 adds where its records carry
+    # figures (A1m: gutenberg-nemo, made by the default, re-created with
+    # figures and nothing typed, RULE 2). A copy takes the held one's
+    defaulted = not space_from and _default_space(recipe, say=say)
     given = copy.deepcopy(recipe)
     source = None
     if space_from and re_create:
@@ -1060,7 +1066,8 @@ def cmd_collection_new(a) -> int:
     existing = dry_codex = None
     changed: list[str] = []
     if re_create:
-        existing, dry_codex, changed = _recreate_check(a, run, recipe, pred, kept, interim)
+        existing, dry_codex, changed = _recreate_check(a, run, recipe, pred, kept, interim,
+                                                       defaulted=defaulted)
     else:
         a.platform_image = preflight_create(recipe, a.platform_image)
         try:
@@ -2344,8 +2351,11 @@ def _new_dry_run(a, run, recipe: dict, pred, dry, changed: list[str], existing, 
         out(f"  differs     {', '.join(changed) or 'nothing'}"
             + (" (the engine alone, as expected)" if changed and not other else
                f" — NOT the engine alone: {', '.join(other)}; read them before the run" if other else ""))
-        out(f"  space_id    {dry.space_id} kept"
-            + (f" ({a.name}'s)" if pred is not None and pred.space_id == dry.space_id else ""))
+        added = pred is not None and pred.space_id != dry.space_id
+        out(f"  space_id    {dry.space_id} " + (
+            f"{a.name}'s text space {pred.space_id[:23]}… with a figures side added: its text vectors "
+            f"are carried, then only the figures embedded (A1m)" if added else
+            f"kept" + (f" ({a.name}'s)" if pred is not None else "")))
         target = existing[0] if existing else interim
         carried = run.done("carry")
         if carried is not None:
@@ -2489,7 +2499,7 @@ def _recreate_predecessor(root, name: str, run):
     return held, kept
 
 
-def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
+def _recreate_check(a, run, recipe: dict, pred, kept, interim: str, *, defaulted: bool = False):
     """Case F's step 2, before anything is measured: the platform image the
     records were built with (the recipe's, the flag's, else the
     predecessor's — another image is other records); the recipe held to the
@@ -2517,9 +2527,12 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
         why = recreate.refusal(a.name, pred, dry,
                                vectorless=bool(new_records) and recreate.vectorless_write_free(a.root, a.name))
         if why:
-            raise CodexError(f"--re-create {a.name}: {why}. Nothing was measured")
+            raise CodexError(f"--re-create {a.name}: {why}. Nothing was measured" + (
+                f". The recipe states no [space], so it took the platform's default ({default_space.NAME}): "
+                f"state {a.name}'s own [space] in it" if defaulted and recreate.differences(pred, dry)["space"]
+                else ""))
         changed = recreate.differences(pred, dry)["changed"]
-    elif dry.space_id != was.get("space_id"):
+    elif not recreate.same_text_space(was.get("space_id"), dry):
         raise CodexError(f"--re-create {a.name}: the recipe's space {dry.space_id[:23]}… is not the one "
                          f"this run re-creates, {str(was.get('space_id'))[:23]}…")
     else:
@@ -2542,6 +2555,8 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
             raise CodexError(f"{existing[0]} exists and is not the collection this recipe makes: "
                              f"{'; '.join(differs)}. Forget it and run `new --re-create` again")
     run.at("check", f"the space {dry.space_id[:23]}… "
+                    + (f"({a.name}'s text space with a figures side added, A1m) "
+                       if pred is not None and pred.space_id != dry.space_id else "")
                     + (f"is {a.name}'s and the records are NEW ({', '.join(new_records)}): {a.name} holds no "
                        f"vector, so they are built again from its origin" if new_records else
                        f"and the records are {a.name}'s")

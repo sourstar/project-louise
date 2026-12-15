@@ -198,14 +198,40 @@ def differences(pred: Codex, new: Codex) -> dict[str, list[str]]:
     from .carry import space_differences
     from .seed import record_differences
     space = space_differences(pred, new)
-    if pred.space_id != new.space_id and not space:
-        space = ["layers (their chunkers, parameters, rules or input forms)"]
+    if not space and not same_text_space(pred.space_id, new):
+        pf, nf = getattr(pred.space, "figures", None), getattr(new.space, "figures", None)
+        if pf is not None and (nf is None or pf.in_space_id() != nf.in_space_id()):
+            space = ["figures (the projector or the input rule its figure vectors were made with)"]
+        else:
+            space = ["layers (their chunkers, parameters, rules or input forms)"]
     a, b = pred.to_dict(), new.to_dict()
     for d in (a, b):
         d.pop("descriptive", None)
     changed = [p for p in _paths(a, b, "", 3) if not any(p == c or p.startswith(c + ".")
                                                          for c in _COMPUTED)]
     return {"space": space, "records": record_differences(pred, new), "changed": changed}
+
+
+def text_space_id(c: Codex) -> str | None:
+    """`c`'s `space_id` without its figures side (A1m, docs/notes/figure-
+    embeddings.md D7): the space its DOCUMENT vectors are of. Its own where it
+    has no figures side."""
+    from dataclasses import replace
+    sp = c.space
+    if sp is None or getattr(sp, "figures", None) is None:
+        return c.space_id
+    return c._space_id_of(replace(sp, figures=None))
+
+
+def same_text_space(pred_space_id: str | None, new: Codex) -> bool:
+    """Whether a predecessor in `pred_space_id` keeps its vectors in `new`:
+    the same space, or `new` is that space with a figures side ADDED (A1m —
+    the side makes figure vectors and no document vector, so the text vectors
+    cross and only the figures are embedded; D7's four re-creations). Never
+    the other way: a side removed or changed leaves the predecessor's figure
+    vectors another function's. The query instruction is not admitted here
+    (A1f is `space_differences`' to name)."""
+    return pred_space_id is not None and pred_space_id in (new.space_id, text_space_id(new))
 
 
 def refusal(pred_name: str, pred: Codex, new: Codex, *, vectorless: bool = False) -> str | None:

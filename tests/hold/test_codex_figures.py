@@ -189,3 +189,43 @@ def test_a1m_a_carry_into_the_same_space_with_figures_finds_no_difference():
     sixteen = cx.from_dict(_v16())
     assert carry.space_differences(eleven, sixteen) == [], \
         "the text function is the same: its vectors cross, then only figures are embedded"
+
+
+# ---- case F: a re-creation that adds the figures side (D7, 2026-12-15) ----
+# gutenberg-nemo, made by the default before D8 and holding 4.8 M text vectors:
+# `new --re-create` called the figures side "layers" and refused it, so D7's
+# route — carry the text, embed the figures — could not be taken.
+
+def test_a_re_creation_that_adds_the_figures_side_keeps_the_space():
+    from app.hold import recreate
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    sixteen = cx.from_dict(_v16())
+    d = recreate.differences(eleven, sixteen)
+    assert d["space"] == [] and "space.figures" in d["changed"], d
+    assert recreate.refusal("gutenberg-nemo", eleven, sixteen) is None
+    assert recreate.text_space_id(sixteen) == eleven.space_id
+    assert recreate.same_text_space(eleven.space_id, sixteen), "after the forget too (the run's record)"
+    assert recreate.same_text_space(sixteen.space_id, sixteen)
+
+
+def test_a_figures_side_removed_or_changed_is_named_and_refused():
+    from app.hold import recreate
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    sixteen = cx.from_dict(_v16())
+    other = cx.from_dict(_v16(projector="sha256:" + "77" * 32))
+    for pred, new in ((sixteen, eleven), (sixteen, other)):
+        assert recreate.differences(pred, new)["space"] == [
+            "figures (the projector or the input rule its figure vectors were made with)"]
+        assert "differs in figures" in recreate.refusal("c", pred, new)
+        assert not recreate.same_text_space(pred.space_id, new)
+
+
+def test_a_figures_side_added_with_other_layers_is_still_a_layers_difference():
+    from app.hold import recreate
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    d = _v16()
+    d["layers"] = [dict(d["layers"][0], chunker={**d["layers"][0]["chunker"], "version": 2})]
+    relayered = cx.from_dict(d)
+    assert recreate.differences(eleven, relayered)["space"] == [
+        "layers (their chunkers, parameters, rules or input forms)"]
+    assert not recreate.same_text_space(eleven.space_id, relayered)
