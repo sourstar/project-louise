@@ -46,6 +46,13 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    that engine has passed, every model and twin. Why: on 771df3f8b1a0 the worker's own EUR-Lex5 gate held
    `vega-nemotron-3-embed-1b--gate`, and the hand gate of Nemotron deferred (München). A swap or gate
    runbook starts with this step.
+   The node's own pause releases no lock: the worker keeps the writer of every collection it runs, in
+   every mode (`node pause`'s docstring, app/louise.py), and `hold embedder check` skips a member the
+   worker holds ("it gates it itself after a run change"). Acquire-only, the worker embeds nothing,
+   so it gates nothing either. Each such member is paused for the gate and resumed after it:
+   `louise node pause <collection>` for each one the check listed as skipped (each waits for the
+   worker to let go), the same `hold embedder check` again, then `louise node resume <collection>`
+   for each. On 771df3f8b1a0 the Nemotron gate skipped 7 of 14 this way (München, 2026-12-16).
 1. The new engine passes its gate, per collection and role, through the live
    packages: `hold embedder check` (as localai-bugs.md P6's gates did) — GPU
    SELF bit-exactness (three fresh loads, both orders, the contribution's
