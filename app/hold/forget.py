@@ -200,8 +200,7 @@ def read_through(root: Path, name: str) -> dict[str, int]:
     Normattiva on parser 10 reading through its source's link, and NeuRIS5
     the same; app/hold/carry.py `share_origin`). Only collections of the same
     plugin can hold this one's records, so only their manifests are read,
-    read-only, `LIMIT 1` per column: a forget is an operator's pass, once."""
-    import sqlite3
+    read-only, `LIMIT 1` per column and window (`stores_under`)."""
     from . import collection as col
     from .rename import PATH_COLUMNS
     root = Path(root)
@@ -220,16 +219,80 @@ def read_through(root: Path, name: str) -> dict[str, int]:
                 continue
         except (CodexError, FileNotFoundError, OSError, AttributeError):
             continue
-        con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60)
-        try:
-            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            hits = sum(1 for t, c in PATH_COLUMNS if t in tables and con.execute(
-                f"SELECT 1 FROM {t} WHERE instr({c}, ?) > 0 LIMIT 1", (prefix,)).fetchone())
-        finally:
-            con.close()
+        hits = sum(1 for t, c in PATH_COLUMNS if stores_under(manifest, t, c, prefix))
         if hits:
             out[d.name] = hits
     return out
+
+
+#: Rows one query of `stores_under` reads: small enough that a hit stops the
+#: others within a window, large enough that a query's cost is the scan
+READ_THROUGH_WINDOW = 1_000_000
+# Two scalar subqueries, each a SEARCH of the rowid b-tree's end: one
+# `SELECT min(rowid), max(rowid)` loses SQLite's min/max shortcut and scans
+# the whole table (0.27 s on 4 M rows, minutes on wikipedia.next's 53 M).
+BOUNDS_SQL = "SELECT (SELECT min(rowid) FROM {table}), (SELECT max(rowid) FROM {table})"
+
+
+def stores_under(manifest: Path, table: str, column: str, prefix: str, *,
+                 threads: int | None = None, window: int | None = None) -> bool:
+    """Whether any row of `table` stores in `column` a path that contains
+    `prefix`: the same answer as one `instr(column, prefix) > 0 LIMIT 1`,
+    read in rowid windows on the node profile's threads, each on its own
+    read-only connection, the first hit ending the pass (München,
+    2026-12-16: one thread over wikipedia.next's ~53 M rows took 6 min
+    alone and 80+ min inside the worker, wikipedia's forget waiting on it).
+    No index answers `instr` (nor `documents.path` at all), so every row is
+    read; the windows only read them N at a time. The engineering rule's
+    "multi-threading is a must": sqlite3 releases the GIL inside its step,
+    and a window is one step. A table without rowid, one query, as before."""
+    import sqlite3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from app import parallel
+    con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                           (table,)).fetchone():
+            return False
+        try:
+            lo, hi = con.execute(BOUNDS_SQL.format(table=table)).fetchone()
+        except sqlite3.OperationalError:     # WITHOUT ROWID: one query
+            return con.execute(f"SELECT 1 FROM {table} WHERE instr({column}, ?) > 0 LIMIT 1",
+                               (prefix,)).fetchone() is not None
+    finally:
+        con.close()
+    if lo is None:
+        return False
+    step = max(1, int(window or READ_THROUGH_WINDOW))
+    starts = list(range(int(lo), int(hi) + 1, step))
+    found = threading.Event()
+    local = threading.local()
+    opened: list = []
+    lock = threading.Lock()
+
+    def one(start: int) -> bool:
+        if found.is_set():
+            return False
+        c = getattr(local, "con", None)
+        if c is None:
+            c = local.con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60,
+                                            check_same_thread=False)
+            with lock:
+                opened.append(c)
+        hit = c.execute(f"SELECT 1 FROM {table} WHERE rowid BETWEEN ? AND ? AND instr({column}, ?) > 0 "
+                        f"LIMIT 1", (start, start + step - 1, prefix)).fetchone() is not None
+        if hit:
+            found.set()
+        return hit
+
+    n = max(1, min(int(threads or parallel.processes()), len(starts)))
+    try:
+        with ThreadPoolExecutor(max_workers=n, thread_name_prefix="read-through") as pool:
+            return any(list(pool.map(one, starts)))
+    finally:
+        for c in opened:
+            c.close()
 
 
 def corpus_size(path: Path, budget_s: float = CORPUS_SIZE_S) -> tuple[int, bool]:

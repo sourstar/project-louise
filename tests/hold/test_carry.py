@@ -2185,3 +2185,45 @@ def test_a_seeded_part_s_tokens_follow_her_own_space_s_ctx():
     assert seed.part_differences(mine, want, 8192) == ["lang=ar/1: tokens 32764 != chunks × ctx 32768"]
     other = {k: P(**{**vars(v), "chunks": 5, "tokens": 5 * 8191}) for k, v in mine.items()}
     assert seed.part_differences(other, want, 8191) == ["lang=ar/1: chunks 5 != 4"]
+
+
+def test_stores_under_answers_as_one_scan_over_every_window(tmp_path):
+    """München, 2026-12-17: wikipedia's forget waited 80+ min on one thread
+    reading wikipedia.next's ~53 M paths. The windows read them N at a time
+    and answer as the one `instr` query did: a hit in the last window, the
+    first, a middle one, none; a gap in the rowids; an empty table; a path
+    that holds the prefix past its start; a table that is not there."""
+    import sqlite3
+    from app.hold import forget
+    m = tmp_path / "manifest.sqlite"
+    con = sqlite3.connect(m)
+    con.execute("CREATE TABLE documents (path TEXT NOT NULL)")
+    con.execute("CREATE TABLE fetch_files (local_path TEXT)")
+    con.executemany("INSERT INTO documents(rowid, path) VALUES(?, ?)",
+                    [(i, f"/r/self/origin/{i}") for i in [*range(1, 40), *range(1000, 1010)]])
+    con.commit()
+    prefix = "/r/old/"
+
+    def ask(**kw):
+        return forget.stores_under(m, "documents", "path", prefix, threads=4, window=3, **kw)
+    assert ask() is False
+    for rowid in (1, 20, 1009):
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/old/origin/{rowid}", rowid))
+        con.commit()
+        assert ask() is True, rowid
+        assert forget.stores_under(m, "documents", "path", prefix) is True, "the default window"
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/self/origin/{rowid}", rowid))
+        con.commit()
+    con.execute("UPDATE documents SET path='zip::/r/old/x' WHERE rowid=5")
+    con.commit()
+    assert ask() is True, "instr, as before: anywhere in the path"
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=3) is False
+    con.execute("INSERT INTO fetch_files(local_path) VALUES(NULL), ('/r/old/f')")
+    con.commit()
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=1) is True
+    assert forget.stores_under(m, "no_such_table", "path", prefix) is False
+    plan = " ".join(str(r[-1]) for r in con.execute(
+        "EXPLAIN QUERY PLAN " + forget.BOUNDS_SQL.format(table="documents")))
+    assert "SCAN documents" not in plan and "SEARCH documents" in plan, \
+        f"the window bounds read the b-tree's two ends, never the table: {plan}"
+    con.close()
