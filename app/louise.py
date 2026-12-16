@@ -2681,6 +2681,11 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
         need, free = recreate.room(root, a.name, name, parts=recreate.RECREATE_PARTS)
         if free < need:
             raise CodexError(recreate.no_room(a.name, name, need, free))
+        # the licence ack first: seeding the parts builds the new one's
+        # snapshot, which a yellow- or red-class collection refuses with no
+        # ack (invariant 9; München, 2026-12-16: louvre.next refused at 6/9
+        # with louvre's own ack of the very terms not yet carried)
+        ack = recreate.carry_ack(root, a.name, name, codex)
         parts = recreate.seed_parts(root, a.name, name, now=_utc_now(), log=say)
         origin = recreate.share_origin(root, a.name, name)
         local = rec.local_collection(root, a.name, pred)
@@ -2728,7 +2733,10 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
         out = carry_mod.carry(root, a.name, name, copy=True, apply=True, unembedded=vectorless, log=say)
         proof = recreate.prove_copy(root, a.name, name, vectors=not vectorless,
                                     dropped=(out.get("done") or {}).get("dropped") or ())
-        ack = recreate.carry_ack(root, a.name, name, codex)
+        # again after the copy, which writes the new one's state: "present"
+        # when it is still there, carried again when it is not
+        again = recreate.carry_ack(root, a.name, name, codex)
+        ack = ack if again == "present" else again
         run.record("carry", {
             "from": {"name": a.name, "collection_id": pred.collection_id}, "parts": parts,
             "origin": origin, "sample": checked, "carried": out.get("done"),
