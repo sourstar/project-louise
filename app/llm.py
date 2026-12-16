@@ -841,9 +841,16 @@ _RESTRICT_SYSTEM = (
     "is not such an instruction ('Russian novels', 'German history', 'Latin grammar' "
     "are topics), and neither is the language the query itself is written in, nor the "
     "language of the answer. Also name the language the query itself is written in. "
+    # A NAME IS WRITTEN IN NO LANGUAGE (operator, 2026-12-16: "a query with
+    # only the name of a painter cannot decide the language of the summary
+    # using the painter's nationality"): "Caravaggio" read as Italian made
+    # the AI summary Italian; empty, the reader's default language answers
+    # (`language_plan.answer_default`)
+    "A query that is only a name or names (a person, a place, a work), with no word of any "
+    "language, is written in no language: its lang is empty, whatever country the name is from. "
     'Reply with ONLY JSON: {"phrase": "<the instruction copied verbatim from the query, '
     'or empty>", "only": [<ISO 639-1 codes it names>], "lang": "<ISO 639-1 code of the '
-    'language the query is written in>"}.'
+    'language the query is written in, or empty>"}.'
     # QWEN3'S OWN SWITCH, in the prompt. The node's chat model (Qwen3-8B on
     # LocalAI, 2026-10-09) ignores `chat_template_kwargs.enable_thinking`,
     # thinks first, and spent this call's whole token budget doing it: the
@@ -861,6 +868,8 @@ _RESTRICT_SHOTS = (
     ("poesia dell'Ottocento, solo testi in francese o spagnolo",
      {"phrase": "solo testi in francese o spagnolo", "only": ["fr", "es"], "lang": "it"}),
     ("explain the causes of scurvy, answer in Italian", {"phrase": "", "only": [], "lang": "en"}),
+    ("Caravaggio", {"phrase": "", "only": [], "lang": ""}),
+    ("i dipinti di Caravaggio", {"phrase": "", "only": [], "lang": "it"}),
 )
 #: room for the JSON (≈ 30 tokens) and for a short thought where a model
 #: thinks anyway; 120 was all thought on the node
