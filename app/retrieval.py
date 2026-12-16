@@ -1479,6 +1479,22 @@ def _legs_withheld(collection, partial: dict) -> list[dict]:
 #: own categories — what a work IS, not what it is about
 CLASSIFIED_PLUGINS = frozenset({"gutenberg"})
 
+#: WHAT KIND OF SOURCE a hit comes from, its tag on the page (operator,
+#: 2026-12-16: source-genre tags for the facts label, option A of "fact" /
+#: genre / none). A word for the SOURCE, never a verdict on the text: no
+#: record states "this is a fact", so no page says it; what a collection IS
+#: — an encyclopedia, research papers, law, artworks, structured data — its
+#: plugin states once, for every record it holds. A plugin missing here
+#: (a library of mixed works, a person's own deposit) has no genre tag: a
+#: gutenberg work is tagged by its own record (`work_verdict`) or not at all.
+SOURCE_GENRE = {
+    "wikipedia": "encyclopedia",
+    "pubmed": "research",
+    "eurlex": "law", "normattiva": "law", "neuris": "law", "legi": "law",
+    "met": "artwork", "louvre": "artwork",
+    "wikidata": "data",
+}
+
 
 def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
     """Attaches title/authors/lang to each hit and, in 'lazy' embed_mode,
@@ -1511,8 +1527,11 @@ def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
                 verdict = work_verdict(one)
                 if verdict:
                     one["work"] = verdict
+    genre = SOURCE_GENRE.get(collection.plugin)
     for h in hits:
         h.update(meta.get(h["book_id"], {}))
+        if genre:
+            h["genre"] = genre
         h.pop("rrf", None)
         h.pop(MATCHED, None)        # the search's own bookkeeping, never a field
         h.pop(HEAD, None)
