@@ -40,6 +40,12 @@ five `louise-python*` engines with their `vega-louise-python*` wrappers
 (20.8 GB). The operator had them deleted the same day.
 
 A swap (a new engine or wrapper in place of an old one) ends like this:
+0. **Nothing embeds while a new engine is qualified** (operator, 2026-12-16: "From now on, when you
+   have to qualify a new engine, all the embeddings are put in pause"). Before the first gate, the node
+   goes to `louise node pause --acquire-only`. It resumes (`louise node resume`) only when EVERY gate of
+   that engine has passed, every model and twin. Why: on 771df3f8b1a0 the worker's own EUR-Lex5 gate held
+   `vega-nemotron-3-embed-1b--gate`, and the hand gate of Nemotron deferred (München). A swap or gate
+   runbook starts with this step.
 1. The new engine passes its gate, per collection and role, through the live
    packages: `hold embedder check` (as localai-bugs.md P6's gates did) — GPU
    SELF bit-exactness (three fresh loads, both orders, the contribution's

@@ -701,4 +701,6 @@ applies the 80 inner patches and gives the same `ggml/src/ggml-cpu` and `ggml-ba
 variants' digest and the compile step's agree (`ce1c79f4…` for the 80), and the compile step refuses another or a
 missing one. With `llama-embedding` and the patched libraries, bge-m3 F16 (`--pooling cls -c 512`): the patched
 `zen4` variant embeds (exit 0), the unpatched one exits 139 at the frame above. Not done here: the image builds,
-the twins' gates (a new engine name: invariant 12). Swapping engines needs the operator's own word.
+the twins' gates (a new engine name: invariant 12), run with the node in `node pause --acquire-only` until every
+one has passed (approved-encoders.md, swap step 0, operator 2026-12-16). Swapping engines needs the operator's
+own word.
