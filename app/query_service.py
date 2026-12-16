@@ -43,10 +43,11 @@ def withheld_reason(collection) -> str | None:
     answered queries. `app/licensing.py` is THE resolution; this only
     reads it.
     """
-    # NO MANIFEST YET: nothing to search, and the web makes none
-    # (`db.never_make_manifests`, München 2026-12-16) — a sister being made
-    # is left out and said so, never opened as an empty manifest
-    if not Path(collection.manifest_path).exists():
+    # NO MANIFEST YET, in a process that makes none (the web,
+    # `db.never_make_manifests`, München 2026-12-16): a sister being made is
+    # left out and said so, never opened as an empty manifest. A process
+    # that makes manifests (the worker, the CLI) makes it, as before
+    if not db.makes_manifests() and not Path(collection.manifest_path).exists():
         return ("being made: no manifest yet (a sister's make carries one in, or the worker makes "
                 "it when it holds the collection)")
     from . import licensing

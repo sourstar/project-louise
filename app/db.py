@@ -447,6 +447,11 @@ def never_make_manifests() -> None:
     _MAKES_MANIFESTS = False
 
 
+def makes_manifests() -> bool:
+    """Whether `connect` makes a missing manifest in this process."""
+    return _MAKES_MANIFESTS
+
+
 def unreadable(e: BaseException) -> str | None:
     """Why a manifest that raised `e` on opening cannot be used, or None for
     what is not the file's fault: a lock or a busy file waits — deferral is
