@@ -792,3 +792,22 @@ def test_a_recipe_with_no_space_takes_the_default_and_is_held_to_the_predecessor
     assert "the recipe's space is not old's" in said and "encoder.weights" in said
     assert "states no [space], so it took the platform's default (Nemotron): state old's own [space]" in said
     assert steps["order"] == [] and not (root / "old.next").exists()
+
+
+def test_the_licence_ack_is_carried_before_the_parts_are_seeded(held, steps, tmp_path, monkeypatch):
+    """München, 2026-12-16: louvre.next (yellow-class) refused at 6/9 —
+    seeding its parts builds its snapshot, which refuses a collection with no
+    ack (invariant 9), and louvre's own ack of the very terms was carried only
+    after. Carried first now; again after the copy, which writes the new one's
+    state, and the run keeps what the first said when the second finds it
+    present."""
+    root, _old, _chunks = held
+    order: list = []
+    real_seed = recreate.seed_parts
+    monkeypatch.setattr(recreate, "seed_parts", lambda *a, **k: order.append("seed") or real_seed(*a, **k))
+    said = iter(["carried", "present"])
+    monkeypatch.setattr(recreate, "carry_ack", lambda *a, **k: order.append("ack") or next(said))
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
+    assert order == ["ack", "seed", "ack"]
+    kept = json.loads(wf.progress_path("old").read_text())["steps"]["carry"]["result"]
+    assert kept["ack"] == "carried"
