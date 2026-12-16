@@ -58,6 +58,7 @@ standard library; the venv holds grpcio and protobuf (requirements.txt).
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -1585,6 +1586,14 @@ class Loaded:
     #: (`Gate._loads_tell`)
     model: str = ""
     since_ms: int = 0
+    #: the load carries a projector (`${WEIGHTS:MMProj}` among its second
+    #: files, so in its weights digest): it embeds the `image` form
+    #: (docs/notes/figure-embeddings.md D4)
+    images: bool = False
+
+
+#: the second file a load embeds images with (09 §9.3 `space.figures`)
+PROJECTOR = loadopts.second_file_placeholder("MMProj")
 
 
 class PassCount:
@@ -1988,7 +1997,8 @@ class Gate:
                                    if self.cfg.cuts == TOKENIZER and embedder else (None, False))
             self.loaded = Loaded(run_id, run, declares_pairs(canon.options.get("Options")),
                                  self.child.pid, context_size, specials, token_ids,
-                                 self.environ.get(MODEL_NAME_ENV, ""), int(time.time() * 1000))
+                                 self.environ.get(MODEL_NAME_ENV, ""), int(time.time() * 1000),
+                                 PROJECTOR in canon.files)
             self._load_canon = canon                 # what a repeated LoadModel is compared with
             ubatch = load_ubatch(canon, nbatch) if embedder else 0
             self.passes = PassCount(run_id, run, ubatch) if ubatch else None
@@ -2409,6 +2419,9 @@ class Gate:
             raise Refusal("INVALID_ARGUMENT", "VeGa: the request is not a PredictOptions") from None
         if len(req.EmbeddingTokens):
             raise Refusal("INVALID_ARGUMENT", "VeGa: token ids carry no tag; send the tagged text")
+        if any(len(getattr(req, f, ())) for f in ("Images", "Videos", "Audios")):
+            raise Refusal("INVALID_ARGUMENT", "VeGa: media beside the tag are named by no digest; "
+                                              "an image travels inside its tag (the image form)")
         if vtag.is_batch(req.Embeddings):
             return self._batch(state, req, forward, call)
         answer, result, receipt, tell_now = self._one(state, req, forward, call)
@@ -2500,11 +2513,24 @@ class Gate:
                               f"VeGa: a text pair, to {self.backend.name} loaded without "
                               f"{PAIRS_OPTION}; a pair is never flattened into one string")
             req.Embeddings = vtag.backend_pair(*content)
+        elif form == vtag.IMAGE:
+            # THE IMAGE FORM: its bytes were checked against their SHA-256 by
+            # the parse; the engine puts the image after the text
+            if not state.images:
+                raise Refusal("INVALID_ARGUMENT",
+                              f"VeGa: an image, to {self.backend.name} loaded without a projector "
+                              f"(MMProj); an image is embedded only by a load whose weights "
+                              f"digest names one")
+            if vtag.PAIR_MARK in content.text:
+                raise Refusal("INVALID_ARGUMENT", f"VeGa: a text carries the pair marker "
+                                                  f"{vtag.PAIR_MARK!r}, which only VeGa writes")
+            req.Embeddings = content.text
+            req.Images.append(base64.b64encode(content.png).decode("ascii"))
         elif vtag.PAIR_MARK in content:
             raise Refusal("INVALID_ARGUMENT", f"VeGa: a text carries the pair marker "
                                               f"{vtag.PAIR_MARK!r}, which only VeGa writes")
         asked = req.SerializeToString()              # before the cut: the redo starts here
-        if form != vtag.PAIR:
+        if form == vtag.TEXT:
             self._shape(req, content, cut)
         # the call, counted against the load's keep (`KeepCount`)
         count = self.keeps if self.keeps is not None and self.keeps.run_id == state.run_id else None

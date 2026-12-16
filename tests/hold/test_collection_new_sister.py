@@ -107,6 +107,27 @@ def test_a_sister_is_derived_into_the_held_space_and_carries_records_index_and_n
     assert card["order"] == [("cpu-reference", "sis"), ("gate", "sis")]
 
 
+def test_no_gate_stops_after_the_cpu_reference_and_the_next_new_gates(pair, card, capsys):
+    """Operator, 2026-12-16: a CPU twin is qualified at night beside
+    embedding, a new engine's card gate with the node acquire-only.
+    `--no-gate` ends `new` after its cpu-reference (recorded, the gate not);
+    the next `new` takes the reference again and gates."""
+    from app import node_state
+    from app.hold import workflow as wf
+    root, old, _ = pair
+    _ready(root, old, card)
+    assert _new(root, "--no-gate") == 0
+    assert card["order"] == [("cpu-reference", "sis")], "no gate"
+    assert "stopped after cpu-reference (--no-gate)" in capsys.readouterr().err
+    steps = json.loads(wf.progress_path("sis").read_text())["steps"]
+    assert "cpu-reference" in steps and "gate" not in steps
+    assert "sis" not in node_state.paused_collections(), "resumed, as after a gate"
+    card["order"].clear()
+    assert _new(root) == 0
+    assert card["order"] == [("cpu-reference", "sis"), ("gate", "sis")]
+    assert "gate" in json.loads(wf.progress_path("sis").read_text())["steps"]
+
+
 def test_the_dry_run_names_case_j_and_makes_nothing(pair, card, capsys):
     root, old, _ = pair
     _ready(root, old, card)
@@ -531,6 +552,48 @@ def test_a_boot_between_her_make_and_her_carry_leaves_both_and_her_carry_shares(
     assert _new_enc(root) == 0
     assert text_index.placement(root, "sis")["dir"] == "old/index" and text_index.placement(root, "old") is None
     assert (g / "seg.store").read_bytes() == b"the index"
+
+
+def test_her_manifest_held_open_refuses_her_carry_before_her_parts_are_seeded(pair, card, monkeypatch,
+                                                                              capsys):
+    """München, 2026-12-16 (wikipedia-nemo): an empty manifest made for her
+    after her make (by the web, app/db.py `never_make_manifests`) and held
+    open refused her carry at its removal — after 34 minutes of seeding her
+    parts. Refused now right after the carry's locks, nothing seeded; the
+    dry run of the rerun names it; once nothing holds it, the rerun carries
+    as before and the empty manifest goes."""
+    from app import db
+    from app.hold import recreate
+    root, old, _ = pair
+    _, n = _ready(root, old, card)
+    real = louise._whole_quota
+
+    def cut():
+        raise CodexError("the process is stopped here, after the make")
+    monkeypatch.setattr(louise, "_whole_quota", cut)
+    assert _new(root) != 0
+    held = db.connect(_local(root, "sis"))                  # the stray, kept open
+    seeded = []
+    real_seed = recreate.seed_parts
+    monkeypatch.setattr(recreate, "seed_parts", lambda *a, **k: seeded.append(a) or real_seed(*a, **k))
+    monkeypatch.setattr(louise, "_whole_quota", real)
+    try:
+        capsys.readouterr()
+        assert _new(root) != 0
+        err = capsys.readouterr().err
+        assert "held open by another process" in err and "louise node stop" in err, err
+        assert seeded == [], "refused before her parts were seeded"
+        assert _new(root, "--dry-run") == 0
+        assert "her manifest" in capsys.readouterr().out
+    finally:
+        held.close()
+    assert _new(root) == 0
+    assert len(seeded) == 1
+    con = sqlite3.connect(root / "sis" / "state" / "manifest.sqlite")
+    try:
+        assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == n, "carried, the stray gone"
+    finally:
+        con.close()
 
 
 def test_her_creation_works_while_a_worker_runs_and_holds_her_sister_s_writer(pair, card, monkeypatch):

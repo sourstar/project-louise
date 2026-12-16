@@ -27,6 +27,31 @@ def test_the_merge_keeps_each_leg_s_rank_the_text_leg_s_best_across_groups():
     assert merged["g:3:0:1"]["leg_ranks"] == {"vector": 2}
 
 
+def test_each_hit_says_whether_its_own_list_was_reranked(node, monkeypatch):  # noqa: F811
+    """05 §5.6 (München, 2026-12-15): a search over several collections
+    answers `reranked` per collection. Each hit carried `bool()` of that map
+    — True whenever it was not empty — so gutenberg's list, kept in its fused
+    order, said `reranked: true` beside met's real one."""
+    g = SimpleNamespace(name="gutenberg", plugin="gutenberg", codex=None)
+    m = SimpleNamespace(name="met", plugin="met", codex=None)
+    monkeypatch.setattr(query_service, "resolve_collections", lambda names, **kw: [g, m])
+    monkeypatch.setattr(results, "_layer", lambda c, h: "verbatim")
+    why = [{"collection": "gutenberg", "reason": "model loading took longer than 30 s"}]
+
+    def run(names, query, k, mode, translate, rerank_depth=50, all_languages=False, filters=None, kind="all"):
+        return {"hits": [
+            {"chunk_id": "gutenberg:2701:138:1", "book_id": 2701, "source_collection": "gutenberg", "text": "Call me",
+             "leg_ranks": {"text": 1}, "verification": "local", "producer": "local", "title": "Moby", "lang": "en"},
+            {"chunk_id": "met:1:0:1", "book_id": 1, "source_collection": "met", "text": "A whale",
+             "leg_ranks": {"vector": 1}, "verification": "local", "producer": "local", "title": "Whale", "lang": "en"},
+        ], "facts": [], "unresolved": [], "withheld": [], "legs_withheld": [], "translations": {},
+            "reranked": {"gutenberg": False, "met": True}, "rerank_withheld": why, "timings": {"total": 1}}
+    out = results.search("whale", limit=3, translate=False, root=node, run=run)
+    said = {h["uid"].split(":")[0]: h["reranked"] for lst in out["lists"] for h in lst["hits"]}
+    assert said == {"gutenberg": False, "met": True}, said
+    assert out["rerank_withheld"] == why, "the reason travels beside the lists"
+
+
 def test_the_lists_are_per_space_and_a_result_carries_what_5_3_says(node, monkeypatch):  # noqa: F811
     codex, name, d, snap = a_shard(node)                      # pubmed: red, snapshot 2026-08
     red = SimpleNamespace(name=name, plugin="pubmed", codex=codex)

@@ -166,6 +166,7 @@ LocalAI sees every load. Then this module could go.
 from __future__ import annotations
 
 import contextvars
+import os
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -353,6 +354,25 @@ def _ago(now: float, t: float | None) -> str:
     s = max(0.0, now - t)
     return (f"last used {s / 60:.0f} min ago" if s < 3600 else
             f"last used {s / 3600:.1f} h ago" if s < 2 * 86400 else f"last used {s / 86400:.0f} days ago")
+
+
+def _kept_why(v: Loaded, horizon: float | None, cpu: dict[str, float], *, preempt: bool = False,
+              own: bool = False) -> str:
+    """WHY a loaded model did not give way, said beside it in the line —
+    one reason, the one `eligible` applied, never the three at once (#228,
+    2026-12-15: "were used more recently, are busy, or hold none" left the
+    35B describer's case to a dump). Pure."""
+    if v.busy and not preempt:
+        return f"busy, cpu {cpu.get(v.model, 0.0):.0f} %"
+    if horizon is None:
+        return "the model to load was never used: nothing used gives way to it"
+    if v.last_used is not None and v.last_used >= horizon:
+        return ("used more recently, at "
+                + time.strftime("%H:%M:%SZ", time.gmtime(v.last_used))
+                + f", {v.last_used - horizon:+.0f} s from the horizon")
+    if own:
+        return "the question's own, and it cannot park"
+    return "kept"
 
 
 def _say(level: str, text: str) -> None:
@@ -786,7 +806,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         use = model_use.last_used()
         known = {r.key for r in resident.current()} | set(use)
         # LOADED BY HAND: adopted, at the use `hand_use` says (the docstring)
-        hand = hand_use(server, [m for m in held if (server, m) not in known and not gate_twin.is_twin(m)], cpu)
+        hand = hand_use(server, [m for m in held if (server, m) not in known and not gate_twin.is_twin(m)], cpu,
+                        held=held)
         use = {**use, **hand}
         known |= set(hand)
         mem = resident._memory_now()
@@ -804,6 +825,11 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     except Exception as e:   # noqa: BLE001 — nothing known: the load goes as before
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
+    if preempt and not embed and horizon is not None:
+        # A QUESTION PRE-EMPTS AS OF THE MOMENT IT DECIDES (#228, 2026-12-15): its horizon, "now" when it
+        # was called, came before the card's reads, and a model work stamped in between ("used more
+        # recently, +1 s from the horizon") kept what pre-emption gives way. Embed mode keeps its RECENT_S
+        horizon = max(horizon, now)
     ahead = (lambda m: next_use((server, m))) if next_use is not None else None
     order = eligible(loaded, horizon, preempt=preempt, next_use=ahead)
     # WORK BESIDE THE LOAD THAT NO GIVING WAY REMOVES: a pin's, a busy model too recently used to go —
@@ -838,6 +864,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                     break
     if free + sum(v.size for v in order) < need and not (embed and not stuck and not no_page) and not page_rest:
         newer = [v for v in loaded if v not in order and v.size > 0]
+
+        def own(v: Loaded) -> bool:     # a live question's own model, left out because it cannot park
+            return bool(q_pages and ahead is not None and ahead(v.model) is not None and not v.parks)
         if q_pages:
             # the host's floor first: no wait gives it back, and the step may then go on without the model
             host = host_short(need - free - sum(v.size for v in order), strict=True)
@@ -850,10 +879,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
-            + (f" — {', '.join(v.model for v in newer)} were used more recently, are busy, are the question's "
-               f"own and cannot park, or hold none" if newer and q_pages else
-               f" — {', '.join(v.model for v in newer)} were used more recently, are busy, or hold none"
-               if newer else "")
+            + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon, cpu, preempt=preempt, own=own(v))})"
+                                       for v in newer) if newer else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
                f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")
@@ -1264,7 +1291,7 @@ def hand_path():
 
 
 def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = None,
-             *, now: float | None = None) -> dict[tuple[str, str], float]:
+             *, now: float | None = None, held: Iterable[str] | None = None) -> dict[tuple[str, str], float]:
     """THE MODELS LOADED BY HAND on `server` (the module's docstring), each
     with its last use: the later of when Louise first saw it loaded and when
     it last saw its backend working (cpu over BUSY_CPU_PERCENT, `cpu` as the
@@ -1273,7 +1300,14 @@ def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = 
     model of `server` (unloaded, or one Louise came to know). Written whole
     and renamed into place; two processes may race, and the loser's reading
     is lost — a recency, never a correctness. Never raises: unread, each is
-    first seen now (nothing is unloaded at first sight)."""
+    first seen now (nothing is unloaded at first sight).
+
+    `held`: every model loaded on `server` now. An entry is forgotten only
+    when its model is no longer held (#228, 2026-12-15): what one process
+    "knows" another may not (`resident.current()` is the worker's keeper's),
+    and dropping the entry of a model the worker knows made the web find it
+    "first seen now" at its next reading — the one moment it may not give
+    way. Without `held`, the old rule (the models passed)."""
     import json
     now = time.time() if now is None else now
     cpu = cpu or {}
@@ -1286,7 +1320,7 @@ def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = 
     except Exception:   # noqa: BLE001 — unread: every one first seen now
         rec = {}
     out: dict[tuple[str, str], float] = {}
-    mine = {f"{server}|{m}" for m in models}
+    mine = {f"{server}|{m}" for m in (models if held is None else set(held) | set(models))}
     kept = {k: v for k, v in rec.items() if not k.startswith(f"{server}|") or k in mine}
     for m in models:
         k = f"{server}|{m}"
@@ -1300,7 +1334,10 @@ def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = 
     if kept != rec:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
+            # THE WRITER'S OWN temporary file: a name shared by the worker's and the web's beats let one
+            # rename the other's half-written bytes into place, and an unreadable record makes every hand
+            # load "first seen now" — the one moment it may not give way (#228, 2026-12-15)
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_text(json.dumps(kept, sort_keys=True), encoding="utf-8")
             tmp.replace(path)
         except Exception:   # noqa: BLE001 — a recency, never a load's failure
@@ -1322,30 +1359,42 @@ def note_hand_use(servers: Iterable[str]) -> None:
             if held is None:
                 continue
             hand_use(s, [m for m in held if (s, m) not in known and not gate_twin.is_twin(m)],
-                     model_load.held_cpu(s))
+                     model_load.held_cpu(s), held=held)
     except Exception:   # noqa: BLE001 — a recency, never the beat's failure
         pass
 
 
-def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, str]] = ()) -> Outcome:
+def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, str]] = (),
+                     asked_by: str = "a question") -> Outcome:
     """THE CARD REFUSED `model` MEMORY FOR A QUESTION (503 `no_room_on_device`;
     operator, 2026-11-29, "B": "Louise unloads its own least recently used
     idle model, then asks once more"). The driver could not page it, so the
     room is made by UNLOADING, in query mode too — a context's worth
     (`resident.CONTEXT_RESERVE`), oldest real use first, as for work (the
     horizon is now), the question's own models (`protect`) and `model` kept.
-    A hand load is a candidate as any (`hand_use`). Never raises."""
-    from app import model_load, resident
+    A hand load is a candidate as any (`hand_use`). `asked_by` names who was
+    refused, in the line said ("a question", "a re-check").
+
+    A PERSON'S QUESTION PRE-EMPTS HERE TOO (operator, 2026-12-07: "the query
+    should have the highest priority"; #228, 2026-12-15): where THIS process's
+    question asked (`question_asked`, as `room_before_load` decides it), a
+    model work holds busy gives way after every idle one, and every model its
+    questions asked for stays. Refused for its query, a question made room
+    only from idle models, and a describe pass's 35B kept the card. Never
+    raises."""
+    from app import model_load, model_use, resident
     try:
         server = model_load.server_of(server)
         # read the card as it is now: the refusal changed what it holds
         model_load.loaded_models(server, 0.0)
     except Exception:   # noqa: BLE001 — the decision reads what it can
         pass
+    asked = question_asked(server, model) if model_use.counts() else None
     out = make_room(server, need=resident.CONTEXT_RESERVE, horizon=time.time(),
                     for_what=f"{model}'s working memory (the card refused it)",
-                    protect=protect, exclude=(model,), unload=True)
-    _say("info", f"card: the card refused {model} memory for a question — "
+                    protect=list(protect) + sorted(asked or ()), exclude=(model,), unload=True,
+                    preempt=asked is not None)
+    _say("info", f"card: the card refused {model} memory for {asked_by} — "
                  + (f"unloaded {', '.join(out.unloaded)}" if out.unloaded else
                     f"parked {', '.join(out.parked)}" if out.parked else
                     f"no room made: {out.why or 'nothing could give way'}")

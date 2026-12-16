@@ -1192,7 +1192,31 @@ def label_of(meta: dict) -> str:
     return meta["name"] if meta["slug"] == "bare" else f"{meta['name']} [{meta['slug']}]"
 
 
-def score(out: Path, max_chars: int) -> int:
+def cut(vectors: np.ndarray, dims: int) -> np.ndarray:
+    """The first `dims` numbers of each vector, renormalised: a Matryoshka
+    encoder's shorter vector (Kusupati et al., NeurIPS 2022), the way
+    Nemotron's card cuts 2,048 to 1,024 or 512 — no second embedding."""
+    if dims > vectors.shape[1]:
+        raise SystemExit(f"--dims {dims} is longer than the vectors ({vectors.shape[1]})")
+    head = vectors[:, :dims].astype(np.float32)
+    return head / np.linalg.norm(head, axis=1, keepdims=True)
+
+
+def score_cuts(doc: np.ndarray, qry: np.ndarray, corpus: Corpus, queries: Queries,
+               dims: list[int]) -> list[tuple[int, dict[str, float], tuple[float, float, float, float]]]:
+    """Each cut's metrics and its paired MRR@10 test against the full vector:
+    (dims, metrics, (delta full − cut, low, high, p))."""
+    full = rank_dense(doc, qry, corpus)
+    base = per_query(full, queries)["mrr@10"]
+    rows = []
+    for d in dims:
+        ranked = rank_dense(cut(doc, d), cut(qry, d), corpus)
+        rows.append((d, metrics_of(ranked, queries),
+                     paired(base, per_query(ranked, queries)["mrr@10"])))
+    return rows
+
+
+def score(out: Path, max_chars: int, dims: list[int] | None = None) -> int:
     corpus, queries = load(out, max_chars)
     lexical_rankings = _lexical_rankings(out, max_chars, len(queries.texts))
     for run, meta in runs_in(out):
@@ -1225,6 +1249,16 @@ def score(out: Path, max_chars: int) -> int:
             json.dumps(per_query(dense, queries)) + "\n", encoding="utf-8")
         print(f"{label_of(meta)}: mrr@10 {result['mrr@10']:.4f}  mrr@100 {result['mrr@100']:.4f}  "
               f"recall@10 {result['recall@10']:.4f}  hit@40 {result['hit@40']:.4f}")
+        if dims:
+            cuts = score_cuts(doc, qry, corpus, queries, dims)
+            (run / f"cuts-{slug}.json").write_text(json.dumps(
+                [{"dims": d, "metrics": m, "full_minus_cut_mrr@10": list(t)} for d, m, t in cuts],
+                indent=2) + "\n", encoding="utf-8")
+            for d, m, (delta, lo, hi, p) in cuts:
+                print(f"{label_of(meta)}, cut to {d}: mrr@10 {m['mrr@10']:.4f}  "
+                      f"hit@1 {m['hit@1']:.4f}  hit@10 {m['hit@10']:.4f}  hit@40 {m['hit@40']:.4f}  "
+                      f"hit@100 {m['hit@100']:.4f}; full − cut {delta:+.4f} [{lo:+.4f}, {hi:+.4f}] "
+                      f"p = {p:.4f}")
         if lexical_rankings is not None:
             fused_rankings = [fuse(t, v) for t, v in zip(lexical_rankings, dense)]
             fused = metrics_of(fused_rankings, queries)
@@ -1361,6 +1395,10 @@ def main(argv=None) -> int:
                            help="measure only rows whose label contains this; repeatable")
         if cmd in ("embed", "lexical", "score", "rerank"):
             p.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS)
+        if cmd == "score":
+            p.add_argument("--dims", type=int, action="append", default=None,
+                           help="also score each dense row cut to its first N numbers "
+                                "(renormalised), against the full vector; repeatable")
         if cmd == "embed":
             p.add_argument("--name", required=True)
             p.add_argument("--url", default=None)
@@ -1412,7 +1450,7 @@ def main(argv=None) -> int:
     if a.cmd == "lexical":
         return lexical(a.out, a.lang, a.max_chars)
     if a.cmd == "score":
-        return score(a.out, a.max_chars)
+        return score(a.out, a.max_chars, a.dims)
     if a.cmd == "rerank":
         from tools.measure import pipeline_eval as pe
         c, heads = manifest_heads(a.from_collection)

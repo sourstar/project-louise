@@ -200,36 +200,103 @@ def read_through(root: Path, name: str) -> dict[str, int]:
     Normattiva on parser 10 reading through its source's link, and NeuRIS5
     the same; app/hold/carry.py `share_origin`). Only collections of the same
     plugin can hold this one's records, so only their manifests are read,
-    read-only, `LIMIT 1` per column: a forget is an operator's pass, once."""
-    import sqlite3
+    read-only, `LIMIT 1` per column and window (`stores_under`)."""
     from . import collection as col
     from .rename import PATH_COLUMNS
     root = Path(root)
     try:
-        plugin = col.read(root, name).parser.id
+        plugin = col.read(root, name, exact=True).parser.id
     except (CodexError, FileNotFoundError, OSError, AttributeError):
-        return {}
+        # A FORGET CUT SHORT, run again (2026-12-16): its Codex went with its
+        # SHARD folder, so its plugin is unknown — every manifest is read,
+        # never none (the check returned {} here and the rerun skipped it)
+        plugin = None
     prefix = str(root / name) + "/"
     out: dict[str, int] = {}
     for d in sorted(root.iterdir()) if root.is_dir() else []:
         manifest = d / "state" / "manifest.sqlite"
         if d.name == name or not manifest.is_file():
             continue
-        try:
-            if col.read(root, d.name).parser.id != plugin:
+        if plugin is not None:
+            try:
+                if col.read(root, d.name, exact=True).parser.id != plugin:
+                    continue
+            except (CodexError, FileNotFoundError, OSError, AttributeError):
                 continue
-        except (CodexError, FileNotFoundError, OSError, AttributeError):
-            continue
-        con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60)
-        try:
-            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            hits = sum(1 for t, c in PATH_COLUMNS if t in tables and con.execute(
-                f"SELECT 1 FROM {t} WHERE instr({c}, ?) > 0 LIMIT 1", (prefix,)).fetchone())
-        finally:
-            con.close()
+        hits = sum(1 for t, c in PATH_COLUMNS if stores_under(manifest, t, c, prefix))
         if hits:
             out[d.name] = hits
     return out
+
+
+#: Rows one query of `stores_under` reads: small enough that a hit stops the
+#: others within a window, large enough that a query's cost is the scan
+READ_THROUGH_WINDOW = 1_000_000
+# Two scalar subqueries, each a SEARCH of the rowid b-tree's end: one
+# `SELECT min(rowid), max(rowid)` loses SQLite's min/max shortcut and scans
+# the whole table (0.27 s on 4 M rows, minutes on wikipedia.next's 53 M).
+BOUNDS_SQL = "SELECT (SELECT min(rowid) FROM {table}), (SELECT max(rowid) FROM {table})"
+
+
+def stores_under(manifest: Path, table: str, column: str, prefix: str, *,
+                 threads: int | None = None, window: int | None = None) -> bool:
+    """Whether any row of `table` stores in `column` a path that contains
+    `prefix`: the same answer as one `instr(column, prefix) > 0 LIMIT 1`,
+    read in rowid windows on the node profile's threads, each on its own
+    read-only connection, the first hit ending the pass (München,
+    2026-12-16: one thread over wikipedia.next's ~53 M rows took 6 min
+    alone and 80+ min inside the worker, wikipedia's forget waiting on it).
+    No index answers `instr` (nor `documents.path` at all), so every row is
+    read; the windows only read them N at a time. The engineering rule's
+    "multi-threading is a must": sqlite3 releases the GIL inside its step,
+    and a window is one step. A table without rowid, one query, as before."""
+    import sqlite3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from app import parallel
+    con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                           (table,)).fetchone():
+            return False
+        try:
+            lo, hi = con.execute(BOUNDS_SQL.format(table=table)).fetchone()
+        except sqlite3.OperationalError:     # WITHOUT ROWID: one query
+            return con.execute(f"SELECT 1 FROM {table} WHERE instr({column}, ?) > 0 LIMIT 1",
+                               (prefix,)).fetchone() is not None
+    finally:
+        con.close()
+    if lo is None:
+        return False
+    step = max(1, int(window or READ_THROUGH_WINDOW))
+    starts = list(range(int(lo), int(hi) + 1, step))
+    found = threading.Event()
+    local = threading.local()
+    opened: list = []
+    lock = threading.Lock()
+
+    def one(start: int) -> bool:
+        if found.is_set():
+            return False
+        c = getattr(local, "con", None)
+        if c is None:
+            c = local.con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60,
+                                            check_same_thread=False)
+            with lock:
+                opened.append(c)
+        hit = c.execute(f"SELECT 1 FROM {table} WHERE rowid BETWEEN ? AND ? AND instr({column}, ?) > 0 "
+                        f"LIMIT 1", (start, start + step - 1, prefix)).fetchone() is not None
+        if hit:
+            found.set()
+        return hit
+
+    n = max(1, min(int(threads or parallel.processes()), len(starts)))
+    try:
+        with ThreadPoolExecutor(max_workers=n, thread_name_prefix="read-through") as pool:
+            return any(list(pool.map(one, starts)))
+    finally:
+        for c in opened:
+            c.close()
 
 
 def corpus_size(path: Path, budget_s: float = CORPUS_SIZE_S) -> tuple[int, bool]:
@@ -540,7 +607,7 @@ def ack_heirs(root: Path, name: str, *, dry_run: bool = False) -> list[str]:
         if (d / "state" / "ack.json").is_file():
             continue
         try:
-            codex = col.read(root, d.name)
+            codex = col.read(root, d.name, exact=True)
         except (CodexError, FileNotFoundError, OSError):
             continue
         if terms and getattr(getattr(codex, "license", None), "terms_sha256", None) == terms:
@@ -548,6 +615,33 @@ def ack_heirs(root: Path, name: str, *, dry_run: bool = False) -> list[str]:
                 recreate.carry_ack(root, name, d.name, codex)
             out.append(d.name)
     return out
+
+
+def unheld_name(root: Path, ref: str, refusal: Exception) -> str:
+    """The local name a forget acts on when `ref` resolves by none of 07
+    §7.7's exact forms (`collection.resolve(exact=True)` refused it with
+    `refusal`): `ref` itself when something is left under it — the
+    directory, a shelved link, its collection file: a forget cut short,
+    finished on exactly `<root>/<ref>` — and `ref` itself when nothing is
+    and no other collection answers to it (`_forget` says "gone").
+    Otherwise the refusal stands: the INCIDENT of 2026-12-16, `forget
+    wikipedia --here` after a cut forget had left wikipedia's Codex
+    unreadable, resolved by the name a page shows and removed
+    wikipedia.next. `ref` must be one plain path component."""
+    from . import collection as col, deposit
+    if not ref or ref in (".", "..") or ref.startswith(".") or os.sep in ref or (os.altsep and os.altsep in ref):
+        raise CodexError(f"forget {ref!r}: not a local name (one plain folder name under {root})")
+    base = Path(root) / ref
+    if base.exists() or base.is_symlink() or deposit.held_file(root, ref).exists():
+        return ref
+    held = col._held(root) if Path(root).is_dir() else []
+    try:
+        other = col.resolve_in(root, held, ref)[0] if held else None
+    except Exception:   # noqa: BLE001 — nothing answers to it
+        other = None
+    if other is not None:
+        raise refusal
+    return ref
 
 
 def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
@@ -600,7 +694,7 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     if not base.exists() and not held.exists():
         return {"collection": name, "gone": True, "removed": []}
     try:
-        codex = col.read(root, name)
+        codex = col.read(root, name, exact=True)
     except (CodexError, FileNotFoundError, OSError):
         codex = None                        # half gone already: finish the job
     if kinds:

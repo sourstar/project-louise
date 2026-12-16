@@ -4,6 +4,16 @@
 articles. Keep the old embeddings as long as the updated articles are not re-embedded with cdc chunker. The
 articles remain searchable until then; the updated version is returned."
 
+**Amended by the operator, 2026-12-15:** "Wikipedia rebuild: drop any embedding not fitting the smart embedding
+profile if it requires rebuild effort, it will belong anyway to an outdated entry." An article the smart
+selection declines (`embed_done = -1`, app/embed_select.py) keeps its vectors only where keeping them costs
+nothing:
+- **unchanged** (step 7 `kept`): its vectors stay, as before;
+- **revised** (step 7 `reset_declined`): its old vectors go, as every revised page's do, and it is NOT embedded
+  again. It stays held and word-searchable (invariant 11);
+- **degraded archive page of a declined twin** (step 11): no twin of it is ever embedded, so it no longer waits
+  for one. It is retired as one whose twin is embedded is, once the decline is final.
+
 *Earlier the same day: "Update wikipedia parser and proceed", then "Re-create", then "Run unattended". Steps 1–10
 delete nothing of the archive layer. Step 10's forget, and step 11's retire, are deletions: each needs the
 operator's own yes with its dry run's size. Run step to step without asking otherwise. Log each dry run's sizes
@@ -29,7 +39,8 @@ What follows from it:
   and catalogue entries stay. A search that reaches it answers with the twin's record (app/superseded.py).
   `--reconcile` leaves it as it is. The records build leaves it out.
 - The twin is embedded by cdc, in the collection's `embed_select` order. Once it is embedded, step 11 removes
-  the archive page. A twin declined by `embed_select` keeps its archive page answering for it.
+  the archive page. A twin declined by `embed_select` gets its archive page removed by step 11 too, once the
+  decline is final (operator, 2026-12-15).
 - "New or updated" is every page the dump run lists. 93.5 % were revised since the archive's cut (run 1). The
   text of the other 6.5 % still differs from the archive's: tables, and the archive's own cut, 61.8 % of rows
   kept.
@@ -108,17 +119,54 @@ louise hold snapshot create wikipedia.next                       # (S)
 **7. (S) The vectors:**
 
 ```bash
+louise dev carry wikipedia wikipedia.next --reconcile          # dry run: the counts below, nothing moved
 louise dev carry wikipedia wikipedia.next --reconcile --yes
 ```
 
-Expect to keep: every dump-layer page whose `content_hash` did not move. Expect to embed again:
+Expect to keep: every dump-layer page whose `content_hash` did not move, declined ones included. Expect to embed
+again:
 - the pages with a table;
 - the pages Wikimedia revised since S.
+
+Of those, `reset_declined` are pages the selection declines (operator, 2026-12-15). Their vectors go and they are not
+embedded again. They stay held and word-searchable. Report this count apart. It goes in the withdrawal counts by reason.
 
 Expect `degraded`: step 5's count, left as they are, vectors kept. The twins are new documents and embed in
 `embed_select` order.
 
 Report the numbers.
+
+*Done 2026-12-15 21:06:56Z, exit 0, last rowid 103,087,063 (München). Every count equals the dry run's:*
+
+| kept | reset | reset_declined | rehashed | rederived | degraded |
+|---:|---:|---:|---:|---:|---:|
+| 30,865,510 | 22,506,939 | 157,945 | 22,326,962 | 22,506,939 | 21,877,657 |
+
+*Speed.* The first build ran at 2,033 rowids/s and 52 resets/s. That projected about 30 h, with ~94 % of the
+resets at rowid ≥ 80 M. A 60 s py-spy put 92 % of the time in the two tantivy commits paid per 500-rowid window:
+`catalog.delete_rows` 65 % and `fts.delete_books` 27 %.
+
+`reconcile-speed` (b505e982, live in dc1f5b2 at 20:27Z) closes a window at 20,000 rowids or 5,000 changed documents.
+It also deletes up to 5,000 Lance ids at a time. After it:
+
+| Region | Rowids/s | Resets/s |
+|---|---:|---:|
+| Sparse (46.6 → 81.1 M) | 57,436 | 570 |
+| Dense (82.0 → 83.5 M) | 15,833 | 15,833 (every row reset) |
+
+The run from cursor 41.66 M to the end took 38 min. The second py-spy, at 82 M:
+
+| Frame | Share |
+|---|---:|
+| The window's read of its rows | 28.9 % |
+| COMMIT | 17.6 % |
+| Mark UPDATE | 11.6 % |
+| `withdraw_many` | 11.3 % |
+| `catalog.delete_rows` | 5 % |
+| `fts.delete_books` | 5 % |
+| Lance | not visible |
+
+What is left is the pass's own reading and writing.
 
 **8. (S) The checks, before use:**
 
@@ -129,10 +177,40 @@ louise hold check wikipedia.next --checks roots,records,chunks,records-vs-origin
 
 Also check one record with a table by hand: the third form ("Column: value; …").
 
-**9. (S) wikipedia-articles follows:** as in [wikipedia-page-origin.md](wikipedia-page-origin.md) step 8.
-- Export the claims, then `create annotations --annotates wikipedia.next … --dry-run`.
-- A claim on a degraded archive uid no longer resolves to a record, since its page has a dump id now. If the dry
-  run refuses for that, re-derive instead: `louise hold annotations derive wikipedia-articles.next`.
+**9. (S) wikipedia-articles follows:** its claims are the method's own, run against wikipedia.next.
+
+```bash
+python -m tools.annotations_from_wikipedia wikipedia.next --count
+python -m tools.annotations_from_wikipedia wikipedia.next --out /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl --dry-run
+louise hold collection create annotations --name wikipedia-articles.next --annotates wikipedia.next \
+  --from-snapshot 2026-11 --snapshot <wikipedia-articles' latest snapshot id> \
+  --claims /data/tmp/wikipedia-articles.next.claims.jsonl
+louise hold config apply wikipedia-articles.next --set method=wikipedia-versions
+louise hold annotations derive wikipedia-articles.next --dry-run    # "not due", pinned to wikipedia.next 2026-11
+```
+
+- Why not the exported claims (corrected 2026-12-15, twice). Without `--repin` the dry run refused at line 439, a
+  pin to text parser 7 moved. With `--repin` it refused 21,755,889 ends. Every end shown was an archive uid
+  (`wikipedia:79599`, `wikipedia:10000000001`, …) that step 5 degraded for its dump twin. The records build leaves
+  those pages out, so no snapshot of wikipedia.next holds them. The method, run again, claims the twins instead.
+- The method could not run on main between 548f039c (2026-12-14) and `wiki-versions-held`.
+  `wiki_versions.from_manifest` called a reader `embed_select` no longer has. Its reader now leaves out every
+  degraded document (`wiki_versions.held_documents`).
+- Then 2 ends refused out of 12,441,439 claims (wiki-versions-held, 22:09Z). Both were WITHDRAWN pages: frwiki's
+  and eswiki's 20261101 runs no longer held them (in scope, an error, no text), so the records build left them out.
+  The reader now keeps exactly what the records build plans, by one rule (`db.makes_a_record`, used by both):
+  in scope (1 or HELD 2), not DEGRADED, no error. Run `--count` and `--out` again before the create.
+- No `--repin` is needed: the method's claims carry no pins, and `create` pins each one against 2026-11.
+- The twins have no length yet, because only the text index writes `tokens` (10b). An item whose versions are not
+  measured shows English, the method's rule for an unknown length. Once the text index has nothing left, run the
+  method again and `louise hold annotations update wikipedia-articles --claims <its output>`. That update is the
+  collection's next snapshot (one update a period).
+- If the dry run still refuses for ends the snapshot does not hold, stop and report its count and first eight.
+  Nothing is written.
+- The export of the old claims (/data/tmp) was deleted on the operator's yes (5,545,704,777 B).
 
 **10. (S, the operator's yes with sizes) Forget, then take the names:**
 
@@ -162,7 +240,8 @@ louise dev embed-select wikipedia            # waiting and length_unknown fall t
 Report `selected`, `declined`, `waiting` and `length_unknown` at the start, and again after the redo.
 `--apply --redo` decides again by hand, though it is not needed.
 
-**11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded:**
+**11. (S, later and repeatable; the operator's yes with sizes) Retire the archive pages whose twin is embedded or
+declined:**
 
 ```bash
 python -m tools.wikipedia_supersede --collection wikipedia --retire           # dry run: removed, waiting, vectors
@@ -171,7 +250,14 @@ python -m tools.wikipedia_supersede --collection wikipedia --retire --apply
 
 - Removes, for each degraded archive document whose twin has `embed_done = 1`: its text-index entries, its
   catalogue entry, its vectors and its manifest rows.
-- Those still waiting for their twin keep answering for it.
+- Removes the same for each one whose twin the selection declines (operator, 2026-12-15). Two conditions:
+  - the decline is final: the selection has caught up and nothing waits for a length (10b's redo). Until then
+    the line `declined twins: NOT retired yet — <why>` says so;
+  - the twin is text-indexed, so the page stays word-searchable through it.
+- Counted apart: `declined_removed`, with its entries (`declined_with_vectors`, `declined_text_entries`,
+  `declined_catalogue_entries`). Report them separately for the operator's yes.
+- Those still waiting for their twin keep answering for it. `waiting_declined` counts those whose twin is declined
+  but not final yet.
 - It needs the index writers: stop the worker (`louise node stop`, RULE 1) if it says so.
 - Run it whenever disk is wanted back. Layer 1 is ~355 GB of the 389 GB vector table.
 
@@ -206,8 +292,9 @@ louise hold collection new wikipedia --name wikipedia-nemo --sister-of wikipedia
 
 | step | what | size |
 |---|---|---|
+| 7 | the vectors of revised pages the selection declines, not embedded again (`reset_declined`; ordered by the operator 2026-12-15, so reported, not asked) | the dry run's |
 | 10 | wikipedia's parser-6 parts and snapshots; the old wikipedia-articles | their dry runs' |
-| 11 | the archive documents whose twin is embedded: manifest rows, index entries, vectors | the dry run's |
+| 11 | the archive documents whose twin is embedded or declined: manifest rows, index entries, vectors | the dry run's |
 
 Not deleted: the corpus, archive shards included. Layer 1 still reads the articles the run no longer holds,
 and the shards are the origin of record for what they gave.

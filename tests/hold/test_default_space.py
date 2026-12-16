@@ -21,17 +21,33 @@ ENGINE = {"name": "llama.cpp", "build": "b1", "variant": "sycl", "image": "sha25
           "args": ["llama-server"], "env": {"GGML_SYCL_ENABLE_DNN": "0"}, "device": "B70"}
 
 
-@pytest.mark.parametrize("recipe", ["legi-recipe.toml", "met-recipe.toml", "eurlex5-recipe.toml",
-                                    "neuris-recipe.toml"])
+@pytest.mark.parametrize("recipe", ["legi-recipe.toml", "eurlex5-recipe.toml", "neuris-recipe.toml"])
 def test_the_default_is_the_space_the_legal_collections_run(recipe):
     """Normattiva was made into legi_F's space (`--space-from legi`, case J),
-    as NeuRIS and EUR-Lex5 were; met took the same block. The default is that
-    block byte for byte, the tolerance aside (measured by `new`, never typed)."""
+    as NeuRIS and EUR-Lex5 were; met took the same block (and from
+    2026-12-15 states none: the default is given it, with its figures side —
+    `test_the_museum_recipes_state_no_space`). The default is that block byte
+    for byte, the tolerance aside (measured by `new`, never typed)."""
     with open(ROOT / "docs" / "notes" / recipe, "rb") as f:
         space = tomllib.load(f)["space"]
     assert default_space.is_default(space), recipe
     assert default_space.SPACE["document"] == {"instruction": "passage: "}, "its document prefix included"
     assert default_space.SPACE["query"] == {"instruction": "query: "}
+
+
+def test_the_figures_side_is_the_default_only_as_the_platform_gives_it():
+    """D8 (docs/notes/figure-embeddings.md): a space whose records carry
+    figures is the default with the platform's figures side, its engine aside
+    (the node's figure load); another projector or size is not."""
+    import copy as _copy
+    block = default_space.space()
+    block["figures"] = dict(_copy.deepcopy(default_space.FIGURES), engine=ENGINE)
+    assert default_space.is_default(block)
+    for key, value in (("projector", "sha256:" + "9e" * 32), ("input", {"max_side": 560})):
+        other = _copy.deepcopy(block)
+        other["figures"][key] = value
+        assert not default_space.is_default(other), key
+    assert not default_space.is_default(dict(block, figures="x"))
 
 
 def test_a_recipe_stating_no_space_takes_it_and_says_so():
@@ -84,3 +100,47 @@ def test_the_command_refuses_it_before_anything_is_asked_or_written(tmp_path, mo
     with pytest.raises(CodexError, match="default encoder, Nemotron"):
         louise.create_from(tmp_path, "gutenberg", {"descriptive": {}}, encoder="http://enc:1/upstream/m")
     assert not any(tmp_path.iterdir()), "nothing written"
+
+
+# ---- D8: the figures side where the records carry figures -------------------
+
+def test_records_without_figures_take_the_text_space_alone():
+    for recipe in ({}, {"record_line": 1}):
+        note = default_space.apply(recipe)
+        assert note and "figures" not in note
+        assert recipe["space"] == default_space.SPACE, "byte-identical for a plugin carrying no figures"
+
+
+@pytest.mark.parametrize("line", [2, 3])
+def test_records_carrying_figures_take_the_platforms_figures_side_and_say_so(line):
+    """D8 (docs/notes/figure-embeddings.md): `new` gives a line-2 or line-3
+    recipe stating no [space] the default AND the platform's figures side —
+    nothing to type (RULE 2), and the line it says names the side."""
+    recipe: dict = {"record_line": line}
+    note = default_space.apply(recipe)
+    assert note and "figures side" in note and default_space.FIGURES["projector"][:23] in note
+    assert recipe["space"]["figures"] == default_space.FIGURES
+    assert default_space.is_default(recipe["space"]), "still the default (D8)"
+    recipe["space"]["figures"]["engine"] = ENGINE
+    recipe["space"]["figures"]["calibration"]["set"] = "x"
+    assert "engine" not in default_space.FIGURES and default_space.FIGURES["calibration"]["set"] != "x", \
+        "a copy: one collection's figure engine never reaches the next one's default"
+
+
+def test_a_recipe_stating_its_space_gets_no_figures_side_added():
+    own = {"record_line": 3, "space": {"dim": 768}}
+    assert default_space.apply(own) is None and own["space"] == {"dim": 768}
+    copied: dict = {"record_line": 3}
+    assert default_space.apply(copied, space_from="met") is None and "space" not in copied
+
+
+@pytest.mark.parametrize("recipe", ["met-recipe.toml", "louvre-recipe.toml"])
+def test_the_museum_recipes_state_no_space_and_take_the_default_with_its_figures_side(recipe):
+    """Their records carry figures (line 3) and they state no [space]: `new`
+    gives each the default and the platform's figures side, typed nowhere
+    (RULE 2, D8)."""
+    with open(ROOT / "docs" / "notes" / recipe, "rb") as f:
+        r = tomllib.load(f)
+    assert "space" not in r and r["record_line"] == 3
+    assert "figures side" in (default_space.apply(r) or "")
+    assert r["space"]["figures"] == default_space.FIGURES and default_space.is_default(r["space"])

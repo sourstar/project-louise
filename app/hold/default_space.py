@@ -25,11 +25,21 @@ Normattiva runs it, its document prefix included. It replaces 2026-09-18's
   tests/test_no_default_encoder.py): there is no default at run time.
 - A recipe that states a `space` is the creator's, never merged with this
   one: half a space under another encoder's weights would be neither.
+- D8 (docs/notes/figure-embeddings.md): where the recipe's records carry
+  figures (`record_line` ≥ `codex.FIGURES_FROM_LINE`), `apply` gives the
+  space the platform's figures side too (`FIGURES`), and its line says so
+  (RULE 2: nothing to type). Its engine is the node's figure load, read by
+  `new` as the text engine is; its input the image embedder's own
+  (`template.figure_input`). A recipe that states its own `space` states its
+  own figures side, or none.
 
 Not touched: a held collection keeps its encoder; a re-creation keeps its
 predecessor's space, a sister and a step-sister their source's; an
 annotations collection has none; a deposit collection's is `[deposit]`'s
-(02 §2.9).
+(02 §2.9). A re-creation whose recipe states no space takes this default
+too (amended 2026-12-15, D7) and is held to its predecessor's space by
+`recreate.refusal`: it goes on only where this IS that space, or that space
+with the figures side added (A1m).
 
 Kept as a Python literal, not a file: it ships in the release, which is
 what fixes it (`tests/hold/test_default_space.py` holds it to the legal
@@ -39,7 +49,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .codex import CodexError
+from .codex import FIGURES_FROM_LINE, RECORD_LINE_BUILT, CodexError
 
 #: the decision this module is
 AMENDED = "2026-11-29"
@@ -66,9 +76,30 @@ SPACE: dict[str, Any] = {
     "query": {"instruction": "query: "},
     "encoder": {
         "weights": "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce",
+        # Nemotron 3.5.1 (operator, 2026-12-14): the GGUF above is 09596ced…'s
+        # tensors byte for byte, its descriptive keys renamed
+        # (tools/gguf_rename.py) — the same space, adopted by the weights
+        # refit (`hold collection refit-weights`, RULE 1).
         "label": "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; "
                  "f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)",
     },
+}
+
+
+#: D8 (docs/notes/figure-embeddings.md, 2026-12-13): the figures side the
+#: platform gives a space whose records carry figures — the text weights above
+#: with Nemotron-3.5-Embed's projector (the transplant measured on the B70,
+#: #93), the figure reference over the platform's figure set (09 §9.12). Its
+#: engine is the node's figure load, read there as the text engine is. A space
+#: with this side is still the default: the side makes figure vectors and no
+#: document vector (A1m). The projector is Nemotron 3.5.1's (2026-12-14):
+#: 646fcaf1…'s tensors byte for byte, its descriptive keys renamed. No `input`:
+#: the IMAGE EMBEDDER carries its own (operator, 2026-12-15; D10) — 1,120 px
+#: (D9), bicubic, on its 28-pixel grid — given by `template.figure_input`
+#: from app/hold/image_embedders.py.
+FIGURES: dict[str, Any] = {
+    "projector": "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a34bf",
+    "calibration": {"set": "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"},
 }
 
 
@@ -86,10 +117,24 @@ def apply(recipe: dict[str, Any], *, space_from: str | None = None) -> str | Non
     if space_from or recipe.get("space") is not None:
         return None
     recipe["space"] = space()
-    return (f"space: the platform's default encoder, {NAME} "
+    line = (f"space: the platform's default encoder, {NAME} "
             f"({SPACE['encoder']['weights'][:23]}…, ctx {SPACE['ctx']} by {SPACE['cut']}, "
-            f"document instruction {SPACE['document']['instruction']!r}; operator, {AMENDED}): "
-            f"the recipe states no [space]")
+            f"document instruction {SPACE['document']['instruction']!r}; operator, {AMENDED})")
+    if _carries_figures(recipe):
+        recipe["space"]["figures"] = copy.deepcopy(FIGURES)
+        line += (f", with the platform's figures side (projector {FIGURES['projector'][:23]}…, "
+                 f"figure set {FIGURES['calibration']['set'][:23]}…; D8), as the records carry "
+                 f"figures (record_line {recipe.get('record_line')})")
+    return line + ": the recipe states no [space]"
+
+
+def _carries_figures(recipe: dict[str, Any]) -> bool:
+    """Do the recipe's records carry figures (09 §9.3 `record_line`)? An
+    unreadable line is not judged here: `template._record_line` refuses it."""
+    try:
+        return int(recipe.get("record_line", RECORD_LINE_BUILT)) >= FIGURES_FROM_LINE
+    except (TypeError, ValueError):
+        return False
 
 
 def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> None:
@@ -110,13 +155,21 @@ def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> N
 
 
 def is_default(space_block: Any) -> bool:
-    """Is this recipe space the default one, engine and tolerance aside?"""
+    """Is this recipe space the default one, engine and tolerance aside — and
+    the platform's figures side (`FIGURES`, its engine aside), where it has one?"""
     if not isinstance(space_block, dict):
         return False
     mine = copy.deepcopy(space_block)
     mine.pop("tolerance", None)
     if isinstance(mine.get("encoder"), dict):
         mine["encoder"].pop("engine", None)
+    if "figures" in mine:
+        side = mine.pop("figures")
+        if not isinstance(side, dict):
+            return False
+        side.pop("engine", None)
+        if side != FIGURES:
+            return False
     return mine == SPACE
 
 

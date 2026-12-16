@@ -114,6 +114,28 @@ def test_score_run_ranks_by_cosine_and_averages_over_queries() -> None:
     assert scores["ndcg@3"] == pytest.approx(1.0)
 
 
+def test_cut_keeps_the_first_numbers_renormalised() -> None:
+    from tools.encoder_bakeoff import cut
+    v = np.array([[3.0, 4.0, 100.0, 0.0]], dtype=np.float32)
+    assert cut(v, 2) == pytest.approx(np.array([[0.6, 0.8]]))
+    with pytest.raises(SystemExit):
+        cut(v, 8)
+
+
+def test_score_cuts_measures_what_the_tail_carried() -> None:
+    # Two documents equal on their first two numbers; only the tail tells
+    # them apart. Full length finds the right one, the cut to 2 ties them.
+    from tools.encoder_bakeoff import score_cuts
+    doc = np.array([[1, 0, 0, 1], [1, 0, 1, 0], [0, 1, 0, 0]], dtype=np.float32)
+    corpus = Corpus(ids=[10, 20, 30], texts=["", "", ""])
+    qry = np.array([[1, 0, 1, 0]], dtype=np.float32)
+    queries = Queries(texts=["q"], relevant=[[20]])
+    [(d4, m4, t4), (d2, m2, t2)] = score_cuts(doc, qry, corpus, queries, [4, 2])
+    assert (d4, m4["mrr@10"], t4[0]) == (4, pytest.approx(1.0), pytest.approx(0.0))
+    assert d2 == 2 and m2["hit@10"] == pytest.approx(1.0)
+    assert t2[0] == pytest.approx(1.0 - m2["mrr@10"])
+
+
 def test_score_run_macro_averages_a_hit_and_a_miss() -> None:
     dim = 4
     doc = np.array([_one_hot(dim, i) for i in range(dim)], dtype=np.float32)

@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import contextvars
 import itertools
+import math
 import os
 import sqlite3
 import threading
@@ -686,21 +687,142 @@ _board = _Board()
 _searches = {"live": 0, "ended": float("-inf")}
 
 
+#: A PERSON'S SEARCH HOLDS THE MODEL PASS (2026-12-15, München's 14:09–14:13Z
+#: rows): an API search — /api/search, /v1/chat/completions, LocalAGI's, the
+#: MCP's — holds no question, only each model call's claim, so between its
+#: calls nothing said a search ran, and the step-sisters' read gate loaded the
+#: 35B describer (24 GB, cold 37–85 s) in those gaps, evicting the search's
+#: reranker and translator: 3 of 4 reranks missed their 13.76 s budget. A row
+#: a process, `search_held:<pid>@<ns>` = until when (epoch s): written
+#: QUESTION_LINGER_S ahead when a search starts and again when it ends, read
+#: by `question_held` alone — never by the claim's readers (`claims`,
+#: `interactive_active`, `live_anywhere`, the GPU governor): corpus embedding
+#: still fills a search's gaps (operator, 2026-10-25). A search longer than
+#: the linger loses the hold for its tail, as a dead process's row expires.
+#: A QUESTION'S END WRITES IT TOO (2026-12-15, `question`): the row then says
+#: when a person last asked anything, node-wide — `question_quiet_s` — which
+#: the claim cannot (a later call in the process writes 0 over it once its
+#: linger is past).
+SEARCH_KEY = "search_held"
+_SEARCH_ROW_BOUNDS = (SEARCH_KEY + ":", SEARCH_KEY + ";")
+_search_pruned_at: list[float] = []
+
+
+def _search_key() -> str:
+    """THIS PROCESS'S search row: `_claim_key`'s pid and namespace."""
+    return SEARCH_KEY + _claim_key()[len(CLAIM_KEY):]
+
+
+def _write_search_hold(until: float) -> None:
+    """THIS PROCESS's search row (`SEARCH_KEY`). Never raises: a search is
+    answered even when the node store cannot be written — a hold lost costs
+    a reload, never the search. Rows of processes gone an hour are pruned,
+    at a process's first write and then hourly (`_write_claim`'s rule)."""
+    try:
+        con = _node_con()
+        if con is None:
+            return
+        with closing(con):
+            key = _search_key()
+            con.execute("INSERT INTO control(key, value) VALUES(?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, repr(until)))
+            now = time.time()
+            if not _search_pruned_at or now - _search_pruned_at[0] >= CLAIM_ROW_GONE_S:
+                con.execute("DELETE FROM control WHERE (key >= ? AND key < ?) AND key != ? "
+                            "AND CAST(value AS REAL) < ?",
+                            (*_SEARCH_ROW_BOUNDS, key, now - CLAIM_ROW_GONE_S))
+                _search_pruned_at[:] = [now]
+    except Exception:   # noqa: BLE001
+        pass
+
+
+def _search_holds_of(con) -> list[float]:
+    out: list[float] = []
+    for (value,) in con.execute("SELECT value FROM control WHERE key >= ? AND key < ?",
+                                _SEARCH_ROW_BOUNDS).fetchall():
+        try:
+            out.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def question_held() -> bool:
+    """MAY A HEAVY MODEL BE LOADED NOW, OR DOES A PERSON HOLD THE CARD? True
+    while the claim holds (`interactive_active`: a call running, an Ask
+    question's linger) or a person's search ran in any process within
+    QUESTION_LINGER_S (`SEARCH_KEY`). Read by the model pass and the read
+    stage (worker.py), whose 35B describer would take the card from the
+    search's own models; corpus embedding reads the claim alone. Memoised
+    GATE_POLL_S, as the claim is; an unreadable store holds nothing back."""
+    if interactive_active():
+        return True
+    now = time.monotonic()
+    with _claim_lock:
+        seen = _claim_seen.get("search")
+        if seen is not None and now - seen[0] < config.GATE_POLL_S:
+            return bool(seen[1])
+    held = False
+    try:
+        con = _node_con()
+        if con is not None:
+            with closing(con):
+                at = time.time()
+                held = any(v > at for v in _search_holds_of(con))
+    except Exception:   # noqa: BLE001 — an unreadable store holds nothing back
+        held = False
+    with _claim_lock:
+        _claim_seen["search"] = (now, held)
+    return held
+
+
+def question_quiet_s() -> float:
+    """HOW LONG SINCE A PERSON'S LAST QUESTION OR SEARCH ENDED, ANYWHERE ON THE
+    NODE (seconds): the newest search row (`SEARCH_KEY`, written
+    QUESTION_LINGER_S ahead at a search's start and end and at a question's
+    end) less its linger. 0.0 while one is held (`question_held`) and when the
+    store cannot be read — on doubt, a person is here; inf when no row says
+    one ran (none since its process's row was pruned, CLAIM_ROW_GONE_S, or no
+    store). A harness's searches and questions write no row. Read now, never
+    memoised beyond `question_held`'s own GATE_POLL_S. Read by the step-
+    sisters' reader before it wakes the describer, which unloads the chat
+    model a person would ask next (app/hold/read_stage.py `WAKE_QUIET_S`)."""
+    if question_held():
+        return 0.0
+    try:
+        con = _node_con()
+        if con is None:
+            return math.inf
+        with closing(con):
+            rows = _search_holds_of(con)
+    except Exception:   # noqa: BLE001 — unread: taken as a person here, never as quiet
+        return 0.0
+    if not rows:
+        return math.inf
+    return max(0.0, time.time() - (max(rows) - QUESTION_LINGER_S))
+
+
 @contextmanager
 def searching():
-    """A PERSON'S SEARCH IN FLIGHT, counted and nothing more: every search
-    goes through app/query_service.py `run_search` — the Ask page's, /api/search,
+    """A PERSON'S SEARCH IN FLIGHT: every search goes through
+    app/query_service.py `run_search` — the Ask page's, /api/search,
     /v1/chat/completions, LocalAGI's, the MCP's — and most hold no question
     (only the Ask page's relay does), so between their model calls nothing
     else says one runs. Takes NO claim and declares no level: it changes
-    nothing a search waits for or what stands aside for it (scheduling.md
-    §12); it is read by `quiet_s` alone. A harness's searches count too; a
-    search made `ahead` does not until a person picks it: it is nobody's yet."""
+    nothing a search waits for, nor corpus embedding, which fills its gaps
+    (scheduling.md §12); it is read by `quiet_s`, and holds the model pass
+    from its start to QUESTION_LINGER_S after its end (`question_held`). A
+    harness's searches count for `quiet_s` and hold nothing; a search made
+    `ahead` does neither until a person picks it: it is nobody's yet."""
     if _unclaimed():
         yield
         return
     with _board.lock:
         _searches["live"] += 1
+    # outside the board's lock: a store slow to write never delays another
+    # call's claim; two searches' writes crossing differ by their moments, ms
+    if not _harness:
+        _write_search_hold(time.time() + QUESTION_LINGER_S)
     try:
         yield
     finally:
@@ -708,6 +830,8 @@ def searching():
             _searches["live"] -= 1
             if _searches["live"] == 0:
                 _searches["ended"] = time.monotonic()
+        if not _harness:
+            _write_search_hold(time.time() + QUESTION_LINGER_S)
 
 
 def asking_here() -> bool:
@@ -821,6 +945,10 @@ def question(linger: float | None = None, *, voice: bool = False):
         yield
     finally:
         _board.leave(linger=QUESTION_LINGER_S if linger is None else linger)
+        if linger is None:
+            # when a person last asked, node-wide (`question_quiet_s`): outside
+            # the board's lock, after the answer — never on its path
+            _write_search_hold(time.time() + QUESTION_LINGER_S)
 
 
 #: called once by the first corpus request that stands aside for a claim

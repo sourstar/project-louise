@@ -390,15 +390,24 @@ class DrmFiles(list):
     unreadable: int = 0
 
 
-def drm_files(proc: Path, label_of: Callable[[Path], Holder | None]) -> DrmFiles:
+def drm_files(proc: Path, label_of: Callable[[Path], Holder | None],
+              select: Callable[[list[str]], list[str]] | None = None,
+              refused: Callable[[list[str], list[str]], int] | None = None) -> DrmFiles:
     """Every descriptor under /proc that points into /dev/dri, with who holds
     it — what `BusySampler` reads. `label_of` names a process from its
-    /proc directory (None: leave it out)."""
+    /proc directory (None: leave it out); `select` narrows the /proc entries
+    opened to the ones it returns (the probe's walk, app/gpu_probe.py
+    `to_read`); `refused(all, opened)` counts the ones left unopened that are
+    known to refuse, added to `unreadable` as if refused here."""
     out = DrmFiles()
     try:
         pids = [e.name for e in os.scandir(proc) if e.name.isdigit()]
     except OSError:
         return out
+    if select is not None:
+        every, pids = pids, select(pids)
+        if refused is not None:
+            out.unreadable += refused(every, pids)
     for name in pids:
         pid_dir = proc / name
         try:

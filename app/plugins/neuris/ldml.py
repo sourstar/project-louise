@@ -93,13 +93,43 @@ def _parse_xml(xml: bytes):
         raise LdmlError(f"not well-formed XML: {e}") from e
 
 
-def _as_akn(el):
-    """A copy of the tree under OASIS's namespace, for akn.py."""
+#: PARSER 6: an image's place in the text akn.py reads, until the plugin
+#: places its plate (app/rage/figures.py `place`): two private-use characters
+#: around the `src`'s file name, its `alt` after TOKEN_SEP — EUR-Lex's form
+#: (eurlex/formex.py `figure_token`), never a character the origin writes.
+#: The separator is a third private-use character, not EUR-Lex's U+001E: the
+#: token travels through XML (`akn.parse` reads the tree re-serialized), where
+#: a control character is not a legal one
+TOKEN_OPEN, TOKEN_CLOSE, TOKEN_SEP = "\ue000", "\ue001", "\ue002"
+TOKEN = re.compile(re.escape(TOKEN_OPEN) + "([^" + TOKEN_CLOSE + "]*)" + re.escape(TOKEN_CLOSE))
+
+
+def figure_token(src: str, caption: str = "") -> str:
+    """`<img src>` is a URL under the portal's host
+    (`https://www.ris.bund.de/eli/…/bild_1.jpg`) or a name: the file is its
+    last segment, which is the member's own name in the zip."""
+    from urllib.parse import unquote, urlsplit
+    name = unquote(urlsplit(src).path.rsplit("/", 1)[-1])
+    caption = " ".join(str(caption or "").split())
+    return TOKEN_OPEN + name + (TOKEN_SEP + caption if caption else "") + TOKEN_CLOSE
+
+
+def strip_tokens(text: str) -> str:
+    return TOKEN.sub("", text) if TOKEN_OPEN in text else text
+
+
+def _as_akn(el, *, figures: bool = False):
+    """A copy of the tree under OASIS's namespace, for akn.py. With
+    `figures` (parser 6) each `<img>` carries its `figure_token` as its text,
+    so akn.py's walk leaves it where the image stands; the ORIGINAL tree is
+    never touched (its `node`s are the record's)."""
     out = copy.deepcopy(el)
     pre = "{" + _LDML_NS + "}"
     for e in out.iter():
         if isinstance(e.tag, str) and e.tag.startswith(pre):
             e.tag = "{" + _AKN_NS + "}" + e.tag[len(pre):]
+            if figures and e.tag.endswith("}img") and e.get("src"):
+                e.text = figure_token(e.get("src") or "", e.get("alt") or e.get("title") or "")
     return out
 
 
@@ -287,13 +317,13 @@ def _articles(act_el, doknr: dict[str, str], spans: dict) -> list[dict]:
     return out
 
 
-def parse_main(xml: bytes) -> Regelungstext:
+def parse_main(xml: bytes, *, figures: bool = False) -> Regelungstext:
     root = _parse_xml(xml)
     act_el = root.find(LDML + "act")
     if act_el is None:
         raise LdmlError(f"no LegalDocML.de <act> under <{local(root.tag)}>")
     try:
-        act = akn.parse(ET.tostring(_as_akn(root)))
+        act = akn.parse(ET.tostring(_as_akn(root, figures=figures)))
     except akn.AknError as e:
         raise LdmlError(str(e)) from e
     meta = act_el.find(LDML + "meta")
@@ -370,7 +400,7 @@ def parse_collection(member: str, xml: bytes) -> dict:
     }.items() if v not in (None, "", [], {})}
 
 
-def parse_annex(member: str, xml: bytes) -> Anlage:
+def parse_annex(member: str, xml: bytes, *, figures: bool = False) -> Anlage:
     root = _parse_xml(xml)
     doc = root.find(LDML + "doc")
     if doc is None:
@@ -385,7 +415,7 @@ def parse_annex(member: str, xml: bytes) -> Anlage:
     blocks: list[akn.Block] = []
     main = doc.find(LDML + "mainBody")
     if main is not None:
-        akn._walk(_as_akn(main), 0, ctx, blocks)
+        akn._walk(_as_akn(main, figures=figures), 0, ctx, blocks)
     notes_el = meta.find(LDML + "notes") if meta is not None else None
     notes = [{**{local(k): v for k, v in n.attrib.items()}, "text": text_of(n)}
              for n in (notes_el if notes_el is not None else []) if local(n.tag) == "note"]

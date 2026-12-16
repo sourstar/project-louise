@@ -272,7 +272,7 @@ number written as a decimal string is marked *decimal*.
 | field | type | required | meaning |
 |---|---|---|---|
 | `kind` | `"louise-codex"` | yes | |
-| `version` | `6` · `7` · `8` · `9` · `10` · `11` · `12` · `13` · `14` · `15` | yes | the Codex format version (§9.18). Version 15 (*amended 2026-12-11*, operator: "Extend the specs to include contents that can be downloaded from the source but not re-shared"; 04 §4.4; docs/notes/origin-only-content.md) is the version-10 or -11 object with `license.origin_only` (below) — `space.exactness` required, `space.document` present exactly where the space prefixes its documents, so a derive or refit onto any bit-exact space keeps the mark; a near-exact space (below 10) cannot carry it — written for a Codex that declares it and for no other, so no Codex, space or `collection_id` already written moves; below 15 `origin_only` is an unknown key. Version 14 (*amended 2026-12-07*, operator: "Embed the default reliability index in the codex"; 02 §2.10; docs/notes/reliability-index.md) is the object a DERIVED WORK's Codex would otherwise be written as — an annotations Codex at 9 or 12, a step-sister's at 13 — with `reliability` (below), written for a derived work that carries a scored campaign and for no other, so no Codex, space or `collection_id` already written moves; below 14 `reliability` is an unknown key. Version 13 (*amended 2026-11-29*, the operator: "Step sister it is"; 02 §2.7; docs/notes/derived-reading-amendment.md) is the version-11 object with `step_of` (below), written for a STEP-SISTER Codex and for no other, so no Codex, space or `collection_id` already written moves; by the version rule `space.exactness` (since 10) and `space.document` (since 11, where the space prefixes documents) are required as at 11; below 13 `step_of` is an unknown key. Version 12 (*amended 2026-11-18*, operator's option A: docs/notes/wiki-gutenberg-claude-plan.md §12) is the version-9 ANNOTATIONS object with `select` on at least one target of `annotates` (below), written for such a Codex and for no other, so no Codex, space or `collection_id` already written moves; it has no space. Each rule it pins travels in its SHARD as the member `select/<sha256 hex>.toml` (§9.4, §9.16; *amended 2026-11-23*). Version 11 (*amended 2026-11-02*, operator: Nemotron-3-Embed for wikidata, gutenberg and wikipedia; docs/notes/nemotron-embed.md) is the version-10 object with `space.document` (below), written for a space that prefixes its documents and for no other, so no Codex, space or `collection_id` already written moves; `space.exactness` is required as at 10. Version 10 (*amended 2026-11-01*, operator: "if it useful add a parameter in the codex specifying if the collection requires bit exactness or near bit exactness"; CLAUDE.md invariant 12) is the version-9 object with `space.exactness` (below), written for a space that requires bit-exact runs and for no other, so no Codex, space or `collection_id` already written moves; its `slicing.container` is required as at 9. Version 9 (*amended 2026-10-20*, docs/notes/wiki-gutenberg-amendments.md, operator's decisions A-K1–A-K4) is this object with `slicing.container` (below) and, for an annotations Codex, `annotates` as a LIST of targets; it is written for a Codex that declares `container: "parquet"`, for an annotations Codex with more than one target, and for one whose claims use the `mention`, `relation`, `community` or `language-stage` type (*amended 2026-11-16*) — and for no other, so no Codex, space or `collection_id` already written moves (the two annotations collections of 2026-10-09 keep version 7 and their bytes). A version-9 annotations Codex writes `annotates` as a list even of one target, and a version-9 Codex carries `annotates` exactly when it is an annotations Codex (its `space` null); its `space.cut` is present where the token cut is declared and absent otherwise, since a Parquet collection need not cut by tokens. Version 8 is written for a space that declares the token cut (`cut`, below) alone (*amended 2026-10-18*, docs/notes/char-cut-truncation.md): it is the version-6 object with `space.cut`, its engines backend engines, and no other Codex is ever written at 8, so no Codex, space or `collection_id` already written moves; it is not an annotations Codex and carries no `annotates`. Version 7 is written for an ANNOTATIONS Codex alone (02 §2.10; *amended 2026-10-09*, docs/notes/annotation-collections.md): it is this object with `annotates`, `space` and `work` null and `layers` `[]`, and no other Codex is ever written at 7, so no Codex, space or `collection_id` already written moves. Version 5 is this object with no backend engine (below, *the engine*), and a Codex none of whose engines is a backend engine is written at 5, so no Codex, space, engine or `collection_id` already written moves and an argv engine or one stated before VeGa keeps its bytes (*amended 2026-10-08*, docs/notes/vega.md); `space_from` copies a version-5 `space` into a version-5 Codex unchanged. Version 4 is this object with no layer carrying `input` — a layer of a version-4 Codex reads as `{"form": "text"}`, but writing the key into it would change its bytes and so its `collection_id` and `space_id`, so a version-4 Codex keeps both; `space_from` copying from a Codex below version 5 writes version 4, so that the copy's `space_id` is the source's (*amended 2026-10-08*, docs/notes/input-forms.md). Version 3 is this object with no engine carrying `options` — so a version-3 `space` is a valid version-4 one, and `space_from` copies it into a version-4 Codex unchanged (operator, 2026-10-03). Version 2 is this object with `space.encoder`, and a non-null `space.query.encoder`, as `{image, weights, label}` — the engine's image digest alone in place of the engine — that `image` inside `space_id`, and no `space.calibration.query_vectors`; version 1 is version 2 without `record_line`. A Codex already written stays at its version and cannot be moved, because `version` is inside the canonical bytes and so inside `collection_id` — changing it does not upgrade a collection, it names a different one. Version 2 is WRITTEN in one case only: a Codex whose `space` is copied with `space_from` (02 §2.7) from a version-2 Codex keeps that shape and that version, so its `space_id` is the source's — in the shape of version 3 and later the image leaves `space_id` and the copy would be another space, every vector of the source inadmissible to it. A version-2 space is never stated anew (operator, 2026-09-21) |
+| `version` | `6` · `7` · `8` · `9` · `10` · `11` · `12` · `13` · `14` · `15` · `16` | yes | the Codex format version (§9.18). Version 16 (*amended 2026-12-13*, operator: "Add the image embedding to each collection holding images", then "Run unattended"; 02 §2.4; docs/notes/figure-embeddings.md) is the version-10, -11 or -15 object with `space.figures` (below) — `space.exactness` required, `space.document` and `license.origin_only` present exactly where declared — written for a space that embeds its records' figures and for no other, so no Codex, space or `collection_id` already written moves; below 16 `figures` is an unknown key. Version 15 (*amended 2026-12-11*, operator: "Extend the specs to include contents that can be downloaded from the source but not re-shared"; 04 §4.4; docs/notes/origin-only-content.md) is the version-10 or -11 object with `license.origin_only` (below) — `space.exactness` required, `space.document` present exactly where the space prefixes its documents, so a derive or refit onto any bit-exact space keeps the mark; a near-exact space (below 10) cannot carry it — written for a Codex that declares it and for no other, so no Codex, space or `collection_id` already written moves; below 15 `origin_only` is an unknown key. Version 14 (*amended 2026-12-07*, operator: "Embed the default reliability index in the codex"; 02 §2.10; docs/notes/reliability-index.md) is the object a DERIVED WORK's Codex would otherwise be written as — an annotations Codex at 9 or 12, a step-sister's at 13 — with `reliability` (below), written for a derived work that carries a scored campaign and for no other, so no Codex, space or `collection_id` already written moves; below 14 `reliability` is an unknown key. Version 13 (*amended 2026-11-29*, the operator: "Step sister it is"; 02 §2.7; docs/notes/derived-reading-amendment.md) is the version-11 object with `step_of` (below), written for a STEP-SISTER Codex and for no other, so no Codex, space or `collection_id` already written moves; by the version rule `space.exactness` (since 10) and `space.document` (since 11, where the space prefixes documents) are required as at 11; below 13 `step_of` is an unknown key. Version 12 (*amended 2026-11-18*, operator's option A: docs/notes/wiki-gutenberg-claude-plan.md §12) is the version-9 ANNOTATIONS object with `select` on at least one target of `annotates` (below), written for such a Codex and for no other, so no Codex, space or `collection_id` already written moves; it has no space. Each rule it pins travels in its SHARD as the member `select/<sha256 hex>.toml` (§9.4, §9.16; *amended 2026-11-23*). Version 11 (*amended 2026-11-02*, operator: Nemotron-3-Embed for wikidata, gutenberg and wikipedia; docs/notes/nemotron-embed.md) is the version-10 object with `space.document` (below), written for a space that prefixes its documents and for no other, so no Codex, space or `collection_id` already written moves; `space.exactness` is required as at 10. Version 10 (*amended 2026-11-01*, operator: "if it useful add a parameter in the codex specifying if the collection requires bit exactness or near bit exactness"; CLAUDE.md invariant 12) is the version-9 object with `space.exactness` (below), written for a space that requires bit-exact runs and for no other, so no Codex, space or `collection_id` already written moves; its `slicing.container` is required as at 9. Version 9 (*amended 2026-10-20*, docs/notes/wiki-gutenberg-amendments.md, operator's decisions A-K1–A-K4) is this object with `slicing.container` (below) and, for an annotations Codex, `annotates` as a LIST of targets; it is written for a Codex that declares `container: "parquet"`, for an annotations Codex with more than one target, and for one whose claims use the `mention`, `relation`, `community` or `language-stage` type (*amended 2026-11-16*) — and for no other, so no Codex, space or `collection_id` already written moves (the two annotations collections of 2026-10-09 keep version 7 and their bytes). A version-9 annotations Codex writes `annotates` as a list even of one target, and a version-9 Codex carries `annotates` exactly when it is an annotations Codex (its `space` null); its `space.cut` is present where the token cut is declared and absent otherwise, since a Parquet collection need not cut by tokens. Version 8 is written for a space that declares the token cut (`cut`, below) alone (*amended 2026-10-18*, docs/notes/char-cut-truncation.md): it is the version-6 object with `space.cut`, its engines backend engines, and no other Codex is ever written at 8, so no Codex, space or `collection_id` already written moves; it is not an annotations Codex and carries no `annotates`. Version 7 is written for an ANNOTATIONS Codex alone (02 §2.10; *amended 2026-10-09*, docs/notes/annotation-collections.md): it is this object with `annotates`, `space` and `work` null and `layers` `[]`, and no other Codex is ever written at 7, so no Codex, space or `collection_id` already written moves. Version 5 is this object with no backend engine (below, *the engine*), and a Codex none of whose engines is a backend engine is written at 5, so no Codex, space, engine or `collection_id` already written moves and an argv engine or one stated before VeGa keeps its bytes (*amended 2026-10-08*, docs/notes/vega.md); `space_from` copies a version-5 `space` into a version-5 Codex unchanged. Version 4 is this object with no layer carrying `input` — a layer of a version-4 Codex reads as `{"form": "text"}`, but writing the key into it would change its bytes and so its `collection_id` and `space_id`, so a version-4 Codex keeps both; `space_from` copying from a Codex below version 5 writes version 4, so that the copy's `space_id` is the source's (*amended 2026-10-08*, docs/notes/input-forms.md). Version 3 is this object with no engine carrying `options` — so a version-3 `space` is a valid version-4 one, and `space_from` copies it into a version-4 Codex unchanged (operator, 2026-10-03). Version 2 is this object with `space.encoder`, and a non-null `space.query.encoder`, as `{image, weights, label}` — the engine's image digest alone in place of the engine — that `image` inside `space_id`, and no `space.calibration.query_vectors`; version 1 is version 2 without `record_line`. A Codex already written stays at its version and cannot be moved, because `version` is inside the canonical bytes and so inside `collection_id` — changing it does not upgrade a collection, it names a different one. Version 2 is WRITTEN in one case only: a Codex whose `space` is copied with `space_from` (02 §2.7) from a version-2 Codex keeps that shape and that version, so its `space_id` is the source's — in the shape of version 3 and later the image leaves `space_id` and the copy would be another space, every vector of the source inadmissible to it. A version-2 space is never stated anew (operator, 2026-09-21) |
 | `descriptive` | object | yes | `{title: string, summary: string}` — for people. The one key outside `collection_id`; covered by `codex_hash`; displayed, never used to sort, merge or resolve (08 §8.2). `title` is one line; `summary` is one short paragraph. Neither may be empty |
 | `plugin` | string | yes | the plugin's `source_id` (06 §6.1); the uid prefix |
 | `origin` | object | yes | the origin block, below |
@@ -381,6 +381,7 @@ a `<space>` segment and would read as one in a member name (§9.16; until
 | `ctx` | integer | yes | the encoder's input window in tokens; a chunk is truncated to it. *Amended 2026-10-18* (docs/notes/char-cut-truncation.md): HOW is part of the function, so the space states it. A space that cuts by tokens has the encoder cut, with the model's own tokenizer, the platform sending the chunk whole with `ctx` as its window; every space before that day is cut by the platform to about `ctx` x 4 characters, which is how its calibration reference was made, and stays so. The field naming the cut is `cut`, below |
 | `exactness` | `"exact"` | version 10 | what every run contributing to the space must reproduce (03 §3.3, CLAUDE.md invariant 12): `"exact"`, its own bytes — the two single-text passes, every fresh load and its batched answers byte-equal to its single-text ones; a near-exact run contributes nothing to such a collection, and a node's own `[encoder] exactness` may only be stricter. ABSENT, never null, below version 10, and absent means the rule: a run is admitted exact or near-exact (within cosine 0.99999 across orders, loads and batches, and at 0.999 against the stored CPU reference; docs/notes/near-exact-runs.md). Outside `space_id`, like the engine: it admits runs and does not change the function; inside `collection_id` (*amended 2026-11-01*) |
 | `document` | object | version 11 | `{instruction: string}` — the text prepended to every DOCUMENT input of the space: a chunk, the calibration set at `create`, the gate's and the re-check's texts, a probe — as `query.instruction` is to a query, no separator added or trimmed, by the one client that sends documents. Nemotron's `"passage: "`. A model trained with a document prefix computes another function without it. Inside `space_id`: every document vector is a function of it. ABSENT, never null, below version 11 and where a space prefixes nothing; required at version 11, a non-empty text. A text form only: a space whose layers feed pairs declares none (*amended 2026-11-02*) |
+| `figures` | object | version 16 | `{projector: "sha256:…", engine, input: {max_side, format, resizer[, grid]}, calibration: {set: "sha256:…", vectors: "sha256:…"}}` — how the space embeds the figures its records carry (`record_line` 2 or 3, §9.5), in the space its text is in: one vector per figure, by the LOAD of `encoder`'s weights with the projector file whose sha256 is `projector` as its `${WEIGHTS:MMProj}` — so the run that embeds a figure states the weights digest `H({"${WEIGHTS}": encoder.weights, "${WEIGHTS:MMProj}": projector})` (below, *the weights digest*), which binds both files — the input prefixed with `document.instruction` where declared. `input` is the figure's deterministic resize, the rule of `step_of.method.input` byte for byte, with two additions (*amended 2026-12-15*, operator: "Match the model: bicubic at 1120 … an image embedder must carry these information so that a collection using it adopts the optimal setting automatically. If the original image is smaller it shall not be upscaled"; docs/notes/figure-embeddings.md D10): `resizer` may name `"pillow-<version>/bicubic"` (`Resampling.BICUBIC`), and an optional `grid` (an integer, 1 ≤ `grid` ≤ `max_side`) replaces the size rule with the IMAGE EMBEDDER'S OWN: if L exceeds `max_side`, r = L / `max_side` and each side becomes ⌊side / r⌋ (refused where one reaches 0); then each side is rounded UP to a multiple of `grid` — the only enlargement, at most `grid` − 1 pixels a side, the one the engine makes to anything it is sent. A figure so prepared is one the engine copies rather than resamples (llama.cpp 7c02357, `mtmd_image_preprocessor_longest_edge`, Pixtral: 1,120, bicubic, a 28-pixel grid), so `input_sha256` covers the pixels the model sees. Where a recipe states no `input`, `hold collection new` writes the one the platform's image embedder of that `projector` carries (app/hold/image_embedders.py), `{max_side: 1120, format: "png", resizer: "pillow-<version>/bicubic", grid: 28}` for Nemotron 3.5.1's; an unknown projector gets the reading's rule. A value the recipe states wins, key by key. No Codex carrying `figures` had been written, so version 16 is amended in place (RULE 1). `engine` is an engine block as `encoder.engine`: the one the figure reference vectors were computed with, a backend engine (an image answer is certified by VeGa's wrapper) whose `options` carry `"MMProj": "${WEIGHTS:MMProj}"`. `calibration` is the image set's id and the figure reference vectors' hash (§9.12). `projector` and `input` are inside `space_id`; `engine` and `calibration` outside, as the text side's. ABSENT, never null, below version 16 and where a space embeds no figures; required at 16. A step-sister embeds none: her records carry no figures (*amended 2026-12-13*) |
 | `cut` | `"tokens"` | version 8 only | how an input longer than `ctx` is cut: by the ENCODER, at `ctx` tokens of the model's own tokenizer — VeGa's wrapper in front of a backend engine, the platform sending the input whole with `ctx` as its window (03 §3.3), since the platform holds no tokenizer. Inside `space_id`. ABSENT, never null, below version 8, and absent means the platform's cut to about `ctx` x 4 characters that every space written before 2026-10-18 was calibrated through (*amended 2026-10-18*, docs/notes/char-cut-truncation.md) |
 | `pooling` | string | yes | `"cls"`, `"mean"`, `"last"` — the pooling the encoder is run with |
 | `normalise` | boolean | yes | whether vectors are unit-normalised before storage; `true` in every text space |
@@ -532,13 +533,17 @@ space_id = H( canonical JSON of
    "encoder":          {"weights": "<space.encoder.weights>"},
    "layers":           <the layers list, byte for byte>,
    "space":            {"ctx", "dim", "dtype", "epoch", "normalise", "pooling", "query"
-                        and, where the space declares them, "cut" and "document"}} )
+                        and, where the space declares them, "cut", "document" and
+                        "figures" as {"input", "projector"}}} )
 ```
 
 `cut` enters exactly where the space declares it (version 8): a space that
 declares none hashes as it always did (*amended 2026-10-18*). So does
 `document`, as the Codex writes it, `{"instruction": …}` (version 11,
-*amended 2026-11-02*).
+*amended 2026-11-02*). So do `figures`' `projector` and `input` (version 16,
+*amended 2026-12-13*): a space that embeds no figures hashes as it always
+did, and one that does is another space, its text vectors byte for byte
+the same function's.
 
 `query` enters as the Codex writes it, except that a non-null
 `query.encoder` is reduced to `{"weights"}`. `layers` carries each
@@ -1342,6 +1347,26 @@ vectors source-hashes` adds it, 07 §7.3). A table of Lance's legacy file
 format stores a NULL of it as 16 zero bytes, which read as NULL. Labels are computed by the
 importer against the centres it holds, never read from a bundle.
 
+**The figures table** (*amended 2026-12-13*, the operator's figure
+embeddings; docs/notes/figure-embeddings.md D3). A space that declares
+`figures` (§9.3) rests its figure vectors in a second table of the same
+LanceDB, `<lance>/figures.lance`, beside `chunks` and never split by a
+table key: one row per carried figure a record names (renditions of one
+picture once), `id` = `<uid>:f<seq>`, `book_id` (int64, the record's
+native id as its chunks carry it), `seq` (int64, the figure's §9.5
+`seq`), `figure` (string, the figure's sha256 in bare hex: the bytes
+embedded), `chunk` (string, the id of the record's chunk that places the
+figure — the chunk carrying its `[Illustration…]` marker, by the rule that
+places a result's plates (05 §5.3), else the record's first chunk: what a
+hit of the figure leg reads), `vector` (the space's dim and dtype) and
+`source_hash` (as above). Its rows are written delete-then-insert on `id`,
+each from an answer of a run the gate validated for the figures role (03
+§3.3); a row whose figure is the same bytes and whose record changed is
+placed again and rewritten with the vector it holds. This
+is a REST FORM only, like the table key's split: no bundle carries a
+figure vector yet and nothing hashed, signed or moved changes; a peer
+embeds its own until bundles are amended to carry them.
+
 **The quantised types.** `i8`, `i5` and `i4` are symmetric absmax
 quantisations of a unit vector, with a per-vector scale. A vector
 tensor in one of them comes with a third tensor:
@@ -1914,6 +1939,29 @@ every space, embeds each pair as `<first>\n\n<second>`, with
 `space.query.instruction` prefixed. A space whose layers feed both forms
 has no one set and is refused.
 
+**The figure set** (*amended 2026-12-13*, operator: "adapt VeGa to certify
+the image embedding"; docs/notes/figure-embeddings.md D5). A space that
+embeds figures (`space.figures`, §9.3) calibrates them on a set of its own,
+shipped with the platform like the text set and corpus-independent like it:
+`calibration/image.jsonl`, one line per figure, `{"i": <0…31>, "image":
+"<sha256 hex>.<png|jpg|gif>"}`, compact, `\n`-terminated, and beside it
+`calibration/image/<sha256 hex>.<ext>`, each figure's bytes exactly as its
+origin published them, named by their SHA-256. Its id is `H(bytes of the
+file)`, named by `space.figures.calibration.set`; since each line names a
+figure by the hash of its bytes, the id binds the figures too, and a figure
+that does not hash to its name is refused. Thirty-two figures, every one
+distinct, because an image costs hundreds of tokens where a text costs
+tens; each is prepared by the space's `figures.input` (§9.3) at every use,
+so one set serves every size a space may declare. The figures are
+public-domain plates of eight illustrated Gutenberg books — engravings,
+line art, halftone photographs, maps, colour plates — four per book: its
+distinct plates ordered by pixel count, ties by SHA-256, those at ranks
+⌊k × (n − 1) / 3⌋ for k = 0 … 3 (`tools/build_image_calibration_set.py`;
+`calibration/image.sources.json` says which plate each is). So the set
+reaches from an 18-pixel icon to a figure the 1,120-pixel rule scales down,
+in palette, greyscale and RGB, as the text set reaches from a word to a
+full window.
+
 **A set spans the encoder's whole input range, and that is a
 requirement.** It read "512 short texts" until 2026-09-09, and short
 texts alone cannot see the failure this gate exists to catch: a build
@@ -1945,6 +1993,8 @@ snapshot (`files`, §9.4):
 | `query_vectors` | `[512, dim]` f32 | when `space.query.encoder` is not null | the query encoder's reference vectors for the same texts, `space.query.instruction` prefixed — a pair set's as `<first>\n\n<second>` (*amended 2026-10-08*): what an asymmetric space's query runs are validated against (03 §3.3) |
 | `envelope` | `[2, dim]` f32 | yes | row 0 the per-dimension mean of `vectors`, row 1 the per-dimension standard deviation |
 | `pairs` | `[bytes]` u8 | exactly when the space's layers feed pairs | the pair set, the bytes of its file (above) (*amended 2026-10-08*) |
+| `figure_vectors` | `[32, dim]` f32 | exactly when the space declares `figures` (§9.3) | the figure reference vectors, the figure set (above) in set order, each figure prepared by `space.figures.input` and embedded by the figure load, `space.document.instruction` before it where declared, unit-normalised when `space.normalise` (*amended 2026-12-13*): what the space's figure runs are validated against (03 §3.3) |
+| `figures_set`, `figures_engine`, `figures_weights` | header | with `figure_vectors` | the figure set's id, the `engine_id` of `space.figures.engine`, and the figure load's weights digest (§9.3) |
 | `set` | header | yes | the set's id |
 | `encoder_engine`, `encoder_weights` | header | yes | the run the vectors came from: `engine_id` of `space.encoder.engine` (§9.3), and the weights |
 | `key` | header | yes | the creator's key |
@@ -1953,7 +2003,9 @@ snapshot (`files`, §9.4):
 tensor; `space.calibration.query_vectors` = `H` over the bytes of the
 `query_vectors` tensor, `null` in a symmetric space; `space.envelope` =
 `H` over the bytes of the `envelope` tensor; `space.calibration.set` =
-`H` over the bytes of the `pairs` tensor, in a pair space; a member whose
+`H` over the bytes of the `pairs` tensor, in a pair space;
+`space.figures.calibration.vectors` = `H` over the bytes of the
+`figure_vectors` tensor, in a space that embeds figures; a member whose
 tensors hash otherwise is refused. Beside it,
 `calibration/<set>.sig.json` is an envelope signed under
 `louise/calibration/v1` with body `{kind: "louise-calibration", version:
@@ -1964,7 +2016,12 @@ Version 1 of that body carried `encoder_image`, the engine's image
 digest alone, in place of `encoder_engine`. Version 3 is the same body
 signing a member that carries `pairs`, and is written for such a member
 alone: a text space's member and body are what they were, at version 2,
-so no text space's calibration moves (*amended 2026-10-08*).
+so no text space's calibration moves (*amended 2026-10-08*). Version 4 is
+the body signing a member that carries `figure_vectors`, with `figures:
+{set, vectors, engine, weights}` more — the figure set's id, the
+`figure_vectors` hash, the figure engine's `engine_id` and the figure
+load's weights digest — and is written for such a member alone, with or
+without `pairs` (*amended 2026-12-13*).
 
 **Three uses, one file.** `hold embedder check` embeds the 512 texts
 (on a node whose exact run another collection's gate already asked, the
@@ -2078,6 +2135,9 @@ text-pair input is sent as a tagged pair, never in another field.
 "\x1eVEGA/1\x1e" + canonical JSON (§9.1) of
       {"form": "text", "id": "<id>", "text": "<the text>"}
    or {"form": "pair", "id": "<id>", "pair": ["<first>", "<second>"]}
+   or {"form": "image", "id": "<id>",
+       "image": {"png": "<the PNG, base64>", "sha256": "sha256:<hex of the PNG>"},
+       "text": "<what goes before the image>"}
 ```
 
 The marker is the eight characters U+001E, `VEGA/1`, U+001E — bytes
@@ -2092,7 +2152,22 @@ otherwise — a text carrying the pair marker of the backend's own pair
 form, which only the wrapper writes, a pair sent to a backend loaded
 without `pairs:true`, and a request that carries token ids, which no
 tag can bind. It strips the tag and forwards the bare text, or the pair
-in the form the backend reads. `VEGA/1` is the version of this protocol
+in the form the backend reads.
+
+*The image form* (*amended 2026-12-13*, operator: "adapt VeGa to certify
+the image embedding"; docs/notes/figure-embeddings.md D4) carries a figure
+as §9.3's `space.figures.input` prepares it, a PNG — base64 in the canonical
+alphabet with its padding (RFC 4648 §4), at most 16 MiB of PNG — and its
+SHA-256, and `text`, the space's `document.instruction` or `""`. It has no
+`window`: an image's tokens are fixed by its size. The wrapper refuses an
+image whose bytes are not the SHA-256 its tag names, or not a PNG, an image
+to a backend whose load names no projector (`MMProj`, a second file of its
+weights, below), and media in a request's own fields (`Images`, `Videos`,
+`Audios`) beside a tag, which no tag binds; it forwards `text` as the input
+and the PNG as the request's one image, which the engine places after the
+text as llama.cpp's server places an OAI content array `[text, image]`. A
+wrapper that predates the form refuses it as an unknown form, never misreads
+it, so the form joins `VEGA/1` as `window` did. `VEGA/1` is the version of this protocol
 — the tag, the receipt and the routes together — and a change to any of
 them is `VEGA/2`.
 
@@ -2115,8 +2190,9 @@ this, as it refuses a tag; it still accepts `VEGA/1` inputs.
 
 *The two digests.* The **input digest** is `H` of the canonical JSON of
 the tag's object without its `id` — `{"form": "text", "text": "…"}` or
-`{"form": "pair", "pair": ["…", "…"]}` — what was asked, independent of
-who asked. The **vector digest** is `H` over the vector as IEEE-754
+`{"form": "pair", "pair": ["…", "…"]}`, or for an image
+`{"form": "image", "image": {"sha256": "…"}, "text": "…"}`, the PNG named by
+its SHA-256 alone — what was asked, independent of who asked. The **vector digest** is `H` over the vector as IEEE-754
 binary32, little-endian, its components concatenated in order: the bytes
 the backend produced. Both are written `sha256:<hex>`.
 
@@ -2262,7 +2338,11 @@ when the bytes are equal (03 §3.3, *amended 2026-10-25*; the band of
 time a second time, in reverse order; bytes that differ fail the run
 (invariant 12). An asymmetric space's query run has its own
 fingerprint, over the same texts with `space.query.instruction`
-prefixed.
+prefixed. A figure run's (*amended 2026-12-13*) is over the figure set's
+32, each prepared by `space.figures.input`, ordered by its pixels after
+that rule (width × height), ties broken by `i`, the figures at ranks
+⌊k × 31 / 15⌋ for k = 0 … 15 taken; its batches carry the largest
+figures as a text run's carry the longest texts.
 
 **The peer's calibration statement.** The member above is the space
 author's reference. What a contributing peer produces when it passes
@@ -2273,7 +2353,7 @@ peer's digest (§9.9), with body
 
 ```
 {kind: "louise-calibration-run", version: 3 · 4,
- space_id, collection_id, set, role: "document" | "query",
+ space_id, collection_id, set, role: "document" | "query" | "figures",
  run: <run_id>, engine: <engine, §9.3>, encoder_weights, driver: <string>,
  fingerprint: <id>, batch_invariant: <boolean>,
  seed, sampled: [<integer 0…511>…], passed: <integer>,
@@ -2293,7 +2373,10 @@ rendezvous by.
 and `driver` are what it stands for, written out as the Codex writes its
 own engine (§9.3). The engine's `engine_id` is what the peer's bundles,
 attestations and benchmarks carry. `role` says whether the run embedded
-documents (against `vectors`) or queries (against `query_vectors`).
+documents (against `vectors`), queries (against `query_vectors`) or
+figures (against `figure_vectors`, *amended 2026-12-13*: `set` is then
+the figure set's id, `sampled` indexes it, 0…31, and `encoder_weights`
+is the figure load's weights digest, §9.3).
 `fingerprint` and `batch_invariant` are the gate's own measurements
 (03 §3.3); a run that is not batch-invariant is validated for
 single-text, one-at-a-time work only.
@@ -2781,7 +2864,7 @@ names one schema, the one its section fixes:
 
 | kind | version | section |
 |---|---|---|
-| `louise-codex` | 15 | §9.3 (15 since 2026-12-11: `license.origin_only`, written for a Codex that declares origin-only content alone, 04 §4.4; 14 since 2026-12-07: `reliability`, written for a derived work's Codex that carries a scored campaign alone; 13 since 2026-11-29: `step_of`, written for a step-sister Codex alone, 02 §2.7; 12 since 2026-11-18: `annotates[].select`, written for an annotations Codex with a selected target alone; 11 since 2026-11-02: `space.document`; 10 since 2026-11-01: `space.exactness`, written for a space that requires bit-exact runs alone; 5 since 2026-10-08: a layer's `input`; 6 since 2026-10-08: a backend engine, and written for a Codex that carries one alone — every other is written at 5; 7 since 2026-10-09: `annotates`, written for an annotations Codex alone, 02 §2.10; 8 since 2026-10-18: `space.cut`, written for a space that declares the token cut alone; 9 since 2026-10-20: `slicing.container`, `annotates` as a list, the claim types `mention`, `relation`, `community` and, since 2026-11-16, `language-stage` — written for a Codex that declares one of them alone) |
+| `louise-codex` | 16 | §9.3 (16 since 2026-12-13: `space.figures`, written for a space that embeds its records' figures alone; 15 since 2026-12-11: `license.origin_only`, written for a Codex that declares origin-only content alone, 04 §4.4; 14 since 2026-12-07: `reliability`, written for a derived work's Codex that carries a scored campaign alone; 13 since 2026-11-29: `step_of`, written for a step-sister Codex alone, 02 §2.7; 12 since 2026-11-18: `annotates[].select`, written for an annotations Codex with a selected target alone; 11 since 2026-11-02: `space.document`; 10 since 2026-11-01: `space.exactness`, written for a space that requires bit-exact runs alone; 5 since 2026-10-08: a layer's `input`; 6 since 2026-10-08: a backend engine, and written for a Codex that carries one alone — every other is written at 5; 7 since 2026-10-09: `annotates`, written for an annotations Codex alone, 02 §2.10; 8 since 2026-10-18: `space.cut`, written for a space that declares the token cut alone; 9 since 2026-10-20: `slicing.container`, `annotates` as a list, the claim types `mention`, `relation`, `community` and, since 2026-11-16, `language-stage` — written for a Codex that declares one of them alone) |
 | `louise-snapshot` | 2 | §9.4 |
 | `louise-snapshot-sig` | 1 | §9.4 |
 | record line | 3 | §9.5 (`3` adds `origin_gaps`, *amended 2026-11-28*; a Codex's `record_line` names which a collection writes, §9.3) |
@@ -2793,12 +2876,12 @@ names one schema, the one its section fixes:
 | `louise-digest` | 2 | §9.9 |
 | `louise-event`, `louise-pull` | 1 | §9.9 |
 | `louise-certifier`, `louise-pointer` | 1 | §9.11 |
-| `louise-calibration` | 3 | §9.12 (3 since 2026-10-08: a pair space's member carries its set, `pairs`; every other member's body is still written at 2) |
+| `louise-calibration` | 4 | §9.12 (3 since 2026-10-08: a pair space's member carries its set, `pairs`; 4 since 2026-12-13: a member carrying `figure_vectors`, with `figures`; every other member's body is still written at 2) |
 | `louise-calibration-run` | 4 | §9.12 (4 since 2026-10-08: a backend engine's run; every other run is stated at 3) |
 | `louise-ack`, `louise-trust` | 1 | §9.13, §9.2 |
 | `louise-seals` | 1 | §9.15 |
 | `louise-rage-settings` | 1 | §9.19 |
-| VeGa tag (`\x1eVEGA/1\x1e`), receipt, receipts route | 1 | §9.12 (the version is in the tag's marker; neither the receipt nor the routes carry `kind` or `version`) |
+| VeGa tag (`\x1eVEGA/1\x1e`), receipt, receipts route | 1 | §9.12 (the version is in the tag's marker; neither the receipt nor the routes carry `kind` or `version`; *amended 2026-12-13*: the `image` form, refused by a wrapper that predates it) |
 | VeGa batch (`\x1eVEGA/2\x1e`), the intake's `receipts` line | 2 | §9.12 (*amended 2026-11-16*: items are `VEGA/1` objects; their receipts are unchanged) |
 
 Two rows above were one row each until the figures amendment, and the

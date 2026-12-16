@@ -43,6 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import threading
 import time
+from dataclasses import dataclass
 
 from . import gpu_busy, gpu_memory
 from .gpu import (GpuDevice, GpuProcess, GpuSnapshot, energy_uj, gt_clock, hwmon_dir,
@@ -439,6 +440,138 @@ def unread_note(denied: int, devices, capable: bool) -> str | None:
     return f"memory held by no model shown: {where} — {why}"
 
 
+# --------------------------------------------------------------------------
+# the walk: which processes hold the card, found once for every reader
+#
+# FINDING A DRM CLIENT IS A WALK OF /proc — every process's descriptors, a
+# readlink each — as nvtop and igt's gputop do it; the kernel's per-client
+# figures are the DRM fdinfo keys (Documentation/gpu/drm-usage-stats.rst).
+# On the node at rest (2026-12-15) that walk is the whole cost of GET /gpu:
+# 1,491 processes, 10,909 descriptors, ~1.05 s, of which the six holding the
+# card are milliseconds — against the worker's 1.5 s bound (app/gpu.py
+# TIMEOUT_S), which a busy minute passed (the worker hung up 5–12 times a
+# minute, 15:48–15:50Z, and its room check read "the card cannot be read").
+# So the walk runs once per WALK_S on its own thread (`walker`), and a
+# reading — `scan`, the busy sampler's `drm_files` — opens only what the last
+# walk could not settle (`to_read`): the holders and those too new to have
+# been judged.
+#
+# A PROCESS THE WALK MAY NOT READ IS NOT OPENED AGAIN BY A READING, only
+# counted (`refused_unread`): the reading would be refused the same way, so
+# opening it buys nothing. On the node after 3611d21 (2026-12-15, 17:34Z) the
+# walk found 629 such of 1,500 against six holders, and re-opening them was
+# the whole remaining scan, 391–678 ms. They are counted refused as before (the
+# panel's "not read" note, the busy sampler's `unreadable`), and one that
+# becomes readable and holds the card is read from the next walk on — the
+# bound below, as for a process that opens the card late.
+#
+# THE BOUND: a process the walk saw holding no /dev/dri that opens one later
+# (an old process, or a pid reused between walks) is read from the next walk
+# on, within WALK_S — the busy sampler's own lag before this (RESCAN_S). A
+# NEW process is read by every reading for its first YOUNG_WALKS walks: a
+# model server opens the card a few seconds after it starts, when LocalAI
+# asks it to load, and the walk may have listed it in between.
+# The alternative that would retire the walk: the kernel's debugfs client
+# list, /sys/kernel/debug/dri/<minor>/clients (pid per client) — it needs
+# debugfs mounted into the probe and root, which the probe has neither of.
+
+WALK_S = gpu_busy.RESCAN_S
+#: walks a new process stays read by every reading (×WALK_S: one minute)
+YOUNG_WALKS = 6
+#: a walk older than this is not trusted (its thread died or stalls): every
+#: reading walks in full again, as before the walk existed
+STALE_S = 3 * WALK_S
+
+
+@dataclass(frozen=True)
+class Walked:
+    """What one walk of /proc found."""
+    at: float                    # time.monotonic() when the walk began
+    dri: frozenset[int]          # holding a /dev/dri descriptor
+    listed: dict[int, int]       # every pid listed -> the walks it has been listed in
+    refused: frozenset[int] = frozenset()   # refusing to show their descriptors
+
+
+_walked: Walked | None = None
+
+
+def walk() -> Walked:
+    """Walk every process once: which hold a /dev/dri descriptor, which
+    refuse to be read (counted refused by every reading, opened by none:
+    `refused_unread`), and how many walks each pid has been listed in. The
+    answer is kept for `to_read` and returned."""
+    global _walked
+    prior, began = _walked, time.monotonic()
+    try:
+        names = [e.name for e in os.scandir(PROC) if e.name.isdigit()]
+    except OSError:
+        names = []
+    dri: set[int] = set()
+    refused: set[int] = set()
+    listed: dict[int, int] = {}
+    for name in names:
+        pid = int(name)
+        # the first walk is the baseline: nothing in it is new
+        listed[pid] = (prior.listed.get(pid, 0) + 1) if prior is not None else YOUNG_WALKS + 1
+        fd_dir = PROC / name / "fd"
+        try:
+            fds = os.listdir(fd_dir)
+        except PermissionError:
+            refused.add(pid)
+            continue
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if os.readlink(fd_dir / fd).startswith("/dev/dri/"):
+                    dri.add(pid)
+                    break
+            except PermissionError:
+                refused.add(pid)
+                break
+            except OSError:
+                continue
+    _walked = Walked(at=began, dri=frozenset(dri), listed=listed, refused=frozenset(refused))
+    return _walked
+
+
+def to_read(names: list[str]) -> list[str]:
+    """Of these /proc entries, the ones a reading must open: all of them
+    before the first walk or after a stale one; else the holders the last
+    walk found, and every pid it listed in fewer than YOUNG_WALKS walks or
+    not at all. The refusers it found are not opened (`refused_unread`)."""
+    w = _walked
+    if w is None or time.monotonic() - w.at > STALE_S:
+        return names
+    return [n for n in names if int(n) in w.dri or w.listed.get(int(n), 0) <= YOUNG_WALKS]
+
+
+def refused_unread(names: list[str], read: list[str]) -> list[int]:
+    """Of these /proc entries, the pids the last walk was refused and a
+    reading did not open (`read`, what `to_read` gave it): counted refused
+    by the reading as if it had been refused itself. None before the first
+    walk or after a stale one, when the reading opens every process."""
+    w = _walked
+    if w is None or time.monotonic() - w.at > STALE_S:
+        return []
+    opened = set(read)
+    return [int(n) for n in names if int(n) in w.refused and n not in opened]
+
+
+def walker(stop: threading.Event, every_s: float = WALK_S) -> None:
+    """Walk every `every_s` until `stop`, on a fixed beat. A walk that
+    fails is said and the next one tried; past STALE_S the readings walk
+    in full themselves."""
+    while True:
+        began = time.monotonic()
+        try:
+            walk()
+        except Exception as e:   # noqa: BLE001 — said; the readings fall back to their own walk
+            print(f"gpu-probe: walk failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        if stop.wait(max(0.0, every_s - (time.monotonic() - began))):
+            return
+
+
 def scan(denied: list[int] | None = None) -> dict[str, list[GpuProcess]]:
     """Every process holding GPU memory, per card (pdev), largest first.
 
@@ -452,12 +585,19 @@ def scan(denied: list[int] | None = None) -> dict[str, list[GpuProcess]]:
     open files and their fdinfo are readable only with ptrace's read access
     (PTRACE_MODE_READ): a probe without CAP_SYS_PTRACE is refused for every
     process that holds a capability it lacks — LocalAI's backends among
-    them. Each pid refused is appended to `denied` when given."""
+    them. Each pid refused is appended to `denied` when given.
+
+    Opens only the processes `to_read` names (the walk, above); the ones the
+    walk was refused are not opened and are appended to `denied` all the
+    same (`refused_unread`), so it counts them all as before."""
     clients: dict[tuple[str, int], dict[str, dict[str, int]]] = {}
     try:
-        entries = [e.name for e in os.scandir(PROC) if e.name.isdigit()]
+        names = [e.name for e in os.scandir(PROC) if e.name.isdigit()]
     except OSError:
         return {}
+    entries = to_read(names)
+    if denied is not None:
+        denied.extend(refused_unread(names, entries))
     for name in entries:
         pid_dir = PROC / name
         try:
@@ -561,7 +701,8 @@ def busy_sampler() -> gpu_busy.BusySampler:
     tests' fake one is used): each card's figure from its driver (xe's perf
     PMU under the probe's CAP_PERFMON, amdgpu's sysfs), fdinfo for who."""
     from . import gpu_pmu
-    return gpu_busy.BusySampler(lambda: gpu_busy.drm_files(PROC, holder), card_pdevs,
+    return gpu_busy.BusySampler(lambda: gpu_busy.drm_files(
+        PROC, holder, select=to_read, refused=lambda names, read: len(refused_unread(names, read))), card_pdevs,
                                 devices=lambda: gpu_pmu.sources(card_drivers()))
 
 
@@ -690,6 +831,9 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     global SAMPLER
     SAMPLER = busy_sampler()
+    # the walker's first walk starts at once; a reading before it ends walks
+    # in full itself (`to_read`), as before the walk existed
+    threading.Thread(target=walker, args=(threading.Event(),), name="proc-walk", daemon=True).start()
     threading.Thread(target=SAMPLER.run, args=(threading.Event(),),
                      name="busy-sampler", daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", ns.port), _Handler)

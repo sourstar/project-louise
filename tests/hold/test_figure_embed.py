@@ -1,0 +1,430 @@
+"""tests/hold/test_figure_embed.py — figure embeddings step 5
+(docs/notes/figure-embeddings.md D2, D3, D8): the figure side of a recipe,
+the client carrying a figure, the CPU reference's key for the figures role,
+the `figures` table, and the pass that fills it (app/hold/figure_embed.py).
+"""
+import hashlib
+import io
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from app import collections as collections_mod, embeddings, figure_vectors as fv
+from app.hold import cpu_reference as files, describer, figure_embed as fe, figures as figs_mod
+from app.vega import tag as vtag
+
+DIM = 8
+
+
+def _png(w: int, h: int, colour=(200, 30, 30)) -> bytes:
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (w, h), colour).save(out, format="PNG")
+    return out.getvalue()
+
+
+def _recipe(**kw):
+    base = dict(url="http://localai:8080", api="vega", model="vega-nemo", dtype="f16", ctx=8191,
+                query_model="vega-nemo", document_instruction="passage: ", cut="tokens")
+    base.update(kw)
+    return collections_mod.EmbedRecipe(**base)
+
+
+# ---- the recipe's figure side ----------------------------------------------------
+
+def test_the_figure_model_is_determined_from_the_encoder_name():
+    r = _recipe()
+    assert embeddings.figures_model_of(r) == "vega-nemo-figures"
+    side = embeddings.figures_side(r)
+    assert side.model == side.query_model == side.figures_model == "vega-nemo-figures"
+    assert side.query_url is None and side.batch == 1 and side.concurrency == 1
+    # the document side's function: its instruction and its cut
+    assert side.document_instruction == "passage: " and side.cut == "tokens"
+    assert embeddings.figures_side(side).model == "vega-nemo-figures"     # not -figures-figures
+
+
+def test_the_file_may_name_the_figure_model():
+    r = collections_mod.parse_recipe({"url": "http://localai:8080", "api": "vega",
+                                      "embed_model": "a", "query_model": "a",
+                                      "figures_model": "a-with-projector"}, where="t")
+    assert r.figures_model == "a-with-projector"
+    assert embeddings.figures_side(r).model == "a-with-projector"
+    # a stated batch is the file's, for the figure side too
+    r2 = collections_mod.parse_recipe({"url": "http://x", "api": "vega", "embed_model": "a",
+                                       "query_model": "a", "batch": 4}, where="t")
+    assert embeddings.figures_side(r2).batch == 4
+
+
+@pytest.mark.parametrize("value", ["", 3])
+def test_a_figure_model_that_names_nothing_is_refused(value):
+    with pytest.raises(collections_mod.ModelKeys):
+        collections_mod.parse_recipe({"url": "http://x", "embed_model": "a", "query_model": "a",
+                                      "figures_model": value}, where="t")
+
+
+def test_a_figure_model_beside_a_url_that_names_one_model_is_refused():
+    with pytest.raises(collections_mod.ModelKeys, match="names one model"):
+        collections_mod.parse_recipe({"url": "http://n:1/upstream/a", "embed_model": "a",
+                                      "query_model": "a", "figures_model": "a-figures"}, where="t")
+
+
+# ---- the client --------------------------------------------------------------------
+
+def test_a_figure_is_never_cut_and_counts_its_text_only():
+    img = vtag.Image(text="passage: ", png=_png(4, 4))
+    assert embeddings._flat(img) == "passage: "
+    assert embeddings._cut(img, 1) is img
+
+
+def test_a_figure_goes_through_vega_only():
+    r = _recipe(api="openai", cut="characters")
+    with pytest.raises(embeddings.EndpointMisconfigured, match="through VeGa"):
+        embeddings._embed_batch([vtag.Image(text="", png=_png(4, 4))], 5, r)
+
+
+def test_embed_figures_takes_figures_only():
+    with pytest.raises(embeddings.InputFormError):
+        embeddings.embed_figures(["text"], recipe=_recipe())
+
+
+def test_embed_figures_puts_the_document_instruction_before_each(monkeypatch):
+    sent = []
+
+    def send(texts, timeout, recipe, *, runs=None, raw=False):
+        sent.extend(texts)
+        return [[1.0] + [0.0] * (DIM - 1) for _ in texts]
+    monkeypatch.setattr(embeddings, "_send_texts", send)
+    png = _png(4, 4)
+    got = embeddings.embed_figures([vtag.Image(text="", png=png)],
+                                   recipe=embeddings.figures_side(_recipe()))
+    assert len(got) == 1
+    assert sent == [vtag.Image(text="passage: ", png=png)]
+
+
+# ---- the CPU reference's key ---------------------------------------------------------
+
+def test_the_text_keys_do_not_move_and_the_figure_key_names_its_preparation():
+    before = files.node_key(weights="sha256:w", set_id="sha256:s", ctx=8191,
+                            instruction="passage: ", role="document", cut="tokens")
+    assert "input" not in before
+    from app.rage import reference as rage_reference
+    space = SimpleNamespace(
+        calibration=SimpleNamespace(set="sha256:text"), ctx=8191, cut="tokens",
+        document_instruction="passage: ", query=SimpleNamespace(instruction="query: "),
+        figures=SimpleNamespace(calibration={"set": "sha256:figs", "vectors": "sha256:v"},
+                                input={"max_side": 1120, "format": "png", "resizer": "pillow-x"}))
+    codex = SimpleNamespace(space=space)
+    doc = rage_reference.key(codex, "document", "sha256:w")
+    fig = rage_reference.key(codex, "figures", "sha256:wf")
+    assert doc == files.node_key(weights="sha256:w", set_id="sha256:text", ctx=8191,
+                                 instruction="passage: ", role="document", cut="tokens")
+    assert fig["set"] == "sha256:figs" and fig["instruction"] == "passage: "
+    assert fig["input"]["max_side"] == 1120 and fig["role"] == "figures"
+    smaller = dict(space.figures.input, max_side=560)
+    codex2 = SimpleNamespace(space=SimpleNamespace(**{**vars(space), "figures": SimpleNamespace(
+        calibration=space.figures.calibration, input=smaller)}))
+    assert rage_reference.key(codex2, "figures", "sha256:wf") != fig
+
+
+# ---- the `figures` table -------------------------------------------------------------
+
+def _collection(tmp_path: Path):
+    return SimpleNamespace(name="t", lance_dir=tmp_path / "lance")
+
+
+def _row(uid: str, seq: int, sha: str = "aa", v=None):
+    return {"id": fv.figure_id(uid, seq), "book_id": int(uid.split(":")[1]), "seq": seq,
+            "figure": sha, "chunk": f"{uid}:0:1", "vector": v or [float(seq + 1)] + [0.0] * (DIM - 1),
+            embeddings.SOURCE_COLUMN: None}
+
+
+def test_the_table_is_written_read_replaced_and_dropped(tmp_path):
+    c = _collection(tmp_path)
+    assert fv.held(c) == {} and fv.count(c) == 0
+    fv.write(c, [_row("g:1", 0), _row("g:1", 2), _row("g:2", 0)], dim=DIM, dtype="f16")
+    assert fv.held(c) == {"g:1:f0": ("aa", None), "g:1:f2": ("aa", None), "g:2:f0": ("aa", None)}
+    # delete-then-insert on the id: the row is replaced, not doubled
+    fv.write(c, [dict(_row("g:1", 2, "bb"), **{embeddings.SOURCE_COLUMN: b"\x01" * 16})],
+             dim=DIM, dtype="f16", replace=["g:1:f2"])
+    assert fv.held(c)["g:1:f2"] == ("bb", "01" * 16) and fv.count(c) == 3
+    assert fv.drop(c, ["g:2:f0"]) == 1
+    assert set(fv.held(c)) == {"g:1:f0", "g:1:f2"}
+    hits = fv.search(c, [1.0] + [0.0] * (DIM - 1), limit=1)
+    assert hits[0]["id"] == "g:1:f0" and hits[0]["book_id"] == 1 and hits[0]["chunk"] == "g:1:0:1"
+    # the prefilter (05 §5.2) and the kept vectors of a moved row
+    assert [h["id"] for h in fv.search(c, [1.0] + [0.0] * (DIM - 1), limit=5, book_ids=[9])] == []
+    kept = fv.vectors_of(c, ["g:1:f2", "g:9:f0"])
+    assert set(kept) == {"g:1:f2"} and kept["g:1:f2"][0] == 3.0
+
+
+def test_a_row_of_another_width_or_id_is_refused(tmp_path):
+    c = _collection(tmp_path)
+    with pytest.raises(fv.FigureVectorsError):
+        fv.write(c, [_row("g:1", 0, v=[1.0])], dim=DIM, dtype="f16")
+    with pytest.raises(fv.FigureVectorsError):
+        fv.write(c, [dict(_row("g:1", 0), id="g:1:7")], dim=DIM, dtype="f16")
+    with pytest.raises(fv.FigureVectorsError):
+        fv._quoted(["g:1:f0' OR 1=1 --"])
+
+
+# ---- the pass --------------------------------------------------------------------------
+
+class _Codex:
+    def __init__(self, max_side=64):
+        self.space = SimpleNamespace(
+            dim=DIM, dtype="f16",
+            figures=SimpleNamespace(input={"max_side": max_side, "format": "png",
+                                           "resizer": describer.resizer_name()}))
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+@pytest.fixture
+def part(tmp_path):
+    red, blue, green = _png(80, 40), _png(30, 30, (0, 0, 200)), _png(10, 10, (0, 200, 0))
+    bad = b"not an image at all"
+    container = tmp_path / "00000.fig.zst"
+    figs_mod.write_container(container, {_sha(x): x for x in (red, blue, green, bad)})
+    records = [
+        {"uid": "g:1", "native_id": 1, "content_hash": "ab" * 16, "figures": [
+            {"hash": "sha256:" + _sha(red), "seq": 0, "carried": True},
+            {"hash": "sha256:" + _sha(red), "seq": 1, "carried": True},       # the same bytes again
+            {"hash": "sha256:" + _sha(blue), "seq": 2, "carried": False},     # not carried here
+            {"hash": "sha256:" + _sha(green), "seq": 3, "carried": True}]},   # a smaller rendition
+        {"uid": "g:2", "native_id": 2, "content_hash": "cd" * 16, "figures": [
+            {"hash": "sha256:" + _sha(blue), "seq": 0, "carried": True},
+            {"hash": "sha256:" + _sha(bad), "seq": 1, "carried": True}]},
+        {"uid": "g:3", "native_id": 3, "content_hash": "ef" * 16},
+    ]
+    return SimpleNamespace(records=records, container=container, red=red, blue=blue, bad=bad,
+                           slice="all", n=0)
+
+
+def _figures_for(p, placed=None):
+    def place(rec):
+        if placed is not None:
+            placed.append(rec["uid"])
+        # g:1 carries a marker for its figure 0 in chunk 3; g:2's figures are placed nowhere
+        return ({0: f"{rec['uid']}:3:1"} if rec["uid"] == "g:1" else {}), f"{rec['uid']}:0:1"
+    return lambda _s, held: fe.figures_of(p.records, p.container, renditions=lambda rec: (
+        {3} if rec["uid"] == "g:1" else set()), place=place, held=held)
+
+
+class _Store:
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+        self.writes: list[tuple[list[str], list[str]]] = []
+
+    def held(self):
+        return {i: (r["figure"], (r[embeddings.SOURCE_COLUMN] or b"").hex() or None)
+                for i, r in self.rows.items()}
+
+    def kept(self, ids):
+        return {i: self.rows[i]["vector"] for i in ids if i in self.rows}
+
+    def write(self, rows, replace):
+        self.writes.append(([r["id"] for r in rows], list(replace)))
+        for i in replace:
+            self.rows.pop(i, None)
+        for r in rows:
+            self.rows[r["id"]] = r
+
+    def drop(self, ids):
+        for i in ids:
+            self.rows.pop(i, None)
+
+
+def _embed(asked):
+    def embed(images):
+        assert all(isinstance(i, vtag.Image) and i.text == "" for i in images)
+        asked.extend(images)
+        return [[float(len(i.png))] + [0.0] * (DIM - 1) for i in images]
+    return embed
+
+
+def test_the_pass_embeds_each_carried_picture_once_and_faults_what_does_not_decode(part):
+    store, asked, guarded, faults = _Store(), [], [], {}
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, faults=faults,
+                   before_write=lambda: guarded.append(1), threads=2)
+    # g:1 f0 (f1 is the same bytes, f2 not carried, f3 a rendition); g:2 f0; g:2 f1 faulted
+    assert set(store.rows) == {"g:1:f0", "g:2:f0"}
+    assert out.written == 2 and out.seen == 3 and out.faulted == 1 and guarded
+    assert faults["g:2:f1"]["figure"] == _sha(part.bad)
+    # what the run was given is the prepared figure: the rule's size, as PNG
+    from PIL import Image
+    sizes = sorted(Image.open(io.BytesIO(i.png)).size for i in asked)
+    assert sizes == [(30, 30), (64, 32)]
+    row = store.rows["g:1:f0"]
+    assert row["book_id"] == 1 and row["seq"] == 0 and row["figure"] == _sha(part.red)
+    assert row[embeddings.SOURCE_COLUMN] == bytes.fromhex("ab" * 16)
+    # placed: g:1's figure 0 by its marker's chunk, g:2's by the record's first chunk
+    assert row["chunk"] == "g:1:3:1" and store.rows["g:2:f0"]["chunk"] == "g:2:0:1"
+
+
+def test_a_second_pass_asks_nothing_places_nothing_and_an_old_fault_stays_skipped(part):
+    store, faults = _Store(), {}
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop, faults=faults)
+    asked, placed = [], []
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part, placed), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
+    assert asked == [] and out.written == 0 and out.skipped_faults == 1 and out.nothing_to_do
+    # g:1 held as it is: not cut again; g:2 still has its faulted figure to try
+    assert placed == ["g:2"]
+
+
+def test_a_changed_record_with_the_same_figure_moves_its_row_and_keeps_its_vector(part):
+    store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop, kept=store.kept)
+    before = store.rows["g:1:f0"]["vector"]
+    part.records[0]["content_hash"] = "11" * 16          # its text changed, its picture did not
+    asked = []
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, kept=store.kept)
+    assert asked == [] and out.moved == 1 and out.written == 0 and not out.nothing_to_do
+    row = store.rows["g:1:f0"]
+    assert row["vector"] == before and row[embeddings.SOURCE_COLUMN] == bytes.fromhex("11" * 16)
+    assert store.writes[-1] == (["g:1:f0"], ["g:1:f0"])
+
+
+def test_a_changed_figure_is_replaced_and_a_vanished_one_dropped(part):
+    store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop)
+    # g:1's picture changes; g:2 loses its figures
+    other = _png(50, 20, (9, 9, 9))
+    figs_mod.write_container(part.container, {_sha(x): x for x in (other, part.blue, part.bad)})
+    part.records[0]["figures"] = [{"hash": "sha256:" + _sha(other), "seq": 0, "carried": True}]
+    part.records[1]["figures"] = []
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop)
+    assert out.replaced == 1 and out.dropped == 1
+    assert store.rows["g:1:f0"]["figure"] == _sha(other) and "g:2:f0" not in store.rows
+    assert store.writes[-1] == (["g:1:f0"], ["g:1:f0"])        # delete-then-insert on the id
+
+
+def test_a_stop_writes_what_was_answered_and_says_interrupted(part):
+    store, stop = _Store(), threading.Event()
+
+    def embed(images):
+        stop.set()                              # the signal lands during the request
+        return _embed([])(images)
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=embed, write=store.write, drop=store.drop, stop=stop, threads=1)
+    assert out.interrupted and out.written == 1 and len(store.rows) == 1
+
+
+def test_a_refusing_guard_writes_nothing(part):
+    store = _Store()
+
+    def guard():
+        raise RuntimeError("run not validated")
+    with pytest.raises(RuntimeError):
+        fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                 embed=_embed([]), write=store.write, drop=store.drop, before_write=guard)
+    assert store.rows == {}
+
+
+def test_a_dry_run_asks_and_writes_nothing(part):
+    store, asked = _Store(), []
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, dry_run=True)
+    assert asked == [] and store.rows == {} and out.seen == 3
+
+
+def test_a_space_without_figures_or_another_resizer_is_refused():
+    with pytest.raises(fe.FigureEmbedRefused, match="embeds no figures"):
+        fe.rule_of(SimpleNamespace(space=SimpleNamespace(figures=None)))
+    codex = _Codex()
+    codex.space.figures.input["resizer"] = "pillow-0.0/lanczos"
+    with pytest.raises(fe.FigureEmbedRefused, match="other pixels"):
+        fe.rule_of(codex)
+
+
+def test_faults_survive_on_disk(tmp_path):
+    fe.write_faults(tmp_path, "c", {"g:1:f0": {"figure": "aa", "why": "x"}})
+    assert fe.read_faults(tmp_path, "c") == {"g:1:f0": {"figure": "aa", "why": "x"}}
+    assert fe.read_faults(tmp_path, "other") == {}
+
+
+def test_the_id_names_its_book():
+    assert fe.book_of("gutenberg:1342:f7") == 1342
+
+
+# ---- the run checker's figures role ------------------------------------------------------
+
+def test_the_checker_reads_the_figure_reference_and_the_figure_set(tmp_path):
+    from app import run_check
+    from app.hold import calibration as cal, embedder as emb
+    from tests.hold.test_calibration_figures import created
+    codex, _ = created(tmp_path)
+    ref = run_check.reference(tmp_path, "gutenberg", codex, "figures")
+    assert len(ref) == cal.IMAGE_SIZE
+    raws = run_check.calibration_items(tmp_path, "gutenberg", codex, "figures")
+    assert raws == cal.load_images()[1]
+    items = emb.gate_texts(codex, "figures", raws)
+    assert all(isinstance(i, vtag.Image) and i.text == "" for i in items)
+    # the text roles are what they were
+    assert len(run_check.reference(tmp_path, "gutenberg", codex, "document")) == 512
+
+
+def test_the_recheck_of_a_figure_statement_sends_the_prepared_figures(tmp_path):
+    from app import run_check
+    from app.hold import embedder as emb, runs as hold_runs
+    from tests.hold.test_calibration_figures import created
+    codex, _ = created(tmp_path)
+    ref = run_check.reference(tmp_path, "gutenberg", codex, "figures")
+    items = emb.gate_texts(codex, "figures", None)
+    by_png = {i.png: ref[k] for k, i in enumerate(items)}
+    sampled = list(range(codex.space.calibration.n))
+    ok, passed, median = hold_runs.recheck(
+        codex, {"sampled": sampled}, reference=ref, role="figures",
+        embed=lambda asked: [by_png[i.png] for i in asked])
+    assert ok and passed == len(sampled) and median > 0.999
+
+
+def test_the_table_is_compacted_by_the_vector_layer(tmp_path):
+    c = _collection(tmp_path)
+    for k in range(3):
+        fv.write(c, [_row(f"g:{k + 1}", 0)], dim=DIM, dtype="f32")
+    got = fv.compact(c)
+    assert got["compacted"] and got["rows"] == 3
+    assert fv.count(c) == 3 and set(fv.held(c)) == {"g:1:f0", "g:2:f0", "g:3:f0"}
+
+
+def test_the_placer_names_each_marker_s_chunk_by_the_ask_s_rule_and_the_first_chunk_otherwise():
+    """D6: a figure hit reads the chunk that places it. The placer cuts the
+    record by its layer and places markers by app/ask/figures.py's own rule,
+    so the stage and a result's plates agree chunk for chunk."""
+    from app import layers
+    from app.ask import figures as F
+    from app.hold.codex import Chunker, Layer
+    collection = SimpleNamespace(
+        name="t", layers=(Layer(Chunker("fixed", 1, {"tokens": 12, "overlap": 4}), "default"),))
+    text = ("Opening words here.\n\n[Illustration: The frontispiece]\n\nMore words follow in the first "
+            "chapter.\n\n[Illustration: A map]\n\nClosing words.\n\n[Illustration]\n\nThe end.")
+    rec = {"uid": "g:10", "native_id": "10", "lang": "en", "title": "A Book",
+           "sections": [["I", text]],
+           "figures": [{"hash": "sha256:" + "aa" * 32, "seq": 0, "carried": True},
+                       {"hash": "sha256:" + "bb" * 32, "seq": 1, "carried": True},
+                       {"hash": "sha256:" + "cc" * 32, "seq": 2, "carried": True},
+                       {"hash": "sha256:" + "dd" * 32, "seq": 3, "carried": True}]}  # no marker
+    at, first = fe.placer(collection)(rec)
+    chunks = sorted(layers.chunks_for_document(collection, {"uid": "g:10", "native_id": "10", "lang": "en"},
+                                               F._sections(rec), title="A Book"), key=lambda c: c["seq"])
+    per_seq = F._seq_indices(collection, rec, F._sections(rec))
+    want = {}
+    for c in chunks:
+        for i in per_seq[c["seq"]]:
+            want.setdefault(i, c["id"])
+    assert len(chunks) > 2 and at == want and set(at) == {0, 1, 2}
+    assert first == chunks[0]["id"]
+    figs, books = fe.figures_of([rec], Path("unused"), place=fe.placer(collection))
+    assert books == {10} and [f.chunk for f in figs] == [want[0], want[1], want[2], first]

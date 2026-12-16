@@ -62,37 +62,13 @@ record_line = 3
 title = "The Met — Open Access"
 summary = "Every object the Metropolitan Museum of Art's collection API lists, with all its metadata as the Met publishes it (title, artist and their identifiers, dates, medium, dimensions, classification, culture, gallery, tags, rights and the links to its pages) and its images as the Met serves them. CC0."
 
-[space]
-dim = 2048
-dtype = "f16"
-# 8191, not 8192: llama.cpp embeds at most context_size − 1 tokens, and the model runs
-# context_size 8192 (München's dry run, 2026-11-08); wikidata's space on the same model is 8191
-ctx = 8191
-cut = "tokens"
-pooling = "mean"
-normalise = true
-exactness = "exact"
-epoch = "0"
-evaluation = ""
-# tolerance: measured by `new`, never typed
-
-[space.calibration]
-set = "sha256:7d06a2f6a4a773da01a517cb30571cac421753df3e30b20fca4716e5441fbf0f"
-
-[space.calibration.quorum]
-n = 16
-min_pass = 12
-
-[space.document]
-instruction = "passage: "
-
-[space.query]
-instruction = "query: "
-
-[space.encoder]
-weights = "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce"
-label = "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16 c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
-# [space.encoder.engine]: read on the node with `louise hold embedder run --encoder http://192.168.178.10:30286 --api vega --model vega-nemotron-3-embed-1b`; `new` holds the endpoint to it.
+# No [space]: `hold collection new` gives the platform's default (Nemotron,
+# app/hold/default_space.py SPACE — the block this recipe stated until
+# 2026-12-15, byte for byte) and, as the records carry figures (record_line
+# 3), the platform's figures side with it (FIGURES; docs/notes/
+# figure-embeddings.md D8). The text engine is read from the card's run of
+# the weights, the figures engine from the node's figure load, and the
+# tolerance is measured by `new` — none of it typed (RULE 2).
 
 # The work per month, in chunks × ctx: the FIRST month embeds every record —
 # ~50 words each on the fixture objects (300–400 characters), so ~100

@@ -1,0 +1,385 @@
+"""`hold figures embed` — a collection's figures, embedded into its own space
+(docs/notes/figure-embeddings.md D2, D3; 09 §9.3 `space.figures`, §9.6 the
+`figures` table; 07 amended 2026-12-13). The operator, 2026-12-13: "Add the
+image embedding to each collection holding images".
+
+THE UNIT (D2): one vector per CARRIED figure of a record, id `<uid>:f<seq>`,
+its input the figure prepared by the space's rule (`space.figures.input`,
+`describer.prepare` — the read stage's and the gate's own function) and sent
+as `document.instruction` + the image (the client puts the instruction before
+it, app/embeddings.py `_documents`). A figure this node does not carry is not
+embedded here (invariant 11: a slice a node may hold or not, embed or not). A
+smaller rendition of another figure of the record (the plugin's `renditions`,
+the Met's primaryImageSmall) and a second occurrence of the same bytes are
+one picture, embedded once: the first `seq`.
+
+WHAT IS HELD IS NOT EMBEDDED AGAIN. The pass reads the table's ids once
+(`held`); a figure whose id is held with the same sha256 and the same record
+(`source_hash`) is skipped, one held with another sha256 is replaced, and a
+row whose record no longer names it is dropped — so the pass is resumable and
+safe to re-run (invariant 2). A row whose figure is the same bytes but whose
+record changed is MOVED: its `chunk` placed again in the record's new text and
+rewritten with the vector it has (RULE 1: identical input, identical vector),
+never embedded again.
+
+WHERE A FIGURE IS READ (D6): each row names the chunk of its record that
+places it — the chunk carrying its `[Illustration…]` marker, by the rule the
+ask's figures use (app/ask/figures.py `placed`, the record cut by its layer,
+invariant 3) — else the record's first chunk. A hit of the figure leg is then
+that chunk, one lookup in the text index. Placing cuts the record again, so it
+is done only for a record with a figure to write.
+
+THE GATE PER ANSWER (03 §3.3): every batch's answers must name a run this
+node validated for the space's FIGURES role (`before_write`, run_check.guard
+with role "figures"); a run it has not tested is gated at once. Nothing is
+written from an answer that names another.
+
+A FIGURE THAT CANNOT BE PREPARED (an image Pillow cannot decode, a container
+that does not hold it) is a FAULT of that figure, never of the record: kept in
+`state/figure-faults.json` by id and sha256, skipped by every later pass while
+its bytes are the same, and counted in the summary. Nothing else stops.
+
+MULTI-THREADED (CLAUDE.md): a batch's figures are read and prepared on
+`threads` threads (decoding and LANCZOS release the GIL in Pillow); the card
+answers one figure a request (the figure load runs `parallel: 1`, D8).
+
+THE COMMIT is every `commit` figures and at a stop: SIGTERM finishes the
+request in flight, writes what was answered, exits 130 (invariant 2, 07 §7.7).
+"""
+from __future__ import annotations
+
+import json
+import os
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import describer, figures as figs_mod
+from .codex import CodexError
+
+#: figures a commit carries (the unit an interruption can lose to a kill)
+COMMIT = 256
+#: containers whose index is kept (a part's figures are read in a row)
+INDEX_KEEP = 4
+FAULTS_FILE = "figure-faults.json"
+
+
+class FigureEmbedRefused(CodexError):
+    """A rule stood in the way before anything was done (exit 2)."""
+
+
+@dataclass(frozen=True)
+class Figure:
+    """One carried figure of a record, as the pass embeds it."""
+    id: str
+    book_id: int
+    seq: int
+    sha256: str              # bare hex, as the record's `figures` names it
+    source: str | None       # the record's `content_hash`
+    container: Path
+    chunk: str = ""          # the chunk that places it (empty: nothing to write)
+
+
+@dataclass
+class Built:
+    parts: int = 0
+    seen: int = 0            # carried figures the parts name
+    written: int = 0
+    replaced: int = 0        # held with another figure, embedded again
+    moved: int = 0           # the same figure, its record changed: placed again, its vector kept
+    dropped: int = 0         # held, and no record names them any more
+    faulted: int = 0         # could not be prepared (new this pass)
+    skipped_faults: int = 0  # faulted before, bytes unchanged
+    interrupted: bool = False
+    faults: list[str] = field(default_factory=list)
+
+    @property
+    def nothing_to_do(self) -> bool:
+        return self.written == 0 and self.dropped == 0 and self.moved == 0 and not self.interrupted
+
+
+def rule_of(codex) -> dict[str, Any]:
+    """The space's figure input rule, refused where this platform would
+    prepare other pixels (`calibration.figure_inputs`' check)."""
+    fi = getattr(codex.space, "figures", None) if codex.space is not None else None
+    if fi is None:
+        raise FigureEmbedRefused(
+            "this collection's space embeds no figures (09 §9.3 `space.figures`): "
+            "it is re-created with a figures side to embed them (docs/notes/figure-embeddings.md D7)")
+    rule = dict(fi.input)
+    try:
+        describer.rule_filter(rule)
+    except ValueError as e:
+        raise FigureEmbedRefused(str(e)) from None
+    return rule
+
+
+def source_hex(content_hash) -> str | None:
+    """A record's `content_hash` as the table's `source_hash` holds it (hex)."""
+    b = _source(content_hash)
+    return b.hex() if b else None
+
+
+def current(held_row, fig: "Figure") -> bool:
+    """The table's row is this figure of this record as it is now."""
+    return (held_row is not None and held_row[0] == fig.sha256
+            and held_row[1] == source_hex(fig.source))
+
+
+def figures_of(records: Iterable[dict], container: Path, *,
+               renditions: Callable[[dict], set] | None = None,
+               place: Callable[[dict], tuple[dict[int, str], str]] | None = None,
+               held: dict | None = None) -> tuple[list[Figure], set[int]]:
+    """The carried figures of `records` (D2) and the book ids of every record
+    read, figures or none (a record that lost its figures drops its rows).
+    `place(record)` -> ({index in its `figures`: chunk id}, its first chunk
+    id), asked only of a record with a figure `held` does not hold as it is."""
+    from app import figure_vectors as fv
+    out: list[Figure] = []
+    books: set[int] = set()
+    for rec in records:
+        book = int(rec.get("native_id", 0))
+        books.add(book)
+        smaller = renditions(rec) if renditions is not None else set()
+        seen: set[str] = set()
+        mine: list[tuple[int, Figure]] = []
+        for index, f in enumerate(rec.get("figures") or []):
+            if not f.get("carried"):
+                continue
+            sha = figs_mod.bare(f["hash"])
+            if sha in seen or f.get("seq") in smaller:
+                continue
+            seen.add(sha)
+            mine.append((index, Figure(fv.figure_id(rec["uid"], int(f["seq"])), book, int(f["seq"]),
+                                       sha, rec.get("content_hash"), container)))
+        if mine and place is not None and (
+                held is None or not all(current(held.get(f.id), f) for _, f in mine)):
+            at, first = place(rec)
+            mine = [(i, _with_chunk(f, at.get(i) or first)) for i, f in mine]
+        out.extend(f for _, f in mine)
+    return out, books
+
+
+def _with_chunk(f: Figure, chunk: str) -> Figure:
+    from dataclasses import replace
+    return replace(f, chunk=chunk)
+
+
+def placer(collection) -> Callable[[dict], tuple[dict[int, str], str]]:
+    """`place` for `figures_of`: the record cut by its layer (invariant 3:
+    the chunks the text index holds) and its markers placed by the ask's
+    own rule (app/ask/figures.py `placed`, overlaps included)."""
+    def place(rec: dict) -> tuple[dict[int, str], str]:
+        from app import layers
+        from app.ask import figures as ask_figures
+        uid = str(rec["uid"])
+        row = {"uid": uid, "native_id": str(rec.get("native_id") or uid.split(":", 1)[1]),
+               "lang": rec.get("lang")}
+        chunks = sorted(layers.chunks_for_document(collection, row, ask_figures._sections(rec),
+                                                   title=rec.get("title")),
+                        key=lambda c: c["seq"])
+        if not chunks:
+            return {}, ""
+        at: dict[int, str] = {}
+        for c, indices in zip(chunks, ask_figures.placed([c["text"] for c in chunks])):
+            for i in indices:
+                at.setdefault(i, str(c["id"]))
+        return at, str(chunks[0]["id"])
+    return place
+
+
+def book_of(figure_id: str) -> int:
+    """The native id inside `<source>:<native id>:f<seq>`."""
+    return int(figure_id.rsplit(":", 2)[1])
+
+
+# ---- faults ---------------------------------------------------------------
+
+def faults_path(root: Path, name: str) -> Path:
+    return Path(root) / name / "state" / FAULTS_FILE
+
+
+def read_faults(root: Path, name: str) -> dict[str, dict[str, str]]:
+    try:
+        got = json.loads(faults_path(root, name).read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_faults(root: Path, name: str, faults: dict[str, dict[str, str]]) -> None:
+    p = faults_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(faults, sort_keys=True, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+# ---- the pass -------------------------------------------------------------
+
+class _Indexes:
+    """The containers' indexes, the last INDEX_KEEP kept."""
+
+    def __init__(self) -> None:
+        self._kept: OrderedDict[str, dict] = OrderedDict()
+
+    def of(self, path: Path) -> dict:
+        key = str(path)
+        if key in self._kept:
+            self._kept.move_to_end(key)
+            return self._kept[key]
+        idx = figs_mod.read_index(path)
+        self._kept[key] = idx
+        while len(self._kept) > INDEX_KEEP:
+            self._kept.popitem(last=False)
+        return idx
+
+
+def build(codex, *, parts: Sequence[Any],
+          figures_for: Callable[[Any], tuple[list[Figure], set[int]]],
+          held: dict[str, Any],
+          embed: Callable[[list[Any]], list[list[float]]],
+          write: Callable[[list[dict], list[str]], Any],
+          drop: Callable[[list[str]], Any],
+          kept: Callable[[list[str]], dict[str, list[float]]] | None = None,
+          faults: dict[str, dict[str, str]] | None = None,
+          before_write: Callable[[], None] | None = None,
+          commit: int = COMMIT, threads: int = 1, stop=None,
+          log: Callable[[str], None] | None = None, dry_run: bool = False) -> Built:
+    """Embed what is missing, part by part (see the module's docstring).
+
+    Everything about this node arrives as a callable, as in
+    `vectors_build.build`: `figures_for(part, held)` the part's carried
+    figures (placed where `held` lacks them as they are) and its records' book
+    ids; `held` {id: (sha256, source hex)} read once from the table;
+    `embed(images)` the figure side's vectors; `write(rows, replace)` the rows
+    after the ids `replace` names are deleted; `drop(ids)` rows no record
+    names; `kept(ids)` the vectors the table holds for them (a moved row);
+    `faults` {id: {figure, why}}, updated in place."""
+    from app import embeddings
+    from app.vega import tag as vtag
+    say = log or (lambda *_a: None)
+    rule = rule_of(codex)
+    faults = {} if faults is None else faults
+    out = Built()
+    indexes = _Indexes()
+    pending_rows: list[dict] = []
+    pending_replace: list[str] = []
+    pending_new = 0                                  # rows of the buffer that were embedded
+
+    def prepared(fig: Figure):
+        try:
+            raw = figs_mod.read_figure(fig.container, fig.sha256, indexes.of(fig.container))
+            return describer.prepare_by_rule(raw, rule), None
+        except Exception as e:                       # noqa: BLE001 — the figure's fault, said
+            return None, f"{type(e).__name__}: {e}"[:300]
+
+    def flush() -> None:
+        nonlocal pending_rows, pending_replace, pending_new
+        if not pending_rows and not pending_replace:
+            return
+        write(pending_rows, pending_replace)
+        out.written += pending_new
+        pending_rows, pending_replace, pending_new = [], [], 0
+
+    pool = ThreadPoolExecutor(max_workers=max(1, int(threads)), thread_name_prefix="figure-prepare")
+    try:
+        for part in parts:
+            if stop is not None and stop.is_set():
+                out.interrupted = True
+                break
+            out.parts += 1
+            figs, books = figures_for(part, held)
+            out.seen += len(figs)
+            named = {f.id for f in figs}
+            stale = [i for i in held if book_of(i) in books and i not in named]
+            todo: list[Figure] = []
+            moves: list[Figure] = []
+            for f in figs:
+                h = held.get(f.id)
+                if current(h, f):
+                    continue
+                if h is not None and h[0] == f.sha256 and kept is not None:
+                    moves.append(f)          # the same bytes: its vector is kept
+                    continue
+                if faults.get(f.id, {}).get("figure") == f.sha256:
+                    out.skipped_faults += 1
+                    continue
+                todo.append(f)
+            if dry_run:
+                out.dropped += len(stale)
+                out.moved += len(moves)
+                continue
+            if stale:
+                drop(stale)
+                for i in stale:
+                    held.pop(i, None)
+                out.dropped += len(stale)
+            if moves:
+                have = kept([f.id for f in moves])
+                for f in moves:
+                    v = have.get(f.id)
+                    if v is None:
+                        todo.append(f)       # gone meanwhile: embedded as any other
+                        continue
+                    pending_replace.append(f.id)
+                    pending_rows.append(_row(f, v))
+                    held[f.id] = (f.sha256, source_hex(f.source))
+                    out.moved += 1
+                if len(pending_rows) >= commit:
+                    flush()
+            if not todo:
+                continue
+            say(f"{getattr(part, 'slice', '')}/{getattr(part, 'n', 0):05d}: "
+                f"{len(todo)} figure(s) to embed")
+            step = max(1, int(threads))
+            for i in range(0, len(todo), step):
+                if stop is not None and stop.is_set():
+                    out.interrupted = True
+                    break
+                group = todo[i:i + step]
+                ready = list(pool.map(prepared, group))
+                images, figs_ok = [], []
+                for f, (p, why) in zip(group, ready):
+                    if p is None:
+                        faults[f.id] = {"figure": f.sha256, "why": why}
+                        out.faulted += 1
+                        out.faults.append(f"{f.id}: {why}")
+                        continue
+                    images.append(vtag.Image(text="", png=p.encoded))
+                    figs_ok.append(f)
+                if not images:
+                    continue
+                vectors = embed(images)
+                if before_write is not None:
+                    before_write()
+                for f, v in zip(figs_ok, vectors):
+                    if f.id in held:
+                        pending_replace.append(f.id)
+                        out.replaced += 1
+                    pending_rows.append(_row(f, v))
+                    pending_new += 1
+                    held[f.id] = (f.sha256, source_hex(f.source))
+                    faults.pop(f.id, None)
+                if len(pending_rows) >= commit:
+                    flush()
+            if out.interrupted:
+                break
+        flush()
+    finally:
+        pool.shutdown(wait=True)
+    return out
+
+
+def _row(f: Figure, vector) -> dict[str, Any]:
+    from app import embeddings
+    return {"id": f.id, "book_id": f.book_id, "seq": f.seq, "figure": f.sha256,
+            "chunk": f.chunk, "vector": list(vector), embeddings.SOURCE_COLUMN: _source(f.source)}
+
+
+def _source(content_hash) -> bytes | None:
+    from . import land
+    return land._source_bytes(content_hash)

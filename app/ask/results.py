@@ -139,7 +139,9 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
         "collection_id": ctx["collection_id"], "lineage_id": ctx["lineage_id"],
         "snapshot_id": ctx["snapshot_id"], "uid": _uid(collection, hit),
         "chunk_id": hit.get("chunk_id"), "layer": _layer(collection, hit), "rank": rank,
-        "legs": {"text": legs.get("text"), "vector": legs.get("vector"), "catalog": legs.get("catalog")},
+        "legs": {"text": legs.get("text"), "vector": legs.get("vector"), "catalog": legs.get("catalog"),
+                 # the figure leg's rank only where it ran (05 §5.3 amended 2026-12-13)
+                 **({"figure": legs["figure"]} if "figure" in legs else {})},
         "trust_level": ctx["trust_level"], "certification": ctx["certification"],
         "verified_on_use": verification,
         "producer_key": own_key if producer in (None, "local") else producer,
@@ -162,6 +164,14 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
             # a literature search's first works, with what surrounds the passage
             # (retrieval._attach_around): what the answer reads
             out["around"] = hit["around"]
+    if hit.get("matched_figure") and not ctx["red"]:
+        # the picture that found the record (D6): its hash and seq, and where
+        # this node serves it (a red collection's figures are never served)
+        from app.ask import pictures
+        mf = hit["matched_figure"]
+        out["matched_figure"] = {"hash": mf["hash"], "seq": mf["seq"],
+                                 "url": pictures.figure_url(collection.name,
+                                                            out["uid"], mf["hash"])}
     if hit.get("editions"):
         # 05 §5.3 (amended 2026-10-09): the work's other editions, grouped
         # under its one hit (app/ask/works.py)
@@ -348,7 +358,14 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     contexts = {n: context_for(c, root=root, now=now, own_key=own_key) for n, c in by_name.items()}
     for n, r in dated.items():
         contexts[n]["snapshot_id"] = r.snapshot.snapshot_id       # the snapshot that answered
-    reranked = bool(result.get("reranked"))
+    # 05 §5.6: each hit says whether ITS list was reranked. A search over
+    # several collections answers `reranked` per collection ({name: bool});
+    # `bool()` of that map was True whenever it was not empty, so a list kept
+    # in its fused order said `reranked: true` (München, 2026-12-15)
+    done = result.get("reranked")
+
+    def reranked(name: str) -> bool:
+        return bool(done.get(name, False)) if isinstance(done, dict) else bool(done)
     per_space: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
     excluded: dict[str, int] = {}
@@ -381,7 +398,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
             excluded[c.name] = excluded.get(c.name, 0) + 1   # changed since: never answered from a later state
             continue
         ctx = contexts[c.name]
-        r = result_of(c, ctx, hit, 0, own_key=own_key, reranked=reranked)
+        r = result_of(c, ctx, hit, 0, own_key=own_key, reranked=reranked(c.name))
         source_of[id(r)] = c
         per_space.setdefault(ctx["space_id"], []).append(r)
     if by_validity:

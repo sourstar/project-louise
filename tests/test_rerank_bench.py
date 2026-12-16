@@ -122,6 +122,61 @@ def test_an_instruction_goes_in_the_query_in_the_documented_form_and_typed_asks_
                                             for s, c in zip(typed["scores"], row["candidates"]))
 
 
+def test_a_question_arm_asks_in_the_language_each_query_is_in(server):
+    """The record's translation goes out in its language's question, a record
+    with no translation gets the core query in the QUERY's language, a
+    language with no form the fallback's, and the call names the form."""
+    query = "la balena bianca"
+    translations = {"EN": "the white whale"}
+    row = {"key": "q", "collection": "gutenberg", "lang": "it",
+           "plan": {"core": query, "translations": translations, "query_lang": "it"},
+           "candidates": rb.as_sent(query, _fused(), translations, 50)}
+    row["candidates"][3]["lang"] = "xx"        # the fr record: no form for its language, no translation
+    recipe = collections_mod.RerankRecipe(url=URL, api="jina", model="m", window=0)
+    forms = {"en": "Which book: {query}?", "it": "Quale libro: {query}?"}
+    got = rb.rerank_row(row, rb.Arm("Q", "m", questions=forms), recipe)
+    assert [(c["query"], c["form_lang"]) for c in got["calls"]] == [
+        ("Quale libro: la balena bianca?", "it"), ("Which book: the white whale?", "en")]
+    assert [s["query"] for s in server] == [c["query"] for c in got["calls"]], "what was sent"
+    assert len(got["scores"]) == 4
+    # a text sent for two languages goes out in each one's question
+    both = {"key": "q2", "collection": "gutenberg", "plan": {"core": "Moby Dick", "translations": {"en": "Moby Dick"},
+                                                              "query_lang": "it"},
+            "candidates": [{"lang": "en", "query_sent": "Moby Dick", "chunks": [{"text": "a"}]},
+                           {"lang": "it", "query_sent": "Moby Dick", "chunks": [{"text": "b"}]}]}
+    server.clear()
+    two = rb.rerank_row(both, rb.Arm("Q", "m", questions=forms), recipe)
+    assert [c["form_lang"] for c in two["calls"]] == ["en", "it"] and len(server) == 2
+    # the built-in forms: one per language, each with the query in it
+    assert all("{query}" in f for f in rb.QUESTION_FORMS.values()) and rb.QUESTION_FALLBACK in rb.QUESTION_FORMS
+    assert rb.Arm("A", "m").query_for("gutenberg", "q", "it") == "q", "no questions: the query as it is"
+
+
+def test_a_question_arm_refuses_what_it_cannot_ask():
+    with pytest.raises(rb.Refused, match="not both"):
+        rb.Arm("Q", "m", instruction="Find", questions={"en": "{query}?"})
+    with pytest.raises(rb.Refused, match="fallback"):
+        rb.Arm("Q", "m", questions={"it": "{query}?"})
+    with pytest.raises(rb.Refused, match="without"):
+        rb.Arm("Q", "m", questions={"en": "{query}?", "it": "Quale libro?"})
+
+
+def test_a_question_arm_resumes_only_its_own_file(tmp_path):
+    """`questions` is pinned: the same arm name with other forms refuses the
+    file; a file written before the field existed resumes as no questions."""
+    head = {"tool": "rerank_bench rerank", "arm": "A", "model": "m", "instruction": None, "instructions": None,
+            "form": rb.DOCUMENTED_FORM, "queries": "live", "url": None, "window": None, "capture": "c"}
+    old = tmp_path / "old.jsonl"
+    rb.append_jsonl(old, {"header": head})
+    assert rb._rows_after(old, dict(head, questions=None), rb.ARM_PINNED) == []
+    with pytest.raises(rb.Refused, match="questions"):
+        rb._rows_after(old, dict(head, questions=dict(rb.QUESTION_FORMS)), rb.ARM_PINNED)
+    assert rb._questions("builtin") == rb.QUESTION_FORMS and rb._questions(None) is None
+    f = tmp_path / "forms.json"
+    f.write_text(json.dumps({"EN": "{query}?"}), encoding="utf-8")
+    assert rb._questions(str(f)) == {"en": "{query}?"}
+
+
 def test_the_arms_cut_is_the_window_of_its_own_tokens(monkeypatch):
     """`fit_to_window` with the ARM's model, before the clock; the row says
     how many texts were cut."""

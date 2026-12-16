@@ -67,6 +67,19 @@ _COMPANIONS = ("-wal", "-shm")
 KEPT_STATES = ("imported", "verified")
 KEEP_KEY = "carry_keep:"
 WINDOW = 500
+#: THE RECONCILE'S WINDOW (2026-12-15, wikipedia.next's step 7: py-spy, 60 s,
+#: 92 % in the two tantivy commits of step 2a — catalogue 65 %, text index 27 % —
+#: one pair per 500-rowid window; 2,033 rowids/s, 52 resets/s). A commit costs
+#: the same for 13 deletes as for 7,000 (measured, tantivy 0.26, 2 M documents:
+#: 4.1 ms and 17.3 ms), so a window is read and judged a PAGE at a time and
+#: closed at RECONCILE_ROWS rowids or RECONCILE_CHANGED documents to reset or
+#: derive again, whichever comes first: one set of commits per up to 5,000
+#: documents, where the dense tail (rowid >= 80 M, ~95 % reset) paid one per
+#: 500. Every step stays repeatable, and a window stopped between its marks and
+#: its cursor is replayed as it was cut (`_reconcile_window`).
+RECONCILE_PAGE = 500
+RECONCILE_ROWS = 20_000
+RECONCILE_CHANGED = 5_000
 
 
 class CarryMismatch(CodexError):
@@ -363,8 +376,8 @@ def keep_predecessor_rows(root, from_ref: str, to_ref: str, *, apply: bool = Fal
     carry marker naming the predecessors. Repeatable."""
     from . import collection as col
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     if src.space_id != to.space_id:
         raise CodexError(f"{from_name} and {to_name} are not one space: their rows are another function's")
     sp, tp = _paths(root, from_name), _paths(root, to_name)
@@ -455,6 +468,25 @@ def _open_elsewhere(manifest: Path) -> bool:
         con.close()
 
 
+def refuse_held_open(root: Path, to_name: str) -> None:
+    """Refused, nothing done, while another process holds the target's own
+    manifest open — asked BEFORE a carry's long steps (her parts seeded, a
+    sample re-encoded), as well as at the removal itself: München,
+    2026-12-16, wikipedia-nemo's carry refused at its removal after 34
+    minutes of seeding 26,761 parts, the web holding the empty manifest it
+    had made at her make (app/db.py `never_make_manifests`)."""
+    _refuse_if_open(_paths(Path(root), to_name)["manifest"], to_name)
+
+
+def _refuse_if_open(manifest: Path, to_name: str) -> None:
+    if manifest.is_file() and _open_elsewhere(manifest):
+        raise CodexError(
+            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
+            f"another process (the worker keeps a held collection's manifest open, paused or not; a "
+            f"web older than 2026-12-16 opens every collection's); nothing was removed. Stop the node "
+            f"(`louise node stop`) and the web (RULE 1) and run this again: it resumes at this step")
+
+
 def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     """The target's own manifest removed with its companions — refused,
     nothing removed, while another connection holds it open: a manifest
@@ -462,11 +494,7 @@ def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     and -shm, and that connection writes on into a deleted file (marks lost,
     as 2026-10-13's were). The worker keeps a held collection's manifest open,
     paused or not; RULE 1: a tool that needs its writers asks for a stop."""
-    if manifest.is_file() and _open_elsewhere(manifest):
-        raise CodexError(
-            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
-            f"another process (the worker keeps a held collection's manifest open, paused or not); "
-            f"nothing was removed. Stop the node (`louise node stop`; RULE 1) and run this again")
+    _refuse_if_open(manifest, to_name)
     for suffix in ("", *_COMPANIONS):
         Path(f"{manifest}{suffix}").unlink(missing_ok=True)
 
@@ -868,8 +896,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     from .seed import record_differences, records_slicing
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     # nothing is carried INTO a Codex whose records name a keyed unit and
     # which names no run to read it in (09 §9.5, §9.17; München, 2026-11-17)
     from . import origin_run
@@ -1566,7 +1594,7 @@ class _Judged:
     rows: list                      # the window less its degraded rows
     degraded: int
     same: set[str]                  # keep their vectors
-    stale: list                     # lose them, marked to embed again
+    stale: list                     # lose them, marked to embed again — the declined stay declined
     rehash: list[tuple[str, str]]   # (origin_hash, uid): txt_hash moves
     rederive: list[str]             # derived again at the target's parser
 
@@ -1601,6 +1629,68 @@ def _judge(rows: list, side: sqlite3.Connection) -> _Judged:
     return _Judged(rows, degraded, same, stale, rehash, rederive)
 
 
+def _reconcile_window(con, side: sqlite3.Connection, after: int, *, rows: int, changed: int,
+                      upto: int | None = None) -> tuple[int | None, _Judged]:
+    """The reconcile's next window after rowid `after`: the manifest read and
+    judged RECONCILE_PAGE rowids at a time, closed once it holds `rows` rowids
+    or `changed` documents to reset or derive again. With `upto`, exactly the
+    rows `after < rowid <= upto` — a stopped window replayed as it was cut,
+    whatever `rows` and `changed` are now. Returns the window's last rowid
+    (None: nothing left) and the merged judgment of its pages, the same
+    judgment page by page as of the whole (`_judge` is per row)."""
+    page = max(1, min(RECONCILE_PAGE, rows))
+    parts: list[_Judged] = []
+    last, read, moved = after, 0, set()
+    while True:
+        if upto is None:
+            if read >= rows or len(moved) >= changed:
+                break
+            got = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
+                              "WHERE rowid > ? ORDER BY rowid LIMIT ?", (last, min(page, rows - read))).fetchall()
+        else:
+            got = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope, embed_done FROM documents "
+                              "WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+                              (last, upto, page)).fetchall()
+        if not got:
+            break
+        last, read = int(got[-1]["rowid"]), read + len(got)
+        j = _judge(got, side)
+        parts.append(j)
+        moved.update(r["uid"] for r in j.stale)
+        moved.update(j.rederive)
+    if not parts:
+        return None, _Judged([], 0, set(), [], [], [])
+    return last, _Judged(rows=[r for p in parts for r in p.rows], degraded=sum(p.degraded for p in parts),
+                         same=set().union(*(p.same for p in parts)), stale=[r for p in parts for r in p.stale],
+                         rehash=[h for p in parts for h in p.rehash],
+                         rederive=[u for p in parts for u in p.rederive])
+
+
+#: app/slice_scope.py's and app/embed_select.py's mark: out of the encoder's
+#: candidates (tests/hold/test_carry.py holds the three equal)
+DECLINED = -1
+#: A STALE DOCUMENT THE EMBED SELECTION DECLINES LOSES ITS VECTORS AND IS NOT
+#: EMBEDDED AGAIN (operator, 2026-12-15, on Wikipedia's rebuild: "drop any
+#: embedding not fitting the smart embedding profile if it requires rebuild
+#: effort, it will belong anyway to an outdated entry"). Its vectors are of
+#: the old content and go with every stale document's; its DECLINED mark
+#: (`embed_done = -1`) is left to the pass that owns it (app/embed_select.py,
+#: app/slice_scope.py), which gives it back if the document is selected again.
+#: Before, the reset wrote 0 over it, and only a redo of that pass — none
+#: comes unless the manifest's last row or the page_props run moves — kept
+#: the encoder off it. A declined document whose content did NOT move keeps
+#: its vectors: keeping them costs nothing.
+_RESET_MARK = f"embed_done=CASE WHEN embed_done={DECLINED} THEN {DECLINED} ELSE 0 END"
+
+
+def _reset_counts(stale: list) -> tuple[int, int]:
+    """(embedded, declined) among a window's stale rows: the vectors that go
+    and are made again, and those that go for good (whatever a declined
+    document held: it may have been embedded before it was declined)."""
+    return (sum(1 for r in stale if (r["embed_done"] or 0) > 0),
+            sum(1 for r in stale if r["embed_done"] == DECLINED))
+
+
 #: the dry run's read: rowids a pool child judges at a time. PROCESSES, not
 #: threads: sqlite3 lets go of the GIL for every row it returns, and threads
 #: queued for it — 400 k rows judged in 4.5 s on one thread, 12.3 s on two,
@@ -1622,8 +1712,11 @@ def _preview_span(manifest: str, side_path: str, lo: int, hi: int) -> dict[str, 
             j = _judge(rows[i:i + WINDOW], side)
             n["kept"] += len(j.same)
             n["reset"] += len(j.stale)
-            # the vectors that actually go: a reset row the worker had embedded
-            n["reset_embedded"] += sum(1 for r in j.stale if r["embed_done"])
+            # the vectors that actually go: a reset row the worker had
+            # embedded (embedded again), and a declined one (not embedded again)
+            embedded, declined = _reset_counts(j.stale)
+            n["reset_embedded"] += embedded
+            n["reset_declined"] += declined
             n["rehashed"] += len(j.rehash)
             n["rederived"] += len(j.rederive)
             n["degraded"] += j.degraded
@@ -1633,7 +1726,7 @@ def _preview_span(manifest: str, side_path: str, lo: int, hi: int) -> dict[str, 
         con.close()
 
 
-PREVIEW_COUNTS = ("kept", "reset", "reset_embedded", "rehashed", "rederived", "degraded")
+PREVIEW_COUNTS = ("kept", "reset", "reset_embedded", "reset_declined", "rehashed", "rederived", "degraded")
 
 
 def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
@@ -1668,8 +1761,10 @@ def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
     finally:
         side.close()
     log(f"[carry] {to_name} (dry run, {len(tasks)} span(s) in {time.monotonic() - t0:.0f} s): "
-        f"{totals['kept']} would keep their vectors, {totals['reset']} would be embedded again "
-        f"({totals['reset_embedded']} of them embedded now: their vectors would go), "
+        f"{totals['kept']} would keep their vectors, {totals['reset'] - totals['reset_declined']} would be "
+        f"embedded again ({totals['reset_embedded']} of them embedded now: their vectors would go), "
+        f"{totals['reset_declined']} declined by the embed selection would lose any vectors they hold and "
+        f"not be embedded again, "
         f"{totals['rederived']} derived again, {totals['rehashed']} txt_hash(es) set, "
         f"{totals['degraded']} degraded left as they are; the side table {side_path.name} stays "
         f"for the run with --yes")
@@ -1677,7 +1772,8 @@ def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
             "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
 
 
-def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: bool = True,
+def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
+              changed: int = RECONCILE_CHANGED, apply: bool = True,
               span: int = PREVIEW_SPAN, processes: int | None = None,
               log: Callable[[str], None] = print) -> dict[str, Any]:
     """After `carry --rebuilt` and the target's own build and snapshot: every
@@ -1698,8 +1794,8 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -1728,20 +1824,20 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                         {"rowid": 0, "kept": 0, "reset": 0, "rehashed": 0, "done": False})
         pair = state["pair"]
         while not state.get("done"):
-            rows = con.execute("SELECT rowid, uid, native_id, txt_hash, in_scope FROM documents "
-                               "WHERE rowid > ? ORDER BY rowid LIMIT ?",
-                               (state["rowid"], window)).fetchall()
-            if not rows:
+            pending = state.get("pending") or {}
+            # a window whose marks committed and whose cursor did not (a stop
+            # between steps 1 and 3) is replayed AS IT WAS CUT: its rows, so
+            # its counts are the pending ones, whatever the window now is
+            upto = pending.get("rowid") if int(pending.get("rowid") or 0) > int(state["rowid"]) else None
+            last, j = _reconcile_window(con, side, int(state["rowid"]), rows=window, changed=changed,
+                                        upto=upto)
+            if last is None:
                 state["done"] = True
                 con.execute("BEGIN IMMEDIATE")
                 db.set_control(con, RECONCILE_KEY, json.dumps(state, sort_keys=True))
                 con.execute("COMMIT")
                 break
-            last = int(rows[-1]["rowid"])
-            j = _judge(rows, side)
-            rows, degraded, same, stale, rehash, rederive = \
-                j.rows, j.degraded, j.same, j.stale, j.rehash, j.rederive
-            pending = state.get("pending") or {}
+            degraded, same, stale, rehash, rederive = j.degraded, j.same, j.stale, j.rehash, j.rederive
             if pending.get("rowid") != last:
                 # step 1: marked not done (and rehashed) FIRST — a document
                 # marked whose vectors still exist is embedded again, never lost
@@ -1749,7 +1845,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                 for i in range(0, len(stale), 500):
                     part = [r["uid"] for r in stale[i:i + 500]]
                     marks = ",".join("?" * len(part))
-                    con.execute(f"UPDATE documents SET embed_done=0 WHERE uid IN ({marks})", part)
+                    con.execute(f"UPDATE documents SET {_RESET_MARK} WHERE uid IN ({marks})", part)
                     con.execute(f"DELETE FROM chunk_verification WHERE uid IN ({marks})", part)
                 con.executemany("UPDATE documents SET txt_hash=? WHERE uid=?", rehash)
                 for i in range(0, len(rederive), 500):
@@ -1764,7 +1860,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
                 for uid in rederive:
                     validity_mod.forget(con, uid, day=vday)
                 pending = {"rowid": last, "reset": len(stale), "rehashed": len(rehash),
-                           "rederived": len(rederive)}
+                           "rederived": len(rederive), "reset_declined": _reset_counts(stale)[1]}
                 db.set_control(con, RECONCILE_KEY,
                                json.dumps({**state, "pending": pending}, sort_keys=True))
                 con.execute("COMMIT")
@@ -1776,8 +1872,11 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
             # step 2: their rows, under the vector write lock
             if stale:
                 books = sorted({int(r["native_id"]) for r in stale})
+                # the set once, not once per chunk id: O(chunks × stale) at a
+                # window of 5,000 documents
+                stale_uids = {r["uid"] for r in stale}
                 gone = [c for c in embeddings.chunk_ids_of_books(books, collection=coll)
-                        if c.rsplit(":", 2)[0] in {r["uid"] for r in stale}]
+                        if c.rsplit(":", 2)[0] in stale_uids]
                 embeddings.delete_chunks(gone, collection=coll, lock_con=con)
                 # step 2b: EVERY row of theirs went (read, then deleted, under
                 # the lock this pass holds), so none holds an earlier version:
@@ -1787,6 +1886,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
             state = {"rowid": last, "kept": state["kept"] + len(same),
                      "degraded": state.get("degraded", 0) + degraded,
                      "reset": state["reset"] + pending["reset"],
+                     "reset_declined": state.get("reset_declined", 0) + pending.get("reset_declined", 0),
                      "rehashed": state["rehashed"] + pending["rehashed"],
                      "rederived": state.get("rederived", 0) + pending.get("rederived", 0), "done": False,
                      "pair": pair}
@@ -1801,11 +1901,13 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = WINDOW, apply: 
     for suffix in ("", "-wal", "-shm"):
         Path(str(side_path) + suffix).unlink(missing_ok=True)
     out = {"collection": to_name, "kept": state["kept"], "reset": state["reset"],
+           "reset_declined": state.get("reset_declined", 0),
            "rehashed": state["rehashed"], "rederived": state.get("rederived", 0),
            "degraded": state.get("degraded", 0),
            "records_before": counts.get(_BEFORE, 0), "records_after": counts.get(_AFTER, 0)}
     log(f"[carry] {to_name}: {state['kept']} document(s) keep their vectors (same "
-        f"content_hash as {from_name}), {state['reset']} to embed again, "
+        f"content_hash as {from_name}), {state['reset'] - state.get('reset_declined', 0)} to embed again, "
+        f"{state.get('reset_declined', 0)} declined by the embed selection whose vectors went for good, "
         f"{state.get('rederived', 0)} whose parse moved derived again (validity, catalogue, text index), "
         f"{state['rehashed']} txt_hash(es) set to their record's origin_hash, "
         f"{state.get('degraded', 0)} degraded left as they are. Before use: "
@@ -1828,7 +1930,7 @@ def rederive(root, name: str, *, apply: bool = False, again: bool = False, windo
     from . import collection as col
     from app import db
     root = Path(root)
-    name, codex = col.resolve(root, name)
+    name, codex = col.resolve(root, name, exact=True)
     manifest = _paths(root, name)["manifest"]
     con = sqlite3.connect(manifest)
     con.row_factory = sqlite3.Row
@@ -1909,7 +2011,7 @@ def rederive_listed(root, name: str, lines: list[str], *, apply: bool = False, s
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     wanted = {ln.strip() for ln in lines if ln.strip()}
     keys = {_unit_key(w) for w in wanted}
     # whether the collection holds records at all — asked of the snapshots'
@@ -2006,7 +2108,7 @@ def release_first(root, name: str, *, apply: bool = False, keep: list[str] | Non
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     con = sqlite3.connect(_paths(root, name)["manifest"], timeout=60)
     con.row_factory = sqlite3.Row
     try:
@@ -2076,7 +2178,7 @@ def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof:
         log(f"[carry] {to_name} (dry run): {docs} document(s) would keep their vectors — the line "
             f"carry proved the records the same (state/{_LINE_CARRY_MARKER}); 0 to embed again")
         return {"collection": to_name, "would": True, "kept": docs, "reset": 0, "reset_embedded": 0,
-                "rehashed": 0, "records_before": proof["records"], "records_after": proof["records"],
+                "reset_declined": 0, "rehashed": 0, "records_before": proof["records"], "records_after": proof["records"],
                 "by": "line-carry"}
     con = db.connect(coll)
     try:
@@ -2092,7 +2194,7 @@ def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof:
         f"{proof['to_snapshot']['id']}'s records {proof['records']:,} of {proof['from_snapshot']['id']}'s, "
         f"content hash for content hash (state/{_LINE_CARRY_MARKER}); nothing read again, 0 to embed again. "
         f"Before use: `hold check {to_name} --checks vectors-sample` (A1c)")
-    return {"collection": to_name, "kept": docs, "reset": 0, "rehashed": 0,
+    return {"collection": to_name, "kept": docs, "reset": 0, "reset_declined": 0, "rehashed": 0,
             "records_before": proof["records"], "records_after": proof["records"], "by": "line-carry"}
 
 
@@ -2145,8 +2247,8 @@ def resign(root, from_ref: str, to_ref: str, *, sample: int = RESIGN_SAMPLE, cor
     from app import db, discovery
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -2304,7 +2406,7 @@ def keep_producer(root, to_ref: str, producer: str, *, window: int = WINDOW,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     key = KEEP_KEY + producer
     con = db.connect(coll)
@@ -2487,7 +2589,7 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     con = db.connect(coll)
     workdir = Path(coll.manifest_path).parent / "carry-keep-runs"
@@ -2662,7 +2764,7 @@ def recut(root, to_ref: str, *, budget: int, apply: bool = False, window: int = 
     from app import db, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     if codex.space is None or codex.space.cut != TOKEN_CUT:
         raise CodexError(f"recut: {name} does not cut by tokens; there is nothing to recut")
     coll = rec.local_collection(root, name, codex)
@@ -2816,7 +2918,7 @@ def drop_rows(root, ref: str, ids: list[str], *, window: int = WINDOW,
     from . import collection as col, records as rec
     from app import db, embeddings
 
-    name, codex = col.resolve(Path(root), ref)
+    name, codex = col.resolve(Path(root), ref, exact=True)
     coll = rec.local_collection(Path(root), name, codex)
     want = set(ids)
     present = want & set(embeddings.chunk_ids_of_books(

@@ -418,10 +418,46 @@ def wal(con, *, tries: int = 50, pause_s: float = 0.1) -> str:
     raise last
 
 
+class NoManifest(FileNotFoundError):
+    """A process that never makes a manifest (`never_make_manifests`) asked
+    for one that is not there: a collection being made, or not yet held by
+    the worker. Nothing to read in it, nothing to write to it, nothing
+    wrong with it."""
+
+
+#: whether `connect` MAKES a missing manifest in this process (below)
+_MAKES_MANIFESTS = True
+
+
+def never_make_manifests() -> None:
+    """THIS PROCESS OPENS MANIFESTS AND NEVER MAKES ONE (München,
+    2026-12-16, wikipedia-nemo). `connect` creates a manifest that is
+    missing — right for the worker joining a collection and for the hold
+    tools, wrong for the web: its Library cards, events page and counts
+    open every collection on disk, so her make (case J, paused until the
+    carry) was followed by an empty manifest from the web, which (1) held it
+    open when her carry came to replace it — refused after 34 minutes of
+    seeding — and (2) defeated the worker's own guard, which leaves alone a
+    paused collection with NO manifest (`worker._unborn_paused`, 2026-12-04):
+    the worker joined her a second later. Called by the web's entry point
+    (app/web_main.py), not at import, as `viewing.serve_readers` is: a test
+    process makes manifests whatever it imported. The worker, or her carry,
+    makes hers; until then this process raises `NoManifest`."""
+    global _MAKES_MANIFESTS
+    _MAKES_MANIFESTS = False
+
+
+def makes_manifests() -> bool:
+    """Whether `connect` makes a missing manifest in this process."""
+    return _MAKES_MANIFESTS
+
+
 def unreadable(e: BaseException) -> str | None:
     """Why a manifest that raised `e` on opening cannot be used, or None for
     what is not the file's fault: a lock or a busy file waits — deferral is
     not failure (CLAUDE.md) — and is raised as it always was."""
+    if isinstance(e, NoManifest):
+        return str(e)
     if isinstance(e, sqlite3.OperationalError) and any(w in str(e) for w in ("locked", "busy")):
         return None
     if isinstance(e, (sqlite3.DatabaseError, OSError)):
@@ -477,6 +513,10 @@ def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:
     schema script included, per document."""
     if collection is None:
         collection = collections_mod.default_collection()
+    if not _MAKES_MANIFESTS and not collection.manifest_path.exists():
+        # before any directory is made: nothing of hers is this process's
+        raise NoManifest(f"{collection.name}: no manifest yet — being made (a sister's make carries one "
+                         f"in) or not yet held by the worker; nothing to read until it is")
     collection.manifest_path.parent.mkdir(parents=True, exist_ok=True)
     collection.fts_dir.mkdir(parents=True, exist_ok=True)
     # a table in the build area that cannot be reached is refused, never
@@ -688,6 +728,17 @@ def revive(con, uid: str, *, at: int | None = None) -> None:
     con.execute("UPDATE documents SET in_scope=1, error=NULL, retries=0, rdf_done=0, fts_done=0, "
                 "embed_done=0, summary_done=0, updated_at=? WHERE uid=?", (at or int(_time.time()), uid))
     con.execute("DELETE FROM degraded WHERE uid=?", (uid,))
+
+
+def makes_a_record(in_scope, error) -> bool:
+    """Whether the records build makes a record of a manifest row
+    (app/pack/build.py `_plan_rows`): in scope (1, or HELD 2), not
+    DEGRADED (its successor is the record), and no error — a withdrawn or
+    retracted page, a parse fault, is no record. ONE rule, so that what
+    names records from the manifest (the wikipedia-versions method's
+    claims) names the ones a snapshot holds (München, 2026-12-15: two
+    withdrawn pages refused a create of 12,441,439 claims)."""
+    return bool(in_scope) and in_scope != SCOPE_DEGRADED and error is None
 
 
 def is_degraded(row) -> bool:

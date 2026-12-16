@@ -364,11 +364,12 @@ def test_an_unknown_version_is_refused(codex):
     # since 2026-11-29 (tests/hold/test_codex_step.py), 14 the reliability
     # index's since 2026-12-08, for a step-sister (tests/hold/test_reliability.py);
     # 15 origin-only content's since 2026-12-11 (tests/hold/test_origin_only.py);
-    # 16 is unknown
+    # 16 a space's figures side since 2026-12-13 (tests/hold/test_codex_figures.py);
+    # 17 is unknown
     with pytest.raises(CodexError, match="step-sister alone"):
         cx.from_dict(dict(codex.to_dict(), version=14))
-    d = dict(codex.to_dict(), version=16)
-    with pytest.raises(CodexError, match="unsupported Codex version 16"):
+    d = dict(codex.to_dict(), version=17)
+    with pytest.raises(CodexError, match="unsupported Codex version 17"):
         cx.from_dict(d)
 
 

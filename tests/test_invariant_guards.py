@@ -48,7 +48,11 @@ _LANCE_LAYER = {"app/embeddings.py", "app/spaces.py", "app/vector_index.py",
                 "app/vector_rewrite.py",
                 # vector_index's optimize / compaction calls, each run in a child
                 # process that ends with it (2026-11-12, #564): the same layer
-                "app/lance_child.py"}
+                "app/lance_child.py",
+                # the `figures` table (2026-12-13, docs/notes/figure-embeddings.md
+                # D3): embeddings' connection and write lock, vector_index's
+                # compaction — the same layer
+                "app/figure_vectors.py"}
 _LANCE_TOUCH = re.compile(
     r"^\s*(?:import|from)\s+(?:lancedb|lance)\b|lancedb\.connect\(|\.to_lance\(",
     re.MULTILINE)

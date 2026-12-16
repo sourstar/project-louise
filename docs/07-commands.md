@@ -65,7 +65,7 @@ one.
 
 ```
 louise hold
-  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M]
+  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M] [--no-gate]
                                                                        A NEW COLLECTION, ONE WORKFLOW (operator, 2026-11-06): case A of docs/notes/new-collection.md,
                                                                        its steps declared in app/hold/workflow.py, every input from the recipe: resolve (the recipe's
                                                                        ctx, cut, instruction, set, weights, engine; the CPU twin must state a CPU run of the weights);
@@ -74,7 +74,9 @@ louise hold
                                                                        store); tolerance (the recipe's must be the measured one); make; cpu-reference, INHERITED where the
                                                                        node's store holds the space's key, else made once for the node (operator, 2026-11-22; the CPU
                                                                        twin is the encoder's model with -cpu unless --cpu-model names it);
-                                                                       gate. Exit 0 only on a pass; embedding stays off. Kept: <collection>/state/calibration.json and
+                                                                       gate. Exit 0 only on a pass; embedding stays off. --no-gate (any form; operator, 2026-12-16: a CPU twin
+                                                                       qualified at night beside embedding, a new engine's card gate with the node acquire-only) stops
+                                                                       after cpu-reference, exit 0; `new` again with the same flags gates. Kept: <collection>/state/calibration.json and
                                                                        the run's progress, <LOUISE_ROOT>/state/new/<name>.json (run again: a done step is checked, not
                                                                        redone). A space.query.encoder is case B, refused until phase 3; the other cases: the note
               new <plugin> --recipe FILE --name N --re-create [--cpu-model T] [--sample N] [--encoder URL] [--api A] [--embed-model M] [--dry-run]
@@ -186,6 +188,14 @@ louise hold
                  `show` reads quarantine until then). Resumable by its marker. No rollback in code: the dry run names
                  every dataset it writes by its real path and the host's source and mount point holding it
                  (/proc/self/mountinfo) — snapshot those (ZFS) first.
+              refit-weights --was OLD.gguf --weights NEW.gguf [--label TEXT] [--dry-run]
+                (added 2026-12-14, operator: "transform in place ... to adopt seamlessly the 3.5.1 nemo embedder";
+                 app/hold/reweigh.py) OFFLINE, as `refit`: every held collection whose encoder is the file OLD (its
+                 sha256 the Codexes' own) adopts NEW, proven the same tensors byte for byte before anything is
+                 written — ids, snapshots, bundles and statements re-keyed in place, nothing embedded again;
+                 --label sets the encoders' label in the new Codexes (default: kept). --dry-run prints the proof,
+                 the members in order and what each file becomes, writing nothing. A rerun continues where a crash
+                 stopped it; the ZFS snapshot taken first is the rollback.
               create <plugin> --recipe FILE --encoder URL [--query-encoder URL] [--api A] [--embed-model M] [--query-model M]
               [--space-from CODEX] [--calibration-set FILE]
                                                                        the model flags: required where a URL names no model (§7.8, amended 2026-10-09)
@@ -405,7 +415,7 @@ louise hold
   embedder    check <collection>                                       the calibration gate (§3.3) against the run the endpoint states; a pass validates it and keeps its signed statement in `state/`
   embedder    tree-diff <before> <after>                               what differs between two backend trees, path by path: digests read from VEGA_URL or JSON files (vega.md §12); exit 1 when they differ
               benchmark <collection>                                   tokens per second on the calibration set
-              cpu-reference <collection> [--model M] [--query-model Q] [--again]   the calibration set as the encoder's CPU twin embeds it, kept for every later gate to compare
+              cpu-reference <collection> [--model M] [--query-model Q] [--again|--compare]   the calibration set as the encoder's CPU twin embeds it, kept for every later gate to compare
                                                                        its run with (near-exact-runs.md §2); refused unless the twin states a CPU run of the space's
                                                                        weights and gives back its own bytes; writes (added 2026-10-31). PER MODEL, NOT PER COLLECTION
                                                                        (operator, 2026-11-22): kept once in the node's store, <LOUISE_ROOT>/state/cpu-reference/<key>/,
@@ -415,6 +425,14 @@ louise hold
                                                                        --check, the collection optional (every one held where none is named): read-only, per role
                                                                        its space declares, whether the gate would find its reference and, where not, the command
                                                                        that makes it; exit 1 when one is missing (added 2026-11-24, before an engine cut-over)
+                                                                       --compare: read-only, per role the node keeps a reference for, the twin's answers to the
+                                                                       sixteen fingerprint texts against the kept rows, byte for byte and worst cosine; exit 1 when
+                                                                       one differs or none is kept. A gate reads the reference by its key, never by the twin's run,
+                                                                       so a difference changes no gate (added 2026-12-15, before the CPU twins' engine swap)
+                                                                       A space with `figures` (09 §9.3) adds the figures role to `check` and to `cpu-reference`:
+                                                                       the figure set's raw bytes, embedded by the figure load (`[encoder] figures_model`) and
+                                                                       its twin `<figures_model>-cpu`, keyed on the figure load's weights and `figures.input`
+                                                                       (added 2026-12-13, docs/notes/figure-embeddings.md)
   rage-settings show <collection> [--card D:V:P]                       every signer's recommended RAGE settings in the SHARD (09 §9.19), the entry this node's
                                                                        card type takes, and what the collection file states (its keys win); exit 1 when a file was set aside
               record <collection> [--batch N] [--concurrency M] [--busy F] [--chunks-per-s F] [--window-s S] [--card D:V:P]
@@ -436,6 +454,16 @@ louise hold
                                                                        recipe's `space.encoder`; exit 3 when unreachable. `create` (and `derive`) hold the runs that
                                                                        embedded a new reference at an `api = "vega"` endpoint to the recipe's engine and weights,
                                                                        and refuse a mismatch before anything is written (added 2026-10-09)
+  figures     embed <collection> [--snapshot ID] [--shard <slice>/<n>] [--slice S …] [--dry-run]
+                                                                       the space's `figures` (09 §9.3): every figure the records carry, at its own resolution
+                                                                       (the space's `figures.input`), embedded once by the figure load and written to the
+                                                                       collection's `figures` table (09 §9.6), each only from an answer whose run the gate
+                                                                       validated for the figures role (03 §3.3). Re-run, it asks for no figure already held
+                                                                       at the same sha256; a changed figure is replaced, a vanished one dropped. A figure that
+                                                                       does not decode is that figure's fault (`state/figure-faults.json`), skipped until it
+                                                                       changes; it never stalls the others. Refused (exit 2) where the space has no `figures`;
+                                                                       exit 3 on a deferral (no validated run); writes (added 2026-12-13,
+                                                                       docs/notes/figure-embeddings.md)
   vectors     build <collection> [--shard <slice>/<n> | --delta ID]    embed; a signed bundle about every 15,000 chunks
               import <collection> (--bundle DIR | --archive ID [--retry] [--corpus DIR] [--shards …]) [--snapshot ID]
                      [--strict --allow KEY …] [--require-t3] [--budget] [--seed HEX]
@@ -656,6 +684,11 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
+  embed-select <collection> [--apply [--redo]]                        what the collection's embed selection chooses (wikipedia: smart; app/embed_select.py): documents,
+                                                                       embedded here, declined, with a Wikidata item, English; read-only. --apply writes the marks,
+                                                                       under the collection's lock; --redo (added 2026-12-14) decides again from the first document
+                                                                       although nothing the pass is keyed on moved (the worker redoes it itself once the text
+                                                                       index has measured what waits)
   embed-first <collection> (--native-range LO:HI | --ids FILE)         these documents embedded before the rest (operator, 2026-12-02: wikidata's property records):
                                                                        each held and not yet embedded one queued in the worker's embed queue, which every embed
                                                                        selection reads before its rowid order — the worker embeds them under its own gates; one
@@ -2451,10 +2484,25 @@ this order:
 4. a lineage id, which resolves to the leading daughter (04 §4.6) held
    here, with a notice naming the collection id it chose.
 
-Ambiguity is exit 2, naming the candidates. A title or a plugin name
-never resolves (08 §8.2). `<codex>` in `derive`, `continue` and
+Ambiguity is exit 2, naming the candidates. A plugin name never
+resolves (08 §8.2); a command that only reads also takes the name a page
+shows (the collection file's title, else the Codex's; operator,
+2026-11-13), after the four forms. `<codex>` in `derive`, `continue` and
 `replace` resolves by the first three only: those commands name one
-Codex, and a lineage is not one. `<snapshot>` and `ID` after
+Codex, and a lineage is not one. **A command that removes or overwrites
+resolves by the first three only** (*amended 2026-12-16*, after `hold
+collection forget wikipedia --here` — run while a forget cut short had
+left wikipedia's Codex unreadable — resolved "wikipedia" by the name a
+page shows and removed wikipedia.next, restored from snapshots): every
+`dev` verb that writes, `forget`, `rename`, `unshare`, `state`, `lock`,
+`unlock`, `ask-again`, `ack`, `certify`, `records build|carry|seal|relations`,
+`snapshot discard`, `vectors build|import|reembed|move|archive-import|archive-retry|validity-columns|source-hashes`,
+`figures embed`, `index build`, `embedder rebaseline`, `key anchor`, `refit`. A name
+those forms do not resolve is refused, naming the collection a looser
+form would have chosen, so it can be given by its local name on purpose.
+`forget` given a name no collection file holds acts on exactly
+`<LOUISE_ROOT>/collections/<name>` — finishing a forget cut short — and
+never on another collection. `<snapshot>` and `ID` after
 `--snapshot` are snapshot ids — `2026-08` on a monthly cadence,
 `2026-W36` on a weekly one (09 §9.4). `DATE` after `--as-of` is
 `YYYY-MM-DD` and nothing shorter or longer (exit 2, since `2019` and
@@ -2563,6 +2611,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13) |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |
@@ -3000,6 +3049,10 @@ query_model = "medcpt-query"                   # required: the model questions a
                                                # each side its own (amended 2026-10-08: one `model` key named the
                                                # document side only; no alias, an old file is refused until
                                                # tools/migrate_model_keys.py rewrites it)
+figures_model = "medcpt-article-figures"      # optional, a space with `figures` only (09 §9.3): the model its figures are
+                                               # embedded with; absent, `<embed_model>-figures`, and its CPU twin that name
+                                               # with -cpu. Refused where the URL names a model (added 2026-12-13,
+                                               # docs/notes/figure-embeddings.md)
 api = "openai"                                 # openai (default) · ollama · vega: LocalAI's /v1/embeddings with a `vega-` model
                                                # named by `embed_model`/`query_model`; every vector, a query's too, taken only with its VeGa
                                                # receipt, whose run is the answer's (amended 2026-10-08, docs/notes/vega.md)

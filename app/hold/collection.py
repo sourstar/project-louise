@@ -296,11 +296,19 @@ def unreadable() -> dict[str, str]:
     return dict(_UNREADABLE)
 
 
-def resolve(root: Path, ref: str) -> tuple[str, Codex]:
+def resolve(root: Path, ref: str, *, exact: bool = False) -> tuple[str, Codex]:
     """07 §7.7's four forms, in this order: a full collection id with or
     without its prefix; a unique prefix of at least 12 hex characters; a
     local name; a lineage id, which resolves to the leading daughter held
     here. Ambiguity is exit 2, naming the candidates.
+
+    `exact`: the first three forms only — what every command that removes
+    or overwrites resolves by (07 §7.7, amended 2026-12-16): `hold
+    collection forget wikipedia`, run while a cut forget had left
+    wikipedia's Codex unreadable, resolved "wikipedia" by the name a page
+    shows and removed wikipedia.next (499 GB of vectors, restored from
+    snapshots). A name that is neither is refused, naming the collection
+    the looser forms would have chosen.
 
     Returns `(name, codex)` — the caller almost always needs both, since
     the name is where the SHARD and the state directory live.
@@ -308,16 +316,16 @@ def resolve(root: Path, ref: str) -> tuple[str, Codex]:
     held = _held(root)
     if not held:
         raise CodexError(f"no collections under {root}")
-    return resolve_in(root, held, ref)
+    return resolve_in(root, held, ref, exact=exact)
 
 
-def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
+def resolve_in(root: Path, held: list, ref: str, *, exact: bool = False) -> tuple[str, Codex]:
     """`resolve` among `held` alone (`(name, codex)` pairs): what a reader
     route may see (`collections.resolve_seen`, 07 §7.8 `hidden`), refused in
     the same words as a name nothing holds."""
-    exact = [(n, c) for n, c in held if c.collection_id == _normalise(ref)]
-    if exact:
-        return exact[0]
+    by_id = [(n, c) for n, c in held if c.collection_id == _normalise(ref)]
+    if by_id:
+        return by_id[0]
 
     bare = ref[7:] if ref.startswith("sha256:") else ref
     if len(bare) >= 12 and all(ch in "0123456789abcdef" for ch in bare):
@@ -332,6 +340,9 @@ def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
     by_name = [(n, c) for n, c in held if n == ref]
     if by_name:
         return by_name[0]
+
+    if exact:
+        raise CodexError(_not_exact(root, held, ref))
 
     res = resolver(root)
     lineage = [(n, c) for n, c in held
@@ -355,6 +366,26 @@ def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
     raise CodexError(f"no collection {ref!r} under {root}; it is not an id, a "
                      f"12-character prefix, a name held here, a lineage, or the name "
                      f"a page shows")
+
+
+#: what `exact` refuses, and why — the words every writer's refusal carries
+EXACT_FORMS = ("a full collection id, a unique prefix of at least 12 hex characters, or a local name "
+               "held here — a command that removes or overwrites never resolves the name a page "
+               "shows or a lineage (07 §7.7)")
+
+
+def _not_exact(root: Path, held: list, ref: str) -> str:
+    """The refusal of `exact`: what `ref` is not, and the collection the
+    looser forms would have chosen, so the operator can give its local name
+    on purpose. Never raises."""
+    loose = None
+    try:
+        loose = resolve_in(root, held, ref)[0]
+    except Exception:   # noqa: BLE001 — nothing names it: the plain refusal
+        pass
+    said = (f"; {ref!r} is how {loose!r} is shown or its lineage — give `{loose}` if that is the "
+            f"collection meant" if loose else "")
+    return f"no collection {ref!r} under {root} by {EXACT_FORMS}{said}"
 
 
 def _by_display_name(held, ref: str) -> list:
@@ -381,12 +412,12 @@ def _by_display_name(held, ref: str) -> list:
     return [(n, c) for n, c in held if n in keys]
 
 
-def read(root: Path, ref: str) -> Codex:
-    return resolve(root, ref)[1]
+def read(root: Path, ref: str, *, exact: bool = False) -> Codex:
+    return resolve(root, ref, exact=exact)[1]
 
 
-def name_of(root: Path, ref: str) -> str:
-    return resolve(root, ref)[0]
+def name_of(root: Path, ref: str, *, exact: bool = False) -> str:
+    return resolve(root, ref, exact=exact)[0]
 
 
 def where_now(root: Path, name: str, collection_id: str) -> str | None:
@@ -463,8 +494,16 @@ def create_from_recipe(root: Path, plugin: str, recipe: dict[str, Any], *,
                        pairs: bytes | None = None,
                        calibration_from: Path | None = None,
                        slicing_member: bytes | None = None,
-                       run: str | None = None) -> Codex:
+                       run: str | None = None,
+                       embed_figures=None) -> Codex:
     """`hold collection create <plugin> --recipe FILE` (06 §6.6, 07 §7.3).
+
+    `embed_figures`: the space's FIGURE run, required exactly when the
+    recipe's space declares `figures` (Codex 16, 09 §9.3): it takes the
+    figure set prepared by `figures.input` (`describer.Prepared`) and
+    answers one vector each, `space.document.instruction` before each image
+    where the space declares one; its answers are the figure reference
+    (`calibration.build_figure_member`, 09 §9.12).
 
     `calibration_from`: a held collection's SHARD whose document-side
     reference vectors and envelope are reused (`_reused_calibration`, RULE
@@ -547,8 +586,18 @@ def create_from_recipe(root: Path, plugin: str, recipe: dict[str, Any], *,
     # now; the placeholders never reach disk. RULE 1: the reference vectors
     # are the same bytes every time (invariant 12), so refusing before them
     # loses nothing and embedding before refusing gains nothing.
+    figures = space.get("figures")
+    if figures is not None and embed_figures is None:
+        raise CodexError(
+            "recipe: this space embeds figures (space.figures), so its figure "
+            "reference vectors are part of the Codex too "
+            "(space.figures.calibration.vectors, 09 §9.12). Name the figure run")
     _dry_build(plugin, recipe, platform_image=platform_image, credits=credits,
                space_version=space_version, needs_query=needs_query, run=run)
+    # the figure set is checked before the card, as the text set is: a
+    # platform whose set hashes otherwise would produce a reference of others
+    figure_set = (cal.verify_images(figures["calibration"]["set"])
+                  if figures is not None else None)
 
     reused = (_reused_calibration(Path(calibration_from), recipe, set_id)
               if calibration_from is not None else None)
@@ -563,13 +612,21 @@ def create_from_recipe(root: Path, plugin: str, recipe: dict[str, Any], *,
             texts, embed_query, instruction=query.get("instruction") or None,
             normalise=bool(space.get("normalise")), dim=int(space["dim"]))
 
+    figure_vectors = figures_hash = None
+    if figures is not None:
+        figure_vectors, figures_hash = cal.build_figure_member(
+            figure_set, embed_figures, rule=template.figure_input(figures),
+            normalise=bool(space.get("normalise")), dim=int(space["dim"]))
+
     codex = template.from_recipe(plugin, recipe, platform_image=platform_image,
-                                 calibration=(vectors_hash, envelope_hash, query_hash),
+                                 calibration=(vectors_hash, envelope_hash, query_hash,
+                                              figures_hash),
                                  credits=credits, space_version=space_version, run=run)
     created = create(root, codex, name=name)
     d = shard_dir_of(root, name_of(root, created.collection_id))
     write_calibration(d, codex, vectors, envelope, key=key, now=now,
-                      query_vectors=query_vectors, pairs=pairs)
+                      query_vectors=query_vectors, pairs=pairs,
+                      figure_vectors=figure_vectors)
     write_terms(d, codex, plugin,
                 terms_path=(recipe.get("license") or {}).get("terms_path"))
     write_slicing_map(d, codex, slicing_member)
@@ -667,9 +724,11 @@ def dry_codex(plugin: str, recipe: dict[str, Any], *, platform_image: str, credi
     if needs_query is None:
         query = (recipe.get("space") or {}).get("query")
         needs_query = bool(isinstance(query, dict) and query.get("encoder"))
+    figures = isinstance((recipe.get("space") or {}).get("figures"), dict)
     dry = template.from_recipe(plugin, recipe, platform_image=platform_image,
                                calibration=(_PLACEHOLDER, _PLACEHOLDER,
-                                            _PLACEHOLDER if needs_query else None),
+                                            _PLACEHOLDER if needs_query else None,
+                                            _PLACEHOLDER if figures else None),
                                credits=credits, space_version=space_version, run=run)
     cx.validate(dry)
     return cx.from_dict(json.loads(dry.canonical()))
@@ -784,8 +843,14 @@ def require_signer(key, now: str | None) -> None:
 
 def write_calibration(shard_dir_path: Path, codex: Codex, vectors, envelope,
                       *, key, now: str | None, query_vectors=None,
-                      pairs: bytes | None = None) -> None:
+                      pairs: bytes | None = None, figure_vectors=None) -> None:
     """The member and the signature beside it (09 §9.12).
+
+    `figure_vectors`: the FIGURE reference of a space that embeds figures
+    (`space.figures`, amended 2026-12-13) — given exactly when the Codex
+    declares the figures side, and hashing to its
+    `figures.calibration.vectors`. Its signature is then body version 4; a
+    member of a space without figures is byte for byte what it was.
 
     `pairs`: a PAIR space's set, which its member carries (amended
     2026-10-08) — given exactly when the space's layers feed pairs. Its
@@ -827,9 +892,29 @@ def write_calibration(shard_dir_path: Path, codex: Codex, vectors, envelope,
                "the pair set its vectors were produced over (09 §9.12); none was "
                "given" if paired
                else "a pair set was given for a space whose layers feed text"))
+    fi = codex.space.figures
+    if (fi is None) != (figure_vectors is None):
+        raise CodexError(
+            f"{codex.collection_id}: "
+            + ("the space embeds figures, and its member carries the figure "
+               "reference vectors (09 §9.12); none were given" if fi is not None
+               else "figure reference vectors were given for a space that embeds none"))
+    figures = None
+    if fi is not None:
+        got = cal.tensor_hash(figure_vectors)
+        if got != fi.calibration["vectors"]:
+            raise CodexError(
+                f"{codex.collection_id}: the figure reference vectors hash to {got}, "
+                f"the Codex's space.figures.calibration.vectors is "
+                f"{fi.calibration['vectors']}")
+        figures = {"figures_set": fi.calibration["set"],
+                   "figures_engine": fi.engine.engine_id,
+                   "figures_weights": cx.figures_load_weights(codex.space)}
     cal.write_member(shard_dir_path / member, vectors, envelope, set_id_=set_id,
                      encoder_weights=codex.space.encoder.weights, key=key_text,
-                     query_vectors=query_vectors, pairs=pairs, **{engine_key: engine})
+                     query_vectors=query_vectors, pairs=pairs,
+                     figure_vectors=figure_vectors, figures=figures,
+                     **{engine_key: engine})
 
     # 09 §9.12's body, field for field, under ITS OWN domain. Not the
     # attestation domain: §9.2's whole point is that a signature made under
@@ -838,8 +923,12 @@ def write_calibration(shard_dir_path: Path, codex: Codex, vectors, envelope,
     # engine; "version 1 of that body carried `encoder_image`". Version 3 is
     # the body of a member that carries `pairs` (amended 2026-10-08), and
     # only of one: a text space's stays 2, so no text space's signature moves.
+    # Version 4 is the body of a member that carries `figure_vectors`
+    # (amended 2026-12-13), with `figures` naming what they were produced
+    # over and by; it is written for such a member alone.
     body = {"kind": "louise-calibration",
-            "version": (3 if paired else 2) if engine_key == "encoder_engine" else 1,
+            "version": (4 if fi is not None else 3 if paired else 2)
+            if engine_key == "encoder_engine" else 1,
             "set": set_id,
             "space_id": codex.space_id,
             "vectors": codex.space.calibration.vectors,
@@ -847,6 +936,11 @@ def write_calibration(shard_dir_path: Path, codex: Codex, vectors, envelope,
             engine_key: engine,
             "encoder_weights": codex.space.encoder.weights,
             "key": key_text, "time": now}
+    if figures is not None:
+        body["figures"] = {"set": figures["figures_set"],
+                           "vectors": fi.calibration["vectors"],
+                           "engine": figures["figures_engine"],
+                           "weights": figures["figures_weights"]}
     (shard_dir_path / sig_path).write_text(
         json.dumps(env.sign(env.CALIBRATION, body, key),
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

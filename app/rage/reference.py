@@ -55,16 +55,30 @@ def twin(model: str) -> str:
     return model if model.endswith(TWIN_SUFFIX) else f"{model}{TWIN_SUFFIX}"
 
 
+FIGURES = "figures"
+
+
+def set_of(codex, role: str) -> str:
+    """The set a role is calibrated on: the space's text set, or the figure
+    set for the figures role (09 §9.12 "The figure set")."""
+    if role == FIGURES:
+        return codex.space.figures.calibration["set"]
+    return codex.space.calibration.set
+
+
 def key(codex, role: str, weights: str) -> dict[str, Any]:
     """The store's key for a role of a space, from its Codex alone: the
     role's weights (as its run states them), the space's set, ctx and cut,
-    and the role's instruction."""
+    and the role's instruction. THE FIGURES ROLE (2026-12-13): the figure
+    load's weights, the figure set, the document instruction (a figure is a
+    document) and the figures' preparation (`space.figures.input`)."""
     space = codex.space
-    instruction = ((getattr(space, "document_instruction", None) or None) if role == "document"
+    instruction = ((getattr(space, "document_instruction", None) or None) if role in ("document", FIGURES)
                    else (space.query.instruction or None))
-    return files.node_key(weights=str(weights), set_id=space.calibration.set, ctx=int(space.ctx),
+    return files.node_key(weights=str(weights), set_id=set_of(codex, role), ctx=int(space.ctx),
                           instruction=instruction, role=role,
-                          cut=getattr(space, "cut", None) or "characters")
+                          cut=getattr(space, "cut", None) or "characters",
+                          input=space.figures.input if role == FIGURES else None)
 
 
 def store(codex, role: str, weights: str) -> Path:
@@ -72,13 +86,17 @@ def store(codex, role: str, weights: str) -> Path:
     return files.node_directory(key(codex, role, weights))
 
 
-def resolve(codex, role: str, weights: str, count: int) -> files.CpuReference | None:
+def resolve(codex, role: str, weights: str, count: int, *,
+            whole: bool = False) -> files.CpuReference | None:
     """THE REFERENCE for this role's inputs on this node, whichever
-    collection made it, or None. Nothing is created on a miss."""
+    collection made it, or None. Nothing is created on a miss. `whole`
+    gives it at the encoder's width, as the store keeps it, uncut for a
+    truncated space (what a CPU twin, asked at that width, is compared with:
+    `hold embedder cpu-reference --compare`)."""
     d = files.node_directory(key(codex, role, weights), make=False)
     if not d.is_dir():
         return None
-    got = files.node_find(d, set_id=codex.space.calibration.set, count=count)
+    got = files.node_find(d, set_id=set_of(codex, role), count=count)
     if got is None or got.weights != str(weights):
         return None
     # A DERIVED SPACE'S REFERENCE IS ITS SOURCE'S, DERIVED (03 §3.3; 02 §2.7):
@@ -87,7 +105,7 @@ def resolve(codex, role: str, weights: str, count: int) -> files.CpuReference | 
     # truncated space's gate holds its cut answers to the same cut of them
     # (cosines are blind to the norm the cut changes)
     keep = codex_mod.truncated_to(codex)
-    if keep is None:
+    if keep is None or whole:
         return got
     return dataclasses.replace(got, vectors=[list(v[:keep]) for v in got.vectors])
 
@@ -96,7 +114,7 @@ def put(codex, role: str, *, run_id: str, run: dict[str, Any], vectors: Sequence
         extra: dict[str, Any] | None = None) -> Path:
     """A reference written under its key (refused unless `run` is a CPU run)."""
     return files.write_in(store(codex, role, run["weights"]), role, run_id=run_id, run=run,
-                          set_id=codex.space.calibration.set, vectors=vectors, extra=extra)
+                          set_id=set_of(codex, role), vectors=vectors, extra=extra)
 
 
 def legacy(root: Path, name: str, codex) -> dict[str, Any]:

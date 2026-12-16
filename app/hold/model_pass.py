@@ -21,9 +21,11 @@ pass owns the rest, the same for every producer:
   nothing of it is written.
 - THE NEXT UNIT PREPARED WHILE ONE IS ASKED (R5): one prepare thread.
 - A QUESTION GOES FIRST (R1): no turn starts while a person's question or its
-  linger holds the node's claim (app/rage/dispatch.py `interactive_active`, read
-  across processes: questions run in the web process), and the unit in flight
-  is CANCELLED when one arrives (`ask`'s `cancelled`).
+  linger holds the node's claim, or a person's search ran within its linger
+  (app/rage/dispatch.py `question_held`, read across processes: questions run
+  in the web process; an API search holds no claim between its model calls,
+  and the 35B loaded there took its reranker's room, 2026-12-15), and the
+  unit in flight is CANCELLED when one arrives (`ask`'s `cancelled`).
 - DID WORK IS NOT PROGRESS (rule 6, §5): a turn with nothing left releases
   idle, and a unit done without the model (a carried reading, a fault) is
   charged its time but teaches the scheduler's floor nothing.
@@ -445,8 +447,8 @@ class Pass:
                 break
             if self.question():
                 for n in by[res]:
-                    self.say(n, "stands aside: a person's question, or its five minutes after, "
-                                "holds the node")
+                    self.say(n, "stands aside: a person's question or search, or its five minutes "
+                                "after, holds the node")
                 continue
             turn = self.sched.acquire(res)
             if turn is None:

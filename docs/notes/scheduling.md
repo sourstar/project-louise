@@ -1355,6 +1355,19 @@ the previous steps."**
   corpus request standing aside could go there. The idle it adds is the
   variants' spacing: at most 5 × 37 ms a list for the 6 calls measured.
   Gaps (a), (b) and (c) are unchanged (scheduling-log.md, 2026-11-07).
+- **A search holds the MODEL PASS, not the corpus (2026-12-15).** An API
+  search (/api/search, /v1/chat/completions, LocalAGI, the MCP) holds no
+  question, only each call's claim. In its gaps the step-sisters' read gate
+  loaded the 35B describer (24 GB, cold 37–85 s), evicting the search's
+  reranker and translator; 3 of 4 reranks missed their 13.76 s budget, and
+  when one sister's gate was given up the other began hers 5 s later.
+  `dispatch.searching` now writes a row a process, `search_held:<pid>@<ns>`,
+  QUESTION_LINGER_S ahead at a search's start and end; the model pass and
+  the read stage read `dispatch.question_held` (the claim, or such a row).
+  The claim and its readers — corpus embedding, the governor, the mode
+  switch — are unchanged: corpus still fills a search's gaps. A harness's
+  search, a search made ahead and a keeper's warm hold nothing
+  (scheduling-log.md, 2026-12-15).
 
 ### What was measured first
 

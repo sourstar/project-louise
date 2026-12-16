@@ -282,6 +282,39 @@ def test_the_carry_asks_for_the_predecessors_pause_while_the_worker_holds_it(hel
     assert steps["order"] == ["sample", "carry", "cpu-reference", "gate"]
 
 
+def test_the_new_one_s_manifest_held_open_refuses_the_carry_before_a_part_is_seeded(
+        held, steps, tmp_path, monkeypatch, capsys):
+    """München, 2026-12-16 (wikipedia-nemo, case J; the same carry here): a
+    manifest made for the new collection after its make and held open by
+    another process refused the carry at its removal, after the parts were
+    seeded and the sample re-encoded. Refused now right after the carry's
+    locks: nothing seeded, nothing sampled; once let go, the rerun carries."""
+    root, _old, chunks = held
+    made = louise.create_from
+    stray: list = []
+
+    def create_from(root_, plugin, recipe_, **kw):
+        out = made(root_, plugin, recipe_, **kw)
+        stray.append(db.connect(rec._local_collection(root_, "old.next", out[0])))   # kept open
+        return out
+    monkeypatch.setattr(louise, "create_from", create_from)
+    seeded: list = []
+    real_seed = recreate.seed_parts
+    monkeypatch.setattr(recreate, "seed_parts", lambda *a, **k: seeded.append(a) or real_seed(*a, **k))
+    try:
+        assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
+        err = capsys.readouterr().err
+        assert "held open by another process" in err and "louise node stop" in err, err
+        assert seeded == [] and "sample" not in steps["order"] and steps["encoder"].calls == 0
+    finally:
+        for con in stray:
+            con.close()
+    steps["order"].clear()
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the carry once it is let go"
+    assert steps["order"] == ["sample", "carry", "cpu-reference", "gate"]
+    assert len(seeded) == 1 and recreate.counts(root, "old.next")["vectors"] == chunks
+
+
 def test_a_copy_with_no_room_is_refused_before_a_byte_moves(held, steps, tmp_path, monkeypatch, capsys):
     root, _old, _n = held
     monkeypatch.setattr(recreate, "room", lambda *a, **k: (10 << 30, 1 << 30))
@@ -729,3 +762,33 @@ def test_a_predecessor_that_gains_a_vector_after_the_check_is_refused_at_the_car
     assert _new(root, _new_recipe(tmp_path, parser={"id": "gutenberg", "version": 99})) == 2
     done = (json.loads(wf.progress_path("old").read_text())["steps"].get("carry") or {}).get("result")
     assert not done, "nothing was carried"
+
+
+def test_a_recipe_with_no_space_takes_the_default_and_is_held_to_the_predecessors_space(
+        held, steps, tmp_path, monkeypatch, capsys):
+    """Case F takes the default where the recipe states no space (amended
+    2026-12-15, D7: gutenberg-nemo re-created with its figures side and
+    nothing typed), and is refused in words unless the default IS the
+    predecessor's space: `old` is not Nemotron's, so it is refused, says
+    why, and nothing is measured."""
+    from app.hold import default_space
+    root, _old, _n = held
+    p = tmp_path / "bare.json"
+    p.write_text(json.dumps({k: v for k, v in recipe().items() if k != "space"}), encoding="utf-8")
+
+    #: a backend engine (09 §9.3): the default space cuts by tokens, in VeGa's wrapper
+    backend = {**NEW_ENGINE, "args": ["${BACKEND}/run.sh", "--addr", "127.0.0.1:${PORT}"],
+               "options": {"Model": "${WEIGHTS}", "Embeddings": True}}
+
+    def stated_run(recipe_, probe_item=None):
+        return SimpleNamespace(driver="cpu" if recipe_.model.endswith("-cpu") else "sycl",
+                               weights=default_space.SPACE["encoder"]["weights"], engine=dict(backend),
+                               run_id=CARD_RUN)
+    monkeypatch.setattr(run_check, "stated_run", stated_run)
+    assert _new(root, str(p)) == 2
+    err = capsys.readouterr().err
+    assert "space: the platform's default encoder" in err, "the default is said"
+    said = _louise_error(err)
+    assert "the recipe's space is not old's" in said and "encoder.weights" in said
+    assert "states no [space], so it took the platform's default (Nemotron): state old's own [space]" in said
+    assert steps["order"] == [] and not (root / "old.next").exists()

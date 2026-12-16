@@ -777,6 +777,179 @@ def test_reconcile_keeps_the_vectors_of_every_unchanged_document_and_resets_the_
     assert (again["kept"], again["reset"]) == (out["kept"], out["reset"]), "resumed, not redone"
 
 
+def _revise(corpus_dir, uid):
+    book = corpus_dir / uid.split(":")[1]
+    txt = next(book.glob("*.txt*"))
+    data = txt.read_bytes()
+    i = data.index(b"*** END OF")
+    txt.write_bytes(data[:i] + b"A paragraph revised upstream.\n\n" + data[i:])
+
+
+def test_the_declined_mark_is_the_selections_own():
+    from app import embed_select, slice_scope
+    assert carry.DECLINED == slice_scope.DECLINED == embed_select.DECLINED == -1
+
+
+def test_a_revised_declined_document_loses_its_vectors_and_is_not_embedded_again(pair, corpus_dir):
+    """Operator, 2026-12-15, on Wikipedia's rebuild: "drop any embedding not
+    fitting the smart embedding profile if it requires rebuild effort, it
+    will belong anyway to an outdated entry". A declined document whose
+    content moved loses its vectors with every stale one, and keeps its
+    DECLINED mark — before, the reset wrote 0 over it and the encoder would
+    embed it unless the selection's pass ran again first. A declined one
+    whose content did not move keeps its vectors: that costs nothing. The
+    dry run counts the two kinds of reset apart."""
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    revised_declined, revised_embedded, unchanged_declined = uids[0], uids[1], uids[2]
+    for uid in (revised_declined, revised_embedded):
+        _revise(corpus_dir, uid)
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("UPDATE documents SET mtime=mtime+1 WHERE uid IN (?, ?)", (revised_declined, revised_embedded))
+        con.execute("UPDATE documents SET embed_done=-1 WHERE uid IN (?, ?)", (revised_declined, unchanged_declined))
+        con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (revised_embedded,))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+
+    said: list[str] = []
+    dry = carry.reconcile(root, "old", "re", apply=False, log=said.append)
+    assert (dry["reset"], dry["reset_embedded"], dry["reset_declined"]) == (2, 1, 1), dry
+    assert any("1 declined by the embed selection would lose any vectors" in m for m in said), said
+    out = carry.reconcile(root, "old", "re", window=1, log=quiet)
+    assert (out["reset"], out["reset_declined"], out["kept"]) == (2, 1, len(uids) - 2), out
+    con = db.connect(coll)
+    try:
+        marks = dict(con.execute("SELECT uid, embed_done FROM documents").fetchall())
+    finally:
+        con.close()
+    assert (marks[revised_declined], marks[revised_embedded], marks[unchanged_declined]) == (-1, 0, -1)
+    left = set(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    assert left == {c for c in ids if not c.startswith((revised_declined + ":", revised_embedded + ":"))}
+    assert any(c.startswith(unchanged_declined + ":") for c in left), "unchanged: its vectors stay"
+
+
+def _two_revised(pair, corpus_dir):
+    """`re` rebuilt with two books revised upstream, carried and frozen:
+    two documents to reset (and derive again), the rest kept."""
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
+    for uid in uids[:2]:
+        _revise(corpus_dir, uid)
+    con = db.connect(_local(root, "re"))
+    try:
+        con.execute("UPDATE documents SET mtime=mtime+1 WHERE uid IN (?, ?)", tuple(uids[:2]))
+        con.commit()
+    finally:
+        con.close()
+    _build_and_freeze(root, "re", corpus_dir)
+    return root, uids, ids
+
+
+def _end_state(root, uids):
+    coll = _local(root, "re")
+    con = db.connect(coll)
+    try:
+        rows = sorted(tuple(r) for r in con.execute(
+            "SELECT uid, txt_hash, embed_done, embed_version FROM documents"))
+    finally:
+        con.close()
+    held = set(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    return rows, held
+
+
+COUNTS = ("kept", "reset", "reset_declined", "rehashed", "rederived", "degraded")
+
+
+def test_a_window_closes_at_its_changed_documents_and_the_pass_is_the_same(pair, corpus_dir, monkeypatch):
+    """2026-12-15, wikipedia.next: two tantivy commits per 500-rowid window
+    were 92 % of the pass. A window now runs to RECONCILE_ROWS rowids or
+    RECONCILE_CHANGED documents to reset or derive again, read a page at a
+    time — and the pass is the one a window of one row makes: the same
+    counts, marks, txt_hashes and vectors."""
+    root, uids, ids = _two_revised(pair, corpus_dir)
+    side = sqlite3.connect(carry._content_table(root, "old", "re", quiet))
+    con = db.connect(_local(root, "re"))
+    try:
+        monkeypatch.setattr(carry, "RECONCILE_PAGE", 1)
+        last, j = carry._reconcile_window(con, side, 0, rows=100, changed=1)
+        moved = {r["uid"] for r in j.stale} | set(j.rederive)
+        assert len(moved) == 1, "closed at its first changed document"
+        n = con.execute("SELECT COUNT(*) FROM documents WHERE rowid <= ?", (last,)).fetchone()[0]
+        whole_last, whole = carry._reconcile_window(con, side, 0, rows=100, changed=100)
+        assert whole_last == con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
+        assert {r["uid"] for r in whole.stale} == set(uids[:2]) and set(whole.rederive) == set(uids[:2])
+        assert len(whole.same) == len(uids) - 2 and n <= len(uids)
+        rest_last, rest = carry._reconcile_window(con, side, last, rows=100, changed=100)
+        assert rest_last == whole_last
+        assert j.same | rest.same == whole.same and len(j.rehash) + len(rest.rehash) == len(whole.rehash)
+        assert carry._reconcile_window(con, side, whole_last, rows=100, changed=100)[0] is None
+    finally:
+        con.close()
+        side.close()
+    out = carry.reconcile(root, "old", "re", changed=1, log=quiet)
+    assert (out["reset"], out["kept"], out["rederived"]) == (2, len(uids) - 2, 2), out
+    assert all(not c.startswith((uids[0] + ":", uids[1] + ":")) for c in _end_state(root, uids)[1])
+
+
+def test_one_window_and_windows_of_one_row_end_alike(pair, corpus_dir):
+    root, uids, ids = _two_revised(pair, corpus_dir)
+    import shutil
+    base = root.parent / "base"
+    shutil.copytree(root, base, symlinks=True)
+    big = carry.reconcile(root, "old", "re", log=quiet)
+    small = carry.reconcile(base, "old", "re", window=1, log=quiet)
+    assert {k: big[k] for k in COUNTS} == {k: small[k] for k in COUNTS}
+    assert big["reset"] == 2 and big["rehashed"] > 0, big
+    a, b = _end_state(root, uids), _end_state(base, uids)
+    assert a[0] == b[0] and {c.split(":", 1)[1] for c in a[1]} == {c.split(":", 1)[1] for c in b[1]}
+
+
+def test_a_window_stopped_after_its_marks_is_replayed_as_it_was_cut(pair, corpus_dir, monkeypatch):
+    """A stop between step 1 (marks and txt_hash committed) and step 3 (the
+    cursor): the run again replays THAT window — its rows — even with another
+    window size, so the counts are those the marks were made with. Read
+    again as a smaller window, the rows already rehashed would not count."""
+    root, uids, ids = _two_revised(pair, corpus_dir)
+    import shutil
+    base = root.parent / "base"
+    shutil.copytree(root, base, symlinks=True)
+    clean = carry.reconcile(base, "old", "re", log=quiet)
+    from app import unindexable
+    real = unindexable.withdraw_many
+
+    def stop(*a, **kw):
+        raise KeyboardInterrupt("SIGTERM between the marks and the cursor")
+    monkeypatch.setattr(unindexable, "withdraw_many", stop)
+    with pytest.raises(KeyboardInterrupt):
+        carry.reconcile(root, "old", "re", log=quiet)
+    con = db.connect(_local(root, "re"))
+    try:
+        state = json.loads(db.get_control(con, carry.RECONCILE_KEY))
+    finally:
+        con.close()
+    assert state["rowid"] == 0 and state["pending"]["rehashed"] == clean["rehashed"], state
+    monkeypatch.setattr(unindexable, "withdraw_many", real)
+    out = carry.reconcile(root, "old", "re", window=1, log=quiet)
+    assert {k: out[k] for k in COUNTS} == {k: clean[k] for k in COUNTS}, (out, clean)
+    assert _end_state(root, uids)[0] == _end_state(base, uids)[0]
+
+
+def test_delete_chunks_deletes_every_id_across_its_batches(pair, monkeypatch):
+    root, old, re_, uids, ids = _rebuilt_pair(pair)
+    coll = _local(root, "old")
+    monkeypatch.setattr(embeddings, "DELETE_IDS", 2)
+    victims = [c for c in ids if c.startswith(uids[0] + ":")]
+    assert len(victims) > 2
+    assert embeddings.delete_chunks(victims, collection=coll) == len(victims)
+    left = set(embeddings.chunk_ids_of_books([int(u.split(":")[1]) for u in uids], collection=coll))
+    assert left == set(ids) - set(victims)
+
+
 def test_reconcile_drops_the_vectors_of_a_book_the_rebuild_refused(pair, corpus_dir):
     """pg673 on gutenberg's parser-10 re-mint: refused at the rebuild (its
     encoding declared broken), so the target holds no record of it, and the
@@ -1469,7 +1642,7 @@ def test_unembedded_refuses_what_cuts_the_chunks(pair, monkeypatch):
     # this chunker at create, so the twin is read as one in memory
     real = col.resolve
 
-    def resolve(r, ref):
+    def resolve(r, ref, *, exact=False):
         name, c = real(r, ref)
         if ref != "bge":
             return name, c
@@ -2012,3 +2185,45 @@ def test_a_seeded_part_s_tokens_follow_her_own_space_s_ctx():
     assert seed.part_differences(mine, want, 8192) == ["lang=ar/1: tokens 32764 != chunks × ctx 32768"]
     other = {k: P(**{**vars(v), "chunks": 5, "tokens": 5 * 8191}) for k, v in mine.items()}
     assert seed.part_differences(other, want, 8191) == ["lang=ar/1: chunks 5 != 4"]
+
+
+def test_stores_under_answers_as_one_scan_over_every_window(tmp_path):
+    """München, 2026-12-17: wikipedia's forget waited 80+ min on one thread
+    reading wikipedia.next's ~53 M paths. The windows read them N at a time
+    and answer as the one `instr` query did: a hit in the last window, the
+    first, a middle one, none; a gap in the rowids; an empty table; a path
+    that holds the prefix past its start; a table that is not there."""
+    import sqlite3
+    from app.hold import forget
+    m = tmp_path / "manifest.sqlite"
+    con = sqlite3.connect(m)
+    con.execute("CREATE TABLE documents (path TEXT NOT NULL)")
+    con.execute("CREATE TABLE fetch_files (local_path TEXT)")
+    con.executemany("INSERT INTO documents(rowid, path) VALUES(?, ?)",
+                    [(i, f"/r/self/origin/{i}") for i in [*range(1, 40), *range(1000, 1010)]])
+    con.commit()
+    prefix = "/r/old/"
+
+    def ask(**kw):
+        return forget.stores_under(m, "documents", "path", prefix, threads=4, window=3, **kw)
+    assert ask() is False
+    for rowid in (1, 20, 1009):
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/old/origin/{rowid}", rowid))
+        con.commit()
+        assert ask() is True, rowid
+        assert forget.stores_under(m, "documents", "path", prefix) is True, "the default window"
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/self/origin/{rowid}", rowid))
+        con.commit()
+    con.execute("UPDATE documents SET path='zip::/r/old/x' WHERE rowid=5")
+    con.commit()
+    assert ask() is True, "instr, as before: anywhere in the path"
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=3) is False
+    con.execute("INSERT INTO fetch_files(local_path) VALUES(NULL), ('/r/old/f')")
+    con.commit()
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=1) is True
+    assert forget.stores_under(m, "no_such_table", "path", prefix) is False
+    plan = " ".join(str(r[-1]) for r in con.execute(
+        "EXPLAIN QUERY PLAN " + forget.BOUNDS_SQL.format(table="documents")))
+    assert "SCAN documents" not in plan and "SEARCH documents" in plan, \
+        f"the window bounds read the b-tree's two ends, never the table: {plan}"
+    con.close()

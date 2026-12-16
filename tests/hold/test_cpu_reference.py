@@ -781,3 +781,159 @@ def test_check_passes_over_a_collection_that_embeds_nothing(monkeypatch, tmp_pat
     out = json.loads(capsys.readouterr().out)
     assert out == {"references": [{"collection": "gutenberg-book-editions", "found": None,
                                    "why": "no space: it embeds nothing"}], "missing": 0}
+
+
+# ---- --compare: the twin's sixteen against the kept reference, read-only ------
+# München, 2026-12-15: the CPU twins move from louise-cpu-llama-cpp-ea2417d91dcc
+# to the CPU build of bec12474de55. A gate reads the reference by the space's
+# key, never by the twin's run, so the kept references stay valid whatever the
+# twins run next; `--compare` says whether the new twin gives back their bytes
+# (the test `obtain` carries a file on), and writes nothing.
+
+def _compare_cli(monkeypatch, tmp_path, *, codex, answer, kept=None):
+    """`cpu-reference gutenberg --compare` against a store holding `kept` (the
+    document role's three rows), the twin answering `answer(text)`."""
+    from types import SimpleNamespace
+
+    from app import collections as collections_mod
+    from app import encoder_use, louise, run_check
+    from app.hold import collection as col
+    from app.hold import embedder as emb
+    from app.hold import fingerprint
+    recipe = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega",
+                                         model="vega-q-cpu", dtype="f16", ctx=1024, batch=1)
+    stated = SimpleNamespace(driver="cpu", run_id="sha256:" + "e" * 64, engine={}, weights="w")
+    monkeypatch.setattr(col, "resolve", lambda root, name: ("gutenberg", codex))
+    monkeypatch.setattr(louise, "_recipe_for", lambda c, n: recipe)
+    monkeypatch.setattr(louise, "_as_candidate", lambda r, a: r)
+    monkeypatch.setattr(run_check, "calibration_items", lambda *a: ["0", "1", "2"])
+    monkeypatch.setattr(run_check, "probe_for", lambda *a: "louise")
+    monkeypatch.setattr(run_check, "stated_run", lambda *a, **k: stated)
+    monkeypatch.setattr(emb, "gate_texts", lambda c, role, items: list(items))
+    monkeypatch.setattr(fingerprint, "indices", lambda texts: [0, 2])
+    asked: list[str] = []
+    seen_recipes = []
+
+    def answers(r, **kw):
+        seen_recipes.append(r)
+
+        def fn(texts):
+            asked.extend(texts)
+            return [answer(t) for t in texts]
+        fn.runs = {stated.run_id}
+        return fn
+    monkeypatch.setattr(run_check, "answers", answers)
+
+    class Held:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(encoder_use, "held", lambda *a, **k: Held())
+    if kept is not None:
+        rage.put(codex, "document", run_id="sha256:" + "a" * 64,
+                 run={"driver": "cpu", "engine": {"name": "old"}, "weights": "w"}, vectors=kept)
+    a = SimpleNamespace(root=tmp_path, collection="gutenberg", model="vega-q-cpu",
+                        query_model=None, again=False, compare=True)
+    return louise.cmd_embedder_cpu_reference(a), asked, seen_recipes
+
+
+def _files(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+
+KEPT = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.6, 0.8, 0.0, 0.0]]
+
+
+def test_compare_finds_the_kept_bytes_and_writes_nothing(monkeypatch, tmp_path, capsys):
+    from app import config
+    rows = {str(i): v for i, v in enumerate(KEPT)}
+    rage.put(_space(), "document", run_id="sha256:" + "a" * 64,
+             run={"driver": "cpu", "engine": {"name": "old"}, "weights": "w"}, vectors=KEPT)
+    store = config.louise_root() / "state" / "cpu-reference"
+    before = _files(store)
+    rc, asked, _ = _compare_cli(monkeypatch, tmp_path, codex=_space(), kept=None,
+                                answer=lambda t: rows[t])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert asked == ["0", "2"], "the sixteen fingerprint texts alone, never the whole set"
+    assert "same" in out and "2 of 2 fingerprint answers are the kept bytes" in out
+    assert "nothing written" in out
+    # nothing kept under the comparing run, nothing journalled
+    assert _files(store) == before
+
+
+def test_compare_says_a_twin_that_answers_otherwise_and_exits_1(monkeypatch, tmp_path, capsys):
+    import numpy as np
+    rows = {str(i): v for i, v in enumerate(KEPT)}
+
+    def nudged(t):
+        v = np.asarray(rows[t], dtype="float32")
+        if t == "2":
+            v = v + np.float32(1e-6)   # one ulp-scale move: a cosine of ~1, not the same bytes
+        return v.tolist()
+    rc, _, _ = _compare_cli(monkeypatch, tmp_path, codex=_space(), kept=KEPT, answer=nudged)
+    out = capsys.readouterr().out
+    assert rc == 1, out
+    assert "differs" in out and "1 of 2 fingerprint answers are the kept bytes" in out
+    worst = float(out.split("worst cosine ")[1].split()[0])
+    assert 0.99999 < worst < 1.0 + 1e-12
+    # the gate's reference is untouched: still the kept run's, read by its key
+    assert rage.resolve(_space(), "document", "w", 3).run_id == "sha256:" + "a" * 64
+
+
+def test_compare_with_no_reference_kept_asks_no_twin_and_exits_1(monkeypatch, tmp_path, capsys):
+    rc, asked, _ = _compare_cli(monkeypatch, tmp_path, codex=_space(), kept=None,
+                                answer=lambda t: [1.0, 0.0])
+    out = capsys.readouterr().out
+    assert rc == 1 and asked == []
+    assert "none" in out and "keeps no reference" in out
+
+
+def test_compare_holds_a_truncated_space_to_the_kept_width(monkeypatch, tmp_path, capsys):
+    """normattiva-nemo-1024: the store keeps the encoder's width, the gate
+    cuts it; the twin answers at the encoder's width (keep=None), so the
+    comparison is with the whole rows, never the cut ones."""
+    from types import SimpleNamespace
+
+    from app.hold import codex as codex_mod
+    codex = _space()
+    codex.derivation = SimpleNamespace(kind=codex_mod.TRUNCATE, params={"keep": 2})
+    rows = {str(i): v for i, v in enumerate(KEPT)}
+    rc, _, recipes = _compare_cli(monkeypatch, tmp_path, codex=codex, kept=KEPT,
+                                  answer=lambda t: rows[t])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "2 of 2 fingerprint answers are the kept bytes" in out, "compared whole, not cut"
+    assert recipes and all(r.keep is None for r in recipes), "the twin is asked at the encoder's width"
+    assert len(rage.resolve(codex, "document", "w", 3).vectors[0]) == 2, "the gate still reads it cut"
+
+
+def test_compare_refuses_again_and_check(capsys):
+    from types import SimpleNamespace
+
+    from app import louise
+    for flag in ("again", "check"):
+        a = SimpleNamespace(root=None, collection="gutenberg", model=None, query_model=None,
+                            again=flag == "again", check=flag == "check", compare=True)
+        assert louise.cmd_embedder_cpu_reference(a) == 2
+    assert "writes nothing" in capsys.readouterr().err
+
+
+def test_compare_is_the_carry_test_of_obtain(tmp_path):
+    """`identical` is exactly when `obtain` would carry the kept file."""
+    texts = ["0", "1", "2"]
+    kept = cpu_ref.CpuReference("sha256:" + "a" * 64, "w", "s", "document", KEPT, tmp_path / "k.json")
+
+    def embed_with(rows):
+        def fn(ts):
+            return [rows[t] for t in ts]
+        fn.runs = {"r"}
+        return fn
+    from app.hold import fingerprint
+    idx = fingerprint.indices(texts)
+    same = embed_with({str(i): v for i, v in enumerate(KEPT)})
+    assert cpu_ref.compare(kept, texts, run_id="r", embed=same).identical
+    other = embed_with({str(i): [x + 1e-3 for x in v] for i, v in enumerate(KEPT)})
+    got = cpu_ref.compare(kept, texts, run_id="r", embed=other)
+    assert not got.identical and got.same == 0 and got.total == len(idx)
+    with pytest.raises(cpu_ref.Deferred):
+        cpu_ref.compare(kept, texts, run_id="another", embed=same)

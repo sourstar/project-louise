@@ -14,8 +14,14 @@ holds it, so a rename recomputes nothing. What carries it, and moves:
    then the origin stays where it is and only this collection's link moves
    with its directory;
 4. the paths the manifest stores (`documents.path`, `fetch_files.local_path`)
-   — absolute, under `<root>/<old>/` — rewritten to `<root>/<new>/` in one
-   transaction, so discovery finds them where they are and rescans nothing;
+   — absolute, under `<root>/<old>/` — rewritten to `<root>/<new>/` in
+   windows of rowids, a transaction each, so discovery finds them where they
+   are and rescans nothing. Every row is written: wikipedia (53 M rows,
+   2026-12-16) took 44 min in ONE transaction, a 32 GB WAL on ssd3 and ~3x
+   the table written (the WAL, then its checkpoint). Windows write as much
+   but keep the WAL at one window and lose one window to a crash, and ran 28 %
+   faster in cache (2 M rows, 6.3-6.8 s -> 4.7 s). Writing nothing would need
+   paths stored relative to the collection's directory, a schema change;
 5. the held file `collections/<old>.toml` → `<new>.toml`, LAST: until then
    the node holds the collection under its old name;
 6. a per-collection pause (`node pause <old>`) moves with it, so a paused
@@ -121,13 +127,53 @@ def plan(root: Path, old: str, new: str) -> dict[str, Any]:
             moves["origin_kept"] = {"folder": str(t), "also_linked_by": shared}
         else:
             moves["origin"] = [str(t), str(t.with_name(new))]
+    clash = _clashes(moves)
+    if clash:
+        raise CodexError(
+            "rename: " + "; ".join(f"both {a} and {b} exist" for a, b in clash) + " — a rename moves "
+            "nothing over another, and every move is checked before the first, so nothing was changed. "
+            "The second is usually what a forget kept under the name (its corpus, unless "
+            "--with-corpus): move it aside, then rename")
     return moves
 
 
-def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str) -> dict[str, int]:
+#: what `rename` moves with `_move`, in its order; the caches are not here:
+#: one at both keys is kept, never a refusal (step 4b)
+MOVED = ("archive", "shard", "origin", "bundles", "lance", "directory", "held_file")
+
+
+def _there(p: Path) -> bool:
+    return p.exists() or p.is_symlink()
+
+
+def _clashes(moves: dict[str, Any]) -> list[tuple[Path, Path]]:
+    """Every move whose source AND destination exist. Checked for all of
+    them before the first moves: per move, a clash found at the origin
+    (/corpora/wikipedia-articles, the old annotations' kept corpus) came after
+    the SHARD folder had moved, and left the collection half renamed
+    (München, 2026-12-16). A move already made (source gone) is no clash: a
+    rerun finds it "already"."""
+    out = []
+    for kind in MOVED:
+        if kind in moves:
+            a, b = Path(moves[kind][0]), Path(moves[kind][1])
+            if _there(a) and _there(b):
+                out.append((a, b))
+    return out
+
+
+#: rows a path rewrite commits at a time (step 4 of the module docstring)
+REWRITE_WINDOW = 500_000
+
+
+def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
+                   window: int | None = None) -> dict[str, int]:
     """Every stored absolute path under `old_prefix` re-rooted under
-    `new_prefix`, one transaction, BEGIN IMMEDIATE (the reader-then-writer
-    rule). No rowid moves (invariant 6: an UPDATE renumbers nothing).
+    `new_prefix`, in windows of `window` rowids, each its own BEGIN IMMEDIATE
+    transaction (the reader-then-writer rule). No rowid moves (invariant 6:
+    an UPDATE renumbers nothing). Idempotent window by window: a rewritten
+    path no longer holds `old_prefix`, so a rerun after a crash rewrites only
+    what is left (the rename's marker reruns it).
 
     EVERY occurrence, not only the leading one: a locator may name several
     files — wikipedia's `<dump>::s::e|<page_props>::s::e` (parser 5) — and
@@ -142,17 +188,31 @@ def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str) -> dict[str
     try:
         from app import db
         db.wal(con)                                     # invariant 6: a manifest is WAL
-        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        con.execute("BEGIN IMMEDIATE")
+        tables = {r[0]: (r[1] or "") for r in
+                  con.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")}
+        step = window or REWRITE_WINDOW
         for table, column in PATH_COLUMNS:
             if table not in tables:
                 continue
-            cur = con.execute(
-                f"UPDATE {table} SET {column} = replace({column}, ?, ?) "
-                f"WHERE instr({column}, ?) > 0",
-                (old_prefix, new_prefix, old_prefix))
-            counts[f"{table}.{column}"] = cur.rowcount
-        con.execute("COMMIT")
+            update = (f"UPDATE {table} SET {column} = replace({column}, ?, ?) "
+                      f"WHERE instr({column}, ?) > 0")
+            args = (old_prefix, new_prefix, old_prefix)
+            n = 0
+            if "WITHOUT ROWID" in tables[table].upper():
+                spans = [None]                          # no rowid to window by: one statement
+            else:
+                # two scalar subqueries: SQLite's min/max shortcut, never a scan
+                lo, hi = con.execute(f"SELECT (SELECT min(rowid) FROM {table}), "
+                                     f"(SELECT max(rowid) FROM {table})").fetchone()
+                spans = [] if lo is None else range(lo, hi + 1, step)
+            for a in spans:
+                con.execute("BEGIN IMMEDIATE")
+                if a is None:
+                    n += con.execute(update, args).rowcount
+                else:
+                    n += con.execute(update + " AND rowid BETWEEN ? AND ?", (*args, a, a + step - 1)).rowcount
+                con.execute("COMMIT")
+            counts[f"{table}.{column}"] = n
     except BaseException:
         if con.in_transaction:
             con.execute("ROLLBACK")

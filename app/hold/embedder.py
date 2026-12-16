@@ -248,7 +248,7 @@ class Run:
     stated: StatedRun | None = None
     fingerprint: str | None = None
     batch_invariant: bool | None = None
-    role: str = "document"            # "document" | "query"
+    role: str = "document"            # "document" | "query" | "figures"
     # CLAUDE.md invariant 12 (operator, 2026-10-18; measured by the gate since
     # 2026-10-25, the operator's choice A): the sixteen embedded one at a
     # time a second time, in reverse order, came back byte for byte. False
@@ -443,7 +443,8 @@ def longest(texts: Sequence, count: int) -> list:
     longest first; ties in set order. What the batch check sends together."""
     if count <= 0:
         return []
-    size = [(len(t[0]) + len(t[1])) if isinstance(t, tuple) else len(t) for t in texts]
+    size = [cal.item_size(t) if not isinstance(t, (str, tuple)) else
+            (len(t[0]) + len(t[1])) if isinstance(t, tuple) else len(t) for t in texts]
     order = sorted(range(len(texts)), key=lambda i: (-size[i], i))
     return [texts[i] for i in order[:count]]
 
@@ -829,13 +830,59 @@ def _round_counts(before, after, asked: int) -> tuple[int | None, int | None]:
     return asked, after - before
 
 
+#: the runs a space's gate validates (03 §3.3): its documents, its queries in
+#: an asymmetric space, and its figures where it embeds them (`space.figures`,
+#: amended 2026-12-13) — one statement per run and role
+DOCUMENT, QUERY, FIGURES = "document", "query", "figures"
+ROLES = (DOCUMENT, QUERY, FIGURES)
+
+
+def gate_set(codex: Codex, role: str) -> str:
+    """The id of the set `role` is gated on: the figure set for figures
+    (`space.figures.calibration.set`), the space's set otherwise."""
+    if role == FIGURES:
+        if codex.space.figures is None:
+            raise GateError("this space embeds no figures: it has no figure run to gate "
+                            "(09 §9.3 space.figures)")
+        return codex.space.figures.calibration["set"]
+    return codex.space.calibration.set
+
+
+def figures_of(codex: Codex):
+    """`space.figures`, or GateError where the space embeds none."""
+    fi = getattr(codex.space, "figures", None)
+    if fi is None:
+        raise GateError("this space embeds no figures: it has no figure run to gate "
+                        "(09 §9.3 space.figures)")
+    return fi
+
+
+def figure_items(codex: Codex, figures: Sequence[bytes] | None = None) -> list:
+    """The figure set as the gate sends it: each figure prepared by the
+    space's `figures.input` (`calibration.figure_inputs`, the stage's own
+    rule) as an image input with no text — the client puts
+    `space.document.instruction` before it, as before every document
+    (app/embeddings.py `_documents`), so the reference, the gate and the
+    vectors written are one function."""
+    from app.vega import tag as vtag
+    fi = codex.space.figures
+    if fi is None:
+        raise GateError("this space embeds no figures (09 §9.3 space.figures)")
+    raws = list(figures) if figures is not None else cal.verify_images(fi.calibration["set"])
+    return [vtag.Image(text="", png=p.encoded) for p in cal.figure_inputs(raws, fi.input)]
+
+
 def gate_texts(codex: Codex, role: str, items: Sequence | None = None) -> list:
-    """The 512 items as the gate sends them for `role`: the space's set (a
+    """The items as the gate sends them for `role`: the space's set (a
     pair space's from its member, `items`); on the query side each as one
-    text, with the space's instruction before it. One definition, so the
-    stored CPU reference is made of exactly what the gate compares."""
-    if role not in ("document", "query"):
-        raise GateError(f"role is document or query, got {role!r}")
+    text, with the space's instruction before it; on the figures side the
+    figure set's 32, prepared (`figure_items`; `items` the figures' bytes,
+    where the caller holds them). One definition, so the stored CPU
+    reference is made of exactly what the gate compares."""
+    if role not in ROLES:
+        raise GateError(f"role is one of {', '.join(ROLES)}, got {role!r}")
+    if role == FIGURES:
+        return figure_items(codex, items)
     if items is None:
         if cal.form(codex) != "text":
             raise GateError("a pair space's calibration set travels in its member "
@@ -919,33 +966,42 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
     each item as one text (`calibration.query_text`).
     """
     texts = gate_texts(codex, role, items)
-    if len(reference) != cal.SIZE:
+    # 512 texts, or the figure set's 32 (09 §9.12): every pass below is over
+    # the set's own size
+    size = cal.IMAGE_SIZE if role == FIGURES else cal.SIZE
+    if len(texts) != size:
+        raise GateError(f"the {role} set holds {len(texts)} items, 09 §9.12 fixes {size}")
+    if len(reference) != size:
         raise GateError(f"the calibration member carries {len(reference)} "
-                        f"reference vectors, the set has {cal.SIZE}")
+                        f"reference vectors, the set has {size}")
 
     started = time.monotonic()
     got = embed(texts)
     elapsed = max(time.monotonic() - started, 1e-9)
 
-    if len(got) != cal.SIZE:
+    if len(got) != size:
         raise GateError(f"the encoder returned {len(got)} vectors for "
-                        f"{cal.SIZE} texts")
+                        f"{size} items")
     for i, v in enumerate(got):
         if len(v) != codex.space.dim:
-            raise GateError(f"text {i}: the encoder returned {len(v)} "
+            raise GateError(f"item {i}: the encoder returned {len(v)} "
                             f"dimensions, the space is {codex.space.dim}")
+    if cal.ignored_inputs(texts, got):
+        raise GateError(f"the run answered the {size} {role} items with one vector: it "
+                        f"did not read them (for figures, an engine without the image "
+                        f"path, v520/engine/0060)")
 
-    all_cos = tuple(cosine(got[i], reference[i]) for i in range(cal.SIZE))
+    all_cos = tuple(cosine(got[i], reference[i]) for i in range(size))
     cpu_run = cpu_cos = None
     if cpu_reference is not None:
         cpu_run, cpu_vectors = cpu_reference
-        if len(cpu_vectors) != cal.SIZE:
+        if len(cpu_vectors) != size:
             raise GateError(f"the stored CPU reference holds {len(cpu_vectors)} vectors, "
-                            f"the set has {cal.SIZE}")
-        cpu_cos = tuple(cosine(got[i], cpu_vectors[i]) for i in range(cal.SIZE))
+                            f"the set has {size}")
+        cpu_cos = tuple(cosine(got[i], cpu_vectors[i]) for i in range(size))
 
     seed = seed if seed is not None else os.urandom(32)
-    universe = [str(i) for i in range(cal.SIZE)]
+    universe = [str(i) for i in range(size)]
     drawn = sample(seed, codex.space.calibration.n, universe)
     sampled = tuple(int(i) for i in drawn)
 
@@ -1008,8 +1064,10 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
                 if invariant:
                     variation = min(variation, apart)
         if reload is not None:
-            loads, across = fresh_loads(sixteen + sweep(texts, SWEEP, codex.space.ctx),
-                                        embed_one, reload, seed or b"")
+            # the sweep cuts the longest TEXT into prefixes; a figure has no
+            # prefix, and the figure set already spans its sizes
+            swept = [] if role == FIGURES else sweep(texts, SWEEP, codex.space.ctx)
+            loads, across = fresh_loads(sixteen + swept, embed_one, reload, seed or b"")
             variation = min(variation, across)
         if fresh is not None:
             # short and long, each on a context of its own, held to what the
@@ -1026,7 +1084,7 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
     return Run(
         space_id=codex.space_id,
         collection_id=collection_id or codex.collection_id,
-        set_id=codex.space.calibration.set,
+        set_id=gate_set(codex, role),
         seed=seed, sampled=sampled,
         cosines=tuple(all_cos[i] for i in sampled),
         all_cosines=all_cos,
@@ -1152,8 +1210,8 @@ def _statement_run(run: Run, key, *, now: str) -> dict[str, Any]:
     if run.fingerprint is None or run.batch_invariant is None:
         raise GateError("a version-2 statement carries the run's fingerprint and "
                         "whether it is batch-invariant; this pass measured neither")
-    if run.role not in ("document", "query"):
-        raise GateError(f"role is document or query, got {run.role!r}")
+    if run.role not in ROLES:
+        raise GateError(f"role is one of {', '.join(ROLES)}, got {run.role!r}")
     try:
         _validate_stated_engine(run.stated.engine)
     except CodexError as e:

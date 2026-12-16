@@ -48,3 +48,56 @@ def test_a_canonical_line_is_never_decoded_whole(monkeypatch):
 def test_a_line_of_another_shape_is_decoded_whole():
     odd = json.dumps({"native_id": "7", "uid": "x:7", "content_hash": "h"}).encode() + b"\n"
     assert pack_records.line_keys(odd) == {"uid": "x:7", "native_id": "7", "content_hash": "h"}
+
+
+# ---- `line_origin`: records-vs-origin's (uid, origin) ----------------------
+# München's py-spy, 2026-12-16: `hold check wikidata` at 100 % of one core for
+# 50+ min, every sampled record decoded whole for its locator.
+
+ORIGINS = ["dump/latest-all.json.bz2#block=123:4", None, "", 'a "quoted" ,"origin":"fake" ✓',
+           "x" + ',"content_hash":"h"' * 2]
+NESTED = [_record(extra={"origin": "nested", "x": {"origin": {"origin": "deeper"}}}),
+          _record(sections=[["", ',"origin":"in a section","content_hash":"x"']]),
+          _record(figures=[{"origin": "plate#1", "content_hash": "p"}]),
+          _record(origin_gaps=[{"part": "origin", "why": "absent"}], uid='u"1')]
+
+
+@pytest.mark.parametrize("line_shape", [1, 2, 3])
+@pytest.mark.parametrize("origin", ORIGINS)
+@pytest.mark.parametrize("rec", CASES + NESTED)
+def test_the_origin_is_json_loads_origin(rec, origin, line_shape):
+    line = pack_records.canonical_line(dict(rec, origin=origin), record_line=line_shape)
+    whole = json.loads(line)
+    assert pack_records.line_origin(line) == (whole["uid"], whole["origin"])
+    # an object where a locator stands is decoded whole, and answered alike
+    line = pack_records.canonical_line(dict(rec, origin={"origin": origin, "a": [1]}),
+                                       record_line=line_shape)
+    assert pack_records.line_origin(line) == (rec["uid"], {"origin": origin, "a": [1]})
+
+
+def test_a_locator_line_is_never_decoded_whole(monkeypatch):
+    """The cost: no canonical line whose origin is a locator or null goes
+    through json.loads whole — only its uid and its origin, alone."""
+    whole = []
+    real = json.loads
+    lines = [pack_records.canonical_line(dict(rec, origin=o), record_line=shape)
+             for rec in CASES + NESTED for o in ORIGINS for shape in (1, 2, 3)]
+    monkeypatch.setattr(pack_records.json, "loads",
+                        lambda s, *a, **k: (s in lines and whole.append(s), real(s, *a, **k))[1])
+    for line in lines:
+        pack_records.line_origin(line)
+    assert whole == []
+
+
+@pytest.mark.parametrize("odd", [
+    {"origin": "o", "uid": "x:7", "native_id": "7", "content_hash": "h", "origin_hash": "g"},
+    {"uid": "x:7", "native_id": "7", "origin": "o", "extra": {}, "content_hash": "h", "origin_hash": "g"},
+    {"uid": "x:7", "native_id": "7", "extra": {"origin": "nested"}, "content_hash": "h", "origin_hash": "g"},
+    {"uid": ["x"], "native_id": "7", "origin": "o", "content_hash": "h", "origin_hash": "g"},
+    {"uid": "x:7", "native_id": "7", "origin": "o", "content_hash": "h"},
+])
+def test_a_line_of_another_shape_gives_json_loads_origin(odd):
+    """Keys in another order, an origin key nested and none on top, a uid
+    that is no string, no origin_hash: decoded whole, json.loads's answer."""
+    line = json.dumps(odd, separators=(",", ":")).encode()
+    assert pack_records.line_origin(line) == (odd.get("uid"), odd.get("origin"))

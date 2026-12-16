@@ -69,14 +69,21 @@ class Entry(NamedTuple):
     encoder: str | None = None     # the Codex's space.encoder.label
 
 
+def encoder_name(label: str | None) -> str:
+    """The name in an encoder's label AS ITS MAKER WRITES IT: without its
+    parenthesis and its organisation, its case and hyphens kept —
+    "BAAI/bge-m3 (…)" is "bge-m3", "Nemotron 3.5.1 Embed 1B (…)" is itself.
+    "" where there is no label."""
+    if not label:
+        return ""
+    return label.split("(", 1)[0].strip().rsplit("/", 1)[-1].strip()
+
+
 def encoder_words(label: str | None) -> list[str]:
     """The words of an encoder's label that name it: without its parenthesis
     and its organisation — "nvidia/Nemotron-3-Embed-1B-BF16 (c0c9fea9; …)" is
     ["Nemotron", "3", "Embed", "1B", "BF16"]."""
-    if not label:
-        return []
-    name = label.split("(", 1)[0].strip().rsplit("/", 1)[-1]
-    return [w for w in re.split(r"[-_\s]+", name) if w]
+    return [w for w in re.split(r"[-_\s]+", encoder_name(label)) if w]
 
 
 def short_title(codex_title: str | None) -> str:

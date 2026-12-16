@@ -235,7 +235,7 @@ grep -q "^def settle_stopped(collection, state_dir: Path, con, log=None) -> bool
 grep -q "^def _profile_held(collection" "$ROOT/src.new/app/web.py"   # #156: held languages checked in grow
 grep -q "^def held(recipe, \*, holder: str" "$ROOT/src.new/app/encoder_use.py"   # #157 (103c22a): embedder commands hold the encoder lease for their whole run
 grep -q '^def _exactness(raw: dict, where: str) -> str:' "$ROOT/src.new/app/collections.py"   # #160 (55840ac): a collection's exactness; its default is "exact" again since #244 (marker below)
-grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of); 14 since 2026-12-08 (reliability); 15 since 2026-12-11 (license.origin_only)
+grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of); 14 since 2026-12-08 (reliability); 15 since 2026-12-11 (license.origin_only); 16 since 2026-12-15 (space.figures)
 grep -q "^def unchanged_books(table, rows, natives) -> set\[int\]:" "$ROOT/src.new/app/bundles/genesis.py"   # #162 (b50a3be): genesis skips byte-identical re-imports; own statements first
 grep -q "^def parse_counters(text: str) -> Counters | None:" "$ROOT/src.new/app/gpu_busy.py"   # #164: the card's busy time (I1-I3)
 grep -q '^CARRIED = ("GPU_PROBE_URL",)' "$ROOT/src.new/deploy/16f/set_platform_image.py"   # #165: the worker gets GPU_PROBE_URL in the image's app.update
@@ -268,7 +268,7 @@ grep -q '^def apply(cfg: dict, want: dict' "$ROOT/src.new/deploy/16f/set_command
 grep -q 'HELD, not restarted' "$ROOT/src.new/deploy/supervise-pass.sh" && test -x "$ROOT/src.new/deploy/release-oom.sh"   # #779: a pass killed for memory is held
 grep -q '^def spans_are_exact(tok: Any) -> bool:' "$ROOT/src.new/app/chunking_legal.py"   # the legal chunker reads a text in bounded spans
 grep -q '"auto_upgrade_backends": False,' "$ROOT/src.new/deploy/vega/stage/localai_settings.py"   # LocalAI's auto-upgrade held off, at every deploy
-grep -q '^def resolve(codex, role: str, weights: str, count: int)' "$ROOT/src.new/app/rage/reference.py"   # the CPU reference resolved by its key, through RAGE
+grep -q '^def resolve(codex, role: str, weights: str, count: int[,)]' "$ROOT/src.new/app/rage/reference.py"   # the CPU reference resolved by its key, through RAGE
 grep -q '^_CITE_SHORT = re.compile' "$ROOT/src.new/app/refs/normattiva.py"                        # #219 B: the citation scan
 grep -q '^SHIP_BATCH_RECORDS = 64' "$ROOT/src.new/app/pack/build.py" && grep -q '^orjson==3.13.0' "$ROOT/src.new/constraints.txt"   # #221 C+F: the records child, orjson
 grep -q '^def set_paused(name: str, paused: bool, \*, by: str = "") -> set\[str\]:' "$ROOT/src.new/app/node_state.py"   # #122 (4ef5c49): a pause records who and when

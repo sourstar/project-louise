@@ -13,24 +13,19 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
-import tomllib
 
 from app import worker
 from app.acquire import cutoff_hold, engine
 from app.hold import template as tpl
 from tests.hold.conftest import PLATFORM, pubmed
-from tests.hold.test_backend_engine import _backend_recipe
 
 NY = ZoneInfo("America/New_York")
 RECIPE = Path(__file__).resolve().parents[2] / "docs" / "notes" / "met-recipe.toml"
 
 
 def _met_codex():
-    r = tomllib.loads(RECIPE.read_text(encoding="utf-8"))
-    r["space"]["encoder"]["engine"] = _backend_recipe()["space"]["encoder"]["engine"]
-    r["space"]["tolerance"] = "0.999995"
-    return tpl.from_recipe("met", r, platform_image=PLATFORM,
-                           calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None))
+    from tests.test_met_recipe import CALIBRATION, defaulted
+    return tpl.from_recipe("met", defaulted(RECIPE), platform_image=PLATFORM, calibration=CALIBRATION)
 
 
 MET = _met_codex()

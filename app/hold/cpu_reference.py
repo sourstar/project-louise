@@ -158,7 +158,13 @@ def journal_in(d: Path, *, run_id: str, set_id: str) -> Path:
 
 
 def _digest(text: Any) -> str:
-    # a text, or a pair space's item: the journal answers only the same input
+    # a text, or a pair space's item: the journal answers only the same input.
+    # A FIGURE (vega.tag.Image, the figures role, 2026-12-15) is its text and
+    # its PNG's bytes: JSON has no bytes, and the first window of the figures
+    # role raised TypeError here before a single answer was journalled
+    png = getattr(text, "png", None)
+    if isinstance(png, (bytes, bytearray)):
+        text = {"image": hashlib.sha256(bytes(png)).hexdigest(), "text": text.text}
     return hashlib.sha256(json.dumps(text, ensure_ascii=False, sort_keys=True)
                           .encode("utf-8")).hexdigest()
 
@@ -220,6 +226,13 @@ class NotReproducible(Exception):
     """The twin did not give back its own bytes: nothing is kept."""
 
 
+class InputsIgnored(NotReproducible):
+    """The twin answered every item of the set with one vector: it did not
+    read its inputs (`calibration.ignored_inputs`; an engine without the
+    image path handed figures). Nothing is kept, as for a twin that does not
+    reproduce itself, and every caller handles it the same way."""
+
+
 @dataclass(frozen=True)
 class Obtained:
     """The CPU twin's answers to the set, and how they were had: "stored" (a
@@ -233,7 +246,7 @@ class Obtained:
 
 
 def node_key(*, weights: str, set_id: str, ctx: int, instruction: str | None, role: str,
-             cut: str = "characters") -> dict[str, Any]:
+             cut: str = "characters", input: dict[str, Any] | None = None) -> dict[str, Any]:
     """What fixes the 512 inputs and the function that answers them.
 
     THE CUT IS PART OF THE INPUT (2026-11-06, wikidata's gate: worst 0.974831
@@ -246,6 +259,11 @@ def node_key(*, weights: str, set_id: str, ctx: int, instruction: str | None, ro
            "instruction": instruction or "", "role": role}
     if cut != "characters":
         key["cut"] = cut
+    if input is not None:
+        # A FIGURE'S INPUT IS ITS PREPARATION (09 §9.3 `space.figures.input`,
+        # 2026-12-13): the same figure at another `max_side` is another
+        # input. Named only for the figures role, so no text key moves
+        key["input"] = dict(input)
     return key
 
 
@@ -293,6 +311,48 @@ def _f4(vectors: Sequence[Sequence[float]]) -> bytes:
     return np.asarray(vectors, dtype="<f4").tobytes()
 
 
+@dataclass(frozen=True)
+class Compared:
+    """A CPU twin's answers to the sixteen fingerprint texts against a kept
+    reference's rows for them (`compare`)."""
+    kept: CpuReference
+    run_id: str
+    total: int
+    same: int
+    worst: float
+
+    @property
+    def identical(self) -> bool:
+        return self.total > 0 and self.same == self.total
+
+
+def compare(kept: CpuReference, texts: Sequence[Any], *, run_id: str, embed) -> Compared:
+    """READ-ONLY (München, 2026-12-15, before the CPU twins move to the
+    engine of bec12474de55): the twin's answers to the sixteen fingerprint
+    texts of `texts` against `kept`'s rows for them, as little-endian f4
+    bytes and as a cosine, writing nothing. `identical` is exactly the test
+    `obtain` carries a file of another run on. It decides nothing for a
+    gate: a gate reads the reference by the space's key, never by the twin's
+    run (app/rage/reference.py), so a kept reference stays the reference
+    whatever engine the twin runs next; a difference says only that this
+    twin would not carry it."""
+    import numpy as np
+
+    from . import fingerprint
+    idx = fingerprint.indices(texts)
+    got = embed([texts[i] for i in idx]) if idx else []
+    if idx and embed.runs != {run_id}:
+        raise Deferred(f"answers came from another run than {run_id[:23]}…; nothing compared")
+    same, worst = 0, 1.0
+    for g, i in zip(got, idx):
+        k = kept.vectors[i]
+        same += _f4([g]) == _f4([k])
+        a, b = np.asarray(g, dtype="float64"), np.asarray(k, dtype="float64")
+        n = float(np.linalg.norm(a) * np.linalg.norm(b))
+        worst = min(worst, float(a @ b) / n if n else 0.0)
+    return Compared(kept, run_id, len(idx), same, worst)
+
+
 def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str,
            run: dict[str, Any], embed, one, again: bool = False, say=None) -> Obtained:
     """The CPU twin's answers to `texts`, from the node's store `d` when they
@@ -301,6 +361,7 @@ def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str
     answers now, `run` its object (driver, engine, weights). `again` makes
     them anew."""
     from . import fingerprint
+    from .calibration import ignored_inputs
     from .embedder import reproduces
     say = say or (lambda line: None)
     if again:
@@ -332,6 +393,11 @@ def obtain(d: Path, role: str, *, set_id: str, texts: Sequence[Any], run_id: str
     if not reproduces(first, back):
         raise NotReproducible(f"{role}: the CPU twin did not give back its own bytes "
                               f"(invariant 12): nothing is kept")
+    if ignored_inputs(texts, vectors):
+        raise InputsIgnored(f"{role}: the CPU twin answered the {len(texts)} items of the "
+                            f"set with one vector: it did not read them (for figures, an "
+                            f"engine without the image path, v520/engine/0060): nothing "
+                            f"is kept")
     path = write_in(d, role, run_id=run_id, run=run, set_id=set_id, vectors=vectors)
     journal_in(d, run_id=run_id, set_id=set_id).unlink(missing_ok=True)
     return Obtained(vectors, run_id, run, "computed", path)

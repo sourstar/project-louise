@@ -27,7 +27,7 @@ class _Reached(Exception):
 
 @pytest.fixture
 def args(monkeypatch, tmp_path):
-    monkeypatch.setattr(col, "resolve", lambda root, name: (name, object()))
+    monkeypatch.setattr(col, "resolve", lambda root, name, *, exact=False: (name, object()))
     # a stand-in carrying the one attribute the refusal message names
     monkeypatch.setattr(rec, "local_collection",
                         lambda root, name, codex, **k: types.SimpleNamespace(name=name))
@@ -67,7 +67,7 @@ def test_embedding_for_a_withheld_collection_is_refused(args, monkeypatch, comma
         raise _Reached()
 
     monkeypatch.setattr(col, "resolve",
-                        lambda root, name: (name, types.SimpleNamespace(privacy="public")))
+                        lambda root, name, *, exact=False: (name, types.SimpleNamespace(privacy="public")))
     monkeypatch.setattr(louise, "_take_write_lock", lambda *a, **k: None)
     monkeypatch.setattr(copy_state, "require_in_use", reached)   # the step after the gate
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: object())

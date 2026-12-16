@@ -139,19 +139,56 @@ def _ordinals(nid: np.ndarray) -> np.ndarray:
     return rest // ids.LANG_BASE
 
 
+def held_documents(con) -> tuple[np.ndarray, np.ndarray]:
+    """`(native_id, tokens)` of every document the records build makes a
+    record of (`db.makes_a_record`, the build's own rule), in rowid windows,
+    and whose id is Wikipedia's.
+
+    A claim naming any other names a record no snapshot holds (München,
+    2026-12-15, step 9). A DEGRADED document answers for another under
+    another id — at parser 7 an archive page the dump now reads
+    (docs/notes/wikipedia-parser7-recreation.md step 5): 21,755,889 ends
+    refused, every one an archive uid degraded for its dump twin, which is a
+    document of its own and is claimed in its place. A WITHDRAWN page (its
+    run no longer holds it: in scope, an error, no text) is no record
+    either: 2 more ends refused once the degraded were gone. A page scoped
+    out (0) is not built here.
+
+    Read here, not through `embed_select.columns`: the claims name the
+    native id, and the columns keep only the language and page, which an
+    archive page and its dump twin share."""
+    from . import db, embed_select
+    nids: list[np.ndarray] = []
+    toks: list[np.ndarray] = []
+    cursor = 0
+    while True:
+        rows = con.execute("SELECT rowid, native_id, tokens, in_scope, error FROM documents WHERE rowid > ? "
+                           "ORDER BY rowid LIMIT ?", (cursor, embed_select.WINDOW)).fetchall()
+        if not rows:
+            break
+        cursor = int(rows[-1][0])
+        kept = [(int(r[1]), int(r[2] or 0)) for r in rows
+                if db.makes_a_record(r[3], r[4]) and str(r[1]).isdigit()]
+        if kept:
+            got = np.array(kept, dtype=np.int64)
+            nids.append(got[:, 0])
+            toks.append(got[:, 1])
+    if not nids:
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+    return np.concatenate(nids), np.concatenate(toks)
+
+
 def from_manifest(collection, con, *, qids_for=None) -> dict:
     """`arrays` for the wikipedia collection `collection` from its manifest
-    (`rowid, native_id, tokens`) and its page_props items (as the smart
-    embedding reads them, app/embed_select.py)."""
+    (`held_documents`) and its page_props items (as the smart embedding reads
+    them, app/embed_select.py)."""
     from . import embed_select
-    m = embed_select.read_manifest(con)
-    ok = m["native_id"] >= 0
-    lang, page = embed_select.decode(np.where(ok, m["native_id"], 0))
-    lang = np.where(ok, lang, -1)
-    langs = sorted(int(x) for x in np.unique(lang[lang >= 0]))
+    nid, tokens = held_documents(con)
+    lang, page = embed_select.decode(nid)
+    langs = sorted(int(x) for x in np.unique(lang))
     by_lang = (qids_for or embed_select.load_qids)(collection, langs)
     qid = np.zeros(len(lang), dtype=np.int64)
     for o, (pages_of, qids_of) in by_lang.items():
         at = np.nonzero(lang == o)[0]
         qid[at] = embed_select.lookup(pages_of, qids_of, page[at])
-    return arrays(np.where(ok, qid, 0), lang, m["tokens"], m["native_id"])
+    return arrays(qid, lang, tokens, nid)

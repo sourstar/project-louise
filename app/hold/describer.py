@@ -30,7 +30,9 @@ the node fact is München's to give (docs/notes/derived-reading-amendment.md
 STANDARD, WRITTEN DOWN (CLAUDE.md, "do not reinvent the wheel"): the call is
 the OpenAI chat-completions image input (`image_url` with a `data:` URI),
 which LocalAI's llama.cpp backend serves with its `mmproj`; the resize is
-Pillow's own LANCZOS, pinned by version in `resizer`; the reading files are
+Pillow's own filter, LANCZOS for a reading and the image embedder's own for a
+figure vector (`fitted`, app/hold/image_embedders.py), pinned by version in
+`resizer`; the reading files are
 written write-then-rename (POSIX `rename(2)` is atomic on one filesystem), as
 every other corpus file here. A signed per-answer receipt (VeGa's, for an
 Embedding) would replace the config pin once VeGa issues one for a
@@ -44,6 +46,7 @@ import hashlib
 import re
 import io
 import json
+import math
 import os
 import threading
 import time
@@ -57,11 +60,35 @@ from app.plugins.step import source as step_source
 
 from . import attribution
 
+#: the filters a figure's resize may name (09 §9.3 `input.resizer`): Pillow's
+#: own, by the name its `Image.Resampling` gives them. A reading's input is
+#: LANCZOS; a figure vector's is its image embedder's (BICUBIC for Nemotron's
+#: projector, app/hold/image_embedders.py — the filter the engine itself
+#: resamples with, so it is asked to resample nothing more)
+FILTERS = ("lanczos", "bicubic")
+
+
 #: the resampler this platform pins (requirements.txt `pillow==`), as
-#: `step_of.method.input.resizer` names it
-def resizer_name() -> str:
+#: `step_of.method.input.resizer` and `space.figures.input.resizer` name it
+def resizer_name(filter: str = "lanczos") -> str:
     import PIL
-    return f"pillow-{PIL.__version__}/lanczos"
+    if filter not in FILTERS:
+        raise ValueError(f"a figure's resize filter is one of {', '.join(FILTERS)}, got {filter!r}")
+    return f"pillow-{PIL.__version__}/{filter}"
+
+
+def rule_filter(rule: dict[str, Any]) -> str:
+    """The filter `rule`'s `resizer` names, where it is this platform's Pillow
+    — ValueError otherwise: another Pillow may round a pixel otherwise, and
+    other pixels are other inputs (09 §9.3 `figures.input`)."""
+    named = rule.get("resizer")
+    filter = str(named).rpartition("/")[2] if isinstance(named, str) else ""
+    if filter not in FILTERS or named != resizer_name(filter):
+        raise ValueError(
+            f"the space prepares its figures with {named!r} and this platform resizes with "
+            f"{resizer_name(filter if filter in FILTERS else 'lanczos')!r}: other pixels are "
+            f"other inputs (09 §9.3 `figures.input`)")
+    return filter
 
 
 #: the fresh loads of the read gate (03 §3.2: "over three fresh loads")
@@ -121,13 +148,58 @@ def scaled(width: int, height: int, max_side: int) -> tuple[int, int]:
     return (max_side, other) if width >= height else (other, max_side)
 
 
-def prepare(figure: bytes, *, max_side: int, format: str = "png") -> Prepared:
+def fitted(width: int, height: int, max_side: int, grid: int) -> tuple[int, int]:
+    """The size 09 §9.3's rule gives where the input names a `grid` — THE
+    ENGINE'S OWN RULE (operator, 2026-12-15: "Match the model: bicubic at
+    1120"): llama.cpp's `mtmd_image_preprocessor_longest_edge` (tools/mtmd,
+    7c02357, the Pixtral projector Nemotron's is). Where the longer side L
+    exceeds `max_side`, each side becomes floor(side / (L / max_side)), in
+    IEEE-754 doubles as the engine computes it (Python's floats are those
+    doubles, so the same quotients floor the same way); then each side is
+    rounded UP to a multiple of `grid` (the projector's patch × its merge, 28).
+    An image so prepared is one the engine copies as it is: its sides are on
+    the grid and within `max_side`, so its own resize has nothing to do, and
+    the pixels the model sees are the ones `input_sha256` covers.
+
+    NEVER ENLARGED (operator, the same day: "If the original image is smaller
+    it shall not be upscaled since no new details can be generated"): a figure
+    within `max_side` keeps its size but for the grid's rounding, at most
+    grid − 1 pixels a side, which the engine applies to every image whatever
+    it is sent."""
+    if width < 1 or height < 1 or max_side < 1 or grid < 1:
+        raise ValueError(f"a figure, max_side and grid are positive, got {width}×{height}, "
+                         f"{max_side}, {grid}")
+    long_ = max(width, height)
+    if long_ > max_side:
+        ratio = long_ / max_side                  # double(max(w, h)) / longest_edge
+        width, height = math.floor(width / ratio), math.floor(height / ratio)
+        if width < 1 or height < 1:
+            # the engine refuses it too: "image dimensions must be positive after resizing"
+            raise ValueError(f"a {long_}-pixel side brings the other below one pixel at {max_side}")
+    return -(-width // grid) * grid, -(-height // grid) * grid
+
+
+def prepare_by_rule(figure: bytes, rule: dict[str, Any]) -> Prepared:
+    """`figure` prepared by an input rule as the Codex holds it (09 §9.3
+    `space.figures.input`, `step_of.method.input`): its `max_side`, `format`,
+    the filter its `resizer` names — refused (ValueError) where that is not
+    this platform's Pillow — and its `grid` where it names one."""
+    return prepare(figure, max_side=int(rule["max_side"]), format=rule.get("format", "png"),
+                   filter=rule_filter(rule), grid=rule.get("grid"))
+
+
+def prepare(figure: bytes, *, max_side: int, format: str = "png", filter: str = "lanczos",
+            grid: int | None = None) -> Prepared:
     """The figure decoded, its EXIF orientation applied, an alpha channel
     composited over white, converted to 8-bit RGB with NO colour profile
-    applied, scaled by `scaled` with Pillow's LANCZOS, encoded as `format`."""
+    applied, sized by `scaled` — or by `fitted` where the rule names a
+    `grid` — and resampled ONCE from those pixels with Pillow's `filter`
+    (LANCZOS for a reading), encoded as `format`."""
     from PIL import Image, ImageOps
     if format != "png":
         raise ValueError(f"input.format is 'png' (09 §9.3), got {format!r}")
+    if filter not in FILTERS:
+        raise ValueError(f"input.resizer's filter is one of {', '.join(FILTERS)}, got {filter!r}")
     with Image.open(io.BytesIO(figure)) as im:
         im.load()
         im = ImageOps.exif_transpose(im)
@@ -136,9 +208,11 @@ def prepare(figure: bytes, *, max_side: int, format: str = "png") -> Prepared:
             white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
             im = Image.alpha_composite(white, rgba)
         rgb = im.convert("RGB")
-    size = scaled(rgb.width, rgb.height, max_side)
+    size = (scaled(rgb.width, rgb.height, max_side) if grid is None
+            else fitted(rgb.width, rgb.height, max_side, int(grid)))
     if size != rgb.size:
-        rgb = rgb.resize(size, Image.Resampling.LANCZOS)
+        rgb = rgb.resize(size, Image.Resampling.BICUBIC if filter == "bicubic"
+                         else Image.Resampling.LANCZOS)
     pixels = rgb.tobytes()
     assert len(pixels) == size[0] * size[1] * 3
     out = io.BytesIO()
@@ -274,6 +348,7 @@ class Describer:
             raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
         if r.status_code != 200:
             raise DescribeError(f"the describer answered HTTP {r.status_code}: {r.text[:200]}")
+        _used(self.server, self.model)
         return reading_of(r.json())
 
     def read_stream(self, prepared: Prepared, cancelled: Callable[[], bool], *,
@@ -317,7 +392,9 @@ class Describer:
                             continue
                         raise DescribeError(f"the describer answered HTTP {r.status_code}: "
                                             f"{r.text[:200]}")
-                    return _consume(r, cancelled, poll_s)
+                    got = _consume(r, cancelled, poll_s)
+                    _used(self.server, self.model)
+                    return got
             except (DescribeError, ReadCancelled):
                 raise
             except Exception as e:                       # noqa: BLE001 — unreachable: a deferral
@@ -332,6 +409,18 @@ def _httpx_stream(url: str, body: dict[str, Any], timeout: float):
     from app import httpc
     with httpc.client().stream("POST", url, json=body, timeout=timeout) as r:
         yield r
+
+
+def _used(server: str, model: str) -> None:
+    """A FIGURE DESCRIBED: the describer's real use, in the one table every
+    role writes (app/model_use.py) — a gate's readings write nothing
+    (`model_use.not_work`, app/hold/read_run.py `gate`). Unwritten (#228,
+    2026-12-15), the describer was a model "loaded by hand" to the eviction,
+    its use read off its CPU at whichever process's reading: a refused
+    re-check at 13:03:22Z found it "used more recently, +1 s from the
+    horizon" and gutenberg's vector leg stayed withheld."""
+    from app import model_use
+    model_use.touch(server, model)
 
 
 def _room_made(server: str, model: str, r: Any) -> bool:

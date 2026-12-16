@@ -585,18 +585,26 @@ def test_parse_reads_only_the_unit_fetch_read_and_its_change_is_seen(tmp_path):
 
 # ---- the recipe: Codex version 15, the mark the plugin's -----------------------
 
-def test_the_recipe_with_the_default_space_is_written_at_15_with_the_mark():
+def test_the_recipe_with_the_default_space_is_written_at_16_with_the_figures_side_and_the_mark():
+    """The recipe states no [space]; its records carry figures (line 3), so
+    `new` gives it the default AND the platform's figures side (D8) — the
+    recipe types neither — and the Codex is 16, carrying the mark."""
     from app.hold import codex as cx, default_space, template as tpl
     from tests.hold.conftest import PLATFORM
     from tests.hold.test_backend_engine import _backend_recipe
+    from tests.hold.test_calibration_figures import FIGURE_ENGINE
     r = tomllib.loads((ROOT / "docs/notes/louvre-recipe.toml").read_text(encoding="utf-8"))
-    assert "space" not in r and default_space.apply(r) is not None
+    assert "space" not in r and "figures side" in (default_space.apply(r) or "")
+    assert r["space"]["figures"] == default_space.FIGURES and default_space.is_default(r["space"])
     r["space"]["encoder"]["engine"] = _backend_recipe()["space"]["encoder"]["engine"]
+    r["space"]["figures"]["engine"] = dict(FIGURE_ENGINE)
     r["space"]["tolerance"] = "0.999995"
     c = tpl.from_recipe("louvre", r, platform_image=PLATFORM,
-                        calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None))
+                        calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None,
+                                     "sha256:" + "3" * 64))
     cx.validate(c)
-    assert c.version == cx.ORIGIN_ONLY_VERSION and c.license.origin_only == ("figures",)
+    assert c.version == cx.FIGURES_VERSION and c.license.origin_only == ("figures",)
+    assert c.space.figures is not None and c.space.figures.projector == default_space.FIGURES["projector"]
     assert c.record_line == 3 and c.license.cls == "yellow" and c.plugin == "louvre"
     from app.rage import origin_only
     assert origin_only.refusal(SimpleNamespace(codex=c), "figures-all") is not None
