@@ -146,7 +146,7 @@ def _ns(fn, collection, **kw):
 def test_a_command_on_a_locked_collection_is_refused_before_it_acts(node, monkeypatch):
     _, _, write = node
     write("locked = true\n")
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     why = louise._locked_refusal(_ns(louise.cmd_vectors_build, "gutenberg"))
     assert why and "gutenberg is locked" in why and "unlock gutenberg" in why
     for fn in (louise.cmd_records_fetch, louise.cmd_check, louise.cmd_share,
@@ -169,7 +169,7 @@ def test_a_command_on_a_locked_collection_is_refused_before_it_acts(node, monkey
 def test_the_cli_refuses_with_exit_2(node, monkeypatch, capsys):
     _, _, write = node
     write("locked = true\n")
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     code = louise.main(["hold", "vectors", "build", "gutenberg", "--dry-run"])
     assert code == 2
     assert "gutenberg is locked" in capsys.readouterr().err
@@ -178,7 +178,7 @@ def test_the_cli_refuses_with_exit_2(node, monkeypatch, capsys):
 def test_the_lock_commands(node, monkeypatch, capsys):
     _, path, write = node
     write()
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     assert louise.main(["hold", "collection", "lock", "gutenberg"]) == 0
     assert "locked = true" in path.read_text(encoding="utf-8")
     assert louise.main(["hold", "collection", "unlock", "gutenberg"]) == 0
@@ -341,7 +341,7 @@ def test_an_ancestor_whose_folder_a_served_sister_reads_is_not_locked(node, monk
 def test_the_guard_reads_every_argument_that_names_a_collection(node, monkeypatch):
     _, _, write = node
     write("locked = true\n")
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     parse = louise.build_parser().parse_args
     for argv in (["hold", "collection", "migrate", "gutenberg", "--apply"],
                  ["dev", "carry", "gutenberg", "other", "--yes"],

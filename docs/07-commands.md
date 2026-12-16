@@ -2502,7 +2502,12 @@ those forms do not resolve is refused, naming the collection a looser
 form would have chosen, so it can be given by its local name on purpose.
 `forget` given a name no collection file holds acts on exactly
 `<LOUISE_ROOT>/collections/<name>` — finishing a forget cut short — and
-never on another collection. `<snapshot>` and `ID` after
+never on another collection. A forget also sets aside the run of `new`
+that made what it removes (`state/new/<name>.json`, the predecessor's
+for a `<name>.next`), renamed `….forgotten-<UTC stamp>` beside it, so
+`new` run again starts afresh; a re-creation's own run is kept when its
+predecessor is forgotten, the step its swap waits for (*amended
+2026-12-16*: met.next forgotten, its calibrate, make and carry resumable). `<snapshot>` and `ID` after
 `--snapshot` are snapshot ids — `2026-08` on a monthly cadence,
 `2026-W36` on a weekly one (09 §9.4). `DATE` after `--as-of` is
 `YYYY-MM-DD` and nothing shorter or longer (exit 2, since `2019` and

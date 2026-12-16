@@ -47,8 +47,10 @@ because a verifier needs it to reproduce our records. The Louvre serves:
     for itself (app/acquire/louvre.py `ADMITTED`, default deny) and hands
     none on. Its robots.txt
     also bars named AI crawlers (GPTBot, ClaudeBot, anthropic-ai, CCBot …)
-    from `*.jpg`, `*.png`, `*.webp`; Louise's fetcher is none of them, and its
-    pictures are fetched only by an explicit grow choice (docs/notes/louvre.md).
+    from `*.jpg`, `*.png`, `*.webp`; Louise's fetcher is none of them. The admitted pictures
+    are fetched with their object, in its unit, beside its object.json (the
+    Met's template: app/acquire/unit_images.py; not rows of fetch_files) —
+    docs/notes/louvre.md.
 
 WHAT `origin_hash` COVERS: the JSON's bytes as served. The pictures are not in
 it: each is named by its own sha256 and verified by it (09 §9.5's figures),
