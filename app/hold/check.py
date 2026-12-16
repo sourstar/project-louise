@@ -35,6 +35,7 @@ import dataclasses
 import hashlib
 import json
 import time
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -330,6 +331,59 @@ def _shard_ids(codex, shards: Sequence[snap.Shard], space: str | None = None
 def _map_parts(fn, tasks: list[tuple]) -> list:
     from app import parallel
     return list(parallel.each_part(fn, tasks))
+
+
+# --------------------------------------------------------------------------
+# records-vs-origin's passes, A FRAME A PROCESS (2026-12-16): each task is one
+# frame of a sampled part — `(path, k, its row of the index)` — so a part of
+# 3,700 frames keeps every process busy where a part a process left seven
+# idle, and no process holds more than one frame's lines at a time.
+
+def _frame_tasks(ctx: "Ctx", shards) -> tuple[list[snap.Shard], list[tuple]]:
+    """The parts held of `shards` and one task per frame of each, in order.
+    A part not held is passed over, as `Ctx.records_of` would refuse it."""
+    from app.pack import records as pack_records
+    ran, tasks = [], []
+    for s in shards:
+        p = ctx.shard_tree / s.path
+        if not p.is_file():
+            continue
+        ran.append(s)
+        for k, entry in enumerate(pack_records.read_index(p).frames):
+            tasks.append((str(p), k, tuple(entry[:4])))
+    return ran, tasks
+
+
+def _origins_part(path: str, k: int, entry: tuple) -> list[str | None]:
+    """The `origin` of every record of one frame, in order, none decoded
+    whole (`pack_records.line_origin`)."""
+    from app.pack import records as pack_records
+    return [pack_records.line_origin(line)[1]
+            for line in pack_records.read_frame_entry(Path(path), k, entry)]
+
+
+def _uids_part(path: str, k: int, entry: tuple, marks: bytes) -> list[tuple[int, str]]:
+    """`(position, uid)` of the records of one frame `marks` marks."""
+    from app.pack import records as pack_records
+    lines = pack_records.read_frame_entry(Path(path), k, entry)
+    return [(p, pack_records.line_origin(lines[p])[0]) for p, m in enumerate(marks) if m]
+
+
+def _lines_part(path: str, k: int, entry: tuple, shape: int,
+                marks: bytes | None) -> list[tuple[int, str, str, bytes]]:
+    """`(position, uid, origin, its canonical line)` of the records of one
+    frame `marks` marks — every record with an origin where it is None —
+    each decoded whole here, and no other."""
+    from app.pack import records as pack_records
+    out = []
+    for p, line in enumerate(pack_records.read_frame_entry(Path(path), k, entry)):
+        if marks is not None and not marks[p]:
+            continue
+        r = json.loads(line)
+        if not r.get("origin"):
+            continue
+        out.append((p, r["uid"], r["origin"], pack_records.canonical_line(r, record_line=shape)))
+    return out
 
 
 def _root_part(path: str, root: str) -> bool | None:
@@ -925,12 +979,13 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
     record — it is one nobody can put a question to.
     """
     shards = _shards(ctx, "records-vs-origin")
-    ran, seen, missing = [], 0, 0
-    # TWO PASSES, NOTHING KEPT BETWEEN THEM BUT THE ORIGIN UNITS (2026-10-08):
-    # the first counts what the sampled records point into, the bound picks
-    # the units exactly as before, the second compares each chosen record
-    # and lets it go. The one-pass form held every sampled line until the
-    # bound had run — pubmed's 2 million, 13 GB, to compare a few thousand.
+    seen, missing = 0, 0
+    # TWO PASSES, NOTHING KEPT BETWEEN THEM BUT THE ORIGIN UNITS (2026-10-08)
+    # AND EACH RECORD'S UNIT AS A NUMBER (2026-12-16, below): the first counts
+    # what the sampled records point into, the bound picks the units exactly
+    # as before, the second compares each chosen record and lets it go. The
+    # one-pass form held every sampled line until the bound had run —
+    # pubmed's 2 million, 13 GB, to compare a few thousand.
     size_of: dict[str, int | None] = {}
     per_unit: dict[str, int] = {}
     # WHAT A VERIFIER READS (03 §3.2, amended 2026-11-17): beside a unit's own
@@ -940,20 +995,31 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
     group_of: dict[str, tuple[str, str]] = {}
     per_group: dict[tuple[str, str], int] = {}
     sampled_records = 0
-    for s in shards:
-        try:
-            records = ctx.records_of(s)
-        except FileNotFoundError:
-            continue
-        ran.append(s)
-        for r in records:
+    # ON EVERY CORE (München's py-spy, 2026-12-16: `hold check wikidata` at
+    # 100 % of one core for 50+ min, every sampled record decoded whole by
+    # `json.loads` for its locator, in each of three passes). The sampled
+    # parts' FRAMES go to spawned processes (`_map_parts`), each reading its
+    # records' locators alone (`pack_records.line_origin`); this process
+    # weighs the units — `ctx.origin_unit` keeps its listings and lookups
+    # here — and keeps the UNIT OF EACH RECORD, four bytes a record (pubmed's
+    # 2 M: 8 MB), so the later passes take records by position and never
+    # weigh or decode one they do not compare. The outcome is the one-process
+    # pass's: the same records, the same units, the same order.
+    ran, tasks = _frame_tasks(ctx, shards)
+    unit_id: dict[str, int] = {}
+    of_task: list = []
+    for origins in _map_parts(_origins_part, tasks):
+        ids = array("i") if ctx.origin_unit is not None else None
+        for origin in origins:
             seen += 1
-            if not r.get("origin"):
+            if not origin:
                 missing += 1
+                if ids is not None:
+                    ids.append(-1)
                 continue
             sampled_records += 1
-            if ctx.origin_unit is not None:
-                got = ctx.origin_unit(r["origin"])
+            if ids is not None:
+                got = ctx.origin_unit(origin)
                 unit, size = got[0], got[1]
                 size_of.setdefault(unit, size)
                 per_unit[unit] = per_unit.get(unit, 0) + 1
@@ -964,6 +1030,11 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
                 if group is not None:
                     group_of.setdefault(unit, group)
                     per_group[group] = per_group.get(group, 0) + 1
+                u = unit_id.get(unit)
+                if u is None:
+                    u = unit_id[unit] = len(unit_id)
+                ids.append(u)
+        of_task.append(ids)
     if not ran:
         return Outcome("records-vs-origin", INCONCLUSIVE,
                        why=_none_held(ctx))
@@ -989,33 +1060,42 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
 
     passed: set[str] = set()
     keep, bound = _origin_units_taken(ctx, size_of, shared_of, passed)
-    in_part = _compared_in_part(ctx, ran, keep, size_of, per_unit, bound, shared_of)
+    in_part, drawn = _compared_in_part(ctx, tasks, of_task, unit_id, keep, size_of,
+                                       per_unit, bound, shared_of)
     compared_in: dict[tuple[str, str], int] = {}
 
     def chosen():
         """The sampled records of the taken units, as (uid, origin, line),
-        read again from their shards one at a time."""
-        from app.pack import records as pack_records
+        their frames read again in the processes and only the taken records
+        decoded there."""
+        # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
+        # to `record_line` 1, which drops the `figures` key — so on a
+        # plates collection this re-canonicalised a shape-2 record as
+        # shape 1 and compared it against a shape-2 re-parse. Every
+        # record differed, and the difference was this line (caught on
+        # a six-book trial over real illustrated epubs).
         shape = int(getattr(ctx.codex, "record_line", 1) or 1)
-        for s in ran:
-            for r in ctx.records_of(s):
-                if not r.get("origin"):
-                    continue
-                if keep is not None:
-                    unit = ctx.origin_unit(r["origin"])[0]
-                    if unit not in keep:
-                        continue
-                    if unit in in_part and r["uid"] not in in_part[unit]:
-                        continue
-                    if unit in group_of:
-                        compared_in[group_of[unit]] = compared_in.get(group_of[unit], 0) + 1
-                # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
-                # to `record_line` 1, which drops the `figures` key — so on a
-                # plates collection this re-canonicalised a shape-2 record as
-                # shape 1 and compared it against a shape-2 re-parse. Every
-                # record differed, and the difference was this line (caught on
-                # a six-book trial over real illustrated epubs).
-                yield r["uid"], r["origin"], pack_records.canonical_line(r, record_line=shape)
+        if keep is None:
+            jobs = [(*t, shape, None) for t in tasks]
+            for got in _map_parts(_lines_part, jobs):
+                for _pos, uid, origin, line in got:
+                    yield uid, origin, line
+            return
+        units = {unit_id[u]: u for u in keep}        # a taken unit's id -> the unit
+        heavy = {unit_id[u] for u in in_part}
+        jobs, owners = [], []
+        for i, (t, ids) in enumerate(zip(tasks, of_task)):
+            marks = bytes(1 if u in units and (u not in heavy or (i, p) in drawn) else 0
+                          for p, u in enumerate(ids))
+            if any(marks):
+                jobs.append((*t, shape, marks))
+                owners.append(ids)
+        for ids, got in zip(owners, _map_parts(_lines_part, jobs)):
+            for pos, uid, origin, line in got:
+                unit = units[ids[pos]]
+                if unit in group_of:
+                    compared_in[group_of[unit]] = compared_in.get(group_of[unit], 0) + 1
+                yield uid, origin, line
 
     # "DIFFERS FROM ITS ORIGIN" AND "COULD NOT BE RE-PARSED" ARE NOT THE
     # SAME FINDING, and conflating them produces the most damaging kind of
@@ -1274,8 +1354,9 @@ def _weight(unit: str, size_of: dict, shared_of: dict) -> int:
     return (size_of.get(unit) or 0) + sum(s or 0 for _, s in shared_of.get(unit, ()))
 
 
-def _compared_in_part(ctx: Ctx, ran, keep, size_of: dict, per_unit: dict,
-                      bound: dict, shared_of: dict | None = None) -> dict[str, set[str]]:
+def _compared_in_part(ctx: Ctx, tasks: list[tuple], of_task: list, unit_id: dict,
+                      keep, size_of: dict, per_unit: dict, bound: dict,
+                      shared_of: dict | None = None) -> tuple[dict[str, set[str]], set]:
     """A UNIT HEAVIER THAN THE BOUND IS COMPARED IN PART (03 §3.2, amended
     2026-11-01, operator, RULE 1): of its `n` sampled records, the
     ⌈n × bound / weight⌉ — at least one — that `sample(seed, …)` ranks first
@@ -1287,27 +1368,43 @@ def _compared_in_part(ctx: Ctx, ran, keep, size_of: dict, per_unit: dict,
     A unit's weight counts the pieces it shares with others too (amended
     2026-11-17): enwiki's page_props alone, 458 MB, is over the bound, so a
     stream of enwiki taken first is compared in part rather than not at all.
-    Returns {unit: the uids compared}; `bound` gets the record."""
+
+    The uids are read in the processes, a frame each, and only those of the
+    unit's records (`of_task`: each frame's record units, by `unit_id`); the
+    draw keeps each drawn uid with its place (`cx.sample_by`, the same draw).
+    Returns ({unit: the uids compared}, {(task, position) of each});
+    `bound` gets the record."""
     if keep is None:
-        return {}
+        return {}, set()
     shared_of = shared_of or {}
     heavy = [u for u in sorted(keep) if _weight(u, size_of, shared_of) > ctx.origin_bytes]
     if not heavy:
-        return {}
+        return {}, set()
     weight = {u: _weight(u, size_of, shared_of) for u in heavy}
     shares = {u: min(per_unit[u], max(1, math.ceil(per_unit[u] * ctx.origin_bytes / weight[u])))
               for u in heavy}
 
-    def uids_of(unit):
-        for s in ran:
-            for r in ctx.records_of(s):
-                if r.get("origin") and ctx.origin_unit(r["origin"])[0] == unit:
-                    yield r["uid"]
-    out = {u: set(cx.sample(ctx.seed, shares[u], uids_of(u))) for u in heavy}
+    def records_of(unit):
+        """`(uid, task, position)` of the unit's every sampled record."""
+        uid = unit_id[unit]
+        jobs, where = [], []
+        for i, (t, ids) in enumerate(zip(tasks, of_task)):
+            marks = bytes(1 if x == uid else 0 for x in ids)
+            if any(marks):
+                jobs.append((*t, marks))
+                where.append(i)
+        for i, got in zip(where, _map_parts(_uids_part, jobs)):
+            for p, u in got:
+                yield u, i, p
+    out, drawn = {}, set()
+    for u in heavy:
+        picked = cx.sample_by(ctx.seed, shares[u], records_of(u), lambda x: x[0])
+        out[u] = {x[0] for x in picked}
+        drawn.update((x[1], x[2]) for x in picked)
     bound["origin_units_in_part"] = [
         {"unit": u, "weight": weight[u], "sampled": per_unit[u], "compared": shares[u]}
         for u in heavy]
-    return out
+    return out, drawn
 
 
 def _origin_units_taken(ctx: Ctx, size_of: dict, shared_of: dict | None = None,
