@@ -1642,7 +1642,7 @@ def test_unembedded_refuses_what_cuts_the_chunks(pair, monkeypatch):
     # this chunker at create, so the twin is read as one in memory
     real = col.resolve
 
-    def resolve(r, ref):
+    def resolve(r, ref, *, exact=False):
         name, c = real(r, ref)
         if ref != "bge":
             return name, c
