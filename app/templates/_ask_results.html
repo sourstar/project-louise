@@ -166,7 +166,7 @@
     {# THE RESULT'S TAG (operator, 2026-12-16: "just add a tag to the
        results"): what the work's OWN record says it is, the basis in the
        title — never a guess, so a work whose record says neither has none #}
-    {% if h.work %}<span class="badge work-tag" data-work="{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, '') }}" title="{{ h.work.kind }} · {{ h.work.basis }}: what this work's own record says it is, and the answer was told to read it so">{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, h.work.kind) }}</span>{% endif %}
+    {% if h.work %}<span class="badge work-tag" data-work="{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, '') }}" title="{{ h.work.kind }} · {{ h.work.basis }}: what this work's own record says it is, and the answer was told to read it so">{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, h.work.kind) }}</span>{% elif h.genre %}<span class="badge work-tag" data-genre="{{ h.genre }}" title="the kind of source this comes from: {{ h.genre }} — what the collection is, not a verdict on the text">{{ h.genre }}</span>{% endif %}
     {% if h.first_published %}<span class="badge" data-first-published title="first published{% if h.first_published_by %}, by {{ h.first_published_by }}{% endif %}">{{ h.first_published }}{% if h.first_published_by %} · by {{ h.first_published_by }}{% endif %}</span>{% endif %}
     <span class="badge brass">{{ h.lang or '?' }}</span>
     {% if h.source_collection %}<span class="badge lapis">{{ label(h.source_collection) }}</span>{% endif %}

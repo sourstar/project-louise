@@ -831,3 +831,46 @@ def test_a_federated_search_of_both_kinds_reads_around_only_its_literary_works(
     out = retrieval.federated_search([a], "Napoleon", k=4, translate=False, kind="all")
     read = {h["book_id"]: (bool(h.get("around")), (h.get("work") or {}).get("kind")) for h in out["hits"]}
     assert read == {2600: (True, retrieval.LITERARY_WORK), 9999: (False, None)}, read
+
+
+def test_a_result_with_no_record_verdict_carries_its_sources_genre():
+    """Operator, 2026-12-16: source-genre tags for the facts label — what the
+    collection IS, never "fact"; a record's own fiction/opinion wins."""
+    from app import web
+    hit = {"chunk_id": "c:1:0:1", "book_id": 1, "source_collection": "c", "lang": "en", "title": "T",
+           "authors": "", "chapter": "", "text": "x", "origin_url": None, "work": None, "genre": "law"}
+    render = web.TEMPLATES.env.get_template("_ask_results.html").render
+    html = render(result={"hits": [hit], "catalog": [], "facts": [], "timings": {}})
+    assert 'data-genre="law"' in html and ">law</span>" in html and "data-work" not in html
+    assert ">fact<" not in html
+    hit["work"] = {"kind": "a literary work", "basis": "by its subject headings"}
+    html = render(result={"hits": [hit], "catalog": [], "facts": [], "timings": {}})
+    assert 'data-work="fiction"' in html and "data-genre" not in html, "the record's own verdict wins"
+
+
+def test_every_hit_of_a_genred_collection_is_tagged_and_others_are_not(monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+    from app import retrieval
+    from app.ask import works
+    monkeypatch.setattr(works, "attach_first_published", lambda c, h: None)
+    monkeypatch.setattr(retrieval.verify_on_use, "annotate", lambda con, h: None)
+    monkeypatch.setattr(retrieval.verify_on_use, "cite", lambda con, ids: None)
+    monkeypatch.setattr(retrieval.db, "get_scope", lambda con: {"embed_mode": "eager"})
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE documents(source, native_id, title, authors, lang, subjects, bookshelves)")
+    for plugin, want in (("pubmed", "research"), ("eurlex", "law"), ("met", "artwork"),
+                         ("wikipedia", "encyclopedia"), ("wikidata", "data"), ("gutenberg", None)):
+        con.execute("DELETE FROM documents")
+        con.execute("INSERT INTO documents VALUES(?, '1', 'T', '', 'en', '', '')", (plugin,))
+        hits = [{"book_id": 1, "chunk_id": None}]
+        retrieval._attach_metadata_and_enqueue(con, SimpleNamespace(plugin=plugin), hits)
+        assert hits[0].get("genre") == want, plugin
+
+
+def test_every_genred_plugin_exists():
+    from pathlib import Path
+    from app import retrieval
+    plugins = {p.name for p in (Path(retrieval.__file__).parent / "plugins").iterdir() if p.is_dir()}
+    assert set(retrieval.SOURCE_GENRE) <= plugins
