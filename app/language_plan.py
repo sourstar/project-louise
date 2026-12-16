@@ -305,6 +305,23 @@ def extended_share() -> float:
     return max(got, translate_share())      # the extended scope holds the main one
 
 
+def answer_default(reader: str | None = None) -> str:
+    """The summary's language for a question written in no language (a
+    painter's name alone, operator 2026-12-16): the reader's own choice
+    (the Ask page's settings) when it is a code, else `[ask] answer_lang`
+    (07 §7.8), re-read like every Tier-2 key; a broken platform.toml leaves
+    the default rather than failing an answer."""
+    want = (reader or "").strip().lower()
+    if re.fullmatch(r"[a-z]{2,3}", want):
+        return want
+    from . import platform_config
+    default = platform_config.AskConfig().answer_lang
+    try:
+        return str(getattr(platform_config.load().ask, "answer_lang", default)) or default
+    except Exception:   # noqa: BLE001
+        return default
+
+
 def translate_share() -> float:
     """`[ask] translate_share` (07 §7.8), re-read like every Tier-2 key; a
     broken platform.toml leaves the default rather than failing a search."""

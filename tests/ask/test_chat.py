@@ -261,8 +261,11 @@ def test_the_answer_is_asked_in_the_readers_language_named(chat_model):
     text, lang = system_of("Il romanzo storico sullo scandalo della collana", answer_lang="DE")
     assert lang == "de" and "in German (ISO code 'de')" in text
     text, lang = system_of("Ahab")
-    assert lang is None and text.endswith("in the language the question is written in, whatever "
-                                          "language the tool results are in.")
+    # a question the guess cannot place: the question's own language, and a
+    # name alone in the reader's default (operator, 2026-12-16)
+    assert lang is None and "in the language the question is written in, whatever " \
+                            "language the tool results are in." in text
+    assert text.endswith("write that answer in English (ISO code 'en'), never in the language of the name's country.")
 
 
 def test_every_language_the_node_can_guess_has_a_name_for_the_prompt():

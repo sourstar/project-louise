@@ -1299,6 +1299,9 @@ class ChatBody(BaseModel):
     collections: list[str] | None = None   # None = all enabled
     verify: bool = False                   # blocking verify-on-use (§6 T4)
     answer_lang: str | None = None         # ISO code: answer in this language (Ask's "show results in")
+    # ISO code: the answer's language for a question written in no language
+    # (a name alone); none, the node's `[ask] answer_lang` (operator, 2026-12-16)
+    default_lang: str | None = None
     # the sources' search: results after the reranker and its depth — the
     # Ask page sends its own two settings, so the answer's [n] and the
     # page's hits come from the same search
@@ -1640,7 +1643,7 @@ def _build_answer(body: ChatBody, query: str, result: dict, source_chars: int,
         from . import historical
         result, reads = historical.prepare(result, query, body.answer_lang, budget=source_chars)
     messages = retrieval.build_answer_messages(query, result, answer_lang=body.answer_lang,
-                                               source_chars=source_chars)
+                                               source_chars=source_chars, default_lang=body.default_lang)
     used = retrieval.answer_hits_shown(result["hits"], source_chars) if result["hits"] else 0
     # keep prior turns for conversational context (before the sources turn)
     turns = [m for m in body.messages[:-1] if m.get("role") in ("user", "assistant")]

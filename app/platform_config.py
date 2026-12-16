@@ -170,6 +170,13 @@ class AskConfig:
     translate_share: float = 0.90
     extended_share: float = 0.99
     speed_rerank: tuple[tuple[str, str], ...] = ()
+    #: `answer_lang` (added 2026-12-16, operator: "a default language for the
+    #: AI summary to be used when the language of the query cannot be
+    #: determined"): the summary of a question written in no language — a
+    #: painter's name alone — is written in this one, never in the language
+    #: of the name's nation. A reader's own choice (the Ask page's settings)
+    #: comes first; this is the node's, for every client that sends none.
+    answer_lang: str = "en"
 
     def speed_stand_in(self, model: str | None) -> str | None:
         """The model Speed reranks with in `model`'s place; None: its own."""
@@ -888,8 +895,13 @@ def _load_one(path: Path) -> PlatformConfig:
         raise schedule_mod.ScheduleError(
             f"ask.speed_rerank: a table of reranker models, each to the model Speed uses in its "
             f"place ({{\"louise-rerank-nemotron-1b\" = \"louise-rerank-bge\"}}), got {speed_raw!r} (07 §7.8)")
+    answer_lang = ask_raw.get("answer_lang", AskConfig().answer_lang)
+    if not isinstance(answer_lang, str) or not re.fullmatch(r"[a-z]{2,3}", answer_lang):
+        raise schedule_mod.ScheduleError(
+            f"ask.answer_lang: an ISO 639 code in lower case (\"en\", \"it\"), got {answer_lang!r} (07 §7.8)")
     ask = AskConfig(latency_budget_ms=_positive_int(
-        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), speed_rerank=speed_rerank, **shares)
+        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), speed_rerank=speed_rerank,
+        answer_lang=answer_lang, **shares)
 
     web_raw = raw.get("web", {}) or {}
     if not isinstance(web_raw, dict):

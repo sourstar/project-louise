@@ -2742,10 +2742,14 @@ def answer_hits_shown(hits: list[dict], budget: int = ANSWER_SOURCE_CHARS) -> in
 
 
 def build_answer_messages(query: str, result: dict, answer_lang: str | None = None, *,
-                          source_chars: int = ANSWER_SOURCE_CHARS) -> list[dict]:
+                          source_chars: int = ANSWER_SOURCE_CHARS,
+                          default_lang: str | None = None) -> list[dict]:
     """`answer_lang` (an ISO code, STATUS 5j "show results in"): the model
     answers in that language directly — cheaper than translating the
     answer afterwards, and the [n] citations stay aligned.
+
+    `default_lang`: the reader's language for a question written in no
+    language (`language_plan.answer_default`, operator 2026-12-16).
 
     A hit's `reading` (app/historical.py `prepare`, the reader's Quality):
     what its head says of an older stage of its language; with one, the
@@ -2810,7 +2814,21 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
                    f"whatever language the sources are in.")
         after = f"Write the answer in {name}, not in the language of the sources."
     else:
-        after = "Write the answer in the language of the question above, not in the language of the sources."
+        # A QUESTION WRITTEN IN NO LANGUAGE (operator, 2026-12-16: "a query
+        # with only the name of a painter cannot decide the language of the
+        # summary using the painter's nationality"): the question's language
+        # was not told — a name alone, or a short question the guess cannot
+        # place with the reading unavailable. The model still answers in the
+        # question's language where it has one ("quadri di Caravaggio"), and
+        # a name alone is answered in the reader's default, named.
+        from . import language_plan, llm
+        name = llm.language_phrase(language_plan.answer_default(default_lang))
+        system += (f" Write your whole answer in the language the question is written in, whatever "
+                   f"language the sources are in. A question that is only a name or names (a person, a "
+                   f"place, a work), with no word of any language, is written in no language: write that "
+                   f"answer in {name}, never in the language of the name's country.")
+        after = (f"Write the answer in the language of the question above, not in the language of the "
+                 f"sources; if the question is only a name, write it in {name}.")
     system += THINK_OFF
     # after the sources and the question; the citation reminder stays the very
     # last thing the model reads (2026-10-13: without it last, it stopped citing)

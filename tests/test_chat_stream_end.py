@@ -233,9 +233,12 @@ def test_a_language_chosen_on_the_page_wins_over_the_questions_own():
 
 def test_where_nobody_knows_the_questions_language_the_prompt_still_says_whose_it_is():
     system, user = (m["content"] for m in retrieval.build_answer_messages(Q, {**DANTE, "query_lang": None}))
-    assert "answer in the user's language" in system and "ISO code" not in system
+    assert "answer in the user's language" in system
+    assert "Write your whole answer in the language the question is written in" in system
+    # a name alone is answered in the reader's default (operator, 2026-12-16)
+    assert "write that answer in English (ISO code 'en')" in system
     tail = user[user.index("Question: " + Q):]
-    assert "Write the answer in the language of the question above, not in the language of the sources." in tail
+    assert "Write the answer in the language of the question above, not in the language of the sources" in tail
     assert user.endswith(retrieval.CITE_REMINDER)
 
 
