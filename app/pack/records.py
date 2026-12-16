@@ -426,8 +426,11 @@ def _parquet_index(path: Path) -> "ShardIndex":
 
 def _parquet_frame(path: Path, index: "ShardIndex", k: int) -> list[bytes]:
     """The lines of row group k, rendered from its rows."""
+    return _parquet_group(path, k, index.frames[k][3])
+
+
+def _parquet_group(path: Path, k: int, n: int) -> list[bytes]:
     pf = _parquet_file(path)
-    _group, _, _, n, _first = index.frames[k]
     table = pf.read_row_group(k)
     keys = table.schema.names
     lines = [line_of_row(keys, row) for row in table.to_pylist()]
@@ -554,6 +557,17 @@ def read_frame(path: Path, index: ShardIndex, k: int) -> list[bytes]:
     return read_frame_at(path, offset, csize, rsize, n, k)
 
 
+def read_frame_entry(path: Path, k: int, entry: Sequence) -> list[bytes]:
+    """`read_frame` from frame k's own row of the index (`index.frames[k]`),
+    for a process that was handed the row rather than the index: a big
+    part's index is its every uid, parsed again per frame otherwise."""
+    path = Path(path)
+    if is_parquet(path):
+        return _parquet_group(path, k, int(entry[3]))
+    offset, csize, rsize, n = (int(x) for x in entry[:4])
+    return read_frame_at(path, offset, csize, rsize, n, k)
+
+
 def read_frame_at(path: Path, offset: int, csize: int, rsize: int, n: int, k: int | None = None) -> list[bytes]:
     """The lines of the zstd frame at `offset` (`csize` bytes, `rsize`
     decompressed, `n` lines): one pread + one decompress, from a frame table
@@ -635,6 +649,47 @@ def line_keys(line: bytes) -> dict:
         pass
     r = json.loads(line)
     return {"uid": r.get("uid"), "native_id": r.get("native_id"), "content_hash": r.get("content_hash")}
+
+
+_ID_B = _ID.encode()
+_ORIGIN = b',"origin":'
+
+
+def line_origin(line: bytes) -> tuple[str | None, str | None]:
+    """`(uid, origin)` of one record line WITHOUT decoding its body
+    (München's py-spy, 2026-12-16: `hold check wikidata`'s records-vs-origin
+    at 100 % of one core for 50+ min in `json.loads`, decoding every sampled
+    record whole for its locator).
+
+    `line_keys`'s argument: in every shape (RECORD_KEYS, _2, _3) `uid` opens
+    the line, `native_id` follows it, and `origin` is the key just before
+    `content_hash`. Inside a JSON string a quote is always escaped, so a key
+    with bare quotes is structural. The uid is the value between the head
+    and the first `,"native_id":`; the origin the value between the last
+    `,"origin":` before the top-level `content_hash` and that key. Each is
+    decoded alone and must be one whole string or null: a slice that starts
+    inside a nested value ends at that value's closer, which no JSON value
+    can, and a line whose keys stand otherwise leaves extra data in the
+    slice — either way the line is decoded whole, so the answer is always
+    `json.loads(line)`'s. Like `line_keys`, it reads no more of a line than
+    those keys: a line broken elsewhere is the records check's finding."""
+    try:
+        if line.startswith(_HEAD):
+            e = line.find(_ID_B, len(_HEAD))
+            j = line.rfind(_HASH)
+            if 0 < e < j:
+                tail = line[j + len(_HASH):].decode("utf-8")
+                ch, m = _scan.raw_decode(tail, 0)
+                o = line.rfind(_ORIGIN, e, j)
+                if tail.startswith(_ORIGIN_HASH, m) and (ch is None or isinstance(ch, str)) and o > 0:
+                    uid = json.loads(line[len(_HEAD):e])
+                    origin = json.loads(line[o + len(_ORIGIN):j])
+                    if isinstance(uid, str) and (origin is None or isinstance(origin, str)):
+                        return uid, origin
+    except (ValueError, UnicodeDecodeError):
+        pass
+    r = json.loads(line)
+    return r.get("uid"), r.get("origin")
 
 
 def iter_keys(path: Path) -> Iterator[dict]:
