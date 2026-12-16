@@ -92,7 +92,8 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
             stop: Callable[[], bool] | None = None, name: str = "",
             collection: Any = None, asked: bool = True,
             timeout: float = 300,
-            on_room: Callable[[], None] | None = None) -> runs_mod.Answers:
+            on_room: Callable[[], None] | None = None,
+            asked_by: str = "") -> runs_mod.Answers:
     """The node's embedding client as an `Answers`.
 
     `how`: "normalised" — what a write stores; "one" — each text alone, as
@@ -179,7 +180,8 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
         try:
             return fn(texts, seen)
         except embeddings.EndpointNoRoom:
-            if not _room_for_refused(recipe, query=query):
+            if not _room_for_refused(recipe, query=query,
+                                     asked_by=asked_by or (f"{name}'s check" if name else "a check")):
                 raise
             if on_room is not None:
                 on_room()
@@ -1604,7 +1606,7 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
     # describer on the card, its vector leg withheld meanwhile): room made and
     # asked ONCE more inside `answers` (the operator's "B", 2026-11-29), for
     # every check since 2026-12-16; said here
-    embed = answers(recipe, query=role == "query", stop=stop, name=name,
+    embed = answers(recipe, query=role == "query", stop=stop, name=name, asked_by="a re-check",
                     on_room=None if log is None else lambda: log(
                         f"{role} run {run_id[:23]}…: the card refused the re-check memory; "
                         f"room made, its sample asked once more"))
@@ -1646,7 +1648,7 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
     return False
 
 
-def _room_for_refused(recipe, *, query: bool) -> bool:
+def _room_for_refused(recipe, *, query: bool, asked_by: str = "a check") -> bool:
     """Room on the card of the side the card refused (`model_evict.
     room_for_refused`: the least recently used idle model unloaded, the
     side's own model kept). True where it was made. Never raises.
@@ -1662,7 +1664,7 @@ def _room_for_refused(recipe, *, query: bool) -> bool:
     from . import model_evict
     try:
         side = embeddings._side(recipe, query)
-        return bool(model_evict.room_for_refused(side.url, side.model, asked_by="a re-check").fits)
+        return bool(model_evict.room_for_refused(side.url, side.model, asked_by=asked_by).fits)
     except Exception:   # noqa: BLE001 — no room made: the refusal stands
         return False
 
