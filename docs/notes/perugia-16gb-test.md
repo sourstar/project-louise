@@ -117,7 +117,7 @@ d. **The space cut** (operator, 2026-11-27: "We will also measure the
 - **Checked here:**
   - The HIP backend (ggml-hip, every inner patch applied) compiles and links for gfx1200:
     - with ROCm 7.2.1's own clang: 166/166 steps, 0 failures, 5 m 43 s on 4 cores;
-    - with ROCm 10.1's own clang (AMD clang 24.0.0, amdrocm-llvm10.1 10.1.0-3): running, result to follow.
+    - with ROCm 10.1's own clang (AMD clang 24.0.0, amdrocm-llvm10.1 10.1.0-3): 166/166 steps, 0 failures, 6 m 29 s on 4 cores.
   - Every server patch applies cleanly onto v5.2.0.
   - No image was built here (no docker daemon).
 - **Not yet measured (Perugia, §2a):**
