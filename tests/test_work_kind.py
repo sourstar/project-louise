@@ -115,7 +115,9 @@ def test_the_filter_reads_the_candidates_kinds_and_says_what_it_left_out(isolate
     kept, left = legs("literature")
     assert [h["book_id"] for h in kept] == [2600, 151] and left["count"] == 1
     assert legs("all") == (cands, {"count": 0, "by_basis": {}})
-    other = SimpleNamespace(plugin="eurlex")
-    assert legs("facts", other, None)[0] == cands, "no kind: facts"
-    kept, left = legs("literature", other, None)
-    assert kept == [] and left["count"] == 3
+    other = SimpleNamespace(plugin="eurlex", name="eurlex")
+    # operator, 2026-12-16, "A": a collection whose records carry no kind is
+    # never thinned, under either kind, and the page names it.
+    for k in ("facts", "literature"):
+        kept, left = legs(k, other, None)
+        assert kept == cands and left["count"] == 0 and left["not_applied"] == ["eurlex"]

@@ -710,7 +710,7 @@ out every literary work — a novel, a poem, a play, a tale retold, as its
 own record states it (a Gutenberg record's headings, category and class,
 kept beside it as `work_kind`) — and keeps a work of opinion or belief,
 attributed; `literature` keeps the literary works alone; `all` is every
-result. A collection whose records carry no kind counts as facts. What a
+result. A collection whose records carry no kind is never thinned by a kind, facts or literature: the kind does not apply to it, and the result names it (*amended 2026-12-16*, operator, "A": "Facts or fiction do not apply to some collections, like those about artistic artefacts"; a literature search emptied the Met). What a
 kind leaves out goes BEFORE the fusion and the rerank, leg by leg, each leg
 then cut back to its depth in records. Where a kind may thin a collection's
 legs, its text legs are fetched twice as deep up front (an exact top-k keeps
