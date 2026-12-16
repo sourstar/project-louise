@@ -9,14 +9,22 @@
 # rocm-llama-cpp runs on the card (Compute engine busy, 11.7 GB VRAM).
 #
 # - librocdxg 1.2.2 (ROCm/librocdxg): the bridge between ROCm 7.2.x — what
-#   this LocalAI tag is built on — and the Windows driver.
+#   the server image and our engine are built on — and the Windows driver.
 # - its amd-smi (rocdxg-amd-smi-lib, /opt/rocm-wsl): the only tool that reads
 #   the card under WSL2. VeGa's wrapper reads the run's device with it
 #   (vega.json `amd_smi`, app/vega/dxg.py), and LocalAI's own GPU panel
 #   through the rocm-smi shim below.
 #
-#   docker build -f deploy/localai-desktop/Dockerfile.localai -t louise-localai:rocm deploy/localai-desktop
-FROM quay.io/go-skynet/local-ai:v4.11.0-gpu-hipblas@sha256:09a90e35e0a1071e4e36527a9f5773c7550d6753219e5377aae97545263ae7dd
+# THE SERVER (2026-12-16, "port the latest engine for the AMD GPU as well"): the node's LocalAI v5.2.0 with our
+# server series, built on ROCm 7.2.1 by deploy/localai/server/build.sh hipblas (upstream's v5.2.0 -gpu-hipblas
+# is ROCm 10.1, which librocdxg does not bridge). Until 2026-12-16 this was upstream's v4.11.0-gpu-hipblas
+# (sha256:09a90e35…) with upstream's rocm-llama-cpp; the engine is now ours (README.md, step 3).
+#
+#   sh deploy/localai/server/build.sh hipblas          # prints: built louise-localai:hipblas-<digest> …
+#   docker build -f deploy/localai-desktop/Dockerfile.localai \
+#     --build-arg SERVER_IMAGE=louise-localai:hipblas-<digest> -t louise-localai:rocm deploy/localai-desktop
+ARG SERVER_IMAGE
+FROM ${SERVER_IMAGE}
 
 ADD --checksum=sha256:28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541 \
     https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb \
@@ -29,7 +37,8 @@ ADD --checksum=sha256:f9b601457ea513a223c7dd2cc281fb0aef1d11f21f38ce6108dc76e665
 RUN dpkg -i /tmp/rocdxg-roct.deb \
  && dpkg -i --force-overwrite /tmp/rocdxg-amd-smi-lib.deb \
  && rm /tmp/*.deb && ldconfig \
- && mv /opt/rocm/bin/rocm-smi /opt/rocm/bin/rocm-smi.native
+ && mkdir -p /opt/rocm/bin \
+ && if [ -e /opt/rocm/bin/rocm-smi ]; then mv /opt/rocm/bin/rocm-smi /opt/rocm/bin/rocm-smi.native; fi
 
 # LocalAI finds AMD GPUs only via `rocm-smi --showmeminfo --csv`; rocm-smi
 # needs /sys/class/drm, absent under WSL2. The shim answers from amd-smi.

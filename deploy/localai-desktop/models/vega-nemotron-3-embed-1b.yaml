@@ -1,0 +1,26 @@
+# The node's YAML (deploy/vega/stage/models/vega-nemotron-3-embed-1b.yaml), byte for byte in every
+# load option, without NEO_CACHE_DIR and the SYCL switches (Intel's) and with the AMD deterministic
+# mode in env (CLAUDE.md invariant 12). The weights are Nemotron 3.5.1's text GGUF (sha256:46741360…,
+# 2026-12-14): the space every Nemotron collection holds since the weights refit. A different card is
+# a new engine and run: the space's calibration gate passes it once.
+name: vega-nemotron-3-embed-1b
+backend: vega-louise-llama-cpp
+embeddings: true
+pinned: false
+context_size: 8192
+threads: 6
+gpu_layers: 999
+flash_attention: "on"
+mmap: true
+parameters:
+    model: weights/llama-embed/nemotron-3.5.1-embed-1b-f16.gguf
+    batch: 8192
+    seed: 0
+options:
+    - fit:off
+    - parallel:1
+    - pooling:mean
+    - ubatch:8192
+env:
+    # CLAUDE.md invariant 12: rocBLAS without atomics, bit-identical run to run
+    ROCBLAS_DEFAULT_ATOMICS_MODE: "0"

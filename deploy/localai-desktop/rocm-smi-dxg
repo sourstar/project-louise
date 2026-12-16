@@ -58,6 +58,10 @@ def main() -> int:
     args = sys.argv[1:]
     if "--showmeminfo" in args and "--csv" in args:
         return meminfo_csv()
+    if not os.path.exists(NATIVE):
+        # a ROCm 7.2 image may ship amd-smi alone; LocalAI asks only the query above
+        sys.stderr.write(f"rocm-smi: only --showmeminfo <kind> --csv is answered here ({NATIVE} absent)\n")
+        return 127
     os.execv(NATIVE, [NATIVE, *args])
 
 

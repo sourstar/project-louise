@@ -18,6 +18,14 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-16
+
+- **THE LATEST ENGINE ON THE AMD CARD** (operator: "port the latest engine for the AMD GPU as well. We are
+  going to resume Perugia dummy node, test node"). 771df3f8b1a0 is built from source for gfx1200 on ROCm
+  7.2.1, pinned: the release WSL2's bridge supports, where upstream's builder is ROCm 10.1. The server is
+  v5.2.0 with server-groups.series. The HIP backend compiles and links with every inner patch: 166/166
+  steps. The card gate is Perugia's to run. docs/notes/perugia-16gb-test.md §4.
+
 ### 2026-12-15
 
 - **DECIDED (operator, via München): Wikipedia's rebuild drops a declined article's vectors where keeping them

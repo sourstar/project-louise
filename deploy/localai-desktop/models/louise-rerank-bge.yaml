@@ -3,7 +3,7 @@
 # AMD deterministic mode in env (CLAUDE.md invariant 12). A different
 # card is a new engine and run: the space's calibration gate passes it once.
 name: louise-rerank-bge
-backend: rocm-llama-cpp
+backend: louise-rocm-llama-cpp-771df3f8b1a0-gfx1200
 context_size: 16384
 embeddings: true
 flash_attention: "on"

@@ -78,3 +78,28 @@ d. **The space cut** (operator, 2026-11-27: "We will also measure the
 - gutenberg-nemo made by the book (`POST /api/hold/collection/new`).
 - Perugia's disk and held set read on resume. A 16 GB card says nothing of disk, so Perugia may hold only §2c's pair.
 - The backend build the operator names for the RX 9060 XT.
+
+## 4. The backend build (2026-12-16, operator: "port the latest engine for the AMD GPU as well")
+
+- **Engine:** the node's latest series, `staged/engine-520-figures-cpu.series` (771df3f8b1a0 = the live
+  bec12474de55 + 0062). 0062 is required here too: the hipblas image also ships the CPU variants, and
+  unpatched ones read the patched ggml's buffers 16 bytes off.
+  - `deploy/localai/llama-cpp/build.sh hipblas` builds it FROM SOURCE on ROCm 7.2.1, pinned by digest, for gfx1200 only.
+  - It is installed as `louise-rocm-llama-cpp-771df3f8b1a0-gfx1200`. The `rocm` token is how VeGa's wrapper finds `ROCBLAS_DEFAULT_ATOMICS_MODE=0`.
+- **Why ROCm 7.2.1 and not upstream's 10.1:**
+  - LocalAI v5.2.0's hipblas builder is a moving tag on ROCm 10.1.
+  - The WSL2 bridge (librocdxg 1.2.x) lists ROCm 7.2.x, 7.13 and 7.14.
+  - AMD's WSL matrix stops at 7.2.1, and the RX 9060 XT is listed there.
+  - Nothing states that 10.x works under WSL.
+- **Server:** LocalAI v5.2.0 with `v520/server-groups.series`, built by `deploy/localai/server/build.sh hipblas` on the same ROCm. Perugia leaves upstream's v4.11.0: the engine's gRPC is v5.2.0's.
+- **Checked here:**
+  - The HIP backend (ggml-hip, every inner patch applied) compiles and links for gfx1200 with ROCm 7.2.1's own clang: 166/166 steps, 0 failures, 5 m 43 s on 4 cores.
+  - Every server patch applies cleanly onto v5.2.0.
+  - No image was built here (no docker daemon).
+- **Not yet measured (Perugia, §2a):**
+  - the images build;
+  - the engine loads on the card;
+  - every encoder passes the reproducibility gate on it.
+  - It is a new engine and run, so each space's calibration gate passes it once.
+- **Not on this card:** parking and paging. They are SYCL's, so on this card a model loads and unloads as upstream's does.
+- **Tests:** tests/test_localai_amd_engine.py.

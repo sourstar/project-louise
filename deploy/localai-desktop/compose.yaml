@@ -55,7 +55,7 @@ services:
       start_period: 60s
 
   # VeGa's receipts (docs/notes/vega.md): the wrapper in front of
-  # rocm-llama-cpp writes a receipt per vector to the socket in its
+  # our engine (README step 3) writes a receipt per vector to the socket in its
   # package's run/ directory; Louise reads them here before writing a vector.
   vega:
     image: louise-rag:local
@@ -79,5 +79,5 @@ services:
 
 volumes:
   localai-backends:
-    name: localai_backends     # where rocm-llama-cpp and vega-louise-llama-cpp are installed
+    name: localai_backends     # where our engine and vega-louise-llama-cpp are installed
   vega-state:

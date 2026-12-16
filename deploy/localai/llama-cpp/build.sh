@@ -10,11 +10,23 @@
 # <variant>: `cpu`       — ubuntu:24.04, llama-cpp-cpu-all
 #            `sycl_f16`  — intel/oneapi-basekit, the node's Arc (upstream's
 #                          intel-sycl-f16-llama-cpp)
-#            `hipblas`   — rocm/dev-ubuntu-24.04:7.2.1, an AMD card (upstream's
-#                          rocm-llama-cpp); AMDGPU_TARGETS=gfx1200 narrows it
-#                          to the RX 9060 XT
+#            `hipblas`   — an AMD card (upstream's rocm-llama-cpp), built FROM
+#                          SOURCE on ROCm 7.2.1, pinned (below); AMDGPU_TARGETS
+#                          (gfx1200 unset: the RX 9060 XT) names the cards
 # Out: <out dir>/louise-llama-cpp-<variant>-<series digest>.tar, and the image
-# tagged louise-llama-cpp:<variant>-<series digest>.
+# tagged louise-llama-cpp:<variant>-<series digest>; a hipblas build adds its
+# targets (-gfx1200) and writes <tar>.stack.lock (the ROCm image, the targets).
+#
+# THE AMD ENGINE ON ROCm 7.2.1 (2026-12-16, the operator: "port the latest engine for the AMD GPU as well", for
+# Perugia's RX 9060 XT under WSL2). LocalAI v5.2.0's ROCm builder (ci-cache:base-grpc-rocm-amd64, a moving tag)
+# is ROCm 10.1 now; the WSL2 bridge, librocdxg 1.2.x, supports ROCm 7.2.x, 7.13 and 7.14, and AMD's WSL matrix
+# ends at 7.2.1 — the release the RX 9060 XT ran on bit-identical (approved-encoders.md, 2026-10-18). So the
+# hipblas build takes LocalAI's own from-source stage on the pinned 7.2.1 image with the 7.x package names its
+# scripts take (ROCM_PACKAGES, .docker/install-base-deps.sh). The backend ships its ROCm libraries
+# (package-gpu-libs.sh), so they are 7.2.1's whatever the host's LocalAI image carries.
+#
+# PLAN_ONLY=1: print the build's name and the arguments that choose its toolchain, and stop (nothing fetched,
+# nothing built); not for INTEL_STACK, whose name is its debs, read at build time.
 #
 # SERIES_FILE=<path> builds from another series file: a CANDIDATE engine on a
 # newer base, beside the live one, relative or absolute (it is resolved: the
@@ -47,7 +59,7 @@ SERIES_FILE=${SERIES_FILE:-$PATCHES/series}
 # cat's error was hidden by the pipe, and the name covered the patches alone,
 # not the series' `base` line (LocalAI's commit): two bases with the same
 # patches would have shared a name. Unreadable, it stops here.
-[ -r "$SERIES_FILE" ] || { echo "series file not readable: $SERIES_FILE" >&2; exit 2; }
+[ -f "$SERIES_FILE" ] && [ -r "$SERIES_FILE" ] || { echo "series file not readable: $SERIES_FILE" >&2; exit 2; }
 SERIES_FILE=$(cd "$(dirname "$SERIES_FILE")" && pwd)/$(basename "$SERIES_FILE")
 BASE=$(sed -n 's/^base //p' "$SERIES_FILE")
 SERIES=$(grep -v '^#' "$SERIES_FILE" | grep -v '^base ' | grep .)
@@ -62,17 +74,47 @@ if [ -n "${NAME_ONLY:-}" ]; then
   echo "$HEAD"; exit 0
 fi
 
+BUILDER_TARGET=builder-prebuilt
+ROCM_PACKAGES=
 case $VARIANT in
   cpu)      BUILD_TYPE=; BASE_IMAGE=ubuntu:24.04
             BUILDER=quay.io/go-skynet/ci-cache:base-grpc-amd64 ;;
   sycl_f16) BUILD_TYPE=sycl_f16; BASE_IMAGE=intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04
             BUILDER=quay.io/go-skynet/ci-cache:base-grpc-intel-amd64 ;;
-  hipblas)  BUILD_TYPE=hipblas; BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2.1
-            BUILDER=quay.io/go-skynet/ci-cache:base-grpc-rocm-amd64 ;;
+  # rocm/dev-ubuntu-24.04:7.2.1 as Docker Hub served it on 2026-12-16 (pushed 2026-03-25): the image is the
+  # toolchain, so a moved tag would be another engine under the same name
+  hipblas)  BUILD_TYPE=hipblas
+            BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2.1@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179
+            BUILDER=$BASE_IMAGE; BUILDER_TARGET=builder-fromsource
+            ROCM_PACKAGES="hipblas-dev hipblaslt-dev rocblas-dev"
+            AMDGPU_TARGETS=${AMDGPU_TARGETS:-gfx1200} ;;
   *) echo "unknown variant: $VARIANT" >&2; exit 2 ;;
 esac
 if [ -n "${SYCL_DEVICE_ARCH:-}${INTEL_STACK:-}" ] && [ "$VARIANT" != sycl_f16 ]; then
   echo "SYCL_DEVICE_ARCH and INTEL_STACK are for the sycl_f16 variant" >&2; exit 2
+fi
+if [ -n "${AMDGPU_TARGETS:-}" ] && [ "$VARIANT" != hipblas ]; then
+  echo "AMDGPU_TARGETS is for the hipblas variant" >&2; exit 2
+fi
+NAME=$VARIANT-$HEAD
+LOCK=
+if [ "$VARIANT" = hipblas ]; then
+  # the targets are compiled into the HIP kernels: other targets, another engine
+  NAME=$NAME-$(printf '%s' "$AMDGPU_TARGETS" | tr ',;' '++')
+  LOCK="rocm_image $BASE_IMAGE
+rocm_packages $ROCM_PACKAGES
+amdgpu_targets $AMDGPU_TARGETS"
+fi
+if [ -n "${SYCL_DEVICE_ARCH:-}" ]; then
+  NAME=$NAME-aot-$SYCL_DEVICE_ARCH
+fi
+if [ -n "${PLAN_ONLY:-}" ]; then
+  [ -z "${INTEL_STACK:-}" ] || { echo "PLAN_ONLY: an INTEL_STACK build is named by its debs, read at build time" >&2; exit 2; }
+  echo "name $NAME"
+  echo "builder_target $BUILDER_TARGET"
+  echo "builder $BUILDER"
+  [ -z "$LOCK" ] || printf '%s\n' "$LOCK"
+  exit 0
 fi
 
 WORK=$(mktemp -d)
@@ -84,12 +126,9 @@ for p in $SERIES; do
   git -C "$WORK" -c user.name=build -c user.email=build@localhost -c core.autocrlf=false \
     am -q "$PATCHES/$p"
 done
-NAME=$VARIANT-$HEAD
 CMAKE_ARGS=
-LOCK=
 if [ -n "${SYCL_DEVICE_ARCH:-}" ]; then
   CMAKE_ARGS="-DGGML_SYCL_DEVICE_ARCH=$SYCL_DEVICE_ARCH"
-  NAME=$NAME-aot-$SYCL_DEVICE_ARCH
   LOCK="sycl_device_arch $SYCL_DEVICE_ARCH"
 fi
 if [ -n "${INTEL_STACK:-}" ]; then
@@ -139,8 +178,9 @@ TAG=louise-llama-cpp:$NAME
 
 DOCKER_BUILDKIT=1 docker build --progress=plain -f "$WORK/backend/Dockerfile.llama-cpp" \
   --build-arg BUILD_TYPE="$BUILD_TYPE" --build-arg BASE_IMAGE="$BASE_IMAGE" \
-  --build-arg BUILDER_TARGET=builder-prebuilt --build-arg BUILDER_BASE_IMAGE="$BUILDER" \
+  --build-arg BUILDER_TARGET="$BUILDER_TARGET" --build-arg BUILDER_BASE_IMAGE="$BUILDER" \
   --build-arg UBUNTU_VERSION=2404 ${AMDGPU_TARGETS:+--build-arg AMDGPU_TARGETS="$AMDGPU_TARGETS"} \
+  ${ROCM_PACKAGES:+--build-arg ROCM_PACKAGES="$ROCM_PACKAGES"} \
   ${CMAKE_ARGS:+--build-arg CMAKE_ARGS="$CMAKE_ARGS"} \
   -t "$TAG" "$WORK"
 mkdir -p "$OUT"

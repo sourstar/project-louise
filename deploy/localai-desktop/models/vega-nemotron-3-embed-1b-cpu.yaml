@@ -1,0 +1,27 @@
+# The node's YAML (deploy/vega/stage/models/vega-nemotron-3-embed-1b.yaml), byte for byte in every
+# load option, with the AMD deterministic mode in env (CLAUDE.md invariant 12).
+# CPU TWIN (tools/cross_device_check.py): the same build with no card at all —
+# no layers, no op offload, and HIP shown no device.
+name: vega-nemotron-3-embed-1b-cpu
+backend: vega-louise-llama-cpp
+embeddings: true
+pinned: false
+context_size: 8192
+threads: 6
+gpu_layers: 0
+flash_attention: "on"
+mmap: true
+parameters:
+    model: weights/llama-embed/nemotron-3.5.1-embed-1b-f16.gguf
+    batch: 8192
+    seed: 0
+options:
+    - fit:off
+    - parallel:1
+    - pooling:mean
+    - ubatch:8192
+    - no_op_offload:true
+env:
+    # CLAUDE.md invariant 12: rocBLAS without atomics, bit-identical run to run
+    ROCBLAS_DEFAULT_ATOMICS_MODE: "0"
+    HIP_VISIBLE_DEVICES: "-1"
