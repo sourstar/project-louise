@@ -1430,7 +1430,7 @@ def _predecessor(root: Path, name: str, m: dict | None) -> Codex:
     """The Codex the collection held before the refit in progress."""
     from . import codex as cx, collection as col
     if m is None:
-        return col.read(root, name)
+        return col.read(root, name, exact=True)   # a writer: never a shown name (07 §7.7)
     p = col.shard_dir_of(root, name) / "codex.json"
     if p.is_file() and cx.loads(p.read_bytes()).collection_id == m["from"]:
         return cx.loads(p.read_bytes())

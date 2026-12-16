@@ -376,8 +376,8 @@ def keep_predecessor_rows(root, from_ref: str, to_ref: str, *, apply: bool = Fal
     carry marker naming the predecessors. Repeatable."""
     from . import collection as col
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     if src.space_id != to.space_id:
         raise CodexError(f"{from_name} and {to_name} are not one space: their rows are another function's")
     sp, tp = _paths(root, from_name), _paths(root, to_name)
@@ -881,8 +881,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     from .seed import record_differences, records_slicing
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     # nothing is carried INTO a Codex whose records name a keyed unit and
     # which names no run to read it in (09 §9.5, §9.17; München, 2026-11-17)
     from . import origin_run
@@ -1779,8 +1779,8 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -1915,7 +1915,7 @@ def rederive(root, name: str, *, apply: bool = False, again: bool = False, windo
     from . import collection as col
     from app import db
     root = Path(root)
-    name, codex = col.resolve(root, name)
+    name, codex = col.resolve(root, name, exact=True)
     manifest = _paths(root, name)["manifest"]
     con = sqlite3.connect(manifest)
     con.row_factory = sqlite3.Row
@@ -1996,7 +1996,7 @@ def rederive_listed(root, name: str, lines: list[str], *, apply: bool = False, s
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     wanted = {ln.strip() for ln in lines if ln.strip()}
     keys = {_unit_key(w) for w in wanted}
     # whether the collection holds records at all — asked of the snapshots'
@@ -2093,7 +2093,7 @@ def release_first(root, name: str, *, apply: bool = False, keep: list[str] | Non
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     con = sqlite3.connect(_paths(root, name)["manifest"], timeout=60)
     con.row_factory = sqlite3.Row
     try:
@@ -2232,8 +2232,8 @@ def resign(root, from_ref: str, to_ref: str, *, sample: int = RESIGN_SAMPLE, cor
     from app import db, discovery
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -2391,7 +2391,7 @@ def keep_producer(root, to_ref: str, producer: str, *, window: int = WINDOW,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     key = KEEP_KEY + producer
     con = db.connect(coll)
@@ -2574,7 +2574,7 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     con = db.connect(coll)
     workdir = Path(coll.manifest_path).parent / "carry-keep-runs"
@@ -2749,7 +2749,7 @@ def recut(root, to_ref: str, *, budget: int, apply: bool = False, window: int = 
     from app import db, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     if codex.space is None or codex.space.cut != TOKEN_CUT:
         raise CodexError(f"recut: {name} does not cut by tokens; there is nothing to recut")
     coll = rec.local_collection(root, name, codex)
@@ -2903,7 +2903,7 @@ def drop_rows(root, ref: str, ids: list[str], *, window: int = WINDOW,
     from . import collection as col, records as rec
     from app import db, embeddings
 
-    name, codex = col.resolve(Path(root), ref)
+    name, codex = col.resolve(Path(root), ref, exact=True)
     coll = rec.local_collection(Path(root), name, codex)
     want = set(ids)
     present = want & set(embeddings.chunk_ids_of_books(

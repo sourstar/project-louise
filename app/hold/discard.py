@@ -199,7 +199,7 @@ def discard(root: Path, name: str, snapshot_id: str, *, con, node_con=None,
     """Move the snapshot and its parts aside and drop what was derived from
     it; `con` is the collection's manifest. Returns what moved."""
     root = Path(root)
-    codex = col.read(root, name)
+    codex = col.read(root, name, exact=True)
     shard_dir = col.shard_dir_of(root, name)
     path = shard_dir / shard_mod.snapshot_path(snapshot_id)
     if not path.is_file():
