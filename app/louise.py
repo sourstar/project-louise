@@ -3335,8 +3335,8 @@ def _reference_recipe(space: dict, url: str | None, model: str | None = None, *,
 
 
 def cmd_derive(a) -> int:
-    her_sister = col.read(a.root, a.codex_id)
-    space_from = col.read(a.root, a.space_from) if a.space_from else None
+    her_sister = col.read(a.root, a.codex_id, exact=True)
+    space_from = col.read(a.root, a.space_from, exact=True) if a.space_from else None
     space = cx.space_from_dict(_json(a.space)) if a.space else None
     layers = (tuple(cx.layer_from_dict(l, i) for i, l in enumerate(_json(a.layers)))
               if a.layers else None)
@@ -3454,7 +3454,7 @@ def cmd_continue(a) -> int:
         # the slicing the plugin gives a collection created NOW (wikidata: the
         # map of the code's family list over the pack's class tree), so the
         # daughter is what a creation from scratch would be (02 §2.7, A1g)
-        mother_name, mother = col.resolve(a.root, a.codex_id)
+        mother_name, mother = col.resolve(a.root, a.codex_id, exact=True)
         source = tpl.source_for(mother.plugin)
         if not callable(getattr(source, "creation_slicing", None)):
             raise CodexError(f"--reslice: the {mother.plugin} plugin derives no slicing at creation")
@@ -3560,9 +3560,14 @@ def cmd_collection_forget(a) -> int:
     not running. `--dry-run` only names what would go."""
     from app.hold import deposit, forget as forget_mod
     try:
-        name = col.name_of(a.root, a.collection)
-    except (CodexError, FileNotFoundError):
-        name = a.collection                 # not held: forget says so
+        name = col.name_of(a.root, a.collection, exact=True)
+    except (CodexError, FileNotFoundError) as e:
+        # NOT HELD BY THAT NAME (07 §7.7, amended 2026-12-16): a forget cut
+        # short is finished on EXACTLY `<root>/<name>`, never on whatever
+        # another form of the name would choose; a name with nothing left
+        # under it is refused when it names another collection, and "gone"
+        # otherwise
+        name = forget_mod.unheld_name(Path(a.root) if a.root else _default_root(), a.collection, e)
     kinds = tuple(k for k in (a.kinds or "").split(",") if k)
     if not a.dry_run and not a.yes:
         if sys.stdin.isatty():
@@ -3595,7 +3600,7 @@ def cmd_collection_unshare(a) -> int:
     <collection>` first) and needs no node stop; routed (07 §7.3)."""
     from app import text_index
     from app.hold import lock as lock_mod
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     root = Path(a.root) if a.root else _default_root()
     try:
         _take_write_lock(a.root, name, "hold collection unshare")
@@ -3613,7 +3618,7 @@ def cmd_collection_rename(a) -> int:
     file (app/hold/rename.py). Takes the collection's write lock: on a
     running node, `node pause <collection>` first. Exit 2 while it is held."""
     from app.hold import rename as rename_mod
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     root = Path(a.root) if a.root else _default_root()
     if not a.dry_run:
         _take_write_lock(a.root, name, "hold collection rename", exit_code=2)
@@ -3627,7 +3632,7 @@ def cmd_collection_lock(a) -> int:
     processed for it, its models not loaded for it; only renamed, exported
     or removed (app/collection_lock.py). Exit 2 refused, nothing written."""
     from app import collection_lock
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     try:
         _print(collection_lock.lock(name))
     except collection_lock.LockRefused as e:
@@ -3640,7 +3645,7 @@ def cmd_collection_unlock(a) -> int:
     """`hold collection unlock <collection>`: served again from the worker's
     next round, as at a boot. Exit 2 for a name this node does not hold."""
     from app import collection_lock
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     try:
         _print(collection_lock.unlock(name))
     except collection_lock.LockRefused as e:
@@ -3657,7 +3662,7 @@ def cmd_collection_ask_again(a) -> int:
     (not fetched here, its fetch off, its licence not acknowledged)."""
     from app import collections as collections_mod, node_state
     from app.rage import ask_again
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     collection = collections_mod.by_name(name)
     if collection is None:
         print(f"louise hold collection ask-again: {name}: the node does not run it", file=sys.stderr)
@@ -3694,7 +3699,7 @@ def cmd_collection_state(a) -> int:
     from app import collection_lock, collections as collections_mod, node_state, shelf, vector_place
     from app.hold import lock as lock_mod, records as rec
     root = Path(a.root) if a.root else _default_root()
-    name = col.name_of(a.root, a.collection)
+    name = col.name_of(a.root, a.collection, exact=True)
     apply = bool(getattr(a, "apply", False))
     offline = a.state in collections_mod.OFFLINE_STATES
     on_archive = shelf.where(root, name) == shelf.ARCHIVE
@@ -3762,7 +3767,7 @@ def cmd_collection_state(a) -> int:
         out["folder"] = moved
         now = vector_place.tier(link) if (link.exists() or link.is_symlink()) else None
         if to is not None and now is not None and vector_place.hot_applies(root) and now != to:
-            _, codex = col.resolve(root, a.collection)
+            _, codex = col.resolve(root, a.collection, exact=True)
             got = vector_place.move(root, name, to, stop=stop, collection=rec._local_collection(root, name, codex),
                                     log=lambda m: print(m, file=sys.stderr))
             out["table"] = got
@@ -3814,7 +3819,7 @@ def cmd_collection_state(a) -> int:
         out["table"] = {"tier": now, "to": to, "plan": plan,
                         "next": f"louise node pause {name}; louise hold collection state {name} {a.state} --apply"}
     elif move:
-        _, codex = col.resolve(root, a.collection)
+        _, codex = col.resolve(root, a.collection, exact=True)
         _take_write_lock(root, name, "hold collection state", exit_code=2)
         _signals()
         moved = vector_place.move(root, name, to, stop=stop, collection=rec._local_collection(root, name, codex),
@@ -4297,7 +4302,7 @@ def cmd_dev_mark_embedded(a) -> int:  # noqa: C901
     from app import db as _db, embed_marks, embeddings, layers as layers_mod
     from app.hold import land as landing, records as rec
     from app.share import seeder
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     snapshot = seeder.current_snapshot(col.shard_dir_of(a.root, name))
     if snapshot is None:
         raise CodexError(f"{name}: no snapshot in the SHARD")
@@ -4366,7 +4371,7 @@ def cmd_dev_deprecate_duplicates(a) -> int:
     from app.bundles import keys as node_keys
     from app.hold import equivalence, records as rec
     from app.share import coverage as cov, deprecate as deprecate_mod, peers, seeder, withdraw as withdraw_mod
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     try:
         key = node_keys.load_signing_key()
         own_key = identity.own()
@@ -4445,7 +4450,7 @@ def cmd_dev_withdraw_covered(a) -> int:
     from app.bundles import keys as node_keys
     from app.hold import equivalence, records as rec
     from app.share import peers, possession, seeder, withdraw as withdraw_mod
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     try:
         key = node_keys.load_signing_key()
         own_key = identity.own()
@@ -4485,7 +4490,7 @@ def cmd_dev_adopt_bundles(a) -> int:
     """`louise dev adopt-bundles <collection>` (07 §7.8, 2026-10-19): the
     collection's `state/bundles` copied under `<BUNDLES_ROOT>/<name>`,
     verified, set aside, and linked the way `create` links a new one."""
-    name, _codex = col.resolve(a.root, a.collection)
+    name, _codex = col.resolve(a.root, a.collection, exact=True)
     _print(col.adopt_bundles_root(a.root, name, log=lambda m: print(m, file=sys.stderr)))
     return 0
 
@@ -4517,7 +4522,7 @@ def cmd_dev_drop_rows(a) -> int:
     found by a check or a scan. The collection's write lock held. A dry run
     without --yes. Writes; never runs on its own."""
     from app.hold import carry as carry_mod
-    name, _ = col.resolve(a.root, a.collection)
+    name, _ = col.resolve(a.root, a.collection, exact=True)
     ids = sorted({line.strip() for line in Path(a.ids).read_text(encoding="utf-8").splitlines()
                   if line.strip()})
     if not a.yes:
@@ -4543,7 +4548,7 @@ def cmd_dev_superseded_repair(a) -> int:
     import signal
     import threading
     from app.hold import records as rec, superseded_repair
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     coll = rec.local_collection(a.root, name, codex)
     stop = threading.Event()
     before = {}
@@ -4601,7 +4606,7 @@ def cmd_dev_reindex(a) -> int:
     import time
     from app import db
     from app.hold import records as rec
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     uids = sorted({line.strip() for line in Path(a.ids).read_text(encoding="utf-8").splitlines()
                    if line.strip()})
     coll = rec.local_collection(a.root, name, codex)
@@ -4690,7 +4695,7 @@ def cmd_dev_unindexable(a) -> int:
     from app import db, plugin_io, unindexable
     from app.hold import records as rec
     from app.plugins.base import UnindexableDocument
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     coll = rec.local_collection(a.root, name, codex)
     if a.yes:
         _take_write_lock(a.root, name, "louise dev unindexable", exit_code=2)
@@ -4817,7 +4822,7 @@ def cmd_dev_retire_superseded(a) -> int:
     index and tombstoned (app/hold/identity.py; 2026-11-21, EUR-Lex5's
     37,695). A dry run without --yes; with it, the collection's write lock."""
     from app.hold import identity
-    name, _ = col.resolve(a.root, a.collection)
+    name, _ = col.resolve(a.root, a.collection, exact=True)
     if a.yes:
         _take_write_lock(a.root, name, "louise dev retire-superseded", exit_code=2)
     say = lambda m: print(m, file=sys.stderr)              # noqa: E731
@@ -4905,8 +4910,8 @@ def cmd_dev_carry(a) -> int:
     records, with both collections' write locks held. A dry run without --yes.
     Writes; never runs on its own."""
     from app.hold import carry as carry_mod
-    from_name, _ = col.resolve(a.root, a.source)
-    to_name, _ = col.resolve(a.root, a.target)
+    from_name, _ = col.resolve(a.root, a.source, exact=True)
+    to_name, _ = col.resolve(a.root, a.target, exact=True)
     producer = carry_mod.producer_of(a.keep) if a.keep else None
     if a.yes:
         # one writer per collection (07 §7.7), both of them, in name order
@@ -4960,7 +4965,7 @@ def cmd_dev_carry(a) -> int:
             f"so no row the character cut shortened is left to recut (A1e)")
     elif recut:
         # the SOURCE's budget: the character cut its rows went through
-        _, src_codex = col.resolve(a.root, from_name)
+        _, src_codex = col.resolve(a.root, from_name, exact=True)
         out["recut"] = carry_mod.recut(a.root, to_name, budget=src_codex.space.ctx * 4,
                                        apply=a.yes, log=say)
     if producer and a.yes:
@@ -4974,7 +4979,7 @@ def cmd_dev_carry(a) -> int:
         # this peer's record of it, as a re-creation does (`carry_ack`) — read
         # peer-wide, the source's record lapsed with its forget
         from app.hold import recreate
-        _, to_codex = col.resolve(a.root, to_name)
+        _, to_codex = col.resolve(a.root, to_name, exact=True)
         out["ack"] = recreate.carry_ack(a.root, from_name, to_name, to_codex)
         say(f"[carry] licence acknowledgement: {out['ack']}")
     _print(out)
@@ -5046,7 +5051,7 @@ def cmd_dev_pin_run(a) -> int:
     the collection's write lock. Refused (exit 2) for anything published or
     shared, and for a file naming the old id the pass does not know."""
     from app.hold import pin_run
-    name, _ = col.resolve(a.root, a.collection)
+    name, _ = col.resolve(a.root, a.collection, exact=True)
 
     def say(m: str) -> None:
         print(m, file=sys.stderr)
@@ -5986,7 +5991,7 @@ def cmd_collection_certify(a) -> int:
     from app.bundles import keys as node_keys
     from app.hold import certify
     root = _collections_root(a)
-    name, codex = col.resolve(root, a.collection)
+    name, codex = col.resolve(root, a.collection, exact=True)
     out = certify.certify(root, name, codex, a.snapshot, node_keys.load_signing_key(), now=time.time())
     _print(out)
     return 0
@@ -6024,7 +6029,7 @@ def cmd_key_anchor(a) -> int:
     import time
     from app.hold import anchor
     root = _collections_root(a)
-    name, codex = col.resolve(root, a.collection)
+    name, codex = col.resolve(root, a.collection, exact=True)
     if codex.publication != "certified" or codex.certifier is None:
         raise CodexError(f"{name}: an open collection has no anchor (02 §2.8)")
     st = anchor.refresh(root, name, codex, now=time.time(), log=lambda m: print(m, file=sys.stderr))
@@ -6323,7 +6328,7 @@ def cmd_collection_migrate(a) -> int:
 
 def cmd_records_build(a) -> int:
     from app.hold import equivalence, records as rec
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold records build")
     # 03 §3.4: records are built by the Codex's image or an equivalent one
     equivalence.require_reference(a.root, name, codex, use="build its records")
@@ -6358,7 +6363,7 @@ def cmd_snapshot_discard(a) -> int:
     from app import db as _db
     from app.hold import discard as discard_mod, records as rec
     from app.share import peers
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     root = Path(a.root)
     if a.yes:
         _take_write_lock(root, name, "hold snapshot discard")
@@ -6395,7 +6400,7 @@ def cmd_records_carry(a) -> int:
     snapshot. Takes the target's lock; SIGTERM or SIGINT finishes the parts in
     hand and exits 130 (invariant 2); a refusal exits 2."""
     from app.hold import line_carry
-    name, _codex = col.resolve(a.root, a.collection)
+    name, _codex = col.resolve(a.root, a.collection, exact=True)
     if not a.dry_run:
         _take_write_lock(a.root, name, "hold records carry")
     with _graceful_stop() as stop:
@@ -6416,7 +6421,7 @@ def cmd_records_relations(a) -> int:
     Takes the collection's lock; SIGTERM or SIGINT finishes the part in
     hand and exits 130 (invariant 2)."""
     from app.hold import relations as rel
-    name, _codex = col.resolve(a.root, a.collection)
+    name, _codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold records relations")
     with _graceful_stop() as stop:
         got = rel.backfill(a.root, a.collection, snapshot_id=a.snapshot_id, stop=stop)
@@ -6651,7 +6656,7 @@ def cmd_collection_ack(a) -> int:
         return _ack_web_sources(a)
     if not a.collection:
         raise CodexError("ack names a collection, or takes --web-sources (04 §4.4)")
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     if getattr(a, "origin_unchecked", False):
         return _ack_origin_unchecked(a, name, codex)
     want = codex.license.terms_sha256
@@ -6742,7 +6747,7 @@ def cmd_vectors_archive_import(a) -> int:
     from app.hold import collection as col, embedder as emb, records as rec, \
         template as tpl
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     # `corpus_dir` matters for a LOCAL archive — one whose vectors live in
     # the corpus itself (`adapter="corpus-embedded"`, the Upstash set).
     # `_local_shards` reads `collection.corpus_dir`, so without one this
@@ -6835,7 +6840,7 @@ def cmd_vectors_import(a) -> int:
     if getattr(a, "archive", None):
         return cmd_vectors_archive_import(a)
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold vectors import")
     local = rec.local_collection(a.root, name, codex)
     # Invariant 9, the IMPORTER half (migration plan step 4f). However the
@@ -7028,7 +7033,7 @@ def cmd_vectors_validity_columns(a) -> int:
     from app import db, embeddings, validity
     from app.hold import collection as col, records as rec
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold vectors validity-columns")
     local = rec.local_collection(a.root, name, codex)
     if validity.declared(local) is None:
@@ -7059,7 +7064,7 @@ def cmd_vectors_source_hashes(a) -> int:
     from app import db, node_state, vector_index, vector_sources
     from app.hold import collection as col, lock as lock_mod, records as rec
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     local = rec.local_collection(a.root, name, codex)
     con = db.connect(local)
     if not a.apply:
@@ -7103,7 +7108,7 @@ def cmd_vectors_reembed(a) -> int:
     from app import db, embeddings
     from app.hold import collection as col, records as rec
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     local = rec.local_collection(a.root, name, codex)
     con = db.connect(local)
     n = embeddings.mark_for_reembed(con)
@@ -7134,7 +7139,7 @@ def cmd_vectors_move(a) -> int:
     from app.hold import collection as col, records as rec
 
     root = Path(a.root) if a.root else _default_root()
-    name, codex = col.resolve(root, a.collection)
+    name, codex = col.resolve(root, a.collection, exact=True)
     if not a.apply:
         out = vector_place.plan(root, name, a.to)
         if out.get("say"):
@@ -7174,7 +7179,7 @@ def cmd_vectors_build(a) -> int:
     from app.hold import collection as col, embedder as emb, land as landing, \
         records as rec, vectors_build as vb
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold vectors build")
     local = rec.local_collection(a.root, name, codex)
     # Embedding is a USE of the text (invariant 9): a corpus that may not
@@ -7297,7 +7302,7 @@ def cmd_figures_embed(a) -> int:
     from app.hold import collection as col, embedder as emb, figure_embed as fe, \
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
     if not hold_runs.applies(codex):
         raise CodexError(f"{name}: a figure is written only from an answer whose run was "
@@ -8057,7 +8062,7 @@ def cmd_records_seal(a) -> int:
     import time
     from app.hold import revocation as rev, seals, tsl
     root = _collections_root(a)
-    name, codex = col.resolve(root, a.collection)
+    name, codex = col.resolve(root, a.collection, exact=True)
     if codex.publication != "certified":
         raise CodexError(f"{name}: an open collection carries no seals (09 §9.15)")
     tl_bytes = Path(a.trusted_list).read_bytes()
@@ -8996,7 +9001,7 @@ def cmd_embedder_rebaseline(a) -> int:
     from app import collections as collections_mod, run_check
     from app.hold import collection as col
     from app.verify import backend_gate
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     collection = collections_mod.by_name(name)
     if collection is None:
         print(f"louise: {name}: no collection of that name on this node", file=sys.stderr)
@@ -9134,7 +9139,7 @@ def cmd_index_build(a) -> int:
         raise CodexError("the text index is built by the node's fts stage as documents "
                          "land; there is no on-demand build. `hold index build "
                          f"{a.collection} --vector` builds the vector table's indexes")
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold index build")
     local = rec.local_collection(a.root, name, codex)
     if a.dry_run:
@@ -9358,7 +9363,7 @@ def cmd_vectors_archive_retry(a) -> int:
     from app import db
     from app.bundles import genesis
     from app.hold import records as rec
-    name, codex = col.resolve(a.root, a.collection)
+    name, codex = col.resolve(a.root, a.collection, exact=True)
     _take_write_lock(a.root, name, "hold vectors import --retry")
     local = rec.local_collection(a.root, name, codex)
     reset: list = []

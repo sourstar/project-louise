@@ -2484,10 +2484,25 @@ this order:
 4. a lineage id, which resolves to the leading daughter (04 §4.6) held
    here, with a notice naming the collection id it chose.
 
-Ambiguity is exit 2, naming the candidates. A title or a plugin name
-never resolves (08 §8.2). `<codex>` in `derive`, `continue` and
+Ambiguity is exit 2, naming the candidates. A plugin name never
+resolves (08 §8.2); a command that only reads also takes the name a page
+shows (the collection file's title, else the Codex's; operator,
+2026-11-13), after the four forms. `<codex>` in `derive`, `continue` and
 `replace` resolves by the first three only: those commands name one
-Codex, and a lineage is not one. `<snapshot>` and `ID` after
+Codex, and a lineage is not one. **A command that removes or overwrites
+resolves by the first three only** (*amended 2026-12-16*, after `hold
+collection forget wikipedia --here` — run while a forget cut short had
+left wikipedia's Codex unreadable — resolved "wikipedia" by the name a
+page shows and removed wikipedia.next, restored from snapshots): every
+`dev` verb that writes, `forget`, `rename`, `unshare`, `state`, `lock`,
+`unlock`, `ask-again`, `ack`, `certify`, `records build|carry|seal|relations`,
+`snapshot discard`, `vectors build|import|reembed|move|archive-import|archive-retry|validity-columns|source-hashes`,
+`figures embed`, `index build`, `embedder rebaseline`, `key anchor`, `refit`. A name
+those forms do not resolve is refused, naming the collection a looser
+form would have chosen, so it can be given by its local name on purpose.
+`forget` given a name no collection file holds acts on exactly
+`<LOUISE_ROOT>/collections/<name>` — finishing a forget cut short — and
+never on another collection. `<snapshot>` and `ID` after
 `--snapshot` are snapshot ids — `2026-08` on a monthly cadence,
 `2026-W36` on a weekly one (09 §9.4). `DATE` after `--as-of` is
 `YYYY-MM-DD` and nothing shorter or longer (exit 2, since `2019` and
