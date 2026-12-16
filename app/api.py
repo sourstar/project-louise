@@ -126,6 +126,8 @@ def _con():
     c = _collection()
     try:
         return db.connect(c)
+    except db.NoManifest:
+        raise                # being made: 409 and why (`_no_manifest_yet`), not a fault of the file
     except Exception as e:  # noqa: BLE001 — sorted: a lock is raised as before
         why = db.unreadable(e)
         if why is None:
@@ -274,6 +276,14 @@ async def _unauthenticated_page_to_login(request: Request, exc: StarletteHTTPExc
         return RedirectResponse(
             f"/admin/login?next={quote(request.url.path)}", status_code=303)
     return await http_exception_handler(request, exc)
+
+@app.exception_handler(db.NoManifest)
+async def _no_manifest_yet(request: Request, exc: db.NoManifest):
+    """A collection with no manifest yet, asked by a route of this process,
+    which makes none (`db.never_make_manifests`, München 2026-12-16): 409 and
+    why — being made, or not yet held by the worker — never a 500."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
 
 @app.get("/healthz")
 def healthz():

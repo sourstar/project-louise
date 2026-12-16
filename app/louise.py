@@ -1855,6 +1855,13 @@ def _sister_new(a, say) -> int:
               + ("enough" if free >= need else "SHORT, the carry refuses"))
         print(f"  locks       the carry takes {her_sister_name}'s and {a.name}'s write locks: "
               f"`louise node pause {her_sister_name}` first")
+        mine = carry_mod._paths(root, a.name)["manifest"]
+        if run.done("carry") is None and mine.is_file():
+            # a rerun's: what the carry will find where her manifest goes
+            # (München, 2026-12-16: an empty one the web had made, held open)
+            print(f"  her manifest {mine} exists ({carry_mod._documents(mine) or 0} document(s)), made "
+                  f"before her carry: the carry replaces it, and refuses at once while any process holds "
+                  f"it open — the worker, or a web older than 2026-12-16; stop them first (RULE 1)")
         print("  steps")
         by_key = {st.key: st for st in wf.STEPS}
         for i, key in enumerate(run.steps, 1):
@@ -1928,6 +1935,9 @@ def _sister_new(a, say) -> int:
                                              f"The carry needs both collections still: `louise node pause "
                                              f"{her_sister_name}` ({name} is paused since it was made); ")
                                  + "Then run this again: it resumes at the carry") from None
+            # her manifest held open elsewhere refuses NOW, not after her
+            # parts are seeded (München, 2026-12-16: 34 minutes, then refused)
+            carry_mod.refuse_held_open(root, name)
             run.at("carry", f"from {her_sister_name}: its parts, then its manifest and text index, none of "
                             f"its vectors")
             _whole_quota()
@@ -2657,6 +2667,9 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
                             f"no vector; {name} reads {a.name}'s origin ({origin}) and builds its records "
                             f"from it; licence ack {ack}")
             return
+        # the new one's manifest held open elsewhere refuses NOW, not after
+        # its parts are seeded and the sample re-encoded (München, 2026-12-16)
+        carry_mod.refuse_held_open(root, name)
         run.at("carry", f"from {a.name}: its parts, a sample of {a.sample} chunk(s) re-encoded by the new "
                         f"run, then its manifest, text index and vector table")
         # the pass over the parts (the snapshot's roots, the sample's cuts) on

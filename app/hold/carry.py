@@ -468,6 +468,25 @@ def _open_elsewhere(manifest: Path) -> bool:
         con.close()
 
 
+def refuse_held_open(root: Path, to_name: str) -> None:
+    """Refused, nothing done, while another process holds the target's own
+    manifest open — asked BEFORE a carry's long steps (her parts seeded, a
+    sample re-encoded), as well as at the removal itself: München,
+    2026-12-16, wikipedia-nemo's carry refused at its removal after 34
+    minutes of seeding 26,761 parts, the web holding the empty manifest it
+    had made at her make (app/db.py `never_make_manifests`)."""
+    _refuse_if_open(_paths(Path(root), to_name)["manifest"], to_name)
+
+
+def _refuse_if_open(manifest: Path, to_name: str) -> None:
+    if manifest.is_file() and _open_elsewhere(manifest):
+        raise CodexError(
+            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
+            f"another process (the worker keeps a held collection's manifest open, paused or not; a "
+            f"web older than 2026-12-16 opens every collection's); nothing was removed. Stop the node "
+            f"(`louise node stop`) and the web (RULE 1) and run this again: it resumes at this step")
+
+
 def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     """The target's own manifest removed with its companions — refused,
     nothing removed, while another connection holds it open: a manifest
@@ -475,11 +494,7 @@ def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     and -shm, and that connection writes on into a deleted file (marks lost,
     as 2026-10-13's were). The worker keeps a held collection's manifest open,
     paused or not; RULE 1: a tool that needs its writers asks for a stop."""
-    if manifest.is_file() and _open_elsewhere(manifest):
-        raise CodexError(
-            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
-            f"another process (the worker keeps a held collection's manifest open, paused or not); "
-            f"nothing was removed. Stop the node (`louise node stop`; RULE 1) and run this again")
+    _refuse_if_open(manifest, to_name)
     for suffix in ("", *_COMPANIONS):
         Path(f"{manifest}{suffix}").unlink(missing_ok=True)
 

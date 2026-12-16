@@ -4784,6 +4784,11 @@ def _shelves(collections, measured, worker_state) -> tuple[list[dict], list[dict
     for c in collections:
         try:
             shelves.append(_collection_shelf(c, measured, worker_state))
+        except db.NoManifest as e:
+            # BEING MADE, not broken: this process makes no manifest
+            # (`db.never_make_manifests`, München 2026-12-16); her make or the
+            # worker does, and her card comes with it
+            broken.append({"name": c.name, "reason": str(e)})
         except (sqlite3.DatabaseError, OSError) as e:
             print(f"{time.strftime('%H:%M:%S')} [{c.name} err:library] its card cannot be read: "
                   f"{type(e).__name__}: {e}", flush=True)
@@ -5298,7 +5303,7 @@ def collection_resume(name: str):
     collection = _collection_or_404(name)
     names = node_state.set_paused(name, False, by="Library (admin)")
     # the pause history records it; the collection's event log is best-effort
-    with contextlib.suppress(sqlite3.OperationalError):
+    with contextlib.suppress(sqlite3.OperationalError, db.NoManifest):   # none yet: no log to write to
         con = db.connect(collection)
         con.execute("PRAGMA busy_timeout=2000")
         db.log_event(con, "info", "control", f"collection {name!r} resumed via admin UI")
@@ -5317,7 +5322,7 @@ def collection_unfreeze(name: str):
     collection = _collection_or_404(name)
     names = node_state.set_frozen(name, False, by="Library (admin)")
     # the freeze history records it; the collection's event log is best-effort
-    with contextlib.suppress(sqlite3.OperationalError):
+    with contextlib.suppress(sqlite3.OperationalError, db.NoManifest):   # none yet: no log to write to
         con = db.connect(collection)
         con.execute("PRAGMA busy_timeout=2000")
         db.log_event(con, "info", "control", f"collection {name!r} unfrozen via admin UI")

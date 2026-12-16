@@ -363,6 +363,12 @@ def refuse_boot(collections: list) -> list[tuple]:
     for collection in collections:
         try:
             con = db.connect(collection)
+        except db.NoManifest:
+            # BEING MADE, in a process that makes no manifest (the web,
+            # `db.never_make_manifests`): nothing to check, and not refused —
+            # a refusal here would outlive her carry for this process's life;
+            # searches leave her out while it lasts (`query_service.withheld_reason`)
+            continue
         except Exception as e:  # noqa: BLE001 — sorted below: refused, or the old raise
             why = unreadable(e)
             if why is None:

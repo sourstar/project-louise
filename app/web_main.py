@@ -25,6 +25,10 @@ def main(argv: list[str] | None = None) -> int:
     # and nobody sees a hidden collection. Here, not at import: a test process
     # stays the operator's outside its requests, whatever it imported
     viewing.serve_readers()
+    # and it opens manifests, never makes one: the worker or a carry does
+    # (app/db.py `never_make_manifests`, München 2026-12-16)
+    from . import db
+    db.never_make_manifests()
     import uvicorn
     sys.argv = ["uvicorn", *(sys.argv[1:] if argv is None else argv)]
     return uvicorn.main()
