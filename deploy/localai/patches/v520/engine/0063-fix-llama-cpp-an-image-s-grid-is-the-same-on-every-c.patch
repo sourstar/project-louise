@@ -1,0 +1,100 @@
+From 483362eada0ae60cabc5aeb2a5915cb263c7ea70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 17:10:40 +0000
+Subject: [PATCH] fix(llama-cpp): an image's grid is the same on every compiler
+
+mtmd's calc_size_preserved_ratio aligns an image's edges with
+ceil/round/floor(x / f) in float. icpx, which builds the SYCL engine,
+defaults to -fp-model=fast and turns x / 28.0f into x * fl(1/28):
+84 * fl(1/28) is just above 3, the ceil gives 4, and an 84x84 image
+already on Pixtral's 28-px grid is enlarged to 112x112 (4x4 instead
+of 3x3). gcc divides exactly, so only the card build was off: 29 of
+the Met gate's 32 figures took a larger grid (n_tokens 24 for 16, 36
+for 25, ...), the image was resampled, and the figures run met the
+CPU reference at cosine 0.873 (median 0.989). Emulating the reciprocal
+predicts the card build's token count on 32 of 32 figures; exact
+division predicts the twin's, which is upstream PixtralProcessor's
+rows x (cols + 1).
+
+1053-mtmd-align-exact (inner):
+- tools/mtmd and llama-common compile with -fp-model=precise under
+  IntelLLVM (the fix: the whole image path gets gcc's semantics);
+- the three align lambdas divide in integers when x is a whole number
+  (the guard: no compiler can bring the grid back).
+Other compilers are unchanged: gcc already divided exactly.
+---
+ .../patches/1053-mtmd-align-exact.patch       | 62 +++++++++++++++++++
+ 1 file changed, 62 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1053-mtmd-align-exact.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1053-mtmd-align-exact.patch b/backend/cpp/llama-cpp/patches/1053-mtmd-align-exact.patch
+new file mode 100644
+index 0000000..34af6f1
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1053-mtmd-align-exact.patch
+@@ -0,0 +1,62 @@
++diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
++index 2edd6fb..4fd8f05 100644
++--- a/common/CMakeLists.txt
+++++ b/common/CMakeLists.txt
++@@ -205,3 +205,7 @@ if (CMAKE_SYSTEM_NAME MATCHES "AIX")
++     # AIX's flock() function comes from libbsd.a
++     target_link_libraries(${TARGET} PRIVATE -lbsd)
++ endif()
+++
+++# Louise 1053: the image path computes sizes and pixels in float; icpx defaults to -fp-model=fast, which
+++# changed an image grid on the SYCL build only. Precise math here makes it gcc and upstream math.
+++target_compile_options(llama-common PRIVATE "$<$<CXX_COMPILER_ID:IntelLLVM>:-fp-model=precise>")
++diff --git a/tools/mtmd/CMakeLists.txt b/tools/mtmd/CMakeLists.txt
++index 6be95f8..efad4dd 100644
++--- a/tools/mtmd/CMakeLists.txt
+++++ b/tools/mtmd/CMakeLists.txt
++@@ -162,6 +162,10 @@ set_target_properties(mtmd
++ 
++ install(TARGETS mtmd LIBRARY PUBLIC_HEADER)
++ 
+++# Louise 1053: the image path computes sizes and pixels in float; icpx defaults to -fp-model=fast, which
+++# changed an image's grid on the SYCL build only. Precise math here makes it gcc's and upstream's.
+++target_compile_options(mtmd PRIVATE "$<$<CXX_COMPILER_ID:IntelLLVM>:-fp-model=precise>")
+++
++ if (NOT MSVC)
++     # for stb_image.h and miniaudio.h
++     target_compile_options(mtmd PRIVATE -Wno-cast-qual)
++diff --git a/tools/mtmd/mtmd-image.cpp b/tools/mtmd/mtmd-image.cpp
++index c69930f..64bee55 100644
++--- a/tools/mtmd/mtmd-image.cpp
+++++ b/tools/mtmd/mtmd-image.cpp
++@@ -128,12 +128,27 @@ struct img_tool {
++             return {0, 0};
++         }
++ 
++-        auto round_by_factor = [f = opts.align_size, even = opts.round_half_even](float x) {
+++        // A WHOLE edge is aligned in integers (Louise 1053): x / f in float is not exact under a compiler's fast
+++        // math (icpx's default -fp-model=fast turns it into x * (1/f); 84 * fl(1/28) is just above 3, so the
+++        // ceil gave 4 and a 3x3 grid became 4x4 on the SYCL build only). A fractional x keeps the float path.
+++        auto whole = [](float x) { return x >= 0.0f && x < 16777216.0f && std::floor(x) == x; };
+++        auto round_by_factor = [f = opts.align_size, even = opts.round_half_even, whole](float x) {
+++            if (whole(x)) {
+++                const int xi = static_cast<int>(x), q = xi / f, twice_rem = 2 * (xi % f);
+++                const bool up = twice_rem > f || (twice_rem == f && (!even || (q & 1)));
+++                return (q + (up ? 1 : 0)) * f;
+++            }
++             const float q = x / static_cast<float>(f);
++             return static_cast<int>(even ? std::nearbyint(q) : std::round(q)) * f;
++         };
++-        auto ceil_by_factor  = [f = opts.align_size](float x) { return static_cast<int>(std::ceil(x / static_cast<float>(f))) * f; };
++-        auto floor_by_factor = [f = opts.align_size](float x) { return static_cast<int>(std::floor(x / static_cast<float>(f))) * f; };
+++        auto ceil_by_factor  = [f = opts.align_size, whole](float x) {
+++            if (whole(x)) { return ((static_cast<int>(x) + f - 1) / f) * f; }
+++            return static_cast<int>(std::ceil(x / static_cast<float>(f))) * f;
+++        };
+++        auto floor_by_factor = [f = opts.align_size, whole](float x) {
+++            if (whole(x)) { return (static_cast<int>(x) / f) * f; }
+++            return static_cast<int>(std::floor(x / static_cast<float>(f))) * f;
+++        };
++ 
++         int w_bar, h_bar;
++         if (opts.longest_edge > 0) {
+-- 
+2.56.1
+
