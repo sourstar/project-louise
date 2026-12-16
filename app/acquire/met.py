@@ -67,6 +67,15 @@ its images already follow (below). Until then `MetUnits.unserved` leaves it
 out of every pass, counted in the planning line; before, it was asked every
 two hours for ever.
 
+ONE ANSWER IS NOT A VERDICT (2026-12-16, München's measurement: "Jan van
+Eyck" 436282, and 237 more, recorded on one 404 between 12-08 and 12-14,
+answered 200 by the API on 12-16 — a transient 404 made permanent). A first
+"does not serve" is left out for `CONFIRM_S` (a day, the CSV's own rhythm),
+then asked ONCE more; only a second such answer, a day or more after the
+first, confirms it, and only a confirmed object waits for the CSV to move its
+row. An entry written before this rule carries no `confirmed` and is asked
+once more, which heals those already recorded.
+
 AN IMAGE THE JSON NAMES AND THE MET ANSWERS 404 OR 410 FOR (München,
 2026-11-30: object 4839's `ad/original/7853.jpg`, retried every two hours
 forever, each pass failed=1 and supervise-pass stopping the fetch) follows
@@ -300,6 +309,10 @@ def write_owed(corpus: Path, units: list[str]) -> None:
 #: object wins; a torn line is that answer lost, and the object asked again
 UNSERVED = ".met-unserved.jsonl"
 
+#: How long a first "does not serve" leaves an object out before it is asked
+#: once more (module docstring, "one answer is not a verdict").
+CONFIRM_S = 24 * 3600
+
 #: THESE OBJECTS FIRST (operator, 2026-12-07, through München: "Build a
 #: 'these objects first' option"; the describer campaign's 12 departments the
 #: node held no on-view image for): a list of objectIDs the pass takes before
@@ -373,6 +386,15 @@ def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
         except (ValueError, KeyError, TypeError):
             torn = True
     return out, torn
+
+
+def _leaves_out(entry: dict, now: float) -> bool:
+    """Whether a ledger entry leaves its object out of this pass: a confirmed
+    one until the CSV moves its row (`unserved`), a first answer for
+    `CONFIRM_S` after it was given, then asked once more."""
+    if entry.get("confirmed"):
+        return True
+    return now - int(entry.get("first", entry.get("at", 0))) < CONFIRM_S
 
 
 def _same_bytes(a: Path, b: Path) -> bool:
@@ -478,6 +500,8 @@ class MetUnits:
         self._csv_id: tuple[Path, list | None] | None = None
         self._rows_lock = threading.Lock()
         self._unserved_lock = threading.Lock()
+        #: the ledger as `unserved` judged it, for a second answer to confirm a first
+        self._first_no: dict[int, dict] = {}
         #: FIRST's objects, each to its place in the list (`prepare`)
         self._first: dict[int, int] = {}
 
@@ -593,13 +617,15 @@ class MetUnits:
                         continue                   # the update moved its row: asked again
                     entry = {**entry, "csv": now}
                 keep[oid] = entry
+            self._first_no = {oid: e for oid, e in keep.items()}
             if changed:
                 path = corpus / UNSERVED
                 tmp = path.with_name(path.name + ".tmp")
                 tmp.write_text("".join(json.dumps(e) + "\n" for e in keep.values()), encoding="utf-8")
                 os.replace(tmp, path)
         given = {f.rel_path for f in files}
-        return {rel for rel in (unit_path(oid) for oid in keep) if rel in given}
+        return {rel for rel in (unit_path(oid) for oid, e in keep.items() if _leaves_out(e, time.time()))
+                if rel in given}
 
     def _held_identity(self, corpus: Path) -> list | None:
         """The held CSV's content identity: this pass's (`prepare`), else read."""
@@ -611,8 +637,12 @@ class MetUnits:
     def _record_unserved(self, corpus: Path, oid: int, status: int, why: str) -> None:
         """One answer saying the API does not serve the object, appended."""
         row = self._row_of(oid)
+        now = int(time.time())
+        before = self._first_no.get(oid)
+        first = int(before.get("first", before.get("at", now))) if before else now
         line = json.dumps({"oid": oid, "status": status, "why": why, "row": row.hex() if row else None,
-                           "csv": self._held_identity(corpus), "at": int(time.time())})
+                           "csv": self._held_identity(corpus), "at": now, "first": first,
+                           "confirmed": bool(before) and now - first >= CONFIRM_S})
         with self._unserved_lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
