@@ -554,6 +554,48 @@ def test_a_boot_between_her_make_and_her_carry_leaves_both_and_her_carry_shares(
     assert (g / "seg.store").read_bytes() == b"the index"
 
 
+def test_her_manifest_held_open_refuses_her_carry_before_her_parts_are_seeded(pair, card, monkeypatch,
+                                                                              capsys):
+    """München, 2026-12-16 (wikipedia-nemo): an empty manifest made for her
+    after her make (by the web, app/db.py `never_make_manifests`) and held
+    open refused her carry at its removal — after 34 minutes of seeding her
+    parts. Refused now right after the carry's locks, nothing seeded; the
+    dry run of the rerun names it; once nothing holds it, the rerun carries
+    as before and the empty manifest goes."""
+    from app import db
+    from app.hold import recreate
+    root, old, _ = pair
+    _, n = _ready(root, old, card)
+    real = louise._whole_quota
+
+    def cut():
+        raise CodexError("the process is stopped here, after the make")
+    monkeypatch.setattr(louise, "_whole_quota", cut)
+    assert _new(root) != 0
+    held = db.connect(_local(root, "sis"))                  # the stray, kept open
+    seeded = []
+    real_seed = recreate.seed_parts
+    monkeypatch.setattr(recreate, "seed_parts", lambda *a, **k: seeded.append(a) or real_seed(*a, **k))
+    monkeypatch.setattr(louise, "_whole_quota", real)
+    try:
+        capsys.readouterr()
+        assert _new(root) != 0
+        err = capsys.readouterr().err
+        assert "held open by another process" in err and "louise node stop" in err, err
+        assert seeded == [], "refused before her parts were seeded"
+        assert _new(root, "--dry-run") == 0
+        assert "her manifest" in capsys.readouterr().out
+    finally:
+        held.close()
+    assert _new(root) == 0
+    assert len(seeded) == 1
+    con = sqlite3.connect(root / "sis" / "state" / "manifest.sqlite")
+    try:
+        assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == n, "carried, the stray gone"
+    finally:
+        con.close()
+
+
 def test_her_creation_works_while_a_worker_runs_and_holds_her_sister_s_writer(pair, card, monkeypatch):
     """The coordinator's call (2026-11-27): the share MOVES NOTHING and never
     takes her sister's index writer, so `hold collection new --sister-of` —
