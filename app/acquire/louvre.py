@@ -236,6 +236,19 @@ gone_status = unit_images.gone_status
 #: appended by the fetching threads, rewritten only by `unserved`
 UNSERVED = ".louvre-unserved.jsonl"
 
+#: How long a first "does not serve" leaves an object out before it is asked
+#: once more; only a second answer a day or more later confirms it (the Met's
+#: rule, app/acquire/met.py "one answer is not a verdict", 2026-12-16).
+CONFIRM_S = 24 * 3600
+
+
+def _leaves_out(entry: dict, now: float) -> bool:
+    """A confirmed entry leaves its object out until its lastmod moves; a
+    first answer for `CONFIRM_S`, then the object is asked once more."""
+    if entry.get("confirmed"):
+        return True
+    return now - int(entry.get("first", entry.get("at", 0))) < CONFIRM_S
+
 
 def read_unserved(corpus: Path) -> tuple[dict[str, dict], bool]:
     try:
@@ -387,6 +400,8 @@ class LouvreUnits:
     def __init__(self, transport=None) -> None:
         self._transport = transport
         self._lock = threading.Lock()
+        #: the ledger as `unserved` judged it, for a second answer to confirm a first
+        self._first_no: dict[str, dict] = {}
 
     def _t(self):
         if self._transport is None:
@@ -448,15 +463,21 @@ class LouvreUnits:
                 if rel in listed and listed[rel] != entry.get("lastmod"):
                     continue                     # its lastmod moved: asked again
                 keep[ark] = entry
+            self._first_no = dict(keep)
             if torn or len(keep) != len(ledger):
                 path = corpus / UNSERVED
                 tmp = path.with_name(path.name + ".tmp")
                 tmp.write_text("".join(json.dumps(e) + "\n" for e in keep.values()), encoding="utf-8")
                 os.replace(tmp, path)
-        return {unit_path(a) for a in keep} & set(listed)
+        now = time.time()
+        return {unit_path(a) for a, e in keep.items() if _leaves_out(e, now)} & set(listed)
 
     def _record_unserved(self, corpus: Path, ark: str, status: int, lastmod: int | None) -> None:
-        line = json.dumps({"ark": ark, "status": status, "lastmod": lastmod, "at": int(time.time())})
+        now = int(time.time())
+        before = self._first_no.get(ark)
+        first = int(before.get("first", before.get("at", now))) if before else now
+        line = json.dumps({"ark": ark, "status": status, "lastmod": lastmod, "at": now, "first": first,
+                           "confirmed": bool(before) and now - first >= CONFIRM_S})
         with self._lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 

@@ -723,3 +723,23 @@ def test_a_record_the_format_cannot_say_stops_the_build_never_skips_it(isolated_
     c, pack_build = _line_3_build(tmp_path, ["cl010000780"], ["cl010000006"])
     with pytest.raises(pack_build.BuildError, match=r"louvre:10000006: ShardFormatError"):
         pack_build.build(c, tmp_path / "pack", sign=False, log=lambda *_: None)
+
+
+def test_one_does_not_serve_answer_is_not_a_verdict(tmp_path, monkeypatch):
+    """The Met's 436282 (2026-12-16): one 404 is asked once more a day later;
+    only a second confirms it."""
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(al.time, "time", lambda: clock[0])
+    rel = al.unit_path("cl010000782")
+    col = SimpleNamespace(corpus_dir=tmp_path)
+    files = [RemoteFile(rel_path=rel, mtime=100)]
+    units = al.LouvreUnits(_Transport({"ark:/53355/cl010000782.json": 404}))
+    with pytest.raises(TransportError):
+        units.fetch(EP, files[0], tmp_path / rel)
+    assert units.unserved(files, col) == {rel}, "within the day: left out"
+    clock[0] += al.CONFIRM_S
+    assert units.unserved(files, col) == set(), "a day later: asked once more"
+    with pytest.raises(TransportError):
+        units.fetch(EP, files[0], tmp_path / rel)
+    clock[0] += 30 * al.CONFIRM_S
+    assert units.unserved(files, col) == {rel}, "confirmed: waits for its lastmod"
