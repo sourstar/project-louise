@@ -724,6 +724,16 @@ in one short call, after the language plan and beside the legs (2 s from its sta
 question): unsure or no answer in time is `all`, never a silent narrowing.
 It is a filter, the reader's to see and undo (§5.6, WEIGHTS (4)): the Ask
 page shows it and one tap re-runs the question with another kind.
+*Amended 2026-12-16* (operator: "In the query by default search for both
+facts and fiction, unless specified otherwise. Remove the buttons for facts
+and fiction, just add a tag to the results"). `auto` narrows only a question
+that itself asks for one kind ("novels about…", "no novels"); a question
+about a work ("what happens at the end of Moby Dick") searches both. The
+page has no kind buttons: a narrowed search is said in one chip, and each
+result carries a tag from its own record — `fiction` (a literary work),
+`opinion` (a work of opinion or belief) — with the basis in its title; a
+record that says neither has no tag. The first three results that are
+literary works carry `around` whatever the kind.
 *Amended 2026-11-28* (the 9B's judged set: a question about Manzoni's ode
 was answered from one chunk of it). In a `literature` search the first three
 results carry `around`: their passage with the passage before and after it,

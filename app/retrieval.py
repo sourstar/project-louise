@@ -1856,9 +1856,13 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
     # enqueues nothing.
     cancel.checkpoint()
     _attach_metadata_and_enqueue(con, collection, final)
-    if kind == "literature":
+    # read around by what the work IS (operator, 2026-12-16: both kinds by
+    # default), and every one of the first three under a literature search
+    around = [h for h in final[:AROUND_HITS]
+              if kind == "literature" or (h.get("work") or {}).get("kind") == LITERARY_WORK]
+    if around:
         t_around = time.time()
-        _attach_around(con, collection, final[:AROUND_HITS])
+        _attach_around(con, collection, around)
         timings["around"] = round((time.time() - t_around) * 1000, 1)
 
     timings["total"] = round((time.time() - t_total) * 1000, 1)
@@ -2318,13 +2322,20 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     cancel.checkpoint()
     # THE FIRST THREE OF THE WHOLE LIST read around, never each collection's
     # first three (architecture's read of 0536b5da, 1)
-    first = {id(h) for h in final[:AROUND_HITS]} if result_kind_is_literature(kind) else set()
+    # A WORK IS READ AROUND BY WHAT IT IS, not by the search's kind: with both
+    # kinds searched by default (operator, 2026-12-16), "what happens at the
+    # end of Moby Dick" narrows nothing, and the novel among the first three
+    # is still read with its neighbours (#87). A literature search reads its
+    # first three as before
+    literature = result_kind_is_literature(kind)
+    first = {id(h) for h in final[:AROUND_HITS]}
     around_ms = 0.0
     for name, hits in by_collection.items():
         collection = collection_by_name[name]
         con = cancel.watch(db.connect(collection))
         _attach_metadata_and_enqueue(con, collection, hits)
-        mine = [h for h in hits if id(h) in first]
+        mine = [h for h in hits if id(h) in first
+                and (literature or (h.get("work") or {}).get("kind") == LITERARY_WORK)]
         if mine:
             t_around = time.time()
             _attach_around(con, collection, mine)
@@ -2646,6 +2657,10 @@ def _work_kind(subjects: list[str], categories: list[str], classes: list[str]) -
             for x in subjects):
         return ("a work of opinion or belief", "by its Gutenberg category")
     return None
+
+
+#: `work_verdict`'s kind of a literary work, the page's "fiction" tag
+LITERARY_WORK = "a literary work"
 
 
 def work_verdict(h: dict) -> dict | None:

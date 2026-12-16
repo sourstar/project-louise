@@ -216,6 +216,7 @@ def _fresh():
 
 @pytest.mark.parametrize("reply,kind,by", [
     ('{"kind": "facts"}', "facts", "the question"),
+    ('{"kind": "all"}', "all", "the question"),
     ('<think>hm</think>{"kind": "literature"}', "literature", "the question"),
     ('{"kind": "unsure"}', "all", "the question"),
     ("no idea", "all", "not decided"),
@@ -359,20 +360,31 @@ def _chip(result):
     return html, (html[start:html.find("</span>\n  </span>", start)] if start >= 0 else "")
 
 
-def test_the_chip_says_the_kind_what_it_left_out_and_offers_the_others():
+def test_the_chip_says_a_narrowed_kind_and_what_it_left_out_with_no_buttons():
+    """Operator, 2026-12-16: "Remove the buttons for facts and fiction"."""
     html, chip = _chip({"kind_applied": "facts", "kind_by": "the question",
                         "left_out": {"count": 3, "by_basis": {"by its subject headings": 2,
                                                               "by its Gutenberg category": 1}}})
-    assert "facts only, by the question: 3 literary works left out" in html
+    assert "facts only, by the question: 3 works of fiction left out" in html
     assert "2 by its subject headings; 1 by its Gutenberg category" in html
-    assert 'class="kind-tap" data-kind="literature"' in html and 'class="kind-tap" data-kind="all"' in html
-    assert 'class="kind-tap" data-kind="facts"' not in html
+    assert "kind-tap" not in html and "<button" not in chip
+    html, _ = _chip({"kind_applied": "literature", "kind_by": "the question",
+                     "left_out": {"count": 1, "by_basis": {}}})
+    assert "fiction only, by the question: 1 other work left out" in html
 
 
-def test_the_chip_of_an_undecided_kind_says_why_and_offers_both():
-    html, _ = _chip({"kind_applied": "all", "kind_by": "not decided in time"})
-    assert "facts and literature (not decided in time)" in html
-    assert 'data-kind="facts"' in html and 'data-kind="literature"' in html
+def test_a_narrowed_chip_names_the_collections_the_kind_does_not_apply_to():
+    html, _ = _chip({"kind_applied": "literature", "kind_by": "the question",
+                     "left_out": {"count": 0, "by_basis": {}, "not_applied": ["met"]}})
+    assert "data-kind-not-applied" in html and "does not apply to:" in html
+    html, _ = _chip({"kind_applied": "all", "left_out": {"count": 0, "by_basis": {}, "not_applied": ["met"]}})
+    assert "data-kind-not-applied" not in html, "both kinds: nothing to say"
+
+
+def test_both_kinds_are_the_default_and_need_no_chip():
+    for by in ("the question", "not decided in time", "the reader"):
+        html, _ = _chip({"kind_applied": "all", "kind_by": by})
+        assert 'id="search-kind"' not in html and "kind-tap" not in html
 
 
 def test_a_result_without_a_kind_shows_no_chip():
@@ -380,13 +392,30 @@ def test_a_result_without_a_kind_shows_no_chip():
     assert 'id="search-kind"' not in html
 
 
-def test_the_page_sends_the_kind_with_both_searches_and_a_new_question_is_auto():
+def test_the_page_always_asks_auto_and_has_no_kind_buttons():
     from pathlib import Path
     page = (Path(__file__).parent.parent / "app" / "templates" / "ask.html").read_text(encoding="utf-8")
-    assert "kind:kindFor(document.getElementById('q').value.trim())" in page
-    assert "function kindFor(q){return searchKind.q===q?searchKind.kind:'auto'}" in page
+    assert "kind:'auto'}}" in page
+    assert "kind-tap" not in page and "searchKind" not in page
     # the answer's body and the search's both carry counts(): one kind for the [n] and the hits
     assert page.count("...counts()}") >= 2
+
+
+def _tagged(work):
+    from app import web
+    hit = {"chunk_id": "c:1:0:1", "book_id": 1, "source_collection": "c", "lang": "en", "title": "T",
+           "authors": "", "chapter": "", "text": "x", "origin_url": None, "work": work}
+    return web.TEMPLATES.env.get_template("_ask_results.html").render(
+        result={"hits": [hit], "catalog": [], "facts": [], "timings": {}})
+
+
+def test_each_result_carries_its_own_tag_and_the_basis_in_its_title():
+    html = _tagged({"kind": "a literary work", "basis": "by its subject headings"})
+    assert 'data-work="fiction"' in html and ">fiction</span>" in html
+    assert 'title="a literary work · by its subject headings' in html
+    html = _tagged({"kind": "a work of opinion or belief", "basis": "by its Gutenberg category"})
+    assert 'data-work="opinion"' in html and ">opinion</span>" in html
+    assert "data-work" not in _tagged(None), "a record that says neither has no tag"
 
 
 def test_ask_search_on_the_command_line_takes_the_kind(monkeypatch):
@@ -682,7 +711,10 @@ def test_a_literature_search_reads_the_first_works_passage_with_its_neighbours(i
     assert first[0]["around"] == cut[0]["text"] + "\n\n" + cut[1]["text"], "at the start: it and the next"
 
 
-def test_only_a_literature_search_reads_around_and_every_answer_path_reads_it(isolated_config, tmp_path, monkeypatch):
+def test_a_literary_work_is_read_around_in_any_search_and_every_answer_path_reads_it(
+        isolated_config, tmp_path, monkeypatch):
+    """Operator, 2026-12-16: both kinds by default, so a question about a
+    novel narrows nothing — the novel is read around by what it IS."""
     c, con, row, cut = _long_book(tmp_path)
     mid = cut[len(cut) // 2]
     monkeypatch.setattr(retrieval.refs, "get_store", lambda: None)
@@ -697,7 +729,11 @@ def test_only_a_literature_search_reads_around_and_every_answer_path_reads_it(is
     lit = retrieval.search(con, "Napoleon", k=5, collection=c, translate=False, kind="literature")
     assert lit["hits"][0].get("around") and mid["text"] in lit["hits"][0]["around"]
     plain = retrieval.search(con, "Napoleon", k=5, collection=c, translate=False)
-    assert "around" not in plain["hits"][0], "a search of another kind is as it was"
+    assert plain["hits"][0]["work"]["kind"] == retrieval.LITERARY_WORK
+    assert plain["hits"][0].get("around"), "both kinds searched: the novel is still read around"
+    monkeypatch.setattr(retrieval, "work_verdict", lambda h: None)
+    other = retrieval.search(con, "Napoleon", k=5, collection=c, translate=False)
+    assert "around" not in other["hits"][0], "a work whose record says it is not literary is as it was"
     # the page's /v1 answer and the chat's tool answer both read it
     _, user = retrieval.build_answer_messages("Napoleon", lit)[0:2]
     assert cut[len(cut) // 2 - 1]["text"][:200] in user["content"]
@@ -746,6 +782,7 @@ def test_the_search_says_what_reading_around_took(isolated_config, tmp_path, mon
     monkeypatch.setattr(retrieval, "_rerank_list", lambda q, hs, *x, **kw: (hs, False))
     out = retrieval.search(con, "Napoleon", k=5, collection=c, translate=False, kind="literature")
     assert out["timings"]["around"] >= 0.0
+    monkeypatch.setattr(retrieval, "work_verdict", lambda h: None)
     assert "around" not in retrieval.search(con, "Napoleon", k=5, collection=c, translate=False)["timings"]
 
 
@@ -764,3 +801,33 @@ def test_a_neighbour_that_is_itself_a_hit_is_read_and_the_lookup_is_by_id(isolat
     assert len(asked) == 1, "one lookup for every hit"
     assert hits[0]["around"] == "\n\n".join(x["text"] for x in cut[2:5])
     assert hits[1]["around"] == "\n\n".join(x["text"] for x in cut[3:6])
+
+
+def test_both_kinds_are_the_default_and_only_a_question_that_asks_narrows():
+    """Operator, 2026-12-16: "by default search for both facts and fiction,
+    unless specified otherwise"."""
+    shots = dict(question_kind.SHOTS)
+    assert shots["what happens at the end of Moby Dick"] == "all", "a question about a work narrows nothing"
+    assert shots["causes of the French Revolution"] == "all"
+    assert shots["romanzi sulla guerra di Crimea"] == "literature" and shots["whaling, no novels"] == "facts"
+    assert "'all' otherwise" in question_kind.SYSTEM
+
+
+def test_a_federated_search_of_both_kinds_reads_around_only_its_literary_works(
+        isolated_config, tmp_path, monkeypatch):
+    a, con_a, row_a, cut_a = _long_book(tmp_path / "a", "gutenberg")
+    monkeypatch.setattr(retrieval.refs, "get_store", lambda: None)
+    monkeypatch.setattr(retrieval.refs.RESOLVER, "resolve", lambda q, s: [])
+
+    def legs(con, c, *x, **kw):
+        # War and Peace (its record: a literary work), and a record that says nothing
+        hits = [{"chunk_id": cut_a[i]["id"], "uid": row_a["uid"], "book_id": book, "text": cut_a[i]["text"],
+                 "score": 1.0, "rrf": 0.03, "source": "fts"} for i, book in ((2, 2600), (4, 9999))]
+        return {"catalog": [], "merged": hits, "translations": {}, "timings": {"catalog": 0.0}, "scope": {},
+                "kind_applied": "all", "kind_by": "the question", "left_out": {"count": 0, "by_basis": {}}}
+    monkeypatch.setattr(retrieval, "_search_one_collection", legs)
+    monkeypatch.setattr(retrieval, "_rerank_list", lambda q, hs, *x, **kw: (hs, False))
+    monkeypatch.setattr(retrieval, "_one_hit_per_work", lambda ranked, *x, **kw: ranked)
+    out = retrieval.federated_search([a], "Napoleon", k=4, translate=False, kind="all")
+    read = {h["book_id"]: (bool(h.get("around")), (h.get("work") or {}).get("kind")) for h in out["hits"]}
+    assert read == {2600: (True, retrieval.LITERARY_WORK), 9999: (False, None)}, read
