@@ -831,6 +831,11 @@ def test_every_checks_answers_make_room_once_when_the_card_refuses(node, endpoin
         with pytest.raises(embeddings.EndpointNoRoom):
             embed(["a text"])
     assert left["n"] == 0 and len(asked) == 1, "never asked a third time"
+    assert asked[0][1] == "a check", "the card's line names the caller (Architecture's nit on fe7b2917)"
+    left["n"] = 1
+    run_check.answers(recipe, query=True, name="met.next", asked_by="met.next's carry sample")(["a text"]) \
+        if fits else None
+    assert not fits or asked[-1][1] == "met.next's carry sample"
 
 
 def test_a_statement_whose_sample_is_not_the_quorum_does_not_hold(node, endpoint):

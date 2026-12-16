@@ -2752,7 +2752,7 @@ def _carry_sample_embed(root, name: str, codex):
     from app import encoder_use, run_check
     recipe = _recipe_for(codex, name)
     with encoder_use.held(recipe, collection=name, holder=_lease_holder("hold collection new")):
-        yield run_check.answers(recipe, collection=codex)
+        yield run_check.answers(recipe, collection=codex, name=name, asked_by=f"{name}'s carry sample")
 
 
 #: case F stopped at its swap, waiting for the operator's `forget` of the
