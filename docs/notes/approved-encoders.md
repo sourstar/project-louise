@@ -48,8 +48,8 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    for a reference key not yet stored): the worker never asks one, and a card gate is judged against
    the references already stored, which hold for any card run of their weights. An unqualified CPU twin
    therefore does not hold the resume, but no verb asks it until it is qualified, and its qualification
-   is another pause of its own (operator, 2026-12-16, choice A: 771df3f8b1a0's CPU twins stay
-   installed and unused, and the node resumed once the card side passed). Why the rule: on
+   takes no pause (below; operator, 2026-12-16, choice A: 771df3f8b1a0's CPU twins stay installed
+   and unused, and the node resumed once the card side passed). Why the rule: on
    771df3f8b1a0 the worker's own EUR-Lex5 gate held `vega-nemotron-3-embed-1b--gate`, and the hand
    gate of Nemotron deferred (München). A swap or gate runbook starts with this step.
    The node's own pause releases no lock: the worker keeps the writer of every collection it runs, in
@@ -61,9 +61,25 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    München 2026-12-16). Each pause waits for the worker to let go. Then the same `hold embedder
    check` again, then `louise node resume <collection>` for each. On 771df3f8b1a0 the Nemotron gate
    skipped 7 of 14 this way (München, 2026-12-16).
-   **A CPU twin's own qualification** (operator, 2026-12-16, choice A) runs under the same pause:
-   `tools/vega_repro_check.py` per twin, one at a time, each exiting 0 (self-reproducibility is the
-   qualification). `hold embedder cpu-reference <collection> --compare` shows how far the new twin
+   **A CPU twin's own qualification** (operator, 2026-12-16, choice A) takes NO pause. It runs at
+   night, beside embedding (operator, the same day: "schedule the CPU twin qualification on the new
+   engine only during the nights, and yeah, during the embedding mode, because the CPU is less used";
+   a node-side timer, 21:00–06:00Z), and only for a twin that needs the new engine ("suspend the CPU
+   twins qualification for the embedders that do not require a new engine": on 771df3f8b1a0, only
+   the figure twin, `vega-nemotron-3-embed-1b-figures-cpu`, which needs v520/engine/0060's image
+   path). A card gate keeps the pause. The load changes no CPU byte (fixed `threads`, each output
+   computed whole by one thread), and `cpu-reference` takes no collection writer, only the twin's
+   lease. Its checks: `tools/vega_repro_check.py` per text twin, one at a time, each exiting 0
+   (self-reproducibility is the qualification). For a figure twin, which that tool cannot ask (text
+   and pairs only), `hold embedder cpu-reference <C>` on a collection with `[space.figures]` does
+   the load's half: the 32 figures, the 16 fingerprint figures forward and reversed with the same
+   bytes, and the ignored-inputs guard. It is journalled a window at a time, so a night's end costs
+   only the window in flight. Then, twice, `POST /backend/shutdown` for the twin and the same command
+   with `--compare`, which must read `same figures 16 of 16`: three loads. A create with figures
+   makes that reference itself when its key is not stored, so it runs in the night window with
+   `--no-gate` (it stops after cpu-reference), and `new` again with the same flags, under the pause,
+   runs the card gate.
+   `hold embedder cpu-reference <collection> --compare` shows how far the new twin
    is from the references already stored, and its bound is the space's own line: 0.991 for a 4-bit
    space (`embedder.FOUR_BIT_LINE`), 0.999 otherwise. The stored references STAY; none is remade
    with `--again` because the twin's engine changed. A gate reads them by the space's key. A remade
