@@ -167,7 +167,8 @@ REWRITE_WINDOW = 500_000
 
 
 def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
-                   window: int | None = None) -> dict[str, int]:
+                   window: int | None = None,
+                   also: tuple[tuple[str, str], ...] = ()) -> dict[str, int]:
     """Every stored absolute path under `old_prefix` re-rooted under
     `new_prefix`, in windows of `window` rowids, each its own BEGIN IMMEDIATE
     transaction (the reader-then-writer rule). No rowid moves (invariant 6:
@@ -180,7 +181,15 @@ def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
     re-rooting the first alone left the page_props path under the old name:
     4,989 wikipedia documents errored in an hour after wikipedia-v8 became
     wikipedia (2026-10-30). `old_prefix` ends in "/", so a sibling whose
-    name merely starts with the old one is never touched."""
+    name merely starts with the old one is never touched.
+
+    `also`: (label, UPDATE … WHERE …) statements on `documents`, run on the
+    SAME rowid window in the SAME transaction as its paths (each gets
+    `AND rowid BETWEEN ? AND ?`), counted under their label. ONE WALK, NOT
+    TWO (München, 2026-12-16: wikipedia-nemo's carry walked its 88 GB
+    manifest once to re-root and again for the sister reset, ~50 min at
+    31 MiB/s for a second read that changed almost nothing): the window's
+    pages are read once, both writes land on them while they are hot."""
     counts: dict[str, int] = {}
     if not manifest.is_file():
         return counts
@@ -198,6 +207,8 @@ def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
                       f"WHERE instr({column}, ?) > 0")
             args = (old_prefix, new_prefix, old_prefix)
             n = 0
+            extra = also if table == "documents" else ()
+            done = {label: 0 for label, _ in extra}
             if "WITHOUT ROWID" in tables[table].upper():
                 spans = [None]                          # no rowid to window by: one statement
             else:
@@ -211,8 +222,14 @@ def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
                     n += con.execute(update, args).rowcount
                 else:
                     n += con.execute(update + " AND rowid BETWEEN ? AND ?", (*args, a, a + step - 1)).rowcount
+                    for label, sql in extra:
+                        done[label] += con.execute(sql + " AND rowid BETWEEN ? AND ?",
+                                                   (a, a + step - 1)).rowcount
                 con.execute("COMMIT")
             counts[f"{table}.{column}"] = n
+            counts.update(done)
+            if extra:
+                also = ()                               # once, on the first documents column
     except BaseException:
         if con.in_transaction:
             con.execute("ROLLBACK")
