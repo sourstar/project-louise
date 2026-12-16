@@ -3,10 +3,11 @@
 
 LocalAI discovers AMD GPUs and their VRAM ONLY through
 `rocm-smi --showmeminfo {all|vram} --csv`. rocm-smi reads /sys/class/drm,
-which does not exist under WSL2, so LocalAI shows no GPU even while ROCm
-compute works. The dxg build of amd-smi (rocdxg-amd-smi-lib, /opt/rocm-wsl)
-can read the card; this answers that one query from it in rocm-smi's CSV
-shape and hands every other invocation to the original binary.
+which does not exist under WSL2 (and ROCm 10.1 has no rocm-smi), so LocalAI
+shows no GPU even while ROCm compute works. ROCm 10.1's amd-smi reads the
+card through its WSL bridge (librocdxg); this answers that one query from it
+in rocm-smi's CSV shape and hands every other invocation to the original
+binary where one exists.
 """
 import json
 import os
@@ -14,16 +15,19 @@ import subprocess
 import sys
 
 NATIVE = "/opt/rocm/bin/rocm-smi.native"
-AMD_SMI = "/opt/rocm-wsl/bin/amd-smi"
+AMD_SMI = "/opt/rocm/bin/amd-smi"
 MIB = 1024 * 1024
 
 
 def wsl_env() -> dict:
+    """amd-smi's own prefix first (/opt/rocm/core-10.1: bin, lib, its python
+    modules), as app/vega/dxg.py runs it."""
+    prefix = os.path.dirname(os.path.dirname(os.path.realpath(AMD_SMI)))
     env = dict(os.environ)
-    for var, path in (("PATH", "/opt/rocm-wsl/bin"),
-                      ("LD_LIBRARY_PATH", "/opt/rocm-wsl/lib"),
-                      ("PYTHONPATH", "/opt/rocm-wsl/share/amd_smi"),
-                      ("PYTHONPATH", "/opt/rocm-wsl/libexec/amdsmi_cli")):
+    for var, path in (("PATH", f"{prefix}/bin"),
+                      ("LD_LIBRARY_PATH", f"{prefix}/lib"),
+                      ("PYTHONPATH", f"{prefix}/share/amd_smi"),
+                      ("PYTHONPATH", f"{prefix}/libexec/amdsmi_cli")):
         env[var] = path + (":" + env[var] if env.get(var) else "")
     return env
 
@@ -59,7 +63,7 @@ def main() -> int:
     if "--showmeminfo" in args and "--csv" in args:
         return meminfo_csv()
     if not os.path.exists(NATIVE):
-        # a ROCm 7.2 image may ship amd-smi alone; LocalAI asks only the query above
+        # ROCm 10.1 ships amd-smi alone; LocalAI asks only the query above
         sys.stderr.write(f"rocm-smi: only --showmeminfo <kind> --csv is answered here ({NATIVE} absent)\n")
         return 127
     os.execv(NATIVE, [NATIVE, *args])

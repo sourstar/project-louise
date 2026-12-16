@@ -4,8 +4,9 @@ The dev PC's RX 9060 XT (gfx1200), 2026-10-18. The Louise node itself is
 `deploy/docker/` with an env file pointing here (see `compose.yaml`).
 
 1. **Image** — the node's LocalAI server (v5.2.0 + our server series) built on
-   ROCm 7.2.1, then librocdxg and the dxg amd-smi on top (2026-12-16; it was
-   upstream's v4.11.0 until then):
+   ROCm 10.1, with ROCm's own WSL bridge linked where the engine finds it
+   (2026-12-16; it was upstream's v4.11.0 on ROCm 7.2 and librocdxg 1.2.2
+   until then):
    ```
    sh deploy/localai/server/build.sh hipblas      # built louise-localai:hipblas-<digest> …
    docker build -f deploy/localai-desktop/Dockerfile.localai \
@@ -16,7 +17,8 @@ The dev PC's RX 9060 XT (gfx1200), 2026-10-18. The Louise node itself is
    in a folder named by `LOUISE_WEIGHTS`.
 3. **The real backend** — OUR llama.cpp engine, the node's latest series
    built for this card (2026-12-16, "port the latest engine for the AMD GPU
-   as well"): ROCm 7.2.1 from source, the HIP kernels for gfx1200 only.
+   as well"; "move to it"): ROCm 10.1 from source, the HIP kernels for
+   gfx1200 only.
    ```
    SERIES_FILE=deploy/localai/patches/staged/engine-520-figures-cpu.series \
      sh deploy/localai/llama-cpp/build.sh hipblas <out>
@@ -28,7 +30,7 @@ The dev PC's RX 9060 XT (gfx1200), 2026-10-18. The Louise node itself is
      -d '{"uri":"ocifile:///backends/.louise-llama-cpp-hipblas.tar","name":"louise-rocm-llama-cpp-771df3f8b1a0-gfx1200"}'
    ```
    The name keeps `rocm`: VeGa's wrapper finds AMD's deterministic mode
-   (invariant 12) by that token. The engine ships its own ROCm 7.2.1
+   (invariant 12) by that token. The engine ships its own ROCm 10.1
    libraries; librocdxg comes from the
    image. It must be 771df3f8b1a0 or later: its CPU variants are built from
    the patched tree (0062). An older series' unpatched variants read the
@@ -43,13 +45,13 @@ The dev PC's RX 9060 XT (gfx1200), 2026-10-18. The Louise node itself is
    docker run --rm -e PKG=vega-louise-llama-cpp -e BACKEND=louise-rocm-llama-cpp-771df3f8b1a0-gfx1200 \
      -e SOCKET=/backends/vega-louise-llama-cpp/run/receipts.sock \
      -e CARDS='{"0000:03:00.0": "AMD Radeon RX 9060 XT"}' \
-     -e RUNTIME_PACKAGES='["hip-runtime-amd", "hsa-rocr", "rocm-core", "rocdxg-roct"]' \
-     -e AMD_SMI=/opt/rocm-wsl/bin/amd-smi -e OWNER=0:0 \
+     -e RUNTIME_PACKAGES='["amdrocm-runtime10.1"]' \
+     -e AMD_SMI=/opt/rocm/bin/amd-smi -e OWNER=0:0 \
      -v localai_backends:/backends -v <src>:/src:ro -v <cache>:/cache:ro \
      python@sha256:54c85f3c… sh /src/deploy/vega/stage/build_vega_package.sh
    ```
    The card's address comes from `amd-smi static --bus` inside the
-   LocalAI container (`source /opt/rocm-wsl/.env.sh` first).
+   LocalAI container. `amdrocm-runtime10.1` holds HIP, HSA and the bridge.
 5. `LOUISE_WEIGHTS=<folder> docker compose -f deploy/localai-desktop/compose.yaml up -d`
 
 **Determinism (CLAUDE.md invariant 12).** Every model here carries

@@ -17,7 +17,7 @@
 #     docker compose -f deploy/localai-desktop/compose.yaml up -d
 #
 # THE CARD. Docker Desktop's VM has /dev/dxg; ROCm reaches it through
-# librocdxg (baked into the image), which loads libdxcore from the VM's
+# ROCm 10.1's own librocdxg (linked in the image), which loads libdxcore from the VM's
 # /usr/lib/wsl/lib. No /dev/kfd, no /dev/dri.
 #
 # WEIGHTS are read-only, inside LocalAI's models directory (VerifyPath), at

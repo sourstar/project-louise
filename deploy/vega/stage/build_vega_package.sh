@@ -26,8 +26,8 @@
 # The card and its runtime default to the node's Arc. Another host passes
 # them (the dev PC's RX 9060 XT under WSL2, deploy/localai-desktop):
 #   -e CARDS='{"0000:03:00.0": "AMD Radeon RX 9060 XT"}' \
-#   -e RUNTIME_PACKAGES='["hip-runtime-amd", "hsa-rocr", "rocdxg-roct"]' \
-#   -e AMD_SMI=/opt/rocm-wsl/bin/amd-smi -e OWNER=0:0
+#   -e RUNTIME_PACKAGES='["amdrocm-runtime10.1"]' \
+#   -e AMD_SMI=/opt/rocm/bin/amd-smi -e OWNER=0:0
 # An NVIDIA host passes its card and nvidia-smi instead (deploy/localai-nvidia;
 # RUNTIME_PACKAGES stays unset: the CUDA libraries the backend MAPS are its runtime):
 #   -e CARDS='{"0000:01:00.0": "NVIDIA GeForce RTX 4090"}' -e NVIDIA_SMI=/usr/bin/nvidia-smi

@@ -118,9 +118,12 @@ docker exec "$localai" test -e /dev/dxg && docker exec "$localai" test -e /usr/l
   || fail "card: /dev/dxg or /usr/lib/libdxcore.so missing in $localai (compose devices/volumes)"
 [ "$(docker exec "$localai" printenv HSA_ENABLE_DXG_DETECTION 2>/dev/null)" = 1 ] \
   && pass "card: HSA_ENABLE_DXG_DETECTION=1" || fail "card: HSA_ENABLE_DXG_DETECTION is not 1: ROCm will not see the card"
-vram=$(docker exec "$localai" /opt/rocm-wsl/bin/amd-smi metric -g 0 -m 2>/dev/null | sed -n 's/.*TOTAL_VRAM: *\([0-9]*\).*/\1/p' | head -1)
+docker exec "$localai" test -e /usr/lib/librocdxg.so.1 \
+  && pass "card: ROCm 10.1's bridge linked at /usr/lib/librocdxg.so.1" \
+  || fail "card: /usr/lib/librocdxg.so.1 missing: the engine's runtime will not find the bridge (Dockerfile.localai)"
+vram=$(docker exec "$localai" /opt/rocm/bin/amd-smi metric -g 0 -m 2>/dev/null | sed -n 's/.*TOTAL_VRAM: *\([0-9]*\).*/\1/p' | head -1)
 [ -n "$vram" ] && [ "$vram" -gt 0 ] && pass "card: amd-smi sees GPU 0 ($vram MB VRAM)" \
-  || fail "card: amd-smi (dxg) does not see GPU 0"
+  || fail "card: amd-smi does not see GPU 0 through the WSL bridge"
 
 # 7. invariant 12 as deployed: every model on the card carries the AMD mode
 for y in $(docker exec "$localai" sh -c 'ls /models/*.yaml' 2>/dev/null); do

@@ -8,17 +8,23 @@
 # .deb AMD publishes. With it baked in here `rocminfo` lists gfx1200 and
 # rocm-llama-cpp runs on the card (Compute engine busy, 11.7 GB VRAM).
 #
-# - librocdxg 1.2.2 (ROCm/librocdxg): the bridge between ROCm 7.2.x — what
-#   the server image and our engine are built on — and the Windows driver.
-# - its amd-smi (rocdxg-amd-smi-lib, /opt/rocm-wsl): the only tool that reads
-#   the card under WSL2. VeGa's wrapper reads the run's device with it
+# - the bridge (librocdxg) between ROCm and the Windows driver. Until
+#   2026-12-16 it was librocdxg 1.2.2's .debs, for ROCm 7.2.x; ROCm 10.1, what
+#   the server image and our engine are built on, carries its own
+#   (amdrocm-runtime10.1: /opt/rocm/core-10.1/lib/librocdxg.so.1). It is
+#   linked into /usr/lib below: ROCm's runtime loads it BY NAME, and the
+#   engine's runtime is its own bundled copy, whose search path does not
+#   include the image's ROCm (AMD's WSL guide puts it in /usr/lib as well).
+# - 10.1's own amd-smi (/opt/rocm/bin/amd-smi) reads the card under WSL2
+#   through that bridge. VeGa's wrapper reads the run's device with it
 #   (vega.json `amd_smi`, app/vega/dxg.py), and LocalAI's own GPU panel
 #   through the rocm-smi shim below.
 #
-# THE SERVER (2026-12-16, "port the latest engine for the AMD GPU as well"): the node's LocalAI v5.2.0 with our
-# server series, built on ROCm 7.2.1 by deploy/localai/server/build.sh hipblas (upstream's v5.2.0 -gpu-hipblas
-# is ROCm 10.1, which librocdxg does not bridge). Until 2026-12-16 this was upstream's v4.11.0-gpu-hipblas
-# (sha256:09a90e35…) with upstream's rocm-llama-cpp; the engine is now ours (README.md, step 3).
+# THE SERVER (2026-12-16, "port the latest engine for the AMD GPU as well"; "move to it", ROCm 10.1): the node's
+# LocalAI v5.2.0 with our server series, built on ROCm 10.1 by deploy/localai/server/build.sh hipblas. AMD's WSL
+# list ends at 7.2.1: the card is the test (docs/notes/perugia-16gb-test.md §4). Until 2026-12-16 this was
+# upstream's v4.11.0-gpu-hipblas (sha256:09a90e35…) with upstream's rocm-llama-cpp; the engine is now ours
+# (README.md, step 3).
 #
 #   sh deploy/localai/server/build.sh hipblas          # prints: built louise-localai:hipblas-<digest> …
 #   docker build -f deploy/localai-desktop/Dockerfile.localai \
@@ -26,17 +32,10 @@
 ARG SERVER_IMAGE
 FROM ${SERVER_IMAGE}
 
-ADD --checksum=sha256:28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541 \
-    https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb \
-    /tmp/rocdxg-roct.deb
-ADD --checksum=sha256:f9b601457ea513a223c7dd2cc281fb0aef1d11f21f38ce6108dc76e665ad6cc5 \
-    https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-amd-smi-lib_1.2.2_amd64.deb \
-    /tmp/rocdxg-amd-smi-lib.deb
-# --force-overwrite: rocdxg-amd-smi-lib ships files the image's amd-smi-lib
-# also owns (python bindings); the dxg build is the one that can run here.
-RUN dpkg -i /tmp/rocdxg-roct.deb \
- && dpkg -i --force-overwrite /tmp/rocdxg-amd-smi-lib.deb \
- && rm /tmp/*.deb && ldconfig \
+# Refused, not built, when the server image is not 10.1's (no bridge, no amd-smi).
+RUN test -e /opt/rocm/core-10.1/lib/librocdxg.so.1 && test -x /opt/rocm/bin/amd-smi \
+ && ln -sf /opt/rocm/core-10.1/lib/librocdxg.so.1 /usr/lib/librocdxg.so.1 \
+ && ln -sf librocdxg.so.1 /usr/lib/librocdxg.so && ldconfig \
  && mkdir -p /opt/rocm/bin \
  && if [ -e /opt/rocm/bin/rocm-smi ]; then mv /opt/rocm/bin/rocm-smi /opt/rocm/bin/rocm-smi.native; fi
 
@@ -44,6 +43,6 @@ RUN dpkg -i /tmp/rocdxg-roct.deb \
 # needs /sys/class/drm, absent under WSL2. The shim answers from amd-smi.
 COPY --chmod=0755 rocm-smi-dxg /opt/rocm/bin/rocm-smi
 
-# ROCm < 7.13 loads librocdxg only when asked to.
+# Needed below ROCm 7.13 only (AMD's WSL guide); kept, as on every peer so far.
 ENV HSA_ENABLE_DXG_DETECTION=1 \
     LOCALAI_FORCE_META_BACKEND_CAPABILITY=amd

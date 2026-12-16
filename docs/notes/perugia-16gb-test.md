@@ -79,27 +79,53 @@ d. **The space cut** (operator, 2026-11-27: "We will also measure the
 - Perugia's disk and held set read on resume. A 16 GB card says nothing of disk, so Perugia may hold only §2c's pair.
 - The backend build the operator names for the RX 9060 XT.
 
-## 4. The backend build (2026-12-16, operator: "port the latest engine for the AMD GPU as well")
+## 4. The backend build (2026-12-16, operator: "port the latest engine for the AMD GPU as well"; then, on ROCm 10.1: "move to it")
 
 - **Engine:** the node's latest series, `staged/engine-520-figures-cpu.series` (771df3f8b1a0 = the live
   bec12474de55 + 0062). 0062 is required here too: the hipblas image also ships the CPU variants, and
   unpatched ones read the patched ggml's buffers 16 bytes off.
-  - `deploy/localai/llama-cpp/build.sh hipblas` builds it FROM SOURCE on ROCm 7.2.1, pinned by digest, for gfx1200 only.
+  - `deploy/localai/llama-cpp/build.sh hipblas` builds it FROM SOURCE on ROCm 10.1
+    (`rocm/dev-ubuntu-24.04:10.1.0-full`, pinned by digest, pushed 2026-10-05), for gfx1200 only, with upstream's
+    `amdrocm-blas-dev10.1`.
   - It is installed as `louise-rocm-llama-cpp-771df3f8b1a0-gfx1200`. The `rocm` token is how VeGa's wrapper finds `ROCBLAS_DEFAULT_ATOMICS_MODE=0`.
-- **Why ROCm 7.2.1 and not upstream's 10.1:**
-  - LocalAI v5.2.0's hipblas builder is a moving tag on ROCm 10.1.
-  - The WSL2 bridge (librocdxg 1.2.x) lists ROCm 7.2.x, 7.13 and 7.14.
-  - AMD's WSL matrix stops at 7.2.1, and the RX 9060 XT is listed there.
-  - Nothing states that 10.x works under WSL.
-- **Server:** LocalAI v5.2.0 with `v520/server-groups.series`, built by `deploy/localai/server/build.sh hipblas` on the same ROCm. Perugia leaves upstream's v4.11.0: the engine's gRPC is v5.2.0's.
+- **Why 10.1:** it is what LocalAI v5.2.0 builds on (upstream's builder is a moving tag on it), and it carries the
+  WSL2 bridge itself.
+  - Its runtime package (amdrocm-runtime10.1 10.1.0-3, stable.repo.amd.com) holds librocdxg.so.1.1.0 beside
+    libamdhip64 and libhsa-runtime64, which loads it on /dev/dxg. Its amd-smi reads WSL through it.
+  - The standalone librocdxg repository is deprecated; its source moved into rocm-systems.
+  - It was first built on 7.2.1 (17afda20): AMD's WSL list still stops at 7.2.1 (Adrenalin 26.x, RX 9060 XT listed),
+    and 10.x is not on it. The bridge checks the Windows driver's version (HSAKMT_STATUS_DRIVER_MISMATCH),
+    with no stated minimum. So the card is the test, first thing on resume.
+- **What changed with 10.1 on Perugia** (deploy/localai-desktop):
+  - no librocdxg 1.2.2 debs: 10.1's own bridge is linked at /usr/lib/librocdxg.so.1, because the engine's
+    bundled runtime loads it by name and its search path does not reach the image's ROCm;
+  - 10.1's amd-smi (/opt/rocm/bin/amd-smi, prefix /opt/rocm/core-10.1) for the rocm-smi shim, VeGa
+    (`AMD_SMI`) and smoke; the run names `amdrocm-runtime10.1` (HIP, HSA and the bridge);
+  - 10.1 has no rocm-smi: the shim answers LocalAI's one query, and refuses the rest;
+  - HSA_ENABLE_DXG_DETECTION is needed below 7.13 only; it is kept.
+  - invariant 12's switch is unchanged: 10.1's rocBLAS (librocblas.so.5.7, amdrocm-blas-host10.1) still reads
+    ROCBLAS_DEFAULT_ATOMICS_MODE; whether it gives bit-identical runs on the card is the gate's to measure.
+- **First on Perugia, before the long builds** (pulls the image the builds use anyway, 8.85 GB):
+  ```
+  docker run --rm --device /dev/dxg -v /usr/lib/wsl/lib/libdxcore.so:/usr/lib/libdxcore.so:ro \
+    rocm/dev-ubuntu-24.04:10.1.0-full@sha256:5ed1362ea542a928651e4c710b44024ebe98870f74159cb70f0265aec8ef0abe sh -c \
+    'rocminfo | grep -m1 -o "gfx1[0-9]*"; amd-smi metric -g 0 -m'
+  ```
+  It passes when it prints gfx1200 and a VRAM total.
+- **Server:** LocalAI v5.2.0 with `v520/server-groups.series`, built by `deploy/localai/server/build.sh hipblas` on
+  the same pinned image. Perugia leaves upstream's v4.11.0: the engine's gRPC is v5.2.0's.
 - **Checked here:**
-  - The HIP backend (ggml-hip, every inner patch applied) compiles and links for gfx1200 with ROCm 7.2.1's own clang: 166/166 steps, 0 failures, 5 m 43 s on 4 cores.
+  - The HIP backend (ggml-hip, every inner patch applied) compiles and links for gfx1200:
+    - with ROCm 7.2.1's own clang: 166/166 steps, 0 failures, 5 m 43 s on 4 cores;
+    - with ROCm 10.1's own clang (AMD clang 24.0.0, amdrocm-llvm10.1 10.1.0-3): running, result to follow.
   - Every server patch applies cleanly onto v5.2.0.
   - No image was built here (no docker daemon).
 - **Not yet measured (Perugia, §2a):**
+  - the probe above;
   - the images build;
   - the engine loads on the card;
-  - every encoder passes the reproducibility gate on it.
+  - VeGa reads 10.1's amd-smi (app/vega/dxg.py was written against rocdxg-amd-smi-lib 1.2's JSON);
+  - every encoder passes the reproducibility gate on it, ROCBLAS_DEFAULT_ATOMICS_MODE=0 on 10.1's rocBLAS included.
   - It is a new engine and run, so each space's calibration gate passes it once.
 - **Not on this card:** parking and paging. They are SYCL's, so on this card a model loads and unloads as upstream's does.
 - **Tests:** tests/test_localai_amd_engine.py.

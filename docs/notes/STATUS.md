@@ -20,11 +20,12 @@ measured (published figures disagree).
 
 ### 2026-12-16
 
-- **THE LATEST ENGINE ON THE AMD CARD** (operator: "port the latest engine for the AMD GPU as well. We are
-  going to resume Perugia dummy node, test node"). 771df3f8b1a0 is built from source for gfx1200 on ROCm
-  7.2.1, pinned: the release WSL2's bridge supports, where upstream's builder is ROCm 10.1. The server is
-  v5.2.0 with server-groups.series. The HIP backend compiles and links with every inner patch: 166/166
-  steps. The card gate is Perugia's to run. docs/notes/perugia-16gb-test.md §4.
+- **THE LATEST ENGINE ON THE AMD CARD, ON ROCm 10.1** (operator: "port the latest engine for the AMD GPU as
+  well. We are going to resume Perugia dummy node, test node"; then "move to it", 10.1). 771df3f8b1a0 is built from
+  source for gfx1200 on the pinned 10.1 image, LocalAI v5.2.0's own ROCm, whose runtime carries the WSL2 bridge
+  (librocdxg 1.1.0). The server is v5.2.0 with server-groups.series on the same image. The HIP backend compiles
+  and links with every inner patch on 7.2.1 and on 10.1. AMD's WSL list stops at 7.2.1: the card is the test, a
+  one-command probe first on resume. docs/notes/perugia-16gb-test.md §4.
 
 ### 2026-12-15
 

@@ -1,9 +1,9 @@
 """The node's latest engine on the AMD card (2026-12-16, "port the latest
 engine for the AMD GPU as well. We are going to resume Perugia dummy node,
 test node"): deploy/localai/llama-cpp/build.sh's `hipblas` variant builds
-our series from source on ROCm 7.2.1, pinned (the release the WSL2 bridge,
-librocdxg, supports; upstream's v5.2.0 builder is a moving ROCm 10.1 tag),
-for gfx1200 alone; deploy/localai/server/build.sh builds the v5.2.0 server
+our series from source on ROCm 10.1, pinned (then "move to it": what
+LocalAI v5.2.0 builds on, whose runtime carries the WSL2 bridge itself;
+upstream's builder is a moving tag), for gfx1200 alone; deploy/localai/server/build.sh builds the v5.2.0 server
 with our server series on the same ROCm; deploy/localai-desktop installs
 the engine under a name VeGa's wrapper reads AMD's deterministic mode from.
 `PLAN_ONLY=1` prints what would be built and stops: nothing here needs
@@ -26,8 +26,8 @@ SERVER_BUILD = ROOT / "deploy" / "localai" / "server" / "build.sh"
 PATCHES = ROOT / "deploy" / "localai" / "patches"
 DESKTOP = ROOT / "deploy" / "localai-desktop"
 SERIES = PATCHES / "staged" / "engine-520-figures-cpu.series"
-ROCM_721 = ("rocm/dev-ubuntu-24.04:7.2.1"
-            "@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179")
+ROCM_101 = ("rocm/dev-ubuntu-24.04:10.1.0-full"
+            "@sha256:5ed1362ea542a928651e4c710b44024ebe98870f74159cb70f0265aec8ef0abe")
 
 sys.path.insert(0, str(ROOT / "deploy" / "vega"))
 import vega_wrapper as vw  # noqa: E402
@@ -54,9 +54,9 @@ def test_the_amd_engine_is_built_from_source_on_the_pinned_rocm_for_gfx1200():
     plan = _plan(ENGINE_BUILD, "hipblas", "/nonexistent-out", SERIES_FILE=str(SERIES))
     assert plan["name"] == f"hipblas-{_digest(SERIES)}-gfx1200"
     assert plan["builder_target"] == "builder-fromsource"
-    assert plan["builder"] == plan["rocm_image"] == ROCM_721
-    # ROCm 7.x's package names, which LocalAI's install-base-deps.sh takes
-    assert plan["rocm_packages"] == "hipblas-dev hipblaslt-dev rocblas-dev"
+    assert plan["builder"] == plan["rocm_image"] == ROCM_101
+    # upstream's own 10.1 package (LocalAI's install-base-deps.sh default)
+    assert plan["rocm_packages"] == "amdrocm-blas-dev10.1"
     assert plan["amdgpu_targets"] == "gfx1200"
 
 
@@ -83,9 +83,9 @@ def test_gpu_targets_outside_hipblas_are_refused():
 def test_the_server_is_built_on_the_same_rocm_from_the_newest_server_series():
     plan = _plan(SERVER_BUILD, "hipblas")
     assert re.fullmatch(r"louise-localai:hipblas-[0-9a-f]{12}", plan["tag"])
-    assert plan["base_image"] == ROCM_721, "one ROCm for the server and the engine"
+    assert plan["base_image"] == ROCM_101, "one ROCm for the server and the engine"
     assert plan["build_type"] == "hipblas"
-    assert plan["rocm_packages"] == "hipblas-dev hipblaslt-dev rocblas-dev"
+    assert plan["rocm_packages"] == "amdrocm-blas-dev10.1"
     groups = _plan(SERVER_BUILD, "hipblas", SERIES_FILE=str(PATCHES / "v520" / "server-groups.series"))
     assert groups == plan, "server-groups.series is the default"
     base = (PATCHES / "v520" / "server-groups.series").read_text(encoding="utf-8")
@@ -167,3 +167,53 @@ def test_the_overlay_is_built_on_our_server_image():
     froms = [line for line in docker.splitlines() if line.startswith("FROM ")]
     assert froms == ["FROM ${SERVER_IMAGE}"]
     assert docker.index("ARG SERVER_IMAGE") < docker.index("FROM ${SERVER_IMAGE}")
+
+
+def test_the_overlay_links_rocms_own_bridge_and_no_longer_fetches_one():
+    """ROCm 10.1 carries librocdxg (amdrocm-runtime10.1); the engine's bundled
+    runtime loads it by name, so it is linked into /usr/lib, and the image is
+    refused when it is not 10.1's. librocdxg 1.2.2's debs were for ROCm 7.2."""
+    docker = (DESKTOP / "Dockerfile.localai").read_text(encoding="utf-8")
+    code = "\n".join(line for line in docker.splitlines() if not line.lstrip().startswith("#"))
+    assert "librocdxg/releases" not in code and "dpkg -i" not in code
+    assert "test -e /opt/rocm/core-10.1/lib/librocdxg.so.1" in code
+    assert "ln -sf /opt/rocm/core-10.1/lib/librocdxg.so.1 /usr/lib/librocdxg.so.1" in code
+    assert "test -x /opt/rocm/bin/amd-smi" in code
+
+
+def test_every_amd_smi_reader_uses_rocm_101s_own():
+    """The shim LocalAI asks, VeGa's package (README step 4) and the smoke
+    read the card with 10.1's amd-smi; the run names 10.1's runtime package."""
+    shim = (DESKTOP / "rocm-smi-dxg").read_text(encoding="utf-8")
+    readme = (DESKTOP / "README.md").read_text(encoding="utf-8")
+    smoke = (DESKTOP / "smoke.sh").read_text(encoding="utf-8")
+    assert 'AMD_SMI = "/opt/rocm/bin/amd-smi"' in shim
+    assert "-e AMD_SMI=/opt/rocm/bin/amd-smi" in readme
+    assert "-e RUNTIME_PACKAGES='[\"amdrocm-runtime10.1\"]'" in readme
+    assert '"$localai" /opt/rocm/bin/amd-smi metric' in smoke
+    assert '"$localai" test -e /usr/lib/librocdxg.so.1' in smoke
+    for text in (shim, readme, smoke):
+        assert "/opt/rocm-wsl" not in text and "rocdxg-roct" not in text
+
+
+def test_the_shim_runs_amd_smi_from_its_own_prefix(tmp_path, monkeypatch):
+    """10.1's amd-smi sits under /opt/rocm/core-10.1 (bin, lib, share/amd_smi,
+    libexec/amdsmi_cli), reached through /opt/rocm/bin: the shim resolves the
+    link and puts that prefix first, as app/vega/dxg.py does."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("rocm_smi_dxg", str(DESKTOP / "rocm-smi-dxg"))
+    spec = importlib.util.spec_from_loader("rocm_smi_dxg", loader)
+    shim = importlib.util.module_from_spec(spec)
+    loader.exec_module(shim)
+    prefix = tmp_path / "opt" / "rocm" / "core-10.1"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin" / "amd-smi").write_text("", encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "amd-smi").symlink_to(prefix / "bin" / "amd-smi")
+    monkeypatch.setattr(shim, "AMD_SMI", str(tmp_path / "bin" / "amd-smi"))
+    monkeypatch.setenv("PYTHONPATH", "/elsewhere")
+    env = shim.wsl_env()
+    assert env["PATH"].split(":")[0] == f"{prefix}/bin"
+    assert env["LD_LIBRARY_PATH"].split(":")[0] == f"{prefix}/lib"
+    assert env["PYTHONPATH"].split(":")[:2] == [f"{prefix}/libexec/amdsmi_cli", f"{prefix}/share/amd_smi"]

@@ -6,9 +6,8 @@
 #
 #   sh deploy/localai/server/build.sh <variant>
 #
-# <variant>: `hipblas` — an AMD card: rocm/dev-ubuntu-24.04:7.2.1, pinned, with the 7.x package names LocalAI's
-#                        Dockerfile takes (ROCM_PACKAGES). The release the WSL2 bridge supports (librocdxg: ROCm
-#                        7.2.x, 7.13, 7.14; upstream's -gpu-hipblas is ROCm 10.1): Perugia's RX 9060 XT,
+# <variant>: `hipblas` — an AMD card: rocm/dev-ubuntu-24.04:10.1.0-full, pinned (the engine's, llama-cpp/build.sh),
+#                        with upstream's 10.1 package (ROCM_PACKAGES); its runtime carries the WSL2 bridge: Perugia's RX 9060 XT,
 #                        deploy/localai-desktop
 #            `cpu`     — ubuntu:24.04, no GPU driver
 # SERIES_FILE=<path>: another server series (default: v520/server-groups.series, the newest).
@@ -35,8 +34,8 @@ HEAD=$(cd "$PATCHES" && cat "$SERIES_FILE" $SERIES | sha256sum | cut -c1-12)
 
 case $VARIANT in
   hipblas) BUILD_TYPE=hipblas
-           BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2.1@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179
-           ROCM_PACKAGES="hipblas-dev hipblaslt-dev rocblas-dev" ;;
+           BASE_IMAGE=rocm/dev-ubuntu-24.04:10.1.0-full@sha256:5ed1362ea542a928651e4c710b44024ebe98870f74159cb70f0265aec8ef0abe
+           ROCM_PACKAGES=amdrocm-blas-dev10.1 ;;
   cpu)     BUILD_TYPE=; BASE_IMAGE=ubuntu:24.04; ROCM_PACKAGES= ;;
   *) echo "unknown variant: $VARIANT" >&2; exit 2 ;;
 esac

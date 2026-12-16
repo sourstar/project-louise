@@ -11,19 +11,20 @@
 #            `sycl_f16`  — intel/oneapi-basekit, the node's Arc (upstream's
 #                          intel-sycl-f16-llama-cpp)
 #            `hipblas`   — an AMD card (upstream's rocm-llama-cpp), built FROM
-#                          SOURCE on ROCm 7.2.1, pinned (below); AMDGPU_TARGETS
+#                          SOURCE on ROCm 10.1, pinned (below); AMDGPU_TARGETS
 #                          (gfx1200 unset: the RX 9060 XT) names the cards
 # Out: <out dir>/louise-llama-cpp-<variant>-<series digest>.tar, and the image
 # tagged louise-llama-cpp:<variant>-<series digest>; a hipblas build adds its
 # targets (-gfx1200) and writes <tar>.stack.lock (the ROCm image, the targets).
 #
-# THE AMD ENGINE ON ROCm 7.2.1 (2026-12-16, the operator: "port the latest engine for the AMD GPU as well", for
-# Perugia's RX 9060 XT under WSL2). LocalAI v5.2.0's ROCm builder (ci-cache:base-grpc-rocm-amd64, a moving tag)
-# is ROCm 10.1 now; the WSL2 bridge, librocdxg 1.2.x, supports ROCm 7.2.x, 7.13 and 7.14, and AMD's WSL matrix
-# ends at 7.2.1 — the release the RX 9060 XT ran on bit-identical (approved-encoders.md, 2026-10-18). So the
-# hipblas build takes LocalAI's own from-source stage on the pinned 7.2.1 image with the 7.x package names its
-# scripts take (ROCM_PACKAGES, .docker/install-base-deps.sh). The backend ships its ROCm libraries
-# (package-gpu-libs.sh), so they are 7.2.1's whatever the host's LocalAI image carries.
+# THE AMD ENGINE ON ROCm 10.1 (2026-12-16, the operator: "port the latest engine for the AMD GPU as well", for
+# Perugia's RX 9060 XT under WSL2; then "move to it", 10.1). 10.1 is what LocalAI v5.2.0 builds on, and its runtime
+# carries the WSL2 bridge itself (librocdxg 1.1.0 in amdrocm-runtime10.1). AMD's WSL list still ends at 7.2.1:
+# the card is the test (docs/notes/perugia-16gb-test.md §4). Upstream's ROCm builder
+# (ci-cache:base-grpc-rocm-amd64) is a moving tag, so the hipblas build takes LocalAI's own from-source stage
+# on the pinned 10.1 image with upstream's 10.1 package (ROCM_PACKAGES, .docker/install-base-deps.sh). The
+# backend ships its ROCm libraries (package-gpu-libs.sh), so they are the pinned image's whatever the host's
+# LocalAI image carries; only librocdxg, which the runtime loads by name, comes from the host's image.
 #
 # PLAN_ONLY=1: print the build's name and the arguments that choose its toolchain, and stop (nothing fetched,
 # nothing built); not for INTEL_STACK, whose name is its debs, read at build time.
@@ -81,12 +82,12 @@ case $VARIANT in
             BUILDER=quay.io/go-skynet/ci-cache:base-grpc-amd64 ;;
   sycl_f16) BUILD_TYPE=sycl_f16; BASE_IMAGE=intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04
             BUILDER=quay.io/go-skynet/ci-cache:base-grpc-intel-amd64 ;;
-  # rocm/dev-ubuntu-24.04:7.2.1 as Docker Hub served it on 2026-12-16 (pushed 2026-03-25): the image is the
-  # toolchain, so a moved tag would be another engine under the same name
+  # rocm/dev-ubuntu-24.04:10.1.0-full as Docker Hub served it on 2026-12-16 (pushed 2026-10-05, amd64): the
+  # image is the toolchain, so a moved tag would be another engine under the same name
   hipblas)  BUILD_TYPE=hipblas
-            BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2.1@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179
+            BASE_IMAGE=rocm/dev-ubuntu-24.04:10.1.0-full@sha256:5ed1362ea542a928651e4c710b44024ebe98870f74159cb70f0265aec8ef0abe
             BUILDER=$BASE_IMAGE; BUILDER_TARGET=builder-fromsource
-            ROCM_PACKAGES="hipblas-dev hipblaslt-dev rocblas-dev"
+            ROCM_PACKAGES=amdrocm-blas-dev10.1
             AMDGPU_TARGETS=${AMDGPU_TARGETS:-gfx1200} ;;
   *) echo "unknown variant: $VARIANT" >&2; exit 2 ;;
 esac
