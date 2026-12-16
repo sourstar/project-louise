@@ -76,9 +76,22 @@ def request_key(inputs: Sequence[Any], *, api: str, window: int | None, model: s
     shared; a document and a query side that name two models on one run are
     never answered with each other's vectors."""
     body = {"api": api, "window": window, "model": model or "",
-            "inputs": [t if isinstance(t, str) else list(t) for t in inputs]}
+            "inputs": [_input_form(t) for t in inputs]}
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _input_form(t: Any) -> Any:
+    """An input as the key names it: a text as itself, a pair as a two-item
+    list (both byte-identical to the keys kept before figures), a figure
+    (`vega.tag.Image`) as its text and the sha256 of its PNG bytes."""
+    if isinstance(t, str):
+        return t
+    png = getattr(t, "png", None)
+    if isinstance(png, (bytes, bytearray)):
+        return {"text": getattr(t, "text", ""),
+                "png": "sha256:" + hashlib.sha256(bytes(png)).hexdigest()}
+    return list(t)
 
 
 def _run_dir(root: Path, run_id: str) -> Path:

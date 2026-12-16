@@ -735,6 +735,6 @@ def finish_pending() -> list[str]:
 def is_named_deposit(root: Path, name: str) -> bool:
     from . import collection as col
     try:
-        return is_deposit(col.read(root, name))
+        return is_deposit(col.read(root, name, exact=True))
     except CodexError:
         return False

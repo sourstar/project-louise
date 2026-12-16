@@ -1642,7 +1642,7 @@ def test_unembedded_refuses_what_cuts_the_chunks(pair, monkeypatch):
     # this chunker at create, so the twin is read as one in memory
     real = col.resolve
 
-    def resolve(r, ref):
+    def resolve(r, ref, *, exact=False):
         name, c = real(r, ref)
         if ref != "bge":
             return name, c
@@ -2185,3 +2185,136 @@ def test_a_seeded_part_s_tokens_follow_her_own_space_s_ctx():
     assert seed.part_differences(mine, want, 8192) == ["lang=ar/1: tokens 32764 != chunks × ctx 32768"]
     other = {k: P(**{**vars(v), "chunks": 5, "tokens": 5 * 8191}) for k, v in mine.items()}
     assert seed.part_differences(other, want, 8191) == ["lang=ar/1: chunks 5 != 4"]
+
+
+def test_stores_under_answers_as_one_scan_over_every_window(tmp_path):
+    """München, 2026-12-17: wikipedia's forget waited 80+ min on one thread
+    reading wikipedia.next's ~53 M paths. The windows read them N at a time
+    and answer as the one `instr` query did: a hit in the last window, the
+    first, a middle one, none; a gap in the rowids; an empty table; a path
+    that holds the prefix past its start; a table that is not there."""
+    import sqlite3
+    from app.hold import forget
+    m = tmp_path / "manifest.sqlite"
+    con = sqlite3.connect(m)
+    con.execute("CREATE TABLE documents (path TEXT NOT NULL)")
+    con.execute("CREATE TABLE fetch_files (local_path TEXT)")
+    con.executemany("INSERT INTO documents(rowid, path) VALUES(?, ?)",
+                    [(i, f"/r/self/origin/{i}") for i in [*range(1, 40), *range(1000, 1010)]])
+    con.commit()
+    prefix = "/r/old/"
+
+    def ask(**kw):
+        return forget.stores_under(m, "documents", "path", prefix, threads=4, window=3, **kw)
+    assert ask() is False
+    for rowid in (1, 20, 1009):
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/old/origin/{rowid}", rowid))
+        con.commit()
+        assert ask() is True, rowid
+        assert forget.stores_under(m, "documents", "path", prefix) is True, "the default window"
+        con.execute("UPDATE documents SET path=? WHERE rowid=?", (f"/r/self/origin/{rowid}", rowid))
+        con.commit()
+    con.execute("UPDATE documents SET path='zip::/r/old/x' WHERE rowid=5")
+    con.commit()
+    assert ask() is True, "instr, as before: anywhere in the path"
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=3) is False
+    con.execute("INSERT INTO fetch_files(local_path) VALUES(NULL), ('/r/old/f')")
+    con.commit()
+    assert forget.stores_under(m, "fetch_files", "local_path", prefix, threads=4, window=1) is True
+    assert forget.stores_under(m, "no_such_table", "path", prefix) is False
+    plan = " ".join(str(r[-1]) for r in con.execute(
+        "EXPLAIN QUERY PLAN " + forget.BOUNDS_SQL.format(table="documents")))
+    assert "SCAN documents" not in plan and "SEARCH documents" in plan, \
+        f"the window bounds read the b-tree's two ends, never the table: {plan}"
+    con.close()
+
+
+
+def _documents_rows(path):
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute("SELECT rowid, * FROM documents ORDER BY rowid")]
+    finally:
+        con.close()
+
+
+def _old_origin(root, tmp_path):
+    """`old`'s origin a folder, its documents located under it (as live ones are)."""
+    corpus = tmp_path / "corpora" / "old"
+    corpus.mkdir(parents=True)
+    (root / "old" / "origin").symlink_to(corpus, target_is_directory=True)
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    con.execute("UPDATE documents SET path = ? || uid", (f"{root}/old/origin/",))
+    con.commit()
+    con.close()
+
+
+@pytest.mark.parametrize("fold", [True, False])
+def test_a_sisters_reset_rides_the_re_root_walk_and_leaves_what_its_own_walk_left(pair, monkeypatch, tmp_path, fold):
+    """ONE WALK (München, 2026-12-16: wikipedia-nemo, 75 M rows / 88 GB, the
+    reset's own walk ~50 min at 31 MiB/s after the re-root's): the marks are
+    written by share_origin's walk and the reset walks no document; folded or
+    not, the target's documents are the same."""
+    from app.hold import rename
+    root, old, _new = pair
+    _sister_ready(root, old)
+    _old_origin(root, tmp_path)
+    before = _documents_rows(root / "old" / "state" / "manifest.sqlite")
+    if not fold:
+        monkeypatch.setattr(carry, "sister_walk", lambda *, relayered: ())
+    real, walks, resets = rename._rewrite_paths, [], []
+    monkeypatch.setattr(rename, "_rewrite_paths", lambda *a, **k: walks.append(k.get("also")) or real(*a, **k))
+    real_reset = carry._sister_reset
+    monkeypatch.setattr(carry, "_sister_reset", lambda *a, **k: resets.append(k.get("walked")) or real_reset(*a, **k))
+    out = carry.carry(root, "old", "bge", sister=True, copy=True, apply=True, log=quiet)
+    n = len(before)
+    assert walks == [carry.sister_walk(relayered=False) if fold else ()]
+    assert resets == [{"marks": n} if fold else None], "folded: the reset walks no document"
+    assert out["reset"]["marks"] == n and "also" not in out["origin"] and "paths" in out["origin"]
+    old_root, new_root = str(root / "old") + "/", str(root / "bge") + "/"
+    want = [{**r, "path": (r["path"] or "").replace(old_root, new_root) if r["path"] else r["path"],
+             "embed_done": 0 if r["embed_done"] > 0 else r["embed_done"], "embed_version": 0} for r in before]
+    assert _documents_rows(root / "bge" / "state" / "manifest.sqlite") == want
+
+
+def test_a_sisters_reset_walks_itself_where_the_source_has_no_origin(pair, monkeypatch):
+    """No origin, no re-root walk: the reset's own walk writes the marks."""
+    import shutil
+    root, old, _new = pair
+    _sister_ready(root, old)
+    origin = root / "old" / "origin"
+    if origin.is_symlink():
+        origin.unlink()
+    elif origin.exists():
+        shutil.rmtree(origin)
+    n = len(_documents_rows(root / "old" / "state" / "manifest.sqlite"))
+    out = carry.carry(root, "old", "bge", sister=True, copy=True, apply=True, log=quiet)
+    assert "has no origin" in out["origin"]["origin"] and out["reset"]["marks"] == n
+
+
+def test_a_relayered_sisters_index_marks_ride_the_same_walk(pair, tmp_path):
+    """The relayered marks (RELAYERED_SQL) on the re-root's walk: counted,
+    written, and nothing left to write on a second walk."""
+    import shutil
+    root, old, _new = pair
+    _vectors(root, old)
+    _old_origin(root, tmp_path)
+    src = root / "old" / "state" / "manifest.sqlite"
+    con = sqlite3.connect(src)
+    con.execute("UPDATE documents SET embed_done=1, embed_version=7, fts_done=1, fts_version=3, "
+                "entity_version=2, chunks=5, tokens=900")
+    con.commit()
+    n = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    con.close()
+    (root / "bge" / "state").mkdir(parents=True, exist_ok=True)
+    shutil.copy(src, root / "bge" / "state" / "manifest.sqlite")
+    also = carry.sister_walk(relayered=True)
+    out = carry.share_origin(root, "old", "bge", also=also)
+    assert out["also"] == {"marks": n, "unindexed": n} and out["paths"]["documents.path"] == n
+    rows = _documents_rows(root / "bge" / "state" / "manifest.sqlite")
+    assert {(r["embed_done"], r["embed_version"], r["fts_done"], r["fts_version"], r["entity_version"],
+             r["chunks"], r["tokens"]) for r in rows} == {(0, 0, 0, 0, 0, 0, 0)}
+    assert all(r["path"].startswith(f"{root}/bge/origin/") for r in rows)
+    again = carry.share_origin(root, "old", "bge", also=also)
+    assert again["also"] == {"marks": 0, "unindexed": 0}

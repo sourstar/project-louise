@@ -91,7 +91,9 @@ def _stopping(stop: Callable[[], bool] | None, name: str) -> None:
 def answers(recipe, *, query: bool = False, how: str = "normalised",
             stop: Callable[[], bool] | None = None, name: str = "",
             collection: Any = None, asked: bool = True,
-            timeout: float = 300) -> runs_mod.Answers:
+            timeout: float = 300,
+            on_room: Callable[[], None] | None = None,
+            asked_by: str = "") -> runs_mod.Answers:
     """The node's embedding client as an `Answers`.
 
     `how`: "normalised" — what a write stores; "one" — each text alone, as
@@ -163,8 +165,30 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
                 out[i] = v
         return out
 
-    return runs_mod.Answers({"normalised": normalised, "one": one,
-                             "contribute": contribute}[how])
+    fn = {"normalised": normalised, "one": one, "contribute": contribute}[how]
+
+    def room_once(texts: list[str], seen: set) -> list[list[float]]:
+        # THE CARD REFUSED A CHECK MEMORY (2026-12-16, live: the Met's
+        # re-creation carry deferred on 503 `no_room_on_device` every 10 min
+        # from 12:28Z, an idle 35B chat model holding 23.3 GiB of the B70 —
+        # the sample's path made no room; only the re-check did, #228). The
+        # operator's rule for a refusal (2026-11-29, "B": "Louise unloads its
+        # own least recently used idle model, then asks once more"), for every
+        # check's answers — the gate, a re-check, a carry's sample: room made
+        # by `_room_for_refused`, the call asked ONCE more from its start. No
+        # room made: the refusal stands, a deferral as before.
+        try:
+            return fn(texts, seen)
+        except embeddings.EndpointNoRoom:
+            if not _room_for_refused(recipe, query=query,
+                                     asked_by=asked_by or (f"{name}'s check" if name else "a check")):
+                raise
+            if on_room is not None:
+                on_room()
+            seen.clear()
+            return fn(texts, seen)
+
+    return runs_mod.Answers(room_once)
 
 
 def creates_per_request(recipe, stated=None, *, query: bool = False, name: str = "") -> bool:
@@ -1311,9 +1335,34 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
     except (runs_mod.RunRefused, emb.GateError):
         raise
     except Exception as e:                              # noqa: BLE001
+        if not _gate_deferral(e):
+            # a fault of the gate's own code (a TypeError on a figure input,
+            # 2026-12-16: Met's figures side retried for ever as "deferred")
+            # passes by no waiting: it is an error, its traceback logged
+            log.exception("%s: the gate failed in its own code", name)
+            raise emb.GateError(
+                f"{name}: the gate failed (not the encoder's state, retrying will not help): "
+                f"{type(e).__name__}: {e}") from e
         raise emb.GateDeferred(
             f"{name}: the encoder was unreachable or failed during the gate: "
             f"{type(e).__name__}: {e}") from e
+
+
+def _gate_deferral(exc: BaseException) -> bool:
+    """Is this failure the endpoint's state (03 §3.1's "could not run"),
+    rather than a fault of the gate's own code? The worker's own reading
+    (`worker.transient_failure`), plus any HTTP failure and a bounded wait
+    that ran out, wherever in the cause chain."""
+    from . import worker
+    from .vega import client as vclient
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, (httpx.HTTPError, TimeoutError, ConnectionError, vclient.Deferral)):
+            return True
+        e = e.__cause__ or e.__context__
+    return worker.transient_failure(exc)
 
 
 def gate_answers_live(one: runs_mod.Answers) -> runs_mod.Answers:
@@ -1577,33 +1626,22 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
         return True
     if reference_vectors is None:
         reference_vectors = reference(root, name, codex, role)
-    embed = answers(recipe, query=role == "query", stop=stop, name=name)
+    # THE CARD REFUSED THE RE-CHECK MEMORY (2026-12-15, live: gutenberg's
+    # query run met five 503 `no_room_on_device` in 50 min, the idle 35B
+    # describer on the card, its vector leg withheld meanwhile): room made and
+    # asked ONCE more inside `answers` (the operator's "B", 2026-11-29), for
+    # every check since 2026-12-16; said here
+    embed = answers(recipe, query=role == "query", stop=stop, name=name, asked_by="a re-check",
+                    on_room=None if log is None else lambda: log(
+                        f"{role} run {run_id[:23]}…: the card refused the re-check memory; "
+                        f"room made, its sample asked once more"))
     items = calibration_items(root, name, codex, role)
 
     def asked() -> tuple[bool, int, float]:
         return runs_mod.recheck(codex, body, reference=reference_vectors, embed=embed,
                                 role=role, items=items)
     try:
-        try:
-            ok, passed, median = asked()
-        except embeddings.EndpointNoRoom:
-            # THE CARD REFUSED THE RE-CHECK MEMORY (2026-12-15, live: gutenberg's
-            # query run, re-checked at every settle since the worker's start at
-            # 08:23Z, met five 503 `no_room_on_device` in 50 min — the card full,
-            # the idle 35B describer on it — and its vector leg was withheld from
-            # every search meanwhile: nothing on this path made room). The
-            # operator's rule for a refusal (2026-11-29, "B": "Louise unloads its
-            # own least recently used idle model, then asks once more"), as a
-            # search's query (`embeddings.embed_query`) and the describer
-            # (`hold/describer._room_made`) take it: room made by
-            # `model_evict.room_for_refused`, the question's models kept, and the
-            # sample asked ONCE more. No room made: the deferral stands, as before
-            if not _room_for_refused(recipe, query=role == "query"):
-                raise
-            if log is not None:
-                log(f"{role} run {run_id[:23]}…: the card refused the re-check memory; "
-                    f"room made, its sample asked once more")
-            ok, passed, median = asked()
+        ok, passed, median = asked()
     except (runs_mod.RunRefused, emb.GateError):
         raise
     except Exception as e:                              # noqa: BLE001
@@ -1635,7 +1673,7 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
     return False
 
 
-def _room_for_refused(recipe, *, query: bool) -> bool:
+def _room_for_refused(recipe, *, query: bool, asked_by: str = "a check") -> bool:
     """Room on the card of the side the card refused (`model_evict.
     room_for_refused`: the least recently used idle model unloaded, the
     side's own model kept). True where it was made. Never raises.
@@ -1651,7 +1689,7 @@ def _room_for_refused(recipe, *, query: bool) -> bool:
     from . import model_evict
     try:
         side = embeddings._side(recipe, query)
-        return bool(model_evict.room_for_refused(side.url, side.model, asked_by="a re-check").fits)
+        return bool(model_evict.room_for_refused(side.url, side.model, asked_by=asked_by).fits)
     except Exception:   # noqa: BLE001 — no room made: the refusal stands
         return False
 

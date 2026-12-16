@@ -73,6 +73,9 @@ class ChatBody(BaseModel):
     collections: list[str] | None = None
     history: list[dict[str, Any]] | None = None
     answer_lang: str | None = None   # ISO code: answer in it; else the question's language
+    # ISO code: the answer's language for a question written in no language
+    # (a name alone); none, the node's `[ask] answer_lang` (operator, 2026-12-16)
+    default_lang: str | None = None
     # the reader's Speed: without it (Quality) older sources are read by
     # their language's reader (app/historical.py), as on /v1/chat/completions
     speed: bool = False
@@ -92,7 +95,7 @@ async def chat(body: ChatBody, request: Request) -> JSONResponse:
         out = await run_in_threadpool(query_trace.run, "ask:chat", who, admin, body.question,
                                       chat_mod.ask, body.question, collections=body.collections,
                                       history=body.history, answer_lang=body.answer_lang,
-                                      speed=body.speed)
+                                      speed=body.speed, default_lang=body.default_lang)
     except CodexError as e:
         code = int(getattr(e, "exit_code", 2))
         return JSONResponse({"exit": code, "error": str(e)}, status_code=STATUS.get(code, 500))

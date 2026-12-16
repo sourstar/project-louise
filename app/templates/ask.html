@@ -154,6 +154,18 @@
       <select id="paper" style="width:auto" onchange="rememberPaper()">
         <option value="a4">A4</option><option value="letter">Letter</option>
       </select></label>
+    {# THE SUMMARY'S LANGUAGE WHEN THE QUESTION HAS NONE (operator, 2026-12-16:
+       "a query with only the name of a painter cannot decide the language of
+       the summary using the painter's nationality"): a question written in a
+       language is answered in it; a name alone in this one. First this
+       browser's own language where the node offers it, else the node's
+       (`[ask] answer_lang`); the reader's change is remembered here #}
+    <label class="inline" title="the AI summary's language when the question is written in no language — a name alone, such as a painter's">summary language
+      <select id="summary-lang" style="width:auto" data-default="{{ answer_default }}" onchange="rememberSummaryLang()">
+        {% for lang in result_languages %}
+        <option value="{{ lang[0] }}" dir="auto">{{ lang[2] if lang|length > 2 else lang[1] }}</option>
+        {% endfor %}
+      </select></label>
     {# SUGGESTED FOLLOW-UP QUESTIONS (docs/notes/hands-free-voice.md §10.2,
        Decision 6): every reader's choice, off by default — kept with the
        account (POST /ask/followups), else in this browser #}
@@ -426,19 +438,13 @@ function count(id){
   if(!ok)el.value=el.dataset.default;
   return ok?n:+el.dataset.default;
 }
-// THE SEARCH'S KIND (docs/notes/fact-fiction-search.md): auto — the node
-// decides from the question and says so — until the reader taps another
-// kind for THIS question; a new question is auto again
-let searchKind={q:null,kind:'auto'};
-function kindFor(q){return searchKind.q===q?searchKind.kind:'auto'}
+// THE SEARCH'S KIND (docs/notes/fact-fiction-search.md): always auto —
+// both kinds are searched unless the question itself asks for one, and the
+// node says so (operator, 2026-12-16: "Remove the buttons for facts and
+// fiction"); each result carries its own tag instead
 function counts(){return {limit:count('limit'),rerank_depth:count('rerank-depth'),
                          all_languages:(document.getElementById('lang-scope')||{}).value||'main',
-                         kind:kindFor(document.getElementById('q').value.trim())}}
-document.addEventListener('click',e=>{
-  const b=e.target.closest&&e.target.closest('.kind-tap'); if(!b)return;
-  searchKind={q:document.getElementById('q').value.trim(),kind:b.dataset.kind};
-  search();
-});
+                         kind:'auto'}}
 // remembered in this browser only; a private window starts from the defaults
 function rememberCounts(){try{localStorage.setItem('ask.counts',JSON.stringify(counts()))}catch(e){}}
 (function restoreCounts(){
@@ -791,7 +797,7 @@ async function ask(pick){
   delete (document.getElementById('hits')||{dataset:{}}).dataset.read;
   try{
     id=await relayStart('answer',{messages:[...convoTail(),{role:'user',content:q}],collections:scopeCollections(),
-                                  annotations:scopeAnnotations(),answer_lang:want,search_id:lastSearch,speed:speedOn(),
+                                  annotations:scopeAnnotations(),answer_lang:want,default_lang:summaryLang(),search_id:lastSearch,speed:speedOn(),
                                   ...counts()},[]);
   }catch(e){if(mine!==goSeq)return; setAnswer(''); relayDropped('answer','it could not start ('+(e.message||e)+')'); return}
   if(!relayStarted(mine,id))return;
@@ -1657,6 +1663,16 @@ function md(src){
 // shown, and per entry the title and passage as shown with the published
 // ones beside them where the page translated them. The node lays it out
 // on the paper the Settings name and the browser saves the file.
+// the summary's language for a question written in no language (the Settings)
+const SUMMARY_LANG_KEY='louise-summary-lang';
+function summaryLang(){const e=document.getElementById('summary-lang'); return e&&e.value?e.value:null}
+function rememberSummaryLang(){try{localStorage.setItem(SUMMARY_LANG_KEY,summaryLang()||'')}catch(e){}}
+(function(){const e=document.getElementById('summary-lang'); if(!e)return;
+  const has=v=>!!v&&[...e.options].some(o=>o.value===v);
+  let v=null; try{v=localStorage.getItem(SUMMARY_LANG_KEY)}catch(x){}
+  if(!has(v))v=(navigator.languages||[navigator.language||'']).map(l=>String(l).slice(0,2).toLowerCase()).find(has)||null;
+  if(!has(v))v=e.dataset.default;
+  if(has(v))e.value=v})();
 function paperChoice(){const v=document.getElementById('paper').value; return v==='letter'?'letter':'a4'}
 function rememberPaper(){try{localStorage.setItem('louise-paper',paperChoice())}catch(e){}}
 (function(){let v=null; try{v=localStorage.getItem('louise-paper')}catch(e){}

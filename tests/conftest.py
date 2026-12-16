@@ -41,6 +41,19 @@ def the_process_default_viewer_is_restored():
 
 
 @pytest.fixture(autouse=True)
+def the_process_makes_manifests_again():
+    """The web's entry point (app/web_main.py) makes this process one that
+    never makes a manifest (`db.never_make_manifests`). A test that runs it
+    in the suite (tests/test_log_file.py) left every later test unable to
+    open a fresh collection (2026-12-16: tests/test_catalog_index.py, 12
+    errors, only after it). Each test ends with the setting it began with."""
+    from app import db
+    saved = db._MAKES_MANIFESTS
+    yield
+    db._MAKES_MANIFESTS = saved
+
+
+@pytest.fixture(autouse=True)
 def signal_handlers_are_restored():
     """A test that runs a command or a tool IN THIS PROCESS (louise.main,
     tools/measure/*.main) lets it install its own SIGTERM/SIGINT handler —

@@ -5,13 +5,15 @@ looking only for facts and vice versa").
 One short chat call, thinking off by the model's own switch, bounded at
 `TIMEOUT_S`, every answer remembered per question (a failure is not: the next
 search asks again). Unsure, no answer in time, or no chat model: all — the
-search as it was, never a silent narrowing. A question that names a work, or
-asks what a work says, is literature.
+search as it was, never a silent narrowing. Only a question that ASKS for one
+kind narrows ("novels about…", "no novels"); one about a work searches both.
 
 It runs BESIDE the legs (`start`): the legs do not wait for it, the filter
 does, at most `TIMEOUT_S` from the start. The kind decides only what is left
 out before the rerank (app/work_kind.py), and the result says which kind was
-applied, how it was decided, and what it left out — one tap changes it.
+applied, how it was decided, and what it left out. Both kinds are the default
+(operator, 2026-12-16): only a question that itself asks for one kind narrows,
+and the page has no button to change it — the reader asks again in words.
 
 Standard alternative, written down (CLAUDE.md, "do not reinvent the wheel"):
 a zero-shot classifier (an NLI model behind the reranker's server) would
@@ -39,19 +41,25 @@ _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="question-kind")
 KINDS = ("facts", "literature", "all")
 
 SYSTEM = (
-    "You decide what a library search is looking for. Reply 'facts' when it "
-    "asks about the real world: history, people, places, science, law, what "
-    "happened or is true. Reply 'literature' when it asks for literary works "
-    "(novels, poems, plays, tales) or about one: a question that names a work, "
-    "or asks what a work says, who is in it or how it ends. Reply 'unsure' "
-    "when it could be either. "
-    'Reply with ONLY JSON: {"kind": "facts" | "literature" | "unsure"}.'
+    "You decide whether a library search ITSELF ASKS for one kind of source only. "
+    "Reply 'literature' when it asks for literary works alone (novels, poems, "
+    "plays, tales, fiction: 'novels about the Crimean war', 'solo poesie'). Reply "
+    "'facts' when it asks for real-world, non-fiction sources alone ('no novels', "
+    "'non-fiction only', 'historical sources about'). Reply 'all' otherwise: a "
+    "question about a topic, a person, a place or a work searches every kind. "
+    'Reply with ONLY JSON: {"kind": "facts" | "literature" | "all"}.'
     " /no_think")
+#: BOTH KINDS BY DEFAULT (operator, 2026-12-16: "In the query by default
+#: search for both facts and fiction, unless specified otherwise. Remove the
+#: buttons for facts and fiction, just add a tag to the results"): the kind
+#: narrows a search only where the question says so; every hit says what its
+#: own record states it is (`retrieval.work_verdict`, the page's tag)
 SHOTS = (
-    ("causes of the French Revolution", "facts"),
+    ("causes of the French Revolution", "all"),
     ("romanzi sulla guerra di Crimea", "literature"),
-    ("what happens at the end of Moby Dick", "literature"),
-    ("whaling", "unsure"),
+    ("what happens at the end of Moby Dick", "all"),
+    ("whaling, no novels", "facts"),
+    ("whaling", "all"),
 )
 
 
@@ -90,7 +98,7 @@ def ask(query: str) -> str | None:
     got = obj.get("kind") if isinstance(obj, dict) else None
     if got in ("facts", "literature"):
         return got
-    if got == "unsure":
+    if got in ("all", "unsure"):
         return "all"
     return None
 

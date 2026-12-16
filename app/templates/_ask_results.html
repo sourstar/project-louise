@@ -78,16 +78,16 @@
   {% elif result.language and result.language.status == 'unchecked' %}
   <span class="badge err" title="the chat model did not answer in time whether the question limits its languages (&quot;only in German&quot;): every language was searched">languages: limit not checked</span>
   {% endif %}
-  {# THE SEARCH'S KIND, SAID AND ONE TAP FROM CHANGED (docs/notes/
-     fact-fiction-search.md; operator, 2026-11-27): facts leave the literary
-     works out, literature keeps them alone. A filter is the reader's to see
-     and undo (invariant 4): how many it left out, on what basis, and the
-     other kinds a tap away. #}
-  {% if result.kind_applied is defined %}{% set ko = result.left_out or {} %}
+  {# THE SEARCH'S KIND, SAID WHEN THE QUESTION NARROWED IT (docs/notes/
+     fact-fiction-search.md; operator, 2026-12-16: "by default search for
+     both facts and fiction, unless specified otherwise. Remove the buttons").
+     Both kinds are the default and need no chip; a question that asked for
+     one kind only is a filter, and a filter is the reader's to see
+     (invariant 4): which kind, how many it left out, on what basis. #}
+  {% if result.kind_applied is defined and result.kind_applied != 'all' %}{% set ko = result.left_out or {} %}
   <span id="search-kind" data-kind="{{ result.kind_applied }}">
-  <span class="badge {{ 'brass' if result.kind_applied != 'all' else '' }}"
-        title="{% for why, n in (ko.by_basis or {}).items() %}{{ n }} {{ why }}{{ '; ' if not loop.last }}{% endfor %}">{{ {'facts': 'facts only', 'literature': 'literature only', 'all': 'facts and literature'}[result.kind_applied] }}{% if result.kind_by == 'the question' %}, by the question{% elif result.kind_by and result.kind_by != 'the reader' %} ({{ result.kind_by }}){% endif %}{% if ko.count %}: {{ ko.count }} {{ ('literary work' if ko.count == 1 else 'literary works') if result.kind_applied == 'facts' else ('other work' if ko.count == 1 else 'other works') }} left out{% endif %}</span>
-  {% for k in ('facts', 'literature', 'all') if k != result.kind_applied %}<button type="button" class="kind-tap" data-kind="{{ k }}">{{ {'facts': 'facts only', 'literature': 'literature only', 'all': 'all'}[k] }}</button>{% endfor %}
+  <span class="badge brass"
+        title="the question asked for one kind only — ask without it to search both{% for why, n in (ko.by_basis or {}).items() %}; {{ n }} {{ why }}{% endfor %}">{{ {'facts': 'facts only', 'literature': 'fiction only'}[result.kind_applied] }}{% if result.kind_by == 'the question' %}, by the question{% elif result.kind_by and result.kind_by != 'the reader' %} ({{ result.kind_by }}){% endif %}{% if ko.count %}: {{ ko.count }} {{ ('work of fiction' if ko.count == 1 else 'works of fiction') if result.kind_applied == 'facts' else ('other work' if ko.count == 1 else 'other works') }} left out{% endif %}</span> {% if ko.not_applied %}<span class="badge" data-kind-not-applied title="their records are neither facts nor fiction (works of art, data): never left out by the kind">does not apply to: {% for n in ko.not_applied %}{{ label(n) }}{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}
   </span>
   {% endif %}
 </div>
@@ -163,7 +163,10 @@
     {# the ORIGINAL publication year (operator, 2026-11-16: "Not the year the
        source has been added to the source, but the original publication
        year"): shown only where a source states it #}
-    {% if h.work %}<span class="badge" data-work title="what this work's own record says it is: the answer was told to read it so">{{ h.work.kind }} · {{ h.work.basis }}</span>{% endif %}
+    {# THE RESULT'S TAG (operator, 2026-12-16: "just add a tag to the
+       results"): what the work's OWN record says it is, the basis in the
+       title — never a guess, so a work whose record says neither has none #}
+    {% if h.work %}<span class="badge work-tag" data-work="{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, '') }}" title="{{ h.work.kind }} · {{ h.work.basis }}: what this work's own record says it is, and the answer was told to read it so">{{ {'a literary work': 'fiction', 'a work of opinion or belief': 'opinion'}.get(h.work.kind, h.work.kind) }}</span>{% elif h.genre %}<span class="badge work-tag" data-genre="{{ h.genre }}" title="the kind of source this comes from: {{ h.genre }} — what the collection is, not a verdict on the text">{{ h.genre }}</span>{% endif %}
     {% if h.first_published %}<span class="badge" data-first-published title="first published{% if h.first_published_by %}, by {{ h.first_published_by }}{% endif %}">{{ h.first_published }}{% if h.first_published_by %} · by {{ h.first_published_by }}{% endif %}</span>{% endif %}
     <span class="badge brass">{{ h.lang or '?' }}</span>
     {% if h.source_collection %}<span class="badge lapis">{{ label(h.source_collection) }}</span>{% endif %}

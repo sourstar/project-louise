@@ -154,7 +154,7 @@ def test_the_state_command_refuses_shelving_while_the_worker_runs(monkeypatch, c
     tank.mkdir()
     monkeypatch.setattr(config, "ARCHIVE_ROOT", tank)
     (config.louise_root() / "collections" / "c").mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **_kw: ref)
 
     def held(root, what):
         raise lock_mod.Held("the node", {"what": "the node (worker)", "pid": 1})
@@ -239,7 +239,7 @@ def test_boxed_apply_prunes_before_it_shelves(monkeypatch, capsys, isolated_conf
     tank.mkdir()
     monkeypatch.setattr(config, "ARCHIVE_ROOT", tank)
     (config.louise_root() / "collections" / "c").mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **_kw: ref)
     monkeypatch.setattr(lock_mod, "take_worker", lambda root, what: type("L", (), {"release": lambda s: None})())
     monkeypatch.setattr(collection_lock, "set_state", lambda name, s: {"collection": name, "state": s})
     order = []

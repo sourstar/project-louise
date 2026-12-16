@@ -99,6 +99,41 @@ def test_a_taken_name_or_a_bad_one_moves_nothing(node):
     assert dry["dry_run"] and (root / "old").is_dir() and not (root / "new").exists()
 
 
+def test_a_destination_taken_anywhere_is_refused_before_anything_moves(node):
+    """München, 2026-12-16: wikipedia-articles.next -> wikipedia-articles
+    moved its SHARD folder, THEN found /corpora/wikipedia-articles (the old
+    annotations' corpus, kept by their forget) and stopped half renamed.
+    Every destination is checked before the first move, the dry run too."""
+    tmp, root, cfg, codex = node
+    kept = tmp / "corpora" / "new"
+    kept.mkdir(parents=True)
+    (kept / "claims.jsonl").write_text("{}\n", encoding="utf-8")
+    shard_link = os.readlink(root / "old" / "shard")
+    for dry in (True, False):
+        with pytest.raises(CodexError, match=f"both {tmp / 'corpora' / 'old'} and {kept} exist.*"
+                                             f"nothing was changed"):
+            rn.rename(root, "old", "new", dry_run=dry)
+    assert (tmp / "shards" / "old" / "codex.json").is_file() and not (tmp / "shards" / "new").exists(), \
+        "the SHARD folder, the move made first, did not move"
+    assert os.readlink(root / "old" / "shard") == shard_link
+    assert (root / "old").is_dir() and not (root / "new").exists()
+    assert not (root / "old" / "state" / rn.MARKER).exists(), "no plan written for a refused rename"
+    assert (cfg / "collections" / "old.toml").is_file() and (kept / "claims.jsonl").is_file()
+    os.rename(kept, tmp / "corpora" / "new.aside")          # what München did
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["shard"] == "moved" and out["done"]["origin"] == "moved"
+
+
+def test_every_clash_is_named_at_once(node):
+    tmp, root, cfg, codex = node
+    (tmp / "corpora" / "new").mkdir(parents=True)
+    (tmp / "shards" / "new").mkdir(parents=True)
+    with pytest.raises(CodexError) as e:
+        rn.rename(root, "old", "new")
+    assert str(tmp / "shards" / "new") in str(e.value) and str(tmp / "corpora" / "new") in str(e.value)
+    assert (tmp / "shards" / "old" / "codex.json").is_file()
+
+
 def test_an_interrupted_rename_is_finished_by_running_it_again(node, monkeypatch):
     tmp, root, cfg, codex = node
     real = rn._rewrite_paths
@@ -239,3 +274,122 @@ def test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name(node):
     out = forget_mod.forget(root, "old")
     assert out["released"] == ["pause", "freeze"]
     assert "old" not in node_state.paused_collections() and "old" not in node_state.frozen_collections()
+
+
+def _paths(db):
+    con = sqlite3.connect(db)
+    try:
+        return (sorted(con.execute("SELECT uid, path FROM documents")),
+                sorted(con.execute("SELECT local_path FROM fetch_files")))
+    finally:
+        con.close()
+
+
+def test_the_path_rewrite_in_windows_writes_what_one_pass_writes(node, tmp_path):
+    """wikipedia's 53 M rows in ONE transaction: 44 min and a 32 GB WAL on
+    ssd3 (München, 2026-12-16). Windows of rowids, a transaction each: the
+    same rows, the same counts."""
+    import shutil
+    tmp, root, cfg, codex = node
+    db = root / "old" / "state" / "manifest.sqlite"
+    one, win = tmp_path / "one.sqlite", tmp_path / "win.sqlite"
+    shutil.copy(db, one); shutil.copy(db, win)
+    old, new = f"{root}/old/", f"{root}/new/"
+    a = rn._rewrite_paths(one, old, new, window=10**9)
+    b = rn._rewrite_paths(win, old, new, window=1)
+    assert a == b == {"documents.path": 2, "fetch_files.local_path": 1}
+    assert _paths(one) == _paths(win)
+    assert rn._rewrite_paths(win, old, new, window=1) == {"documents.path": 0, "fetch_files.local_path": 0}, \
+        "run again, nothing left to rewrite"
+
+
+def test_a_path_rewrite_cut_between_windows_is_finished_by_running_it_again(node, tmp_path):
+    import shutil
+    tmp, root, cfg, codex = node
+    db = tmp_path / "cut.sqlite"
+    shutil.copy(root / "old" / "state" / "manifest.sqlite", db)
+    old, new = f"{root}/old/", f"{root}/new/"
+    real = sqlite3.connect
+    windows = []
+
+    class Cut(sqlite3.Connection):
+        def execute(self, sql, *a):
+            if sql == "COMMIT":
+                windows.append(1)
+                if len(windows) == 2:
+                    raise OSError("power cut")
+            return super().execute(sql, *a)
+    rn_sqlite = rn.sqlite3
+
+    class Shim:
+        def __getattr__(self, k):
+            return getattr(rn_sqlite, k)
+
+        @staticmethod
+        def connect(*a, **k):
+            return real(*a, factory=Cut, **k)
+    rn.sqlite3 = Shim()
+    try:
+        with pytest.raises(OSError):
+            rn._rewrite_paths(db, old, new, window=1)
+    finally:
+        rn.sqlite3 = rn_sqlite
+    mid = [p for _, p in _paths(db)[0]]
+    assert any(p.startswith(old) for p in mid) and any(p.startswith(new) for p in mid), "cut half way"
+    rn._rewrite_paths(db, old, new, window=1)
+    assert not any(p.startswith(old) for p in [p for _, p in _paths(db)[0]] + [p for (p,) in _paths(db)[1]])
+
+
+def test_a_window_seeks_by_rowid_never_scans(node):
+    tmp, root, cfg, codex = node
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    plan = " ".join(r[-1] for r in con.execute(
+        "EXPLAIN QUERY PLAN UPDATE documents SET path = replace(path, ?, ?) "
+        "WHERE instr(path, ?) > 0 AND rowid BETWEEN ? AND ?", ("a", "b", "a", 1, 2)))
+    bounds = " ".join(r[-1] for r in con.execute(
+        "EXPLAIN QUERY PLAN SELECT (SELECT min(rowid) FROM documents), (SELECT max(rowid) FROM documents)"))
+    con.close()
+    assert "SEARCH documents USING INTEGER PRIMARY KEY" in plan, plan
+    assert "SCAN documents" not in bounds, bounds
+
+
+def _marks(db):
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("SELECT rowid, path, embed_done, embed_version FROM documents ORDER BY rowid").fetchall()
+    finally:
+        con.close()
+
+
+def test_a_path_rewrite_carries_other_document_writes_in_its_one_walk(node, tmp_path):
+    """ONE WALK (München, 2026-12-16: wikipedia-nemo's carry read its 88 GB
+    manifest twice, the second ~50 min): `also` runs on each documents
+    window, in its transaction, and leaves what two walks leave."""
+    import shutil
+    from app.hold import carry
+    tmp, root, cfg, codex = node
+    src = root / "old" / "state" / "manifest.sqlite"
+    old, new = f"{root}/old/", f"{root}/new/"
+    two, one, win = (tmp_path / f"{n}.sqlite" for n in ("two", "one", "win"))
+    for p in (two, one, win):
+        shutil.copy(src, p)
+        con = sqlite3.connect(p)
+        con.execute("ALTER TABLE documents ADD COLUMN embed_done INTEGER DEFAULT 0")
+        con.execute("ALTER TABLE documents ADD COLUMN embed_version INTEGER")
+        con.execute("UPDATE documents SET embed_done=1, embed_version=7")
+        con.commit()
+        con.close()
+    rn._rewrite_paths(two, old, new)                    # two walks: the paths, then the marks
+    con = sqlite3.connect(two)
+    con.execute(carry.SISTER_MARKS_SQL)
+    con.commit()
+    con.close()
+    also = carry.sister_walk(relayered=False)
+    a = rn._rewrite_paths(one, old, new, window=10**9, also=also)
+    b = rn._rewrite_paths(win, old, new, window=1, also=also)
+    n = len(_marks(one))
+    assert a == b == {"documents.path": 2, "marks": n, "fetch_files.local_path": 1}
+    assert _marks(one) == _marks(win) == _marks(two)
+    assert {(d, v) for _, _, d, v in _marks(win)} == {(0, 0)}
+    assert rn._rewrite_paths(win, old, new, window=1, also=also) == \
+        {"documents.path": 0, "marks": 0, "fetch_files.local_path": 0}, "run again, nothing left"

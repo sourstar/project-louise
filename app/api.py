@@ -126,6 +126,8 @@ def _con():
     c = _collection()
     try:
         return db.connect(c)
+    except db.NoManifest:
+        raise                # being made: 409 and why (`_no_manifest_yet`), not a fault of the file
     except Exception as e:  # noqa: BLE001 — sorted: a lock is raised as before
         why = db.unreadable(e)
         if why is None:
@@ -274,6 +276,14 @@ async def _unauthenticated_page_to_login(request: Request, exc: StarletteHTTPExc
         return RedirectResponse(
             f"/admin/login?next={quote(request.url.path)}", status_code=303)
     return await http_exception_handler(request, exc)
+
+@app.exception_handler(db.NoManifest)
+async def _no_manifest_yet(request: Request, exc: db.NoManifest):
+    """A collection with no manifest yet, asked by a route of this process,
+    which makes none (`db.never_make_manifests`, München 2026-12-16): 409 and
+    why — being made, or not yet held by the worker — never a 500."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
 
 @app.get("/healthz")
 def healthz():
@@ -1289,6 +1299,9 @@ class ChatBody(BaseModel):
     collections: list[str] | None = None   # None = all enabled
     verify: bool = False                   # blocking verify-on-use (§6 T4)
     answer_lang: str | None = None         # ISO code: answer in this language (Ask's "show results in")
+    # ISO code: the answer's language for a question written in no language
+    # (a name alone); none, the node's `[ask] answer_lang` (operator, 2026-12-16)
+    default_lang: str | None = None
     # the sources' search: results after the reranker and its depth — the
     # Ask page sends its own two settings, so the answer's [n] and the
     # page's hits come from the same search
@@ -1630,7 +1643,7 @@ def _build_answer(body: ChatBody, query: str, result: dict, source_chars: int,
         from . import historical
         result, reads = historical.prepare(result, query, body.answer_lang, budget=source_chars)
     messages = retrieval.build_answer_messages(query, result, answer_lang=body.answer_lang,
-                                               source_chars=source_chars)
+                                               source_chars=source_chars, default_lang=body.default_lang)
     used = retrieval.answer_hits_shown(result["hits"], source_chars) if result["hits"] else 0
     # keep prior turns for conversational context (before the sources turn)
     turns = [m for m in body.messages[:-1] if m.get("role") in ("user", "assistant")]

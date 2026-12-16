@@ -809,6 +809,35 @@ def test_a_re_check_refused_with_no_room_made_or_twice_is_deferred(node, endpoin
     assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists()
 
 
+@pytest.mark.parametrize("fits, refusals, answered", [(True, 1, True), (False, 1, False), (True, 2, False)])
+def test_every_checks_answers_make_room_once_when_the_card_refuses(node, endpoint, monkeypatch,
+                                                                  fits, refusals, answered):
+    """2026-12-16, live: the Met's re-creation carry deferred on 503
+    `no_room_on_device` every 10 min, an idle 35B chat model holding the
+    B70 — its sample's answers made no room (only the re-check did). Every
+    check's answers (the gate, a re-check, a carry's sample) now make room
+    once and ask once more; no room made, or refused twice: the refusal
+    stands."""
+    root, collection, codex = node
+    recipe = collections_mod.recipe_for(collection)
+    left = _refusing(endpoint, monkeypatch, QUERY_URL, refusals)
+    asked = _room(monkeypatch, fits)
+    roomed: list = []
+    embed = run_check.answers(recipe, query=True, on_room=lambda: roomed.append(1))
+    if answered:
+        assert len(embed(["a text"])) == 1 and embed.runs
+        assert roomed == [1]
+    else:
+        with pytest.raises(embeddings.EndpointNoRoom):
+            embed(["a text"])
+    assert left["n"] == 0 and len(asked) == 1, "never asked a third time"
+    assert asked[0][1] == "a check", "the card's line names the caller (Architecture's nit on fe7b2917)"
+    left["n"] = 1
+    run_check.answers(recipe, query=True, name="met.next", asked_by="met.next's carry sample")(["a text"]) \
+        if fits else None
+    assert not fits or asked[-1][1] == "met.next's carry sample"
+
+
 def test_a_statement_whose_sample_is_not_the_quorum_does_not_hold(node, endpoint):
     root, collection, codex = node
     assert backend_gate.embed_allowed(db.connect(collection), collection) is True

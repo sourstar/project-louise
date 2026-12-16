@@ -9,6 +9,24 @@ looking only for facts and vice versa." Then, on the three choices put to
 them: "1 and 2 agree, 3 facts all non specified collections by default ok
 but Wikipedia is a mixed bag, maybe an annotation could be added?"*
 
+## 0. Amended 2026-12-16 (operator)
+
+"In the query by default search for both facts and fiction, unless
+specified otherwise. Remove the buttons for facts and fiction, just add a
+tag to the results "fact", "fiction", "opinion" (you can suggest other
+tags)." So decision 1 changes: the kind is still read from the question, but
+only a question that ASKS for one kind narrows (app/question_kind.py's
+shots); the chip shows only a narrowed search; the tap buttons are gone;
+each result shows `fiction` or `opinion` from its own record
+(`retrieval.work_verdict`), the basis in the tag's title. `fact` is never
+shown: a tag saying "fact" would claim a truth no record states. In its
+place (operator, 2026-12-16: "Use source-genre tags for the facts label"),
+a hit with no fiction/opinion verdict shows what its SOURCE is —
+encyclopedia, research, law, artwork, data — from its collection's plugin
+(`retrieval.SOURCE_GENRE`); a plugin of mixed works (gutenberg, a deposit)
+has none, and a record's own verdict wins over the genre. The
+around-reading (#87) follows the hit being a literary work, not the kind.
+
 ## 1. The decisions
 
 - **A search has a KIND: facts, literature or all.**
@@ -26,7 +44,11 @@ but Wikipedia is a mixed bag, maybe an annotation could be added?"*
   author** as WORK_RULE already says (decision 2).
 - **A collection whose records carry no kind counts as facts** (decision
   3): EUR-Lex, the national laws, PubMed, deposits.
-  - It is left out of a literature search.
+  - *Amended 2026-12-16* (operator, "A": "Facts or fiction do not apply to
+    some collections, like those about artistic artefacts"): it is NOT left
+    out of a literature search. The kind does not apply to it under either
+    kind, and the result names it (`left_out.not_applied`). A literature
+    search had emptied the Met and the Louvre as "no literary works".
   - Wikipedia is the exception below.
 
 ## 2. Wikipedia: an annotation, from Wikidata

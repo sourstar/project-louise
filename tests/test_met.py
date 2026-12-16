@@ -955,3 +955,55 @@ def test_a_list_that_cannot_be_read_orders_nothing_and_the_csv_is_still_landed(t
     assert (tmp_path / "MetObjects.csv").is_file(), "the bulk landed all the same"
     assert sorted(reversed(files), key=units.sort_key) == files
     assert acquire_met.FIRST in capsys.readouterr().err
+
+
+def test_one_does_not_serve_answer_is_not_a_verdict(tmp_path, monkeypatch):
+    """München, 2026-12-16: "Jan van Eyck" 436282 recorded on one 404 and
+    left out for good, while the API answered 200 two days later. A first
+    answer leaves the object out for a day, it is asked once more, and only a
+    second answer a day or more after the first confirms it."""
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    first = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    first.prepare([csv_file, remote], [csv_file, remote], coll, ep)
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(acquire_met.time, "time", lambda: clock[0])
+
+    def a_pass(transport):
+        units = acquire_met.MetUnits(transport=transport)
+        units._rows, units._rows_from = first._rows, first._rows_from
+        return units, units.unserved([remote], coll)
+
+    units, out = a_pass(_Gone("objects/45734"))
+    assert out == set()
+    with pytest.raises(TransportError):
+        units.fetch(ep, remote, dest)
+    assert _ledger(tmp_path)[45734]["confirmed"] is False
+    clock[0] += 3600
+    assert a_pass(_Gone("objects/45734"))[1] == {remote.rel_path}, "left out within the day"
+    clock[0] += acquire_met.CONFIRM_S
+    units, out = a_pass(_Gone("objects/45734"))
+    assert out == set(), "a day later: asked once more"
+    with pytest.raises(TransportError):
+        units.fetch(ep, remote, dest)
+    assert _ledger(tmp_path)[45734]["confirmed"] is True
+    clock[0] += 30 * acquire_met.CONFIRM_S
+    assert a_pass(_Gone("objects/45734"))[1] == {remote.rel_path}, "confirmed: waits for the CSV"
+
+
+def test_an_entry_recorded_before_the_confirmation_rule_is_asked_once_more(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    first = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    first.prepare([csv_file, remote], [csv_file, remote], coll, ep)
+    old = {"oid": 45734, "status": 404, "why": "the API answers 404",
+           "row": acquire_met.row_digests(tmp_path / "MetObjects.csv")[45734].hex(),
+           "csv": acquire_met.csv_identity(tmp_path / "MetObjects.csv"), "at": 1797238913 - 3 * 86400}
+    (tmp_path / acquire_met.UNSERVED).write_text(json.dumps(old) + "\n", encoding="utf-8")
+    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    assert units.unserved([remote], coll) == set()
+    units.fetch(ep, remote, dest)
+    assert dest.is_file()
+    assert acquire_met.MetUnits().unserved([remote], coll) == set() and 45734 not in _ledger(tmp_path)

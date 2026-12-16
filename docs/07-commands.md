@@ -65,7 +65,7 @@ one.
 
 ```
 louise hold
-  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M]
+  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M] [--no-gate]
                                                                        A NEW COLLECTION, ONE WORKFLOW (operator, 2026-11-06): case A of docs/notes/new-collection.md,
                                                                        its steps declared in app/hold/workflow.py, every input from the recipe: resolve (the recipe's
                                                                        ctx, cut, instruction, set, weights, engine; the CPU twin must state a CPU run of the weights);
@@ -74,7 +74,9 @@ louise hold
                                                                        store); tolerance (the recipe's must be the measured one); make; cpu-reference, INHERITED where the
                                                                        node's store holds the space's key, else made once for the node (operator, 2026-11-22; the CPU
                                                                        twin is the encoder's model with -cpu unless --cpu-model names it);
-                                                                       gate. Exit 0 only on a pass; embedding stays off. Kept: <collection>/state/calibration.json and
+                                                                       gate. Exit 0 only on a pass; embedding stays off. --no-gate (any form; operator, 2026-12-16: a CPU twin
+                                                                       qualified at night beside embedding, a new engine's card gate with the node acquire-only) stops
+                                                                       after cpu-reference, exit 0; `new` again with the same flags gates. Kept: <collection>/state/calibration.json and
                                                                        the run's progress, <LOUISE_ROOT>/state/new/<name>.json (run again: a done step is checked, not
                                                                        redone). A space.query.encoder is case B, refused until phase 3; the other cases: the note
               new <plugin> --recipe FILE --name N --re-create [--cpu-model T] [--sample N] [--encoder URL] [--api A] [--embed-model M] [--dry-run]
@@ -2482,10 +2484,25 @@ this order:
 4. a lineage id, which resolves to the leading daughter (04 §4.6) held
    here, with a notice naming the collection id it chose.
 
-Ambiguity is exit 2, naming the candidates. A title or a plugin name
-never resolves (08 §8.2). `<codex>` in `derive`, `continue` and
+Ambiguity is exit 2, naming the candidates. A plugin name never
+resolves (08 §8.2); a command that only reads also takes the name a page
+shows (the collection file's title, else the Codex's; operator,
+2026-11-13), after the four forms. `<codex>` in `derive`, `continue` and
 `replace` resolves by the first three only: those commands name one
-Codex, and a lineage is not one. `<snapshot>` and `ID` after
+Codex, and a lineage is not one. **A command that removes or overwrites
+resolves by the first three only** (*amended 2026-12-16*, after `hold
+collection forget wikipedia --here` — run while a forget cut short had
+left wikipedia's Codex unreadable — resolved "wikipedia" by the name a
+page shows and removed wikipedia.next, restored from snapshots): every
+`dev` verb that writes, `forget`, `rename`, `unshare`, `state`, `lock`,
+`unlock`, `ask-again`, `ack`, `certify`, `records build|carry|seal|relations`,
+`snapshot discard`, `vectors build|import|reembed|move|archive-import|archive-retry|validity-columns|source-hashes`,
+`figures embed`, `index build`, `embedder rebaseline`, `key anchor`, `refit`. A name
+those forms do not resolve is refused, naming the collection a looser
+form would have chosen, so it can be given by its local name on purpose.
+`forget` given a name no collection file holds acts on exactly
+`<LOUISE_ROOT>/collections/<name>` — finishing a forget cut short — and
+never on another collection. `<snapshot>` and `ID` after
 `--snapshot` are snapshot ids — `2026-08` on a monthly cadence,
 `2026-W36` on a weekly one (09 §9.4). `DATE` after `--as-of` is
 `YYYY-MM-DD` and nothing shorter or longer (exit 2, since `2019` and
@@ -2764,6 +2781,10 @@ variable, a file, a log line or a message.
              extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
              # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
              # Below translate_share it is read as translate_share
+             answer_lang = "en"                         # the AI summary's language for a question
+             # written in NO language — a name alone ("Caravaggio"), never read as the language of the name's
+             # nation — where the reader chose none in the Ask page's settings; a question written in a language
+             # is answered in it (05 §5.6, added 2026-12-16)
              speed_rerank = {}                          # under the reader's SPEED,
              # a collection reranked by a model named here is reranked by the model it maps to, on the same server
              # and API, in that model's window of 2,048 tokens (05 §5.6, added 2026-12-13), e.g.

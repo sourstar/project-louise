@@ -207,7 +207,7 @@ def _paths(root: Path, name: str) -> dict[str, Path]:
 
 
 def share_origin(root: Path, from_name: str, to_name: str, *, apply: bool = True,
-                 log=lambda m: None) -> dict[str, Any]:
+                 log=lambda m: None, also: tuple[tuple[str, str], ...] = ()) -> dict[str, Any]:
     """THE TARGET READS THE SOURCE'S CORPUS, through its OWN link (München,
     2026-11-15). A carry copies the source's manifest, whose documents'
     paths are under `<root>/<from>/origin/…`, while `create` gave the target
@@ -256,8 +256,12 @@ def share_origin(root: Path, from_name: str, to_name: str, *, apply: bool = True
         out["origin"] = f"linked to {corpus}"
     if not apply:
         return out
-    out["paths"] = _rewrite_paths(root / to_name / "state" / MANIFEST,
-                                  str(root / from_name) + "/", str(root / to_name) + "/")
+    paths = _rewrite_paths(root / to_name / "state" / MANIFEST,
+                           str(root / from_name) + "/", str(root / to_name) + "/", also=also)
+    # what `also` asked of the same walk (the sister reset's marks), apart
+    if also:
+        out["also"] = {label: paths.pop(label) for label, _ in also if label in paths}
+    out["paths"] = paths
     log(f"[carry] {to_name}: origin {out['origin']}; paths re-rooted "
         + ", ".join(f"{k} {v}" for k, v in out["paths"].items()))
     return out
@@ -376,8 +380,8 @@ def keep_predecessor_rows(root, from_ref: str, to_ref: str, *, apply: bool = Fal
     carry marker naming the predecessors. Repeatable."""
     from . import collection as col
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     if src.space_id != to.space_id:
         raise CodexError(f"{from_name} and {to_name} are not one space: their rows are another function's")
     sp, tp = _paths(root, from_name), _paths(root, to_name)
@@ -468,6 +472,25 @@ def _open_elsewhere(manifest: Path) -> bool:
         con.close()
 
 
+def refuse_held_open(root: Path, to_name: str) -> None:
+    """Refused, nothing done, while another process holds the target's own
+    manifest open — asked BEFORE a carry's long steps (her parts seeded, a
+    sample re-encoded), as well as at the removal itself: München,
+    2026-12-16, wikipedia-nemo's carry refused at its removal after 34
+    minutes of seeding 26,761 parts, the web holding the empty manifest it
+    had made at her make (app/db.py `never_make_manifests`)."""
+    _refuse_if_open(_paths(Path(root), to_name)["manifest"], to_name)
+
+
+def _refuse_if_open(manifest: Path, to_name: str) -> None:
+    if manifest.is_file() and _open_elsewhere(manifest):
+        raise CodexError(
+            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
+            f"another process (the worker keeps a held collection's manifest open, paused or not; a "
+            f"web older than 2026-12-16 opens every collection's); nothing was removed. Stop the node "
+            f"(`louise node stop`) and the web (RULE 1) and run this again: it resumes at this step")
+
+
 def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     """The target's own manifest removed with its companions — refused,
     nothing removed, while another connection holds it open: a manifest
@@ -475,11 +498,7 @@ def _remove_target_manifest(manifest: Path, to_name: str) -> None:
     and -shm, and that connection writes on into a deleted file (marks lost,
     as 2026-10-13's were). The worker keeps a held collection's manifest open,
     paused or not; RULE 1: a tool that needs its writers asks for a stop."""
-    if manifest.is_file() and _open_elsewhere(manifest):
-        raise CodexError(
-            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
-            f"another process (the worker keeps a held collection's manifest open, paused or not); "
-            f"nothing was removed. Stop the node (`louise node stop`; RULE 1) and run this again")
+    _refuse_if_open(manifest, to_name)
     for suffix in ("", *_COMPANIONS):
         Path(f"{manifest}{suffix}").unlink(missing_ok=True)
 
@@ -620,14 +639,32 @@ RELAYERED_MARKS = "fts_done=0, fts_version=0, entity_version=0, chunks=0, tokens
 RELAYERED_DIRTY = "(fts_done<>0 OR fts_version<>0 OR entity_version<>0 OR chunks<>0 OR tokens<>0)"
 
 
+#: the sister reset's document marks as statements on a rowid window
+#: (`_sister_reset`; `sister_walk`: run inside the re-root's walk)
+SISTER_MARKS_SQL = ("UPDATE documents SET embed_done=CASE WHEN embed_done>0 THEN 0 ELSE embed_done END, "
+                    "embed_version=0 WHERE (embed_done>0 OR COALESCE(embed_version,0)<>0)")
+RELAYERED_SQL = f"UPDATE documents SET {RELAYERED_MARKS} WHERE {RELAYERED_DIRTY}"
+
+
+def sister_walk(*, relayered: bool) -> tuple[tuple[str, str], ...]:
+    """The sister reset's per-document writes, for the re-root's one walk
+    (`share_origin(also=)`; rename._rewrite_paths): the marks, and a
+    relayered sister's index marks."""
+    return (("marks", SISTER_MARKS_SQL),) + ((("unindexed", RELAYERED_SQL),) if relayered else ())
+
+
 def _sister_reset(manifest: Path, *, window: int = 5_000, relayered: bool = False,
+                  walked: dict[str, int] | None = None,
                   log: Callable[[str], None] = print) -> dict[str, int]:
     """A1i: the copied manifest holds nothing of the source's vectors.
     Every document not embedded (`embed_done` 1 → 0, a declined document's
     -1 kept: the node's choice over the same records), `embed_version` 0 —
     in rowid windows, BEGIN IMMEDIATE each; the validity columns' sync marks
     0; the tables and control rows above emptied. Repeatable: a second run
-    changes nothing."""
+    changes nothing.
+
+    `walked`: the marks were already written by the re-root's walk
+    (`sister_walk`), counted there — the documents are not walked again."""
     from app import db
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     out: dict[str, int] = {}
@@ -635,27 +672,27 @@ def _sister_reset(manifest: Path, *, window: int = 5_000, relayered: bool = Fals
         db.wal(con)                                     # invariant 6: a manifest is WAL
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
+        if walked is not None:
+            out.update(walked)
         marks = 0
-        for start in range(0, top, max(1, window)):
+        for start in range(0, top if walked is None else 0, max(1, window)):
             con.execute("BEGIN IMMEDIATE")
             try:
-                marks += con.execute(
-                    "UPDATE documents SET embed_done=CASE WHEN embed_done>0 THEN 0 ELSE embed_done END, "
-                    "embed_version=0 WHERE rowid>? AND rowid<=? AND (embed_done>0 OR "
-                    "COALESCE(embed_version,0)<>0)", (start, start + window)).rowcount
+                marks += con.execute(SISTER_MARKS_SQL + " AND rowid>? AND rowid<=?",
+                                     (start, start + window)).rowcount
                 con.execute("COMMIT")
             except BaseException:
                 con.execute("ROLLBACK")
                 raise
-        out["marks"] = marks
-        if relayered:
+        if walked is None:
+            out["marks"] = marks
+        if relayered and (walked is None or "unindexed" not in walked):
             unindexed = 0
             for start in range(0, top, max(1, window)):
                 con.execute("BEGIN IMMEDIATE")
                 try:
-                    unindexed += con.execute(
-                        f"UPDATE documents SET {RELAYERED_MARKS} WHERE rowid>? AND rowid<=? "
-                        f"AND {RELAYERED_DIRTY}", (start, start + window)).rowcount
+                    unindexed += con.execute(RELAYERED_SQL + " AND rowid>? AND rowid<=?",
+                                             (start, start + window)).rowcount
                     con.execute("COMMIT")
                 except BaseException:
                     con.execute("ROLLBACK")
@@ -881,8 +918,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     from .seed import record_differences, records_slicing
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     # nothing is carried INTO a Codex whose records name a keyed unit and
     # which names no run to read it in (09 §9.5, §9.17; München, 2026-11-17)
     from . import origin_run
@@ -1211,7 +1248,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"marked done; pause both collections and run the carry again")
     # the copied paths read the source's corpus through the TARGET's own link
     # (share_origin: Normattiva on parser 10, 2026-11-15)
-    plan["origin"] = share_origin(root, from_name, to_name, log=log)
+    # ONE WALK (München, 2026-12-16, wikipedia-nemo: a second 50-min read of an
+    # 88 GB manifest): a sister's marks are written by the re-root's own walk
+    reset_in_walk = sister_walk(relayered=relayered or rechunked) if (sister or rechunked) else ()
+    plan["origin"] = share_origin(root, from_name, to_name, log=log, also=reset_in_walk)
+    walked = plan["origin"].pop("also", None) or None
+    if walked is not None and "marks" not in walked:
+        walked = None                                   # the walk did not reach documents: the reset walks
     # and what is derived from that corpus, the space and the manifest, where
     # what it is keyed on is the target's too (München, 2026-11-17: by hand)
     plan["derived"] = derived_state(root, from_name, to_name, src, to, rebuilt=rebuilt, apply=True, log=log)
@@ -1220,7 +1263,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         # still say this collection holds one (A1k: until the re-key writes
         # them under their new ids and marks each document whose every chunk
         # it carried — in the safe direction, a mark only after its rows)
-        plan["reset"] = _sister_reset(tp["manifest"], relayered=relayered or rechunked,
+        plan["reset"] = _sister_reset(tp["manifest"], relayered=relayered or rechunked, walked=walked,
                                       log=lambda m: log(f"[carry] {to_name}: {m}"))
         log(f"[carry] {to_name}: nothing of {from_name}'s vectors is said held here: "
             + ", ".join(f"{k} {v}" for k, v in plan["reset"].items())
@@ -1779,8 +1822,8 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -1915,7 +1958,7 @@ def rederive(root, name: str, *, apply: bool = False, again: bool = False, windo
     from . import collection as col
     from app import db
     root = Path(root)
-    name, codex = col.resolve(root, name)
+    name, codex = col.resolve(root, name, exact=True)
     manifest = _paths(root, name)["manifest"]
     con = sqlite3.connect(manifest)
     con.row_factory = sqlite3.Row
@@ -1996,7 +2039,7 @@ def rederive_listed(root, name: str, lines: list[str], *, apply: bool = False, s
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     wanted = {ln.strip() for ln in lines if ln.strip()}
     keys = {_unit_key(w) for w in wanted}
     # whether the collection holds records at all — asked of the snapshots'
@@ -2093,7 +2136,7 @@ def release_first(root, name: str, *, apply: bool = False, keep: list[str] | Non
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
-    name, _codex = col.resolve(root, name)
+    name, _codex = col.resolve(root, name, exact=True)
     con = sqlite3.connect(_paths(root, name)["manifest"], timeout=60)
     con.row_factory = sqlite3.Row
     try:
@@ -2232,8 +2275,8 @@ def resign(root, from_ref: str, to_ref: str, *, sample: int = RESIGN_SAMPLE, cor
     from app import db, discovery
 
     root = Path(root)
-    from_name, src = col.resolve(root, from_ref)
-    to_name, to = col.resolve(root, to_ref)
+    from_name, src = col.resolve(root, from_ref, exact=True)
+    to_name, to = col.resolve(root, to_ref, exact=True)
     marker = _paths(root, to_name)["state"] / MARKER
     held = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     if not (held.get("rebuilt") and held.get("done") and held.get("from") == src.collection_id
@@ -2391,7 +2434,7 @@ def keep_producer(root, to_ref: str, producer: str, *, window: int = WINDOW,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     key = KEEP_KEY + producer
     con = db.connect(coll)
@@ -2574,7 +2617,7 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
     from app import db, embed_marks, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     coll = rec.local_collection(root, name, codex)
     con = db.connect(coll)
     workdir = Path(coll.manifest_path).parent / "carry-keep-runs"
@@ -2749,7 +2792,7 @@ def recut(root, to_ref: str, *, budget: int, apply: bool = False, window: int = 
     from app import db, embeddings
 
     root = Path(root)
-    name, codex = col.resolve(root, to_ref)
+    name, codex = col.resolve(root, to_ref, exact=True)
     if codex.space is None or codex.space.cut != TOKEN_CUT:
         raise CodexError(f"recut: {name} does not cut by tokens; there is nothing to recut")
     coll = rec.local_collection(root, name, codex)
@@ -2903,7 +2946,7 @@ def drop_rows(root, ref: str, ids: list[str], *, window: int = WINDOW,
     from . import collection as col, records as rec
     from app import db, embeddings
 
-    name, codex = col.resolve(Path(root), ref)
+    name, codex = col.resolve(Path(root), ref, exact=True)
     coll = rec.local_collection(Path(root), name, codex)
     want = set(ids)
     present = want & set(embeddings.chunk_ids_of_books(

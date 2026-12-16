@@ -3,6 +3,8 @@
 two front ends. Split out from api.py so web.py can reuse it without a
 circular import (api.py mounts web.py's routers).
 """
+from pathlib import Path
+
 from fastapi import HTTPException
 
 from . import cancel, collections as collections_mod, db, question_kind, retrieval
@@ -41,6 +43,13 @@ def withheld_reason(collection) -> str | None:
     answered queries. `app/licensing.py` is THE resolution; this only
     reads it.
     """
+    # NO MANIFEST YET, in a process that makes none (the web,
+    # `db.never_make_manifests`, München 2026-12-16): a sister being made is
+    # left out and said so, never opened as an empty manifest. A process
+    # that makes manifests (the worker, the CLI) makes it, as before
+    if not db.makes_manifests() and not Path(collection.manifest_path).exists():
+        return ("being made: no manifest yet (a sister's make carries one in, or the worker makes "
+                "it when it holds the collection)")
     from . import licensing
     try:
         if licensing.state_for(collection) == licensing.MISSING:

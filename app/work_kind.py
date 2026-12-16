@@ -185,4 +185,7 @@ def add_left(total: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
     by = total.setdefault("by_basis", {})
     for why, n in one["by_basis"].items():
         by[why] = by.get(why, 0) + n
+    for name in one.get("not_applied") or ():
+        if name not in total.setdefault("not_applied", []):
+            total["not_applied"].append(name)
     return total

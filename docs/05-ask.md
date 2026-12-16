@@ -710,7 +710,7 @@ out every literary work — a novel, a poem, a play, a tale retold, as its
 own record states it (a Gutenberg record's headings, category and class,
 kept beside it as `work_kind`) — and keeps a work of opinion or belief,
 attributed; `literature` keeps the literary works alone; `all` is every
-result. A collection whose records carry no kind counts as facts. What a
+result. A collection whose records carry no kind is never thinned by a kind, facts or literature: the kind does not apply to it, and the result names it (*amended 2026-12-16*, operator, "A": "Facts or fiction do not apply to some collections, like those about artistic artefacts"; a literature search emptied the Met). What a
 kind leaves out goes BEFORE the fusion and the rerank, leg by leg, each leg
 then cut back to its depth in records. Where a kind may thin a collection's
 legs, its text legs are fetched twice as deep up front (an exact top-k keeps
@@ -724,6 +724,20 @@ in one short call, after the language plan and beside the legs (2 s from its sta
 question): unsure or no answer in time is `all`, never a silent narrowing.
 It is a filter, the reader's to see and undo (§5.6, WEIGHTS (4)): the Ask
 page shows it and one tap re-runs the question with another kind.
+*Amended 2026-12-16* (operator: "In the query by default search for both
+facts and fiction, unless specified otherwise. Remove the buttons for facts
+and fiction, just add a tag to the results"). `auto` narrows only a question
+that itself asks for one kind ("novels about…", "no novels"); a question
+about a work ("what happens at the end of Moby Dick") searches both. The
+page has no kind buttons: a narrowed search is said in one chip, and each
+result carries a tag from its own record — `fiction` (a literary work),
+`opinion` (a work of opinion or belief) — with the basis in its title. A
+result whose record says neither carries its SOURCE's genre instead
+(*amended 2026-12-16*, operator: "Use source-genre tags for the facts
+label"): `encyclopedia`, `research`, `law`, `artwork` or `data`, from its
+collection's plugin (app/retrieval.py `SOURCE_GENRE`) — what the source
+is, never "fact"; a plugin of mixed works (gutenberg, a deposit) has none. The first three results that are
+literary works carry `around` whatever the kind.
 *Amended 2026-11-28* (the 9B's judged set: a question about Manzoni's ode
 was answered from one chunk of it). In a `literature` search the first three
 results carry `around`: their passage with the passage before and after it,

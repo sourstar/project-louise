@@ -420,7 +420,7 @@ def reader_language(question: str, answer_lang: str | None = None) -> str | None
     return query_language.guess(question, query_language.guessable())
 
 
-def language_rule(lang: str | None) -> str:
+def language_rule(lang: str | None, default_lang: str | None = None) -> str:
     """The system prompt's last sentence. NAMED, never a bare code (llm.py
     LANGUAGE_NAMES: a code alone is echoed back). Measured 2026-11-03 on
     the chat benchmark before it: after English tool results Qwen3-8B
@@ -428,8 +428,14 @@ def language_rule(lang: str | None) -> str:
     (German 0 of 10, French 0 of 10)."""
     from app import llm
     if lang is None:
+        # a question written in no language — a name alone — is answered in
+        # the reader's default, never in the name's country's (2026-12-16)
+        from app import language_plan
+        name = llm.language_phrase(language_plan.answer_default(default_lang))
         return (" Write your whole answer in the language the question is written in, whatever "
-                "language the tool results are in.")
+                "language the tool results are in. A question that is only a name or names (a person, "
+                f"a place, a work), with no word of any language, is written in no language: write that "
+                f"answer in {name}, never in the language of the name's country.")
     return (f" Write your whole answer in {llm.language_phrase(lang)}, whatever language the "
             f"question or the tool results are in.")
 
@@ -524,7 +530,8 @@ def ask(question: str, *, speed: bool = False, **kwargs: Any) -> dict[str, Any]:
 def _ask(question: str, *, collections: list[str] | None = None, history: list[dict[str, Any]] | None = None,
          call: Callable[[str, dict[str, Any]], Any] | None = None, model=None,
          max_rounds: int = MAX_ROUNDS, answer_lang: str | None = None,
-         passages: bool = False, speed: bool = False) -> dict[str, Any]:
+         passages: bool = False, speed: bool = False,
+         default_lang: str | None = None) -> dict[str, Any]:
     """One question through the loop: `{answer, sources, cited, cited_unknown,
     turns: [{tool, arguments, by, result, error, seconds}], rounds,
     exhausted, model_s}`. `model(messages, tools) -> (content,
@@ -557,7 +564,7 @@ def _ask(question: str, *, collections: list[str] | None = None, history: list[d
         system += (f" Search only these collections unless the question says otherwise: {', '.join(collections)}; "
                    f"pass them as `collections`.")
     lang = reader_language(question, answer_lang)
-    last_rule = language_rule(lang)
+    last_rule = language_rule(lang, default_lang)
     system += last_rule
     past = [{"role": m["role"], "content": m["content"]} for m in history or []
             if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]

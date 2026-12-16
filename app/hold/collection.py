@@ -296,11 +296,19 @@ def unreadable() -> dict[str, str]:
     return dict(_UNREADABLE)
 
 
-def resolve(root: Path, ref: str) -> tuple[str, Codex]:
+def resolve(root: Path, ref: str, *, exact: bool = False) -> tuple[str, Codex]:
     """07 §7.7's four forms, in this order: a full collection id with or
     without its prefix; a unique prefix of at least 12 hex characters; a
     local name; a lineage id, which resolves to the leading daughter held
     here. Ambiguity is exit 2, naming the candidates.
+
+    `exact`: the first three forms only — what every command that removes
+    or overwrites resolves by (07 §7.7, amended 2026-12-16): `hold
+    collection forget wikipedia`, run while a cut forget had left
+    wikipedia's Codex unreadable, resolved "wikipedia" by the name a page
+    shows and removed wikipedia.next (499 GB of vectors, restored from
+    snapshots). A name that is neither is refused, naming the collection
+    the looser forms would have chosen.
 
     Returns `(name, codex)` — the caller almost always needs both, since
     the name is where the SHARD and the state directory live.
@@ -308,16 +316,16 @@ def resolve(root: Path, ref: str) -> tuple[str, Codex]:
     held = _held(root)
     if not held:
         raise CodexError(f"no collections under {root}")
-    return resolve_in(root, held, ref)
+    return resolve_in(root, held, ref, exact=exact)
 
 
-def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
+def resolve_in(root: Path, held: list, ref: str, *, exact: bool = False) -> tuple[str, Codex]:
     """`resolve` among `held` alone (`(name, codex)` pairs): what a reader
     route may see (`collections.resolve_seen`, 07 §7.8 `hidden`), refused in
     the same words as a name nothing holds."""
-    exact = [(n, c) for n, c in held if c.collection_id == _normalise(ref)]
-    if exact:
-        return exact[0]
+    by_id = [(n, c) for n, c in held if c.collection_id == _normalise(ref)]
+    if by_id:
+        return by_id[0]
 
     bare = ref[7:] if ref.startswith("sha256:") else ref
     if len(bare) >= 12 and all(ch in "0123456789abcdef" for ch in bare):
@@ -332,6 +340,9 @@ def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
     by_name = [(n, c) for n, c in held if n == ref]
     if by_name:
         return by_name[0]
+
+    if exact:
+        raise CodexError(_not_exact(root, held, ref))
 
     res = resolver(root)
     lineage = [(n, c) for n, c in held
@@ -355,6 +366,26 @@ def resolve_in(root: Path, held: list, ref: str) -> tuple[str, Codex]:
     raise CodexError(f"no collection {ref!r} under {root}; it is not an id, a "
                      f"12-character prefix, a name held here, a lineage, or the name "
                      f"a page shows")
+
+
+#: what `exact` refuses, and why — the words every writer's refusal carries
+EXACT_FORMS = ("a full collection id, a unique prefix of at least 12 hex characters, or a local name "
+               "held here — a command that removes or overwrites never resolves the name a page "
+               "shows or a lineage (07 §7.7)")
+
+
+def _not_exact(root: Path, held: list, ref: str) -> str:
+    """The refusal of `exact`: what `ref` is not, and the collection the
+    looser forms would have chosen, so the operator can give its local name
+    on purpose. Never raises."""
+    loose = None
+    try:
+        loose = resolve_in(root, held, ref)[0]
+    except Exception:   # noqa: BLE001 — nothing names it: the plain refusal
+        pass
+    said = (f"; {ref!r} is how {loose!r} is shown or its lineage — give `{loose}` if that is the "
+            f"collection meant" if loose else "")
+    return f"no collection {ref!r} under {root} by {EXACT_FORMS}{said}"
 
 
 def _by_display_name(held, ref: str) -> list:
@@ -381,12 +412,12 @@ def _by_display_name(held, ref: str) -> list:
     return [(n, c) for n, c in held if n in keys]
 
 
-def read(root: Path, ref: str) -> Codex:
-    return resolve(root, ref)[1]
+def read(root: Path, ref: str, *, exact: bool = False) -> Codex:
+    return resolve(root, ref, exact=exact)[1]
 
 
-def name_of(root: Path, ref: str) -> str:
-    return resolve(root, ref)[0]
+def name_of(root: Path, ref: str, *, exact: bool = False) -> str:
+    return resolve(root, ref, exact=exact)[0]
 
 
 def where_now(root: Path, name: str, collection_id: str) -> str | None:

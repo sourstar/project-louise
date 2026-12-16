@@ -1343,6 +1343,80 @@ def test_the_pooled_origin_check_crosses_real_processes(checkable, corpus_dir, m
         parallel.shutdown()
 
 
+def _units_of(kind: str, n: int):
+    """`origin_unit`s for the parallel test: several units in two groups, a
+    bound that takes some of them; one unit heavier than the bound."""
+    import zlib
+    from app.plugin_io import OriginReads
+    if kind == "heavy":
+        return lambda locator: ("the-one-dump", (chk.ORIGIN_BYTES * n) // 2)
+
+    def unit(locator):                    # each record its own unit: two fit the bound
+        return OriginReads(locator.partition("#")[0], chk.ORIGIN_BYTES // 2 - 1, (),
+                           ("dump", f"g{zlib.crc32(locator.encode()) % 2}"))
+    return unit
+
+
+@pytest.mark.parametrize("kind", ["bounded", "heavy"])
+def test_records_vs_origin_on_every_core_gives_the_one_process_outcome(
+        checkable, corpus_dir, monkeypatch, kind):
+    """München's py-spy, 2026-12-16: `hold check wikidata` ran at 100 % of
+    ONE core for 50+ min, `json.loads` of every sampled record in each of
+    three passes (CLAUDE.md, "a pass that runs in one process is a defect").
+    The passes read the parts' frames in spawned processes; the outcome, the
+    records compared and their order are the one-process pass's — units
+    taken by the bound with their groups, and a unit compared in part."""
+    from app import config, louise, parallel
+    root, snapshot, codex = checkable
+    reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
+    n = len([r for r in _all_records(root, snapshot) if r.get("origin")])
+    passes: list[str] = []
+    real = parallel.each_part
+    monkeypatch.setattr(parallel, "each_part",
+                        lambda fn, tasks, **k: (passes.append(fn.__name__), real(fn, tasks, **k))[1])
+
+    def run(processes):
+        monkeypatch.setattr(config, "PARSE_PROCESSES", processes)
+        asked: list[str] = []
+        o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
+                 reparse=lambda uid, loc: (asked.append(uid), reparse(uid, loc))[1],
+                 origin_unit=_units_of(kind, n)).outcome("records-vs-origin")
+        return (o.result, o.detail, o.why), asked
+
+    one, asked_one = run(1)
+    passes.clear()
+    every, asked_every = run(3)
+    assert one[0] == chk.PASS, one[2]
+    assert 0 < len(asked_one) < n, "the bound took some records and left others"
+    assert every == one and asked_every == asked_one
+    assert {"_origins_part", "_lines_part"} <= set(passes)
+    assert ("_uids_part" in passes) == (kind == "heavy")
+
+
+def test_records_vs_origin_decodes_only_the_records_it_compares(checkable, corpus_dir, monkeypatch):
+    """No part is decoded whole for its locators: a record not compared is
+    never `json.loads`ed — the frames are scanned for uid and origin alone
+    (`pack_records.line_origin`) — and each compared record is decoded once."""
+    from app import louise
+    from app.pack import records as pack_records
+    root, snapshot, codex = checkable
+    reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
+    n = len([r for r in _all_records(root, snapshot) if r.get("origin")])
+    monkeypatch.setattr(pack_records, "iter_records",
+                        lambda *a, **k: pytest.fail("a part decoded whole"))
+    import sys
+    canon: list[int] = []                 # the check's own, not the re-parse's
+    real = pack_records.canonical_line
+    monkeypatch.setattr(pack_records, "canonical_line", lambda r, **k: (
+        sys._getframe(1).f_code.co_name == "_lines_part" and canon.append(1), real(r, **k))[1])
+    asked: list[str] = []
+    o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
+             reparse=lambda uid, loc: (asked.append(uid), reparse(uid, loc))[1],
+             origin_unit=_units_of("heavy", n)).outcome("records-vs-origin")
+    assert o.result == chk.PASS and o.detail["compared"] == 2 == len(asked)
+    assert len(canon) == 2, "only the two compared were decoded"
+
+
 def test_a_unit_heavier_than_the_bound_is_compared_in_part_by_the_seed(checkable, corpus_dir):
     """03 §3.2, amended 2026-11-01 (operator, RULE 1): wikidata's every record
     points into its one dump file, so its check re-parsed all 3.7 M sampled

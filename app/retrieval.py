@@ -1479,6 +1479,22 @@ def _legs_withheld(collection, partial: dict) -> list[dict]:
 #: own categories — what a work IS, not what it is about
 CLASSIFIED_PLUGINS = frozenset({"gutenberg"})
 
+#: WHAT KIND OF SOURCE a hit comes from, its tag on the page (operator,
+#: 2026-12-16: source-genre tags for the facts label, option A of "fact" /
+#: genre / none). A word for the SOURCE, never a verdict on the text: no
+#: record states "this is a fact", so no page says it; what a collection IS
+#: — an encyclopedia, research papers, law, artworks, structured data — its
+#: plugin states once, for every record it holds. A plugin missing here
+#: (a library of mixed works, a person's own deposit) has no genre tag: a
+#: gutenberg work is tagged by its own record (`work_verdict`) or not at all.
+SOURCE_GENRE = {
+    "wikipedia": "encyclopedia",
+    "pubmed": "research",
+    "eurlex": "law", "normattiva": "law", "neuris": "law", "legi": "law",
+    "met": "artwork", "louvre": "artwork",
+    "wikidata": "data",
+}
+
 
 def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
     """Attaches title/authors/lang to each hit and, in 'lazy' embed_mode,
@@ -1511,8 +1527,11 @@ def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
                 verdict = work_verdict(one)
                 if verdict:
                     one["work"] = verdict
+    genre = SOURCE_GENRE.get(collection.plugin)
     for h in hits:
         h.update(meta.get(h["book_id"], {}))
+        if genre:
+            h["genre"] = genre
         h.pop("rrf", None)
         h.pop(MATCHED, None)        # the search's own bookkeeping, never a field
         h.pop(HEAD, None)
@@ -1856,9 +1875,13 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
     # enqueues nothing.
     cancel.checkpoint()
     _attach_metadata_and_enqueue(con, collection, final)
-    if kind == "literature":
+    # read around by what the work IS (operator, 2026-12-16: both kinds by
+    # default), and every one of the first three under a literature search
+    around = [h for h in final[:AROUND_HITS]
+              if kind == "literature" or (h.get("work") or {}).get("kind") == LITERARY_WORK]
+    if around:
         t_around = time.time()
-        _attach_around(con, collection, final[:AROUND_HITS])
+        _attach_around(con, collection, around)
         timings["around"] = round((time.time() - t_around) * 1000, 1)
 
     timings["total"] = round((time.time() - t_total) * 1000, 1)
@@ -1953,12 +1976,14 @@ def _legs_of_kind(con, collection, kind: str, lists: list[list[dict]], catalog_h
         return lists, catalog_hits, left
     seen = fuse(lists)[:want]
     if not work_kind_mod.classified(collection):
-        if kind == "facts":
-            return lists, catalog_hits, left
-        n = len({h.get("book_id") for h in seen})
-        if n:
-            left = {"count": n, "by_basis": {"no literary works in this collection": n}}
-        return [[] for _ in lists], [], left
+        # FACTS OR LITERATURE DOES NOT APPLY HERE (operator, 2026-12-16, "A":
+        # "Facts or fiction do not apply to some collections, like those about
+        # artistic artefacts"): records that carry no kind are never thinned,
+        # under either kind — a literature search emptied the Met's paintings
+        # as "no literary works". The page names the collections it did not
+        # apply to (`not_applied`).
+        left["not_applied"] = [collection.name]
+        return lists, catalog_hits, left
     pool = [h for lst in lists for h in lst] + list(catalog_hits)
     kinds = work_kind_mod.kinds_of(con, collection, (h["book_id"] for h in pool if h.get("book_id") is not None))
 
@@ -2316,13 +2341,20 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     cancel.checkpoint()
     # THE FIRST THREE OF THE WHOLE LIST read around, never each collection's
     # first three (architecture's read of 0536b5da, 1)
-    first = {id(h) for h in final[:AROUND_HITS]} if result_kind_is_literature(kind) else set()
+    # A WORK IS READ AROUND BY WHAT IT IS, not by the search's kind: with both
+    # kinds searched by default (operator, 2026-12-16), "what happens at the
+    # end of Moby Dick" narrows nothing, and the novel among the first three
+    # is still read with its neighbours (#87). A literature search reads its
+    # first three as before
+    literature = result_kind_is_literature(kind)
+    first = {id(h) for h in final[:AROUND_HITS]}
     around_ms = 0.0
     for name, hits in by_collection.items():
         collection = collection_by_name[name]
         con = cancel.watch(db.connect(collection))
         _attach_metadata_and_enqueue(con, collection, hits)
-        mine = [h for h in hits if id(h) in first]
+        mine = [h for h in hits if id(h) in first
+                and (literature or (h.get("work") or {}).get("kind") == LITERARY_WORK)]
         if mine:
             t_around = time.time()
             _attach_around(con, collection, mine)
@@ -2646,6 +2678,10 @@ def _work_kind(subjects: list[str], categories: list[str], classes: list[str]) -
     return None
 
 
+#: `work_verdict`'s kind of a literary work, the page's "fiction" tag
+LITERARY_WORK = "a literary work"
+
+
 def work_verdict(h: dict) -> dict | None:
     """What a hit's own record states its work is — {"kind", "basis"} — for
     the page, the answer's sources and its PDF; None where it states neither
@@ -2742,10 +2778,14 @@ def answer_hits_shown(hits: list[dict], budget: int = ANSWER_SOURCE_CHARS) -> in
 
 
 def build_answer_messages(query: str, result: dict, answer_lang: str | None = None, *,
-                          source_chars: int = ANSWER_SOURCE_CHARS) -> list[dict]:
+                          source_chars: int = ANSWER_SOURCE_CHARS,
+                          default_lang: str | None = None) -> list[dict]:
     """`answer_lang` (an ISO code, STATUS 5j "show results in"): the model
     answers in that language directly — cheaper than translating the
     answer afterwards, and the [n] citations stay aligned.
+
+    `default_lang`: the reader's language for a question written in no
+    language (`language_plan.answer_default`, operator 2026-12-16).
 
     A hit's `reading` (app/historical.py `prepare`, the reader's Quality):
     what its head says of an older stage of its language; with one, the
@@ -2810,7 +2850,21 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
                    f"whatever language the sources are in.")
         after = f"Write the answer in {name}, not in the language of the sources."
     else:
-        after = "Write the answer in the language of the question above, not in the language of the sources."
+        # A QUESTION WRITTEN IN NO LANGUAGE (operator, 2026-12-16: "a query
+        # with only the name of a painter cannot decide the language of the
+        # summary using the painter's nationality"): the question's language
+        # was not told — a name alone, or a short question the guess cannot
+        # place with the reading unavailable. The model still answers in the
+        # question's language where it has one ("quadri di Caravaggio"), and
+        # a name alone is answered in the reader's default, named.
+        from . import language_plan, llm
+        name = llm.language_phrase(language_plan.answer_default(default_lang))
+        system += (f" Write your whole answer in the language the question is written in, whatever "
+                   f"language the sources are in. A question that is only a name or names (a person, a "
+                   f"place, a work), with no word of any language, is written in no language: write that "
+                   f"answer in {name}, never in the language of the name's country.")
+        after = (f"Write the answer in the language of the question above, not in the language of the "
+                 f"sources; if the question is only a name, write it in {name}.")
     system += THINK_OFF
     # after the sources and the question; the citation reminder stays the very
     # last thing the model reads (2026-10-13: without it last, it stopped citing)
