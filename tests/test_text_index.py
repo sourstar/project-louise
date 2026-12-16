@@ -490,7 +490,7 @@ def test_unshare_takes_her_lock_only_and_is_routed(tmp_path, monkeypatch):
     from app.hold import lock as lock_mod
     root, [(a, _), (b, _)] = _discovered(tmp_path)
     _share(root, ["alpha", "beta"], "alpha")
-    monkeypatch.setattr(louise.col, "name_of", lambda r, n: n)
+    monkeypatch.setattr(louise.col, "name_of", lambda r, n, **kw: n)
     api_commands.resolve(["hold", "collection", "unshare"])      # routed: no Refused
 
     def held_by_another(lock_of, then):
@@ -775,7 +775,7 @@ def test_unshare_refused_names_node_pause(tmp_path, monkeypatch, capsys):
     from app.hold import lock as lock_mod
     root, [(a, _), (b, _)] = _discovered(tmp_path)
     _share(root, ["alpha", "beta"], "alpha")
-    monkeypatch.setattr(louise.col, "name_of", lambda r, n: n)
+    monkeypatch.setattr(louise.col, "name_of", lambda r, n, **kw: n)
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:

@@ -133,7 +133,7 @@ def _ns(fn, collection, **kw):
 def test_a_command_on_an_offline_collection_is_refused_but_its_state(node, monkeypatch):  # noqa: F811
     _, _, write = node
     write('state = "boxed"\n')
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     why = louise._locked_refusal(_ns(louise.cmd_vectors_build, "gutenberg"))
     assert why and "gutenberg is offline (boxed)" in why and "state gutenberg ready" in why
     for fn in (louise.cmd_collection_state, louise.cmd_collection_rename, louise.cmd_config_show):
@@ -143,7 +143,7 @@ def test_a_command_on_an_offline_collection_is_refused_but_its_state(node, monke
 def test_the_state_command(node, monkeypatch, capsys):  # noqa: F811
     _, path, write = node
     write()
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     assert louise.main(["hold", "collection", "state", "gutenberg", "shelved"]) == 0
     assert collections_mod._load_one(path).state == "shelved"
     assert louise.main(["hold", "collection", "state", "gutenberg", "ready"]) == 0
@@ -183,7 +183,7 @@ def test_lazy_without_apply_says_the_move_it_needs(node, monkeypatch, capsys):  
     root, path, write = node
     write()
     (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     _table_on(monkeypatch, "hot")
     assert louise.main(["hold", "collection", "state", "gutenberg", "lazy"]) == 0
     assert collections_mod._load_one(path).state == "lazy"
@@ -198,7 +198,7 @@ def test_apply_is_refused_unless_the_collection_is_paused(node, monkeypatch, cap
     write()
     (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
     before = path.read_text(encoding="utf-8")
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
     _table_on(monkeypatch, "hot")
     monkeypatch.setattr(node_state, "paused_collections", lambda *a, **k: set())
     monkeypatch.setattr(node_state, "worker_state", lambda *a, **k: "running")
@@ -213,8 +213,8 @@ def test_apply_moves_the_table_where_the_state_says(node, monkeypatch, capsys): 
     root, path, write = node
     write()
     (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
-    monkeypatch.setattr(louise.col, "resolve", lambda root, ref: (ref, None))
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref, **kw: ref)
+    monkeypatch.setattr(louise.col, "resolve", lambda root, ref, **kw: (ref, None))
     monkeypatch.setattr(louise, "_take_write_lock", lambda *a, **k: None)
     monkeypatch.setattr(rec, "_local_collection", lambda root, name, codex: None)
     _table_on(monkeypatch, "lazy")
