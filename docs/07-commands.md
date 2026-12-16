@@ -2781,6 +2781,10 @@ variable, a file, a log line or a message.
              extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
              # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
              # Below translate_share it is read as translate_share
+             answer_lang = "en"                         # the AI summary's language for a question
+             # written in NO language — a name alone ("Caravaggio"), never read as the language of the name's
+             # nation — where the reader chose none in the Ask page's settings; a question written in a language
+             # is answered in it (05 §5.6, added 2026-12-16)
              speed_rerank = {}                          # under the reader's SPEED,
              # a collection reranked by a model named here is reranked by the model it maps to, on the same server
              # and API, in that model's window of 2,048 tokens (05 §5.6, added 2026-12-13), e.g.

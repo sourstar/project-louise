@@ -1,7 +1,7 @@
 // The search's kind on the Ask page (docs/notes/fact-fiction-search.md;
-// operator, 2026-11-27): the page asks auto, the chip's tap runs the same
-// question again with the kind tapped — the search and the answer alike —
-// and a new question is auto again.
+// operator, 2026-12-16: "Remove the buttons for facts and fiction"): the page
+// always asks auto, for the search and the answer alike, and a narrowed kind
+// is said with no button to change it.
 //
 //   node ask_search_kind.js DIR   — run by tests/test_ask_search_kind_browser.py
 const fs = require('fs');
@@ -48,19 +48,15 @@ let n = 0;
   await page.goto('http://harness/ask');
   await page.evaluate(async () => { document.getElementById('q').value = 'Napoleon in Russia'; await search(); });
   check(started[0].search.kind === 'auto', '1. a question is searched auto', started[0].search);
-  check(await until(() => !!document.querySelector('#report #search-kind')), '1. the chip is above the answer box');
-  await page.evaluate(() => document.querySelector('#report .kind-tap[data-kind="literature"]').click());
-  for (let t = 0; t < 150 && started.length < 2; t++) await sleep(30);
-  check(started.length === 2, '2. a tap runs the question again', started.length);
-  check(started[1] && started[1].search.kind === 'literature' && started[1].search.query === 'Napoleon in Russia',
-        '2. with the kind tapped', started[1] && started[1].search);
-  await until(() => !!document.querySelector('#report #search-kind'));
+  check(await until(() => !!document.querySelector('#report #search-kind')), '1. a narrowed kind is said above the answer box');
+  check(await page.evaluate(() => !document.querySelector('#report .kind-tap, #report #search-kind button')),
+        '2. no button changes the kind (operator, 2026-12-16)');
   await page.evaluate(async () => { await ask(); });
   const answer = started.find(b => b.kind === 'answer');
-  check(answer && answer.answer.kind === 'literature', '3. the answer is searched with the same kind', answer && answer.answer);
+  check(answer && answer.answer.kind === 'auto', '3. the answer is searched auto as well', answer && answer.answer);
   await page.evaluate(async () => { document.getElementById('q').value = 'whales'; await search(); });
   const last = started[started.length - 1];
-  check(last.kind === 'search' && last.search.kind === 'auto', '4. a new question is auto again', last.search);
+  check(last.kind === 'search' && last.search.kind === 'auto', '4. a new question is auto', last.search);
   check(errors.length === 0, 'no page errors', errors);
   await h.close();
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');

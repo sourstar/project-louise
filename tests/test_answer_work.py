@@ -262,7 +262,7 @@ def test_the_reader_sees_the_verdict_beside_the_source_as_the_model_was_told_it(
     from app import web
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(
         result={"hits": [hit], "catalog": [], "facts": [], "timings": {}})
-    assert 'data-work' in html and "a literary work · by its subject headings" in html
+    assert 'data-work="fiction"' in html and "a literary work · by its subject headings" in html
     assert ask_pdf._work_shown(hit) == "a literary work · by its subject headings"
     doc = ask_pdf.AskPdf(question="q", answer="[1]", references=[ask_pdf.PdfReference(
         n=1, title="War and Peace", work="a literary work · by its subject headings")])

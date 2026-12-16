@@ -499,6 +499,13 @@ def _wake_default() -> str:
     return voice_wake.DEFAULT_NAME
 
 
+def _answer_default() -> str:
+    """`[ask] answer_lang`: the summary's language for a question written in
+    no language, where the reader chose none (app/language_plan.py)."""
+    from . import language_plan
+    return language_plan.answer_default()
+
+
 def _speaker_offered(request: Request) -> bool:
     """Whether Settings offers the reader a voiceprint: a speaker model named,
     a microphone offered, and the reader's own account (consent is theirs)."""
@@ -527,6 +534,9 @@ def ask_page(request: Request):
         # names a model and the page has a microphone (app/speaker.py)
         "speaker_offered": _speaker_offered(request),
         "result_languages": RESULT_LANGUAGES,
+        # the summary's language for a question written in no language, where
+        # the reader chose none (`[ask] answer_lang`, operator 2026-12-16)
+        "answer_default": _answer_default(),
         "default_results": retrieval.DEFAULT_RESULTS,
         "default_rerank_depth": retrieval.RERANK_TOP_N,
         "max_results": retrieval.MAX_RESULTS,

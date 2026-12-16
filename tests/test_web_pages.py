@@ -682,7 +682,8 @@ def test_the_answer_is_asked_in_the_chosen_language_not_translated_after():
     result = {"hits": [], "facts": [], "catalog": []}
     system = retrieval.build_answer_messages("q", result, answer_lang="it")[0]["content"]
     assert "ISO code 'it'" in system
-    assert "ISO code" not in retrieval.build_answer_messages("q", result)[0]["content"]
+    # none chosen: the question's own language, a name alone the node's default
+    assert "ISO code 'it'" not in retrieval.build_answer_messages("q", result)[0]["content"]
 
 
 def test_reader_opens_the_document_from_the_index_stores(client):
