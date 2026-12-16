@@ -1885,12 +1885,14 @@ def _legs_of_kind(con, collection, kind: str, lists: list[list[dict]], catalog_h
         return lists, catalog_hits, left
     seen = fuse(lists)[:want]
     if not work_kind_mod.classified(collection):
-        if kind == "facts":
-            return lists, catalog_hits, left
-        n = len({h.get("book_id") for h in seen})
-        if n:
-            left = {"count": n, "by_basis": {"no literary works in this collection": n}}
-        return [[] for _ in lists], [], left
+        # FACTS OR LITERATURE DOES NOT APPLY HERE (operator, 2026-12-16, "A":
+        # "Facts or fiction do not apply to some collections, like those about
+        # artistic artefacts"): records that carry no kind are never thinned,
+        # under either kind — a literature search emptied the Met's paintings
+        # as "no literary works". The page names the collections it did not
+        # apply to (`not_applied`).
+        left["not_applied"] = [collection.name]
+        return lists, catalog_hits, left
     pool = [h for lst in lists for h in lst] + list(catalog_hits)
     kinds = work_kind_mod.kinds_of(con, collection, (h["book_id"] for h in pool if h.get("book_id") is not None))
 

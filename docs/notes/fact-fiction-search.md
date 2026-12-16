@@ -26,7 +26,11 @@ but Wikipedia is a mixed bag, maybe an annotation could be added?"*
   author** as WORK_RULE already says (decision 2).
 - **A collection whose records carry no kind counts as facts** (decision
   3): EUR-Lex, the national laws, PubMed, deposits.
-  - It is left out of a literature search.
+  - *Amended 2026-12-16* (operator, "A": "Facts or fiction do not apply to
+    some collections, like those about artistic artefacts"): it is NOT left
+    out of a literature search. The kind does not apply to it under either
+    kind, and the result names it (`left_out.not_applied`). A literature
+    search had emptied the Met and the Louvre as "no literary works".
   - Wikipedia is the exception below.
 
 ## 2. Wikipedia: an annotation, from Wikidata

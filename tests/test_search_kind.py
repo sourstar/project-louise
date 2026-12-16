@@ -183,7 +183,7 @@ def test_the_catalogue_matches_are_filtered_and_counted(searched, monkeypatch):
     assert out["left_out"]["count"] == 2
 
 
-def test_federated_a_collection_without_kinds_is_facts(isolated_config, monkeypatch, tmp_path, searched):
+def test_federated_a_collection_without_kinds_is_never_thinned(isolated_config, monkeypatch, tmp_path, searched):
     c, con, seen = searched
     from app import collections as collections_mod, db
     other = collections_mod.Collection(name="eurlex", plugin="eurlex", profile=None, embed_mode_default=None,
@@ -195,10 +195,14 @@ def test_federated_a_collection_without_kinds_is_facts(isolated_config, monkeypa
     got = {(h["source_collection"], h["book_id"]) for h in facts["hits"]}
     assert ("eurlex", 2600) in got and ("gutenberg", 2600) not in got and ("gutenberg", 5) in got
     assert facts["left_out"]["count"] == 2 and facts["kind_applied"] == "facts"
+    assert facts["left_out"]["not_applied"] == ["eurlex"]
     lit = retrieval.federated_search([c, other], "Napoleon", k=200, mode="fts", translate=False, kind="literature")
-    assert {h["source_collection"] for h in lit["hits"]} == {"gutenberg"}
-    # what the federation's cut leaves of its list for the reranker: max(budget 40, depth 50)
-    assert lit["left_out"]["by_basis"]["no literary works in this collection"] == 50
+    # facts or literature does not apply to a collection whose records carry no
+    # kind (operator, 2026-12-16, "A": the Met's paintings vanished): never
+    # thinned, under either kind, and named
+    assert ("eurlex", 2600) in {(h["source_collection"], h["book_id"]) for h in lit["hits"]}
+    assert "no literary works in this collection" not in lit["left_out"]["by_basis"]
+    assert lit["left_out"]["not_applied"] == ["eurlex"]
 
 
 # ---- the question's kind: one short call, bounded, cached --------------------
