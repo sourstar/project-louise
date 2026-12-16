@@ -61,6 +61,17 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    München 2026-12-16). Each pause waits for the worker to let go. Then the same `hold embedder
    check` again, then `louise node resume <collection>` for each. On 771df3f8b1a0 the Nemotron gate
    skipped 7 of 14 this way (München, 2026-12-16).
+   **A CPU twin's own qualification** (operator, 2026-12-16, choice A) runs under the same pause:
+   `tools/vega_repro_check.py` per twin, one at a time, each exiting 0 (self-reproducibility is the
+   qualification). `hold embedder cpu-reference <collection> --compare` shows how far the new twin
+   is from the references already stored, and its bound is the space's own line: 0.991 for a 4-bit
+   space (`embedder.FOUR_BIT_LINE`), 0.999 otherwise. The stored references STAY; none is remade
+   with `--again` because the twin's engine changed. A gate reads them by the space's key. A remade
+   one would move every later gate of that space, and gutenberg's card run sits 0.0002 above its
+   line. On 771df3f8b1a0 (llama.cpp `7c02357`, against ea2417d91dcc's November master; both run the
+   `zen4` variant, by the Rss of each `libggml-cpu-*.so` text mapping in `/proc/<pid>/smaps`) every
+   twin changed bytes: bge-m3 F16 worst 0.999995, MedCPT-query 0.99999975, Qwen3-4B Q4_K_M
+   document 0.998932 and query 0.998196, all inside their lines (München, 2026-12-16).
 1. The new engine passes its gate, per collection and role, through the live
    packages: `hold embedder check` (as localai-bugs.md P6's gates did) — GPU
    SELF bit-exactness (three fresh loads, both orders, the contribution's
