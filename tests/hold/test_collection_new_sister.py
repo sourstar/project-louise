@@ -107,6 +107,27 @@ def test_a_sister_is_derived_into_the_held_space_and_carries_records_index_and_n
     assert card["order"] == [("cpu-reference", "sis"), ("gate", "sis")]
 
 
+def test_no_gate_stops_after_the_cpu_reference_and_the_next_new_gates(pair, card, capsys):
+    """Operator, 2026-12-16: a CPU twin is qualified at night beside
+    embedding, a new engine's card gate with the node acquire-only.
+    `--no-gate` ends `new` after its cpu-reference (recorded, the gate not);
+    the next `new` takes the reference again and gates."""
+    from app import node_state
+    from app.hold import workflow as wf
+    root, old, _ = pair
+    _ready(root, old, card)
+    assert _new(root, "--no-gate") == 0
+    assert card["order"] == [("cpu-reference", "sis")], "no gate"
+    assert "stopped after cpu-reference (--no-gate)" in capsys.readouterr().err
+    steps = json.loads(wf.progress_path("sis").read_text())["steps"]
+    assert "cpu-reference" in steps and "gate" not in steps
+    assert "sis" not in node_state.paused_collections(), "resumed, as after a gate"
+    card["order"].clear()
+    assert _new(root) == 0
+    assert card["order"] == [("cpu-reference", "sis"), ("gate", "sis")]
+    assert "gate" in json.loads(wf.progress_path("sis").read_text())["steps"]
+
+
 def test_the_dry_run_names_case_j_and_makes_nothing(pair, card, capsys):
     root, old, _ = pair
     _ready(root, old, card)

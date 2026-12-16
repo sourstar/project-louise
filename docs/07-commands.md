@@ -65,7 +65,7 @@ one.
 
 ```
 louise hold
-  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M]
+  collection  new <plugin> --recipe FILE --name N --encoder URL [--cpu-model T] [--api A] [--embed-model M] [--no-gate]
                                                                        A NEW COLLECTION, ONE WORKFLOW (operator, 2026-11-06): case A of docs/notes/new-collection.md,
                                                                        its steps declared in app/hold/workflow.py, every input from the recipe: resolve (the recipe's
                                                                        ctx, cut, instruction, set, weights, engine; the CPU twin must state a CPU run of the weights);
@@ -74,7 +74,9 @@ louise hold
                                                                        store); tolerance (the recipe's must be the measured one); make; cpu-reference, INHERITED where the
                                                                        node's store holds the space's key, else made once for the node (operator, 2026-11-22; the CPU
                                                                        twin is the encoder's model with -cpu unless --cpu-model names it);
-                                                                       gate. Exit 0 only on a pass; embedding stays off. Kept: <collection>/state/calibration.json and
+                                                                       gate. Exit 0 only on a pass; embedding stays off. --no-gate (any form; operator, 2026-12-16: a CPU twin
+                                                                       qualified at night beside embedding, a new engine's card gate with the node acquire-only) stops
+                                                                       after cpu-reference, exit 0; `new` again with the same flags gates. Kept: <collection>/state/calibration.json and
                                                                        the run's progress, <LOUISE_ROOT>/state/new/<name>.json (run again: a done step is checked, not
                                                                        redone). A space.query.encoder is case B, refused until phase 3; the other cases: the note
               new <plugin> --recipe FILE --name N --re-create [--cpu-model T] [--sample N] [--encoder URL] [--api A] [--embed-model M] [--dry-run]

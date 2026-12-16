@@ -1274,6 +1274,15 @@ def _new_reference_and_gate(a, run, name: str, say) -> tuple[int, bool]:
         say(f"stopped at cpu-reference: it exited {rc}")
         return rc, True
     run.record("cpu-reference")
+    if getattr(a, "no_gate", False):
+        # THE TWIN AT NIGHT, THE CARD GATE PAUSED (operator, 2026-12-16): a
+        # CPU twin is qualified beside embedding, a new engine's card gate
+        # with the node acquire-only (approved-encoders.md, swap step 0).
+        # `--no-gate` ends here; the next `new` repeats cpu-reference from
+        # the store (no twin asked) and runs the gate
+        say(f"{name}: stopped after cpu-reference (--no-gate): the gate runs at the next "
+            f"`new` with the same flags, which takes the reference from the node's store")
+        return 0, True
     run.at("gate", "hold embedder check")
     with _sub_command():
         # her statement only: the embedder's run is judged against her
@@ -9672,6 +9681,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="its CPU twin (gpu_layers 0): the tolerance and the CPU reference (default: the "
                         "encoder's name with -cpu, held to a CPU run of the same weights)")
     p.add_argument("--platform-image", default=None)
+    p.add_argument("--no-gate", dest="no_gate", action="store_true",
+                   help="stop after the CPU reference: its twin is qualified beside embedding, the "
+                        "gate later with the node acquire-only (operator, 2026-12-16); run `new` again "
+                        "with the same flags for the gate")
     p.add_argument("--re-create", dest="re_create", action="store_true",
                    help="case F: re-create the collection held under --name (RULE 1): its parts, "
                         "manifest, index and vectors carried, then its name")
