@@ -539,7 +539,8 @@ class ReadProducer:
     def prepare(self, unit: Unit) -> Prep:
         from . import figures as figs_mod
         f = unit.fig
-        if dsc.figure_key(f) in self._faulted:
+        k = dsc.figure_key(f)
+        if k in self._faulted and dsc.stands(self._faulted[k], (self._gate or {}).get("run_id")):
             return Prep("faulted")
         if dsc.carry(self.corpus_root, f, self._method):
             return Prep("carried")
@@ -574,10 +575,12 @@ class ReadProducer:
             s["waiting_list"] = [e for e in s.get("waiting_list") or []
                                  if (e["uid"], e["figure"]) != key]
 
-    def _fault(self, unit: Unit, text: str, *, fragment: dict | None = None) -> None:
+    def _fault(self, unit: Unit, text: str, *, fragment: dict | None = None,
+               run_id: str | None = None) -> None:
         f = unit.fig
         entry = {"source": f.source_uid, "figure_sha256": f.figure_sha256, "snapshot": f.snapshot,
-                 "error": text, "at": _now(), **({"fragment": fragment} if fragment else {})}
+                 "error": text, "at": _now(), **({"fragment": fragment} if fragment else {}),
+                 **({"run_id": run_id} if run_id else {})}
         dsc.record_errors(read_run.errors_path(self.root, self.name), {dsc.figure_key(f): entry})
         self._faulted[dsc.figure_key(f)] = entry
         s = self._progress()
@@ -642,13 +645,16 @@ class ReadProducer:
             # a fragment is not a reading (describer.read_batch's rule): a fault
             self._fault(unit, f"the reading stopped at the method's max_tokens "
                               f"({int(self._method['decoding']['max_tokens'])}): a fragment, not written",
-                        fragment=dsc.fragment_of(r.text))
+                        fragment=dsc.fragment_of(r.text), run_id=(self._gate or {}).get("run_id"))
             self._done(unit)
             return
         assert prep.prepared is not None
         n = step_source.native_id(f.source_uid, f.figure_sha256)
         dsc._write(self.corpus_root / step_source.reading_path(n),
                    dsc.reading_file(f, prep.data, prep.prepared, r, self._method))
+        k = dsc.figure_key(f)
+        if self._faulted.pop(k, None) is not None:       # a cut of another run, read whole now
+            dsc.record_errors(read_run.errors_path(self.root, self.name), {}, cleared=[k])
         s = self._progress()
         s["written"] = int(s.get("written") or 0) + 1
         self._turn["read"] += 1

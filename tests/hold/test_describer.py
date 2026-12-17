@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -250,6 +251,24 @@ def test_a_cut_fault_records_its_fragment_and_only_reads_it_again(tmp_path):
     again = d.read_batch(tmp_path / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
                          load_of=_load, errors_path=errors, again=True)
     assert again.written == 1 and d.read_errors(errors) == {}       # read, and its fault cleared
+
+
+def test_a_cut_of_another_run_is_read_again_and_a_bytes_fault_never():
+    """2026-12-17: the engine moved and 3 of 5 cut figures read whole."""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    f, _ = _fig()
+    errors = tmp / "errors.json"
+    k = d.figure_key(f)
+    cut = "the reading stopped at the method's max_tokens (2048): a fragment, not written"
+    d.record_errors(errors, {k: {"source": f.source_uid, "error": cut, "run_id": "sha256:" + "9" * 64}})
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: _answer("Whole.")))
+    r = d.read_batch(tmp / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
+                     load_of=_load, errors_path=errors)
+    assert r.written == 1 and d.read_errors(errors) == {}
+    assert d.stands({"error": "the figure does not decode: x"}, "sha256:" + "5" * 64)
+    assert not d.stands({"error": cut}, "sha256:" + "5" * 64)                # no run recorded: once more
 
 
 def test_a_refusal_is_written_as_a_result(tmp_path):
