@@ -185,18 +185,24 @@ def test_indexes_counts_what_a_box_deletes_and_no_link_target(tmp_path):
     assert archive.indexes(root, "c") == {"text": 10, "lance": 0}
 
 
-def test_an_offline_card_says_whether_it_seeds(client):  # noqa: F811
-    """The operator, 2026-12-17 ("compare the library card and the network
-    card"): boxed EUR-Lex5 seeded 52,258 torrents on the Network card while
-    no card said it was shared — offline still seeds as `share` says (07
-    §7.8, Q3). Said on its Archive card, read only (an offline collection
-    is not changed)."""
+def test_an_offline_card_switches_its_seeding(client):  # noqa: F811
+    """The operator, 2026-12-17: "Boxed collections can be seeded or not, it
+    shall be selectable in the archive tab" (boxed EUR-Lex5 seeded 52,258
+    torrents on the Network card while no card said so)."""
     from app import collection_file
     collection_file.set_values("gutenberg", {"share": "true"})
     assert _to(client, "shelved").status_code == 200
+    assert _to(client, "boxed").status_code == 200
     card = _archive_card(client.get("/admin/archive").text)
-    assert "data-share" in card and "still seeds what it holds" in card and "setShare(" not in card
-    assert _to(client, "online").status_code == 200
-    collection_file.set_values("gutenberg", {"share": "false"})
-    assert _to(client, "shelved").status_code == 200
-    assert "Not shared: it seeds nothing" in _archive_card(client.get("/admin/archive").text)
+    assert "data-share" in card and "setShare('gutenberg', this.checked)" in card and "checked" in card
+    r = client.post("/admin/library/gutenberg/share", json={"share": False})
+    assert r.status_code == 200, r.text
+    c = collections_mod.locked_by_name("gutenberg")
+    assert c.share is False and c.state == "boxed", "seeding off, and still boxed"
+    assert "it serves nothing" in _archive_card(client.get("/admin/archive").text)
+    assert client.post("/admin/library/gutenberg/share", json={"share": True}).status_code == 200
+    assert collections_mod.locked_by_name("gutenberg").share is True
+    # anything else is still refused while offline
+    import pytest as _pytest
+    with _pytest.raises(collection_file.SetRefused):
+        collection_file.set_values("gutenberg", {"embed": "all"})

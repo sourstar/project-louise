@@ -602,6 +602,10 @@ SETTABLE: dict[str, str] = {
 #: "It can only be renamed, exported or removed"): its lock, its state, and
 #: the name pages show
 LOCKED_SETTABLE = frozenset({"locked", "state", "title"})
+#: what an OFFLINE file takes besides (operator, 2026-12-17: "Boxed
+#: collections can be seeded or not, it shall be selectable in the archive
+#: tab"): whether it seeds — offline still seeds as `share` says (07 §7.8, Q3)
+OFFLINE_SETTABLE = LOCKED_SETTABLE | {"share"}
 #: `hold config show` prints the mode as `embed_mode`
 ALIASES = {"embed_mode": "embed"}
 _ENCODER_APIS = ("openai", "ollama", "vega")
@@ -761,7 +765,9 @@ def set_values(name: str, values: dict[str, str], *, dry_run: bool = False) -> d
     after = dataclasses.replace(c, locked=parsed.get("locked", c.locked),
                                 state=parsed.get("state", getattr(c, "state", None)))
     was, will = collections_mod.kept(c), collections_mod.kept(after)
-    if was and set(values) - LOCKED_SETTABLE and will:
+    takes = OFFLINE_SETTABLE if (collections_mod.is_offline_collection(c) and not c.locked
+                                 and collections_mod.is_offline_collection(after)) else LOCKED_SETTABLE
+    if was and set(values) - takes and will:
         # KEPT AS IT IS (07 §7.8 `locked`, `state`): its file changes only by
         # its lock box, its state and its shown name (the Library's rename…)
         # until it is served again — the same call may serve it and set more
