@@ -25,6 +25,9 @@ def _no_cooling_left():
         mgr._cool.pop(cellar.LISTING_KEY, None)
 
 
+URL = "https://cellar.test"
+
+
 def _setup(tmp_path, monkeypatch, years):
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
@@ -32,6 +35,10 @@ def _setup(tmp_path, monkeypatch, years):
     _statement(base / "datadump-it", "it")
     _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
     eurlex_dump._stamp(corpus, {"it": CREATED})
+    # the NO-YEAR window (cellar.NO_YEAR, F2) known whole now, empty: the
+    # windows these tests list are the years they name
+    cellar_listing.keep(URL,
+                        cellar.NO_YEAR, ("it",), 0, None, [], force=True, at=time.time())
     due = [RemoteFile(rel_path=cellar.rel_path("it", f"3{y}R0001"), mtime=None,
                       remote=cellar.encode(f"3{y}R0001", "it")) for y in years]
     return base, corpus, due
@@ -140,7 +147,7 @@ def test_a_stop_ends_every_listing_thread_within_a_second_and_resumes(tmp_path, 
     assert took < 3.0, f"stopped after {took:.1f} s"
     assert not [t for t in threading.enumerate() if t.name.startswith("cellar-listing")]
     cover = cellar_listing.coverage({("31970R0001", "it")}, {"it": 0.0}, "https://cellar.test")[1]
-    assert list(cover) == [(1970, "it")]
+    assert [k for k in cover if k[0] != cellar.NO_YEAR] == [(1970, "it")]
     asked.clear()
     monkeypatch.setattr(cellar, "sparql",
                         lambda c, b, q, *, what="", charge=None, **kw: (asked.append(what), [{"n": {"value": "0"}}])[1])
