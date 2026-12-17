@@ -2318,3 +2318,36 @@ def test_a_relayered_sisters_index_marks_ride_the_same_walk(pair, tmp_path):
     assert all(r["path"].startswith(f"{root}/bge/origin/") for r in rows)
     again = carry.share_origin(root, "old", "bge", also=also)
     assert again["also"] == {"marks": 0, "unindexed": 0}
+
+
+# ---- held figures no snapshot lists (München, 2026-12-17: louvre) -------------------
+# The Louvre's figures are origin-only: built and held beside each shard, never listed in a
+# snapshot. The seed copied the snapshot's parts alone, and the re-created louvre held no
+# figures/ — 36,635 FileNotFoundError in its figures embed, the 5.4 GB gone with the forget.
+
+def test_a_held_figures_container_no_snapshot_lists_is_carried_byte_for_byte(pair):
+    from app.hold import shard as shard_mod
+    root, _old, _new = pair
+    src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
+    assert not src.figures
+    first = src.shards[0]
+    path = shard_mod.figures_path(first.slice, first.n)
+    held = root / "old" / "shard" / path
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_bytes(b"plates held on this node, published by no snapshot" * 1000)
+    assert seed.unlisted_figures(root / "old" / "shard", src) == [(path, held.stat().st_size)]
+    out, _snap = _seeded(root)
+    got = root / "new" / "shard" / path
+    assert got.read_bytes() == held.read_bytes() and not os.path.samefile(got, held)
+    assert out["parts"]["copied"] == len(seed.parts_of(src)) + 1
+    again = seed.seed_shards(root, "new", "old", log=quiet)        # a rerun finds it in place
+    assert again["parts"]["copied"] == 0
+
+
+def test_no_held_container_carries_nothing_more(pair):
+    root, _old, _new = pair
+    src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
+    assert seed.unlisted_figures(root / "old" / "shard", src) == []
+    out, _snap = _seeded(root)
+    assert out["parts"]["copied"] == len(seed.parts_of(src))
+    assert not (root / "new" / "shard" / "figures").exists()

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.hold.codex import CodexError
 
 from app import collections as collections_mod, embeddings, figure_vectors as fv
 from app.hold import cpu_reference as files, describer, figure_embed as fe, figures as figs_mod
@@ -428,3 +429,25 @@ def test_the_placer_names_each_marker_s_chunk_by_the_ask_s_rule_and_the_first_ch
     assert first == chunks[0]["id"]
     figs, books = fe.figures_of([rec], Path("unused"), place=fe.placer(collection))
     assert books == {10} and [f.chunk for f in figs] == [want[0], want[1], want[2], first]
+
+
+# ---- a missing container stops the pass and faults nothing (München, 2026-12-17) ------
+# louvre's re-creation held no figures/: 36,635 FileNotFoundError were kept as faults, which every
+# later pass would skip while the figures' bytes stayed the same.
+
+def test_a_missing_container_stops_the_pass_and_faults_no_figure(part):
+    store, faults, asked = _Store(), {}, []
+    part.container.unlink()
+    with pytest.raises(CodexError, match="00000.fig.zst, which this SHARD does not hold"):
+        fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                 embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
+    assert faults == {} and asked == [] and not store.rows
+
+
+def test_a_fault_kept_for_a_missing_container_is_asked_again_once_it_is_back(part):
+    store, faults, asked = _Store(), {}, []
+    faults["g:1:f0"] = {"figure": _sha(part.red),
+                        "why": f"FileNotFoundError: [Errno 2] No such file or directory: '{part.container}'"}
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
+    assert "g:1:f0" in store.rows and "g:1:f0" not in faults and out.skipped_faults == 0

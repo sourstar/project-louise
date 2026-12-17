@@ -737,3 +737,35 @@ def test_the_chain_s_end_reload_keeps_the_voice_an_earlier_question_loaded(card,
     with model_use.not_work():
         model_evict.before_load(S, "stt-tdt")
     assert not got[-1]["protect"], "no chain: Louise's own load keeps today's rule"
+
+
+# ---- #240: a pass with the node stopped, no card to read (2026-12-17) ---------------
+# The Louvre's night step: the pass container had no GPU probe to ask, its refusal said "no room
+# made: the card cannot be read", and 12 idle models kept the card at 32.8 of 34.2 GB.
+
+def test_a_refusal_makes_room_from_the_runners_sizes_when_the_card_cannot_be_read(card, monkeypatch):
+    r = card({"vega-nemotron": 4_400, "louise-translate-madlad": 4_850}, extra_mib=23_000)
+    _used(vega_nemotron=1, louise_translate_madlad=9)       # the translator is the oldest use
+    monkeypatch.setattr(config, "GPU_PROBE_URL", "")        # no probe: the card unread
+    out = model_evict.room_for_refused(S, "louise-describe")
+    assert r.unloaded == ["louise-translate-madlad"] and out.fits
+    assert not any("cannot be read" in t for t in card.said)
+
+
+def test_a_refusal_with_the_card_unread_still_keeps_a_pin(card, monkeypatch):
+    r = card({"vega-nemotron": 4_400}, extra_mib=23_000)
+    _used(vega_nemotron=9)
+    monkeypatch.setattr(config, "GPU_PROBE_URL", "")
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-nemotron", "gate louvre.next figures (pid 1)") is True
+    out = model_evict.room_for_refused(S, "louise-describe")
+    assert not r.unloaded and not out.fits
+
+
+def test_a_load_with_the_card_unread_decides_nothing(card, monkeypatch):
+    """Before a refusal, nothing says the card is short: an unread card still unloads nothing."""
+    r = card({"louise-translate-madlad": 4_850}, extra_mib=23_000)
+    _used(louise_translate_madlad=9)
+    monkeypatch.setattr(config, "GPU_PROBE_URL", "")
+    out = model_evict.make_room(S, need=1 << 30, horizon=NOW, for_what="a load")
+    assert out.fits is None and out.why == "the card cannot be read" and not r.unloaded
