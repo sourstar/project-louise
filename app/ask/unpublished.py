@@ -6,7 +6,9 @@ A hit's pictures, its link to the object's page and the plates the figure
 route serves were read from the collection's published snapshot alone
 (`pictures._record`, `figures.figure_place`). A record indexed since that
 snapshot — the Met while it is still downloading, the Louvre's notices newer
-than its last snapshot — had none: no preview, no download, no link.
+than its last snapshot, every reading of a step-sister with no snapshot yet
+(louvre-described) — had none: no preview, no download, no link, no
+`described`.
 
 Here such a record is the one THIS NODE HOLDS: its manifest row's origin
 unit, parsed by the collection's own plugin (`plugin_io.canonical_doc`, the
@@ -93,6 +95,10 @@ def _parse(collection, row) -> dict[str, Any] | None:
         "title": doc.title or "",
         "creators": list(doc.creators or []),
         "extra": dict(doc.extra or {}),
+        # 09 §9.5's, as the records build computes it: what a step-sister's
+        # reading names as the content it read (`pictures.of_step`'s `stale`);
+        # without it every reading of an unpublished source read as stale
+        "content_hash": records_mod.content_hash(doc.title or "", [[n or "", b or ""] for n, b in doc.sections]),
         "figures": [f.as_record() for f in figures],
         "origin_gaps": records_mod.origin_gaps(getattr(doc, "origin_gaps", None)),
         "_hrefs": {f.sha256: f.href for f in figures if f.carried},
