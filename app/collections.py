@@ -86,6 +86,11 @@ class EmbedRecipe:
     # (`embeddings.figures_side`, RULE 2: determined, as the CPU twin's
     # `-cpu`). Only a space that declares `figures` ever sends it.
     figures_model: str | None = None
+    # The file's `figures_concurrency`: figure requests in flight at once on
+    # the figure load (operator, 2026-12-17, "A": three, the card busy a third
+    # of the time with one). Absent, `embeddings.FIGURES_LANES`. Not part of
+    # the space: the gate measures it as it measures `concurrency` (lanes).
+    figures_concurrency: int | None = None
     # The Codex's `space.query.instruction` (02 §2.4, 09 §9.3), prepended to
     # QUERIES only, never to documents: one model whose query side expects a
     # lead-in ("query: " for DAR-legal-it, "Instruct: …\nQuery: " for
@@ -195,6 +200,16 @@ class ModelKeys(ValueError):
 MIGRATE_HINT = ("tools/migrate_model_keys.py rewrites a file in place")
 
 
+def _figures_concurrency(raw: dict, where: str) -> int | None:
+    value = raw.get("figures_concurrency")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{where}: `figures_concurrency` is the number of figure requests in "
+                         f"flight at once, a whole number from 1, got {value!r}")
+    return value
+
+
 def _named_model(raw: dict, key: str, where: str) -> str:
     value = raw.get(key)
     if not isinstance(value, str) or not value:
@@ -287,6 +302,7 @@ def parse_recipe(raw: Any, *, where: str) -> EmbedRecipe | None:
         query_url=query_url,
         query_model=query_model,
         figures_model=figures_model,
+        figures_concurrency=_figures_concurrency(raw, where),
         concurrency=max(1, int(raw.get("concurrency", 1))),
         batch=_batch(raw, where),
         stated=frozenset(k for k in ("batch", "concurrency") if k in raw),
