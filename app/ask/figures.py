@@ -342,21 +342,51 @@ def figure_place(collection: str, uid: str, hash_: str, *,
     if held is not None and licensing.state_for(held) == licensing.MISSING:
         raise FigureNotServed(403, f"{name}: its terms are not acknowledged; nothing of it is used (04 §4.4)")
     shard_tree = col.shard_dir_of(root, name)
-    got = record_of(shard_tree, seeder.cached_snapshot(shard_tree), uid, _order(codex))
-    if got is None:
-        raise FigureNotServed(404, f"{uid}: no record held")
-    record, shard = got
     try:
         want = fig.bare(hash_)
     except fig.FigureError:
         # a hash that is no hash names no figure: 404, as any other this record does not name (it was a 500)
         raise FigureNotServed(404, f"{uid} names no figure {str(hash_)[:20]!r}: not a sha256") from None
+    try:
+        snap = seeder.cached_snapshot(shard_tree)
+    except Exception:   # noqa: BLE001 — no snapshot: the record held, below
+        snap = None
+    got = record_of(shard_tree, snap, uid, _order(codex)) if snap is not None else None
+    if got is None:
+        # A RECORD INDEXED AFTER THE SNAPSHOT (app/ask/live.py; the operator,
+        # 2026-12-17): the one this node holds, its plate read from the origin
+        # unit by hash into a one-plate container kept as derived data
+        return _live_place(held, uid, want, shard_tree)
+    record, shard = got
     entry = next((e for e in record.get("figures") or [] if fig.bare(str(e["hash"])) == want), None)
     if entry is None:
         raise FigureNotServed(404, f"{uid} names no figure {want[:12]}…")
     if not entry.get("carried", True):
         raise FigureNotServed(404, f"{want[:12]}… is not carried by this collection: asking again never works")
     return fig.path_for(shard_tree, shard.slice, shard.n), want, entry, shard_tree
+
+
+def _live_place(collection, uid: str, want: str, shard_tree: Path) -> tuple[Path, str, dict, Path]:
+    """`figure_place`'s answer for a record the published snapshot does not
+    hold yet: the live record's entry and a one-plate container under the
+    preview store (app/ask/live.py). 404 where neither names the plate."""
+    from app.ask import live, preview
+    from app.hold import figures as fig
+    record = live.record(collection, uid) if collection is not None else None
+    if record is None:
+        raise FigureNotServed(404, f"{uid}: no record held")
+    entry = next((e for e in record.get("figures") or [] if fig.bare(str(e["hash"])) == want), None)
+    if entry is None:
+        raise FigureNotServed(404, f"{uid} names no figure {want[:12]}…")
+    if not entry.get("carried", True):
+        raise FigureNotServed(404, f"{want[:12]}… is not carried by this collection: asking again never works")
+    try:
+        path = live.plate(collection, uid, want, preview.store(shard_tree))
+    except Exception:   # noqa: BLE001 — an origin that does not give the plate: not held, said
+        path = None
+    if path is None:
+        raise FigureNotServed(404, f"{want[:12]}… is not held here yet")
+    return path, want, entry, shard_tree
 
 
 def figure_bytes(collection: str, uid: str, hash_: str, *, root: Path | None = None) -> tuple[bytes, str]:

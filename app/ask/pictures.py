@@ -328,16 +328,24 @@ def attach(result: dict[str, Any], *, root: Path | None = None, visible: set[str
 
 
 def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | None:
+    """The record `uid` of collection `name`: its line in the published
+    snapshot, else — a record indexed after it, a collection with no snapshot
+    yet — the one this node holds, parsed from its own corpus
+    (app/ask/live.py; the operator, 2026-12-17)."""
     from app.ask import figures as figures_mod
     from app.hold import collection as col
     from app.share import seeder
     tree = col.shard_dir_of(root, name)
     try:
         snap = seeder.cached_snapshot(tree)
-    except Exception:   # noqa: BLE001 — no snapshot: nothing to read
-        return None
-    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex))
-    return got[0] if got else None
+    except Exception:   # noqa: BLE001 — no snapshot: the record held, below
+        snap = None
+    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex)) if snap is not None else None
+    if got:
+        return got[0]
+    from app import collections as collections_mod
+    from app.ask import live
+    return live.record(collections_mod.by_name(name), uid)
 
 
 def attach_lists(lists: list[dict[str, Any]], source_of: dict[int, Any], *, root: Path | None = None,
