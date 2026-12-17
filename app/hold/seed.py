@@ -279,12 +279,90 @@ def _mismatch(rows: dict[tuple[str, int], dict], snap) -> list[str]:
     return out
 
 
-def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
+def part_record_dates(plugin: str, path: str) -> tuple[str | None, str | None]:
+    """One part's newest per-record cutoff date and the uid of its first
+    record with none, by THE BUILD'S OWN KEY (app/pack/cutoff.py
+    `record_key`, what `pack.build._newest_key` and `_first_undated` take
+    over the records a part holds) — streamed, one record at a time.
+    Module-level: `parallel.each_part` runs it in its children."""
+    from app.pack import cutoff as cutoff_mod
+    from app.pack.records import iter_records
+    newest: str | None = None
+    undated: str | None = None
+    for record in iter_records(Path(path)):
+        key = cutoff_mod.record_key(plugin, record)
+        if key is None:
+            if undated is None:
+                undated = str(record.get("uid"))
+        elif newest is None or key > newest:
+            newest = key
+    return newest, undated
+
+
+def _record_dates(plugin: str, dst_shard: Path, snap) -> tuple[str, str]:
+    """The two facts a build records about its records' dates (build.db
+    meta `newest_key`, `undated_uid`; 06 §6.2 record-date), computed over
+    the snapshot's parts in the build's order of parts, as the build folds
+    them: the newest key ("" for none dated) and the first record kept with
+    none ("" for none). A plugin with no per-record rule has neither."""
+    from app import parallel
+    from app.pack import cutoff as cutoff_mod
+    if plugin not in cutoff_mod.KEY_OF:
+        return "", ""
+    tasks = [(plugin, str(Path(dst_shard) / s.path))
+             for s in sorted(snap.shards, key=lambda s: (s.slice, s.n))]
+    newest, undated = "", ""
+    for n, u in parallel.each_part(part_record_dates, tasks):
+        if n is not None and n > newest:
+            newest = n
+        if u is not None and not undated:
+            undated = u
+    return newest, undated
+
+
+def _stamp_record_dates(db: Path, plugin: str, dst_shard: Path, snap, *, always: bool) -> str:
+    """A SEEDED BUILD SAYS HOW NEW ITS RECORDS ARE, as a build of them would
+    (München, 2026-12-17: gutenberg-nemo's re-create, its build database
+    seeded from one written before 2026-12-12, was refused by `snapshot
+    create` — "does not say how new its records are" — after 16 minutes of
+    seeding). RULE 1: the parts are the source snapshot's bytes, each
+    checked against its root, so their records are the ones a build wrote;
+    the facts are computed from those records with the build's own key,
+    never stamped from the snapshot's cut — a seed that ASSERTED the
+    records sit within a period's cutoff would pass a snapshot that holds
+    records past it. `snapshot create` then judges them as it judges a
+    build's. Recomputed on a fresh seed (`always`: a source built after
+    2026-12-12 folded in the parts it cut after the snapshot too); on a
+    database already seeded, only where absent."""
+    from app.pack import build as pack_build
+    con = sqlite3.connect(db, isolation_level=None)
+    try:
+        con.row_factory = sqlite3.Row
+        have = {k: pack_build._meta(con, k) for k in (pack_build.NEWEST_KEY, pack_build.UNDATED_KEY)}
+    finally:
+        con.close()
+    if not always and None not in have.values():
+        return ""
+    newest, undated = _record_dates(plugin, dst_shard, snap)
+    con = sqlite3.connect(db, isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        pack_build._set_meta(con, pack_build.NEWEST_KEY, newest)
+        pack_build._set_meta(con, pack_build.UNDATED_KEY, undated)
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    return (f"; its records' dates read from its parts: newest {newest or 'none dated'}, "
+            f"first undated {undated or 'none'}")
+
+
+def _write_build_db(src_db: Path, dst_db: Path, snap, *, plugin: str, dst_shard: Path) -> str:
     """The target's build database: the source's, as SQLite's backup copies
     it (plan, cursor, meta — a later `records build` of the target resumes
     exactly where the source's would), its shard rows those of the
     snapshot. Rows the source cut after the snapshot are left out: those
-    parts are not in the target's SHARD, and its next build cuts them."""
+    parts are not in the target's SHARD, and its next build cuts them. The
+    records' dates (`_stamp_record_dates`) are its parts'."""
     if dst_db.is_file():
         con = sqlite3.connect(dst_db)
         try:
@@ -298,7 +376,7 @@ def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
                 f"{dst_db} exists and does not describe the source snapshot "
                 f"({'; '.join(detail)}); the target's staging holds another build "
                 f"— move it aside")
-        return "present"
+        return "present" + _stamp_record_dates(dst_db, plugin, dst_shard, snap, always=False)
     if not src_db.is_file():
         raise CodexError(
             f"{src_db}: the source has no build database, so nothing says how its "
@@ -322,14 +400,21 @@ def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
         dst.execute("BEGIN IMMEDIATE")
         dst.executemany("DELETE FROM shards WHERE slice=? AND n=?", later)
         dst.execute("COMMIT")
-        dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         src.close()
         dst.close()
+    # the dates in the tmp, before it is put in place: a seeded database
+    # never stands without them
+    said = _stamp_record_dates(tmp, plugin, dst_shard, snap, always=True)
+    con = sqlite3.connect(tmp, isolation_level=None)
+    try:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        con.close()
     os.replace(tmp, dst_db)
     for p in (Path(f"{tmp}-wal"), Path(f"{tmp}-shm")):
         p.unlink(missing_ok=True)
-    return "written"
+    return "written" + said
 
 
 def holds_the_snapshot(root, to_name: str, snap) -> bool:
@@ -427,7 +512,8 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
 
     db = _write_build_db(root / from_name / rec.STATE / rec.BUILD / pack_build.BUILD_DIR
                          / pack_build.BUILD_DB,
-                         staging / pack_build.BUILD_DIR / pack_build.BUILD_DB, snap)
+                         staging / pack_build.BUILD_DIR / pack_build.BUILD_DB, snap,
+                         plugin=to.plugin, dst_shard=dst_shard)
     out = {"from": src.collection_id, "to": to.collection_id,
            "snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
            "parts": counts, "build_db": db}
