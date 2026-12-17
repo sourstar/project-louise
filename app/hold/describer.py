@@ -831,9 +831,29 @@ def fragment_of(text: str) -> dict[str, Any]:
     Kept in the fault only (a fragment is never a reading, never published)."""
     tail = text[-80:]
     loops = len(tail) >= 40 and text.count(tail) >= 3
-    return {"chars": len(text), "words": len(text.split()), "looping": loops,
-            "kind": "a loop: greedy decoding repeating itself" if loops else "a long description, still going",
-            "tail": text[-FRAGMENT_TAIL:]}
+    out = {"chars": len(text), "words": len(text.split()), "looping": loops,
+           "kind": "a loop: greedy decoding repeating itself" if loops else "a long description, still going",
+           "head": text[:FRAGMENT_TAIL], "tail": text[-FRAGMENT_TAIL:]}
+    if loops:
+        # WHERE IT BEGAN to loop (2026-12-17, "figure out why"): the first
+        # place the repeated unit occurs, and the description before it
+        out["loop_from"] = _loop_start(text)
+        out["before_loop"] = text[max(0, out["loop_from"] - FRAGMENT_TAIL):out["loop_from"]]
+    return out
+
+
+def _loop_start(text: str) -> int:
+    """Where `text`'s closing repetition begins: its shortest repeating unit
+    at the end (up to 200 characters), walked back while it repeats."""
+    n = len(text)
+    for size in range(1, min(200, n // 3) + 1):
+        unit = text[n - size:]
+        if text[n - 2 * size:n - size] == unit and text[n - 3 * size:n - 2 * size] == unit:
+            i = n - size
+            while i - size >= 0 and text[i - size:i] == unit:
+                i -= size
+            return i
+    return max(0, text.find(text[-80:]))
 
 
 def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
