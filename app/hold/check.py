@@ -66,6 +66,11 @@ ORIGIN_BYTES = 256 << 20
 #: A network origin that does not list this many units IN A ROW is away: the
 #: check stops asking rather than spending a request per sampled unit
 UNWEIGHED_STOP = 8
+#: A unit whose re-fetch ran out its own bound (unit_origin.UNIT_DEADLINE_S,
+#: 120 s) is an origin that answers too slowly to weigh: this many IN A ROW
+#: stop the check asking — 3 × 120 s, not UNWEIGHED_STOP's 8 × 120 s = 16 min
+#: (review of be1d2cad, N1)
+AWAY_STOP = 3
 
 
 class CheckError(CodexError):
@@ -1433,21 +1438,33 @@ def _origin_units_taken(ctx: Ctx, size_of: dict, shared_of: dict | None = None,
     shared_of = shared_of or {}
     taken: list[str] = []
     paid: set[str] = set()
-    used = unweighed = in_a_row = 0
+    used = unweighed = in_a_row = away_in_a_row = 0
+    # the units whose re-fetch the origin did not finish within its bound, and
+    # why (unit_origin.UnitOrigin.unreachable): counted apart from the units
+    # the origin did not list, and the first reason said in the outcome
+    # (review of be1d2cad, B3)
+    away = getattr(getattr(ctx.weigh_unit, "__self__", None), "unreachable", None)
+    away_at = away_start = len(away) if isinstance(away, list) else 0
     for unit in cx.sample(ctx.seed, len(size_of), iter(sorted(size_of))):
         size = size_of[unit]
         if size is None and ctx.weigh_unit is not None:
             size = ctx.weigh_unit(unit)
             if size is None:
-                # the origin did not list it: not taken. A run of them is an
-                # origin that is away, and listing on is a request per unit
-                # for nothing — the check stops asking
+                # the origin did not list it, or did not finish it within its
+                # bound: not taken. A run of them is an origin that is away,
+                # and asking on is a request per unit for nothing — the check
+                # stops asking
                 unweighed += 1
                 in_a_row += 1
-                if in_a_row >= UNWEIGHED_STOP:
+                if isinstance(away, list) and len(away) > away_at:
+                    away_at = len(away)
+                    away_in_a_row += 1
+                else:
+                    away_in_a_row = 0
+                if in_a_row >= UNWEIGHED_STOP or away_in_a_row >= AWAY_STOP:
                     break
                 continue
-            in_a_row = 0
+            in_a_row = away_in_a_row = 0
         size = size or 0
         new = {p: (w or 0) for p, w in shared_of.get(unit, ()) if p not in paid}
         extra = sum(new.values())
@@ -1461,9 +1478,12 @@ def _origin_units_taken(ctx: Ctx, size_of: dict, shared_of: dict | None = None,
         taken.append(unit)
         used += size + extra
         paid.update(new)
+    away_seen = away[away_start:] if isinstance(away, list) else []
     return set(taken), {"origin_units": len(taken), "origin_units_sampled": len(size_of),
                         "origin_bytes": used, "origin_bytes_bound": ctx.origin_bytes,
-                        **({"origin_units_unlisted": unweighed} if unweighed else {})}
+                        **({"origin_units_unlisted": unweighed - len(away_seen)} if unweighed > len(away_seen) else {}),
+                        **({"origin_units_unreachable": len(away_seen),
+                            "origin_unreachable_why": away_seen[0]} if away_seen else {})}
 
 
 def _mib(n: int) -> str:

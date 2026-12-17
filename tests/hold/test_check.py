@@ -1262,6 +1262,31 @@ def test_the_bound_weighs_only_the_units_it_reaches():
     assert bound["origin_units_unlisted"] == chk.UNWEIGHED_STOP
 
 
+def test_units_the_origin_did_not_finish_in_their_bound_stop_the_asking_sooner_and_say_why():
+    """Review of be1d2cad, N1/B3: a unit whose re-fetch ran out its 120 s
+    bound is counted apart from an unlisted one, its reason said, and
+    AWAY_STOP of them in a row stop the check (3 × 120 s, not 8 × 120 s)."""
+    from types import SimpleNamespace
+    sizes = {f"u{i}": 100 << 20 for i in range(50)}
+    asked = []
+
+    class Origin:
+        def __init__(self):
+            self.unreachable: list[str] = []
+
+        def weigh(self, u):
+            asked.append(u)
+            self.unreachable.append(f"connection timed out: the re-fetch of {u}: its bound of 120 s passed")
+    o = Origin()
+    ctx = SimpleNamespace(origin_unit=lambda loc: (loc, None), origin_bytes=256 << 20,
+                          seed=SEED, weigh_unit=o.weigh)
+    keep, bound = chk._origin_units_taken(ctx, dict.fromkeys(sizes))
+    assert keep == set() and len(asked) == chk.AWAY_STOP
+    assert bound["origin_units_unreachable"] == chk.AWAY_STOP
+    assert "its bound of 120 s passed" in bound["origin_unreachable_why"]
+    assert "origin_units_unlisted" not in bound
+
+
 def test_every_check_03_names_answers():
     """03 §3.2's table, read from the document: every check it names is a
     key of CHECKS — a check not built answers INCONCLUSIVE with its reason

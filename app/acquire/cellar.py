@@ -212,7 +212,12 @@ def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
     def once(hdrs: dict):
         """(status, retry-after, None) for an episode's status, else
         (None, None, the response); a non-ok status raises."""
-        kw = {"timeout": httpx.Timeout(bound_s, connect=min(TIMEOUT_S, bound_s))} if bound_s is not None else {}
+        # a bound unit's deadline caps each read too (review of be1d2cad, N2):
+        # a read without its own bound (the client's TIMEOUT_S, 120 s) would
+        # otherwise run that long past the deadline
+        left = backoff.deadline_left()
+        bound = bound_s if left is None else max(0.5, left if bound_s is None else min(bound_s, left))
+        kw = {"timeout": httpx.Timeout(bound, connect=min(TIMEOUT_S, bound))} if bound is not None else {}
         with client.stream("GET", url, headers=hdrs, follow_redirects=follow, **kw) as r:
             if backoff.retryable_status(r.status_code):
                 return r.status_code, r.headers.get("retry-after"), None
@@ -220,6 +225,7 @@ def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
             for chunk in r.iter_bytes(_CHUNK):
                 body += chunk
                 charge(len(chunk))
+                backoff.check_deadline()        # a trickling body stops at a bound unit's deadline
             if r.status_code not in ok:
                 raise TransportError(f"cellar: {r.status_code} to {what} ({url})")
             return None, None, httpx.Response(r.status_code, headers=r.headers, content=bytes(body),
@@ -432,6 +438,7 @@ def sparql(client: httpx.Client, base: str, query: str, *, what: str = "the SPAR
             for chunk in r.iter_bytes(_CHUNK):
                 body += chunk
                 charge(len(chunk))
+                backoff.check_deadline()        # a trickling body stops at a bound unit's deadline
             if str(r.headers.get("x-sql-state", "")).strip().upper() == "S1TAT":
                 # VIRTUOSO'S "ANYTIME" ANSWER (architecture, 2026-11-27, the 2021 nl
                 # window): a partial result, aggregates included, served as 200 —
@@ -1420,9 +1427,15 @@ class CellarUnits:
             raise FileNotFoundError(f"{rel}: not a Cellar unit (lang=<code>/<yyyy>/<CELEX>)")
         lang, celex = parts[0].partition("=")[2], parts[2]
         fetch = fetch_unit if parser is not None and parser < 4 else fetch_unit_from_tree
+        from . import backoff
         for endpoint in spec.endpoints:
             try:
                 got = fetch(endpoint.url, celex, lang, out)
+            except backoff.DeadlinePassed:
+                # the unit's bound passed (records-vs-origin, review of be1d2cad,
+                # B1): raised as it is, its reason kept — never read as "no
+                # endpoint served it", and never handed to the next endpoint
+                raise
             except TransportError:
                 continue
             return out, got.moved
