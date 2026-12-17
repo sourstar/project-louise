@@ -18,6 +18,13 @@
   <div class="note" data-where>Its folder is on {{ a.where }}.{% if a.owed %} The worker owes it, in the background: {{ a.owed|join('; ') }}.{% endif %}{% if a.online %} It is back in the Library once that is done.{% endif %}</div>
   {% if a.progress %}<div class="note" data-progress>{{ a.progress }}</div>{% endif %}
   {% if a.said %}<div class="note" data-said>{{ a.said_at }}: {{ a.said }}</div>{% endif %}
+  {% if a.shareable and not a.online %}
+  {# OFFLINE STILL SEEDS as `share` says (07 §7.8, the operator's Q3), said
+     here (2026-12-17: boxed EUR-Lex5 seeded on the Network card while no
+     card said it was shared). Read only: an offline collection is not
+     changed (07 §7.8); its sharing is switched once it is back online #}
+  <div class="note" data-share>{% if a.share %}Shared: it still seeds what it holds to peers, offline as it is (see the Network tab){% if a.share_not_served %} — <span class="badge err" data-share-not-served title="{{ a.share_not_served }}">not served</span>{% endif %}. To stop it, bring it back online and untick share in the Library.{% else %}Not shared: it seeds nothing.{% endif %}</div>
+  {% endif %}
   <div class="actions">
     {% for x in a.acts %}
     <button{% if x.act == 'box' %} class="danger"{% endif %} data-act="{{ x.act }}"

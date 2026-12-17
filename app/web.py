@@ -5547,6 +5547,8 @@ def collection_share(name: str, body: ShareBody):
     Sharing off while the embed mode is `p2p` switches the mode to `all`
     in the same rewrite — p2p publishes, and a node that does not share
     publishes nothing; the Library asked before sending (2026-10-19)."""
+    # an OFFLINE (or locked) collection too: offline still seeds as `share`
+    # says (07 §7.8, Q3), and the Archive tab's card has the box (2026-12-17)
     collection = _held_or_404(name)
     # an annotations collection embeds nothing: no [encoder], no embed mode
     # (02 §2.10) — the rewrite carries neither, as its file never had them
@@ -5671,8 +5673,12 @@ def archive_page(request: Request):
     shelved and boxed, each with its acts — unshelf and box when shelved,
     unbox when boxed (app/archive.py)."""
     from . import archive
+    cards = archive.cards()
+    for a in cards:
+        c = collections_mod.locked_by_name(a["name"])
+        a["share_not_served"] = _share_not_served(c) if c is not None and a.get("share") else None
     return TEMPLATES.TemplateResponse(request, "archive.html", {
-        "active": "archive", "cards": archive.cards()})
+        "active": "archive", "cards": cards})
 
 
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}
