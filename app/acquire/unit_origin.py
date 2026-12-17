@@ -15,6 +15,12 @@ from pathlib import Path
 from .spec import AcquisitionSpec
 
 
+#: a unit's re-fetch for records-vs-origin, all its requests and retries
+#: together (architecture, 2026-12-17: 120 s; a EUR-Lex unit takes ~3 s of
+#: tree and ~1 s of items when Cellar answers)
+UNIT_DEADLINE_S = 120.0
+
+
 class UnitOrigin:
     def __init__(self, spec: AcquisitionSpec, parser: int | None = None) -> None:
         self.spec = spec
@@ -25,6 +31,7 @@ class UnitOrigin:
         self.base = Path(tempfile.mkdtemp(prefix=f"louise-{spec.source_id}-origin-"))
         atexit.register(self.close)
         self.bytes_read = 0
+        self.unreachable: list[str] = []
 
     @staticmethod
     def _rel(locator: str) -> str:
@@ -34,7 +41,18 @@ class UnitOrigin:
         return self._rel(locator), None
 
     def materialise(self, locator: str) -> Path:
-        path, moved = self.fetcher.refetch(self.spec, self._rel(locator), self.base, parser=self.parser)
+        """The unit fetched again, within UNIT_DEADLINE_S: past it, every
+        request under it stops (backoff.deadline) and the unit reads
+        UNREACHABLE with its reason (check.OriginAway) — never a check that
+        waits without a bound on one unit (architecture, 2026-12-17)."""
+        from . import backoff
+        from app.hold.check import OriginAway
+        rel = self._rel(locator)
+        try:
+            with backoff.deadline(UNIT_DEADLINE_S, f"the re-fetch of {rel}"):
+                path, moved = self.fetcher.refetch(self.spec, rel, self.base, parser=self.parser)
+        except backoff.DeadlinePassed as e:
+            raise OriginAway(str(e)) from None
         self.bytes_read += int(moved or 0)
         return path
 
@@ -42,8 +60,14 @@ class UnitOrigin:
         """A unit's size is known once it is fetched: weighing fetches it (the
         check's bound takes units one by one, so nothing is fetched that the
         bound does not reach)."""
+        from app.hold.check import OriginAway
         try:
             out = self.materialise(unit)
+        except OriginAway as e:
+            # its deadline passed (or the origin said why): not taken, its
+            # reason kept; a run of them stops the check asking (check.py)
+            self.unreachable.append(str(e) or unit)
+            return None
         except FileNotFoundError:
             return None
         files = [out] if out.is_file() else [p for p in out.iterdir() if p.is_file()]

@@ -220,6 +220,7 @@ def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
             for chunk in r.iter_bytes(_CHUNK):
                 body += chunk
                 charge(len(chunk))
+                backoff.check_deadline()        # a trickling body stops at a bound unit's deadline
             if r.status_code not in ok:
                 raise TransportError(f"cellar: {r.status_code} to {what} ({url})")
             return None, None, httpx.Response(r.status_code, headers=r.headers, content=bytes(body),
@@ -432,6 +433,7 @@ def sparql(client: httpx.Client, base: str, query: str, *, what: str = "the SPAR
             for chunk in r.iter_bytes(_CHUNK):
                 body += chunk
                 charge(len(chunk))
+                backoff.check_deadline()        # a trickling body stops at a bound unit's deadline
             if str(r.headers.get("x-sql-state", "")).strip().upper() == "S1TAT":
                 # VIRTUOSO'S "ANYTIME" ANSWER (architecture, 2026-11-27, the 2021 nl
                 # window): a partial result, aggregates included, served as 200 —
