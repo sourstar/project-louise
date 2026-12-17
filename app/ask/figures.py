@@ -352,6 +352,10 @@ def figure_place(collection: str, uid: str, hash_: str, *,
     except Exception:   # noqa: BLE001 — no snapshot: the unpublished record below
         snap = None
     got = record_of(shard_tree, snap, uid, _order(codex)) if snap is not None else None
+    from app.ask import unpublished
+    if got is not None and unpublished.withheld_in(got[0]) and not any(
+            fig.bare(str(e["hash"])) == want for e in got[0].get("figures") or []):
+        got = None          # a picture the snapshot's rule withheld, held here since (2026-12-17)
     if got is None:
         # A RECORD NEWER THAN THE SNAPSHOT (app/ask/unpublished.py; operator,
         # 2026-12-17): the one this node holds, its plate from its origin unit
