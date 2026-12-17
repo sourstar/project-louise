@@ -1102,3 +1102,21 @@ def test_withdraw_covered_finds_own_copies_another_bundle_covers_and_never_pairs
     _own_bundle(root, codex, kw["con"], sid, full, "sha256:" + "a3" * 32)                  # its twin: not cover
     found = possession.covered_by_others(root, "gutenberg", codex, kw["con"], own_key=OUR_KEY)
     assert [f["bundle_id"] for f in found] == ["sha256:" + "a1" * 32]
+
+
+def test_a_snapshot_made_within_a_period_is_bundled_and_announced(ready):
+    """09 §9.4's `.NN` (amended 2026-12-08) through §9.7's header: until
+    2026-12-17 every publish pass of gutenberg-nemo (`2026-10.01`) failed
+    on `snapshot_id is '2026-10.01'; §9.7 fixes YYYY-MM or YYYY-Www`, and
+    its vectors could not travel (München)."""
+    from app.hold import snapshot as sn
+    root, first, codex, kw = ready
+    within = sn.create(root, "gutenberg", snapshot_id=sn.next_within_id(first.snapshot_id), log=lambda *_: None)
+    assert sn.is_within(within.snapshot_id) and within.snapshot_id.endswith(".01")
+    for check, key in (("roots", OURS), ("chunks", OURS), ("records-vs-origin", PEER)):
+        attested(root, codex, within, check=check, key=key)
+    me = [rendezvous.Peer(OUR_KEY, 1000.0)]
+    out = contribute.once(root, "gutenberg", codex, live=me, **kw)
+    assert out["refused"] == [] and out["bundles"] and out["events"] == len(out["bundles"])
+    payload = peers.to_forward(kw["node_con"])[0]["envelope"]["body"]["payload"]
+    assert payload["snapshot_id"] == within.snapshot_id

@@ -27,12 +27,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 import unicodedata
 from typing import Any, Sequence
 
-from .codex import CodexError
+from .codex import CodexError, SNAPSHOT_ID_FORM
 from .envelope import KEY_PREFIX, key_bytes
+
+_SNAPSHOT_ID_RE = re.compile(rf"^{SNAPSHOT_ID_FORM}$")
 
 #: §9.7's domain. Not one of §9.2's six: a bundle is signed over its own
 #: framed payload and never over an envelope, so `hold/envelope.py` does not
@@ -249,16 +252,27 @@ def _check_key(s: Any) -> str:
 
 
 def _check_snapshot_id(s: Any) -> str:
-    """`YYYY-MM` or `YYYY-Www` (§9.7, §9.4)."""
+    """A snapshot id (§9.7 → §9.4): `YYYY-MM` or `YYYY-Www`, or either with
+    `.NN` (01–99) for a snapshot made within the next period (amended
+    2026-12-08). Until 2026-12-17 this kept the two forms of before the
+    amendment, and every publish pass of a collection whose snapshot is
+    `2026-10.01` (gutenberg-nemo, made within November) failed on the
+    header: its vectors could not travel. The `.NN` form is codex.py's
+    `SNAPSHOT_ID_FORM`, the one every module reads; the month and week
+    ranges are checked here as before."""
     _check_string("snapshot_id", s)
-    ok = (len(s) == 7 and s[4] == "-" and s[:4].isdigit() and s[5:].isdigit()
-          and 1 <= int(s[5:]) <= 12)
+    period, dot, n = s.partition(".")
+    ok = (len(period) == 7 and period[4] == "-" and period[:4].isdigit() and period[5:].isdigit()
+          and 1 <= int(period[5:]) <= 12)
     if not ok:
-        ok = (len(s) == 8 and s[4] == "-" and s[5] == "W" and s[:4].isdigit()
-              and s[6:].isdigit() and 1 <= int(s[6:]) <= 53)
-    if not ok:
+        ok = (len(period) == 8 and period[4] == "-" and period[5] == "W" and period[:4].isdigit()
+              and period[6:].isdigit() and 1 <= int(period[6:]) <= 53)
+    if ok and dot:
+        ok = len(n) == 2 and n.isdigit() and 1 <= int(n) <= 99
+    if not ok or not _SNAPSHOT_ID_RE.match(s):
         raise BundleError(
-            f"snapshot_id is {s!r}; §9.7 fixes `YYYY-MM` or `YYYY-Www`")
+            f"snapshot_id is {s!r}; §9.7 takes a snapshot id of §9.4: `YYYY-MM` or `YYYY-Www`, "
+            f"or either with `.NN` (01–99)")
     return s
 
 
