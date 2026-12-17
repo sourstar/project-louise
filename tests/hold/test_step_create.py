@@ -215,6 +215,7 @@ def test_writing_is_named_never_read():
         assert "quoted exactly" not in text and "Quote an inscription" not in text
     assert "do not name its script or language" in d["prompt"]
     assert "unless it is written in the image" not in d["prompt"]
+    assert "museum labels, stickers, inventory numbers and scale bars" in d["prompt"]   # "A", the same day
 
 
 def test_the_operators_prompt_file_is_its_text_and_an_empty_or_unreadable_one_is_refused(tmp_path):

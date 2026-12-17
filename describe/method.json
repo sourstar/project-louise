@@ -1,5 +1,5 @@
 {
- "prompt": "Describe what is visible in this image, plainly and completely: the object or scene, its materials, colours, shapes, figures and their actions, and its condition. Where there is writing of any kind (an inscription, a signature, a mark, a label, a number), say only that it is there, where it is and how it was made (written in ink, incised, painted, stamped, printed): do not read, transcribe, quote or translate it, and do not name its script or language. Do not name the work, the artist, a person, a place or a date.",
+ "prompt": "Describe what is visible in this image, plainly and completely: the object or scene, its materials, colours, shapes, figures and their actions, and its condition. Where there is writing of any kind (an inscription, a signature, a mark, a label, a number), say only that it is there, where it is and how it was made (written in ink, incised, painted, stamped, printed): do not read, transcribe, quote or translate it, and do not name its script or language. This includes museum labels, stickers, inventory numbers and scale bars: say only that they are there. Do not name the work, the artist, a person, a place or a date.",
  "decoding": {"seed": 0, "max_tokens": 2048},
  "input": {"max_side": 1024, "format": "png"},
  "precision": "F16",

@@ -231,13 +231,15 @@ class MetSource:
     #: mention that there is an inscription, without deciphering it. The
     #: reliability is too low": of 574 papyrus readings whose record names
     #: the script, 123 named another; two looped to max_tokens quoting
-    #: hieratic and demotic)
+    #: hieratic and demotic). Labels and scale bars too (the operator, the
+    #: same day, "A": the tested prompt still quoted "30 cm", "E 20418")
     describe_prompt = ("Describe what is visible in this image, plainly and completely: the object or scene, its "
                        "materials, colours, shapes, figures and their actions, and its condition. Where there is "
                        "writing of any kind (an inscription, a signature, a mark, a label, a number), say only that "
                        "it is there, where it is and how it was made (written in ink, incised, painted, stamped, "
                        "printed): do not read, transcribe, quote or translate it, and do not name its script or "
-                       "language. Do not name the work, the artist, a person, a place or a date.")
+                       "language. This includes museum labels, stickers, inventory numbers and scale bars: say only "
+                       "that they are there. Do not name the work, the artist, a person, a place or a date.")
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.classification", "kind": "flat", "separator": None, "authority": None},
