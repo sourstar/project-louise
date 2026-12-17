@@ -192,8 +192,9 @@ def test_a_missed_unit_its_window_names_when_listed_again_is_cellar_s_change(tmp
     assert gate.main(["--lang", "it", "--kept", str(kept), "--out", str(out), "--last-year", "2026"]) == 0
     text = capsys.readouterr().out
     assert (2026, 2) in asked and sum(1 for y, k in asked if k == 2) == 1, "only the missed unit's window again"
-    assert ("- 32026D2561 (MISSED: Cellar holds it in scope (sector 3, year 2026); named when its 2026 window "
-            "was listed again: absent from Cellar's answer at the first listing)") in text
+    assert ("- 32026D2561 (named when its 2026 window was listed again: absent from Cellar's answer at the "
+            "first listing (asked: Cellar holds it in scope (sector 3, year 2026)))") in text
+    assert "MISSED" not in text, "a unit its window names when listed again is never said missed"
     assert "0 unit(s) of the kept union missed or unexplained (1 asked a second time)" in text
     assert "2026 listed again for 1 kept unit(s): n=2 rows=2" in text
     assert out.read_text().split() == ["32026D2561", "32026R0001"]
