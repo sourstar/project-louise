@@ -146,6 +146,27 @@ def parts_of(snap) -> list[tuple[str, int, str]]:
     return out
 
 
+def unlisted_figures(src_shard: Path, snap) -> list[tuple[str, int]]:
+    """THE FIGURES CONTAINERS THE SOURCE HOLDS AND ITS SNAPSHOT DOES NOT LIST,
+    beside a record shard the snapshot does list: (path, bytes). A collection
+    whose figures are ORIGIN-ONLY (the Louvre: app/rage/origin_only.py
+    `figures_line`) builds and holds its containers like the Met's and
+    publishes none, so its snapshots list no figures part — and a seed that
+    copied the snapshot's parts alone left them behind (#240's sibling,
+    München 2026-12-17: louvre's re-creation held no figures/, its figures
+    embed met 36,635 FileNotFoundError; the predecessor's 5.4 GB went with
+    its forget). Held bytes are carried as the records that name them are."""
+    from . import shard as shard_mod
+    listed = {f.path for f in snap.figures}
+    out = []
+    for s in snap.shards:
+        path = shard_mod.figures_path(s.slice, s.n)
+        p = Path(src_shard) / path
+        if path not in listed and p.is_file():
+            out.append((path, p.stat().st_size))
+    return out
+
+
 def _copy(src: Path, dst: Path, root: str) -> str:
     """`dst` as a COPY of `src`'s bytes, checked against `root` before it
     appears: "copied", or "present" when it already was."""
@@ -345,6 +366,15 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     counts = {"copied": 0, "present": 0}
     for path, _bytes, part_root in parts_of(snap):
         counts[_copy(src_shard / path, dst_shard / path, part_root)] += 1
+    held = unlisted_figures(src_shard, snap)
+    if held:
+        _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
+                   f"carrying {from_name}'s held figures containers to {to_name}")
+        for path, _bytes in held:
+            from . import shard as shard_mod
+            # the source's own root, read before the copy: a container no snapshot lists has no
+            # published root to hold it to, and its copy must give back the same bytes
+            counts[_copy(src_shard / path, dst_shard / path, shard_mod.file_root(src_shard / path)[0])] += 1
 
     db = _write_build_db(root / from_name / rec.STATE / rec.BUILD / pack_build.BUILD_DIR
                          / pack_build.BUILD_DB,
