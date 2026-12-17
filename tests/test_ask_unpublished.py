@@ -44,7 +44,7 @@ def _doc(uid: str):
     return SimpleNamespace(
         uid=uid, title="A bowl", creators=[], extra={"objectURL": "https://www.metmuseum.org/art/collection/search/1"},
         figures=[Figure(href="img.jpg", media_type="image/jpeg", sha256=SHA, bytes=len(IMG), caption="", seq=0)],
-        origin_gaps=None)
+        origin_gaps=None, sections=[("", "A bowl of bronze.")])
 
 
 def test_record_is_parsed_from_the_origin_unit(tmp_path, monkeypatch):
@@ -60,6 +60,9 @@ def test_record_is_parsed_from_the_origin_unit(tmp_path, monkeypatch):
     assert rec["extra"]["objectURL"].endswith("/1")
     assert [f["hash"] for f in rec["figures"]] == [SHA]
     assert rec["_hrefs"] == {SHA: "img.jpg"}
+    from app.pack import records
+    assert rec["content_hash"] == records.content_hash("A bowl", [["", "A bowl of bronze."]]), \
+        "the records build's: a step-sister's reading of it is not stale"
     # kept per process: a second ask parses nothing
     assert unpublished.record(_collection(tmp_path), "met:1") is rec
     assert len(calls) == 1
@@ -93,8 +96,60 @@ def test_the_hit_reads_the_unpublished_record_when_the_snapshot_lacks_it(tmp_pat
     want = {"uid": "met:1", "figures": [], "extra": {"objectURL": "u"}}
     monkeypatch.setattr(unpublished, "record", lambda c, uid: want if uid == "met:1" else None)
     codex = SimpleNamespace(step_of=None, slicing=None)
-    from app.hold import codex as cx
-    monkeypatch.setattr(cx, "is_step", lambda c: False)
     assert pictures._record(tmp_path, "met", codex, "met:1") is want
-    monkeypatch.setattr(cx, "is_step", lambda c: True)
-    assert pictures._record(tmp_path, "met", codex, "met:1") is None
+    assert pictures._record(tmp_path, "met", codex, "met:2") is None
+
+
+def test_her_hit_with_no_snapshot_is_described_from_her_reading_and_its_unpublished_source(tmp_path, monkeypatch):
+    """louvre-described has no snapshot: every hit of hers showed nothing.
+    Her reading, parsed by her own plugin from her corpus, names the source
+    record; the source's unpublished record gives its pictures and its link,
+    and a reading of the content it has now is not stale."""
+    import json
+    from app import collections as collections_mod
+    from app.ask import pictures
+    from app.hold import collection as col
+    from app.plugins.met import SOURCE as MET
+    from app.plugins.step import SOURCE as STEP, source as step_source
+    from app.share import seeder
+    corpus = Path(__file__).parent / "fixtures" / "met" / "corpus"
+    oid = 436535
+    unit = corpus / f"objects/0436/{oid}"
+    rows = {f"met:{oid}": {"uid": f"met:{oid}", "native_id": str(oid), "path": str(unit / "object.json"),
+                           "txt_hash": "m"}}
+    met = SimpleNamespace(name="met", plugin="met", plugin_instance=lambda: MET,
+                          codex=SimpleNamespace(license=SimpleNamespace(cls="green"), step_of=None, slicing=None))
+    monkeypatch.setattr(unpublished, "_row", lambda c, uid: rows.get(uid))
+    src = unpublished.record(met, f"met:{oid}")
+    sha = src["figures"][0]["hash"]
+    n = step_source.native_id(f"met:{oid}", sha)
+    text = "A bronze figure on a square base."
+    reading = tmp_path / step_source.reading_path(n)
+    reading.parent.mkdir(parents=True)
+    reading.write_text(json.dumps({
+        "source": {"uid": f"met:{oid}", "content_hash": src["content_hash"], "snapshot": "2026-11"},
+        "figure_sha256": sha, "figure_origin_hash": "0" * 32, "text": text,
+        "consistency": {"input_sha256": "1" * 64, "output_sha256": hashlib.sha256(text.encode()).hexdigest()},
+        "unread": None}))
+    rows[f"step:{n}"] = {"uid": f"step:{n}", "native_id": str(n), "path": str(reading), "txt_hash": "s"}
+    her = SimpleNamespace(name="met-described", plugin="step", plugin_instance=lambda: STEP,
+                          codex=SimpleNamespace(license=SimpleNamespace(cls="green"), plugin="step", slicing=None,
+                                                step_of={"collection_id": "sha256:" + "a" * 64,
+                                                         "method": {"model": {"label": "Q"}}}))
+    by = {"met": met, "met-described": her}
+    monkeypatch.setattr(collections_mod, "by_name", lambda name: by.get(name))
+    monkeypatch.setattr(collections_mod, "load_all", lambda **k: list(by.values()))
+    monkeypatch.setattr(col, "step_source", lambda root, codex: "met")
+    monkeypatch.setattr(col, "shard_dir_of", lambda root, name: tmp_path / name)
+
+    def no_snapshot(tree):
+        raise FileNotFoundError("no snapshot")
+    monkeypatch.setattr(seeder, "cached_snapshot", no_snapshot)
+    result = {"hits": [{"chunk_id": f"step:{n}:0:1", "uid": f"step:{n}", "source_collection": "met-described"}]}
+    pictures.attach(result, root=tmp_path, visible={"met", "met-described"})
+    assert "withheld" not in result, result
+    [h] = result["hits"]
+    d = h["described"]
+    assert d["source_uid"] == f"met:{oid}" and d["source_collection"] == "met"
+    assert d["stale"] is False, "her reading names the content the source has now"
+    assert d["pictures"]["link"].startswith("https://www.metmuseum.org/") and d["pictures"]["preview"]

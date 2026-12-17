@@ -341,11 +341,10 @@ def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | Non
         return got[0]
     # A RECORD NEWER THAN THE SNAPSHOT: the one this node holds, from its
     # origin (app/ask/unpublished.py; operator, 2026-12-17)
+    # A step-sister's too: her reading, parsed by her plugin from her corpus
+    # (louvre-described has no snapshot at all)
     from app import collections as collections_mod
     from app.ask import unpublished
-    from app.hold import codex as cx
-    if cx.is_step(codex):
-        return None
     return unpublished.record(collections_mod.by_name(name), uid)
 
 
