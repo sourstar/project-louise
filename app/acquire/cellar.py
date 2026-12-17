@@ -1384,6 +1384,11 @@ class CellarUnits:
     mark the notice the listing names; fetched by `fetch_unit`, whole. It
     counts what each unit took from where (`reports`)."""
 
+    #: `refetch` may run in several threads at once (unit_origin.UnitOrigin
+    #: weighs units ahead): each fetch opens its own client, charges the one
+    #: budget and writes its own unit's directory
+    refetch_concurrent = True
+
     def __init__(self) -> None:
         import threading
         from collections import Counter
