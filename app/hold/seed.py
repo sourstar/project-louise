@@ -147,6 +147,17 @@ def parts_of(snap) -> list[tuple[str, int, str]]:
     return out
 
 
+def source_parts_of(snap) -> list[tuple[str, int, str]]:
+    """The parts a seeded snapshot holds AS ITS SOURCE'S — its record shards
+    and figures containers — as (path, bytes, root). Not its relations: a
+    snapshot writes them for its own id (each edge names the snapshot it was
+    first seen in, 09 §9.14), so one seeded under P.01 (09 §9.4) holds
+    relations of its own beside its source's identical records."""
+    out = [(s.path, s.bytes, s.root) for s in snap.shards]
+    out += [(f.path, f.bytes, f.root) for f in snap.figures]
+    return out
+
+
 def unlisted_figures(src_shard: Path, snap) -> list[tuple[str, int]]:
     """THE FIGURES CONTAINERS THE SOURCE HOLDS AND ITS SNAPSHOT DOES NOT LIST,
     beside a record shard the snapshot does list: (path, bytes). A collection
