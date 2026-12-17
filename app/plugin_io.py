@@ -260,12 +260,32 @@ def origin_unit(plugin, origin: str, base, *, run: str | None = None) -> tuple[s
             names.append(local.relative_to(base).as_posix())
         except ValueError:
             names.append(local.as_posix())
-        try:
-            size = local.stat().st_size
-        except OSError:
-            size = None
+        size = _bytes_of(local)
         total = None if total is None or size is None else total + size
     return "+".join(names), total
+
+
+def _bytes_of(local) -> int | None:
+    """A unit's bytes: a file's size, a DIRECTORY's the sum of the files
+    under it. A directory's own `st_size` is not its bytes — on ZFS it is
+    its count of entries: eurlex5-nemo-1024's kept-copy check (2026-12-17)
+    weighed 9,234 units at 47,988 "bytes", so the 256 MiB bound
+    (check.ORIGIN_BYTES) took them all and the outcome's `origin_bytes` was
+    false. None where nothing is there."""
+    try:
+        st = local.stat()
+    except OSError:
+        return None
+    if not local.is_dir():
+        return st.st_size
+    total = 0
+    for f in local.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError:
+            continue
+    return total
 
 
 class OriginReads(NamedTuple):
