@@ -15,7 +15,12 @@ THE UNIT IS THE ONE CELLAR WOULD GIVE, or it is not built here. The form is
 the one a fetch from Cellar chooses on the same tree (`cellar.form_of`: the
 best form the tree lists, a wrapper-less Formex giving way), so
 `records-vs-origin`, which re-fetches from Cellar
-(`cellar.fetch_unit_from_tree`), reproduces it byte for byte. A work whose
+(`cellar.fetch_unit_from_tree`), reproduces it byte for byte — where Cellar
+has not re-ingested the work since the MTD's snapshot, which lags the dump's
+`created` (2026-12-17: 221 of 1,820 units of eurlex5-nemo-1024's check, every
+item identical, only tree.json Cellar's later; app/plugins/eurlex/source.py).
+Such a unit is Cellar's older state; the complete listing's date fetches it
+again. A work whose
 chosen form the dump does not hold whole is left to the API (`incomplete`),
 never built from another form. Every item is read with its zip CRC-32 checked;
 a Formex wrapper stating another language is refused, as a fetch refuses it.
