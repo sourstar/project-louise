@@ -122,10 +122,9 @@ def test_a_step_sisters_check_reads_every_stated_date_and_the_creators():
     from app.hold import attribution as at
     from app.hold import step_create
     from app.hold.codex import _validate_step_check
-    from app.plugins.met.source import MetSource
     fields = step_create.attribution_fields("louvre")
     assert fields == SRC.attribution_fields and "object" not in fields and "medium" not in fields
-    assert step_create.describe_prompt("louvre") == MetSource.describe_prompt
+    assert step_create.describe_prompt("louvre") is None          # the platform's default, as the Met's
     text = "The record states:\n{record}\nIt disagrees:\n{disagreements}\nRewrite it."
     _validate_step_check({"version": at.VERSION, "fields": fields,
                           "prompt": {"sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}})

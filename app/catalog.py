@@ -43,7 +43,7 @@ from pathlib import Path
 
 import tantivy
 
-from . import config
+from . import config, elision
 
 #: Bump when the schema or the analyzer changes: an index built under
 #: another version is rebuilt from scratch by the backfill.
@@ -417,14 +417,25 @@ def search(con, collection, query: str, limit: int, langs=()) -> list[dict] | No
     if not words:
         return []
     idx.reload()
-    q = idx.parse_query(" ".join(words), list(FIELDS), conjunction_by_default=True)
+    searcher = idx.searcher()
+
+    def matches(text: str) -> bool:
+        try:
+            return bool(searcher.search(idx.parse_query(text, list(FIELDS)), 1).hits)
+        except ValueError:
+            return False
+    # an elided word typed without its apostrophe ("darco" for "d'Arco"):
+    # a word no title holds is read as its elided phrase where one matches
+    # (app/elision.py; the operator, 2026-12-17)
+    found = elision.recover(words, matches)
+    text = " ".join(f"({' OR '.join(found[w])})" if w in found else w for w in words)
+    q = idx.parse_query(text, list(FIELDS), conjunction_by_default=True)
     if langs:
         schema = idx.schema
         only = tantivy.Query.boolean_query(
             [(tantivy.Occur.Should, tantivy.Query.term_query(schema, "lang", lang))
              for lang in langs])
         q = tantivy.Query.boolean_query([(tantivy.Occur.Must, q), (tantivy.Occur.Must, only)])
-    searcher = idx.searcher()
     rowids = [searcher.doc(addr)["rowid"][0] for _score, addr in searcher.search(q, limit).hits]
     if not rowids:
         return []
