@@ -97,6 +97,17 @@ class LoadRefused(ConnectionError):
         self.model = model
 
 
+#: Louise's embedders on the model runner are VeGa's (docs/notes/vega.md):
+#: `vega-<model>`. Chat, reranking, translation, speech and the describer are
+#: not (app/worker.py's sweep; app/model_evict.py, embed mode's priority)
+EMBEDDER_PREFIX = "vega-"
+
+
+def is_embedder(model: str) -> bool:
+    """Whether `model` is one of Louise's embedders (`EMBEDDER_PREFIX`)."""
+    return model.startswith(EMBEDDER_PREFIX)
+
+
 def refused_load(model: str, response) -> LoadRefused | None:
     """The refusal in a runner's answer, or None."""
     status = getattr(response, "status_code", None)
@@ -1062,7 +1073,7 @@ def _ensure_loaded(url: str, model: str | None, warm: Callable[[float], object],
         max_age_s = INTERACTIVE_TTL_S if dispatch.current()[0] > dispatch.Level.CORPUS else SYSTEM_TTL_S
     server = server_of(url)
     from app import model_evict
-    model_evict.question_asked(server, model)        # a question's own model, loaded or not
+    asked = model_evict.question_asked(server, model)        # a question's own model, loaded or not
     ids = loaded_models(server, max_age_s)
     if ids is None:
         return None
@@ -1094,7 +1105,10 @@ def _ensure_loaded(url: str, model: str | None, warm: Callable[[float], object],
         owner = flight is None
         if owner:
             flight = _flights[key] = _Flight()
-    bound = load_timeout_s(model)
+    # A QUESTION'S LOAD MAY BE LATE IN EMBED MODE (operator, 2026-12-17: "a late load of chat and query
+    # related models shall be absolutely tollerated"; "Query timeouts shall be set accordingly"): its room
+    # waits longer beside the embedders' work (`model_evict.before_load`), and so does its bound
+    bound = load_timeout_s(model) + (model_evict.late_s() if asked is not None else 0.0)
     if not owner:
         t0 = time.monotonic()
         if not flight.done.wait(bound):
@@ -1178,7 +1192,8 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     if got is not None and got.deferred:
         # dropped at once (a question's step with a fallback, the host short): nothing was waited for
         return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
-                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S)
+                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S
+                            + (model_evict.late_s() if got.question else 0.0))
     return None
 
 

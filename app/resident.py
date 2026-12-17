@@ -212,6 +212,14 @@ from the resolutions the question path itself uses:
   nothing;
 - the speech models, `[speech]` stt_model, vad_model and tts_model, on the
   node's model server (app/voice.py `settings` and `server`).
+IN EMBED MODE THE SET IS THE EMBEDDERS (operator, 2026-12-17, verbatim: "In
+embed mode chat related models shall not even be preloaded; only embedders
+belonging to collections with an "all" embedding profile enabled shall be
+preloaded"): the document encoder of each served collection embedding `all`,
+where the node embeds — nothing else, whenever it was last used (the 30
+minutes of 2026-12-02 "C" no longer decide a preload). Ask's models load
+when a question asks for them, late (app/model_evict.py `late_s`), and give
+the card back to the embedders when it is over (`give_back_to_embedders`).
 SERVED is the worker's: a collection its boot check did not refuse and
 `node pause <collection>` has not paused. `node freeze` keeps it served.
 The keeper beats every SETTLE_BEAT_S on a thread of its own, so a long run
@@ -276,6 +284,13 @@ PRELOADING_MODES = frozenset({"running", "acquire-only"})
 ASK, SPEECH = "keep_ask_resident", "preload_speech"
 #: the roles a collection's embed mode decides (`forget`)
 ENCODER_ROLES = frozenset({"query encoder", "encoder"})
+#: IN EMBED MODE, the one embed mode whose document encoder is preloaded
+#: (operator, 2026-12-17: "only embedders belonging to collections with an
+#: "all" embedding profile enabled shall be preloaded"); `wanted`
+EMBEDDERS_ONLY_MODE = "all"
+#: what the keeper says of the rest of Ask in embed mode (`show`, the web's warm-up)
+EMBEDDERS_ONLY_WHY = ("the node is in embed mode: only the embedders of the collections embedding all are "
+                      "preloaded; Ask's models load when a question asks for them, late (operator, 2026-12-17)")
 #: one speech warm: a tenth of a second of silence, 16 kHz
 _SILENCE = 1600
 #: the reclaimer's line when LocalAI's settings do not say: the node's
@@ -527,7 +542,8 @@ def current() -> list[Resident]:
 
 
 def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
-           sw: Switches | None = None, embeds: bool = True) -> list[Resident]:
+           sw: Switches | None = None, embeds: bool = True,
+           embedders_only: bool | None = None) -> list[Resident]:
     """THE resident set, in the order a question meets its models; one entry
     per (server, model), its roles and collections merged. `served`: the
     collections searched; `embed_mode(c)`: the mode the worker applies;
@@ -536,9 +552,22 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
     DOCUMENT encoder is in the set: the node, 2026-11-25, preloaded
     vega-medcpt-article-ov "for resident encoder (pubmed)" in query mode,
     onto a card already over its line, for work the mode does not do. A
-    collection's query encoder is in the set either way."""
+    collection's query encoder is in the set either way — but in embed mode.
+
+    `embedders_only`: whether the node is in EMBED mode (None reads it,
+    `model_evict.embed_mode`). There THE SET IS THE EMBEDDERS (operator,
+    2026-12-17, verbatim: "In embed mode chat related models shall not even
+    be preloaded; only embedders belonging to collections with an "all"
+    embedding profile enabled shall be preloaded"): the document encoder of
+    each served collection whose embed mode, as the worker applies it, is
+    `all` — where the node embeds at all — and nothing else: no chat, no
+    translation, no reranker, no query-only encoder, no speech. They load
+    when a question asks for them, late (`EMBEDDERS_ONLY_WHY`)."""
     from app import collections as collections_mod, config, embeddings, llm, model_load, retrieval, translate
     sw = sw or switches()
+    if embedders_only is None:
+        from app import model_evict
+        embedders_only = model_evict.embed_mode()
     found: dict[tuple[str, str], Resident] = {}
 
     def add(url: str | None, model: str | None, role: str, collection: str | None,
@@ -554,6 +583,24 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
         names = got.collections + ((collection,) if collection and collection not in got.collections else ())
         found[key] = Resident(got.server, model, roles, names, got.switch, got.warm or warm)
 
+    if embedders_only:
+        if not sw.ask or not embeds:
+            return []
+        for c in served:
+            try:
+                mode = embed_mode(c)
+            except Exception:   # noqa: BLE001 — the file's word then
+                mode = c.embed_mode_default or collections_mod.DEFAULT_EMBED_MODE
+            if mode != EMBEDDERS_ONLY_MODE:
+                continue
+            try:
+                recipe = collections_mod.recipe_for(c)
+            except Exception:   # noqa: BLE001 — no encoder declared: none to hold
+                recipe = None
+            if recipe is not None and getattr(recipe, "model", None):
+                add(recipe.url, recipe.model, "encoder", c.name,
+                    lambda c=c, r=recipe: embeddings.warm_side(c, query=False, recipe=r))
+        return list(found.values())
     if sw.ask:
         if config.TRANSLATE_URL and config.TRANSLATE_MODEL:
             add(config.TRANSLATE_URL, config.TRANSLATE_MODEL, "translation", None, translate.warm)
@@ -1888,31 +1935,6 @@ def _release_orphan_pins(want: list[Resident], now: float) -> None:
         _say("error", f"resident: the orphan pin check failed ({type(e).__name__}: {e})")
 
 
-#: IN EMBED MODE, ONLY WHAT WAS USED LATELY IS PRELOADED (operator,
-#: 2026-12-02, "C but unload upon need if the model has not been used in the
-#: last 30 minutes, page it otherwise" — the 30 minutes are the line, for the
-#: preload too: the operator's answer, not the 24 h of option B): a model of
-#: the set whose last REAL use (app/model_use.py: work only, never a warm or a
-#: check) is older than this — or that was never used — is not loaded behind
-#: by the keeper. Query and custom modes preload the whole set, as before.
-EMBED_MODE_PRELOAD_S = 30 * 60.0
-
-
-def _used_lately(missing: list["Resident"], now: float | None = None) -> list["Resident"]:
-    """`missing` as the node's mode of use preloads it: whole outside embed
-    mode; in embed mode, those really used in the last EMBED_MODE_PRELOAD_S."""
-    from app import model_evict
-    if not model_evict.embed_mode():
-        return missing
-    from app import model_use
-    try:
-        used = model_use.last_used()
-    except Exception:   # noqa: BLE001 — unread: nothing is known used, nothing preloaded
-        used = {}
-    now = time.time() if now is None else now
-    return [r for r in missing if (t := used.get(r.key)) is not None and now - t < EMBED_MODE_PRELOAD_S]
-
-
 def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str | None = None,
          stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
     """One beat of the worker's keeper: the set resolved, its changes said,
@@ -1941,7 +1963,6 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
     now = _now()
     _release_orphan_pins(want, now)
     missing = [r for r in want if r.warm is not None and _loaded(r) is False]
-    missing = _used_lately(missing)
     on_time = {r.key for r in missing if _due(r, now)}   # an eviction shrinks the budget below
     p = None
     if want:
@@ -1971,6 +1992,11 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
             # app/own_unloads.py)
             from app import model_evict
             model_evict.host_leftovers((r.server for r in want), by_key)
+            # IN EMBED MODE THE CARD GOES BACK TO THE EMBEDDERS (operator, 2026-12-17): what a question
+            # left over the card, where no corpus request stood aside to see it end (`question_card.
+            # after_question`), at the next beat
+            for s in sorted({r.server for r in want} | model_evict.ask_servers()):
+                model_evict.give_back_to_embedders(s, why="the keeper's beat")
     else:
         with _lock:
             _out_said = _over_card_said = frozenset()
@@ -2262,8 +2288,9 @@ def _make_room_shown(want: list[Resident]) -> dict[str, Any]:
             "says": ("EMBED MODE (operator, 2026-12-02): a load unloads the models not really used in the last "
                      f"{model_evict.RECENT_S / 60:.0f} min, oldest first; what is still short pages — the models "
                      "used more recently stay loaded, the driver moving their idle memory to the host — never "
-                     "beside work, never past the host's floor; the keeper preloads only what was used in the "
-                     f"last {EMBED_MODE_PRELOAD_S / 60:.0f} min"
+                     "beside work, never past the host's floor; the keeper preloads the embedders of the "
+                     "collections embedding all, and nothing else (operator, 2026-12-17); idle past the line, "
+                     "only an embedder is kept for its recent use"
                      if model_evict.embed_mode() else
                      "QUERY MODE (operator, 2026-11-25): no load unloads anything while the host stays above "
                      "its floor — the driver pages idle models' memory out and brings a model back when it is "

@@ -595,3 +595,38 @@ def test_every_search_harness_marks_itself():
         src = (root / rel).read_text(encoding="utf-8")
         assert '_dispatch.as_harness(not getattr(a, "as_person", False))' in src, rel
         assert '"--as-person"' in src, rel
+
+
+def test_the_end_hooks_run_when_a_stand_aside_ends_and_never_on_a_deferral_or_a_stop(
+        tmp_path, isolated_config, monkeypatch):
+    """In embed mode the card goes back to the embedders before corpus work
+    resumes (app/question_card.py `after_question`, operator 2026-12-17):
+    the end hooks run once the person's query is over, before the request
+    that waited; not when the wait gave up nor when the process stops."""
+    from app import node_state
+    node_state.connect().close()
+    ends = []
+    monkeypatch.setattr(dispatch, "_aside_hooks", [])
+    monkeypatch.setattr(dispatch, "_end_hooks", [])
+    dispatch.on_stand_aside_end(lambda: ends.append(1))
+    dispatch.on_stand_aside_end(lambda: 1 / 0)                     # a failing hook fails nothing
+    claim = {"on": 3}
+
+    def active():
+        claim["on"] -= 1
+        return claim["on"] >= 0
+    monkeypatch.setattr(dispatch, "interactive_active", active)
+    monkeypatch.setattr(dispatch.config, "GATE_POLL_S", 0.0)
+    dispatch._stand_aside("enc", None, None, "wikidata")
+    assert ends == [1], "once, as the wait ended"
+    monkeypatch.setattr(dispatch, "interactive_active", lambda: False)
+    dispatch._stand_aside("enc", None, None, "wikidata")
+    assert ends == [1], "no wait, no hook"
+    monkeypatch.setattr(dispatch, "interactive_active", lambda: True)
+    with pytest.raises(dispatch.StoodAside):
+        dispatch._stand_aside("enc", 0.0, 0.0, "wikidata")
+    assert ends == [1], "a deferral: the question still holds the card"
+    monkeypatch.setattr(dispatch._stopping, "is_set", lambda: True)
+    with pytest.raises(dispatch.GateTimeout):
+        dispatch._stand_aside("enc", None, None, "wikidata")
+    assert ends == [1], "a stop"
