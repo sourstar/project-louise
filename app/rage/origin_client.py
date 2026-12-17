@@ -63,6 +63,11 @@ from urllib.parse import urlsplit
 import httpx
 
 from app import fetch_identity
+from app.rage import h2_threads
+
+#: the Met's one HTTP/2 connection is shared by the fetch threads: h2's
+#: state serialized per connection (app/rage/h2_threads.py, 2026-12-17)
+h2_threads.install()
 
 #: Wikimedia's User-Agent policy (meta.wikimedia.org/wiki/Policy:User-Agent_policy)
 #: answers 403 to a library's default; the Met's Imperva does too (2026-11-30).
