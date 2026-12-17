@@ -553,15 +553,23 @@ def _warm_first(batch: list[Item], recipe: "collections_mod.EmbedRecipe",
     A load past its bound raises `model_load.LoadTimeout`, a deferral."""
     if recipe.api not in PAIR_APIS or not recipe.model:
         return
-    pair = bool(batch) and not isinstance(batch[0], str)
-    model_load.ensure_loaded(recipe.url, recipe.model, _warm_request(recipe, pair, level),
+    first = batch[0] if batch else None
+    pair = isinstance(first, tuple)
+    # A FIGURE WARMS WITH A FIGURE (München, 2026-12-17: the -figures load's cold-start warm sent
+    # the pair ("warm", "warm") — any item not a text was taken for a pair — and failed HTTP 500
+    # every time, while the figures themselves embedded 571 of 571): the batch's first item, its
+    # vector thrown away as any warm's
+    figure = first if first is not None and not isinstance(first, (str, tuple)) else None
+    model_load.ensure_loaded(recipe.url, recipe.model, _warm_request(recipe, pair, level, figure),
                              caller=_warm_caller())
 
 
-def _warm_request(recipe: "collections_mod.EmbedRecipe", pair: bool, level: dict):
-    """The warm itself: one minimal request of the model's input form."""
+def _warm_request(recipe: "collections_mod.EmbedRecipe", pair: bool, level: dict,
+                  item: "vtag.Image | None" = None):
+    """The warm itself: one minimal request of the model's input form, or
+    `item` itself where the form is neither a text nor a pair (a figure)."""
     def warm(bound_s: float):
-        probe: list[Item] = [("warm", "warm")] if pair else ["warm"]
+        probe: list[Item] = [item] if item is not None else [("warm", "warm")] if pair else ["warm"]
         if recipe.api == VEGA:
             body: dict = {"input": list(vclient.tag_batch(probe).inputs),
                           "encoding_format": "base64", "model": recipe.model}
