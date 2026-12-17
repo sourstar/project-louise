@@ -207,6 +207,8 @@ _DERIVED_WRITERS = {
     "app/ask/part_cache.py": "per-part search facts, rebuilt from the part on a miss",
     "app/ask/preview.py": "a PNG preview of a plate the page cannot show (a TIFF), rendered again from the "
                           "plate held on a miss",
+    "app/ask/unpublished.py": "a plate of a record newer than the snapshot, in a container written from "
+                              "the origin unit on a miss, never published",
     "app/speech.py": "synthesized sentences, made again by the speech model on a miss",
     "app/fillers.py": "the phrases that cover the wait, per voice and language, made again by the speech model "
                       "when a pool is short",
