@@ -1551,6 +1551,16 @@ def check_figures(ctx: Ctx) -> Outcome:
                        why="this collection's `record_line` is 1, so its "
                            "records carry no `figures` key and there are no "
                            "plates to check (09 §9.5)")
+    # THE SNAPSHOT LISTS THE CONTAINER of a shard whose records name plates
+    # (09 §9.4: a file no snapshot lists is not served). A record_line 3
+    # snapshot made before snapshot.FIGURES_LISTED_FROM listed none, and this
+    # check passed it — on a peer, named N and held 0 reads as "spared the
+    # images" (EUR-Lex5, 2026-12-17). Read from the records, so a peer that
+    # holds no container finds it too; none for an origin-only collection,
+    # whose snapshots list none by RAGE's rule
+    from app.rage import origin_only as rage_origin_only
+    listed = ({(f.slice, f.n) for f in ctx.snapshot.figures}
+              if rage_origin_only.figures_listed(ctx.codex) else None)
     named = held = 0
     failed, ran = [], []
     for s in shards:
@@ -1569,6 +1579,10 @@ def check_figures(ctx: Ctx) -> Outcome:
                     continue
                 want.add(figures_mod.bare(f["hash"]))
         named += len(want)
+        if want and listed is not None and (s.slice, s.n) not in listed:
+            failed.append(f"{s.slice}/{s.n:05d}: its records name {len(want)} plate(s) and snapshot "
+                          f"{ctx.snapshot.snapshot_id} lists no container for it (made before "
+                          f"{snap.FIGURES_LISTED_FROM}?): a new snapshot lists it")
         container = ctx.shard_tree / shard_mod.figures_path(s.slice, s.n)
         if not container.is_file():
             continue

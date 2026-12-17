@@ -20,7 +20,9 @@ Codex by the template); every decision about it is taken by this module:
   * `figures_line(shard_dir, codex, shards)` — the snapshot's line: an
     origin-only collection's snapshot lists no figures part; its containers
     are held on this node like the Met's and never published
-    (`snapshot._figures_shards` asks it first).
+    (`snapshot._figures_shards` asks it first);
+  * `figures_listed(codex)` — whether its snapshots list figures parts at
+    all, for what checks an older snapshot (`snapshot.figures_unlisted`).
 
 The gate's guard test (test_origin_only_gate.py, with RAGE's tests) holds the
 code to this: every peer path reaches `refusal`, the snapshot reaches `figures_line`, and no module outside
@@ -68,6 +70,14 @@ def refusal(collection, member_name: str) -> str | None:
         return (f"{member_name} is origin-only content: each node fetches it from the origin, "
                 f"none hands it on (04 §4.4)")
     return None
+
+
+def figures_listed(codex) -> bool:
+    """Whether a snapshot of `codex` LISTS its figures containers (09 §9.4):
+    False where its figures are origin-only, whose snapshot lists none by
+    `figures_line`; True otherwise. Asked by what checks that an older
+    snapshot lists what it should (`snapshot.figures_unlisted`)."""
+    return "figures" not in marked(codex)
 
 
 def figures_line(shard_dir, codex, shards, names_no_figures) -> tuple | None:
