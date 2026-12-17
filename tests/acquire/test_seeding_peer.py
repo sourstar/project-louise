@@ -92,6 +92,8 @@ def test_seeder_serves_published_torrents_and_credits_the_up_bucket(
         "enable_upnp": False, "enable_natpmp": False, "alert_mask": 0})
     monkeypatch.setattr(seeding, "_seeder", None)
     monkeypatch.setattr(tm, "_manager", None, raising=False)
+    from app.share import seeder as share_seeder
+    monkeypatch.setattr(share_seeder, "wants_serving", lambda c: True)   # its file says share = true
     manager = get_manager()
     before = manager.bucket(Direction.UP).core.granted[Priority.SEEDING]
 
