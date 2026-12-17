@@ -561,6 +561,12 @@ _TRANSIENT = ("connection reset by peer", "connection unexpectedly closed",
               # wording, transport_https.fetch_one): NeuRIS answers 503 past
               # its 600 requests a minute (its rate-limiting guide)
               "server error '5",
+              # A CELLAR WINDOW ASKED AGAIN (cellar._window_files, backoff.Deferred,
+              # "worded so engine.transient reads it"): rows moved between its
+              # pages, fewer or more rows than its count — Cellar changing under
+              # the listing, never the unit (architecture, 2026-12-17: the short
+              # window's "connection timed out" was not true when Cellar moved)
+              "; listed again",
               # the rsync transport's own verdict on an exit 0 whose fork
               # kept the pipes and had to be killed (_raise_unless_clean):
               # not the file, and not known to be the mirror — a retry,
