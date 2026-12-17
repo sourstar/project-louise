@@ -15,6 +15,21 @@ taker to read. `node pause <collection>` makes the worker release it at the
 end of the current unit; `node resume <collection>` makes it take it again
 (app/worker.py). The pause waits for that release, bounded, and so does a
 writer that finds a paused collection still the worker's (`take_waiting`).
+
+THE FIGURES PASS'S OWN LEASE (München, 2026-12-17: met's figures, ~10 h,
+would otherwise stop its fetch — 168,549 objects left at ~17 a minute —
+for as long). `hold figures embed` writes one thing the worker never
+touches: the `figures` table beside `chunks` (app/figure_vectors.py; the
+worker writes `chunks` only) and its own progress and fault files. So it
+takes `state/figures.lock` (`FIGURES_LOCK`), never `state/lock`, and runs
+beside the worker. Every OTHER taker of `state/lock` — a `hold` command,
+the shelf mover, the update pass, refit, forget — is refused while a
+figures pass holds its lease, and a figures pass is refused while one of
+them holds `state/lock` (`take`), so whatever moves, renames, forgets or
+re-snapshots the whole collection still excludes a figures pass, and a
+second figures pass is refused by the first. Only the worker
+(`what == WORKER`) is not. Nothing waits on a flock here (LOCK_NB
+throughout), so the two files cannot deadlock.
 """
 from __future__ import annotations
 
@@ -31,6 +46,8 @@ from .codex import CodexError
 
 LOCK = "lock"
 STATE = "state"
+#: the figures pass's lease (above), taken by `hold figures embed` alone
+FIGURES_LOCK = "figures.lock"
 
 
 class Held(CodexError):
@@ -101,7 +118,69 @@ def take(state: Path, name: str, what: str, *, exit_code: int = 3, file: str = L
     is written into the file for whoever finds it taken. `file`: another
     lock beside it, by the same rules — the update pass's own
     (app/hold/update.py), so two passes of one collection never interleave
-    while the collection's writers stay the node's."""
+    while the collection's writers stay the node's; the figures pass's
+    (`FIGURES_LOCK`). A whole-collection writer and a figures pass exclude
+    each other while the worker and a figures pass do not (above): each takes
+    its own lock FIRST and then looks at the other's (`_figures_pass`,
+    `_writer_of`), so of two that start together at least one sees the
+    other — the standard two-flag mutual exclusion (Dekker's), on try-locks
+    that never wait. Looking creates nothing: a collection no figures pass
+    ever ran has no `figures.lock`. A running figures pass is refused with 3
+    whatever `exit_code` says: it ends, so a retry when it is done is the
+    answer."""
+    if file == FIGURES_LOCK:
+        lk = _take_through_a_look(state, name, what)
+    else:
+        lk = _take(state, name, what, exit_code=exit_code, file=file)
+    try:
+        if file == LOCK and what != WORKER:
+            who = _figures_pass(state)
+            if who is not None:
+                raise Held(name, who, exit_code=3)
+        elif file == FIGURES_LOCK:
+            who = _writer_of(state)
+            if who is not None:
+                raise Held(name, who, exit_code=3)
+    except BaseException:
+        lk.release()
+        raise
+    return lk
+
+
+def _take_through_a_look(state: Path, name: str, what: str) -> Lock:
+    """`FIGURES_LOCK`, where a writer's look (`_figures_pass`, a moment's
+    flock) may hold it as it is taken: a holder with no name is waited for,
+    at most HAND_OVER_S, never refused as "another writer"."""
+    deadline = time.monotonic() + HAND_OVER_S
+    while True:
+        try:
+            return _take(state, name, what, exit_code=3, file=FIGURES_LOCK)
+        except Held as e:
+            if e.holder or time.monotonic() >= deadline:
+                raise
+        time.sleep(NAMELESS_S)
+
+
+def _figures_pass(state: Path) -> dict[str, Any] | None:
+    """The figures pass running on the collection, or None."""
+    return holder(state, file=FIGURES_LOCK)
+
+
+def _writer_of(state: Path) -> dict[str, Any] | None:
+    """The collection's writer other than the worker, or None. A holder with
+    no name is a lock between two hands (NAMELESS_S): looked at again, at
+    most HAND_OVER_S, and refused as "another writer" if it stays so."""
+    deadline = time.monotonic() + HAND_OVER_S
+    while True:
+        who = holder(state)
+        if who is None or who.get("what") == WORKER:
+            return None
+        if who or time.monotonic() >= deadline:
+            return who
+        time.sleep(NAMELESS_S)
+
+
+def _take(state: Path, name: str, what: str, *, exit_code: int, file: str) -> Lock:
     p = Path(state) / file
     p.parent.mkdir(parents=True, exist_ok=True)
     f = open(p, "a+b")            # never truncated by an opener that may lose the race
@@ -190,6 +269,9 @@ POLL_S = 1.0
 #: (exit 2, "held by another writer (pid ? on ?, since ?)") in the instant
 #: the worker let a paused collection go.
 NAMELESS_S = 0.05
+#: how long the figures pass looks again at a nameless holder of `LOCK`
+#: (`_writer_of`) before taking it for another writer
+HAND_OVER_S = 1.0
 
 
 def wait_while_held(state: Path, wait_s: float, *, still: Callable[[], bool] = lambda: True,

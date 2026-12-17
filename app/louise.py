@@ -4004,6 +4004,19 @@ def _take_write_lock(root, name: str, what: str, *, exit_code: int = 3):
     return lock
 
 
+def _take_figures_lease(root, name: str):
+    """`hold figures embed`'s lease (app/hold/lock.py `FIGURES_LOCK`): taken
+    alone, so the worker holding the collection does not refuse it, while a
+    whole-collection writer or another figures pass does (exit 3, naming
+    it). Held until the command ends: `main` releases."""
+    from app.hold import lock as lock_mod
+    root = Path(root) if root else _default_root()
+    lock = lock_mod.take(lock_mod.state_dir(root, name), name, "hold figures embed",
+                         file=lock_mod.FIGURES_LOCK)
+    _cli_locks.append(lock)
+    return lock
+
+
 #: THE PAUSE'S BOUND (docs/notes/manual-steps.md, 5): how long `node pause
 #: <collection>` waits for the worker to let go of the collection's write
 #: lock, and how long a writing command that finds a PAUSED collection still
@@ -7404,7 +7417,11 @@ def cmd_figures_embed(a) -> int:
     if not hold_runs.applies(codex):
         raise CodexError(f"{name}: a figure is written only from an answer whose run was "
                          f"validated (03 §3.3), and this Codex states no runs")
-    _take_write_lock(a.root, name, "hold figures embed")
+    # THE FIGURES PASS'S OWN LEASE, never the collection's write lock: it
+    # writes the `figures` table, which the worker never touches, so it runs
+    # beside the worker (a fetch goes on), while every other writer still
+    # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
+    _take_figures_lease(a.root, name)
     local = rec.local_collection(a.root, name, codex)
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
