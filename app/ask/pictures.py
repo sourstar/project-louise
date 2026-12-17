@@ -334,10 +334,19 @@ def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | Non
     tree = col.shard_dir_of(root, name)
     try:
         snap = seeder.cached_snapshot(tree)
-    except Exception:   # noqa: BLE001 — no snapshot: nothing to read
+    except Exception:   # noqa: BLE001 — no snapshot: the unpublished record below
+        snap = None
+    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex)) if snap is not None else None
+    if got:
+        return got[0]
+    # A RECORD NEWER THAN THE SNAPSHOT: the one this node holds, from its
+    # origin (app/ask/unpublished.py; operator, 2026-12-17)
+    from app import collections as collections_mod
+    from app.ask import unpublished
+    from app.hold import codex as cx
+    if cx.is_step(codex):
         return None
-    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex))
-    return got[0] if got else None
+    return unpublished.record(collections_mod.by_name(name), uid)
 
 
 def attach_lists(lists: list[dict[str, Any]], source_of: dict[int, Any], *, root: Path | None = None,
