@@ -2136,7 +2136,7 @@ def holds_embedding(started: float, now: float | None = None) -> str | None:
     if _first_beat is None:
         if since < FIRST_BEAT_WAIT_S:
             return (f"the keeper has not made its first beat yet ({since:.0f} s after the worker's start): "
-                    f"it loads the models of Ask first")
+                    f"it loads its resident models first")
         return None
     if resumed and (_last_beat_wall is None or _last_beat_wall < resumed_at):
         # THE SAME GAP AS AT A START, at a resume: the run mode is written,
@@ -2146,10 +2146,10 @@ def holds_embedding(started: float, now: float | None = None) -> str | None:
         waited = time.time() - resumed_at
         if waited < FIRST_BEAT_WAIT_S:
             return (f"the keeper has not made a beat since the node's resume ({waited:.0f} s ago): "
-                    f"it loads the models of Ask first")
+                    f"it loads its resident models first")
         return None
     if warming():
-        return ("the keeper is still loading the models of Ask after "
+        return ("the keeper is still loading its resident models after "
                 + ("the node's resume" if resumed and not recent else f"the worker's start ({since:.0f} s ago)"))
     return None
 
