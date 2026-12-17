@@ -357,7 +357,7 @@ def count_slices(root: Path, name: str) -> dict[str, Any]:
     from . import seed
     codex = col.read(root, name)
     so = codex.step_of
-    source = col.name_of(root, so["collection_id"])
+    source = col.step_source(root, codex)
     ids = seed.snapshot_ids(root, source)
     snapshot = ids[-1] if ids else so["snapshot"]
     parts, d, _r, _s = _snapshot_parts(root, source, snapshot)
@@ -632,7 +632,7 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     if not gate_passed(root, name, load.run_id, config):
         raise CodexError(f"{name}: no passing read gate on the load in force ({load.run_id[:23]}…) "
                          f"and the file served now: run `hold collection read {name} --gate` first")
-    source = col.name_of(root, so["collection_id"])
+    source = col.step_source(root, codex)
     if snapshot is None:
         ids = seed.snapshot_ids(root, source)
         snapshot = ids[-1] if ids else so["snapshot"]
