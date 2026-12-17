@@ -50,7 +50,6 @@ from __future__ import annotations
 import email.utils
 import contextlib
 import contextvars
-import logging
 import random
 import time
 from dataclasses import dataclass
@@ -168,7 +167,6 @@ def _sleep_stop_aware(seconds: float, stop, sleep: Callable[[float], None]) -> N
 #: every body loop under it stops at it. Acquisition binds none: unchanged.
 _DEADLINE: "contextvars.ContextVar[tuple[float, str] | None]" = contextvars.ContextVar(
     "louise_backoff_deadline", default=None)
-_log = logging.getLogger("louise.backoff")
 
 
 class DeadlinePassed(TransportError):
@@ -272,9 +270,16 @@ class Retry:
         if cool and self.manager is not None and self.key:
             self.manager.cool_down(self.key, self._next, f"{self.what}: {reason}")
         # ONE LINE A RETRY (architecture, 2026-12-17: a check sat 25 min in
-        # retries nothing logged, read by py-spy as one long read)
-        _log.info("retry %d/%d of %s in %.0f s: %s", self._attempt + 1, self.policy.attempts,
-                  self.what, self._next, reason)
+        # retries nothing logged, read by py-spy as one long read). PRINTED, as
+        # every line of the app is (log_lines.py): nothing configures `logging`,
+        # so an INFO record went nowhere (review of be1d2cad, B2). It names the
+        # endpoint where one is bound and the unit's bound where one is.
+        d = _DEADLINE.get()
+        left = deadline_left(self.clock) if d is not None else None
+        print(f"{time.strftime('%H:%M:%S')} [backoff{' ' + self.key if self.key else ''}] retry "
+              f"{self._attempt + 1}/{self.policy.attempts} of {self.what} in {self._next:.0f} s"
+              + (f" ({left:.0f} s left of {d[1].partition(':')[0]})" if left is not None else "")
+              + f": {reason}", flush=True)
 
     def _wait(self, attempt: int) -> None:
         seconds = self._next if self._next is not None else wait_s(attempt, self.policy, draw=self.draw)
