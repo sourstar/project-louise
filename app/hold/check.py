@@ -1412,6 +1412,57 @@ def _compared_in_part(ctx: Ctx, tasks: list[tuple], of_task: list, unit_id: dict
     return out, drawn
 
 
+def _weighed(weigh, units, size_of: dict, threads: int):
+    """`(unit, size, asked)` for the units in their seeded order: `size`
+    the unit's known size, or — where none is known and `weigh` is given —
+    what `weigh` answers (`asked`). With `threads` > 1 the next `threads`
+    units are weighed at once, in threads that carry the caller's context
+    (its transfer bindings; each its own deadline), and still yielded in
+    the seeded order, so every decision of the bound is the one taken one
+    unit at a time. Closed early (the bound is reached), the units not
+    started are cancelled and those started finish (each within its own
+    bound, unit_origin.UNIT_DEADLINE_S): at most `threads` units are
+    fetched that the check does not take.
+
+    THE STANDARD ALTERNATIVE: `concurrent.futures`' map is the order-keeping
+    pool, but it submits every unit before the first answer; a bound that
+    stops after 1,820 of 9,206 would fetch them all. A window of futures is
+    the bounded form (block_origin.many_with keeps one too)."""
+    if weigh is None or threads <= 1:
+        for u in units:
+            size = size_of[u]
+            if size is None and weigh is not None:
+                yield u, weigh(u), True
+            else:
+                yield u, size, False
+        return
+    import contextvars
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    window: deque = deque()
+    ex = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="origin-weigh")
+
+    def settled(item):
+        u, got = item
+        if isinstance(got, tuple):
+            return (u, *got)
+        return u, got.result(), True
+    try:
+        for u in units:
+            size = size_of[u]
+            if size is None:
+                window.append((u, ex.submit(contextvars.copy_context().run, weigh, u)))
+            else:
+                window.append((u, (size, False)))
+            while sum(1 for _u, got in window if not isinstance(got, tuple)) > threads or (
+                    window and (isinstance(window[0][1], tuple) or window[0][1].done())):
+                yield settled(window.popleft())
+        while window:
+            yield settled(window.popleft())
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
+
+
 def _origin_units_taken(ctx: Ctx, size_of: dict, shared_of: dict | None = None,
                         passed: set | None = None) -> tuple[set | None, dict]:
     """The origin units this run reads — `size_of` is unit -> its own bytes
@@ -1443,42 +1494,59 @@ def _origin_units_taken(ctx: Ctx, size_of: dict, shared_of: dict | None = None,
     # why (unit_origin.UnitOrigin.unreachable): counted apart from the units
     # the origin did not list, and the first reason said in the outcome
     # (review of be1d2cad, B3)
-    away = getattr(getattr(ctx.weigh_unit, "__self__", None), "unreachable", None)
-    away_at = away_start = len(away) if isinstance(away, list) else 0
-    for unit in cx.sample(ctx.seed, len(size_of), iter(sorted(size_of))):
-        size = size_of[unit]
-        if size is None and ctx.weigh_unit is not None:
-            size = ctx.weigh_unit(unit)
-            if size is None:
-                # the origin did not list it, or did not finish it within its
-                # bound: not taken. A run of them is an origin that is away,
-                # and asking on is a request per unit for nothing — the check
-                # stops asking
-                unweighed += 1
-                in_a_row += 1
-                if isinstance(away, list) and len(away) > away_at:
-                    away_at = len(away)
-                    away_in_a_row += 1
-                else:
-                    away_in_a_row = 0
-                if in_a_row >= UNWEIGHED_STOP or away_in_a_row >= AWAY_STOP:
+    weigher = getattr(ctx.weigh_unit, "__self__", None)
+    away = getattr(weigher, "unreachable", None)
+    away_of = getattr(weigher, "away_of", None)
+    away_at = len(away) if isinstance(away, list) else 0
+    # units weighed AT ONCE only where the origin says which unit was away
+    # (`away_of`): the units' answers come in any order, the decisions below
+    # are taken in the seeded order
+    threads = int(getattr(weigher, "weigh_threads", 1) or 1) if isinstance(away_of, dict) else 1
+    away_seen: list[str] = []
+
+    def away_reason(unit: str) -> str | None:
+        nonlocal away_at
+        if isinstance(away_of, dict):
+            return away_of.get(unit)
+        if isinstance(away, list) and len(away) > away_at:
+            away_at = len(away)
+            return away[-1]
+        return None
+
+    order = cx.sample(ctx.seed, len(size_of), iter(sorted(size_of)))
+    with contextlib.closing(_weighed(ctx.weigh_unit, order, size_of, threads)) as weighed:
+        for unit, size, asked in weighed:
+            if asked:
+                if size is None:
+                    # the origin did not list it, or did not finish it within
+                    # its bound: not taken. A run of them is an origin that is
+                    # away, and asking on is a request per unit for nothing —
+                    # the check stops asking
+                    unweighed += 1
+                    in_a_row += 1
+                    why = away_reason(unit)
+                    if why is not None:
+                        away_seen.append(why)
+                        away_in_a_row += 1
+                    else:
+                        away_in_a_row = 0
+                    if in_a_row >= UNWEIGHED_STOP or away_in_a_row >= AWAY_STOP:
+                        break
+                    continue
+                in_a_row = away_in_a_row = 0
+            size = size or 0
+            new = {p: (w or 0) for p, w in shared_of.get(unit, ()) if p not in paid}
+            extra = sum(new.values())
+            if taken:
+                if used + size > ctx.origin_bytes:
                     break
-                continue
-            in_a_row = away_in_a_row = 0
-        size = size or 0
-        new = {p: (w or 0) for p, w in shared_of.get(unit, ()) if p not in paid}
-        extra = sum(new.values())
-        if taken:
-            if used + size > ctx.origin_bytes:
-                break
-            if used + size + extra > ctx.origin_bytes:
-                if passed is not None:
-                    passed.add(unit)
-                continue
-        taken.append(unit)
-        used += size + extra
-        paid.update(new)
-    away_seen = away[away_start:] if isinstance(away, list) else []
+                if used + size + extra > ctx.origin_bytes:
+                    if passed is not None:
+                        passed.add(unit)
+                    continue
+            taken.append(unit)
+            used += size + extra
+            paid.update(new)
     return set(taken), {"origin_units": len(taken), "origin_units_sampled": len(size_of),
                         "origin_bytes": used, "origin_bytes_bound": ctx.origin_bytes,
                         **({"origin_units_unlisted": unweighed - len(away_seen)} if unweighed > len(away_seen) else {}),
