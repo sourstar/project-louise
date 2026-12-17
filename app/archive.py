@@ -281,6 +281,12 @@ def cards(root=None) -> list[dict[str, Any]]:
         out.append({"name": name, "source": getattr(c, "source", None),
                     "state": state if offline else "coming back", "online": not offline,
                     "locked": collections_mod.has_lock(name),
+                    # OFFLINE STILL SEEDS as `share` says (07 §7.8, Q3): the
+                    # card shows it and its box (the operator, 2026-12-17:
+                    # boxed EUR-Lex5 seeded on the Network card while no card
+                    # said it was shared)
+                    "share": bool(getattr(c, "share", False)),
+                    "shareable": getattr(getattr(c, "codex", None), "privacy", "public") == "public",
                     "annotations": collections_mod.is_annotations(c),
                     "where": "the archive root" if where == shelf.ARCHIVE else "the data pool",
                     "owed": owed, "progress": progress(root, name),
