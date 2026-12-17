@@ -1889,6 +1889,51 @@ def _names_no_figures(shard_path) -> bool:
     return all(not r.get("figures") for r in pack_records.iter_records(shard_path))
 
 
+#: the commit from which every line that carries figures lists its
+#: containers (`_figures_shards`); a snapshot made before it at
+#: `record_line` 3 lists none
+FIGURES_LISTED_FROM = "32fd6019 (2026-12-11)"
+
+
+def figures_unlisted(shard_dir, codex, snap: "Snapshot") -> list[str]:
+    """The parts of `snap` whose figures container this SHARD holds and the
+    snapshot does not list (`slice/NNNNN`): `[]` for a snapshot that lists
+    what it should, a `record_line` 1 collection, and one whose figures
+    RAGE keeps origin-only (no snapshot of it lists any).
+
+    THE OLDER SNAPSHOT'S HOLE (EUR-Lex5 and eurlex5-nemo-1024, 2026-12-17:
+    "0 distinct image(s)"): until FIGURES_LISTED_FROM a `record_line` 3
+    snapshot listed no container, so its images were counted as none, no
+    peer could fetch one, and the figures check passed. A stat a part,
+    nothing read; the remedy is a new snapshot, which lists them."""
+    from pathlib import Path
+    from app.rage import origin_only as rage_origin_only
+    from . import shard as shard_mod
+    from .codex import FIGURES_FROM_LINE
+    if int(getattr(codex, "record_line", 1) or 1) < FIGURES_FROM_LINE:
+        return []
+    # all or none: `_figures_shards` lists every container the SHARD holds
+    # or refuses, so a snapshot listing any is whole; only one made before
+    # FIGURES_LISTED_FROM lists none while its SHARD holds some
+    if snap.figures or not rage_origin_only.figures_listed(codex):
+        return []
+    return [f"{s.slice}/{s.n:05d}" for s in snap.shards
+            if (Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)).is_file()]
+
+
+def unlisted_said(name: str, shard_dir, codex, snap: "Snapshot", parts: list[str]) -> str:
+    """The plain words for `figures_unlisted`'s parts, with the command that
+    makes the snapshot which lists them (RULE 2: what would supply it)."""
+    sid = within_hint(shard_dir, codex, snap.snapshot_id)
+    make = (f"`louise hold snapshot create {name} --snapshot {sid}`" if sid
+            else f"`louise hold snapshot create {name}` (the next period's)")
+    return (f"{name}: snapshot {snap.snapshot_id} lists no figures container for {len(parts)} part(s) "
+            f"whose container the SHARD holds (first: {parts[0]}): a record_line "
+            f"{getattr(codex, 'record_line', None)} snapshot made before {FIGURES_LISTED_FROM} listed "
+            f"none, so its images count as 0 and no peer can fetch one. A new snapshot lists them, "
+            f"its records unchanged: {make}")
+
+
 def _seal_lists(shard_dir, snapshot_id: str) -> list[str]:
     """The trusted lists the snapshot's seals name (`seals/lists/<sha256>.xml`):
     they travel in its seals member, so a peer can judge the seals offline

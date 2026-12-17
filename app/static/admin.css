@@ -154,7 +154,18 @@ td{padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
 .spine{height:14px;background:var(--rule);border-radius:2px;position:relative;overflow:hidden;display:flex}
 .spine span{height:100%}
 .stage{margin:6px 0}
-.stage .lbl{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:3px}
+.stage .lbl{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;margin-bottom:3px}
+/* THE TITLE ON ONE LINE (operator, 2026-12-17: "the progress bars' title
+   shall be written on the same line"): the numbers wrap, the stage's name
+   never does. */
+.stage .lbl>span:first-child{white-space:nowrap;flex-shrink:0}
+.stage .lbl>span:last-child{text-align:right}
+/* TEXT ABOVE, IMAGES BELOW (operator, 2026-12-17: "each progress bar has the
+   same current height but it is internally split in text (upper half) and
+   images (lower half)"; then "Just make the img/txt for the embedded
+   progress"): the embedded bar of a collection whose records carry images. */
+.spine.split{flex-direction:column;gap:1px}
+.spine.split>.half{display:flex;flex:1;min-height:0}
 .fact-card{border:1px solid var(--brass);border-radius:3px;padding:10px;margin:8px 0;background:#14262a}
 .hit{border:1px solid var(--line);border-radius:3px;padding:10px;margin:8px 0;background:var(--panel2)}
 .hit .head{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;margin-bottom:5px}

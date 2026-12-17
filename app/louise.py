@@ -7546,6 +7546,14 @@ def _figures_count_only(a, name: str, codex) -> int:
         raise CodexError(f"{name}: its records carry no figures (record_line "
                          f"{getattr(codex, 'record_line', None) or 1}, 09 §9.3): nothing to count")
     snapshot = _latest_snapshot(a.root, name, a.snapshot)
+    # a snapshot that lists no container its SHARD holds counts 0 images and
+    # is wrong, never "none held" (EUR-Lex5's 2026-11, 2026-12-17): said, and
+    # nothing written to the card
+    from app.hold import collection as col, snapshot as snap_mod
+    shard_dir = col.shard_dir_of(Path(a.root), name)
+    unlisted = snap_mod.figures_unlisted(shard_dir, codex, snapshot)
+    if unlisted:
+        raise CodexError(snap_mod.unlisted_said(name, shard_dir, codex, snapshot, unlisted))
     plates = fe.plates_of(snapshot)
     if _figures_pass_is_whole(a, name, snapshot):
         fe.write_held(a.root, name, plates=plates, snapshot_id=snapshot.snapshot_id, at=_time.time())

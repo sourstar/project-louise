@@ -122,7 +122,12 @@ def assert_covered(source, ref, corpus_root: Path, *, discover_state=None,
         assert not p.name.endswith(verify_only), f"{p.name} is verify-only and parse read it"
         before = signature()
         st = p.stat()
-        os.utime(p, (st.st_atime, st.st_mtime + 1000))
+        # past the NEWEST file of the unit, as a rewrite stamps it: a unit's
+        # stamp is its newest mtime (app/rage/scan.py), so st_mtime + 1000 on a
+        # file a checkout left older than its sibling changed nothing (Perugia,
+        # 2026-12-17: pg10002.rdf pulled newer than pg10002.txt.utf8)
+        newest = max(q.stat().st_mtime for q in parsed | fetched)
+        os.utime(p, (st.st_atime, newest + 1000))
         try:
             assert signature() != before, (
                 f"{source.source_id}: {p.name} changed and discover() reports the same "
