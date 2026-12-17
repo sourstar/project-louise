@@ -126,3 +126,11 @@
     <div class="lbl" data-eta="embed" style="margin:3px 0 0"><span>ETA</span><span style="color:var(--brass)">{% if c.embed_eta.best %}<span data-eta-best title="the work left at 100 % of the card: its documents a card-second, measured over the last 3 h">best {{ c.embed_eta.best }}</span>{% endif %}{% if c.embed_eta.best and c.embed_eta.current %} · {% endif %}{% if c.embed_eta.current %}<span data-eta-current title="{{ c.embed_eta.current_why or '' }}">current {{ c.embed_eta.current }}{% if c.embed_eta.rate %} <span data-eta-rate title="the rate measured now">({{ c.embed_eta.rate }})</span>{% endif %}</span>{% endif %}</span></div>
     {% endif %}
   </div>
+  {# THE FIGURES (operator, 2026-12-17): the image vectors held against what
+     the last figures pass counted the parts name, dated by that pass #}
+  {% if c.figures %}{% set fg = c.figures %}
+  {% set fg_w = ((100*fg.done/fg.target)|round(1)) if fg.target and fg.done is not none else 0 %}
+  <div class="stage" data-figures><div class="lbl"><span title="pictures embedded{% if fg.counted_at %} — the target counted by the last figures pass{% endif %}{% if fg.faulted %}; {{ fg.faulted|num }} could not be prepared{% endif %}" style="color:{{ 'var(--ok)' if fg.target and fg.done is not none and fg.done >= fg.target else 'var(--brass)' }}">images embedded</span><span>{% if fg.done is none %}being written{% elif fg.target is none %}{{ fg.done|num }} — not counted yet: the first figures pass counts them{% else %}{{ fg.done|num }} / {{ fg.target|num }}{{ fg.done|share(fg.target) }}{% endif %}</span></div>
+    <div class="spine"><span style="width:{{ fg_w }}%;background:var(--lapis)"></span></div>
+  </div>
+  {% endif %}

@@ -225,6 +225,37 @@ def write_faults(root: Path, name: str, faults: dict[str, dict[str, str]]) -> No
     os.replace(tmp, p)
 
 
+PROGRESS_FILE = "figure-progress.json"
+
+
+def progress_path(root: Path, name: str) -> Path:
+    return Path(root) / name / "state" / PROGRESS_FILE
+
+
+def write_progress(root: Path, name: str, *, target: int, faulted: int, at: float) -> None:
+    """What the last whole pass counted: the figures the parts name (the
+    card's target) and those faulted, WITH the time that count was true
+    (CLAUDE.md "A count travels with the time it was true"). Counting the
+    target means reading every part's records, so the card never does it;
+    the live side — the vectors held — is read when the card is drawn."""
+    p = progress_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"target": int(target), "faulted": int(faulted),
+                               "counted_at": float(at)}, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def read_progress(root: Path, name: str) -> dict[str, Any] | None:
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(got, dict) or not isinstance(got.get("target"), int):
+        return None
+    return got
+
+
 # ---- the pass -------------------------------------------------------------
 
 class _Indexes:
