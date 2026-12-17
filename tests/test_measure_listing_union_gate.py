@@ -158,3 +158,81 @@ def test_the_kept_listing_is_compared_only_over_its_old_form_years(tmp_path: Pat
     assert "+ 31998R0002 (window 1998)" in text and "+ 3196" not in text and "+ 3202" not in text
     assert sorted(asked) == ["31998R0003", "31999R0004"], \
         "the kept-only of the compared years only, 1999 at its 11-27 window; fr rows and other shapes apart"
+
+
+def _listing(first: dict[int, set[str]], again: dict[int, set[str] | str], asked: list[tuple[int, int]]):
+    """A fake `list_window`: `first` on a window's first listing, `again` on
+    the next (a str is that listing's error)."""
+    seen: dict[int, int] = {}
+
+    def fake(client, base, year, lang, **kw):
+        seen[year] = seen.get(year, 0) + 1
+        asked.append((year, seen[year]))
+        got = first.get(year, set()) if seen[year] == 1 else again.get(year, first.get(year, set()))
+        if isinstance(got, str):
+            return None, 0.1, [], set(), got
+        return len(got), 0.1, [0.1] if got else [], set(got), ""
+    return fake
+
+
+def test_a_missed_unit_its_window_names_when_listed_again_is_cellar_s_change(tmp_path: Path, monkeypatch,
+                                                                              capsys) -> None:
+    """München's run of 3110293f (2026-12-17): 32026D2561 and three more of
+    2026, listed by be18eb79's run eight minutes before, missing from the one
+    window Cellar moved under this run (2,695 rows of a 2,668 count), and held
+    in scope when asked. Its window listed again names it: Cellar's change
+    under the first listing, not a miss, and in the union."""
+    asked: list[tuple[int, int]] = []
+    monkeypatch.setattr(gate, "list_window", _listing({2026: {"32026R0001"}},
+                                                      {2026: {"32026R0001", "32026D2561"}}, asked))
+    monkeypatch.setattr(gate, "explain",
+                        lambda client, base, c, lang: (True, "MISSED: Cellar holds it in scope (sector 3, year 2026)"))
+    kept, out = tmp_path / "kept.txt", tmp_path / "union.txt"
+    kept.write_text("32026R0001\n32026D2561\n", encoding="utf-8")
+    assert gate.main(["--lang", "it", "--kept", str(kept), "--out", str(out), "--last-year", "2026"]) == 0
+    text = capsys.readouterr().out
+    assert (2026, 2) in asked and sum(1 for y, k in asked if k == 2) == 1, "only the missed unit's window again"
+    assert ("- 32026D2561 (named when its 2026 window was listed again: absent from Cellar's answer at the "
+            "first listing (asked: Cellar holds it in scope (sector 3, year 2026)))") in text
+    assert "MISSED" not in text, "a unit its window names when listed again is never said missed"
+    assert "0 unit(s) of the kept union missed or unexplained (1 asked a second time)" in text
+    assert "2026 listed again for 1 kept unit(s): n=2 rows=2" in text
+    assert out.read_text().split() == ["32026D2561", "32026R0001"]
+
+
+def test_a_unit_its_window_listed_again_still_lacks_fails_the_gate(tmp_path: Path, monkeypatch, capsys) -> None:
+    asked: list[tuple[int, int]] = []
+    monkeypatch.setattr(gate, "list_window", _listing({2026: {"32026R0001"}}, {}, asked))
+    monkeypatch.setattr(gate, "explain",
+                        lambda client, base, c, lang: (True, "MISSED: Cellar holds it in scope (sector 3, year 2026)"))
+    kept = tmp_path / "kept.txt"
+    kept.write_text("32026D2561\n", encoding="utf-8")
+    assert gate.main(["--lang", "it", "--kept", str(kept), "--last-year", "2026"]) == 1
+    text = capsys.readouterr().out
+    assert ("its window listed again does not name it; asked again: MISSED: Cellar holds it in scope "
+            "(sector 3, year 2026)") in text
+    assert "1 unit(s) of the kept union missed or unexplained (1 asked a second time)" in text
+
+
+def test_a_unit_gone_when_asked_again_is_cellar_s_change(tmp_path: Path, monkeypatch, capsys) -> None:
+    answers = [(True, "MISSED: Cellar holds it in scope (sector 3, year 2026)"), (False, "not in Cellar now")]
+    monkeypatch.setattr(gate, "list_window", _listing({}, {}, []))
+    monkeypatch.setattr(gate, "explain", lambda client, base, c, lang: answers.pop(0))
+    kept = tmp_path / "kept.txt"
+    kept.write_text("32026D2561\n", encoding="utf-8")
+    assert gate.main(["--lang", "it", "--kept", str(kept), "--last-year", "2026"]) == 0
+    assert "asked again: not in Cellar now" in capsys.readouterr().out
+
+
+def test_the_windows_asked_again_are_its_celex_s_and_cellar_s_years(tmp_path: Path, monkeypatch, capsys) -> None:
+    """A consolidation Cellar types 2005 and 2017 is looked for in both
+    windows; one that cannot be listed again leaves it missed, said."""
+    asked: list[tuple[int, int]] = []
+    monkeypatch.setattr(gate, "list_window", _listing({}, {2017: "try 3 of 3: Deferred: moved"}, asked))
+    monkeypatch.setattr(gate, "explain", lambda client, base, c, lang:
+                        (True, "MISSED: Cellar holds it in scope (sector 0, year 2005,2017)"))
+    kept = tmp_path / "kept.txt"
+    kept.write_text("02005R0396-20171020\n", encoding="utf-8")
+    assert gate.main(["--lang", "it", "--kept", str(kept), "--last-year", "2026"]) == 1
+    assert sorted(y for y, k in asked if k == 2) == [2005, 2017]
+    assert "its window 2017 could not be listed again; asked again: MISSED" in capsys.readouterr().out

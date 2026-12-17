@@ -37,7 +37,13 @@ listed, an episode — is asked again, as the next pass would, up to `--tries`.
 EACH CELEX ONLY IN THE KEPT UNION IS ASKED BY CELEX (`explain`): a work Cellar
 no longer holds, or holds out of this collection's scope, is Cellar's change
 since the kept listing; one Cellar still holds in scope is a unit the new
-form MISSED, and fails the gate. A CELEX only in this listing is named with
+form MISSED, and fails the gate — once ITS WINDOW, LISTED AGAIN, still does not
+name it (`ask_again`; München's run of 3110293f, 2026-12-17: 4 works of 2026
+the run of be18eb79 had listed eight minutes before, in the one window Cellar
+moved under that run, 2,695 rows of a 2,668 count). A work its window names
+when listed again was missing from Cellar's answer at the first listing, as
+the next pass would find it; one Cellar no longer holds when asked again
+moved too. A CELEX only in this listing is named with
 the window that named it (the no-year window, a typed year that is not the
 CELEX's, or a work added since).
 """
@@ -198,6 +204,53 @@ def explain(client, base: str, celex: str, lang: str) -> tuple[bool, str]:
     return True, f"MISSED: Cellar holds it in scope (sector {','.join(sectors)}, year {','.join(years)})"
 
 
+_YEARS = re.compile(r"year ([0-9,]+)\)")
+
+
+def ask_again(client, base: str, lang: str, missed: dict[str, str], union: set[str],
+              named: dict[str, set[int]], *, tries: int = 3) -> dict[str, tuple[bool, str]]:
+    """The kept-only CELEX `explain` called missed, asked a SECOND time: each
+    window that could name it (its CELEX's year, and Cellar's years for it)
+    listed again by the listing's own code, then the work explained again.
+    Named by its window now: it was absent from Cellar's answer at the first
+    listing — Cellar changed under it, as the next pass would find — never a
+    miss, and in the union. Not named and still held in scope (or a window
+    that cannot be listed): missed. Gone since: Cellar's change."""
+    from app.acquire import cellar
+    windows: dict[int, set[str]] = {}
+    for c, why in missed.items():
+        m = _YEARS.search(why)
+        for y in {cellar.window_year(c), *(int(v) for v in (m.group(1).split(",") if m else ()))}:
+            windows.setdefault(y, set()).add(c)
+    now: dict[str, int] = {}
+    failed: dict[int, str] = {}
+    for year in sorted(windows):
+        n, cs, _ps, celex, err = list_window(client, base, year, lang, tries=tries)
+        print(f"{year:04d} listed again for {len(windows[year])} kept unit(s): n={n} rows={len(celex)} "
+              f"count={cs:.1f}s {err}".rstrip(), flush=True)
+        if err:
+            failed[year] = err
+        for c in windows[year] & celex:
+            now.setdefault(c, year)
+    out: dict[str, tuple[bool, str]] = {}
+    for c, why in missed.items():
+        if c in now:
+            union.add(c)
+            named.setdefault(c, set()).add(now[c])
+            # said as what it is, never "MISSED" (München, 2026-12-17): the
+            # first answer follows as what Cellar held when asked
+            first = why.removeprefix("MISSED: ")
+            out[c] = (False, (f"named when its {now[c]} window was listed again: absent from Cellar's "
+                              f"answer at the first listing (asked: {first})"))
+            continue
+        miss, why2 = explain(client, base, c, lang)
+        lost = sorted(y for y, cs in windows.items() if c in cs and y in failed)
+        again = (f"its window{'s' if len(lost) > 1 else ''} {', '.join(map(str, lost))} could not be listed again"
+                 if lost else "its window listed again does not name it")
+        out[c] = (miss, f"{why}; {again}; asked again: {why2}")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     import httpx
 
@@ -231,8 +284,6 @@ def main(argv: list[str] | None = None) -> int:
               f"{time.monotonic() - t0:.0f} s")
         for c in two:
             print(f"2 {c} ({', '.join(str(y) for y in sorted(named[c]))})")
-        if a.out:
-            a.out.write_text("".join(c + "\n" for c in sorted(union)), encoding="utf-8")
         compared: set[int] | None = None
         if a.kept_listing:
             kept, compared, rewritten, aside = read_kept_listing(a.kept_listing, a.lang, _when(a.kept_before))
@@ -259,11 +310,19 @@ def main(argv: list[str] | None = None) -> int:
                        + ("" if cellar.window_year(c) in ys else f", not its CELEX's {cellar.window_year(c)}"))
                 print(f"+ {c} ({why})")
             with ThreadPoolExecutor(cellar.LISTING_SLOTS) as pool:
-                said = list(pool.map(lambda c: explain(client, a.base, c, a.lang), only_kept))
-            for c, (miss, why) in zip(only_kept, said, strict=True):
+                said = dict(zip(only_kept, pool.map(lambda c: explain(client, a.base, c, a.lang), only_kept),
+                                strict=True))
+            first = {c: why for c, (miss, why) in said.items() if miss}
+            if first:
+                said.update(ask_again(client, a.base, a.lang, first, union, named, tries=a.tries))
+            for c in only_kept:
+                miss, why = said[c]
                 missed += miss
                 print(f"- {c} ({why})")
-            print(f"{missed} unit(s) of the kept union missed or unexplained")
+            print(f"{missed} unit(s) of the kept union missed or unexplained "
+                  f"({len(first)} asked a second time)")
+        if a.out:
+            a.out.write_text("".join(c + "\n" for c in sorted(union)), encoding="utf-8")
     return 1 if failed or missed else 0
 
 
