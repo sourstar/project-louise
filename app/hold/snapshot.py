@@ -747,6 +747,9 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
                          f"the SHARD at their path and size (first: {absent[0]}); a snapshot names only "
                          f"parts it holds, so nothing was written. A discard made before 2026-11-16 may "
                          f"have moved them: `hold snapshot discard {name} <id> --repair`")
+    # THE FIGURES CONTAINERS TOO, before the delta and the relations: a
+    # missing one is a refusal known from a stat (`_figures_held`)
+    held_figures = _figures_first(shard_dir, codex, shards)
 
     # A FIRST snapshot's delta is every record added: it needs the uids and
     # never a content hash, and the map of both was wikipedia-v8's peak
@@ -793,7 +796,7 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
         shards=shards,
         delta=delta,
         relations=_relation_shards(shard_dir, shards),
-        figures=_figures_shards(shard_dir, codex, shards),
+        figures=_figures_shards(shard_dir, codex, shards, held=held_figures),
         files=files,
         origin_run=run,
     )
@@ -1818,7 +1821,7 @@ def _count_edges(path) -> int:
     return sum(1 for _ in pack_records.iter_records(path))
 
 
-def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
+def _figures_shards(shard_dir, codex, shards, *, held=None) -> tuple[FiguresShard, ...]:
     """One beside each record shard of the same slice and number (09 §9.5).
     `()` for a `record_line` 1 collection, which has no plates by
     definition and must not be made to look as though it might.
@@ -1845,21 +1848,8 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     line = rage_origin_only.figures_line(shard_dir, codex, shards, _names_no_figures)
     if line is not None:
         return line
-    held = []
-    for s in shards:
-        p = Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)
-        if not p.is_file():
-            # A shard whose every record has `figures: []` — a slice of
-            # books published without plates — writes no container, and
-            # that is the one absence that is not a fault.
-            if _names_no_figures(Path(shard_dir) / s.path):
-                continue
-            raise CodexError(
-                f"{s.slice}/{s.n:05d}: the shard's records name plates and "
-                f"{shard_mod.figures_path(s.slice, s.n)} is missing. A "
-                f"container is written with its shard (09 §9.5); rebuild "
-                f"rather than publish records naming plates nothing holds")
-        held.append((s, p))
+    # `held`: what `create` already found, before anything was written
+    held = _figures_held(shard_dir, shards) if held is None else held
 
     # A CONTAINER IS NEVER READ WHOLE (2026-12-11: the Met's twelve run to
     # 4-53 GB, 280 GB in all; `read_bytes` here killed the snapshot at its
@@ -1879,6 +1869,54 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     with ThreadPoolExecutor(max_workers=min(len(held), os.cpu_count() or 4, 8),
                             thread_name_prefix="figures-root") as pool:
         return tuple(pool.map(one, held))
+
+
+def _figures_first(shard_dir, codex, shards) -> list | None:
+    """`_figures_held` where the snapshot will list containers (a line that
+    carries figures, not origin-only: `_figures_shards`'s own two tests);
+    None where it lists none. Presence alone: the containers are hashed
+    last, by `_figures_shards`, as before."""
+    if int(getattr(codex, "record_line", 1) or 1) < 2:
+        return None
+    from app.rage import origin_only as rage_origin_only
+    if rage_origin_only.figures_line(shard_dir, codex, shards, _names_no_figures) is not None:
+        return None
+    return _figures_held(shard_dir, shards)
+
+
+def _figures_held(shard_dir, shards) -> list:
+    """(shard, container path) for every part whose figures container the
+    SHARD holds; a part with none and records that name plates is REFUSED.
+
+    A stat a part; a part's records are read only where its container is
+    missing — and then only until the first that names a plate. `create`
+    asks it BEFORE the delta and the relations (München, 2026-12-17:
+    eurlex5-nemo-1024's snapshot wrote 4,510,774 relation edges in 26,177
+    parts over 25 minutes and was then refused for a missing container,
+    known from a stat). The refusal counts the parts with no container, so
+    the scale of the hole is said at once."""
+    from pathlib import Path
+    from . import shard as shard_mod
+    held, without = [], []
+    for s in shards:
+        p = Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)
+        (held if p.is_file() else without).append((s, p))
+    for s, p in without:
+        # A shard whose every record has `figures: []` — a slice of
+        # books published without plates — writes no container, and
+        # that is the one absence that is not a fault.
+        if _names_no_figures(Path(shard_dir) / s.path):
+            continue
+        raise CodexError(
+            f"{s.slice}/{s.n:05d}: the shard's records name plates and "
+            f"{shard_mod.figures_path(s.slice, s.n)} is missing "
+            f"({len(without)} of the {len(shards)} part(s) have no figures container; "
+            f"a part whose records name no plate needs none). A container is "
+            f"written with its shard (09 §9.5): rebuild rather than publish records "
+            f"naming plates nothing holds — or, for parts seeded from another "
+            f"collection before eb6fd088 (2026-12-17), seed again from it: a seed "
+            f"carries the containers it holds and its snapshot did not list")
+    return held
 
 
 def _names_no_figures(shard_path) -> bool:

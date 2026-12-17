@@ -17,6 +17,7 @@ def _fake_docker(tmp_path: Path, codes: list[int]) -> dict:
     bin_.mkdir()
     (tmp_path / "codes").write_text("\n".join(map(str, codes)) + "\n")
     (bin_ / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
 exit $code
@@ -90,6 +91,7 @@ def test_a_pass_without_a_memory_cap_is_refused(tmp_path):
 def test_a_held_pass_is_not_restarted(tmp_path):
     env = _fake_docker(tmp_path, [1, 0])
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls; touch {tmp_path}/hold; exit 1
 """)
     p, calls = _run(tmp_path, env, "--memory=8g", "img")
@@ -220,6 +222,7 @@ def test_a_stop_of_the_supervisor_stops_the_pass_once_and_it_stays_stopped(tmp_p
     import time
     env = _fake_docker(tmp_path, [])
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 if [ "$1" = stop ]; then touch {tmp_path}/stopped; exit 0; fi
 for i in $(seq 200); do [ -e {tmp_path}/stopped ] && exit 130; sleep 0.05; done
@@ -252,6 +255,7 @@ def test_a_pass_that_ends_during_the_stop_reports_its_own_status(tmp_path):
     import time
     env = _fake_docker(tmp_path, [])
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 if [ "$1" = stop ]; then touch {tmp_path}/stopped; sleep 0.5; exit 0; fi
 for i in $(seq 200); do [ -e {tmp_path}/stopped ] && exit 130; sleep 0.05; done
@@ -294,6 +298,7 @@ def _talking_docker(tmp_path: Path, runs: list[tuple[int, str]]) -> dict:
     env = _fake_docker(tmp_path, [code for code, _ in runs])
     (tmp_path / "lines").write_text("".join(line + "\n" for _, line in runs))
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 echo "working"
 head -1 {tmp_path}/lines; sed -i 1d {tmp_path}/lines
@@ -338,6 +343,7 @@ def test_a_deferral_is_asked_again_even_with_the_same_last_line(tmp_path):
     bin_.mkdir()
     (tmp_path / "codes").write_text("3\n3\n3\n0\n")
     (bin_ / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 echo "louise: deferred: cellar: connection timed out on the count of 1954"
 code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
@@ -401,6 +407,7 @@ def test_a_pass_s_memory_is_written_down_and_its_hold_names_the_peak_and_the_ste
     extra, cg = _pass_cgroup(tmp_path)
     cid = cg.name
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cid} > "$2"; shift; done
 echo "slice astronomy/range=8"; echo {10 << 30} > {cg}/memory.current; sleep 0.9
@@ -431,6 +438,7 @@ def test_a_run_s_samples_stay_in_one_file_and_the_log_moves_aside_between_runs(t
     env = _fake_docker(tmp_path, [1, 0])
     extra, cg = _pass_cgroup(tmp_path)
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
 echo "working"; sleep 1.5
@@ -452,6 +460,7 @@ def test_without_a_cgroup_the_usage_comes_from_docker_stats(tmp_path):
     env = _fake_docker(tmp_path, [137])
     extra, _cg = _pass_cgroup(tmp_path)
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 if [ "$1" = stats ]; then [ -e {tmp_path}/running ] && echo "14.36GiB / 16GiB"; exit 0; fi
 echo "$*" >> {tmp_path}/calls
 while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n unknown-id > "$2"; shift; done
@@ -476,6 +485,7 @@ def test_a_pass_whose_child_the_kernel_killed_is_held_whatever_it_exits_with(tmp
     env = _fake_docker(tmp_path, [code, 0])
     extra, cg = _pass_cgroup(tmp_path)
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
 echo "[pack build] wikidata: family=event/range=13 shard 12"; sleep 0.6
@@ -504,6 +514,7 @@ def test_a_run_without_a_kill_leaves_no_trace_of_one(tmp_path):
     extra, cg = _pass_cgroup(tmp_path)
     (tmp_path / "build.oom-seen").write_text("oom_kill 0 -> 1 at an earlier run\n")
     (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+[ "$1" = inspect ] && exit 1
 echo "$*" >> {tmp_path}/calls
 while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
 echo "working"; sleep 0.5
@@ -513,3 +524,48 @@ exit $code
     p, calls = _run(tmp_path, dict(env, FAST_FAIL_S="0", **extra), "--memory", "16g", "img")
     assert p.returncode == 0 and len(calls) == 2, p.stdout
     assert not (tmp_path / "build.oom-hold").exists()
+
+
+def _detached_docker(tmp_path: Path, run_code: int) -> dict:
+    """A `docker run` whose CLI ends at once (exit `run_code`) while the
+    container it names runs on for a moment: `inspect` says it runs until
+    `wait` has seen it end with 0, `logs -f` gives its later lines."""
+    env = _fake_docker(tmp_path, [])
+    t = tmp_path
+    (t / "running").touch()
+    (t / "bin" / "docker").write_text(f"""#!/bin/bash
+case $1 in
+  inspect) [ -e {t}/running ] || exit 1
+           case $3 in *Running*) echo true ;; *) echo cafe0123 ;; esac; exit 0 ;;
+  logs)    echo "[snapshot create] relations: 26,177 parts written"; while [ -e {t}/running ]; do sleep 0.05; done
+           echo "[snapshot create] done"; exit 0 ;;
+  wait)    echo "$*" >> {t}/calls; sleep 0.5; rm -f {t}/running; echo 0; exit 0 ;;
+esac
+echo "$*" >> {t}/calls
+exit {run_code}
+""")
+    return env
+
+
+@pytest.mark.parametrize("run_code", [1, 125])
+def test_a_pass_that_runs_on_after_its_cli_ended_is_followed_not_started_again(tmp_path, run_code):
+    """München, 2026-12-17: eurlex5-nemo-1024's snapshot create ran on
+    unsupervised to its end while the supervisor started it again and met
+    its own name (exit 125). A container of the pass's name that still runs
+    is followed to its end, and its exit is the run's: 1 (the CLI's attach
+    dropped) and 125 (Docker refusing a second container of that name)."""
+    env = _detached_docker(tmp_path, run_code)
+    p, calls = _run(tmp_path, env, "--memory=8g", "img")
+    runs = [c for c in calls if c.startswith("run ")]
+    assert p.returncode == 0, p.stdout
+    assert len(runs) == 1 and "wait build" in calls, calls
+    assert f"docker run ended (exit {run_code}) while a container named build still runs: followed" in p.stdout
+    assert "exit 0" in p.stdout
+    assert (tmp_path / "build.last.log").read_text().splitlines()[-1] == "[snapshot create] done"
+
+
+def test_a_pass_that_ended_with_its_cli_is_judged_as_before(tmp_path):
+    """Nothing runs under the name: the CLI's exit is the pass's (a crash, again)."""
+    env = _fake_docker(tmp_path, [1, 0])
+    p, calls = _run(tmp_path, dict(env, FAST_FAIL_S="0"), "--memory=8g", "img")
+    assert p.returncode == 0 and len(calls) == 2 and "followed" not in p.stdout, p.stdout

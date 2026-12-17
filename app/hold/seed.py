@@ -147,6 +147,17 @@ def parts_of(snap) -> list[tuple[str, int, str]]:
     return out
 
 
+def source_parts_of(snap) -> list[tuple[str, int, str]]:
+    """The parts a seeded snapshot holds AS ITS SOURCE'S — its record shards
+    and figures containers — as (path, bytes, root). Not its relations: a
+    snapshot writes them for its own id (each edge names the snapshot it was
+    first seen in, 09 §9.14), so one seeded under P.01 (09 §9.4) holds
+    relations of its own beside its source's identical records."""
+    out = [(s.path, s.bytes, s.root) for s in snap.shards]
+    out += [(f.path, f.bytes, f.root) for f in snap.figures]
+    return out
+
+
 def unlisted_figures(src_shard: Path, snap) -> list[tuple[str, int]]:
     """THE FIGURES CONTAINERS THE SOURCE HOLDS AND ITS SNAPSHOT DOES NOT LIST,
     beside a record shard the snapshot does list: (path, bytes). A collection
@@ -238,6 +249,25 @@ def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
             counts[f.result()] += 1
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _carry_unlisted(src_shard: Path, dst_shard: Path, snap, from_name: str, to_name: str,
+                    counts: dict[str, int]) -> int:
+    """The source's held figures containers its snapshot does not list
+    (`unlisted_figures`), carried beside the parts: by a creator's seed and a
+    HOLDER's alike (eurlex5-nemo-1024, 2026-12-17: seeded from EUR-Lex5
+    before eb6fd088, it held none of EUR-Lex5's 12,600 containers, and a
+    second `--shards-from` took the holder's path — its snapshot names
+    EUR-Lex5's parts — which copied listed parts only). Only what the source
+    HOLDS: a holder whose source has no container (Perugia's gutenberg) gets
+    none. The number carried."""
+    held = unlisted_figures(src_shard, snap)
+    if held:
+        _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
+                   f"carrying {from_name}'s held figures containers to {to_name}")
+        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path)
+                     for path, _bytes in held], counts)
+    return len(held)
 
 
 def _copy_unlisted(src: Path, dst: Path) -> str:
@@ -509,10 +539,13 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
             continue
         jobs.append(partial(_copy, src_shard / path, dst_shard / path, part_root))
     _copy_parts(jobs, counts)
+    unlisted = _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
     log(f"[snapshot create] {to_name}: holds {snap.snapshot_id} already (fetched, signed by its creator); "
         f"seeded from {from_name} — {counts['copied']} copied, "
         f"{counts['present']} already in place, {counts['absent']} not held by {from_name}"
-        + (f" (e.g. {absent[0]}): a holder's selection, fetched if its file asks for them" if absent else ""))
+        + (f" (e.g. {absent[0]}): a holder's selection, fetched if its file asks for them" if absent else "")
+        + (f"; {unlisted} held figures container(s) its snapshot does not list, carried beside them "
+           f"(in the counts above)" if unlisted else ""))
     return {"from": src.collection_id, "to": to.collection_id, "snapshot_id": snap.snapshot_id,
             "snapshot": mine.hash, "parts": counts, "holder": True}
 
@@ -547,12 +580,7 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     counts = {"copied": 0, "present": 0}
     _copy_parts([partial(_copy, src_shard / path, dst_shard / path, part_root)
                  for path, _bytes, part_root in parts_of(snap)], counts)
-    held = unlisted_figures(src_shard, snap)
-    if held:
-        _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
-                   f"carrying {from_name}'s held figures containers to {to_name}")
-        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path)
-                     for path, _bytes in held], counts)
+    _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
 
     db = _write_build_db(root / from_name / rec.STATE / rec.BUILD / pack_build.BUILD_DIR
                          / pack_build.BUILD_DB,
