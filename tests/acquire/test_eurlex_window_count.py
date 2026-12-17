@@ -212,3 +212,24 @@ def test_a_repeat_across_pages_names_its_units(tmp_path, monkeypatch):
     monkeypatch.setattr(cellar, "sparql", sparql)
     with pytest.raises(backoff.Deferred, match=r"32021R0001 \(nl\)"):
         list(cellar._window_files(object(), URL, 2022, ("nl",), CODE_OF, lambda n: None, place=lambda *a: False))
+
+
+def test_fewer_rows_than_the_count_is_listed_again_even_where_a_re_count_matches(tmp_path, monkeypatch):
+    """Legal's 2026 "it" (2026-12-17): a count of 2,692, pages of 2,665, a
+    re-ask counting 2,665. Never accepted: a row removed before the OFFSET
+    makes the later pages skip rows the two-pages check cannot see. Said as
+    what it may be, never "connection timed out"."""
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    sparql, asked = _sparql([3063, 3060], [_rows(3060)])
+    monkeypatch.setattr(cellar, "sparql", sparql)
+    from app.acquire import backoff
+    with pytest.raises(backoff.Deferred) as e:
+        list(cellar._window_files(object(), URL, 2021, ("nl",), CODE_OF, lambda n: None, place=lambda *a: False))
+    assert "answered 3060 of the 3063 rows its count names" in str(e.value)
+    assert "Cellar changed it while it was listed, or the answer was cut" in str(e.value)
+    assert "timed out" not in str(e.value)
+    assert not any("re-count" in w for w in asked), "no re-count: none would make the window whole"
+    assert not cellar_listing._path(URL, 2021, ("nl",), True).exists(), "nothing kept"
+    assert cellar._episode(e.value), "an episode: the window waits, nothing is written as an error"
+    from app.acquire import engine
+    assert engine.transient(str(e.value)), "read as the origin's episode by the worker and supervise-pass"

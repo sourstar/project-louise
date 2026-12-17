@@ -540,3 +540,91 @@ def test_F2_prepare_lists_the_no_year_window_for_each_language_due(tmp_path, mon
     f = RemoteFile(rel_path=cellar.rel_path("it", CELEX), mtime=None, remote=cellar.encode(CELEX, "it"))
     cellar.TreeUnits()._prepare_bulk(base, corpus, ["it"], [f], "eu", "https://cellar.test")
     assert cellar.NO_YEAR in asked and 1972 in asked
+
+
+# ---- F4 settled (architecture, 2026-12-17): a work two windows name is the LATER YEAR's -----------
+
+W2 = "01967A0629(03)-19871125"          # named by 1967 and 1969 in Legal's "it" run of 2026-12-17
+
+
+def test_F4_the_later_year_owns_it_whichever_window_was_asked_last(tmp_path, monkeypatch):
+    """0de80452 took the window asked LAST (the newest `at`): 1967 asked after
+    1969 took the unit. The later year owns it, in either order; the date is
+    the later of the two."""
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    for at67, at69 in ((4000.0, 3000.0), (3000.0, 4000.0)):
+        cellar_listing.keep("https://cellar.test", 1967, ("it",), 1, None, [[W2, "it", 700, None]],
+                            force=True, at=at67)
+        cellar_listing.keep("https://cellar.test", 1969, ("it",), 1, None, [[W2, "it", 600, None]],
+                            force=True, at=at69)
+        where: dict = {}
+        dates, _cover = cellar_listing.coverage({(W2, "it")}, {"it": 1000.0}, "https://cellar.test", where=where)
+        assert dates == {(W2, "it"): 700} and where == {(W2, "it"): 1969}, (at67, at69)
+
+
+def _refreshing(tmp_path, monkeypatch, listed: dict):
+    """A TreeUnits whose `_refresh_window` lists `listed[year]` (rows) into
+    the kept listing, as `_window_files` would."""
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    url = "https://cellar.test"
+
+    def window(client, base, year, langs, code_of, charge, place=None, learned=None):
+        rows = listed[year]
+        cellar_listing.keep(base, year, langs, len(rows), None, rows, force=True, at=time.time())
+        return iter(())
+    monkeypatch.setattr(cellar, "_window_files", window)
+    units = cellar.TreeUnits()
+    key = str((tmp_path / "corpus").resolve())
+    units._base_url[key], units._after[key] = url, {"it": 1000.0}
+    units._due[key] = {(W2, "it"), ("31967R0001", "it")}
+    units._cover[key], units._dates[key], units._where[key] = {}, {}, {}
+    return units, key
+
+
+def test_F4_a_refresh_of_the_earlier_window_leaves_the_unit_with_the_later_year(tmp_path, monkeypatch):
+    units, key = _refreshing(tmp_path, monkeypatch, {
+        1969: [[W2, "it", 600, None]],
+        1967: [[W2, "it", 700, None], ["31967R0001", "it", 650, None]]})
+    units._refresh_window(key, 1969, "it")
+    assert units._where[key] == {(W2, "it"): 1969} and units._dates[key] == {(W2, "it"): 600}
+    units._refresh_window(key, 1967, "it")
+    assert units._where[key][(W2, "it")] == 1969, "the earlier window's refresh never moves it"
+    assert units._dates[key][(W2, "it")] == 700, "its date the later of the two"
+    assert units._where[key][("31967R0001", "it")] == 1967 and units._dates[key][("31967R0001", "it")] == 650
+    assert units._window_of(key, W2, "it") == 1969
+
+
+def test_F4_the_earlier_window_asked_first_then_the_later_one_takes_it(tmp_path, monkeypatch):
+    units, key = _refreshing(tmp_path, monkeypatch, {
+        1967: [[W2, "it", 700, None]], 1969: [[W2, "it", 600, None]]})
+    units._refresh_window(key, 1967, "it")
+    assert units._where[key] == {(W2, "it"): 1967}
+    units._refresh_window(key, 1969, "it")
+    assert units._where[key] == {(W2, "it"): 1969} and units._dates[key] == {(W2, "it"): 700}
+
+
+def test_F4_a_unit_its_window_no_longer_names_is_absent_until_another_names_it(tmp_path, monkeypatch):
+    listed = {1969: [[W2, "it", 600, None]], 1967: [[W2, "it", 700, None]]}
+    units, key = _refreshing(tmp_path, monkeypatch, listed)
+    units._refresh_window(key, 1969, "it")
+    listed[1969] = []                                   # Cellar no longer types it 1969
+    units._cover[key][(1969, "it")] = 0.0               # stale: asked again
+    units._refresh_window(key, 1969, "it")
+    assert (W2, "it") not in units._dates[key] and (W2, "it") not in units._where[key], "absent: Cellar's tree"
+    units._refresh_window(key, 1967, "it")
+    assert units._where[key] == {(W2, "it"): 1967} and units._dates[key] == {(W2, "it"): 700}
+
+
+def test_F4_the_listing_phase_publishes_either_order_to_the_later_year(tmp_path, monkeypatch):
+    """`publish` (the listing phase's per-window merge) by the same rule:
+    `_merge_window`, under the lock, whatever window lands last."""
+    for order in ((1969, 1967), (1967, 1969)):
+        units = cellar.TreeUnits()
+        key = "k"
+        dates = {1967: {(W2, "it"): 700}, 1969: {(W2, "it"): 600}}
+        held: dict = {}
+        with units._lock:
+            for y in order:
+                mine = {u for u, w in (units._where.get(key) or {}).items() if w == y}
+                units._merge_window(key, y, mine, dates[y], held)
+        assert units._where[key] == {(W2, "it"): 1969} and held == {(W2, "it"): 700}, order

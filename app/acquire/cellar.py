@@ -292,10 +292,13 @@ def _window(year: int, languages: tuple[str, ...]) -> str:
     F1-F6). A window is Cellar's typed `resource_legal_year`, which is NOT
     always the CELEX's: 133 consolidations carry another year (01994R2062-
     20050804: 2009), 2 of them a base act of another year (01999D0033), 19
-    works carry none at all (the NO_YEAR window lists them), and one carries
-    two (02015O0035-20200420: 2015 and 2016). So a unit's window is the
-    window that NAMED it (cellar_listing.coverage `where`), never its CELEX's
-    year but for a unit no window named, which takes Cellar's tree. The
+    works carry none at all (the NO_YEAR window lists them), and some carry
+    two (28 consolidations in Legal's "it" run of 2026-12-17: 02015O0035-
+    20200420 in 2015 and 2016, 02005R0396-20171020 in 2005 and 2017,
+    01967A0629(03)-19871125 in 1967 and 1969). So a unit's window is the
+    window that NAMED it (cellar_listing.coverage `where`), the later year
+    where two did (F4), never its CELEX's year but for a unit no window
+    named, which takes Cellar's tree. The
     sector is held plain ("3") on some works and typed ("3"^^xsd:string) on
     others (32016D1040, 32016D1251, 32019R0816, 32019R0893), and the two do
     not match each other in Virtuoso: both are asked (F1). Three works with
@@ -741,10 +744,16 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
                                    f"listed; listed again")
         want = n2                           # `latest` stays the first count's
     elif got < want:
-        # a Virtuoso answer cut short says nothing: the window is
-        # re-listed (worded for engine.transient)
-        raise TransportError(f"cellar: the {year} window answered {got} of the {want} rows its "
-                             f"count names (connection timed out, the answer cut)")
+        # FEWER ROWS THAN ITS COUNT: Cellar removed rows between the count
+        # and the pages, or an answer was cut — never accepted, even where a
+        # re-count matches the rows (architecture, 2026-12-17, on Legal's
+        # 2026 "it": 2,665 of 2,692, re-counted 2,665): a row removed before
+        # the OFFSET makes every later page skip one, which the two-pages
+        # check above cannot see. The window is listed again, said as what it
+        # may be, an episode (Deferred) — not "connection timed out"
+        raise backoff.Deferred(f"cellar: the {year} window ({lang_text}) answered {got} of the {want} rows its "
+                               f"count names: Cellar changed it while it was listed, or the answer was cut; "
+                               f"listed again")
     cellar_listing.keep(base, year, languages, want, latest, listed, force=force, at=counted_at)
 
 
@@ -1855,24 +1864,45 @@ class TreeUnits(CellarUnits):
                 _say_cellar(Path(key).name)(f"the {year} window ({lang}) was not asked again "
                                             f"({type(e).__name__}: {str(e)[:200]}): its units wait")
                 return
-            with self._lock:
-                where_k = dict(self._where.get(key) or {})
-            mine = {u for u in due if u[1] == lang and where_k.get(u, window_year(u[0])) == year}
-            where: dict = {}
             dates, cover = cellar_listing.coverage(
                 {u for u in due if u[1] == lang}, after, base_url,
-                paths=[cellar_listing._path(base_url, year, (lang,), True)], where=where)
-            dates = {u: d for u, d in dates.items() if where.get(u) == year}
+                paths=[cellar_listing._path(base_url, year, (lang,), True)])
             with self._lock:
                 if (year, lang) in cover:
-                    self._where.setdefault(key, {}).update({u: year for u in dates})
-                    # the window's units REPLACED, not merged: one the fresh
-                    # window lacks is absent, never kept at its old date (review
-                    # of 556d3a15, N2); one new dict, set before the cover
-                    known = {k: v for k, v in (self._dates.get(key) or {}).items() if k not in mine}
-                    known.update(dates)
+                    where_k = self._where.get(key) or {}
+                    mine = {u for u in due if u[1] == lang and where_k.get(u, window_year(u[0])) == year}
+                    # one new dict, set before the cover (review of 556d3a15, N2)
+                    known = dict(self._dates.get(key) or {})
+                    self._merge_window(key, year, mine, dates, known)
                     self._dates[key] = known
                     self._cover.setdefault(key, {})[(year, lang)] = cover[(year, lang)]
+
+    def _merge_window(self, key: str, year: int, mine: set, dates: dict, held: dict) -> None:
+        """A WINDOW JUST LISTED, merged into `held` (the corpus's unit →
+        date), under the lock. Its units are REPLACED, not merged: one this
+        window held (`mine`) and no longer names is absent, its date and its
+        window dropped (review of 556d3a15, N2), so the next window that names
+        it takes it. A unit it names is its own, but for one a LATER year's
+        window also names (a work with two years, F4: 28 in "it" on
+        2026-12-17): that one stays the later year's, as `coverage` would
+        place it, and its date is the later of the two. So a unit's window is
+        the latest year naming it, whatever order the windows are asked in
+        (architecture, 2026-12-17: 0de80452 gave it to the window asked last,
+        and a refresh of either window moved it)."""
+        where = self._where.setdefault(key, {})
+        for u in mine:
+            if where.get(u, year) != year:
+                continue                # a later year's window took it since `mine` was drawn
+            held.pop(u, None)
+            where.pop(u, None)
+        for u, d in dates.items():
+            owner = where.get(u)
+            if owner is None or owner == year:
+                held[u], where[u] = d, year
+                continue
+            held[u] = max(d, held.get(u, -1))
+            if owner < year:
+                where[u] = year
 
     def _reform(self, dest: Path, remote: RemoteFile, note) -> bool:
         """A held unit lacking the Formex package its tree lists is asked
@@ -2029,15 +2059,12 @@ class TreeUnits(CellarUnits):
             and all 122 k units on each window): the window just kept is the
             newest of its (year, language)s by its `at`."""
             mine = set().union(*(by_window.get((year, l), set()) for l in window))
-            w: dict = {}
             d, c = cellar_listing.coverage({u for u in due if u[1] in window}, after, base_url,
-                                           paths=[cellar_listing._path(base_url, year, window, True)], where=w)
+                                           paths=[cellar_listing._path(base_url, year, window, True)])
             with self._lock:
-                held_d = self._dates.setdefault(key, {})
-                for u in mine:
-                    held_d.pop(u, None)
-                held_d.update(d)                                # the dates before the cover
-                self._where.setdefault(key, {}).update(w)
+                # the dates before the cover; a unit a later year also names
+                # stays that year's (F4, `_merge_window`)
+                self._merge_window(key, year, mine, d, self._dates.setdefault(key, {}))
                 for l in window:
                     if (year, l) in c:
                         self._cover.setdefault(key, {})[(year, l)] = c[(year, l)]
