@@ -82,6 +82,8 @@ LOCAL = {
     "app/hold/anchor.py": "a certifier's anchor names member roots, it moves no byte",
     "app/hold/seed.py": "seeds a new collection from this node's own parts",
     "app/hold/shard.py": "this node's own SHARD on disk",
+    "app/hold/snapshot.py": "`figures_unlisted` compares this node's own snapshot with its own SHARD, "
+                            "after asking RAGE's `figures_listed`",
     "app/hold/carry.py": "carries between this node's own collections",
     "app/hold/line_carry.py": "carries between this node's own collections",
 }
