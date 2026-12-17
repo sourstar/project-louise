@@ -225,6 +225,9 @@ def test_a_cut_reading_keeps_what_it_was_a_loop_or_a_long_description():
     """The operator, 2026-12-17: "Check if the result is a long description or an error"."""
     loop = d.fragment_of("A portrait. " + "The sitter wears a dark coat with a white collar. " * 40)
     assert loop["looping"] and "loop" in loop["kind"] and len(loop["tail"]) == d.FRAGMENT_TAIL
+    assert loop["loop_from"] == len("A portrait. ") and loop["before_loop"] == "A portrait. "
+    digits = d.fragment_of("An inscription reads: " + "\u0660" * 900)
+    assert digits["looping"] and digits["loop_from"] == len("An inscription reads: ")
     long_ = d.fragment_of(" ".join(f"word{i}" for i in range(1500)))
     assert not long_["looping"] and long_["words"] == 1500 and "long description" in long_["kind"]
 
