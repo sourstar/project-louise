@@ -169,3 +169,85 @@ def test_the_recreation_seeds_under_the_id_and_finds_it_again_on_the_rerun(pair,
     assert first["seeded"] == "seeded" and first["snapshot_id"] == "2026-08.01"
     again = recreate.seed_parts(root, "old", "new", now="2026-12-17T10:00:00Z", log=quiet)
     assert again["seeded"] == "present" and again["snapshot_id"] == "2026-08.01"
+
+
+
+def _with_relations(monkeypatch, roots):
+    """Each collection's latest snapshot as if it listed a relations part of
+    the root `roots[name]` (this fixture's books carry no catalogue edge)."""
+    from dataclasses import replace
+    from app.hold import carry
+    real = carry.latest_snapshot
+
+    def latest(root, name, *a, **kw):
+        snap = real(root, name, *a, **kw)
+        if name not in roots:
+            return snap
+        s0 = snap.shards[0]
+        return replace(snap, relations=(sn.RelationShard(s0.slice, s0.n, roots[name], 3, 300),))
+    monkeypatch.setattr(carry, "latest_snapshot", latest)
+
+
+def test_a_seeded_snapshot_past_the_cut_is_carried_into(pair, monkeypatch):  # noqa: F811
+    """gutenberg-nemo.next, 2026-12-17 11:10Z: seeded under 2026-10.01, its
+    relations written for 2026-10.01 — each edge names the snapshot it was
+    first seen in (09 §9.14), so every relations root differs from its
+    source's 2026-10 — and the carry refused: "does not name the parts".
+    No vector is computed from a relations part: the carry holds the parts
+    its vectors were computed from — records and figures — to be the same."""
+    from app.hold import carry
+    from tests.hold.test_carry import _vectors
+    root, old, _new = pair
+    _dated(monkeypatch, "2026-09-15")
+    out = seed.seed_shards(root, "new", "old", log=quiet)
+    assert sn.create(root, "new", snapshot_id=out["snapshot_id"], log=quiet).snapshot_id == "2026-08.01"
+    _with_relations(monkeypatch, {"old": "sha256:" + "a" * 64, "new": "sha256:" + "b" * 64})
+    uids, _ids = _vectors(root, old)
+    done = carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert done["done"]["lance"] == "copied" and done["documents"] == len(uids)
+
+
+def test_the_carry_still_holds_the_figures_to_be_the_same(pair, monkeypatch):  # noqa: F811
+    """A figure vector IS computed from a container: a figures part that
+    differs still refuses, before anything moves."""
+    from dataclasses import replace
+    from app.hold import carry
+    from app.hold.codex import CodexError
+    from tests.hold.test_carry import _vectors
+    root, old, _new = pair
+    seed.seed_shards(root, "new", "old", log=quiet)
+    sn.create(root, "new", snapshot_id="2026-08", log=quiet)
+    real = carry.latest_snapshot
+
+    def latest(root_, name, *a, **kw):
+        snap = real(root_, name, *a, **kw)
+        s0 = snap.shards[0]
+        r = "sha256:" + ("c" if name == "new" else "d") * 64
+        return replace(snap, figures=(sn.FiguresShard(s0.slice, s0.n, r, 2, 200),))
+    monkeypatch.setattr(carry, "latest_snapshot", latest)
+    _vectors(root, old)
+    with pytest.raises(CodexError, match="does not name the parts"):
+        carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert not (root / "new" / "state" / carry.MARKER).exists()
+
+
+def test_the_recreation_finds_a_p01_seed_again_whatever_its_relations(pair, monkeypatch):  # noqa: F811
+    """The re-run of the same re-creation step after gutenberg-nemo.next's
+    refused carry: its 2026-10.01 holds relations of its own id, and it is
+    still the seed already made — not seeded and frozen again."""
+    from dataclasses import replace
+    from app.hold import recreate
+    root, _old, _new = pair
+    _dated(monkeypatch, "2026-09-15")
+    first = recreate.seed_parts(root, "old", "new", now="2026-12-17T10:00:00Z", log=quiet)
+    assert first["seeded"] == "seeded" and first["snapshot_id"] == "2026-08.01"
+    real = seed.latest_snapshot
+
+    def latest(root_, name, *a, **kw):
+        snap = real(root_, name, *a, **kw)
+        s0 = snap.shards[0]
+        r = "sha256:" + ("b" if name == "new" else "a") * 64
+        return replace(snap, relations=(sn.RelationShard(s0.slice, s0.n, r, 3, 300),))
+    monkeypatch.setattr(seed, "latest_snapshot", latest)
+    again = recreate.seed_parts(root, "old", "new", now="2026-12-17T10:00:00Z", log=quiet)
+    assert again["seeded"] == "present" and again["snapshot_id"] == "2026-08.01"
