@@ -220,6 +220,15 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     d.pop("collection_id", None)
     d.pop("space_id", None)
     d.update(version=cx.STEP_VERSION, plugin=cx.STEP_PLUGIN, record_line=1)
+    if isinstance(d.get("space"), dict):
+        # HER SPACE IS HER SOURCE'S TEXT SPACE (2026-12-17: `create step --of
+        # met` refused, "space: unknown field(s) figures", the Met re-created
+        # at Codex 16 with a figures side). She holds readings, text: she
+        # makes no figure vector, and a step-sister's Codex has no figures
+        # side. Her space_id is the source's without it — one of the
+        # source's `admitted_spaces` (A1m: the same document vectors byte
+        # for byte), so her vectors and her source's text vectors are one space
+        d["space"].pop("figures", None)
     d["origin"] = dict(d["origin"], spec={"source_id": cx.STEP_PLUGIN,
                                           "nonce": nonce or secrets.token_hex(16)},
                        unit="figure", cutoff_rule="record-date",
