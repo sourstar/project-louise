@@ -2602,7 +2602,16 @@ PAUSED collection still held by the worker waits for it within the same
 bound instead of refusing at once, saying so once; past the bound it exits
 3, the pause still being applied — 3 for the four too, since a retry is
 then the answer. Any other holder, or a collection not paused, is refused
-at once as before (amended 2026-11-28). A reader never blocks a
+at once as before (amended 2026-11-28). ONE PASS RUNS BESIDE THE NODE
+(amended 2026-12-17, München: met's ~10 h of figures would otherwise have
+stopped its fetch): `figures embed` writes only the collection's `figures`
+table and its own progress and fault files, which the worker never
+writes, so it takes its own lease, `state/figures.lock`, and not
+`state/lock`. Each side takes its own lock and then looks at the other's,
+so a writer of the whole collection (`forget`, `rename`, `snapshot
+create`, a carry, the shelf mover, the update pass) and a figures pass
+exclude each other — 3, naming the other, even for the four — and two
+figures passes never run at once. A reader never blocks a
 writer or is blocked by one: the state database runs in write-ahead
 mode, and a writer that reads first begins immediately, never deferred.
 Two nodes on one machine are two roots (§7.8) and share nothing.
