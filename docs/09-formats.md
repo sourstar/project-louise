@@ -708,7 +708,13 @@ open period during it and never needs one); where a later snapshot is
 held; where it extends a chain whose newest is not the one right before
 it; and once `P+1`'s cutoff has passed — `P+1`'s own snapshot is then
 the one to make. A FIRST snapshot takes the id it is given, as a
-period's does (a carry names its predecessor's). It is announced in the
+period's does (a carry names its predecessor's — unless the records it
+seeds reach past that period's record-date cutoff, 06 §6.2, as a
+predecessor's snapshot made before 2026-12-12 can: they are then what
+was held at an instant after it, and the seeded snapshot is `P.01` of
+the first period whose own cutoff they do not pass; amendment
+2026-12-17, RULE 1, gutenberg-nemo's `2026-10` holding 121 books issued
+2026-11-01..15). It is announced in the
 DHT under `P`'s keys (04 §4.2), where a searcher probes; a pull then
 answers the newest. A fetcher walking back from `P+1` asks `P`,
 `P.01`, … in order until one hashes to `P+1`'s `previous`.
