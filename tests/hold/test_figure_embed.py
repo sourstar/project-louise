@@ -338,6 +338,42 @@ def test_a_dry_run_asks_and_writes_nothing(part):
     out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
                    embed=_embed(asked), write=store.write, drop=store.drop, dry_run=True)
     assert asked == [] and store.rows == {} and out.seen == 3
+    # München, 2026-12-17: every dry run said "0 would embed"; it counts what a real pass asks
+    real_store, real_asked = _Store(), []
+    real = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=real_store.held(),
+                    embed=_embed(real_asked), write=real_store.write, drop=real_store.drop)
+    assert out.would_embed == real.written + real.faulted == 3 and out.written == 0
+
+
+def test_the_next_group_is_prepared_while_this_one_is_asked(part, monkeypatch):
+    """München, 2026-12-17: prepare and request alternated with the card ~95 % idle."""
+    calls, second = [], threading.Event()
+    real_prepare = describer.prepare_by_rule
+
+    def counting(raw, rule):
+        calls.append(1)
+        if len(calls) >= 2:
+            second.set()
+        return real_prepare(raw, rule)
+    monkeypatch.setattr(describer, "prepare_by_rule", counting)
+    overlapped, asked = [], []
+    inner = _embed(asked)
+
+    def embed(images):
+        if not overlapped:
+            overlapped.append(second.wait(timeout=5))
+        return inner(images)
+    store = _Store()
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=embed, write=store.write, drop=store.drop, threads=1)
+    assert overlapped == [True], "the second figure was prepared only after the first answer"
+    # the same rows as the sequential pass: order and content unchanged
+    seq_store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=seq_store.held(),
+             embed=_embed([]), write=seq_store.write, drop=seq_store.drop, threads=3)
+    assert {i: r["vector"] for i, r in store.rows.items()} == \
+        {i: r["vector"] for i, r in seq_store.rows.items()}
+    assert out.written == len(store.rows)
 
 
 def test_a_space_without_figures_or_another_resizer_is_refused():

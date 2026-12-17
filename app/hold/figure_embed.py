@@ -100,6 +100,7 @@ class Built:
     dropped: int = 0         # held, and no record names them any more
     faulted: int = 0         # could not be prepared (new this pass)
     skipped_faults: int = 0  # faulted before, bytes unchanged
+    would_embed: int = 0     # a dry run's count of what a real pass would ask the encoder
     interrupted: bool = False
     faults: list[str] = field(default_factory=list)
 
@@ -362,8 +363,11 @@ def build(codex, *, parts: Sequence[Any],
                     + ", which this SHARD does not hold — no figure is faulted for a missing container; "
                       "restore or rebuild it, then run this again")
             if dry_run:
+                # counted BEFORE leaving the part (München, 2026-12-17: every dry run
+                # said "0 would embed", the Louvre's 36,635 and the Met's alike)
                 out.dropped += len(stale)
                 out.moved += len(moves)
+                out.would_embed += len(todo)
                 continue
             if stale:
                 drop(stale)
@@ -388,12 +392,21 @@ def build(codex, *, parts: Sequence[Any],
             say(f"{getattr(part, 'slice', '')}/{getattr(part, 'n', 0):05d}: "
                 f"{len(todo)} figure(s) to embed")
             step = max(1, int(threads))
-            for i in range(0, len(todo), step):
+            groups = [todo[i:i + step] for i in range(0, len(todo), step)]
+            # THE NEXT GROUP IS PREPARED WHILE THIS ONE IS ASKED (München, 2026-12-17:
+            # prepare and request alternated, the card idle ~95 %, the pass at 43 % of its
+            # CPUs). Each group's results are read in its own order, so what is written,
+            # and in which order, is the same as preparing after the answer.
+            nxt = [pool.submit(prepared, f) for f in groups[0]] if groups else []
+            for gi, group in enumerate(groups):
                 if stop is not None and stop.is_set():
                     out.interrupted = True
+                    for fu in nxt:
+                        fu.cancel()
                     break
-                group = todo[i:i + step]
-                ready = list(pool.map(prepared, group))
+                ready = [fu.result() for fu in nxt]
+                nxt = ([pool.submit(prepared, f) for f in groups[gi + 1]]
+                       if gi + 1 < len(groups) else [])
                 images, figs_ok = [], []
                 for f, (p, why) in zip(group, ready):
                     if p is None:

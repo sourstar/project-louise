@@ -7455,7 +7455,7 @@ def cmd_figures_embed(a) -> int:
     if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
-    print(f"{out.written} figure(s) {what} over {out.parts} part(s)"
+    print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
           + (f", {out.replaced} replaced" if out.replaced else ""))
     print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
     if out.moved:
