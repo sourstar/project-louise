@@ -123,14 +123,20 @@ def test_the_kept_listing_is_compared_only_over_its_old_form_years(tmp_path: Pat
     the 11-27 pass and 4 rewritten 12-01..12-04 in the new form. Only the old
     form's years are compared; a year with no kept window (1952-1997, the
     no-year window) is new coverage and a rewritten year proves nothing:
-    both counted, neither a "+"."""
+    both counted, neither a "+". A year is compared at its newest window
+    from BEFORE the cut, never at a window kept since (München's run of
+    be18eb79: the worker's 6-, 12- and 24-language windows of 12-06..12-17
+    took 26 years out of the comparison)."""
     kept_root = tmp_path / "kept"
     monkeypatch.setattr(cellar_listing, "_base", lambda: kept_root)
     old, new = gate._when("2026-11-27T00:00:00Z"), gate._when("2026-12-03T00:00:00Z")
     cellar_listing.keep(URL, 1998, ("it",), 2, None, [["31998R0001", "it", None, None],
                                                       ["31998R0003", "it", None, None]], force=True, at=old)
-    cellar_listing.keep(URL, 1999, ("fr", "it"), 2, None, [["31999R0001", "it", None, None],
+    cellar_listing.keep(URL, 1999, ("fr", "it"), 3, None, [["31999R0001", "it", None, None],
+                                                           ["31999R0004", "it", None, None],
                                                            ["31999R0009", "fr", None, None]], force=True, at=old)
+    cellar_listing.keep(URL, 1999, ("de", "fr", "it"), 1, None, [["31999R0001", "it", None, None]],
+                        force=True, at=gate._when("2026-12-17T14:10:00Z"))
     cellar_listing.keep(URL, 2025, ("it",), 1, None, [["32025R0001", "it", None, None]], force=True, at=old)
     cellar_listing.keep(URL, 2025, ("it",), 1, None, [["32025R0001", "it", None, None]], force=True, at=new)
     cellar_listing.keep(URL, 1998, ("it",), 1, None, [["31998R0007", "it", None, None]], force=False, at=old)
@@ -144,9 +150,11 @@ def test_the_kept_listing_is_compared_only_over_its_old_form_years(tmp_path: Pat
     monkeypatch.setattr(gate, "explain", lambda client, base, c, lang: (asked.append(c), (False, "not in Cellar now"))[1])
     assert gate.main(["--lang", "it", "--kept-listing", str(kept_root), "--last-year", "2025"]) == 0
     text = capsys.readouterr().out
-    assert "2 year(s) of the old form compared (1998..1999), 3 CELEX" in text
-    assert "1 rewritten since 2026-11-28T00:00:00Z, not compared: 2025 (12-03)" in text
+    assert ("2 year(s) of the old form compared (1998..1999), 4 CELEX, each at its newest window before "
+            "2026-11-28T00:00:00Z; 1 of them also kept since, that window set aside; "
+            "1 rewritten since, not compared: 2025 (12-03)") in text
     assert "new coverage, not compared: 2 CELEX of a year with no kept window" in text
     assert "2 of a rewritten year" in text
     assert "+ 31998R0002 (window 1998)" in text and "+ 3196" not in text and "+ 3202" not in text
-    assert asked == ["31998R0003"], "the kept-only of the compared years only; fr rows and other shapes apart"
+    assert sorted(asked) == ["31998R0003", "31999R0004"], \
+        "the kept-only of the compared years only, 1999 at its 11-27 window; fr rows and other shapes apart"

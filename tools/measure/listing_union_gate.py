@@ -12,11 +12,15 @@ and the union of its CELEX compared, CELEX for CELEX, with a kept union (the
 `--kept-listing`: the node's kept windows, READ ONLY (cellar_listing's files:
 `<year>/<key>.json.gz`). THE KEPT UNION IS ITS WINDOWS OF THE OLD FORM ONLY
 (München, 2026-12-17: 28 "it" windows held, 1998-2026; 24 of them of the 11-27
-pass, 4 rewritten 12-01..12-04 in the new form). A year whose newest window
-holding the language was kept before `--kept-before` is COMPARED: the old
-form listed by CELEX prefix, so the new union's CELEX of that year (by its
-CELEX) against the kept rows. A year rewritten after it is new form on both
-sides and proves nothing: named apart. A year with no kept window (1952-1997,
+pass, 4 rewritten 12-01..12-04 in the new form). A year with a window
+holding the language kept BEFORE `--kept-before` is COMPARED at the newest
+such window: the old form listed by CELEX prefix, so the new union's CELEX of
+that year (by its CELEX) against its rows. A window of the year kept since
+(the worker's own 6-, 12- and 24-language windows of 12-06..12-17, München's
+run of be18eb79) is SET ASIDE, never the year's kept union: be18eb79 took the
+newest window whatever its date and so compared 24 years where the 11-27 pass
+had kept more. A year with no window before it (its 11-27 window rewritten in
+place) is new form on both sides and proves nothing: named apart. A year with no kept window (1952-1997,
 the no-year window) is new coverage: counted, never a difference.
 `--kept`: one CELEX per line (or JSONL with a "celex" key), the whole union
 compared. Without either only the listing and its times are printed. Nothing
@@ -65,11 +69,14 @@ def read_kept(path: Path) -> set[str]:
 
 
 def read_kept_listing(root: Path, lang: str, before: float
-                      ) -> tuple[set[str], set[int], dict[int, float]]:
-    """(kept CELEX, years compared, {year: at} rewritten since `before`) of
-    `lang` in a kept listing: per year, the NEWEST window holding the language
-    (as `cellar_listing.coverage` reads it), its rows of that language."""
-    newest: dict[int, tuple[float, list]] = {}
+                      ) -> tuple[set[str], set[int], dict[int, float], dict[int, float]]:
+    """(kept CELEX, years compared, {year: at} rewritten, {year: at} set
+    aside) of `lang` in a kept listing. Per year, the NEWEST window holding
+    the language kept BEFORE `before`, its rows of that language: the listing
+    as it stood then. A window kept since is set aside (its newest `at` named
+    for a compared year); a year with none before `before` is rewritten."""
+    old: dict[int, tuple[float, list]] = {}
+    since: dict[int, float] = {}
     for f in sorted(root.rglob("*.json.gz")):
         try:
             data = json.loads(gzip.decompress(f.read_bytes()))
@@ -78,18 +85,14 @@ def read_kept_listing(root: Path, lang: str, before: float
         if not data.get("force") or lang not in (data.get("languages") or []):
             continue
         year, at = int(data["year"]), float(data.get("at") or 0.0)
-        if at >= newest.get(year, (-1.0, []))[0]:
-            newest[year] = (at, data.get("rows") or [])
-    kept: set[str] = set()
-    compared: set[int] = set()
-    rewritten: dict[int, float] = {}
-    for year, (at, rows) in newest.items():
         if at >= before:
-            rewritten[year] = at
-            continue
-        compared.add(year)
-        kept |= {str(r[0]) for r in rows if str(r[1]) == lang}
-    return kept, compared, rewritten
+            since[year] = max(at, since.get(year, 0.0))
+        elif at >= old.get(year, (-1.0, []))[0]:
+            old[year] = (at, data.get("rows") or [])
+    kept = {str(r[0]) for _, rows in old.values() for r in rows if str(r[1]) == lang}
+    rewritten = {y: t for y, t in since.items() if y not in old}
+    aside = {y: t for y, t in since.items() if y in old}
+    return kept, set(old), rewritten, aside
 
 
 def _when(text: str) -> float:
@@ -232,10 +235,11 @@ def main(argv: list[str] | None = None) -> int:
             a.out.write_text("".join(c + "\n" for c in sorted(union)), encoding="utf-8")
         compared: set[int] | None = None
         if a.kept_listing:
-            kept, compared, rewritten = read_kept_listing(a.kept_listing, a.lang, _when(a.kept_before))
+            kept, compared, rewritten, aside = read_kept_listing(a.kept_listing, a.lang, _when(a.kept_before))
             print(f"kept listing: {len(compared)} year(s) of the old form compared "
-                  f"({min(compared, default='-')}..{max(compared, default='-')}), {len(kept)} CELEX; "
-                  f"{len(rewritten)} rewritten since {a.kept_before}, not compared: "
+                  f"({min(compared, default='-')}..{max(compared, default='-')}), {len(kept)} CELEX, "
+                  f"each at its newest window before {a.kept_before}; {len(aside)} of them also kept "
+                  f"since, that window set aside; {len(rewritten)} rewritten since, not compared: "
                   + (", ".join(f"{y} ({dt.datetime.fromtimestamp(t, dt.timezone.utc):%m-%d})"
                                for y, t in sorted(rewritten.items())) or "none"))
             fresh = {c for c in union - kept if cellar.window_year(c) not in compared}
