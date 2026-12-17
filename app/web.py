@@ -4045,6 +4045,31 @@ def _gates_on_card(collection, recipe) -> dict:
     return {"own": own, "waiting": waiting, "beside": beside} if (own or waiting or beside) else {}
 
 
+def _figures_view(collection) -> dict | None:
+    """THE FIGURES ROW (operator, 2026-12-17: "The met, louvre and gutenberg
+    are not showing the new image entries in the progress bar"). None for a
+    collection whose space embeds no figures. Done is the figure vectors
+    held, read now; the target is what the last whole `hold figures embed`
+    pass (a dry run counts too) found the parts name, with the time that was
+    true — counting it means reading every part, so the card never does."""
+    codex = getattr(collection, "codex", None)
+    space = getattr(codex, "space", None) if codex is not None else None
+    if space is None or getattr(space, "figures", None) is None:
+        return None
+    from . import figure_vectors as fv
+    from .ask import results as ask_results
+    from .hold import figure_embed as fe
+    try:
+        done = fv.count(collection)
+    except Exception:  # noqa: BLE001 — a table being written: the row says so, the card stays
+        done = None
+    got = fe.read_progress(ask_results._root(), collection.name)
+    return {"done": done,
+            "target": None if got is None else got["target"],
+            "faulted": 0 if got is None else int(got.get("faulted") or 0),
+            "counted_at": None if got is None else got.get("counted_at")}
+
+
 def _collection_shelf(collection: collections_mod.Collection,
                        measured: dict | None = None,
                        worker_state: str = "running") -> dict:
@@ -4359,6 +4384,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # what each stage counts up to: one answer for the bar, the colour
         # and the ETA, so they cannot disagree about what done means
         "stage_targets": stage_targets,
+        "figures": _figures_view(collection),
         "profile": _profile_label(collection, pass_profile=(listing or {}).get("profile"),
                                   active=bool(fetched and fetched.get("active"))),
         # the FULL id, never truncated: it names an embedding space uniquely,

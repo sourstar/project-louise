@@ -731,8 +731,12 @@ that itself asks for one kind ("novels about…", "no novels"); a question
 about a work ("what happens at the end of Moby Dick") searches both. The
 page has no kind buttons: a narrowed search is said in one chip, and each
 result carries a tag from its own record — `fiction` (a literary work),
-`opinion` (a work of opinion or belief) — with the basis in its title; a
-record that says neither has no tag. The first three results that are
+`opinion` (a work of opinion or belief) — with the basis in its title. A
+result whose record says neither carries its SOURCE's genre instead
+(*amended 2026-12-16*, operator: "Use source-genre tags for the facts
+label"): `encyclopedia`, `research`, `law`, `artwork` or `data`, from its
+collection's plugin (app/retrieval.py `SOURCE_GENRE`) — what the source
+is, never "fact"; a plugin of mixed works (gutenberg, a deposit) has none. The first three results that are
 literary works carry `around` whatever the kind.
 *Amended 2026-11-28* (the 9B's judged set: a question about Manzoni's ode
 was answered from one chunk of it). In a `literature` search the first three

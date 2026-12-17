@@ -2681,6 +2681,11 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
         need, free = recreate.room(root, a.name, name, parts=recreate.RECREATE_PARTS)
         if free < need:
             raise CodexError(recreate.no_room(a.name, name, need, free))
+        # the licence ack first: seeding the parts builds the new one's
+        # snapshot, which a yellow- or red-class collection refuses with no
+        # ack (invariant 9; München, 2026-12-16: louvre.next refused at 6/9
+        # with louvre's own ack of the very terms not yet carried)
+        ack = recreate.carry_ack(root, a.name, name, codex)
         parts = recreate.seed_parts(root, a.name, name, now=_utc_now(), log=say)
         origin = recreate.share_origin(root, a.name, name)
         local = rec.local_collection(root, a.name, pred)
@@ -2728,7 +2733,10 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
         out = carry_mod.carry(root, a.name, name, copy=True, apply=True, unembedded=vectorless, log=say)
         proof = recreate.prove_copy(root, a.name, name, vectors=not vectorless,
                                     dropped=(out.get("done") or {}).get("dropped") or ())
-        ack = recreate.carry_ack(root, a.name, name, codex)
+        # again after the copy, which writes the new one's state: "present"
+        # when it is still there, carried again when it is not
+        again = recreate.carry_ack(root, a.name, name, codex)
+        ack = ack if again == "present" else again
         run.record("carry", {
             "from": {"name": a.name, "collection_id": pred.collection_id}, "parts": parts,
             "origin": origin, "sample": checked, "carried": out.get("done"),
@@ -2785,6 +2793,7 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
     except CodexError:
         held_name, held = None, None
     if held is not None and held_name == a.name and held.collection_id == was.get("collection_id"):
+        _swap_stops_fetch(root, a.name, say)
         plan = recreate.forget_plan(root, a.name)
         forget = f"louise hold collection forget {a.name} --yes" + (" --with-corpus" if plan.get("with_corpus")
                                                                       else "")
@@ -2846,6 +2855,43 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         say(f"  the predecessor embedded {mode!r}; to embed so again: "
             f"louise hold config apply {a.name} --set embed={mode}")
     return 0
+
+
+#: how long the swap waits for a paused predecessor's fetch to end (its
+#: current unit), polled once a second; past it the step defers (exit 3)
+SWAP_FETCH_WAIT_S = 120.0
+
+
+def _swap_stops_fetch(root: Path, pred: str, say, *, wait_s: float | None = None) -> None:
+    """The predecessor's FETCH, ended before the swap plans its forget
+    (München, 2026-12-17: louvre.next's gate passed at 00:12Z and step 9
+    was refused, louvre's own fetch still running, `forget`'s guard; paused
+    by hand). The predecessor is about to be forgotten, so whatever it
+    fetches now is fetched into a collection on its way out: it is PAUSED
+    here — the pause `louise node pause` records, which its forget ends
+    (`forget._release_name`) — said, and its fetch waited for, bounded. A
+    fetch that outlives the wait defers the step (exit 3), never refuses
+    it: run again, it resumes at the swap. Its corpus is the new one's
+    too (shared), so nothing is lost: the new collection's fetch takes up
+    where it stopped once it holds the name."""
+    import time as _time
+    from app import node_state
+    from app.acquire import claim as claim_mod
+    manifest = Path(root) / pred / "state" / "manifest.sqlite"
+    fetching = claim_mod.held_elsewhere(manifest)
+    if not fetching:
+        return
+    if pred not in node_state.paused_collections():
+        node_state.set_paused(pred, True, by=f"re-create swap: {pred}'s fetch ends before its forget")
+        say(f"  {pred}'s fetch is running ({fetching}): {pred} paused here, as it is forgotten next "
+            f"(its forget ends the pause)")
+    deadline = _time.monotonic() + (SWAP_FETCH_WAIT_S if wait_s is None else wait_s)
+    while fetching and _time.monotonic() < deadline:
+        _time.sleep(1.0)
+        fetching = claim_mod.held_elsewhere(manifest)
+    if fetching:
+        raise _defer(f"swap: {pred} is paused and its fetch ({fetching}) has not ended its current unit "
+                     f"yet. Run this again: it resumes at the swap")
 
 
 def _recreate_take_over(root: Path, name: str, codex, say) -> dict:
@@ -7398,10 +7444,18 @@ def cmd_figures_embed(a) -> int:
         _release_lease(holder)
         if not a.dry_run:
             fe.write_faults(a.root, name, faults)
+    if not out.interrupted and _figures_pass_is_whole(a, name, snapshot):
+        import time as _time
+        # the card's target (operator, 2026-12-17: the figures were missing
+        # from the progress bar): every part of the latest snapshot was
+        # read, so `seen` is whole — never one shard's or slice's count
+        fe.write_progress(a.root, name, target=out.seen,
+                          faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
+                          at=_time.time())
     if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
-    print(f"{out.written} figure(s) {what} over {out.parts} part(s)"
+    print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
           + (f", {out.replaced} replaced" if out.replaced else ""))
     print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
     if out.moved:
@@ -7419,6 +7473,17 @@ def cmd_figures_embed(a) -> int:
               "continues (07 §7.7)", file=sys.stderr)
         return 130
     return 0
+
+
+def _figures_pass_is_whole(a, name: str, snapshot) -> bool:
+    """A figures pass counted the card's target only when it read every
+    part of the latest snapshot: no --shard, no --slice, and no older
+    snapshot named (München's review of 5f4677f3)."""
+    if getattr(a, "shard", None) or getattr(a, "slice", None):
+        return False
+    if not getattr(a, "snapshot", None):
+        return True
+    return snapshot.snapshot_id == _latest_snapshot(a.root, name).snapshot_id
 
 
 def _snapshot_before(root, name, snapshot_id):

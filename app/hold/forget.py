@@ -20,9 +20,11 @@ forgetting what is not held is nothing to do.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -658,6 +660,55 @@ def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             lk.release()
 
 
+#: the suffix a forgotten collection's run record is set aside under
+RUN_ASIDE = ".forgotten-"
+
+
+def _run_record(name: str) -> Path | None:
+    """The run record of `hold collection new` a forget of `name` ends
+    (app/hold/workflow.py `progress_path`), or None.
+
+    An INTERIM (`<p>.next`, case F) was made by the run kept under its
+    predecessor's name: forgotten, its calibrate/make/carry name a
+    collection that no longer exists, and `new` run again with the same
+    inputs resumed them (München, 2026-12-16: met.next forgotten, met.json
+    kept, set aside by hand). Any other name's own record goes with it,
+    except a case F run's: forgetting the PREDECESSOR is the operator's
+    step its swap waits for (`_recreate_swap`), and the run must resume."""
+    from . import recreate, workflow
+    pred = name[:-len(recreate.INTERIM)] if name.endswith(recreate.INTERIM) else None
+    try:
+        path = workflow.progress_path(pred or name)
+    except Exception:   # noqa: BLE001 — no node root, no record
+        return None
+    if not path.is_file():
+        return None
+    if pred is None:
+        try:
+            held = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            held = None
+        if isinstance(held, dict) and held.get("case") == "F":
+            return None
+    return path
+
+
+def set_aside_run(name: str) -> Path | None:
+    """Rename `_run_record(name)` to `<file>.forgotten-<UTC stamp>` beside
+    it: kept, never deleted (a deletion is the operator's), and no longer
+    read by `new` (`workflow.Run` reads `<name>.json` alone). Returns where
+    it went. Never raises: the removal is done."""
+    path = _run_record(name)
+    if path is None:
+        return None
+    to = path.with_name(path.name + RUN_ASIDE + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+    try:
+        os.replace(path, to)
+    except OSError:
+        return None
+    return to
+
+
 def _release_name(name: str) -> list[str]:
     """The node's rows kept by `name` that `forget` ends: its pause and its
     freeze. Never raises: a node whose state does not open has none to end."""
@@ -692,7 +743,9 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
                          f"its vectors (`--kinds vectors`); no other member is taken "
                          f"apart yet (07 §7.3)")
     if not base.exists() and not held.exists():
-        return {"collection": name, "gone": True, "removed": []}
+        aside = None if (kinds or dry_run) else set_aside_run(name)
+        return {"collection": name, "gone": True, "removed": [],
+                **({"run_set_aside": str(aside)} if aside else {})}
     try:
         codex = col.read(root, name, exact=True)
     except (CodexError, FileNotFoundError, OSError):
@@ -771,6 +824,9 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         shared = text_index.hand_over(root, name, dry_run=True)
         if shared is not None:
             out["text_index"] = shared
+        run = _run_record(name)
+        if run is not None:
+            out["run_set_aside"] = str(run)
         if not kinds:
             # the folders under the shared roots too (step 4 below): a dry run
             # naming the directory alone under-said what goes, the SHARD,
@@ -845,7 +901,13 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     #    11-21 held the new EUR-Lex5 made under its name). A rename carries
     #    them (app/hold/rename.py); a forget ends them
     released = _release_name(name)
+    # 7. the run of `new` that made it (state/new/<name>.json, the
+    #    predecessor's for an interim): its kept steps name what was just
+    #    removed, and a re-run of the same inputs would resume them
+    aside = set_aside_run(name)
     out = {"collection": name, "erased_deposits": erased, "removed": removed}
+    if aside:
+        out["run_set_aside"] = str(aside)
     if corpus:
         out["corpus_kept"] = corpus
     if released:

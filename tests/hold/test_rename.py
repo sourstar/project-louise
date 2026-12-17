@@ -351,3 +351,45 @@ def test_a_window_seeks_by_rowid_never_scans(node):
     con.close()
     assert "SEARCH documents USING INTEGER PRIMARY KEY" in plan, plan
     assert "SCAN documents" not in bounds, bounds
+
+
+def _marks(db):
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("SELECT rowid, path, embed_done, embed_version FROM documents ORDER BY rowid").fetchall()
+    finally:
+        con.close()
+
+
+def test_a_path_rewrite_carries_other_document_writes_in_its_one_walk(node, tmp_path):
+    """ONE WALK (München, 2026-12-16: wikipedia-nemo's carry read its 88 GB
+    manifest twice, the second ~50 min): `also` runs on each documents
+    window, in its transaction, and leaves what two walks leave."""
+    import shutil
+    from app.hold import carry
+    tmp, root, cfg, codex = node
+    src = root / "old" / "state" / "manifest.sqlite"
+    old, new = f"{root}/old/", f"{root}/new/"
+    two, one, win = (tmp_path / f"{n}.sqlite" for n in ("two", "one", "win"))
+    for p in (two, one, win):
+        shutil.copy(src, p)
+        con = sqlite3.connect(p)
+        con.execute("ALTER TABLE documents ADD COLUMN embed_done INTEGER DEFAULT 0")
+        con.execute("ALTER TABLE documents ADD COLUMN embed_version INTEGER")
+        con.execute("UPDATE documents SET embed_done=1, embed_version=7")
+        con.commit()
+        con.close()
+    rn._rewrite_paths(two, old, new)                    # two walks: the paths, then the marks
+    con = sqlite3.connect(two)
+    con.execute(carry.SISTER_MARKS_SQL)
+    con.commit()
+    con.close()
+    also = carry.sister_walk(relayered=False)
+    a = rn._rewrite_paths(one, old, new, window=10**9, also=also)
+    b = rn._rewrite_paths(win, old, new, window=1, also=also)
+    n = len(_marks(one))
+    assert a == b == {"documents.path": 2, "marks": n, "fetch_files.local_path": 1}
+    assert _marks(one) == _marks(win) == _marks(two)
+    assert {(d, v) for _, _, d, v in _marks(win)} == {(0, 0)}
+    assert rn._rewrite_paths(win, old, new, window=1, also=also) == \
+        {"documents.path": 0, "marks": 0, "fetch_files.local_path": 0}, "run again, nothing left"

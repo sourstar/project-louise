@@ -2227,3 +2227,127 @@ def test_stores_under_answers_as_one_scan_over_every_window(tmp_path):
     assert "SCAN documents" not in plan and "SEARCH documents" in plan, \
         f"the window bounds read the b-tree's two ends, never the table: {plan}"
     con.close()
+
+
+
+def _documents_rows(path):
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute("SELECT rowid, * FROM documents ORDER BY rowid")]
+    finally:
+        con.close()
+
+
+def _old_origin(root, tmp_path):
+    """`old`'s origin a folder, its documents located under it (as live ones are)."""
+    corpus = tmp_path / "corpora" / "old"
+    corpus.mkdir(parents=True)
+    (root / "old" / "origin").symlink_to(corpus, target_is_directory=True)
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    con.execute("UPDATE documents SET path = ? || uid", (f"{root}/old/origin/",))
+    con.commit()
+    con.close()
+
+
+@pytest.mark.parametrize("fold", [True, False])
+def test_a_sisters_reset_rides_the_re_root_walk_and_leaves_what_its_own_walk_left(pair, monkeypatch, tmp_path, fold):
+    """ONE WALK (München, 2026-12-16: wikipedia-nemo, 75 M rows / 88 GB, the
+    reset's own walk ~50 min at 31 MiB/s after the re-root's): the marks are
+    written by share_origin's walk and the reset walks no document; folded or
+    not, the target's documents are the same."""
+    from app.hold import rename
+    root, old, _new = pair
+    _sister_ready(root, old)
+    _old_origin(root, tmp_path)
+    before = _documents_rows(root / "old" / "state" / "manifest.sqlite")
+    if not fold:
+        monkeypatch.setattr(carry, "sister_walk", lambda *, relayered: ())
+    real, walks, resets = rename._rewrite_paths, [], []
+    monkeypatch.setattr(rename, "_rewrite_paths", lambda *a, **k: walks.append(k.get("also")) or real(*a, **k))
+    real_reset = carry._sister_reset
+    monkeypatch.setattr(carry, "_sister_reset", lambda *a, **k: resets.append(k.get("walked")) or real_reset(*a, **k))
+    out = carry.carry(root, "old", "bge", sister=True, copy=True, apply=True, log=quiet)
+    n = len(before)
+    assert walks == [carry.sister_walk(relayered=False) if fold else ()]
+    assert resets == [{"marks": n} if fold else None], "folded: the reset walks no document"
+    assert out["reset"]["marks"] == n and "also" not in out["origin"] and "paths" in out["origin"]
+    old_root, new_root = str(root / "old") + "/", str(root / "bge") + "/"
+    want = [{**r, "path": (r["path"] or "").replace(old_root, new_root) if r["path"] else r["path"],
+             "embed_done": 0 if r["embed_done"] > 0 else r["embed_done"], "embed_version": 0} for r in before]
+    assert _documents_rows(root / "bge" / "state" / "manifest.sqlite") == want
+
+
+def test_a_sisters_reset_walks_itself_where_the_source_has_no_origin(pair, monkeypatch):
+    """No origin, no re-root walk: the reset's own walk writes the marks."""
+    import shutil
+    root, old, _new = pair
+    _sister_ready(root, old)
+    origin = root / "old" / "origin"
+    if origin.is_symlink():
+        origin.unlink()
+    elif origin.exists():
+        shutil.rmtree(origin)
+    n = len(_documents_rows(root / "old" / "state" / "manifest.sqlite"))
+    out = carry.carry(root, "old", "bge", sister=True, copy=True, apply=True, log=quiet)
+    assert "has no origin" in out["origin"]["origin"] and out["reset"]["marks"] == n
+
+
+def test_a_relayered_sisters_index_marks_ride_the_same_walk(pair, tmp_path):
+    """The relayered marks (RELAYERED_SQL) on the re-root's walk: counted,
+    written, and nothing left to write on a second walk."""
+    import shutil
+    root, old, _new = pair
+    _vectors(root, old)
+    _old_origin(root, tmp_path)
+    src = root / "old" / "state" / "manifest.sqlite"
+    con = sqlite3.connect(src)
+    con.execute("UPDATE documents SET embed_done=1, embed_version=7, fts_done=1, fts_version=3, "
+                "entity_version=2, chunks=5, tokens=900")
+    con.commit()
+    n = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    con.close()
+    (root / "bge" / "state").mkdir(parents=True, exist_ok=True)
+    shutil.copy(src, root / "bge" / "state" / "manifest.sqlite")
+    also = carry.sister_walk(relayered=True)
+    out = carry.share_origin(root, "old", "bge", also=also)
+    assert out["also"] == {"marks": n, "unindexed": n} and out["paths"]["documents.path"] == n
+    rows = _documents_rows(root / "bge" / "state" / "manifest.sqlite")
+    assert {(r["embed_done"], r["embed_version"], r["fts_done"], r["fts_version"], r["entity_version"],
+             r["chunks"], r["tokens"]) for r in rows} == {(0, 0, 0, 0, 0, 0, 0)}
+    assert all(r["path"].startswith(f"{root}/bge/origin/") for r in rows)
+    again = carry.share_origin(root, "old", "bge", also=also)
+    assert again["also"] == {"marks": 0, "unindexed": 0}
+
+
+# ---- held figures no snapshot lists (München, 2026-12-17: louvre) -------------------
+# The Louvre's figures are origin-only: built and held beside each shard, never listed in a
+# snapshot. The seed copied the snapshot's parts alone, and the re-created louvre held no
+# figures/ — 36,635 FileNotFoundError in its figures embed, the 5.4 GB gone with the forget.
+
+def test_a_held_figures_container_no_snapshot_lists_is_carried_byte_for_byte(pair):
+    from app.hold import shard as shard_mod
+    root, _old, _new = pair
+    src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
+    assert not src.figures
+    first = src.shards[0]
+    path = shard_mod.figures_path(first.slice, first.n)
+    held = root / "old" / "shard" / path
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_bytes(b"plates held on this node, published by no snapshot" * 1000)
+    assert seed.unlisted_figures(root / "old" / "shard", src) == [(path, held.stat().st_size)]
+    out, _snap = _seeded(root)
+    got = root / "new" / "shard" / path
+    assert got.read_bytes() == held.read_bytes() and not os.path.samefile(got, held)
+    assert out["parts"]["copied"] == len(seed.parts_of(src)) + 1
+    again = seed.seed_shards(root, "new", "old", log=quiet)        # a rerun finds it in place
+    assert again["parts"]["copied"] == 0
+
+
+def test_no_held_container_carries_nothing_more(pair):
+    root, _old, _new = pair
+    src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
+    assert seed.unlisted_figures(root / "old" / "shard", src) == []
+    out, _snap = _seeded(root)
+    assert out["parts"]["copied"] == len(seed.parts_of(src))
+    assert not (root / "new" / "shard" / "figures").exists()

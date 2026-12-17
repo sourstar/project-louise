@@ -751,3 +751,20 @@ def test_one_does_not_serve_answer_is_not_a_verdict(tmp_path, monkeypatch):
         units.fetch(EP, files[0], tmp_path / rel)
     clock[0] += 30 * al.CONFIRM_S
     assert units.unserved(files, col) == {rel}, "confirmed: waits for its lastmod"
+
+
+def test_the_figure_embed_takes_the_originals_never_the_thumbnails(tmp_path):
+    """The operator, 2026-12-16: "Embed only the originals, not the
+    thumbnails". `hold figures embed` drops every seq the plugin's
+    `renditions` names (app/hold/figure_embed.py `figures_of`); the
+    Louvre's thumbnails are those seqs, at the same positions as its figures."""
+    from app.hold import figure_embed
+    obj = json.loads((FIX / "cl010062370.json").read_bytes())
+    pics = al.picture_names(obj)
+    figures = [{"seq": seq, "carried": True, "hash": "sha256:" + f"{seq:064x}"}
+               for seq, _ in enumerate(pics)]
+    rec = {"uid": "louvre:cl010062370", "native_id": 10062370, "content_hash": "x",
+           "extra": obj, "figures": figures}
+    out, _ = figure_embed.figures_of([rec], tmp_path, renditions=SRC.renditions)
+    assert [f.seq for f in out] == [s for s, p in enumerate(pics) if p.role == "image"]
+    assert out and all(pics[f.seq].role == "image" for f in out)

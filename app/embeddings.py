@@ -424,6 +424,13 @@ INPUT_STATUS = frozenset({400, 413, 422})
 BUSY_STATUS = frozenset({408, 429})
 
 
+#: llama.cpp's server when it cannot encode an image on a crowded card (München,
+#: 2026-12-17: the figures load beside a resident 18.6 GB chat model, card 28.8/34.2 GB,
+#: HTTP 500 "failed to process mtmd chunk"; the same image passed on a freed card).
+#: The card's memory refused under another name: room is made as for `no_room_on_device`
+MTMD_FAILED = "failed to process mtmd chunk"
+
+
 def _endpoint_error(recipe: "collections_mod.EmbedRecipe", response) -> EndpointDeferred:
     status = response.status_code
     body = getattr(response, "text", "") or ""
@@ -443,6 +450,11 @@ def _endpoint_error(recipe: "collections_mod.EmbedRecipe", response) -> Endpoint
             f"{recipe.url} discarded a context that did not reproduce its canary; the batch "
             f"is deferred, its documents untouched, and the run is gated again before "
             f"anything more is written by it", status)
+    if status >= 500 and MTMD_FAILED in body:
+        return EndpointNoRoom(
+            f"embed server HTTP {status}: {detail} — the card behind {recipe.url} could not "
+            f"encode an image (its memory, on a crowded card); the batch is deferred, its "
+            f"figures untouched", status)
     if httpc.no_room(response) is not None:
         return EndpointNoRoom(
             f"embed server HTTP {status}: {detail} — the card behind {recipe.url} has no room "
@@ -553,15 +565,23 @@ def _warm_first(batch: list[Item], recipe: "collections_mod.EmbedRecipe",
     A load past its bound raises `model_load.LoadTimeout`, a deferral."""
     if recipe.api not in PAIR_APIS or not recipe.model:
         return
-    pair = bool(batch) and not isinstance(batch[0], str)
-    model_load.ensure_loaded(recipe.url, recipe.model, _warm_request(recipe, pair, level),
+    first = batch[0] if batch else None
+    pair = isinstance(first, tuple)
+    # A FIGURE WARMS WITH A FIGURE (München, 2026-12-17: the -figures load's cold-start warm sent
+    # the pair ("warm", "warm") — any item not a text was taken for a pair — and failed HTTP 500
+    # every time, while the figures themselves embedded 571 of 571): the batch's first item, its
+    # vector thrown away as any warm's
+    figure = first if first is not None and not isinstance(first, (str, tuple)) else None
+    model_load.ensure_loaded(recipe.url, recipe.model, _warm_request(recipe, pair, level, figure),
                              caller=_warm_caller())
 
 
-def _warm_request(recipe: "collections_mod.EmbedRecipe", pair: bool, level: dict):
-    """The warm itself: one minimal request of the model's input form."""
+def _warm_request(recipe: "collections_mod.EmbedRecipe", pair: bool, level: dict,
+                  item: "vtag.Image | None" = None):
+    """The warm itself: one minimal request of the model's input form, or
+    `item` itself where the form is neither a text nor a pair (a figure)."""
     def warm(bound_s: float):
-        probe: list[Item] = [("warm", "warm")] if pair else ["warm"]
+        probe: list[Item] = [item] if item is not None else [("warm", "warm")] if pair else ["warm"]
         if recipe.api == VEGA:
             body: dict = {"input": list(vclient.tag_batch(probe).inputs),
                           "encoding_format": "base64", "model": recipe.model}
@@ -1662,7 +1682,26 @@ def embed_figures(images: list[Item], *, recipe: "collections_mod.EmbedRecipe",
     chunk's vector is. Work, not a check: the model's use counts it."""
     if any(not isinstance(t, vtag.Image) for t in images):
         raise InputFormError("embed_figures embeds figures (vega.tag.Image), nothing else")
-    return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+    try:
+        return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+    except EndpointNoRoom:
+        # THE CARD REFUSED THE FIGURES MEMORY (München, 2026-12-17: the pass deferred
+        # with the card full of idle models; `ask_once_more`'s rule, operator 2026-11-29
+        # "B"): room made by unloading the least recently used idle model — a question's
+        # own kept — and the group asked ONCE more; no room made, the deferral stands
+        if not _room_made_for_figures(recipe):
+            raise
+        return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+
+
+def _room_made_for_figures(recipe: "collections_mod.EmbedRecipe") -> bool:
+    """Room on the figure side's card after a refusal. Never raises."""
+    from . import model_evict
+    try:
+        return bool(model_evict.room_for_refused(recipe.url, recipe.model,
+                                                 protect=model_evict.question_models()).fits)
+    except Exception:   # noqa: BLE001 — no room made: the refusal stands
+        return False
 
 
 # A document with more chunks than this is not resumed by reading its text

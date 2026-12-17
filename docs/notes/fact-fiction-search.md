@@ -18,10 +18,13 @@ tags)." So decision 1 changes: the kind is still read from the question, but
 only a question that ASKS for one kind narrows (app/question_kind.py's
 shots); the chip shows only a narrowed search; the tap buttons are gone;
 each result shows `fiction` or `opinion` from its own record
-(`retrieval.work_verdict`), the basis in the tag's title. `fact` is not
-shown yet: a tag saying "fact" would claim a truth no record states — the
-proposed replacement, a genre tag from the collection or record
-(encyclopedia, research, law, artwork, data), waits for the operator. The
+(`retrieval.work_verdict`), the basis in the tag's title. `fact` is never
+shown: a tag saying "fact" would claim a truth no record states. In its
+place (operator, 2026-12-16: "Use source-genre tags for the facts label"),
+a hit with no fiction/opinion verdict shows what its SOURCE is —
+encyclopedia, research, law, artwork, data — from its collection's plugin
+(`retrieval.SOURCE_GENRE`); a plugin of mixed works (gutenberg, a deposit)
+has none, and a record's own verdict wins over the genre. The
 around-reading (#87) follows the hit being a literary work, not the kind.
 
 ## 1. The decisions

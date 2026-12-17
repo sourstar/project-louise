@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from app.hold.codex import CodexError
 
 from app import collections as collections_mod, embeddings, figure_vectors as fv
 from app.hold import cpu_reference as files, describer, figure_embed as fe, figures as figs_mod
@@ -337,6 +338,42 @@ def test_a_dry_run_asks_and_writes_nothing(part):
     out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
                    embed=_embed(asked), write=store.write, drop=store.drop, dry_run=True)
     assert asked == [] and store.rows == {} and out.seen == 3
+    # München, 2026-12-17: every dry run said "0 would embed"; it counts what a real pass asks
+    real_store, real_asked = _Store(), []
+    real = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=real_store.held(),
+                    embed=_embed(real_asked), write=real_store.write, drop=real_store.drop)
+    assert out.would_embed == real.written + real.faulted == 3 and out.written == 0
+
+
+def test_the_next_group_is_prepared_while_this_one_is_asked(part, monkeypatch):
+    """München, 2026-12-17: prepare and request alternated with the card ~95 % idle."""
+    calls, second = [], threading.Event()
+    real_prepare = describer.prepare_by_rule
+
+    def counting(raw, rule):
+        calls.append(1)
+        if len(calls) >= 2:
+            second.set()
+        return real_prepare(raw, rule)
+    monkeypatch.setattr(describer, "prepare_by_rule", counting)
+    overlapped, asked = [], []
+    inner = _embed(asked)
+
+    def embed(images):
+        if not overlapped:
+            overlapped.append(second.wait(timeout=5))
+        return inner(images)
+    store = _Store()
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=embed, write=store.write, drop=store.drop, threads=1)
+    assert overlapped == [True], "the second figure was prepared only after the first answer"
+    # the same rows as the sequential pass: order and content unchanged
+    seq_store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=seq_store.held(),
+             embed=_embed([]), write=seq_store.write, drop=seq_store.drop, threads=3)
+    assert {i: r["vector"] for i, r in store.rows.items()} == \
+        {i: r["vector"] for i, r in seq_store.rows.items()}
+    assert out.written == len(store.rows)
 
 
 def test_a_space_without_figures_or_another_resizer_is_refused():
@@ -428,3 +465,25 @@ def test_the_placer_names_each_marker_s_chunk_by_the_ask_s_rule_and_the_first_ch
     assert first == chunks[0]["id"]
     figs, books = fe.figures_of([rec], Path("unused"), place=fe.placer(collection))
     assert books == {10} and [f.chunk for f in figs] == [want[0], want[1], want[2], first]
+
+
+# ---- a missing container stops the pass and faults nothing (München, 2026-12-17) ------
+# louvre's re-creation held no figures/: 36,635 FileNotFoundError were kept as faults, which every
+# later pass would skip while the figures' bytes stayed the same.
+
+def test_a_missing_container_stops_the_pass_and_faults_no_figure(part):
+    store, faults, asked = _Store(), {}, []
+    part.container.unlink()
+    with pytest.raises(CodexError, match="00000.fig.zst, which this SHARD does not hold"):
+        fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                 embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
+    assert faults == {} and asked == [] and not store.rows
+
+
+def test_a_fault_kept_for_a_missing_container_is_asked_again_once_it_is_back(part):
+    store, faults, asked = _Store(), {}, []
+    faults["g:1:f0"] = {"figure": _sha(part.red),
+                        "why": f"FileNotFoundError: [Errno 2] No such file or directory: '{part.container}'"}
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
+    assert "g:1:f0" in store.rows and "g:1:f0" not in faults and out.skipped_faults == 0

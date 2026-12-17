@@ -1335,9 +1335,34 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
     except (runs_mod.RunRefused, emb.GateError):
         raise
     except Exception as e:                              # noqa: BLE001
+        if not _gate_deferral(e):
+            # a fault of the gate's own code (a TypeError on a figure input,
+            # 2026-12-16: Met's figures side retried for ever as "deferred")
+            # passes by no waiting: it is an error, its traceback logged
+            log.exception("%s: the gate failed in its own code", name)
+            raise emb.GateError(
+                f"{name}: the gate failed (not the encoder's state, retrying will not help): "
+                f"{type(e).__name__}: {e}") from e
         raise emb.GateDeferred(
             f"{name}: the encoder was unreachable or failed during the gate: "
             f"{type(e).__name__}: {e}") from e
+
+
+def _gate_deferral(exc: BaseException) -> bool:
+    """Is this failure the endpoint's state (03 §3.1's "could not run"),
+    rather than a fault of the gate's own code? The worker's own reading
+    (`worker.transient_failure`), plus any HTTP failure and a bounded wait
+    that ran out, wherever in the cause chain."""
+    from . import worker
+    from .vega import client as vclient
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, (httpx.HTTPError, TimeoutError, ConnectionError, vclient.Deferral)):
+            return True
+        e = e.__cause__ or e.__context__
+    return worker.transient_failure(exc)
 
 
 def gate_answers_live(one: runs_mod.Answers) -> runs_mod.Answers:

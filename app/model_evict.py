@@ -739,11 +739,19 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     server = model_load.server_of(server)
     try:
         card = resident._card()
-        if card is None:
+        if card is None and not unload:
             return Outcome(None, need, why="the card cannot be read")
-        total, used = card
         t = resident._threshold(server)
-        free = int(t * total) - used
+        if card is None:
+            # THE CARD ALREADY SAID NO (#240, the Louvre's night step, 2026-12-17: a pass run with the
+            # node stopped had no GPU probe to read, and its "no room made: the card cannot be read"
+            # left 12 idle models on a card at 32.8 of 34.2 GB). A refusal is the card's own reading:
+            # nothing is free, and `need` is made from LocalAI's per-model sizes — oldest use first,
+            # pins, `protect` and work kept, as with a reading
+            total = used = free = 0
+        else:
+            total, used = card
+            free = int(t * total) - used
         if need <= free:
             return Outcome(True, need, free)
         # NOTHING PAGES BESIDE WORK (operator, 2026-11-30, "D+A"; the B70 that
