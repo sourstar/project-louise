@@ -7444,6 +7444,13 @@ def cmd_figures_embed(a) -> int:
         _release_lease(holder)
         if not a.dry_run:
             fe.write_faults(a.root, name, faults)
+    if not out.interrupted:
+        import time as _time
+        # the card's target (operator, 2026-12-17: the figures were missing
+        # from the progress bar): every part was read, so `seen` is whole
+        fe.write_progress(a.root, name, target=out.seen,
+                          faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
+                          at=_time.time())
     if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
