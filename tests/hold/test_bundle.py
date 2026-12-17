@@ -130,9 +130,13 @@ def test_a_key_is_the_ed25519_form():
 
 
 def test_a_snapshot_id_is_a_month_or_an_iso_week():
-    for ok in ("2026-08", "2026-W01", "2026-W53"):
+    """And either with `.NN`, a snapshot made within the next period (09
+    §9.4, amended 2026-12-08): gutenberg-nemo's `2026-10.01` failed every
+    publish pass on its header until 2026-12-17 (München)."""
+    for ok in ("2026-08", "2026-W01", "2026-W53", "2026-10.01", "2026-W36.02", "2026-11.99"):
         bd.check(header(snapshot_id=ok))
-    for bad in ("2026-13", "2026-8", "2026-W54", "2026", "2026-08-01"):
+    for bad in ("2026-13", "2026-8", "2026-W54", "2026", "2026-08-01", "2026-10.00", "2026-10.1",
+                "2026-10.100", "2026-13.01", "2026-10.", "2026-10.01.01", "2026-10.0a"):
         with pytest.raises(BundleError, match="snapshot_id"):
             bd.check(header(snapshot_id=bad))
 

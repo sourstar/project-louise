@@ -94,3 +94,22 @@ def test_a_server_that_comes_back_is_seen_once(path, monkeypatch):
     assert warmup._back(up) == set(), "gone"
     assert warmup._back(up) == {"http://ai:8080"}, "back, nothing loaded: a restart"
     assert warmup._back(up) == set(), "still up: not again"
+
+
+def test_in_embed_mode_nothing_is_warmed_at_start_nor_when_a_server_comes_back(path, monkeypatch, capsys):
+    """The operator, 2026-12-17 (verbatim): "In embed mode chat related
+    models shall not even be preloaded" — München: nor the web's "model
+    server back" re-warm. One line each time, nothing loaded."""
+    from app import model_evict
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    warmup.warm_all("web start")
+    warmup.warm_all("model server back: http://ai:8080", only={"http://ai:8080"})
+    assert path == [], "nothing loaded: the card is the embedders'"
+    said = capsys.readouterr().out
+    assert said.count("[web info:warmup]") == 2
+    assert "nothing warmed (web start): the node is in embed mode" in said
+    assert "nothing warmed (model server back: http://ai:8080): the node is in embed mode" in said
+    assert "operator, 2026-12-17" in said
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    warmup.warm_all("test")
+    assert path == ["chat", "translate", "louise-rerank-bge", "louise-rerank-medcpt"], "query/custom: as before"

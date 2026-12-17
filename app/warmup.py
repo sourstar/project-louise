@@ -100,10 +100,20 @@ def held_by_the_mode() -> str | None:
 def warm_all(why: str, only: set[str] | None = None) -> None:
     """Warm each step, one at a time; `only` limits it to these servers.
     Every outcome is said; none is raised. Nothing is warmed where the
-    node's mode preloads nothing (`held_by_the_mode`): said in one line."""
+    node's mode preloads nothing (`held_by_the_mode`): said in one line.
+    NOR IN EMBED MODE (operator, 2026-12-17, verbatim: "In embed mode chat
+    related models shall not even be preloaded"): at the web's start or a
+    model server's return alike, Ask's models load when a question asks for
+    them (app/resident.py `EMBEDDERS_ONLY_WHY`); said in one line too. A
+    person starting a question still brings the translator ahead
+    (`translator_ahead`, operator 2026-12-12): that is a question asking."""
     held = held_by_the_mode()
     if held is not None:
         _log(f"nothing warmed ({why}): {held} — a question loads what it needs when it is asked")
+        return
+    from app import model_evict, resident
+    if model_evict.embed_mode():
+        _log(f"nothing warmed ({why}): {resident.EMBEDDERS_ONLY_WHY}")
         return
     for name, server, warm in steps():
         if only is not None and server not in only:

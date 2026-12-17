@@ -1754,3 +1754,41 @@ def test_a_preload_over_the_card_that_cannot_page_stays_unloaded_and_unloads_not
     assert "louise-translate" not in node.warmed and node.unloads == []
     assert any("louise-translate" in t and "stays unloaded" in t and "made only by paging" in t
                for _, t in node.said)
+
+
+# ---- embed mode: the set is the embedders (operator, 2026-12-17) ---------------------
+
+def test_in_embed_mode_the_set_is_the_document_encoders_of_the_collections_embedding_all(tmp_path, node):
+    """The operator, 2026-12-17, verbatim: "In embed mode chat related models
+    shall not even be preloaded; only embedders belonging to collections
+    with an "all" embedding profile enabled shall be preloaded"."""
+    node.platform.write_text('[speech]\nstt_model = "whisper"\ntts_model = "omnivoice"\n')
+    lazy = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy", reranker="rerank-bge")
+    full = _with(_collection(tmp_path, "wikidata"), "vega-nemotron", "all", query_model="vega-nemotron-q",
+                 reranker="rerank-bge")
+    p2p = _with(_collection(tmp_path, "pubmed"), "vega-medcpt-article", "p2p", query_model="vega-medcpt-query")
+    off = _with(_collection(tmp_path, "wikipedia"), "vega-bge-m3", "off")
+    got = resident.wanted([lazy, full, p2p, off], embed_mode=_mode, embedders_only=True)
+    assert [(r.server, r.model, r.roles, r.collections) for r in got] == \
+        [(SERVER, "vega-nemotron", ("encoder",), ("wikidata",))], \
+        "no chat, translation, reranker, query encoder, speech; no lazy/p2p/off encoder"
+    assert resident.wanted([lazy, full], embed_mode=_mode, embeds=False, embedders_only=True) == [], \
+        "a run mode that embeds nothing preloads nothing"
+    assert resident.wanted([full], embed_mode=lambda c: "lazy", embedders_only=True) == [], \
+        "the mode the worker applies decides, not the file's default"
+    node.platform.write_text('[models]\nkeep_ask_resident = false\n')
+    assert resident.wanted([full], embed_mode=_mode, embedders_only=True) == [], "the Ask switch still rules"
+
+
+def test_in_embed_mode_a_beat_preloads_the_all_encoder_and_never_the_chat(tmp_path, node, monkeypatch):
+    from app import model_evict
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    lazy = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy")
+    full = _with(_collection(tmp_path, "wikidata"), "vega-nemotron", "all")
+    out = _beat([lazy, full])
+    assert node.warmed == ["vega-nemotron"], "never used, preloaded all the same: it embeds"
+    assert out["set"] == [(SERVER, "vega-nemotron")]
+    node.warmed.clear()
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    _beat([lazy, full])
+    assert {"louise-chat", "louise-translate", "vega-4b"} <= set(node.warmed), "query/custom: as before"
