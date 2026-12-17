@@ -29,6 +29,26 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+#: THE LEGAL COLLECTIONS' DESCRIBE PROMPT (the operator, 2026-12-17: "The
+#: specific prompt used depends on the collection. For the legal collections
+#: use a proper prompt"): every legal plugin recommends it (EUR-Lex, Légifrance,
+#: NeuRIS, Normattiva; `describe_prompt`). An act's figure is a formula, a
+#: table, a diagram, a map, a mandated mark or label: its PRINTED text is part
+#: of the act, so it is transcribed as printed — unlike the platform's default
+#: (describe/method.json, museums and books), which names writing and never
+#: reads it. What the describer cannot read with certainty is said once, never
+#: guessed; handwriting, signatures and stamps are named, not read. As every
+#: machine author, its reliability is measured by a campaign before it is
+#: shown with an R (02 §2.10).
+DESCRIBE_PROMPT = (
+    "Describe this figure from a legal act, plainly and completely: what kind of figure it is (a "
+    "diagram, a table, a chart, a map, a formula, a symbol or mark, a form, a photograph) and how it "
+    "is laid out: its parts, their shapes, colours, lines and arrows, and how they relate. Transcribe "
+    "its printed text, numbers, units and formulas exactly as printed, in their own language, without "
+    "translating them; where a part cannot be read with certainty, say once that it cannot be read "
+    "instead of guessing it. Handwriting, signatures and stamps: say only that they are there and "
+    "where. Do not explain the figure's legal meaning and do not add anything that is not visible.")
+
 ONTOLOGY = "http://data.europa.eu/eli/ontology#"
 
 #: 05 §5.5 of the proposal: the keys every ELI plugin writes into `extra`,

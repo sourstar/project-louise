@@ -192,8 +192,8 @@ def choose_prompt(plugin_name: str | None, platform: str, *,
     own = describe_prompt(plugin_name)
     if own is not None:
         return own, f"{plugin_name}'s own"
-    return platform, (f"the platform's: {plugin_name or 'her source'} supplies none of its own "
-                      f"(its plugin's describe_prompt would)")
+    return platform, (f"the platform's default: {plugin_name or 'her source'} recommends none of its "
+                      f"own (its plugin's describe_prompt would)")
 
 
 def _resizer() -> str:

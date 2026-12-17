@@ -992,6 +992,8 @@ def _unit_day(unit: Path, celex: str, entries: list[os.DirEntry], tree_facts: bo
 
 
 class EurlexSource:
+    #: its figures are described with the legal collections' prompt (eli.py)
+    describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "eurlex"
     ISSUES = ISSUES
     #: the base holds an act's ORIGINAL, its consolidations only as the
