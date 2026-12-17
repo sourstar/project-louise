@@ -30,8 +30,10 @@ Normattiva runs it, its document prefix included. It replaces 2026-09-18's
   space the platform's figures side too (`FIGURES`), and its line says so
   (RULE 2: nothing to type). Its engine is the node's figure load, read by
   `new` as the text engine is; its input the image embedder's own
-  (`template.figure_input`). A recipe that states its own `space` states its
-  own figures side, or none.
+  (`template.figure_input`). A recipe that states its own `space` under
+  these weights is given the figures side too (`add_figures`; operator,
+  2026-12-17: "it shall be part of the collections' default template"),
+  unless it states its own.
 
 Not touched: a held collection keeps its encoder; a re-creation keeps its
 predecessor's space, a sister and a step-sister their source's; an
@@ -126,6 +128,31 @@ def apply(recipe: dict[str, Any], *, space_from: str | None = None) -> str | Non
                  f"figure set {FIGURES['calibration']['set'][:23]}…; D8), as the records carry "
                  f"figures (record_line {recipe.get('record_line')})")
     return line + ": the recipe states no [space]"
+
+
+def add_figures(recipe: dict[str, Any]) -> str | None:
+    """THE FIGURES SIDE IS PART OF THE DEFAULT TEMPLATE (operator, 2026-12-17:
+    "It must be an architectural requirement, it shall be part of the
+    collections' default template"). A recipe that states its OWN space —
+    EUR-Lex's, gutenberg's, copied from the legal recipe — whose text weights
+    are the platform's image embedder's ({NAME}) and whose records carry
+    figures is given `FIGURES` too, as `apply` gives a defaulted space; a
+    space that states its own figures side keeps it. Another encoder's space
+    is left as it is: the platform has no image side for its weights, and
+    the card says so. Returns the line to say (RULE 2), or None.
+
+    It amends this module's earlier "a recipe that states its own `space`
+    states its own figures side, or none": a collection whose records carry
+    figures now gets their vectors unless its encoder cannot make them."""
+    sp = recipe.get("space")
+    if not isinstance(sp, dict) or "figures" in sp or not _carries_figures(recipe):
+        return None
+    if (sp.get("encoder") or {}).get("weights") != SPACE["encoder"]["weights"]:
+        return None
+    sp["figures"] = copy.deepcopy(FIGURES)
+    return (f"space: the platform's figures side added (projector {FIGURES['projector'][:23]}…, "
+            f"figure set {FIGURES['calibration']['set'][:23]}…; D8), as the records carry figures "
+            f"(record_line {recipe.get('record_line')}) and the space's weights are {NAME}'s")
 
 
 def _carries_figures(recipe: dict[str, Any]) -> bool:

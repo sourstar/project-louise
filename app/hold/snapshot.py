@@ -804,6 +804,7 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
             log(f"[snapshot create] {name}: {snapshot_id} already frozen, "
                 f"identical bytes")
             mark_frozen(db_path, snapshot_id)
+            _count_images(root, name, codex, snap, log)
             drop_replaced(shard_dir, previous, snap)
             _say_past_baseline(name, drop_past_baseline(shard_dir, previous, snap), log)
             return snap
@@ -821,6 +822,7 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     tmp.write_bytes(snap.canonical())
     os.replace(tmp, out)
     mark_frozen(db_path, snapshot_id)
+    _count_images(root, name, codex, snap, log)
     dropped = drop_replaced(shard_dir, previous, snap)
     if dropped:
         log(f"[snapshot create] {name}: {dropped} replaced version(s) of {previous.snapshot_id} "
@@ -829,6 +831,27 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     log(f"[snapshot create] {name}: {snapshot_id} — {snap.records} records, "
         f"{snap.chunks} chunks, {len(shards)} shard(s), hash {snap.hash[:23]}…")
     return snap
+
+
+def _count_images(root, name: str, codex, snap: "Snapshot", log) -> None:
+    """THE IMAGES A SNAPSHOT HOLDS, for the card (operator, 2026-12-17: "It
+    must be an architectural requirement"): every snapshot of a collection
+    whose records carry figures writes its distinct images with the time that
+    count was true (app/hold/figure_embed.py `write_held`), figures side or
+    none, so the card never reads a snapshot. A count that cannot be written
+    is said, never the snapshot's failure: the snapshot is already frozen."""
+    import time as _time
+    from pathlib import Path
+    from .codex import FIGURES_FROM_LINE
+    from . import figure_embed as fe
+    try:
+        if int(getattr(codex, "record_line", None) or 1) < FIGURES_FROM_LINE:
+            return
+        fe.write_held(Path(root), name, plates=fe.plates_of(snap), snapshot_id=snap.snapshot_id,
+                      at=_time.time())
+    except Exception as e:  # noqa: BLE001 — a card's count, never the snapshot's
+        log(f"[snapshot create] {name}: its images were not counted for the card: "
+            f"{type(e).__name__}: {e}")
 
 
 FROZEN_KEY = "frozen_into"

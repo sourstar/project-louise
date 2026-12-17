@@ -4047,27 +4047,59 @@ def _gates_on_card(collection, recipe) -> dict:
 
 def _figures_view(collection) -> dict | None:
     """THE FIGURES ROW (operator, 2026-12-17: "The met, louvre and gutenberg
-    are not showing the new image entries in the progress bar"). None for a
-    collection whose space embeds no figures. Done is the figure vectors
-    held, read now; the target is what the last whole `hold figures embed`
-    pass (a dry run counts too) found the parts name, with the time that was
-    true — counting it means reading every part, so the card never does."""
+    are not showing the new image entries in the progress bar"; the same
+    day: "Gutenberg is not showing the images to be embedded, nor do any
+    collection holding images that can be embedded (EUR-Lex for instance).
+    It must be an architectural requirement"). Every collection whose
+    records carry figures (09 §9.3 `record_line` >= 2) has the row; None for
+    one whose records carry none. Done is the figure vectors held, read now;
+    the target is what the last whole `hold figures embed` pass (a dry run
+    counts too) found the parts name, and `held` the distinct images the
+    latest snapshot holds, each with the time it was true — counting either
+    means reading every part, so the card never does. A space without a
+    figures side says why nothing is embedded and what would embed it
+    (RULE 2)."""
+    from .hold import codex as codex_mod
     codex = getattr(collection, "codex", None)
     space = getattr(codex, "space", None) if codex is not None else None
-    if space is None or getattr(space, "figures", None) is None:
+    side = space is not None and getattr(space, "figures", None) is not None
+    try:
+        line = int(getattr(codex, "record_line", None) or codex_mod.RECORD_LINE_BUILT)
+    except (TypeError, ValueError):
+        line = codex_mod.RECORD_LINE_BUILT
+    if not side and line < codex_mod.FIGURES_FROM_LINE:
         return None
     from . import figure_vectors as fv
     from .ask import results as ask_results
     from .hold import figure_embed as fe
-    try:
-        done = fv.count(collection)
-    except Exception:  # noqa: BLE001 — a table being written: the row says so, the card stays
-        done = None
-    got = fe.read_progress(ask_results._root(), collection.name)
+    done: int | None = 0
+    if side:
+        try:
+            done = fv.count(collection)
+        except Exception:  # noqa: BLE001 — a table being written: the row says so, the card stays
+            done = None
+    got = fe.read_progress(ask_results._root(), collection.name) or {}
+    held = got.get("held") or {}
     return {"done": done,
-            "target": None if got is None else got["target"],
-            "faulted": 0 if got is None else int(got.get("faulted") or 0),
-            "counted_at": None if got is None else got.get("counted_at")}
+            "target": got.get("target"),
+            "faulted": int(got.get("faulted") or 0),
+            "counted_at": got.get("counted_at"),
+            "side": side,
+            "held": held.get("plates"),
+            "held_at": held.get("counted_at"),
+            "why": None if side else _figures_missing(space)}
+
+
+def _figures_missing(space) -> str:
+    """Why a collection whose records carry figures embeds none, and what
+    would (RULE 2: plain words, what is missing and what supplies it)."""
+    from .hold import default_space
+    weights = getattr(getattr(space, "encoder", None), "weights", None)
+    if weights == default_space.SPACE["encoder"]["weights"]:
+        return ("none embedded: the collection was made before the figures side was the default; "
+                "its re-creation adds it and carries its text vectors")
+    return (f"none embedded: its encoder has no image side; the platform's image embedder is "
+            f"{default_space.NAME}'s")
 
 
 def _collection_shelf(collection: collections_mod.Collection,
