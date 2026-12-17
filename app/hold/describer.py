@@ -786,10 +786,14 @@ def read_errors(path: Path | None) -> dict[str, dict[str, Any]]:
     return got if isinstance(got, dict) else {}
 
 
-def record_errors(path: Path | None, new: dict[str, dict[str, Any]]) -> None:
-    if path is None or not new:
+def record_errors(path: Path | None, new: dict[str, dict[str, Any]],
+                  cleared: Iterable[str] = ()) -> None:
+    """Add `new` faults; drop the `cleared` keys (figures read again and
+    written: `read_batch(again=True)`)."""
+    cleared = set(cleared)
+    if path is None or not (new or cleared):
         return
-    held_ = read_errors(path) | new
+    held_ = {k: v for k, v in read_errors(path).items() if k not in cleared} | new
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.tmp")
@@ -815,11 +819,32 @@ def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
     return None
 
 
+#: how much of a cut reading's end its fault keeps
+FRAGMENT_TAIL = 400
+
+
+def fragment_of(text: str) -> dict[str, Any]:
+    """WHAT A CUT READING WAS (the operator, 2026-12-17: "Check if the result
+    is a long description or an error"): its length, its end, and whether it
+    was LOOPING — the end's last 80 characters met three times or more in it,
+    greedy decoding repeating itself — or a long description still going.
+    Kept in the fault only (a fragment is never a reading, never published)."""
+    tail = text[-80:]
+    loops = len(tail) >= 40 and text.count(tail) >= 3
+    return {"chars": len(text), "words": len(text.split()), "looping": loops,
+            "kind": "a loop: greedy decoding repeating itself" if loops else "a long description, still going",
+            "tail": text[-FRAGMENT_TAIL:]}
+
+
 def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
                pin: str, config_digest: Callable[[], str],
                load_of: Callable[[], Any], errors_path: Path | None = None,
-               now: Callable[[], str] | None = None) -> BatchResult:
-    """Read one batch of figures and write their readings — only if, BEFORE
+               now: Callable[[], str] | None = None, again: bool = False) -> BatchResult:
+    """`again`: a faulted figure among them is read once more (`hold
+    collection read --only FILE`), its fault replaced by what it
+    gives now — a reading, or the fault again with what the reading was.
+
+    Read one batch of figures and write their readings — only if, BEFORE
     the batch and AFTER it, the describer's model file hashes to `pin`
     (option B) AND the load in force (`load_of`: VeGa's `/vega/loads`, a
     StatedRun) is the same run both times, with the Codex's weights and engine
@@ -835,7 +860,8 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
     out = BatchResult()
     todo = [f for f in figures]
     faulted = read_errors(errors_path)
-    todo = [f for f in todo if figure_key(f) not in faulted]
+    if not again:
+        todo = [f for f in todo if figure_key(f) not in faulted]
     pending = [f for f in todo
                if not held(corpus_root, f, describer.method)
                and not carry(corpus_root, f, describer.method)]
@@ -861,6 +887,7 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
         return BatchResult(carried=out.carried, deferred=len(pending), why=differs)
     m = describer.method
     staged: list[tuple[Path, bytes]] = []
+    read_keys: list[str] = []
     new_errors: dict[str, dict[str, Any]] = {}
     stamp = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     try:
@@ -892,7 +919,7 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                     "source": f.source_uid, "figure_sha256": f.figure_sha256, "snapshot": f.snapshot,
                     "error": f"the reading stopped at the method's max_tokens "
                              f"({int(m['decoding']['max_tokens'])}): a fragment, not written",
-                    "at": stamp()}
+                    "fragment": fragment_of(r.text), "at": stamp()}
                 continue
             first = r
             r = checked(m, f, r, lambda prompt, p=p, first=first: describer.read(
@@ -900,6 +927,7 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
                            reading_file(f, data, p, r, m)))
+            read_keys.append(figure_key(f))
         after = config_digest().removeprefix("sha256:")
         load_after = load_of()
     except Exception as e:                               # noqa: BLE001 — a deferral, whatever failed
@@ -921,6 +949,8 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                                f"({load_before.run_id[:23]}… then {load_after.run_id[:23]}…)")
     for path, data in staged:
         _write(path, data)
+    if again:
+        record_errors(errors_path, {}, cleared=[k for k in read_keys if k in faulted])
     out.written = len(staged)
     return out
 

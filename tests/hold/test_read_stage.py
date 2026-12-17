@@ -297,6 +297,7 @@ def test_a_cut_reading_is_a_fault_and_the_rest_are_read(stage):
     assert r.asked == 2 and len(_readings(stage)) == 1
     [err] = dsc.read_errors(read_run.errors_path(stage["root"], NAME)).values()
     assert err["source"] == "met:1" and "max_tokens" in err["error"]
+    assert err["fragment"]["chars"] == 4 and not err["fragment"]["looping"]   # what was cut, kept
 
 
 def test_an_undecodable_figure_is_a_fault_without_asking_the_model(stage):
