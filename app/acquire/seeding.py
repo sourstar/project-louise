@@ -774,6 +774,26 @@ def tick(collections, cons: dict, control_con, worker_state: str) -> None:
             if con is None or collection.name not in allowed:
                 continue
             entries = read_published(con)
+            # SHARE = FALSE SERVES NOTHING (04 §4.3, 07 §7.8; the operator,
+            # 2026-12-17: the Network card seeding collections the Library
+            # card says are not shared). `share.seeder.sync` unpublishes a
+            # snapshot's MEMBERS when sharing stops, but a corpus torrent of
+            # the retired `torrent publish` (no `member`) was kept and
+            # seeded here whatever the file said. Such a torrent is served
+            # only while the collection wants serving, its stop graceful
+            # (`drain`) as a share's stop is; its entry and .torrent stay, so
+            # sharing on again serves it without hashing again (RULE 1)
+            try:
+                wants = share_seeder.wants_serving(collection)
+            except Exception:   # noqa: BLE001 — a gate error withholds, never serves
+                wants = False
+            if not wants:
+                legacy = [e["info_hash"] for e in entries if not e.get("member") and e.get("info_hash")]
+                if legacy and seeder.drain(legacy):
+                    db.log_event(con, "info", "seeding",
+                                 f"[{collection.name}] share is off: its corpus torrent(s) finish the "
+                                 f"transfers under way, nothing new is served")
+                continue
             if seeder.settled(collection.name, entries):
                 continue
             generation, whole = seeder.generation, True

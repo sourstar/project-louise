@@ -55,6 +55,8 @@ def fakes(monkeypatch):
     monkeypatch.setattr(torrent_publish, "seed", seed)
     monkeypatch.setattr(tt, "_session", None)
     monkeypatch.setattr(seeding, "_seeder", None)
+    from app.share import seeder as share_seeder
+    monkeypatch.setattr(share_seeder, "wants_serving", lambda c: True)   # its file says share = true
     return made
 
 
@@ -301,6 +303,8 @@ def test_libtorrents_feed_reports_an_upload_with_no_direct_ask(tmp_path, isolate
     monkeypatch.setattr(seeding, "_seeder", None)
     monkeypatch.setattr(seeding, "SWEEP", 0)
     monkeypatch.setattr(tm, "_manager", None, raising=False)
+    from app.share import seeder as share_seeder
+    monkeypatch.setattr(share_seeder, "wants_serving", lambda c: True)   # its file says share = true
 
     c = collections_mod.default_collection()
     root = tmp_path / "corpus" / "data"
@@ -336,3 +340,21 @@ def test_libtorrents_feed_reports_an_upload_with_no_direct_ask(tmp_path, isolate
     assert s._status[key].total_upload >= 300_000
     assert get_manager().bucket(Direction.UP).core.granted[Priority.SEEDING] - before >= 300_000
     tt.shutdown_session()
+
+
+def test_a_collection_not_shared_serves_no_corpus_torrent(isolated_config, tmp_path, fakes, monkeypatch):
+    """The operator, 2026-12-17: the Network card seeded collections the
+    Library card says are not shared — a corpus torrent of the retired
+    `torrent publish` (no `member`) was seeded whatever `share` said. Share
+    off: drained, its entry kept; on again: served again."""
+    from app.share import seeder as share_seeder
+    c = collections_mod.default_collection()
+    con, control = db.connect(c), db.control()
+    _published(con, tmp_path, 2)
+    seeding.tick([c], {c.name: con}, control, "running")
+    assert len(seeding.get_seeder().table()) == 2
+    monkeypatch.setattr(share_seeder, "wants_serving", lambda c: False)
+    seeding.tick([c], {c.name: con}, control, "running")
+    seeder = seeding.get_seeder()
+    assert seeder.draining(c.name) == 2 and not seeder._handles, "nothing new served, the transfers finish"
+    assert len(seeding.read_published(con)) == 2, "the entries stay: sharing on again hashes nothing"

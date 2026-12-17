@@ -4357,6 +4357,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # below half precision (operator, 2026-12-06): the box is shown
         # disabled with the reason, and p2p is not offered
         "share_refused": _share_refused(collection),
+        "share_not_served": _share_not_served(collection),
         "p2p": _p2p_summary(collection),
         "name": collection.name, "plugin": collection.plugin,
         "plugin_label": _plugin_label(collection.plugin),
@@ -5649,6 +5650,32 @@ _P2P_TTL_S = 120.0
 def _shareable(collection) -> bool:
     codex = getattr(collection, "codex", None)
     return codex is not None and getattr(codex, "privacy", "public") == "public"
+
+
+def _share_not_served(collection) -> str | None:
+    """SHARED BUT NOT SERVED, in plain words (the operator, 2026-12-17: the
+    Library card and the Network card disagreed): the file says `share =
+    true` and the seeder serves nothing of it — why, from the same
+    resolution the seeder asks (`share.seeder.wants_serving`, `refusal`).
+    None where it is served, or not shared. Never breaks the page."""
+    if not getattr(collection, "share", False) or _share_refused(collection):
+        return None
+    try:
+        from . import copy_state
+        from .share import seeder
+        st = copy_state.of(collection)
+        if not st.in_use:
+            return f"not served: this copy is in {st.state} ({'; '.join(st.reasons)})"
+        why = seeder.refusal(collection)
+        if why:
+            return f"not served: {why}"
+        from .hold import collection as col
+        if seeder.current_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
+                                                    collection.name)) is None:
+            return "not served yet: it holds no snapshot to serve"
+    except Exception:  # noqa: BLE001 — a line, never the page
+        return None
+    return None
 
 
 def _share_refused(collection) -> str | None:
