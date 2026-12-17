@@ -704,7 +704,11 @@ def _default_space(recipe: dict, *, say) -> bool:
     note = default_space.apply(recipe)
     if note is not None:
         say(note)
-    return note is not None
+        return True
+    side = default_space.add_figures(recipe)     # its own space: the figures side by default
+    if side is not None:
+        say(side)
+    return False
 
 
 def _default_engine(space: dict, encoder: str, api: str, model: str) -> None:
@@ -1157,7 +1161,7 @@ def cmd_collection_new(a) -> int:
             # the worker must not discover, fetch or embed for a collection
             # whose manifest, index and vectors are about to be carried in
             node_state.set_paused(interim, True, by=f"louise hold collection new --re-create {a.name} "
-                                                    f"(case F: paused until the swap)")
+                                                    f"{CASE_F_PAUSE}")
         # THE BUILD AREA (storage-tiering.md §8, operator 2026-11-07): the new
         # collection's vector table is built there, placed BEFORE its file
         # exists so no writer can have begun one elsewhere; it moves to the
@@ -2827,12 +2831,19 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         raise CodexError(f"swap: {a.name} holds {held.collection_id[:23]}…, neither the predecessor nor "
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
+    release = bool(kept.get("release_pause"))
     if name != a.name:
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
         except lock_mod.Held as e:
             raise _defer(f"{e}. Then run this again: it resumes at the swap") from None
         try:
+            # the rename carries the pause under its own `by`: whether it is
+            # case F's own is read BEFORE, and kept for a resumed swap
+            release = release or _paused_until_swap(name)
+            if release:
+                kept = {**kept, "release_pause": True}
+                run.record("swap", {**kept, "done": False})
             rename_mod.rename(root, name, a.name)
         finally:
             lk.release()
@@ -2846,6 +2857,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
     moved = _recreate_take_over(root, a.name, codex, say)
     if moved.get("interrupted"):
         return 130
+    if release:
+        _release_swap_pause(a.name, name, say)
     run.record("swap", {**kept, "done": True, "renamed": [name, a.name],
                         **({"vectors": {k: moved.get(k) for k in ("tier", "path", "rows", "freed")}}
                            if moved.get("moved") else {})})
@@ -2855,6 +2868,29 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         say(f"  the predecessor embedded {mode!r}; to embed so again: "
             f"louise hold config apply {a.name} --set embed={mode}")
     return 0
+
+
+#: the mark of case F's own pause, in its `by`: the swap ends that pause,
+#: and no other (an operator's own pause of the interim stands)
+CASE_F_PAUSE = "(case F: paused until the swap)"
+
+
+def _paused_until_swap(name: str) -> bool:
+    """Is `name` paused by case F's own pause, the one the swap ends?"""
+    from app import node_state
+    pause = node_state.pause_of(name)
+    return bool(pause and CASE_F_PAUSE in (pause.get("by") or ""))
+
+
+def _release_swap_pause(name: str, interim: str, say) -> None:
+    """Case F's pause, carried onto `name` by the rename, ended: it waited
+    for the swap, and the swap is done (München, 2026-12-17: met and louvre
+    kept it through `rename met.next -> met`, and the Met's fetch stopped)."""
+    from app import node_state
+    if name in node_state.paused_collections():
+        node_state.set_paused(name, False, by=f"re-create swap: {interim} is {name}, "
+                                              f"case F's pause ends")
+        say(f"  {name} resumed: the pause that waited for the swap ends with it")
 
 
 #: how long the swap waits for a paused predecessor's fetch to end (its
@@ -7362,6 +7398,8 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    if getattr(codex.space, "figures", None) is None and a.dry_run:
+        return _figures_count_only(a, name, codex)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
     if not hold_runs.applies(codex):
         raise CodexError(f"{name}: a figure is written only from an answer whose run was "
@@ -7475,6 +7513,28 @@ def cmd_figures_embed(a) -> int:
         print("  interrupted between requests; what was answered was written and a re-run "
               "continues (07 §7.7)", file=sys.stderr)
         return 130
+    return 0
+
+
+def _figures_count_only(a, name: str, codex) -> int:
+    """`hold figures embed --dry-run` where the space has no figures side:
+    nothing could be embedded, so the images the latest snapshot holds are
+    counted for the card (`figure_embed.write_held`) and the reason said —
+    the card's row for a collection made before the figures side was the
+    default (operator, 2026-12-17). Exit 0; 2 where the records carry none."""
+    import time as _time
+
+    from app.hold import codex as codex_mod, figure_embed as fe
+    if int(getattr(codex, "record_line", None) or 1) < codex_mod.FIGURES_FROM_LINE:
+        raise CodexError(f"{name}: its records carry no figures (record_line "
+                         f"{getattr(codex, 'record_line', None) or 1}, 09 §9.3): nothing to count")
+    snapshot = _latest_snapshot(a.root, name, a.snapshot)
+    plates = fe.plates_of(snapshot)
+    if _figures_pass_is_whole(a, name, snapshot):
+        fe.write_held(a.root, name, plates=plates, snapshot_id=snapshot.snapshot_id, at=_time.time())
+    print(f"0 figure(s) would embed: {name}'s space has no figures side (09 §9.3 `space.figures`); "
+          f"it is re-created with one to embed them (docs/notes/figure-embeddings.md D7)")
+    print(f"  held        {plates} distinct image(s) in snapshot {snapshot.snapshot_id}")
     return 0
 
 

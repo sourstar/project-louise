@@ -129,8 +129,14 @@
   {# THE FIGURES (operator, 2026-12-17): the image vectors held against what
      the last figures pass counted the parts name, dated by that pass #}
   {% if c.figures %}{% set fg = c.figures %}
+  {% if fg.side is not defined or fg.side %}
   {% set fg_w = ((100*fg.done/fg.target)|round(1)) if fg.target and fg.done is not none else 0 %}
-  <div class="stage" data-figures><div class="lbl"><span title="pictures embedded{% if fg.counted_at %} — the target counted by the last figures pass{% endif %}{% if fg.faulted %}; {{ fg.faulted|num }} could not be prepared{% endif %}" style="color:{{ 'var(--ok)' if fg.target and fg.done is not none and fg.done >= fg.target else 'var(--brass)' }}">images embedded</span><span>{% if fg.done is none %}being written{% elif fg.target is none %}{{ fg.done|num }} — not counted yet: the first figures pass counts them{% else %}{{ fg.done|num }} / {{ fg.target|num }}{{ fg.done|share(fg.target) }}{% endif %}</span></div>
+  <div class="stage" data-figures><div class="lbl"><span title="pictures embedded{% if fg.counted_at %} — the target counted by the last figures pass{% endif %}{% if fg.held is not none and fg.held is defined %}; {{ fg.held|num }} distinct images in the latest snapshot{% endif %}{% if fg.faulted %}; {{ fg.faulted|num }} could not be prepared{% endif %}" style="color:{{ 'var(--ok)' if fg.target and fg.done is not none and fg.done >= fg.target else 'var(--brass)' }}">images embedded</span><span>{% if fg.done is none %}being written{% elif fg.target is none %}{{ fg.done|num }} — not counted yet: the first figures pass counts them{% else %}{{ fg.done|num }} / {{ fg.target|num }}{{ fg.done|share(fg.target) }}{% endif %}</span></div>
     <div class="spine"><span style="width:{{ fg_w }}%;background:var(--lapis)"></span></div>
   </div>
+  {% else %}
+  <div class="stage" data-figures data-figures-side="none"><div class="lbl"><span title="{{ fg.why }}" style="color:var(--brass)">images embedded</span><span>0{% if fg.held is not none %} / {{ fg.held|num }} images held{% else %} — images held not counted yet: the next snapshot counts them{% endif %}: {{ fg.why }}</span></div>
+    <div class="spine"><span style="width:0%;background:var(--lapis)"></span></div>
+  </div>
+  {% endif %}
   {% endif %}

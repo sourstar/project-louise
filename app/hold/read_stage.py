@@ -204,7 +204,7 @@ class ReadProducer:
         try:
             codex = col.read(self.root, self.name)
             self._method = read_run._method(codex)
-            self._source = col.name_of(self.root, codex.step_of["collection_id"])
+            self._source = col.step_source(self.root, codex)
         except (CodexError, OSError, KeyError, TypeError) as e:
             return f"her Codex names no readable method or source: {e}"
         ids = seed.snapshot_ids(self.root, self._source)

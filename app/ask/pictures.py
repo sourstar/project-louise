@@ -397,9 +397,8 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
             her = _record(root, c.name, codex, uid)
             if her is None:
                 continue
-            src_id = codex.step_of["collection_id"]
             try:
-                src_name = col.name_of(root, src_id)
+                src_name = col.step_source(root, codex)
             except Exception:   # noqa: BLE001 — not held here
                 src_name = None
             src_c = by_name.get(src_name or "")
