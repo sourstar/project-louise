@@ -144,3 +144,31 @@ def test_the_museum_recipes_state_no_space_and_take_the_default_with_its_figures
     assert "space" not in r and r["record_line"] == 3
     assert "figures side" in (default_space.apply(r) or "")
     assert r["space"]["figures"] == default_space.FIGURES and default_space.is_default(r["space"])
+
+
+def test_an_own_nemotron_space_whose_records_carry_figures_gets_the_figures_side():
+    """The operator, 2026-12-17: "it shall be part of the collections'
+    default template" — EUR-Lex's recipe states its own space (the legal
+    one, Nemotron's weights) and carries figures."""
+    from app.hold import default_space
+    own = {"record_line": 3, "space": default_space.space()}
+    line = default_space.add_figures(own)
+    assert line and "figures side added" in line
+    assert own["space"]["figures"] == default_space.FIGURES
+    stated = {"record_line": 3, "space": {**default_space.space(), "figures": {"projector": "x"}}}
+    assert default_space.add_figures(stated) is None and stated["space"]["figures"] == {"projector": "x"}
+    other = {"record_line": 2, "space": {**default_space.space(), "encoder": {"weights": "sha256:qwen"}}}
+    assert default_space.add_figures(other) is None and "figures" not in other["space"]
+    plain = {"record_line": 1, "space": default_space.space()}
+    assert default_space.add_figures(plain) is None and "figures" not in plain["space"]
+    assert default_space.add_figures({"record_line": 3}) is None
+
+
+def test_new_gives_an_own_space_the_figures_side_without_calling_it_defaulted():
+    from app import louise
+    from app.hold import default_space
+    said = []
+    own = {"record_line": 3, "space": default_space.space()}
+    assert louise._default_space(own, say=said.append) is False, \
+        "its text engine is the recipe's own: only the figures engine is determined"
+    assert "figures" in own["space"] and said and "figures side added" in said[0]

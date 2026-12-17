@@ -7259,7 +7259,7 @@ def _release_embedder(collection, con=None, reason: str = "") -> list[str]:
 
 #: Louise's embedders on the model runner are VeGa's (docs/notes/vega.md):
 #: `vega-<model>`. Chat, reranking and translation are not, and are never swept.
-EMBEDDER_PREFIX = "vega-"
+EMBEDDER_PREFIX = model_load.EMBEDDER_PREFIX
 
 
 def _sweep_unheld_embedders(collections, con=None) -> list[str]:
@@ -9080,6 +9080,9 @@ def run_forever():
     from app import question_card
     question_card.set_log(model_pins.node_event)
     _dispatch.on_stand_aside(question_card.on_question)
+    # ... and when the question is over, in embed mode, the card goes back to the embedders before the
+    # work resumes (operator, 2026-12-17: "In embed mode the embedders have the priority")
+    _dispatch.on_stand_aside_end(question_card.after_question)
     threading.Thread(target=question_card.watch, args=(_stop.is_set,), name="question-watch",
                      daemon=True).start()
     # MADLAD's slots, the platform file's `[translate] slots` (app/translate_slots.py)

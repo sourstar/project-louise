@@ -169,7 +169,7 @@ def test_the_command_withdraws_at_once_and_refuses_a_document_that_parses(
     from app.hold import collection as col, records as rec
     c, con = _collection(tmp_path)
     book = _indexed_as_if_earlier(con, c)
-    monkeypatch.setattr(col, "resolve", lambda root, ref: ("g", None))
+    monkeypatch.setattr(col, "resolve", lambda root, ref, **_kw: ("g", None))
     monkeypatch.setattr(rec, "local_collection", lambda root, name, codex: c)
     monkeypatch.setattr(louise, "_take_write_lock", lambda *a, **k: None)
     con.execute("UPDATE documents SET embed_done=1, embed_version=3 WHERE uid='gutenberg:99999'")
@@ -260,7 +260,7 @@ def test_reindex_queues_the_listed_documents_for_the_text_stage_and_leaves_embed
     uids = [r[0] for r in con.execute("SELECT uid FROM documents ORDER BY uid")]
     listed = tmp_path / "ids.txt"
     listed.write_text(f"{uids[0]}\ngutenberg:424242\n", encoding="utf-8")
-    monkeypatch.setattr(col, "resolve", lambda root, ref: ("g", None))
+    monkeypatch.setattr(col, "resolve", lambda root, ref, **_kw: ("g", None))
     monkeypatch.setattr(rec, "local_collection", lambda root, name, codex: c)
     monkeypatch.setattr(louise, "_take_write_lock", lambda *a, **k: None)
     assert louise.main(["dev", "reindex", "g", "--ids", str(listed)]) == 0

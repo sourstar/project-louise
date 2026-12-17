@@ -289,6 +289,33 @@ mem_highest() {
                     if (v * m >= best) { best = v * m; line = $0 } }
                    END {if (line != "") print line}'
 }
+# THE PASS STILL RUNNING AFTER ITS DOCKER CLI ENDED (München, 2026-12-17:
+# eurlex5-nemo-1024's `snapshot create` ran on to its end unsupervised while
+# this supervisor started it again and met its own name, exit 125). The CLI
+# that `docker run` is can end while the container it started runs on — its
+# attach dropped, the CLI killed — and a second container of the same name
+# is refused by Docker, which this loop would have counted as a crash. Before
+# any exit but 0 is judged, a container of the pass's name that still runs
+# is FOLLOWED to its end: its output to the journal and $LAST, its memory
+# watched, its exit (Docker's own `docker wait`) the run's. A stop asked
+# meanwhile stops it as it stops any run.
+still_running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
+follow() {
+    docker inspect -f '{{.Id}}' "$NAME" > "$CIDFILE" 2>/dev/null
+    rm -f "$LAST.code"
+    ( docker logs -f --tail 0 "$NAME" 2>&1 & lp=$!
+      c=$(docker wait "$NAME" 2>/dev/null); wait "$lp" 2>/dev/null
+      echo "${c:-1}" > "$LAST.code" ) | tee -a "$LAST" &
+    pid=$!
+    mem_watch & mpid=$!
+    interrupted=
+    wait "$pid"
+    while [ -n "$interrupted" ]; do interrupted=; wait "$pid"; done
+    kill "$mpid" 2>/dev/null; wait "$mpid" 2>/dev/null
+    rm -f "$CIDFILE"
+    code=$(cat "$LAST.code" 2>/dev/null); code=${code:-1}
+    last=$(grep -v '^[[:space:]]*$' "$LAST" 2>/dev/null | tail -1)
+}
 n=0
 fast=0
 prev=
@@ -326,6 +353,11 @@ while :; do
     rm -f "$CIDFILE"
     code=$(cat "$LAST.code" 2>/dev/null); code=${code:-1}
     last=$(grep -v '^[[:space:]]*$' "$LAST" 2>/dev/null | tail -1)
+    if [ "$code" -ne 0 ] && [ ! -e "$HOLD" ] && still_running; then
+        echo "== $(date -u +%FT%TZ) $NAME: docker run ended (exit $code) while a container named $NAME" \
+             "still runs: followed to its end (docker wait), not started again"
+        follow
+    fi
     echo "== $(date -u +%FT%TZ) $NAME: exit $code"
     highest=$(mem_highest)
     [ -n "$highest" ] && echo "== $NAME: its memory, this run's highest sample: ${highest%% | step:*} ($MEM_LOG)"

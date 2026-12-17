@@ -345,8 +345,8 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     con.close()
     web._fetch_cache.clear()
     text = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"}).text
-    assert "fetch stage: off" not in text and ">fetched (" in text
-    i = text.index(">fetched (")
+    assert "fetch stage: off" not in text and ">fetched</span>" in text
+    i = text.index(">fetched</span>")
     assert "/ 503.521" in text[i:i + 600], text[i:i + 600]
     assert "/ 503.521 · 0,0 %" in text[i:i + 600], "its share, as the other stages show it (2026-12-06)"
 

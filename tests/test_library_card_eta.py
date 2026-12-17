@@ -320,7 +320,7 @@ def test_a_leaf_directory_is_one_fetched_document(isolated_config, monkeypatch):
     assert (f["done"], f["total"]) == (5, 7) and not f["containers"]
     html = _render(shelf)
     # the share after the documents (bb1b0ed2: "the fetched row shows its share")
-    assert "2 / 3 · 66,7 % (5/7)" in html and "fetched (data)" in html
+    assert "2 / 3 · 66,7 % (5/7)" in html and ">fetched</span>" in html
     assert NEURIS_SPEC.docs_by_leaf_dir and NEURIS_SPEC.layout == "container-files", \
         "the Codex's layout (09 §9.17) is unchanged"
 
@@ -439,7 +439,7 @@ def test_a_fetch_under_one_percent_still_draws_its_bar(isolated_config, monkeypa
     con.commit()
     web.invalidate_counts()
     html = _render(web._collection_shelf(c, {}, "running"))
-    assert "fetched (data)" in html and "/ 501.032" in html
+    assert ">fetched</span>" in html and "/ 501.032" in html
     assert "min-width:3px" not in html, "nothing fetched: no sliver"
     con.execute("INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched) "
                 "VALUES('gutenberg','objects/cl010000/cl010000000/object.json',1,10)")

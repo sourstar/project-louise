@@ -504,3 +504,67 @@ def test_with_a_question_s_chain_a_finished_query_encoder_is_parked_or_left_neve
         question_chain.reset()
     assert parked == ["bge-m3"] and card.asked == [], "parked where it parks; the 4B left loaded, not stopped"
     assert {"vega-4b", "bge-m3"} <= card.loaded and warmed == ["omnivoice"]
+
+
+# ---- embed mode: the embedders have the priority (operator, 2026-12-17) ----------
+
+def test_in_embed_mode_a_question_releases_the_pins_and_unloads_no_embedder(monkeypatch):
+    """"In embed mode the embedders have the priority, a late load of chat
+    and query related models shall be absolutely tollerated". The pins go
+    (a pin reads as work beside every load of the question); no encoder
+    is unloaded."""
+    from app import model_evict
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    released = []
+    monkeypatch.setattr(model_pins, "release_for_question", lambda: released.append(1) or [])
+    monkeypatch.setattr(question_card, "free_card", lambda want, **kw: pytest.fail("no encoder is unloaded"))
+    monkeypatch.setattr(question_card, "_freeing", [None])
+    said = []
+    monkeypatch.setattr(model_evict, "_say_once", lambda *a: said.append(a[-1]))
+    question_card.on_question(lambda: [_r("nemotron", "encoder")])
+    assert released == [1] and question_card._freeing[0] is None
+    assert said and "the corpus encoders stay loaded and stand aside" in said[0]
+
+
+def test_after_a_question_in_embed_mode_the_card_goes_back_to_the_embedders(monkeypatch):
+    from app import model_evict
+    asked = []
+    monkeypatch.setattr(model_evict, "give_back_to_embedders",
+                        lambda server, why: asked.append((server, why)) or ("chat",))
+    monkeypatch.setattr(model_evict, "ask_servers", lambda: {S})
+    monkeypatch.setattr(resident, "current", lambda: [Resident("http://other:8080", "nemotron", ("encoder",))])
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    assert question_card.after_question() == () and asked == [], "query/custom mode: nothing"
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    assert question_card.after_question() == ("chat", "chat")
+    assert sorted(asked) == [(S, "corpus work resumes after a question"),
+                             ("http://other:8080", "corpus work resumes after a question")], \
+        "every server of the set and of Ask"
+    monkeypatch.setattr(model_evict, "give_back_to_embedders", lambda server, why: 1 / 0)
+    assert question_card.after_question() == (), "never raises"
+
+
+def test_in_embed_mode_after_the_search_no_query_encoder_is_unloaded(monkeypatch, isolated_config):
+    """A query encoder is an embedder: it stays; the answer's models take
+    what is idle, else load late."""
+    from app import model_evict
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    card = Card(loaded={"vega-4b", "bge-m3", "omnivoice", "rerank"}).install(monkeypatch)
+    warmed = _answer_setup(monkeypatch, card)
+    monkeypatch.setattr(resident, "_card", lambda: None)
+    monkeypatch.setattr(question_card, "_lru_room", lambda *a, **k: False)
+    question_card.after_search(["gutenberg"], background=False)
+    assert {"vega-4b", "bge-m3"} <= card.loaded and "vega-4b" not in card.asked and "bge-m3" not in card.asked
+    assert "chat" in warmed
+
+
+def test_the_answer_s_room_waits_late_in_embed_mode(monkeypatch):
+    """"Query timeouts shall be set accordingly" (operator, 2026-12-17)."""
+    from app import llm, model_evict
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    assert llm.answer_room() == (llm.ANSWER_ROOM_TRIES, llm.ANSWER_ROOM_BOUND_S)
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
+    tries, bound = llm.answer_room()
+    assert bound == llm.ANSWER_ROOM_BOUND_S + model_evict.EMBED_MODE_LATE_S
+    assert tries * llm.ANSWER_ROOM_WAIT_S >= (llm.ANSWER_ROOM_TRIES * llm.ANSWER_ROOM_WAIT_S
+                                              + model_evict.EMBED_MODE_LATE_S), "its tries fill the bound"

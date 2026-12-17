@@ -215,11 +215,9 @@ def test_after_the_operators_forget_the_swap_takes_the_name_and_the_file(held, s
     assert file["encoder"]["url"] == URL
     err = capsys.readouterr().err
     assert "louise hold config apply old --set embed=all" in err
-    # docs/07: "<name>.next (paused until the swap)" — the swap ends case F's
-    # pause (München, 2026-12-17: met and louvre stayed paused after theirs,
-    # and the Met fetched nothing); embed stays "off" until the operator sets it
-    assert "old" not in node_state.paused_collections(), "case F's pause ends at the swap"
-    assert "old.next" not in node_state.paused_collections()
+    assert "old" not in node_state.paused_collections(), \
+        "case F's pause waited for the swap, and ends with it (München, 2026-12-17)"
+    assert "old resumed: the pause that waited for the swap ends with it" in err
     assert _new(root, recipe_path) == 0, "done is done: every step kept"
     # THE FAMILY (operator, 2026-11-28): an annotation of the predecessor, forgotten,
     # still applies to the collection that re-created it — the link moved with its folder
@@ -553,7 +551,7 @@ def test_with_a_build_area_the_copy_is_built_there_and_the_swap_moves_it_to_the_
     assert recreate.tree_digest(lance) == digest
     assert recreate.counts(root, "old")["vectors"] == chunks
     assert not any((build / "lance").iterdir()), "nothing left in the build area"
-    assert "old" not in node_state.paused_collections(), "case F's pause ends at the swap"
+    assert "old" not in node_state.paused_collections()
     kept = json.loads(wf.progress_path("old").read_text())["steps"]["swap"]["result"]
     assert kept["vectors"]["tier"] == "hot" and kept["vectors"]["rows"] == chunks
 
@@ -576,9 +574,26 @@ def test_a_swap_whose_move_is_refused_is_not_done_and_resumes(held, steps, tmp_p
     assert link.is_symlink() and recreate.counts(root, "old")["vectors"] == chunks, \
         "renamed, searched from the build area meanwhile"
     assert not (json.loads(wf.progress_path("old").read_text())["steps"].get("swap") or {}).get("result", {}).get("done")
+    from app import node_state
+    assert "old" in node_state.paused_collections(), "the swap is not done: its pause stands"
     monkeypatch.setattr(vector_place, "_free", real)
     assert _new(root, recipe_path) == 0
     assert not link.is_symlink() and recreate.counts(root, "old")["vectors"] == chunks
+    assert "old" not in node_state.paused_collections(), \
+        "the resumed swap still knows the pause the rename carried was case F's own"
+
+
+def test_the_swap_ends_case_fs_pause_only_never_an_operators(held, steps, tmp_path, capsys):
+    from app import node_state
+    root, _old, _chunks = held
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    assert "(case F: paused until the swap)" in (node_state.pause_of("old.next") or {}).get("by", "")
+    node_state.set_paused("old.next", True, by="louise node pause old.next")     # the operator's own
+    forget_mod.forget(root, "old")
+    assert _new(root, recipe_path) == 0
+    assert "old" in node_state.paused_collections(), "an operator's pause stands through the swap"
+    assert "resumed" not in capsys.readouterr().err
 
 
 def test_only_the_swap_waits_with_its_own_exit_and_a_refused_run_is_never_mistaken_for_it(
@@ -843,17 +858,3 @@ def test_a_fetch_that_outlives_the_wait_defers_the_swap(held, steps, tmp_path, m
     assert (root / "old.toml").is_file(), "nothing deleted"
     monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: None)
     assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the swap"
-
-
-def test_a_pause_set_by_someone_else_survives_the_swap(held, steps, tmp_path):
-    """Only case F's own pause ends at the swap: one the operator set on the
-    interim meanwhile stays."""
-    from app import node_state
-    root, old, chunks = held
-    recipe_path = _new_recipe(tmp_path)
-    assert _new(root, recipe_path) == SWAP_WAITS
-    node_state.set_paused("old.next", True, by="louise node pause old.next")
-    forget_mod.forget(root, "old")
-    assert _new(root, recipe_path) == 0
-    assert "old" in node_state.paused_collections(), "the operator's pause moved with the name and stays"
-

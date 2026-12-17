@@ -113,10 +113,15 @@ unload, 1.3–1.8 s on the 35B. So, in "page":
   the models whose last real use is older than RECENT_S, oldest first, the
   keeper's own loads included; what is still short pages, the models used
   more recently staying loaded — within the measured bound over the card and
-  the host's floor, and never beside work (the load waits). The keeper there
-  preloads only what was really used in the last 30 minutes
-  (app/resident.py `EMBED_MODE_PRELOAD_S`); Ask's other models load at their
-  first use.
+  the host's floor, and never beside work (the load waits). THE EMBEDDERS
+  HAVE THE PRIORITY THERE (operator, 2026-12-17, verbatim: "In embed mode the
+  embedders have the priority, a late load of chat and query related models
+  shall be absolutely tollerated; a load in a busy card is the norm, not the
+  exception"): the 30 minutes keep only an EMBEDDER loaded (`is_embedder`);
+  any other idle model gives its room to a load, oldest use first; no load
+  pre-empts (a question's included: it waits, longer — `late_s`); and the
+  keeper preloads only the embedders of the collections embedding `all`
+  (app/resident.py `wanted`). Ask's other models load when a question asks.
 What it does NOT do: choose the victim, page the keeper's preloads outside
 query and embed modes, or answer for memory the driver cannot move.
 
@@ -303,7 +308,8 @@ class Outcome:
 
 
 def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool = False,
-             next_use: Callable[[str], int | None] | None = None) -> list[Loaded]:
+             next_use: Callable[[str], int | None] | None = None,
+             line: Callable[[Loaded], float] | None = None) -> list[Loaded]:
     """THE ORDER: the models that may go, oldest real use first (never used
     first of all), the larger first between equals. Only a model whose last
     real use is older than `horizon` (None: no model at all — the model to
@@ -317,11 +323,15 @@ def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool =
     operator's chain, 2026-12-10). Every model no question needs goes before
     any a question will use again, and among those the one needed FURTHEST
     ahead goes first — Belady's MIN (1966), the optimal order where the
-    future is known, as a question's fixed chain makes it. Pure."""
+    future is known, as a question's fixed chain makes it.
+
+    `line(v)`: the horizon for that one model, where models are held to
+    different lines (embed mode's 30 minutes keep only an embedder:
+    `embed_line`); None: `horizon` for every model. Pure."""
     if horizon is None:
         return []
     out = [v for v in loaded if (preempt or not v.busy) and v.size > 0
-           and (v.last_used is None or v.last_used < horizon)]
+           and (v.last_used is None or v.last_used < (horizon if line is None else line(v)))]
 
     def ahead(v: Loaded) -> tuple[bool, int]:
         n = next_use(v.model) if next_use is not None else None
@@ -477,6 +487,36 @@ def query_mode() -> bool:
         return node_mode.current() == node_mode.QUERY
     except Exception:   # noqa: BLE001 — unread: the file's rule
         return False
+
+
+def embed_line(horizon: float, recent: float) -> Callable[[Loaded], float]:
+    """THE EMBEDDERS HAVE THE PRIORITY IN EMBED MODE (operator, 2026-12-17,
+    verbatim: "In embed mode the embedders have the priority, a late load of
+    chat and query related models shall be absolutely tollerated; a load in a
+    busy card is the norm, not the exception"): the RECENT_S line (`recent`)
+    keeps an EMBEDDER (`model_load.is_embedder`) used since it; any other
+    model — chat, translation, a reranker, speech, the describer — is held
+    only to the caller's `horizon`: idle, it gives way to the load, oldest
+    use first. Pure."""
+    from app import model_load
+    return lambda v: recent if model_load.is_embedder(v.model) else horizon
+
+
+#: IN EMBED MODE A QUESTION'S LOAD MAY BE LATE BY THIS MUCH MORE (operator,
+#: 2026-12-17: "a late load of chat and query related models shall be
+#: absolutely tollerated", and "Query timeouts shall be set accordingly"): its
+#: wait for room beside the embedders' work (`before_load`), its load's bound
+#: (app/model_load.py), the plan's loads ahead (app/question_card.py) and the
+#: answer's room (app/llm.py) each take it on top of their own. Two minutes:
+#: corpus work stands aside for a question at its next request (app/rage/
+#: dispatch.py), an embed batch of the node ends within seconds to a minute,
+#: and a cold chat load is 23 s quiet (the 9B, measured) to 64 s (the 35B)
+EMBED_MODE_LATE_S = 120.0
+
+
+def late_s() -> float:
+    """EMBED_MODE_LATE_S in embed mode, else 0."""
+    return EMBED_MODE_LATE_S if embed_mode() else 0.0
 
 
 def rule() -> tuple[str, int, int | None]:
@@ -737,6 +777,11 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     `exclude`d). Never raises."""
     from app import gate_twin, model_load, model_pins, model_use, resident
     server = model_load.server_of(server)
+    if preempt and embed_mode():
+        # IN EMBED MODE NOTHING PRE-EMPTS (operator, 2026-12-17: "the embedders have the priority, a late
+        # load of chat and query related models shall be absolutely tollerated"): a question's load waits
+        # for the work as any load — longer (`late_s`) — and takes what is idle (`embed_line`)
+        preempt = False
     try:
         card = resident._card()
         if card is None and not unload:
@@ -766,8 +811,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # EMBED MODE (RECENT_S): the models idle past the line are unloaded
         # FIRST, and only what is still short pages — below, after the unloads
         embed = embed_mode() and not unload
-        if embed and horizon is not None:
-            horizon = min(horizon, time.time() - RECENT_S)
+        # ... and of those only the EMBEDDERS used since the line stay (`embed_line`, 2026-12-17)
+        line = embed_line(horizon, min(horizon, time.time() - RECENT_S)) \
+            if embed and horizon is not None else None
         if page_only:
             # OVER THE CARD: paged, or left unloaded — nothing gives way to it
             if working:
@@ -839,7 +885,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # recently, +1 s from the horizon") kept what pre-emption gives way. Embed mode keeps its RECENT_S
         horizon = max(horizon, now)
     ahead = (lambda m: next_use((server, m))) if next_use is not None else None
-    order = eligible(loaded, horizon, preempt=preempt, next_use=ahead)
+    order = eligible(loaded, horizon, preempt=preempt, next_use=ahead, line=line)
     # WORK BESIDE THE LOAD THAT NO GIVING WAY REMOVES: a pin's, a busy model too recently used to go —
     # what `working` was before a question's pre-emption cleared it. Nothing pages while one is left,
     # in embed mode too (München's review of dc32926a, C: an embed-mode question beside the pin of
@@ -887,7 +933,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
-            + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon, cpu, preempt=preempt, own=own(v))})"
+            + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon if line is None else line(v), cpu, preempt=preempt, own=own(v))})"
                                        for v in newer) if newer else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
@@ -1074,6 +1120,85 @@ def give_back(server: str, v: Loaded) -> tuple[str, int]:
         if how == model_load.PARK_GONE:
             return UNLOADED, v.size
     return (UNLOADED, v.size) if model_load.unload(server, v.model) else (KEPT, 0)
+
+
+def ask_servers() -> set[str]:
+    """The model servers of Ask's own models (CHAT_URL, TRANSLATE_URL): where
+    a question's models land beside the embedders, whatever the keeper's set."""
+    from app import config, model_load
+    return {model_load.server_of(u) for u in (config.CHAT_URL, config.TRANSLATE_URL) if u}
+
+
+def give_back_to_embedders(server: str, *, why: str) -> tuple[str, ...]:
+    """IN EMBED MODE, THE CARD BACK TO THE EMBEDDERS WHEN A QUESTION IS OVER
+    (operator, 2026-12-17: "In embed mode the embedders have the priority"):
+    a question there takes no embedder's place — nothing pre-empts, and the
+    embedders standing aside for it stay loaded — so its models (the chat
+    model, the translator, a reranker, speech) come in by paging, over the
+    card. Left there, the embedders' work resumes on a card the driver still
+    pages: the B70's hang (xe moving buffers while another process computes,
+    then a GuC reset; 2026-12-14 and 12-15, "a full card in embed mode with a
+    9.7 GB non-encoder"). So, while no person's question holds the node and
+    the card reads over its reclaimer's line — its count, or what its models
+    take at rest against its size (`resident._overcommitted`) — the idle
+    models that are NOT embedders (`model_load.is_embedder`) give their room
+    back (`give_back`: parked where admitted, else stopped), the oldest real
+    use first, until the excess is covered. Never an embedder, a pinned
+    model, a busy one, a gate's twin, nor one on another card. Outside embed
+    mode: nothing. Returns the models given back. Never raises."""
+    from app import gate_twin, model_load, model_pins, model_use, resident
+    try:
+        if not embed_mode() or resident._question_now():
+            return ()
+        server = model_load.server_of(server)
+        card = resident._card()
+        if card is None:
+            return ()
+        t = resident._threshold(server)
+        total, used = card
+        mem = resident._memory_now()
+        over = resident._overcommitted([server], mem, card)
+        excess = max(used - int(t * total), (over[0] - int(t * total)) if over is not None else 0)
+        if excess <= 0:
+            return ()
+        held = model_load.held_sizes(server, max_age_s=model_load.INTERACTIVE_TTL_S)
+        pins = model_pins.recorded()
+        if held is None or pins is None:
+            return ()                            # nothing is given back on a guess
+        cpu = model_load.held_cpu(server)
+        use = model_use.last_used()
+        away = model_load.parked(server)
+        parks = model_load.parks(server)
+        order = sorted(
+            (Loaded(m, max(int(size or 0), model_load.size_vram(server, m) or 0), use.get((server, m)),
+                    parks=m in parks and _may_park(server, m))
+             for m, (_pid, size) in held.items()
+             if not model_load.is_embedder(m) and (server, m) not in pins and m not in away
+             and cpu.get(m, 0.0) <= BUSY_CPU_PERCENT and size and (server, m) not in mem.elsewhere
+             and not gate_twin.is_twin(m)),
+            key=lambda v: (v.last_used if v.last_used is not None else float("-inf"), -v.size, v.model))
+        gone: list[str] = []
+        freed = 0
+        for v in order:
+            if freed >= excess:
+                break
+            try:
+                if model_pins.read_pinned(server, v.model):
+                    continue                     # a pin Louise's record does not hold: the operator's
+                how, moved = give_back(server, v)
+            except Exception:   # noqa: BLE001 — left on the card; the next one is asked
+                continue
+            if how in (PARKED, UNLOADED):
+                gone.append(f"{v.model} ({how})")
+                freed += moved
+        if gone:
+            _say("info", f"card: {', '.join(gone)} gave the embedders their card back ({why}) — it read "
+                         f"{excess // MIB:,} MiB over its {t:.2f} line, {freed // MIB:,} MiB given back; in "
+                         f"embed mode the embedders have the priority and Ask's models load again when a "
+                         f"question asks for them (operator, 2026-12-17)")
+        return tuple(g.split(" (")[0] for g in gone)
+    except Exception:   # noqa: BLE001 — the card as it is
+        return ()
 
 
 #: a model used this recently is IN USE: its own requests bring it back to
@@ -1562,7 +1687,8 @@ def before_load(server: str, model: str, *, sleep: Callable[[float], None] = tim
     caller defers the load (`model_load.LoadDeferred`) instead of sending it
     into a card that would page a running job's buffers. Never raises."""
     got = room_before_load(server, model)
-    deadline = clock() + WORK_WAIT_S
+    # A QUESTION'S LOAD WAITS LONGER IN EMBED MODE (`late_s`, operator 2026-12-17)
+    deadline = clock() + WORK_WAIT_S + (late_s() if got is not None and got.question else 0.0)
     # A PERSON'S QUESTION IS NOT KEPT WAITING FOR THE HOST (operator, 2026-12-10, "2 … yes": "when still
     # short the step is dropped AT ONCE, never after 30 s"). Its room was made by every means it has — the
     # models it does not use given way, the rest paged — so what is still short is the host's floor, which

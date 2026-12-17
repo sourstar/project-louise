@@ -2351,3 +2351,34 @@ def test_no_held_container_carries_nothing_more(pair):
     out, _snap = _seeded(root)
     assert out["parts"]["copied"] == len(seed.parts_of(src))
     assert not (root / "new" / "shard" / "figures").exists()
+
+
+def test_a_holder_also_takes_the_held_containers_its_snapshot_does_not_list(pair, monkeypatch, capsys):
+    """eurlex5-nemo-1024, 2026-12-17: seeded from EUR-Lex5 before eb6fd088,
+    it held none of EUR-Lex5's 12,600 containers (A 12,600, B 0). A second
+    `--shards-from` takes the HOLDER's path — its snapshot names the same
+    parts as EUR-Lex5's, neither listing a container — which copied listed
+    parts only: the remedy would have printed the old hash and carried
+    nothing. The holder now carries the held containers too; a source that
+    holds none gives none (Perugia's gutenberg)."""
+    from app import louise
+    from app.hold import shard as shard_mod
+    root, _old, _new = pair
+    monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
+    _out, snap = _seeded(root)                          # seeded before any container was held
+    assert not snap.figures and not (root / "new" / "shard" / "figures").exists()
+    first = snap.shards[0]
+    path = shard_mod.figures_path(first.slice, first.n)
+    held = root / "old" / "shard" / path
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_bytes(b"plates the source holds and its snapshot does not list" * 1000)
+    assert seed.holds_the_snapshot(root, "new", seed.latest_snapshot(root, "old", snap.snapshot_id))
+    assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
+                        "--shards-from", f"old:{snap.snapshot_id}"]) == 0
+    err = capsys.readouterr().err
+    assert "holds 2026-08 already" in err and "1 held figures container(s)" in err, err
+    got = root / "new" / "shard" / path
+    assert got.read_bytes() == held.read_bytes() and not os.path.samefile(got, held)
+    assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
+                        "--shards-from", f"old:{snap.snapshot_id}"]) == 0
+    assert "held figures container" in capsys.readouterr().err, "a rerun finds it in place, and says so"

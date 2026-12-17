@@ -282,15 +282,19 @@ def seed_parts(root: Path, pred_name: str, name: str, *, now: str,
     roots, its build database a
     build's, the snapshot frozen again and its parts held to the source's
     (`same_parts_or_withdraw`), signed where this peer has a key. A target
-    already holding a snapshot of the same parts is nothing to do. The
-    caller holds `name`'s write lock."""
+    already holding a snapshot of the same records and figures parts
+    (`seed.source_parts_of`: its relations are written for its own id) is
+    nothing to do. The caller holds `name`'s write lock."""
     from . import seed, snapshot as sn
     src = seed.latest_snapshot(root, pred_name)
     try:
-        mine = seed.latest_snapshot(root, name, src.snapshot_id)
+        # its own latest, whatever its id: a seeded snapshot takes its
+        # source's id, or `P.01` where the records reach past P's record-date
+        # cutoff (seed.seeded_snapshot_id)
+        mine = seed.latest_snapshot(root, name)
     except CodexError:
         mine = None
-    if mine is not None and sorted(seed.parts_of(mine)) == sorted(seed.parts_of(src)):
+    if mine is not None and sorted(seed.source_parts_of(mine)) == sorted(seed.source_parts_of(src)):
         return {"snapshot_id": mine.snapshot_id, "snapshot": mine.hash, "parts": len(seed.parts_of(mine)),
                 "seeded": "present"}
     from . import records as rec

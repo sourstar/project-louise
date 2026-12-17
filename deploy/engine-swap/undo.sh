@@ -114,13 +114,13 @@ undo_save_package() {
     mkdir -p "$bak"
     local not_kept=() k
     for k in "${_UNDO_PKG_KEEP[@]}"; do not_kept+=(! -name "$k"); done
-    find "$pkg" -mindepth 1 -maxdepth 1 "${not_kept[@]}" -exec cp -a {} "$bak"/ \;
+    find "$pkg" -mindepth 1 -maxdepth 1 "${not_kept[@]}" -exec cp -a --no-preserve=links {} "$bak"/ \;
     local q_pkg q_bak
     printf -v q_pkg '%q' "$pkg"
     printf -v q_bak '%q' "$bak"
     # refused, and kept for the next replay, when either directory is gone:
     # an empty restore would leave a package of nothing but its caches
-    undo_push "test -d $q_bak && test -d $q_pkg && find $q_pkg -mindepth 1 -maxdepth 1$(_undo_pkg_not_kept) -exec rm -rf {} + && cp -a $q_bak/. $q_pkg/"
+    undo_push "test -d $q_bak && test -d $q_pkg && find $q_pkg -mindepth 1 -maxdepth 1$(_undo_pkg_not_kept) -exec rm -rf {} + && cp -a --no-preserve=links $q_bak/. $q_pkg/"
 }
 
 # A child a stop reaches at once: bash runs a trap only between commands, so

@@ -628,6 +628,8 @@ def _stand_aside(name: str, deadline: float | None, timeout: float | None,
                 s.waits += 1
                 s.seconds += time.monotonic() - began
                 s.deferred += int(deferred)
+    if began is not None:
+        _run_end_hooks()                  # the query is over: before this request goes
 
 
 class _Board:
@@ -968,6 +970,39 @@ def _run_aside_hooks() -> None:
             fn()
         except Exception:   # noqa: BLE001 — a hook never fails the wait
             pass
+
+
+_end_hooks: list = []
+_end_lock = threading.Lock()
+#: a corpus request whose stand-aside ended waits this long at most for the
+#: hooks another thread runs (CLAUDE.md: no wait without a bound)
+END_HOOKS_WAIT_S = 30.0
+
+
+def on_stand_aside_end(fn) -> None:
+    """`fn()` when corpus work's wait for a person's query ENDS — the query is
+    over and the work goes on — before the request that waited goes (app/
+    question_card.py `after_question`: in embed mode the card given back to
+    the embedders). Not when the wait gave up (`StoodAside`) or the process
+    stops. One thread runs the hooks at a time; the others wait for it, up to
+    END_HOOKS_WAIT_S, and then run them too (a hook finds its work done)."""
+    if fn not in _end_hooks:
+        _end_hooks.append(fn)
+
+
+def _run_end_hooks() -> None:
+    if not _end_hooks:
+        return
+    got = _end_lock.acquire(timeout=END_HOOKS_WAIT_S)
+    try:
+        for fn in list(_end_hooks):
+            try:
+                fn()
+            except Exception:   # noqa: BLE001 — a hook never fails the request
+                pass
+    finally:
+        if got:
+            _end_lock.release()
 
 
 @contextmanager

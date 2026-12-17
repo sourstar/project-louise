@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -146,6 +147,17 @@ def parts_of(snap) -> list[tuple[str, int, str]]:
     return out
 
 
+def source_parts_of(snap) -> list[tuple[str, int, str]]:
+    """The parts a seeded snapshot holds AS ITS SOURCE'S — its record shards
+    and figures containers — as (path, bytes, root). Not its relations: a
+    snapshot writes them for its own id (each edge names the snapshot it was
+    first seen in, 09 §9.14), so one seeded under P.01 (09 §9.4) holds
+    relations of its own beside its source's identical records."""
+    out = [(s.path, s.bytes, s.root) for s in snap.shards]
+    out += [(f.path, f.bytes, f.root) for f in snap.figures]
+    return out
+
+
 def unlisted_figures(src_shard: Path, snap) -> list[tuple[str, int]]:
     """THE FIGURES CONTAINERS THE SOURCE HOLDS AND ITS SNAPSHOT DOES NOT LIST,
     beside a record shard the snapshot does list: (path, bytes). A collection
@@ -198,6 +210,74 @@ def _copy(src: Path, dst: Path, root: str) -> str:
     return "copied"
 
 
+#: SHARD PARTS COPIED AT ONCE (München, 2026-12-17: gutenberg-nemo's re-create
+#: seeded 104 GB one part at a time at ~33 MB/s, tank's four raidz1 HDDs at
+#: ~55 % busy — 12–21 MB/s read each, block cloning working, 422G cloned —
+#: so a single stream of copy-then-verify left the pool idle half the time).
+#: Threads, not processes: each copy is `cp` and a read of its bytes, I/O
+#: that releases the GIL. Bounded by the node profile's `parallel.processes()`
+#: (the suite pins it to 1, which keeps every caller serial there).
+SEED_COPIES = 4
+
+
+def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
+                copies: int | None = None) -> None:
+    """Run the part copies `jobs` (each `_copy`, returning "copied" or
+    "present") up to `copies` at a time, counting their outcomes.
+
+    A stop (SIGTERM raises KeyboardInterrupt in the main thread, louise.py
+    `_stopped`) or a refusal cancels the copies not started; those in flight
+    finish whole — each is a hidden tmp renamed into place only once its root
+    matches — so a stop loses nothing and a resume finds them "present"
+    (invariant 2). The first failure in the parts' order is the one raised.
+
+    THE STANDARD: `concurrent.futures.ThreadPoolExecutor` with
+    `shutdown(cancel_futures=True)`; the house pattern is `forget.stores_under`."""
+    from concurrent.futures import ThreadPoolExecutor
+    from app import parallel
+    if not jobs:
+        return
+    n = max(1, min(int(copies or SEED_COPIES), parallel.processes(), len(jobs)))
+    if n == 1:
+        for job in jobs:
+            counts[job()] += 1
+        return
+    pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="seed-copy")
+    try:
+        futures = [pool.submit(job) for job in jobs]
+        for f in futures:
+            counts[f.result()] += 1
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _carry_unlisted(src_shard: Path, dst_shard: Path, snap, from_name: str, to_name: str,
+                    counts: dict[str, int]) -> int:
+    """The source's held figures containers its snapshot does not list
+    (`unlisted_figures`), carried beside the parts: by a creator's seed and a
+    HOLDER's alike (eurlex5-nemo-1024, 2026-12-17: seeded from EUR-Lex5
+    before eb6fd088, it held none of EUR-Lex5's 12,600 containers, and a
+    second `--shards-from` took the holder's path — its snapshot names
+    EUR-Lex5's parts — which copied listed parts only). Only what the source
+    HOLDS: a holder whose source has no container (Perugia's gutenberg) gets
+    none. The number carried."""
+    held = unlisted_figures(src_shard, snap)
+    if held:
+        _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
+                   f"carrying {from_name}'s held figures containers to {to_name}")
+        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path)
+                     for path, _bytes in held], counts)
+    return len(held)
+
+
+def _copy_unlisted(src: Path, dst: Path) -> str:
+    """A held figures container no snapshot lists: the source's own root,
+    read before the copy — it has no published root to hold it to, and its
+    copy must give back the same bytes."""
+    from . import shard as shard_mod
+    return _copy(src, dst, shard_mod.file_root(src)[0])
+
+
 def _preflight(src_shard: Path, dst_shard: Path, parts: list[tuple[str, int, str]], what: str) -> None:
     """The bytes of the parts the target does not hold yet, against the free
     space on its SHARD's filesystem (app/file_copy.py): nothing is copied
@@ -229,12 +309,134 @@ def _mismatch(rows: dict[tuple[str, int], dict], snap) -> list[str]:
     return out
 
 
-def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
+def part_record_dates(plugin: str, path: str) -> tuple[str | None, str | None]:
+    """One part's newest per-record cutoff date and the uid of its first
+    record with none, by THE BUILD'S OWN KEY (app/pack/cutoff.py
+    `record_key`, what `pack.build._newest_key` and `_first_undated` take
+    over the records a part holds) — streamed, one record at a time.
+    Module-level: `parallel.each_part` runs it in its children."""
+    from app.pack import cutoff as cutoff_mod
+    from app.pack.records import iter_records
+    newest: str | None = None
+    undated: str | None = None
+    for record in iter_records(Path(path)):
+        key = cutoff_mod.record_key(plugin, record)
+        if key is None:
+            if undated is None:
+                undated = str(record.get("uid"))
+        elif newest is None or key > newest:
+            newest = key
+    return newest, undated
+
+
+def _record_dates(plugin: str, dst_shard: Path, snap) -> tuple[str, str]:
+    """The two facts a build records about its records' dates (build.db
+    meta `newest_key`, `undated_uid`; 06 §6.2 record-date), computed over
+    the snapshot's parts in the build's order of parts, as the build folds
+    them: the newest key ("" for none dated) and the first record kept with
+    none ("" for none). A plugin with no per-record rule has neither."""
+    from app import parallel
+    from app.pack import cutoff as cutoff_mod
+    if plugin not in cutoff_mod.KEY_OF:
+        return "", ""
+    tasks = [(plugin, str(Path(dst_shard) / s.path))
+             for s in sorted(snap.shards, key=lambda s: (s.slice, s.n))]
+    newest, undated = "", ""
+    for n, u in parallel.each_part(part_record_dates, tasks):
+        if n is not None and n > newest:
+            newest = n
+        if u is not None and not undated:
+            undated = u
+    return newest, undated
+
+
+def _stamp_record_dates(db: Path, plugin: str, dst_shard: Path, snap, *, always: bool) -> str:
+    """A SEEDED BUILD SAYS HOW NEW ITS RECORDS ARE, as a build of them would
+    (München, 2026-12-17: gutenberg-nemo's re-create, its build database
+    seeded from one written before 2026-12-12, was refused by `snapshot
+    create` — "does not say how new its records are" — after 16 minutes of
+    seeding). RULE 1: the parts are the source snapshot's bytes, each
+    checked against its root, so their records are the ones a build wrote;
+    the facts are computed from those records with the build's own key,
+    never stamped from the snapshot's cut — a seed that ASSERTED the
+    records sit within a period's cutoff would pass a snapshot that holds
+    records past it. `snapshot create` then judges them as it judges a
+    build's. Recomputed on a fresh seed (`always`: a source built after
+    2026-12-12 folded in the parts it cut after the snapshot too); on a
+    database already seeded, only where absent."""
+    from app.pack import build as pack_build
+    con = sqlite3.connect(db, isolation_level=None)
+    try:
+        con.row_factory = sqlite3.Row
+        have = {k: pack_build._meta(con, k) for k in (pack_build.NEWEST_KEY, pack_build.UNDATED_KEY)}
+    finally:
+        con.close()
+    if not always and None not in have.values():
+        return ""
+    newest, undated = _record_dates(plugin, dst_shard, snap)
+    con = sqlite3.connect(db, isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        pack_build._set_meta(con, pack_build.NEWEST_KEY, newest)
+        pack_build._set_meta(con, pack_build.UNDATED_KEY, undated)
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    return (f"; its records' dates read from its parts: newest {newest or 'none dated'}, "
+            f"first undated {undated or 'none'}")
+
+
+def seeded_snapshot_id(codex, src_id: str, staging: Path) -> tuple[str, str | None]:
+    """The id a seeded snapshot takes, and why where it is not its source's.
+
+    Its source's (09 §9.4: a FIRST snapshot takes the id it is given; a
+    carry names its predecessor's) — UNLESS the seeded records reach past
+    that period's record-date cutoff (06 §6.2), which a source snapshot made
+    before 2026-12-12 can: no build cut at the cutoff then, and gutenberg-
+    nemo's "2026-10", made mid-November, holds 121 books issued 2026-11-01..15
+    (München, 2026-12-17). Those records are what was held at an instant
+    after the cutoff, and 09 §9.4 names that snapshot since 2026-12-08: one
+    WITHIN the period that followed, `P.01`, whose cutoff is the instant it
+    was made ("every record held then belongs"). The id is the first such
+    period whose own cutoff the records do not pass — `2026-10.01` for
+    records newest 2026-11-15 — so it says what they are, never a closed
+    period they would claim whole. RULE 1 (amendment, 2026-12-17, recorded
+    at 09 §9.4): the predecessor's id would force a records build that
+    leaves those books out where the identical parts can be kept.
+
+    Where the staged build does not say how new its records are, or the
+    Codex has no per-record cutoff, the source's id stands and `snapshot
+    create` judges it in its own words."""
+    from . import records as rec, snapshot as sn
+    from app.pack import build as pack_build
+    want = rec.build_until(codex, src_id)
+    if want is None:
+        return src_id, None
+    newest, undated = pack_build.staged_newest(staging), pack_build.staged_undated(staging)
+    if newest is None or undated is None or (newest <= want and not undated):
+        return src_id, None
+    period = sn.period_of(src_id)
+    for _ in range(10_000):                       # bounded: a cutoff past `newest` is reached
+        nxt = sn.next_snapshot_id(period)
+        until = rec.build_until(codex, nxt)
+        if undated or until is None or newest <= until:
+            break
+        period = nxt
+    sid = sn.next_within_id(period)
+    past = f"its records reach {newest}" if newest > want else ""
+    none = f"it holds a record with no cutoff date ({undated})" if undated else ""
+    return sid, (f"{src_id} is cut at {want} and {' and '.join(x for x in (past, none) if x)}: they are "
+                 f"the records held at an instant after it, a snapshot within the period that followed "
+                 f"(09 §9.4)")
+
+
+def _write_build_db(src_db: Path, dst_db: Path, snap, *, plugin: str, dst_shard: Path) -> str:
     """The target's build database: the source's, as SQLite's backup copies
     it (plan, cursor, meta — a later `records build` of the target resumes
     exactly where the source's would), its shard rows those of the
     snapshot. Rows the source cut after the snapshot are left out: those
-    parts are not in the target's SHARD, and its next build cuts them."""
+    parts are not in the target's SHARD, and its next build cuts them. The
+    records' dates (`_stamp_record_dates`) are its parts'."""
     if dst_db.is_file():
         con = sqlite3.connect(dst_db)
         try:
@@ -248,7 +450,7 @@ def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
                 f"{dst_db} exists and does not describe the source snapshot "
                 f"({'; '.join(detail)}); the target's staging holds another build "
                 f"— move it aside")
-        return "present"
+        return "present" + _stamp_record_dates(dst_db, plugin, dst_shard, snap, always=False)
     if not src_db.is_file():
         raise CodexError(
             f"{src_db}: the source has no build database, so nothing says how its "
@@ -272,14 +474,21 @@ def _write_build_db(src_db: Path, dst_db: Path, snap) -> str:
         dst.execute("BEGIN IMMEDIATE")
         dst.executemany("DELETE FROM shards WHERE slice=? AND n=?", later)
         dst.execute("COMMIT")
-        dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         src.close()
         dst.close()
+    # the dates in the tmp, before it is put in place: a seeded database
+    # never stands without them
+    said = _stamp_record_dates(tmp, plugin, dst_shard, snap, always=True)
+    con = sqlite3.connect(tmp, isolation_level=None)
+    try:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        con.close()
     os.replace(tmp, dst_db)
     for p in (Path(f"{tmp}-wal"), Path(f"{tmp}-shm")):
         p.unlink(missing_ok=True)
-    return "written"
+    return "written" + said
 
 
 def holds_the_snapshot(root, to_name: str, snap) -> bool:
@@ -322,16 +531,21 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0, "absent": 0}
     absent: list[str] = []
+    jobs: list[Callable[[], str]] = []
     for path, _bytes, part_root in parts_of(snap):
         if not (src_shard / path).is_file() and not (dst_shard / path).exists():
             counts["absent"] += 1
             absent.append(path)
             continue
-        counts[_copy(src_shard / path, dst_shard / path, part_root)] += 1
+        jobs.append(partial(_copy, src_shard / path, dst_shard / path, part_root))
+    _copy_parts(jobs, counts)
+    unlisted = _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
     log(f"[snapshot create] {to_name}: holds {snap.snapshot_id} already (fetched, signed by its creator); "
         f"seeded from {from_name} — {counts['copied']} copied, "
         f"{counts['present']} already in place, {counts['absent']} not held by {from_name}"
-        + (f" (e.g. {absent[0]}): a holder's selection, fetched if its file asks for them" if absent else ""))
+        + (f" (e.g. {absent[0]}): a holder's selection, fetched if its file asks for them" if absent else "")
+        + (f"; {unlisted} held figures container(s) its snapshot does not list, carried beside them "
+           f"(in the counts above)" if unlisted else ""))
     return {"from": src.collection_id, "to": to.collection_id, "snapshot_id": snap.snapshot_id,
             "snapshot": mine.hash, "parts": counts, "holder": True}
 
@@ -364,27 +578,24 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     src_shard, dst_shard = col.shard_dir_of(root, from_name), col.shard_dir_of(root, to_name)
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0}
-    for path, _bytes, part_root in parts_of(snap):
-        counts[_copy(src_shard / path, dst_shard / path, part_root)] += 1
-    held = unlisted_figures(src_shard, snap)
-    if held:
-        _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
-                   f"carrying {from_name}'s held figures containers to {to_name}")
-        for path, _bytes in held:
-            from . import shard as shard_mod
-            # the source's own root, read before the copy: a container no snapshot lists has no
-            # published root to hold it to, and its copy must give back the same bytes
-            counts[_copy(src_shard / path, dst_shard / path, shard_mod.file_root(src_shard / path)[0])] += 1
+    _copy_parts([partial(_copy, src_shard / path, dst_shard / path, part_root)
+                 for path, _bytes, part_root in parts_of(snap)], counts)
+    _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
 
     db = _write_build_db(root / from_name / rec.STATE / rec.BUILD / pack_build.BUILD_DIR
                          / pack_build.BUILD_DB,
-                         staging / pack_build.BUILD_DIR / pack_build.BUILD_DB, snap)
+                         staging / pack_build.BUILD_DIR / pack_build.BUILD_DB, snap,
+                         plugin=to.plugin, dst_shard=dst_shard)
+    sid, why = seeded_snapshot_id(to, snap.snapshot_id, staging)
     out = {"from": src.collection_id, "to": to.collection_id,
-           "snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
+           "snapshot_id": sid, "source_snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
            "parts": counts, "build_db": db}
+    if why:
+        out["snapshot_id_why"] = why
     log(f"[snapshot create] {to_name}: seeded from {from_name} {snap.snapshot_id} — "
         f"{counts['copied']} copied, "
-        f"{counts['present']} already in place; build database {db}")
+        f"{counts['present']} already in place; build database {db}"
+        + (f"; its snapshot is {sid}, not {snap.snapshot_id}: {why}" if why else ""))
     return out
 
 
