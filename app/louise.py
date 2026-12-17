@@ -2827,6 +2827,18 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         raise CodexError(f"swap: {a.name} holds {held.collection_id[:23]}…, neither the predecessor nor "
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
+    from app import node_state
+    # CASE F'S PAUSE ENDS AT THE SWAP (München, 2026-12-17: met.next's pause
+    # "case F: paused until the swap" moved with `rename met.next -> met` at
+    # 06:09Z, louvre's at 06:12Z, and nothing released it — the Met fetched
+    # nothing for two days). Recorded before the rename (the rename rewrites
+    # who paused it), released after it, and only while the pause is still
+    # ours: a pause someone set since stays
+    ours = {f"louise hold collection new --re-create {a.name} (case F: paused until the swap)",
+            f"rename {name} -> {a.name}"}
+    if name != a.name and ((node_state.pause_of(name) or {}).get("by") or "") in ours:
+        kept = {**kept, "release_pause": True}
+        run.record("swap", {**kept, "done": False})
     if name != a.name:
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
@@ -2836,6 +2848,10 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
             rename_mod.rename(root, name, a.name)
         finally:
             lk.release()
+    if kept.get("release_pause") and ((node_state.pause_of(a.name) or {}).get("by") or "") in ours:
+        node_state.set_paused(a.name, False, by=f"re-create swap: case F's pause on {name} ends as it "
+                                                f"becomes {a.name}")
+        say(f"  {a.name}: case F's pause ended (it was {name}'s until the swap)")
     mode = None
     if text:
         body, mode = recreate.carried_file(text, codex.collection_id)
