@@ -60,6 +60,13 @@ from typing import Any
 from . import describer, figures as figs_mod
 from .codex import CodexError
 
+def _container_fault(fault: dict) -> bool:
+    """A fault kept for a container that was not there (before 2026-12-17 a
+    missing container faulted every figure it holds): asked again, never
+    skipped — the container is restored or the pass stops on it."""
+    return str(fault.get("why", "")).startswith("FileNotFoundError")
+
+
 #: figures a commit carries (the unit an interruption can lose to a kill)
 COMMIT = 256
 #: containers whose index is kept (a part's figures are read in a row)
@@ -305,10 +312,24 @@ def build(codex, *, parts: Sequence[Any],
                 if h is not None and h[0] == f.sha256 and kept is not None:
                     moves.append(f)          # the same bytes: its vector is kept
                     continue
-                if faults.get(f.id, {}).get("figure") == f.sha256:
+                fault = faults.get(f.id, {})
+                if fault.get("figure") == f.sha256 and not _container_fault(fault):
                     out.skipped_faults += 1
                     continue
                 todo.append(f)
+            # A MISSING CONTAINER IS THE COLLECTION'S DEFECT, NEVER ITS FIGURES' (München, 2026-12-17:
+            # the re-created louvre held no figures/, and 36,635 FileNotFoundError were kept as faults
+            # that every later pass would skip while the bytes stayed the same). Nothing is faulted:
+            # the pass stops and says which container, before a figure of the part is asked
+            gone = sorted({str(f.container) for f in todo if not Path(f.container).is_file()})
+            if gone and not dry_run:
+                flush()                              # what earlier parts answered is kept
+            if gone:
+                raise CodexError(
+                    f"{getattr(part, 'slice', '')}/{getattr(part, 'n', 0):05d}: its records name "
+                    f"figures in {gone[0]}" + (f" and {len(gone) - 1} other container(s)" if len(gone) > 1 else "")
+                    + ", which this SHARD does not hold — no figure is faulted for a missing container; "
+                      "restore or rebuild it, then run this again")
             if dry_run:
                 out.dropped += len(stale)
                 out.moved += len(moves)

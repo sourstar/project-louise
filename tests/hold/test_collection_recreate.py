@@ -811,3 +811,31 @@ def test_the_licence_ack_is_carried_before_the_parts_are_seeded(held, steps, tmp
     assert order == ["ack", "seed", "ack"]
     kept = json.loads(wf.progress_path("old").read_text())["steps"]["carry"]["result"]
     assert kept["ack"] == "carried"
+
+
+def test_the_swap_pauses_a_fetching_predecessor_and_waits_for_its_fetch(held, steps, tmp_path, monkeypatch, capsys):
+    """München, 2026-12-17: louvre.next's gate passed and step 9 was refused,
+    louvre's own fetch still running (forget's guard). The swap pauses the
+    predecessor itself, waits for its fetch, and plans its forget."""
+    from app import node_state
+    from app.acquire import claim as claim_mod
+    root, old, _ = held
+    seen = iter(["a process holding its acquire.lock", "a process holding its acquire.lock"])
+    monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: next(seen, None))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "the swap waits for the forget, never refused"
+    assert "old" in node_state.paused_collections(), "paused here, as it is forgotten next"
+    assert "old paused here" in capsys.readouterr().err
+    forget_mod.forget(root, "old")
+    assert "old" not in node_state.paused_collections(), "its forget ends the pause"
+
+
+def test_a_fetch_that_outlives_the_wait_defers_the_swap(held, steps, tmp_path, monkeypatch):
+    from app.acquire import claim as claim_mod
+    root, old, _ = held
+    monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: "a process holding its acquire.lock")
+    monkeypatch.setattr(louise, "SWAP_FETCH_WAIT_S", 0.0)
+    assert _new(root, _new_recipe(tmp_path)) == 3, "a deferral: run again, it resumes at the swap"
+    assert (root / "old.toml").is_file(), "nothing deleted"
+    monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: None)
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the swap"

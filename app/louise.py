@@ -2793,6 +2793,7 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
     except CodexError:
         held_name, held = None, None
     if held is not None and held_name == a.name and held.collection_id == was.get("collection_id"):
+        _swap_stops_fetch(root, a.name, say)
         plan = recreate.forget_plan(root, a.name)
         forget = f"louise hold collection forget {a.name} --yes" + (" --with-corpus" if plan.get("with_corpus")
                                                                       else "")
@@ -2854,6 +2855,43 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         say(f"  the predecessor embedded {mode!r}; to embed so again: "
             f"louise hold config apply {a.name} --set embed={mode}")
     return 0
+
+
+#: how long the swap waits for a paused predecessor's fetch to end (its
+#: current unit), polled once a second; past it the step defers (exit 3)
+SWAP_FETCH_WAIT_S = 120.0
+
+
+def _swap_stops_fetch(root: Path, pred: str, say, *, wait_s: float | None = None) -> None:
+    """The predecessor's FETCH, ended before the swap plans its forget
+    (München, 2026-12-17: louvre.next's gate passed at 00:12Z and step 9
+    was refused, louvre's own fetch still running, `forget`'s guard; paused
+    by hand). The predecessor is about to be forgotten, so whatever it
+    fetches now is fetched into a collection on its way out: it is PAUSED
+    here — the pause `louise node pause` records, which its forget ends
+    (`forget._release_name`) — said, and its fetch waited for, bounded. A
+    fetch that outlives the wait defers the step (exit 3), never refuses
+    it: run again, it resumes at the swap. Its corpus is the new one's
+    too (shared), so nothing is lost: the new collection's fetch takes up
+    where it stopped once it holds the name."""
+    import time as _time
+    from app import node_state
+    from app.acquire import claim as claim_mod
+    manifest = Path(root) / pred / "state" / "manifest.sqlite"
+    fetching = claim_mod.held_elsewhere(manifest)
+    if not fetching:
+        return
+    if pred not in node_state.paused_collections():
+        node_state.set_paused(pred, True, by=f"re-create swap: {pred}'s fetch ends before its forget")
+        say(f"  {pred}'s fetch is running ({fetching}): {pred} paused here, as it is forgotten next "
+            f"(its forget ends the pause)")
+    deadline = _time.monotonic() + (SWAP_FETCH_WAIT_S if wait_s is None else wait_s)
+    while fetching and _time.monotonic() < deadline:
+        _time.sleep(1.0)
+        fetching = claim_mod.held_elsewhere(manifest)
+    if fetching:
+        raise _defer(f"swap: {pred} is paused and its fetch ({fetching}) has not ended its current unit "
+                     f"yet. Run this again: it resumes at the swap")
 
 
 def _recreate_take_over(root: Path, name: str, codex, say) -> dict:
