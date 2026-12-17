@@ -237,8 +237,11 @@ def ask_again(client, base: str, lang: str, missed: dict[str, str], union: set[s
         if c in now:
             union.add(c)
             named.setdefault(c, set()).add(now[c])
-            out[c] = (False, (f"{why}; named when its {now[c]} window was listed again: absent from "
-                              f"Cellar's answer at the first listing"))
+            # said as what it is, never "MISSED" (München, 2026-12-17): the
+            # first answer follows as what Cellar held when asked
+            first = why.removeprefix("MISSED: ")
+            out[c] = (False, (f"named when its {now[c]} window was listed again: absent from Cellar's "
+                              f"answer at the first listing (asked: {first})"))
             continue
         miss, why2 = explain(client, base, c, lang)
         lost = sorted(y for y, cs in windows.items() if c in cs and y in failed)
