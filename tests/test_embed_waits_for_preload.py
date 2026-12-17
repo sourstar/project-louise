@@ -41,7 +41,7 @@ def test_while_the_preload_loads_after_a_start_embedding_waits(keeper, monkeypat
     resident._note_first_beat()
     _loading(monkeypatch, True)
     why = resident.holds_embedding(started=1000.0, now=1024.0)       # 24 s after the start: the node's case
-    assert why == "the keeper is still loading the models of Ask after the worker's start (24 s ago)"
+    assert why == "the keeper is still loading its resident models after the worker's start (24 s ago)"
     _loading(monkeypatch, False)
     assert resident.holds_embedding(started=1000.0, now=1090.0) is None, "the loads have ended"
 
@@ -62,7 +62,7 @@ def test_a_resume_from_a_mode_that_preloads_nothing_is_a_start_too(keeper, monke
     monkeypatch.setattr(resident, "_last_beat_wall", resumed + 5)      # the keeper has beaten since
     _loading(monkeypatch, True)
     why = resident.holds_embedding(started=1000.0, now=90000.0)
-    assert why == "the keeper is still loading the models of Ask after the node's resume"
+    assert why == "the keeper is still loading its resident models after the node's resume"
     _loading(monkeypatch, False)
     assert resident.holds_embedding(started=1000.0, now=90000.0) is None
 
@@ -114,7 +114,7 @@ def test_the_workers_gate_defers_says_so_once_and_then_that_it_goes_on(isolated_
     monkeypatch.setattr(worker, "_endpoint_busy_holds", lambda c: False)
     monkeypatch.setattr(worker, "_quarantine_allows", lambda con, c, what: True)
     monkeypatch.setattr(backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
-    why = ["the keeper is still loading the models of Ask after the worker's start (24 s ago)"]
+    why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
     for _ in range(4):
         assert worker._embedding_allowed(con, collection) is False
@@ -146,7 +146,7 @@ def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isola
     monkeypatch.setattr(copy_state, "of", lambda c: SimpleNamespace(
         test=lambda name: SimpleNamespace(status=copy_state.OPEN)))
     monkeypatch.setattr(worker.backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
-    why = ["the keeper is still loading the models of Ask after the worker's start (24 s ago)"]
+    why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
     worker._settle_the_run(con, collection)
     assert asked == []
