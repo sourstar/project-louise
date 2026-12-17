@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from .spec import AcquisitionSpec
@@ -32,6 +33,17 @@ class UnitOrigin:
         atexit.register(self.close)
         self.bytes_read = 0
         self.unreachable: list[str] = []
+        #: unit -> why its re-fetch did not finish within its bound: read by
+        #: the check per unit, since units weighed at once finish in any order
+        self.away_of: dict[str, str] = {}
+        #: units weighed AT ONCE by the check (check._weighed): the spec's
+        #: etiquette (max connections) where the fetcher says its `refetch`
+        #: may run in several threads, else one. The live-Cellar check of
+        #: eurlex5-nemo-1024 weighed 1,820 units one by one, 6.7 s each,
+        #: 3 h 22 min (München, 2026-12-17)
+        self.weigh_threads = (max(1, int(getattr(spec.etiquette, "max_conns", 1) or 1))
+                              if getattr(self.fetcher, "refetch_concurrent", False) else 1)
+        self._lock = threading.Lock()
 
     @staticmethod
     def _rel(locator: str) -> str:
@@ -53,20 +65,28 @@ class UnitOrigin:
                 path, moved = self.fetcher.refetch(self.spec, rel, self.base, parser=self.parser)
         except backoff.DeadlinePassed as e:
             raise OriginAway(str(e)) from None
-        self.bytes_read += int(moved or 0)
+        with self._lock:
+            self.bytes_read += int(moved or 0)
         return path
 
     def weigh(self, unit: str) -> int | None:
-        """A unit's size is known once it is fetched: weighing fetches it (the
-        check's bound takes units one by one, so nothing is fetched that the
-        bound does not reach)."""
+        """A unit's size is known once it is fetched: weighing fetches it. The
+        check weighs `weigh_threads` units at once ahead of its bound and
+        decides in the seeded order (check._weighed), so at most that many
+        units are fetched that the bound does not reach. Safe from several
+        threads: the counts are taken under the lock, and each unit is its
+        own directory."""
         from app.hold.check import OriginAway
+        with self._lock:
+            self.away_of.pop(unit, None)
         try:
             out = self.materialise(unit)
         except OriginAway as e:
             # its deadline passed (or the origin said why): not taken, its
             # reason kept; a run of them stops the check asking (check.py)
-            self.unreachable.append(str(e) or unit)
+            with self._lock:
+                self.unreachable.append(str(e) or unit)
+                self.away_of[unit] = str(e) or unit
             return None
         except FileNotFoundError:
             return None
