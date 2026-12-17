@@ -250,7 +250,7 @@ def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
          endpoint_for: Callable[[str], tuple[Endpoint, str]], revision: bool, origin: str,
          origin_modified: Callable[[], str | None], moved: int = 0, keep: frozenset[str] = frozenset(),
          withheld: list[dict] = (), vet: Callable[[Path], str | None] | None = None,
-         now: float | None = None) -> Landed:
+         now: float | None = None, revisit: Callable[[dict], bool] | None = None) -> Landed:
     """Every image of `images` (`(url, file name)`, in order) landed beside
     `mark`, then `staged` (the unit's checked JSON) put in its place (module
     docstring). `origin` names the origin in a degraded mark's words; `keep`,
@@ -264,7 +264,10 @@ def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
     lacks: list[dict] = []
     # what a stopped pass already landed and dropped (`vet`), kept withheld
     # rather than fetched again; a revision judges every image anew
-    before = {} if revision else {d["part"]: d for d in (degraded.read(mark) or {}).get("withheld") or []}
+    # — only what `vet` dropped: a part the caller's rule withheld before and
+    # now asks for (the rule changed: the Louvre's, 2026-12-17) is fetched
+    before = {} if revision else {d["part"]: d for d in (degraded.read(mark) or {}).get("withheld") or []
+                                  if not (revisit is not None and revisit(d))}
     tags = _held_etags(mark, now)              # the ledger, each entry naming the held file
     fresh: dict[str, dict | None] = {}         # each image landed here: its entry, None if no strong ETag
     replaced: list[str] = []                   # a revision's images staged, to replace the held ones

@@ -520,7 +520,7 @@ class LouvreUnits:
             endpoint_for=_endpoint_for, revision=revision, origin="the Louvre",
             origin_modified=lambda: str(lastmod) if lastmod is not None else None, moved=moved,
             withheld=[{"part": p.name, "url": p.url, "why": p.why} for p in pictures if not p.admitted],
-            vet=vet)
+            vet=vet, revisit=rule_withheld)
         if corpus is not None and lastmod is not None:
             self._record_fetched(corpus, ark, lastmod)       # after: a stop between asks again
         return landed.moved
@@ -654,7 +654,14 @@ def picture_names(obj: dict) -> list[Picture]:
     a name taken gets its order in front). The one rule the unit lands them
     by and the plugin reads them by: their positions are the figures' seqs."""
     from .met import image_name
-    free = out_of_copyright(obj)
+    # FOR LOCAL USE, EVERY PICTURE (operator, 2026-12-17, verbatim: "This is
+    # my own system!!! The images are downloaded from the source for local
+    # use only, this fucking show them!!!"): the credit and the work's
+    # copyright no longer withhold a picture from this node. The figures stay
+    # ORIGIN-ONLY (04 §4.4, app/rage/origin_only.py): held and shown here,
+    # never published, seeded or served to a peer. `admitted` and
+    # `out_of_copyright` are kept for what a share of them would have to ask.
+    free = True
     images = [im for im in (obj.get("image") or []) if isinstance(im, dict)]
     images.sort(key=lambda im: (im.get("position") if isinstance(im.get("position"), int)
                                 and not isinstance(im.get("position"), bool) else 1 << 30))
@@ -667,11 +674,23 @@ def picture_names(obj: dict) -> list[Picture]:
             if not url or any(p.url == url for p in out):
                 continue
             why = ("not the Louvre's own media host" if not image_host(url)
-                   else "the credit is outside the admitted list" if not admitted(credit)
                    else "a protected work: the notice does not show it out of copyright" if not free
                    else "")
             out.append(Picture(url=url, name=image_name(url, taken), role=role, why=why, credit=credit))
     return out
+
+
+#: the words the admitted rule withheld a picture by before 2026-12-17: a
+#: mark's part withheld for one of them is asked again (`rule_withheld`)
+RULE_WITHHELD = ("the credit is outside the admitted list",
+                 "a protected work: the notice does not show it out of copyright")
+
+
+def rule_withheld(entry: dict) -> bool:
+    """Whether a mark's withheld part was withheld by the credit or the
+    work's copyright — no longer a reason to withhold (operator, 2026-12-17):
+    asked again — rather than by `vet` (its size)."""
+    return str(entry.get("why") or "") in RULE_WITHHELD
 
 
 def vet(path: Path) -> str | None:
