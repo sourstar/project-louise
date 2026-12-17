@@ -25,6 +25,7 @@ LocalAI (`model_load.speaks_localai`): Ollama has its own `keep_alive`, and
 another OpenAI-style service is sent nothing it did not ask for.
 """
 import json
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -655,9 +656,10 @@ def _stream(messages: list[dict], temperature: float | None, max_tokens: int | N
         # waiting where nothing could give way, up to ANSWER_ROOM_TRIES within
         # ANSWER_ROOM_BOUND_S; after a token, a refusal stays a cut, as before
         t_room = time.monotonic()
-        for attempt in range(1, ANSWER_ROOM_TRIES + 1):
+        tries, bound = answer_room()
+        for attempt in range(1, tries + 1):
             again = False
-            last = attempt == ANSWER_ROOM_TRIES or time.monotonic() - t_room > ANSWER_ROOM_BOUND_S
+            last = attempt == tries or time.monotonic() - t_room > bound
             clock["sent"] = time.monotonic()
             # the header is read HERE, in the step that makes the request and
             # INSIDE its call (the level is the call's): read before it, the answer
@@ -709,6 +711,17 @@ def _stream(messages: list[dict], temperature: float | None, max_tokens: int | N
 ANSWER_ROOM_TRIES = 8
 ANSWER_ROOM_BOUND_S = 90.0
 ANSWER_ROOM_WAIT_S = 3.0
+
+
+def answer_room() -> tuple[int, float]:
+    """(tries, bound) of the answer's room: ANSWER_ROOM_TRIES within
+    ANSWER_ROOM_BOUND_S; IN EMBED MODE LATER (operator, 2026-12-17: "a late
+    load of chat and query related models shall be absolutely tollerated";
+    "Query timeouts shall be set accordingly"): the bound takes
+    `model_evict.late_s` on top, and as many tries more as its waits fill."""
+    late = model_evict.late_s()
+    more = math.ceil(late / ANSWER_ROOM_WAIT_S) if late > 0 and ANSWER_ROOM_WAIT_S > 0 else 0
+    return ANSWER_ROOM_TRIES + more, ANSWER_ROOM_BOUND_S + late
 
 
 def _room_or_wait(room_made) -> None:

@@ -584,12 +584,45 @@ def test_in_embed_mode_a_model_idle_past_30_minutes_is_unloaded_first(embed):
     assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"], "the oldest real use"
 
 
-def test_in_embed_mode_a_model_used_in_the_last_30_minutes_is_paged_not_unloaded(embed):
-    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
-    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)            # 12 and 6 minutes ago
+def test_in_embed_mode_an_embedder_used_in_the_last_30_minutes_is_paged_not_unloaded(embed):
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "vega-bge-m3": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, vega_bge_m3=0.1)              # 12 and 6 minutes ago
     out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
                                 exclude=("louise-translate-madlad",), page=True)
     assert out.fits and out.why == "paged" and out.paged > 0 and r.unloaded == []
+
+
+def test_in_embed_mode_the_30_minutes_keep_only_an_embedder(embed):
+    """The operator, 2026-12-17: "In embed mode the embedders have the
+    priority": an idle model that is not an embedder gives way to a load
+    whenever it was last used before it — omnivoice used 6 minutes ago is
+    unloaded where an embedder used 12 minutes ago stays and pages."""
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)            # 12 and 6 minutes ago
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="vega-nemotron",
+                                exclude=("vega-nemotron",), page=True)
+    assert out.fits and r.unloaded == ["omnivoice-cpp"], "not an embedder: it gives way, used or not"
+    assert "vega-qwen3-embedding-4b" not in r.unloaded and out.why == "paged", "the embedder stays, paged"
+
+
+def test_in_embed_mode_a_question_pre_empts_nothing(embed, monkeypatch):
+    """A busy embedder is never taken by a question's load in embed mode
+    (operator, 2026-12-17): the load waits for the work, as any load."""
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250,
+              cpu={"vega-qwen3-embedding-4b": 95.0})
+    _used(vega_qwen3_embedding_4b=0.0, omnivoice_cpp=0.1)
+    out = model_evict.make_room(S, need=9_000 * MIB, horizon=NOW, for_what="louise-chat",
+                                exclude=("louise-chat",), preempt=True, question=True)
+    assert "vega-qwen3-embedding-4b" not in r.unloaded, "the busy embedder stays"
+    assert out.fits is False and out.deferred and out.working == ("vega-qwen3-embedding-4b",), "the load waits"
+    from app import node_mode
+    node_mode.switch("query", by="test")
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250,
+              cpu={"vega-qwen3-embedding-4b": 95.0})
+    model_load.reset()
+    model_evict.make_room(S, need=9_000 * MIB, horizon=NOW, for_what="louise-chat",
+                          exclude=("louise-chat",), preempt=True, question=True, unload=True)
+    assert "vega-qwen3-embedding-4b" in r.unloaded, "outside embed mode the question still pre-empts"
 
 
 def test_in_embed_mode_the_idle_go_first_and_only_what_is_still_short_pages(embed):
@@ -608,20 +641,6 @@ def test_in_embed_mode_nothing_pages_beside_work(embed, monkeypatch):
     out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
                                 exclude=("louise-translate-madlad",), page=True)
     assert out.fits is False and out.deferred and r.unloaded == [], "the load waits (2026-11-30, D+A)"
-
-
-def test_in_embed_mode_the_keeper_preloads_only_what_was_used_in_the_last_30_minutes(embed):
-    from app import node_state
-    a = resident.Resident(server=S, model="vega-medcpt-query", roles=("query encoder",), warm=lambda: None)
-    b = resident.Resident(server=S, model="louise-translate-madlad", roles=("translation",), warm=lambda: None)
-    c = resident.Resident(server=S, model="omnivoice-cpp", roles=("speech",), warm=lambda: None)
-    node_state.touch_encoder(S, "louise-translate-madlad", now=NOW - 0.25 * H)
-    node_state.touch_encoder(S, "vega-medcpt-query", now=NOW - 0.75 * H)
-    assert resident._used_lately([a, b, c], now=NOW) == [b], \
-        "used 15 min ago: preloaded; 45 min ago, or never: at its first use (the operator's 30 minutes)"
-    from app import node_mode
-    node_mode.switch("query", by="test")
-    assert resident._used_lately([a, b, c], now=NOW) == [a, b, c], "query mode preloads the whole set"
 
 
 # ---- page only: the keeper's preload over the card (operator, 2026-12-08) -------
@@ -819,8 +838,9 @@ def test_in_embed_mode_a_question_s_load_never_pages_beside_a_pins_work(embed, m
     mode's own page then went beside the pin of an embed batch — "paged". Embed mode is where the
     batches' pins are (the 11-30 DEVICE_LOST). It waits for the work, as any load."""
     from app import model_pins
-    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
-    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)            # 12 and 6 minutes ago: none unloaded
+    # two EMBEDDERS, 12 and 6 minutes ago: none unloaded (only an embedder is kept by the 30 minutes, 2026-12-17)
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "vega-bge-m3": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, vega_bge_m3=0.1)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
     assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed x") is True
     try:
@@ -940,3 +960,86 @@ def test_a_question_s_load_whose_paged_load_failed_gets_its_room_by_unloading(qu
     model_evict.load_ended(S, "m", False)                # it did not load over the line
     out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
     assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"], out.why
+
+
+# ---- in embed mode the card goes back to the embedders after a question --------
+
+def _over(embed, **kw) -> Runner:
+    """A card 3,376 MiB over its line after a question: the chat model and
+    the translator paged in beside an embedder, omnivoice idle for hours."""
+    r = embed({"louise-chat": 9_700, "louise-translate-madlad": 8_000, "vega-qwen3-embedding-4b": 5_000,
+               "omnivoice-cpp": 1_700}, extra_mib=10_000, **kw)
+    _used(louise_chat=0.1, louise_translate_madlad=0.05, vega_qwen3_embedding_4b=9, omnivoice_cpp=5)
+    return r
+
+
+def test_in_embed_mode_the_idle_non_embedders_give_the_card_back_oldest_first(embed):
+    """The B70's hang: "a full card in embed mode with a 9.7 GB non-encoder"
+    (2026-12-14, 12-15). The embedder, idle for 9 h, is never touched."""
+    r = _over(embed)
+    gone = model_evict.give_back_to_embedders(S, why="corpus work resumes after a question")
+    assert gone == ("omnivoice-cpp", "louise-chat") and r.unloaded == ["omnivoice-cpp", "louise-chat"], \
+        "oldest use first, until the 3,376 MiB are covered"
+    assert "vega-qwen3-embedding-4b" in r.models and "louise-translate-madlad" in r.models
+    said = [s for s in embed.said if "gave the embedders their card back" in s]
+    assert len(said) == 1 and "3,376 MiB over its 0.95 line" in said[0] and "operator, 2026-12-17" in said[0]
+    assert model_evict.give_back_to_embedders(S, why="again") == (), "under the line: nothing"
+
+
+def test_the_card_is_given_back_only_in_embed_mode_and_never_under_a_question(embed, monkeypatch):
+    r = _over(embed)
+    monkeypatch.setattr(resident, "_question_now", lambda: True)
+    assert model_evict.give_back_to_embedders(S, why="t") == () and r.unloaded == [], "a person's question"
+    monkeypatch.setattr(resident, "_question_now", lambda: False)
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    assert model_evict.give_back_to_embedders(S, why="t") == () and r.unloaded == [], "query/custom mode"
+
+
+def test_a_busy_or_pinned_non_embedder_keeps_its_place(embed):
+    r = _over(embed, cpu={"omnivoice-cpp": 95.0}, pinned=("louise-chat",))
+    assert model_evict.give_back_to_embedders(S, why="t") == ("louise-translate-madlad",)
+    assert r.unloaded == ["louise-translate-madlad"], "what is left to give, still short: said, never forced"
+
+
+# ---- a question's load may be late in embed mode (operator, 2026-12-17) --------
+
+def test_in_embed_mode_a_question_s_load_waits_late_beside_the_embedders_work(embed, monkeypatch):
+    """"a late load of chat and query related models shall be absolutely
+    tollerated"; "Query timeouts shall be set accordingly" — 30 s + 120 s."""
+    got = model_evict.Outcome(False, 6_000 * MIB, 0, why="m needs 6,000 MiB — work beside it", question=True,
+                              working=("vega-qwen3-embedding-4b",))
+    monkeypatch.setattr(model_evict, "room_before_load", lambda server, model: got)
+    t = [0.0]
+    kw = dict(sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
+    assert model_evict.late_s() == model_evict.EMBED_MODE_LATE_S == 120.0
+    model_evict.before_load(S, "louise-chat", **kw)
+    assert t[0] >= model_evict.WORK_WAIT_S + model_evict.EMBED_MODE_LATE_S
+    t[0] = 0.0
+    monkeypatch.setattr(model_evict, "room_before_load", lambda server, model: replace(got, question=False))
+    model_evict.before_load(S, "louise-chat", **kw)
+    assert model_evict.WORK_WAIT_S <= t[0] < model_evict.WORK_WAIT_S + 2, "work's own load: as before"
+    t[0] = 0.0
+    monkeypatch.setattr(model_evict, "room_before_load", lambda server, model: got)
+    monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
+    assert model_evict.late_s() == 0.0
+    model_evict.before_load(S, "louise-chat", **kw)
+    assert model_evict.WORK_WAIT_S <= t[0] < model_evict.WORK_WAIT_S + 2, "query/custom mode: as before"
+
+
+def test_in_embed_mode_a_question_s_deferral_and_load_bound_say_the_late_wait(embed, monkeypatch):
+    got = model_evict.Outcome(False, 6_000 * MIB, 0, why="m — work beside it", question=True,
+                              working=("vega-qwen3-embedding-4b",))
+    monkeypatch.setattr(model_evict, "before_load", lambda server, model: got)
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: frozenset())
+    with pytest.raises(model_load.LoadDeferred) as e:
+        model_load.ensure_loaded(S, "louise-chat", lambda bound: None, caller="query")
+    assert e.value.bound_s == model_evict.WORK_WAIT_S + model_evict.EMBED_MODE_LATE_S == 150.0
+    monkeypatch.setattr(model_evict, "before_load", lambda server, model: None)
+    bounds: list[float] = []
+    monkeypatch.setattr(model_evict, "question_asked", lambda server, model: frozenset({(S, "louise-chat")}))
+    model_load.ensure_loaded(S, "louise-chat", lambda bound: bounds.append(bound), caller="query")
+    monkeypatch.setattr(model_evict, "question_asked", lambda server, model: None)
+    model_load.reset()
+    model_load.ensure_loaded(S, "louise-chat", lambda bound: bounds.append(bound), caller="worker")
+    base = model_load.load_timeout_s("louise-chat")
+    assert bounds == [base + model_evict.EMBED_MODE_LATE_S, base], "a question's load only"

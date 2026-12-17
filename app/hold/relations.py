@@ -333,7 +333,7 @@ def backfill(root, ref: str, *, snapshot_id: str | None = None, stop=None, log=p
     shard_dir, _state, staging = rec._paths(root, name)
     sid = snapshot_id_of(codex, snapshot_id)
     if snapshot_id and sid != snapshot_id:
-        raise RelationsError(f"{snapshot_id!r} is not a snapshot id (YYYY-MM or YYYY-Www, 09 §9.4)")
+        raise RelationsError(f"{snapshot_id!r} is not a snapshot id (YYYY-MM or YYYY-Www, either with .NN; 09 §9.4)")
     out = shard_dir / shard_mod.snapshot_path(sid)
     if out.is_file() and not sn.load(out).relations:
         raise RelationsError(

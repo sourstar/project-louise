@@ -218,11 +218,26 @@ def on_question(want: Callable[[], Iterable[Any]] | None = None) -> None:
     """A question has taken the claim: the corpus pins go at once, and the
     corpus encoders are unloaded on a thread of their own (the caller may be
     a corpus thread about to stand aside, which must not wait on it). One
-    unload pass at a time."""
+    unload pass at a time.
+
+    IN EMBED MODE THE EMBEDDERS STAY (operator, 2026-12-17: "In embed mode
+    the embedders have the priority, a late load of chat and query related
+    models shall be absolutely tollerated"): their pins go as anywhere — the
+    work stands aside, and a pin would read as work beside every load of the
+    question — but none is unloaded. The question's models take what is
+    idle and page beside nothing (app/model_evict.py `make_room`), and give
+    the card back when the question is over (`after_question`)."""
     try:
         model_pins.release_for_question()
     except Exception:   # noqa: BLE001
         pass
+    from app import model_evict
+    if model_evict.embed_mode():
+        model_evict._say_once("embed mode", "question", "info",
+                              "question: a person's question holds the card; in embed mode the corpus "
+                              "encoders stay loaded and stand aside, and the question's models load beside "
+                              "them, late where they must wait (operator, 2026-12-17)")
+        return
     if want is None:
         from app import resident
         want = resident.current
@@ -233,6 +248,24 @@ def on_question(want: Callable[[], Iterable[Any]] | None = None) -> None:
         t = threading.Thread(target=lambda: free_card(list(want())), name="question-card", daemon=True)
         _freeing[0] = t
     t.start()
+
+
+def after_question() -> tuple[str, ...]:
+    """CORPUS WORK RESUMES AFTER A QUESTION (`dispatch.on_stand_aside_end`):
+    in embed mode the models the question brought, over the card, give the
+    embedders their room back before the work does
+    (`model_evict.give_back_to_embedders`, on every server of the keeper's
+    set — in embed mode the embedders). Elsewhere: nothing. Never raises."""
+    try:
+        from app import model_evict, resident
+        if not model_evict.embed_mode():
+            return ()
+        gone: list[str] = []
+        for server in sorted({r.server for r in resident.current()} | model_evict.ask_servers()):
+            gone += model_evict.give_back_to_embedders(server, why="corpus work resumes after a question")
+        return tuple(gone)
+    except Exception:   # noqa: BLE001 — the card as it is
+        return ()
 
 
 def watch(stop: Callable[[], bool], *, every: float = WATCH_EVERY_S,
@@ -585,7 +618,10 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
         mine: list[threading.Thread] = []
         t0 = time.monotonic()
         made = False
-        while todo and not ahead.stopped() and time.monotonic() < t0 + AHEAD_FOR_S:
+        # LATER IN EMBED MODE (`model_evict.late_s`, operator 2026-12-17): the room waits for the work
+        from app import model_evict
+        until = t0 + AHEAD_FOR_S + model_evict.late_s()
+        while todo and not ahead.stopped() and time.monotonic() < until:
             try:
                 server = todo[0][1][0]
                 ids = model_load.loaded_models(server, max_age_s=0.0)
@@ -731,7 +767,8 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
         if ahead is not None:
             # a model already on its way has its room: counted missing, it
             # would cost a query encoder that room a second time
-            ahead.join(AHEAD_FOR_S)
+            from app import model_evict
+            ahead.join(AHEAD_FOR_S + model_evict.late_s())
         answer = _answer_models(cols, speed=speed)
         missing = [(role, key, warm) for role, key, warm in answer if _loaded(*key) is False]
         if missing:
@@ -742,8 +779,12 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
             if need is not None and need > 0 and _lru_room(
                     server, sum(sizes), {key for _r, key, _w in answer}, "the answer's models"):
                 need = 0                      # made from the models used longest ago
-            encoders = [(s, m) for s, m in _query_encoders(cols)
-                        if _loaded(s, m) is True and not model_pins.read_pinned(s, m)]
+            from app import model_evict
+            # IN EMBED MODE A QUERY ENCODER IS AN EMBEDDER, AND STAYS (operator, 2026-12-17: "the embedders
+            # have the priority"): the answer's models take what is idle, else wait (`late_s`)
+            encoders = [] if model_evict.embed_mode() else [
+                (s, m) for s, m in _query_encoders(cols)
+                if _loaded(s, m) is True and not model_pins.read_pinned(s, m)]
             encoders.sort(key=lambda k: -(model_load.size_vram(*k) or 0))
             if need is not None and need > 0:
                 # the smallest one that gives the room alone, so the most stay
