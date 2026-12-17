@@ -186,9 +186,16 @@ def refuse_unless_pinned(lance: Path, manifest: Path, src: Codex, from_name: str
 
 
 def _part_entries(snap) -> dict[str, list]:
+    """THE PARTS A CARRIED VECTOR WAS COMPUTED FROM: the record shards (their
+    chunks) and the figures containers (their plates). Not the relations: no
+    vector is computed from an edge, and a relations part is written for ITS
+    snapshot — each edge names the snapshot it was first seen in (09 §9.14) —
+    so a target seeded under P.01 (09 §9.4, 2026-12-17) holds relations of
+    its own id beside its source's identical records. Comparing them refused
+    gutenberg-nemo.next's carry (München, 2026-12-17 11:10Z: shards 1,643
+    and figures 1,536 identical, every one of 1,554 relations roots not)."""
     return {"shards": sorted((s.slice, s.n, s.root, s.records_root, s.chunks_root, s.records,
                               s.chunks, s.bytes, s.first_id, s.last_id) for s in snap.shards),
-            "relations": sorted((r.slice, r.n, r.root, r.edges, r.bytes) for r in snap.relations),
             "figures": sorted((f.slice, f.n, f.root, f.figures, f.bytes) for f in snap.figures)}
 
 

@@ -184,3 +184,45 @@ def test_a_figures_container_is_never_read_whole(gaps_shard, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", no_whole_container)
     got = sn._figures_shards(shard_dir, codex, snapshot.shards)
     assert {(f.slice, f.n): (f.root, f.bytes) for f in got} == want
+
+
+def test_a_missing_container_is_refused_before_the_delta_and_the_relations(gaps_shard, monkeypatch):
+    """München, 2026-12-17: eurlex5-nemo-1024's snapshot wrote 4,510,774
+    relation edges in 26,177 parts over 25 minutes, and was then refused for
+    a figures container a stat would have found missing. The containers are
+    checked with the parts, before anything is read whole or written, and
+    the refusal counts the parts that have none."""
+    from app.hold import relations as relations_mod, shard as shard_mod, snapshot as sn
+    root, snapshot, codex = gaps_shard
+    shard_dir = root / "gaps" / "shard"
+    f = snapshot.figures[0]
+    (shard_dir / shard_mod.figures_path(f.slice, f.n)).unlink()
+
+    def reached(*_a, **_k):
+        raise AssertionError("the delta or the relations ran before the containers were checked")
+    for mod, attr in ((sn, "_first_delta"), (sn, "_later_delta"), (relations_mod, "write"),
+                      (relations_mod, "require_for")):
+        monkeypatch.setattr(mod, attr, reached)
+    with pytest.raises(sn.CodexError) as e:
+        sn.create(root, "gaps", log=lambda *_: None)
+    msg = str(e.value)
+    assert f"{f.slice}/{f.n:05d}: the shard's records name plates" in msg
+    without = sum(not (shard_dir / shard_mod.figures_path(s.slice, s.n)).is_file() for s in snapshot.shards)
+    assert without >= 1
+    assert f"{without} of the {len(snapshot.shards)} part(s) have no figures container" in msg
+    assert "seed again" in msg, "the remedy for parts seeded before eb6fd088 is named"
+
+
+def test_the_early_check_reads_no_container(gaps_shard, monkeypatch):
+    """Presence is a stat; the containers are hashed last, once."""
+    from pathlib import Path
+    from app.hold import shard as shard_mod, snapshot as sn
+    root, snapshot, codex = gaps_shard
+    calls = []
+    real = shard_mod.file_root
+    monkeypatch.setattr(shard_mod, "file_root",
+                        lambda p, *a, **k: (calls.append(Path(p).name), real(p, *a, **k))[1])
+    held = sn._figures_first(root / "gaps" / "shard", codex, snapshot.shards)
+    assert held and not [c for c in calls if c.endswith(".fig.zst")]
+    got = sn._figures_shards(root / "gaps" / "shard", codex, snapshot.shards, held=held)
+    assert [(g.slice, g.n, g.root) for g in got] == [(x.slice, x.n, x.root) for x in snapshot.figures]
