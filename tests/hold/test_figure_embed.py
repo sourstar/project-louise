@@ -41,7 +41,7 @@ def test_the_figure_model_is_determined_from_the_encoder_name():
     assert embeddings.figures_model_of(r) == "vega-nemo-figures"
     side = embeddings.figures_side(r)
     assert side.model == side.query_model == side.figures_model == "vega-nemo-figures"
-    assert side.query_url is None and side.batch == 1 and side.concurrency == 1
+    assert side.query_url is None and side.batch == 1 and side.concurrency == embeddings.FIGURES_LANES
     # the document side's function: its instruction and its cut
     assert side.document_instruction == "passage: " and side.cut == "tokens"
     assert embeddings.figures_side(side).model == "vega-nemo-figures"     # not -figures-figures
@@ -487,3 +487,66 @@ def test_a_fault_kept_for_a_missing_container_is_asked_again_once_it_is_back(par
     out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
                    embed=_embed(asked), write=store.write, drop=store.drop, faults=faults)
     assert "g:1:f0" in store.rows and "g:1:f0" not in faults and out.skipped_faults == 0
+
+
+# ---- lanes: figure requests in flight at once (operator, 2026-12-17, "A") ----------
+
+def test_the_figure_side_asks_three_at_once_unless_the_file_says_otherwise():
+    side = embeddings.figures_side(_recipe())
+    assert side.concurrency == embeddings.FIGURES_LANES == 3
+    assert side.spends == "gpu", "its lanes say nothing of the device"
+    assert _recipe().concurrency == 1, "the document side keeps its own"
+    two = collections_mod.parse_recipe({"url": "http://localai:8080", "api": "vega",
+                                        "embed_model": "vega-nemo", "query_model": "vega-nemo", "figures_concurrency": 2},
+                                       where="t")
+    assert embeddings.figures_side(two).concurrency == 2
+    for bad in (0, "3", True):
+        with pytest.raises(ValueError, match="figures_concurrency"):
+            collections_mod.parse_recipe({"url": "http://localai:8080", "api": "vega",
+                                          "embed_model": "vega-nemo", "query_model": "vega-nemo", "figures_concurrency": bad},
+                                         where="t")
+
+
+def test_the_gate_measures_the_figure_side_at_its_lanes():
+    from app import run_check
+    got = run_check.contributing(embeddings.figures_side(_recipe()))
+    assert got is not None and got["lanes"] == 3
+
+
+def test_three_groups_are_asked_at_once_and_written_in_their_order(tmp_path):
+    from PIL import Image as PILImage
+    pngs = []
+    for k in range(7):
+        buf = io.BytesIO()
+        PILImage.new("RGB", (10 + k, 10), (k * 30, 0, 0)).save(buf, format="PNG")
+        pngs.append(buf.getvalue())
+    container = tmp_path / "00000.fig.zst"
+    figs_mod.write_container(container, {_sha(x): x for x in pngs})
+    records = [{"uid": f"g:{k}", "native_id": k, "content_hash": "ab" * 16, "figures": [
+        {"hash": "sha256:" + _sha(x), "seq": 0, "carried": True}]} for k, x in enumerate(pngs)]
+    p = SimpleNamespace(slice="all", n=0, records=records, container=container)
+    figures_for = lambda _s, held: fe.figures_of(records, container, renditions=lambda r: set(),  # noqa: E731
+                                                 place=lambda r: ({}, f"{r['uid']}:0:1"), held=held)
+    lock, in_flight, peak, three = threading.Lock(), [0], [0], threading.Event()
+
+    def embed(images):
+        with lock:
+            in_flight[0] += 1
+            peak[0] = max(peak[0], in_flight[0])
+            if in_flight[0] >= 3:
+                three.set()
+        three.wait(timeout=5)
+        with lock:
+            in_flight[0] -= 1
+        return [[float(len(i.png))] + [0.0] * (DIM - 1) for i in images]
+    guards, store = [], _Store()
+    out = fe.build(_Codex(), parts=[p], figures_for=figures_for, held=store.held(), embed=embed,
+                   write=store.write, drop=store.drop, before_write=lambda: guards.append(1),
+                   threads=1, lanes=3)
+    assert peak[0] == 3, f"at most {peak[0]} asked at once"
+    assert out.written == 7 and len(guards) == 7
+    one = _Store()
+    fe.build(_Codex(), parts=[p], figures_for=figures_for, held=one.held(),
+             embed=_embed([]), write=one.write, drop=one.drop, threads=1, lanes=1)
+    assert [i for w in store.writes for i in w[0]] == [i for w in one.writes for i in w[0]]
+    assert {i: r["vector"] for i, r in store.rows.items()} == {i: r["vector"] for i, r in one.rows.items()}

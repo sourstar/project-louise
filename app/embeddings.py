@@ -1027,6 +1027,15 @@ def batch_size(recipe) -> int:
 FIGURES_SUFFIX = "-figures"
 
 
+#: figure requests in flight at once where the file states no
+#: `figures_concurrency` (operator, 2026-12-17, "A"): with one, the figure load
+#: kept the card busy about a third of the time, one host thread decoding and
+#: preparing each image before its graph ran (München's per-process reading).
+#: The load serves them with `parallel: 3`; the gate measures the run at these
+#: lanes before an answer so asked is written (`run_check.contributing`)
+FIGURES_LANES = 3
+
+
 def figures_model_of(recipe: "collections_mod.EmbedRecipe") -> str:
     """The model that embeds the figures: the file's `figures_model`, else
     the encoder's name with FIGURES_SUFFIX (RULE 2: determined, not asked)."""
@@ -1043,11 +1052,16 @@ def figures_side(recipe: "collections_mod.EmbedRecipe") -> "collections_mod.Embe
     document side's in every field — its url, instruction, cut, exactness —
     but the figure load's model (`figures_model_of`), and no query side: a
     figure is a document. Its batch is one figure a request unless the file
-    states another: the figure load runs `parallel: 1` (D8)."""
+    states another, `figures_concurrency` of them in flight at once
+    (FIGURES_LANES where the file states none; the load's `parallel`). The
+    side spends what the document side spends: its lanes say nothing of the
+    device (`EmbedRecipe.spends` infers one from `concurrency`)."""
     model = figures_model_of(recipe)
     batch = recipe.batch if "batch" in recipe.stated else 1
+    lanes = int(getattr(recipe, "figures_concurrency", None) or FIGURES_LANES)
     return replace(recipe, model=model, query_url=None, query_model=model,
-                   figures_model=model, batch=batch, concurrency=1)
+                   figures_model=model, batch=batch, concurrency=lanes,
+                   device=recipe.spends)
 
 
 def _side(recipe: "collections_mod.EmbedRecipe", query: bool) -> "collections_mod.EmbedRecipe":
