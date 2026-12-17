@@ -189,6 +189,9 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
     allowed = {
         ("app/worker.py", "shared_moved"),          # the file's word moved: re-resolve the mode
         ("app/web.py", '"share": bool(getattr(collection, "share", False))'),  # the card's file word
+        # SHARED BUT NOT SERVED: the file's word, then the seeder's own resolution
+        ("app/web.py", 'if not getattr(collection, "share", False) or _share_refused(collection):'),
+        ("app/archive.py", '"share": bool(getattr(c, "share", False))'),  # the archive card's file word
     }
     root = Path(__file__).resolve().parents[2]
     found = []
