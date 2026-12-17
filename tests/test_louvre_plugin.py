@@ -541,6 +541,32 @@ def test_a_compaction_on_a_full_disk_is_skipped_and_prepare_answers(tmp_path, mo
     assert al.read_fetched(tmp_path)[1] == 1500 and not (tmp_path / (al.FETCHED + ".tmp")).exists()
 
 
+def test_a_notice_fetched_under_the_old_picture_rule_is_revisited_once(tmp_path):
+    """Operator, 2026-12-17 (rule 2): a notice whose mark names a picture the
+    credit or copyright rule withheld is named revised once; a rule-1 notice
+    without one is rewritten as rule 2; neither is looked at again."""
+    from app.rage import degraded
+    withheld, clean = "cl010000780", "cl010062370"
+    for ark in (withheld, clean):
+        _hold(tmp_path, ark)
+    degraded.mark(tmp_path / al.unit_path(withheld), why="w", lacks=[], withheld=[
+        {"part": "x.jpg", "url": "https://collections.louvre.fr/media/x.jpg",
+         "why": "the credit is outside the admitted list"}])
+    (tmp_path / al.FETCHED).write_text("".join(json.dumps({"ark": a, "mtime": 100}) + "\n"
+                                               for a in (withheld, clean)))      # rule 1
+    files = [RemoteFile(rel_path=al.unit_path(a), mtime=100) for a in (withheld, clean)]
+    units = al.LouvreUnits(_Transport({}))
+    col = SimpleNamespace(corpus_dir=tmp_path)
+    assert units.prepare(files, files, col, EP) == [al.unit_path(withheld)]
+    assert al.read_ledger(tmp_path)[1] == {clean}, "the clean one is rule 2 now"
+    units._record_fetched(tmp_path, withheld, 100)                  # re-landed under rule 2
+    assert units.prepare(files, files, col, EP) == []
+    assert al.read_ledger(tmp_path)[1] == {withheld, clean}
+    lines = al.read_ledger(tmp_path)[2]
+    units.prepare(files, files, col, EP)
+    assert al.read_ledger(tmp_path)[2] == lines, "nothing written once all are rule 2"
+
+
 # ---- B2: a picture only of a work out of copyright --------------------------------
 
 def _figs(extra):
