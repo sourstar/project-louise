@@ -1,0 +1,25 @@
+backend: vega-louise-llama-cpp
+context_size: 8192
+embeddings: true
+env:
+    HIP_VISIBLE_DEVICES: "-1"
+    ROCBLAS_DEFAULT_ATOMICS_MODE: "0"
+flash_attention: "on"
+gpu_layers: 0
+mmap: true
+name: vega-nemotron-3-embed-1b-cpu
+options:
+    - fit:off
+    - context_on_demand
+    - context_canary:true
+    - parallel:1
+    - pooling:mean
+    - ubatch:8192
+    - no_op_offload:true
+    - threads_batch:16
+parameters:
+    batch: 8192
+    model: weights/llama-embed/nemotron-3.5.1-embed-1b-f16.gguf
+    seed: 0
+pinned: true
+threads: 16

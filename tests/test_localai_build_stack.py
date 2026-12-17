@@ -133,3 +133,22 @@ def test_the_switches_are_refused_outside_sycl():
                        env={"SYCL_DEVICE_ARCH": "bmg-g31", "PATH": "/usr/bin:/bin"})
     # refused before anything is fetched or built
     assert r.returncode == 2 and "sycl_f16" in r.stderr
+
+
+def test_rocm_stack_is_refused_outside_hipblas():
+    r = subprocess.run(["sh", str(BUILD), "cpu", "/nonexistent"], capture_output=True, text=True,
+                       env={"ROCM_STACK": "7.2.1", "PATH": "/usr/bin:/bin"})
+    assert r.returncode == 2 and "hipblas" in r.stderr
+
+
+def test_rocm_stack_builds_from_source_under_its_own_tag():
+    # WSL2's librocdxg speaks ROCm 7.2.x only (Perugia, 2026-12-17): the switch builds the
+    # series on that ROCm from source, and the tag says which runtime it carries
+    text = BUILD.read_text(encoding="utf-8")
+    assert "NAME=$NAME-rocm-$ROCM_STACK" in text
+    assert "BASE_IMAGE=rocm/dev-ubuntu-24.04:$ROCM_STACK" in text
+    assert "BUILDER_TARGET=builder-fromsource" in text
+    assert '--build-arg BUILDER_TARGET="$BUILDER_TARGET"' in text
+    assert '${ROCM_ARGS:+--build-arg ROCM_PACKAGES="$ROCM_ARGS"}' in text
+    # unset, the prebuilt builder as before
+    assert text.index("BUILDER_TARGET=builder-prebuilt") < text.index('if [ -n "${ROCM_STACK:-}" ]; then\n  BASE')
