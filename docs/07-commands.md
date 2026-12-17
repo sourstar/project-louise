@@ -3062,6 +3062,8 @@ figures_model = "medcpt-article-figures"      # optional, a space with `figures`
                                                # embedded with; absent, `<embed_model>-figures`, and its CPU twin that name
                                                # with -cpu. Refused where the URL names a model (added 2026-12-13,
                                                # docs/notes/figure-embeddings.md)
+figures_concurrency = 3                        # optional, figure requests in flight at once on the figure load; absent, 3
+                                               # (operator 2026-12-17, "A"); the gate measures the run at these lanes
 api = "openai"                                 # openai (default) · ollama · vega: LocalAI's /v1/embeddings with a `vega-` model
                                                # named by `embed_model`/`query_model`; every vector, a query's too, taken only with its VeGa
                                                # receipt, whose run is the answer's (amended 2026-10-08, docs/notes/vega.md)

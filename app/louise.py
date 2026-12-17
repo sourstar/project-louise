@@ -7423,7 +7423,10 @@ def cmd_figures_embed(a) -> int:
             return 3
 
         def asked(images):
-            seen.clear()
+            # `seen` gathers every run that answered this pass and is never
+            # cleared: groups are asked `lanes` at a time, so a clear would drop
+            # a run another group just named before its guard read it — the
+            # guard then checks a superset, never less (invariant 1)
             try:
                 return embeddings.embed_figures(images, recipe=recipe, runs=seen)
             except Exception as e:                   # noqa: BLE001
@@ -7451,7 +7454,7 @@ def cmd_figures_embed(a) -> int:
                                                  dtype=codex.space.dtype, replace=replace),
             drop=lambda ids: fv.drop(local, ids), kept=lambda ids: fv.vectors_of(local, ids),
             faults=faults, before_write=before_write,
-            threads=threads, stop=stop,
+            threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
             log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)

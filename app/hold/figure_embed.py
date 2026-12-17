@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -286,7 +286,7 @@ def build(codex, *, parts: Sequence[Any],
           kept: Callable[[list[str]], dict[str, list[float]]] | None = None,
           faults: dict[str, dict[str, str]] | None = None,
           before_write: Callable[[], None] | None = None,
-          commit: int = COMMIT, threads: int = 1, stop=None,
+          commit: int = COMMIT, threads: int = 1, lanes: int = 1, stop=None,
           log: Callable[[str], None] | None = None, dry_run: bool = False) -> Built:
     """Embed what is missing, part by part (see the module's docstring).
 
@@ -297,7 +297,9 @@ def build(codex, *, parts: Sequence[Any],
     `embed(images)` the figure side's vectors; `write(rows, replace)` the rows
     after the ids `replace` names are deleted; `drop(ids)` rows no record
     names; `kept(ids)` the vectors the table holds for them (a moved row);
-    `faults` {id: {figure, why}}, updated in place."""
+    `faults` {id: {figure, why}}, updated in place. `lanes` groups are asked
+    at once (the figure side's `concurrency`); their answers are written in
+    the order the groups were made, each after `before_write`."""
     from app import embeddings
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
@@ -325,6 +327,24 @@ def build(codex, *, parts: Sequence[Any],
         pending_rows, pending_replace, pending_new = [], [], 0
 
     pool = ThreadPoolExecutor(max_workers=max(1, int(threads)), thread_name_prefix="figure-prepare")
+    asker = ThreadPoolExecutor(max_workers=max(1, int(lanes)), thread_name_prefix="figure-ask")
+    inflight: deque = deque()
+
+    def take(figs_ok: list[Figure], answer) -> None:
+        nonlocal pending_new
+        vectors = answer.result()
+        if before_write is not None:
+            before_write()
+        for f, v in zip(figs_ok, vectors):
+            if f.id in held:
+                pending_replace.append(f.id)
+                out.replaced += 1
+            pending_rows.append(_row(f, v))
+            pending_new += 1
+            held[f.id] = (f.sha256, source_hex(f.source))
+            faults.pop(f.id, None)
+        if len(pending_rows) >= commit:
+            flush()
     try:
         for part in parts:
             if stop is not None and stop.is_set():
@@ -395,8 +415,9 @@ def build(codex, *, parts: Sequence[Any],
             groups = [todo[i:i + step] for i in range(0, len(todo), step)]
             # THE NEXT GROUP IS PREPARED WHILE THIS ONE IS ASKED (München, 2026-12-17:
             # prepare and request alternated, the card idle ~95 %, the pass at 43 % of its
-            # CPUs). Each group's results are read in its own order, so what is written,
-            # and in which order, is the same as preparing after the answer.
+            # CPUs), and `lanes` groups are asked at once (operator, 2026-12-17, "A").
+            # Answers are taken in the order the groups were made, so what is written,
+            # and in which order, is the same as asking one group at a time.
             nxt = [pool.submit(prepared, f) for f in groups[0]] if groups else []
             for gi, group in enumerate(groups):
                 if stop is not None and stop.is_set():
@@ -418,23 +439,16 @@ def build(codex, *, parts: Sequence[Any],
                     figs_ok.append(f)
                 if not images:
                     continue
-                vectors = embed(images)
-                if before_write is not None:
-                    before_write()
-                for f, v in zip(figs_ok, vectors):
-                    if f.id in held:
-                        pending_replace.append(f.id)
-                        out.replaced += 1
-                    pending_rows.append(_row(f, v))
-                    pending_new += 1
-                    held[f.id] = (f.sha256, source_hex(f.source))
-                    faults.pop(f.id, None)
-                if len(pending_rows) >= commit:
-                    flush()
+                inflight.append((figs_ok, asker.submit(embed, images)))
+                while len(inflight) >= max(1, int(lanes)):
+                    take(*inflight.popleft())
+            while inflight:                          # what was asked is written, a stop included
+                take(*inflight.popleft())
             if out.interrupted:
                 break
         flush()
     finally:
+        asker.shutdown(wait=True, cancel_futures=True)
         pool.shutdown(wait=True)
     return out
 
