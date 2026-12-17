@@ -7444,10 +7444,11 @@ def cmd_figures_embed(a) -> int:
         _release_lease(holder)
         if not a.dry_run:
             fe.write_faults(a.root, name, faults)
-    if not out.interrupted:
+    if not out.interrupted and _figures_pass_is_whole(a, name, snapshot):
         import time as _time
         # the card's target (operator, 2026-12-17: the figures were missing
-        # from the progress bar): every part was read, so `seen` is whole
+        # from the progress bar): every part of the latest snapshot was
+        # read, so `seen` is whole — never one shard's or slice's count
         fe.write_progress(a.root, name, target=out.seen,
                           faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
                           at=_time.time())
@@ -7472,6 +7473,17 @@ def cmd_figures_embed(a) -> int:
               "continues (07 §7.7)", file=sys.stderr)
         return 130
     return 0
+
+
+def _figures_pass_is_whole(a, name: str, snapshot) -> bool:
+    """A figures pass counted the card's target only when it read every
+    part of the latest snapshot: no --shard, no --slice, and no older
+    snapshot named (München's review of 5f4677f3)."""
+    if getattr(a, "shard", None) or getattr(a, "slice", None):
+        return False
+    if not getattr(a, "snapshot", None):
+        return True
+    return snapshot.snapshot_id == _latest_snapshot(a.root, name).snapshot_id
 
 
 def _snapshot_before(root, name, snapshot_id):
