@@ -751,6 +751,49 @@ def _is_pending(con, spec: AcquisitionSpec, f: RemoteFile) -> bool:
             or row["remote_size"] != f.size or row["remote_mtime"] != f.mtime)
 
 
+def _pending_and_waiting(con, spec: AcquisitionSpec, files: list[RemoteFile], *,
+                         now: float | None = None) -> tuple[set[str], set[str]]:
+    """`_is_pending` and `_backing_off` for a whole listing, in ONE ordered
+    walk of the source's rows (the operator, 2026-12-17: "Stop the restarts
+    from slowing the Met fetch"; every restart re-planned the Met's 503,975
+    units with one point query each, and the backoff a second for each
+    pending one — "the per-file checks 54.2 s" at each of ten restarts a
+    day). A MERGE JOIN, the textbook one: the listing sorted by `rel_path`,
+    the rows read in the primary key's order (`ORDER BY rel_path` under
+    `source_id = ?`, the index itself, sequential pages, no TEMP B-TREE), the
+    two walked side by side, nothing held but the two cursors. SQLite's
+    BINARY collation compares UTF-8 bytes, which order as Python compares
+    code points. Same answers as the per-file functions, which stay for
+    their other callers (tests/acquire/test_pending_walk.py)."""
+    now = time.time() if now is None else now
+    pending: set[str] = set()
+    waiting: set[str] = set()
+    always = spec.delta.mode == "zip-directory"
+    ordered = sorted(files, key=lambda f: f.rel_path)
+    rows = con.execute(
+        "SELECT rel_path,remote_size,remote_mtime,fetch_done,retries,updated_at FROM fetch_files "
+        "WHERE source_id=? ORDER BY rel_path", (spec.source_id,))
+    row = next(rows, None)
+    for f in ordered:
+        while row is not None and row[0] < f.rel_path:
+            row = next(rows, None)
+        here = row if row is not None and row[0] == f.rel_path else None
+        if not (always or export_job.is_export(f)) and here is not None \
+                and here[3] and here[1] == f.size and here[2] == f.mtime:
+            continue                                     # current
+        pending.add(f.rel_path)
+        if here is None:
+            continue
+        _, size, mtime, done, retries, updated_at = here
+        if done or not retries:
+            continue
+        if (f.size is not None and size != f.size) or (f.mtime is not None and mtime != f.mtime):
+            continue                                     # another file: tried at once
+        if now < int(updated_at or 0) + retry_wait_s(int(retries)):
+            waiting.add(f.rel_path)
+    return pending, waiting
+
+
 def _build_work_items(files: list[RemoteFile], pending: set[str],
                        spec: AcquisitionSpec) -> list[_WorkItem]:
     suffix = spec.checksums.sidecar_suffix if spec.checksums.kind == "sidecar" else None
@@ -1897,9 +1940,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # nothing between this point and fetch time mutates fetch_files except this
     # thread. (Cross-process overlap is prevented by the caller's claim; see
     # app/acquire/claim.py.)
-    pending = {f.rel_path for f in files if _is_pending(con, spec, f)}
     # a file whose last attempt failed waits out its backoff (RETRY_BACKOFF_S); it is counted, not tried
-    waiting = {f.rel_path for f in files if f.rel_path in pending and _backing_off(con, spec, f)}
+    pending, waiting = _pending_and_waiting(con, spec, files)
     pending -= waiting
     skipped = len(files) - len(pending) - len(waiting)
     # ASK THE ORIGIN AGAIN (app/rage/ask_again.py; operator, 2026-12-10): a
