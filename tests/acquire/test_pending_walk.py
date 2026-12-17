@@ -60,3 +60,19 @@ def test_the_walk_reads_the_rows_in_the_index_order():
         "EXPLAIN QUERY PLAN SELECT rel_path,remote_size,remote_mtime,fetch_done,retries,updated_at "
         "FROM fetch_files WHERE source_id=? ORDER BY rel_path", ("met",)))
     assert "TEMP B-TREE" not in plan and "USING INDEX" in plan, plan
+
+
+def test_a_code_fault_says_where_it_was_raised(capsys):
+    """2026-12-17: the Met's 545689 failed "RuntimeError: deque mutated
+    during iteration" and nothing said where."""
+    from app.acquire.spec import TransportError
+
+    def inner():
+        raise RuntimeError("deque mutated during iteration")
+    try:
+        inner()
+    except RuntimeError as e:
+        said = engine._where(e)
+    assert said.startswith(" (at test_pending_walk.py:") and "in inner" in said, said
+    assert "Traceback" in capsys.readouterr().err
+    assert engine._where(TransportError("HTTP 404")) == "" and engine._where(OSError("disk")) == ""

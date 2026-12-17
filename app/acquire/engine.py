@@ -1462,7 +1462,30 @@ def _fetch_one_file(transport, endpoint, f: RemoteFile, collection,
         # losing the results of every item after it (invariant 2).
         bytes_now = part.stat().st_size if part.is_file() else 0
         return _FileResult(remote=f, endpoint_url=endpoint.url, status="failed",
-                            bytes_now=bytes_now, error=f"{type(e).__name__}: {e}")
+                            bytes_now=bytes_now, error=f"{type(e).__name__}: {e}{_where(e)}")
+
+
+def _where(e: BaseException) -> str:
+    """WHERE A CODE FAULT WAS RAISED, kept with the unit's error (2026-12-17:
+    the Met's 545689 failed "RuntimeError: deque mutated during iteration",
+    and nothing said where). Not for the origin's or the disk's answers
+    (TransportError, OSError: their message is the fact): for any other
+    exception, the innermost frame — and the innermost of this app's own,
+    where they differ — appended, and the whole traceback written to stderr
+    (the worker's log)."""
+    if isinstance(e, (TransportError, OSError)):
+        return ""
+    import traceback
+    frames = traceback.extract_tb(e.__traceback__)
+    if not frames:
+        return ""
+    print("".join(traceback.format_exception(e)).rstrip(), file=sys.stderr, flush=True)
+
+    def at(fr) -> str:
+        return f"{Path(fr.filename).name}:{fr.lineno} in {fr.name}"
+    last = frames[-1]
+    own = next((fr for fr in reversed(frames) if "/app/" in fr.filename.replace("\\", "/")), None)
+    return f" (at {at(last)}" + (f", from {at(own)}" if own is not None and own is not last else "") + ")"
 
 
 def _close_fetcher(fetcher, collection) -> None:
