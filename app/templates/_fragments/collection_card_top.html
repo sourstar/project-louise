@@ -37,18 +37,31 @@
     <span class="badge brass" data-frozen title="{{ c.frozen.says }}">frozen</span>
     {% endif %}
   </div>
+  {# TEXT AND IMAGES, IN THE EMBEDDED BAR (operator, 2026-12-17: "When the
+     collection has both text and images the done/total reported is about
+     text on one line and images on the second line", the labels prefixed
+     "txt" and "img", "each progress bar has the same current height but
+     it is internally split in text (upper half) and images (lower half)";
+     then: "Just make the img/txt for the embedded progress, leave the rest
+     as it is, just make the numbers consistent"). A collection whose
+     records carry figures (web._figures_view) has both; its image line reads
+     done / total · share as the text line does. #}
+  {% set fg = c.figures or none %}
+  {% set both = fg is not none %}
+  {% set fg_held = fg.held if both and fg.held is defined else none %}
   {% if c.fetched %}
   {# denominator = the ORIGIN's file count for this profile, recorded at
      pass start (engine LISTING_KEY) — fetch_files alone grows as the pass
      streams, so done==its total at every instant mid-pass #}
   {% set fetch_total = c.fetched.remote_total or c.fetched.total %}
-  {# the label is CONSTANT — "fetched ({what})", matching parsed/indexed/
-     embedded — and the COLOR is the state (one scheme for every stage
-     label): green done, orange in progress, grey idle/off. {what} says
-     what moves: data, compressed data, +extras. Details in Help. #}
-  {% set fetch_what = ('compressed data' if c.fetched.containers else 'data') + ('+extras' if c.fetched.has_extras else '') %}
+  {# the label is CONSTANT — "fetched", or "fetched (compressed)" for a
+     container source (operator, 2026-12-17: "fetched shall only show
+     "(compressed)" or nothing for normal data"); extras are counted apart in
+     the numbers, "(+ e/E)" — and the COLOR is the state (one scheme for every
+     stage label): green done, orange in progress, grey idle/off. Details in Help. #}
   {% set fetch_title = ('file count is archives, not documents. ' if c.fetched.containers else '') + 'green = complete, turquoise = running or scheduled, orange = on-demand only, grey = off/paused' %}
-  <div class="stage"><div class="lbl"><span title="{{ fetch_title }}"{% if c.fetched.complete %} style="color:var(--ok)"{% elif mode_fetches %} style="color:var(--brass)"{% else %} style="color:var(--muted)"{% endif %}>{{ c.fetched.label or 'fetched (' ~ fetch_what ~ ')' }}</span>
+  {% set fetch_color = 'var(--ok)' if c.fetched.complete else ('var(--brass)' if mode_fetches else 'var(--muted)') %}
+  <div class="stage"><div class="lbl"><span title="{{ fetch_title }}" style="color:{{ fetch_color }}">{{ c.fetched.label or ('fetched (compressed)' if c.fetched.containers else 'fetched') }}</span>
       <span{% if c.fetched.docs_total %} title="documents (files)"{% endif %}>{% if c.fetched.no_snapshot %}{{ c.fetched.done|num }} — {{ c.fetched.source }} holds no snapshot yet{% elif c.fetched.counting %}counting…{% elif c.fetched.docs_total %}{{ (c.fetched.docs_done or 0)|num }} / {{ c.fetched.docs_total|num }}{{ (c.fetched.docs_done or 0)|share(c.fetched.docs_total) }} ({{ c.fetched.done|num }}/{{ fetch_total|num }}){% else %}{{ c.fetched.done|num }} / {{ fetch_total|num }}{{ c.fetched.done|share(fetch_total) }}{% endif %}{% if c.fetched.records %} <span title="the objects of {{ c.fetched.source }} with a picture; an object without one is not described">({{ c.fetched.records|num }} objects)</span>{% endif %}{% if c.fetched.has_extras %} <span title="extra formats — local only">(+ {{ c.fetched.extra_done|num }}/{{ c.fetched.extra_total|num }})</span>{% endif %}{% if c.stage_etas.fetch and not readonly %} <span style="color:var(--brass)" title="{{ c.stage_eta_why.fetch }}">({{ c.stage_etas.fetch }}{% if c.stage_eta_why.fetch and c.stage_eta_why.fetch.startswith('+') %}, {{ c.stage_eta_why.fetch }}{% endif %})</span>{% endif %}</span></div>
     {# a fetch under 1 % (the Louvre's 1,836 of 501,032, 2026-12-12: "not
        showing the fetch bar") still draws: a started fetch is never an empty spine #}
@@ -114,29 +127,28 @@
   {% elif c.embed_mode == 'off' %}{% set dense_color = 'var(--muted)' %}
   {% elif c.embed_mode == 'lazy' %}{% set dense_color = 'var(--amber)' %}
   {% else %}{% set dense_color = 'var(--brass)' if worker_state == 'running' else 'var(--muted)' %}{% endif %}
+  {# THE FIGURES (operator, 2026-12-17): the image vectors held against what
+     the last figures pass counted the parts name, dated by that pass — the
+     dense stage's second line and its bar's lower half, where the records
+     carry figures. In sight the numbers alone, as the text line; why a count
+     is missing, and what would supply it, in the tooltip (RULE 2): without a
+     figures side nothing is embedded, against the images the snapshot holds. #}
+  {% if both %}
+  {% set fg_side = fg.side is not defined or fg.side %}
+  {% set fg_w = ((100*fg.done/fg.target)|round(1)) if fg_side and fg.target and fg.done is not none else 0 %}
+  {% set fg_color = ('var(--ok)' if fg.target and fg.done is not none and fg.done >= fg.target else 'var(--brass)') if fg_side else 'var(--brass)' %}
+  {% set fg_title = (('pictures embedded' ~ (' — the target counted by the last figures pass' if fg.counted_at else '; the target is counted by the first figures pass') ~ (('; ' ~ (fg_held|num) ~ ' distinct images in the latest snapshot') if fg_held is not none else '') ~ (('; ' ~ (fg.faulted|num) ~ ' could not be prepared') if fg.faulted else '')) if fg_side else (fg.why ~ ('; against the distinct images the latest snapshot holds' if fg_held is not none else '; the images held are counted by the next snapshot'))) %}
+  {% endif %}
   {# IN SIGHT, THE NUMBERS ALONE (operator, 2026-11-11: "just show
      'embedded' (in one row) and '29.640.094 / 44.266.030 · 67,0 %', then in
      another row the ETA with best/current"): how old the count is and the
      earlier versions still searched are the label's and the bar's tooltips #}
-  <div class="stage"><div class="lbl"><span title="{{ stage_title }}{% if c.counts_age is defined and c.counts_age > 120 %} — counted {{ (c.counts_age / 60)|round|int }} min ago, recounted every {{ ((c.counts_every or 120) / 60)|round|int }} min{% endif %}" style="color:{{ dense_color }}">{{ dense_label }}</span><span>{{ c.embed_done|num }} / {{ dense_target|num }}{{ c.embed_done|share(dense_target) }}</span></div>
-    <div class="spine"><span style="width:{{ dense_w }}%;background:var(--lapis)"></span>{% if dense_old %}<span data-superseded-bar="embed" data-superseded="{{ dense_old }}" title="{{ dense_old|num }} earlier version{{ '' if dense_old == 1 else 's' }}: the text changed; the earlier vectors stay in the table, and are searched, until it is embedded again" style="width:{{ dense_old_w }}%;background:var(--lapis-light)"></span>{% endif %}</div>
+  <div class="stage"{% if both %} data-figures{% if not fg_side %} data-figures-side="none"{% endif %}{% endif %}><div class="lbl"><span title="{{ stage_title }}{% if c.counts_age is defined and c.counts_age > 120 %} — counted {{ (c.counts_age / 60)|round|int }} min ago, recounted every {{ ((c.counts_every or 120) / 60)|round|int }} min{% endif %}" style="color:{{ dense_color }}">{{ 'txt ' if both }}{{ dense_label }}</span><span>{{ c.embed_done|num }} / {{ dense_target|num }}{{ c.embed_done|share(dense_target) }}</span></div>
+    {% if both %}<div class="lbl" data-img="embedded"><span title="{{ fg_title }}" style="color:{{ fg_color }}">img embedded</span><span title="{{ fg_title }}">{% if not fg_side %}0 / {% if fg_held is not none %}{{ fg_held|num }}{{ 0|share(fg_held) }}{% else %}not counted yet{% endif %}{% elif fg.done is none %}being written{% elif fg.target is none %}{{ fg.done|num }} / not counted yet{% else %}{{ fg.done|num }} / {{ fg.target|num }}{{ fg.done|share(fg.target) }}{% endif %}</span></div>{% endif %}
+    <div class="spine{{ ' split' if both }}">{% if both %}<div class="half">{% endif %}<span style="width:{{ dense_w }}%;background:var(--lapis)"></span>{% if dense_old %}<span data-superseded-bar="embed" data-superseded="{{ dense_old }}" title="{{ dense_old|num }} earlier version{{ '' if dense_old == 1 else 's' }}: the text changed; the earlier vectors stay in the table, and are searched, until it is embedded again" style="width:{{ dense_old_w }}%;background:var(--lapis-light)"></span>{% endif %}{% if both %}</div><div class="half" data-img-bar="embedded"><span style="width:{{ fg_w }}%;background:var(--lapis)"></span></div>{% endif %}</div>
     {% if c.embed_eta and not readonly %}
     {# best: the work left at the whole card (documents a card-second, the
        card record's last 3 h); current: at the rate measured now #}
     <div class="lbl" data-eta="embed" style="margin:3px 0 0"><span>ETA</span><span style="color:var(--brass)">{% if c.embed_eta.best %}<span data-eta-best title="the work left at 100 % of the card: its documents a card-second, measured over the last 3 h">best {{ c.embed_eta.best }}</span>{% endif %}{% if c.embed_eta.best and c.embed_eta.current %} · {% endif %}{% if c.embed_eta.current %}<span data-eta-current title="{{ c.embed_eta.current_why or '' }}">current {{ c.embed_eta.current }}{% if c.embed_eta.rate %} <span data-eta-rate title="the rate measured now">({{ c.embed_eta.rate }})</span>{% endif %}</span>{% endif %}</span></div>
     {% endif %}
   </div>
-  {# THE FIGURES (operator, 2026-12-17): the image vectors held against what
-     the last figures pass counted the parts name, dated by that pass #}
-  {% if c.figures %}{% set fg = c.figures %}
-  {% if fg.side is not defined or fg.side %}
-  {% set fg_w = ((100*fg.done/fg.target)|round(1)) if fg.target and fg.done is not none else 0 %}
-  <div class="stage" data-figures><div class="lbl"><span title="pictures embedded{% if fg.counted_at %} — the target counted by the last figures pass{% endif %}{% if fg.held is not none and fg.held is defined %}; {{ fg.held|num }} distinct images in the latest snapshot{% endif %}{% if fg.faulted %}; {{ fg.faulted|num }} could not be prepared{% endif %}" style="color:{{ 'var(--ok)' if fg.target and fg.done is not none and fg.done >= fg.target else 'var(--brass)' }}">images embedded</span><span>{% if fg.done is none %}being written{% elif fg.target is none %}{{ fg.done|num }} — not counted yet: the first figures pass counts them{% else %}{{ fg.done|num }} / {{ fg.target|num }}{{ fg.done|share(fg.target) }}{% endif %}</span></div>
-    <div class="spine"><span style="width:{{ fg_w }}%;background:var(--lapis)"></span></div>
-  </div>
-  {% else %}
-  <div class="stage" data-figures data-figures-side="none"><div class="lbl"><span title="{{ fg.why }}" style="color:var(--brass)">images embedded</span><span>0{% if fg.held is not none %} / {{ fg.held|num }} images held{% else %} — images held not counted yet: the next snapshot counts them{% endif %}: {{ fg.why }}</span></div>
-    <div class="spine"><span style="width:0%;background:var(--lapis)"></span></div>
-  </div>
-  {% endif %}
-  {% endif %}

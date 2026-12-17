@@ -26,14 +26,14 @@ def _render(c) -> str:
 def test_a_figures_side_draws_its_row_held_against_the_counted_target():
     html = _render(_card(figures={"done": 571, "target": 186775, "faulted": 0,
                                   "counted_at": 1.0}))
-    assert "data-figures" in html and "images embedded" in html
+    assert "data-figures" in html and "img embedded" in html
     assert "571" in html and "186" in html
 
 
 def test_before_any_pass_counted_the_row_says_so_in_plain_words():
     html = _render(_card(figures={"done": 12, "target": None, "faulted": 0,
                                   "counted_at": None}))
-    assert "images embedded" in html and "not counted yet" in html
+    assert "img embedded" in html and "not counted yet" in html
 
 
 def test_a_collection_without_figures_draws_no_row():
@@ -93,7 +93,7 @@ def test_every_collection_whose_records_carry_figures_has_the_row(tmp_path, monk
     v = web._figures_view(gutenberg)
     assert "no image side" in v["why"] and default_space.NAME in v["why"]
     html = _render(_card(figures=v))
-    assert "not counted yet: the next snapshot counts them" in html
+    assert "0 / not counted yet" in html and "counted by the next snapshot" in html
 
 
 def test_a_snapshot_of_a_collection_with_figures_counts_its_images(tmp_path):

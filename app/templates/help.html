@@ -997,16 +997,20 @@ rerank_model = "…"             # REQUIRED with the block: the body's model</pr
   </p>
   <p class="note">
     <b>Reading the stage labels.</b> Every stage label on a Library card —
-    <i>fetched (data)</i>, <i>parsed (rdf)</i>, <i>indexed (lexical)</i>,
-    <i>embedded / pre-embedded (dense)</i>, <i>fetched (vectors)</i> —
+    <i>fetched</i>, <i>parsed</i>, <i>indexed</i>,
+    <i>embedded / pre-embedded</i>, <i>fetched (vectors)</i> —
     keeps a constant name and speaks its state through one color scheme:
     <b>green</b> completed; <b>turquoise</b> (the collection-name accent)
     running or in the scheduling pool — the worker is on it or will reach
     it on its own; <b>orange</b> runs only on-demand (a query triggers
-    it); <b>grey</b> off or paused. For the fetch row,
-    <i>compressed data</i> replaces <i>data</i> for container sources and
-    <i>+extras</i> is appended when extra formats are opted in; the
+    it); <b>grey</b> off or paused. The fetch row reads
+    <i>fetched (compressed)</i> for container sources and <i>fetched</i>
+    otherwise; extra formats are counted apart in its numbers; the
     denominator is what the origin's listing held at pass start. A
+    collection whose records carry images shows two lines under
+    <i>embedded</i>, <i>txt embedded</i> above and <i>img embedded</i>
+    below, and its bar is split the same way: text vectors in its upper
+    half, image vectors in its lower half, each read done / total. A
     collection that also carries a pre-embedded vector archive shows it as
     a light-green <b>sub-box</b> with its own <i>fetched (vectors)</i> and
     <i>pre-embedded (dense)</i> rows (the latter over the archive's
@@ -1023,7 +1027,7 @@ rerank_model = "…"             # REQUIRED with the block: the body's model</pr
     book); the plain parenthesized pair is the underlying <b>files</b>
     (gutenberg: text + RDF metadata, so roughly two per book). Container
     sources cannot know document counts before unpacking, so their single
-    pair counts archives and the card says <i>compressed containers</i>.
+    pair counts archives and the card says <i>fetched (compressed)</i>.
     The <code>(+ …)</code> pair appears only with extras opted in and
     counts the extra-format files, kept apart precisely because they are
     not Louise data.
