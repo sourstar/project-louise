@@ -121,6 +121,8 @@ def test_a_held_file_whose_new_version_fails_waits_and_stays_pending(con):
 
 def test_the_selection_counts_a_waiting_file_and_does_not_try_it():
     src = open(engine.__file__, encoding="utf-8").read()
-    assert "waiting = {f.rel_path for f in files if f.rel_path in pending and _backing_off(con, spec, f)}" in src
+    # one ordered walk since 2026-12-17 (tests/acquire/test_pending_walk.py: the same answers)
+    assert "pending, waiting = _pending_and_waiting(con, spec, files)" in src
+    assert "if now < int(updated_at or 0) + retry_wait_s(int(retries)):" in src
     assert "pending -= waiting" in src
     assert '"waiting": len(waiting)' in src and '"waiting": 0' in src

@@ -26,6 +26,10 @@ def _setup(tmp_path, monkeypatch, years):
     _statement(base / "datadump-it", "it")
     _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
     eurlex_dump._stamp(corpus, {"it": CREATED})
+    # the NO-YEAR window (cellar.NO_YEAR, F2) known whole now, empty: the
+    # windows these tests list are the years they name
+    cellar_listing.keep(URL,
+                        cellar.NO_YEAR, ("it",), 0, None, [], force=True, at=time.time())
     due = [RemoteFile(rel_path=cellar.rel_path("it", f"3{y}R0001"), mtime=None,
                       remote=cellar.encode(f"3{y}R0001", "it")) for y in years]
     return base, corpus, due

@@ -5549,7 +5549,14 @@ def collection_share(name: str, body: ShareBody):
     publishes nothing; the Library asked before sending (2026-10-19)."""
     # an OFFLINE (or locked) collection too: offline still seeds as `share`
     # says (07 §7.8, Q3), and the Archive tab's card has the box (2026-12-17)
-    collection = _held_or_404(name)
+    # an OFFLINE collection too (operator, 2026-12-17: "Boxed collections can
+    # be seeded or not, it shall be selectable in the archive tab"); a LOCKED
+    # one is refused as before
+    off = collections_mod.locked_by_name(name)
+    if off is not None and collections_mod.is_offline_collection(off) and not off.locked:
+        collection = off
+    else:
+        collection = _held_or_404(name)
     # an annotations collection embeds nothing: no [encoder], no embed mode
     # (02 §2.10) — the rewrite carries neither, as its file never had them
     annotations = collections_mod.is_annotations(collection)

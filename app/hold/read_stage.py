@@ -563,16 +563,17 @@ class ReadProducer:
             s["waiting_list"] = [e for e in s.get("waiting_list") or []
                                  if (e["uid"], e["figure"]) != key]
 
-    def _fault(self, unit: Unit, text: str) -> None:
+    def _fault(self, unit: Unit, text: str, *, fragment: dict | None = None) -> None:
         f = unit.fig
         entry = {"source": f.source_uid, "figure_sha256": f.figure_sha256, "snapshot": f.snapshot,
-                 "error": text, "at": _now()}
+                 "error": text, "at": _now(), **({"fragment": fragment} if fragment else {})}
         dsc.record_errors(read_run.errors_path(self.root, self.name), {dsc.figure_key(f): entry})
         self._faulted[dsc.figure_key(f)] = entry
         s = self._progress()
         s["errors"] = int(s.get("errors") or 0) + 1
         self._turn["faults"] += 1
-        self.log("warn", f"read fault {dsc.figure_key(f)}: {text}")
+        self.log("warn", f"read fault {dsc.figure_key(f)}: {text}"
+                 + (f" — {fragment['kind']}, {fragment['words']} words" if fragment else ""))
 
     def settle(self, unit: Unit, prep: Prep) -> None:
         s = self._progress()
@@ -629,7 +630,8 @@ class ReadProducer:
         if r.cut:
             # a fragment is not a reading (describer.read_batch's rule): a fault
             self._fault(unit, f"the reading stopped at the method's max_tokens "
-                              f"({int(self._method['decoding']['max_tokens'])}): a fragment, not written")
+                              f"({int(self._method['decoding']['max_tokens'])}): a fragment, not written",
+                        fragment=dsc.fragment_of(r.text))
             self._done(unit)
             return
         assert prep.prepared is not None

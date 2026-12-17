@@ -221,6 +221,34 @@ def test_a_reading_cut_at_max_tokens_is_a_fault_never_written(tmp_path):
     assert not list((tmp_path / "c").rglob("*.json"))
 
 
+def test_a_cut_reading_keeps_what_it_was_a_loop_or_a_long_description():
+    """The operator, 2026-12-17: "Check if the result is a long description or an error"."""
+    loop = d.fragment_of("A portrait. " + "The sitter wears a dark coat with a white collar. " * 40)
+    assert loop["looping"] and "loop" in loop["kind"] and len(loop["tail"]) == d.FRAGMENT_TAIL
+    long_ = d.fragment_of(" ".join(f"word{i}" for i in range(1500)))
+    assert not long_["looping"] and long_["words"] == 1500 and "long description" in long_["kind"]
+
+
+def test_a_cut_fault_records_its_fragment_and_only_reads_it_again(tmp_path):
+    cut = {"choices": [{"message": {"content": "The brushwork is loose and"}, "finish_reason": "length"}]}
+    answers = [cut]
+    f, _ = _fig()
+    errors = tmp_path / "errors.json"
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: answers[0]))
+    d.read_batch(tmp_path / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
+                 load_of=_load, errors_path=errors)
+    [entry] = d.read_errors(errors).values()
+    assert entry["fragment"]["words"] == 5 and not entry["fragment"]["looping"]
+    answers[0] = _answer("Whole.")
+    skipped = d.read_batch(tmp_path / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
+                           load_of=_load, errors_path=errors)
+    assert skipped.written == 0 and d.read_errors(errors)           # a fault stays out of a pass
+    again = d.read_batch(tmp_path / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
+                         load_of=_load, errors_path=errors, again=True)
+    assert again.written == 1 and d.read_errors(errors) == {}       # read, and its fault cleared
+
+
 def test_a_refusal_is_written_as_a_result(tmp_path):
     f, _ = _fig()
     desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(

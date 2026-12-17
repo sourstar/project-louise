@@ -647,7 +647,7 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     def flush() -> bool:
         r = dsc.read_batch(corpus_root, pending, describer, pin=m["config"], config_digest=digest,
                            load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get),
-                           errors_path=errors_path(root, name))
+                           errors_path=errors_path(root, name), again=only is not None)
         total.written += r.written
         total.carried += r.carried
         total.deferred += r.deferred
