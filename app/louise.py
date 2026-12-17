@@ -1157,7 +1157,7 @@ def cmd_collection_new(a) -> int:
             # the worker must not discover, fetch or embed for a collection
             # whose manifest, index and vectors are about to be carried in
             node_state.set_paused(interim, True, by=f"louise hold collection new --re-create {a.name} "
-                                                    f"(case F: paused until the swap)")
+                                                    f"{CASE_F_PAUSE}")
         # THE BUILD AREA (storage-tiering.md §8, operator 2026-11-07): the new
         # collection's vector table is built there, placed BEFORE its file
         # exists so no writer can have begun one elsewhere; it moves to the
@@ -2827,12 +2827,19 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         raise CodexError(f"swap: {a.name} holds {held.collection_id[:23]}…, neither the predecessor nor "
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
+    release = bool(kept.get("release_pause"))
     if name != a.name:
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
         except lock_mod.Held as e:
             raise _defer(f"{e}. Then run this again: it resumes at the swap") from None
         try:
+            # the rename carries the pause under its own `by`: whether it is
+            # case F's own is read BEFORE, and kept for a resumed swap
+            release = release or _paused_until_swap(name)
+            if release:
+                kept = {**kept, "release_pause": True}
+                run.record("swap", {**kept, "done": False})
             rename_mod.rename(root, name, a.name)
         finally:
             lk.release()
@@ -2846,6 +2853,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
     moved = _recreate_take_over(root, a.name, codex, say)
     if moved.get("interrupted"):
         return 130
+    if release:
+        _release_swap_pause(a.name, name, say)
     run.record("swap", {**kept, "done": True, "renamed": [name, a.name],
                         **({"vectors": {k: moved.get(k) for k in ("tier", "path", "rows", "freed")}}
                            if moved.get("moved") else {})})
@@ -2855,6 +2864,29 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         say(f"  the predecessor embedded {mode!r}; to embed so again: "
             f"louise hold config apply {a.name} --set embed={mode}")
     return 0
+
+
+#: the mark of case F's own pause, in its `by`: the swap ends that pause,
+#: and no other (an operator's own pause of the interim stands)
+CASE_F_PAUSE = "(case F: paused until the swap)"
+
+
+def _paused_until_swap(name: str) -> bool:
+    """Is `name` paused by case F's own pause, the one the swap ends?"""
+    from app import node_state
+    pause = node_state.pause_of(name)
+    return bool(pause and CASE_F_PAUSE in (pause.get("by") or ""))
+
+
+def _release_swap_pause(name: str, interim: str, say) -> None:
+    """Case F's pause, carried onto `name` by the rename, ended: it waited
+    for the swap, and the swap is done (München, 2026-12-17: met and louvre
+    kept it through `rename met.next -> met`, and the Met's fetch stopped)."""
+    from app import node_state
+    if name in node_state.paused_collections():
+        node_state.set_paused(name, False, by=f"re-create swap: {interim} is {name}, "
+                                              f"case F's pause ends")
+        say(f"  {name} resumed: the pause that waited for the swap ends with it")
 
 
 #: how long the swap waits for a paused predecessor's fetch to end (its
