@@ -1115,9 +1115,12 @@ def view(collection, con=None, *, mode: str | None = None, pause: Any = _READ,
                     embed_mode = None
             got = bounded(con, lance_dir=getattr(collection, "lance_dir", None))
             stages = {k: v for k, v in got.items() if isinstance(v, StageStatus)}
+            read = _read_row(collection, stages)            # before judging: her targets
             judged(stages, collection.name, collection=collection if gates else None, mode=mode,
                    pause=pause, embed_mode=embed_mode)
             out = {k: stages[k].to_json() for k in DOC_STAGES if k in stages}
+            if read is not None:
+                out["read"] = read
             for k, e in got.items():
                 if not isinstance(e, StageStatus):
                     out[k] = {"name": k, "state": BLOCKED,
@@ -1125,6 +1128,35 @@ def view(collection, con=None, *, mode: str | None = None, pause: Any = _READ,
             return {"counted_at": time.time(), "stages": out}
     except Exception as e:   # noqa: BLE001 — a show never raises for its status
         return {"stages": {}, "note": f"cannot be counted: {type(e).__name__}: {e}"}
+
+
+def _read_row(collection, stages: dict[str, "StageStatus"]) -> dict | None:
+    """A STEP-SISTER'S read, in the show as on her card (one status, 07 §7.3;
+    München, 2026-12-17: `hold collection show met-described` had no read
+    line and its targets were her own count, while the card's were her
+    source's 186,775 figures): RAGE's read row (app/rage/read_progress.py),
+    and every document stage's target raised to the figures she reads, as
+    `from_counts` does for the card. None for any other collection."""
+    codex = getattr(collection, "codex", None)
+    try:
+        from .hold import codex as cx
+        if codex is None or not cx.is_step(codex):
+            return None
+        from .ask import results as ask_results
+        from .rage import read_progress
+        rdf = stages.get("rdf")
+        row = read_progress.row(ask_results._root(), collection, int(getattr(rdf, "done", 0) or 0))
+    except Exception:   # noqa: BLE001 — a show never raises for its status
+        return None
+    if row is None:
+        return None
+    expected = int(row.get("expected") or 0)
+    if expected:
+        for k in DOC_STAGES:
+            if k in stages:
+                stages[k].target = max(stages[k].target or 0, expected)
+    return {"name": "read", "label": row.get("label"), "done": row.get("done"), "target": row.get("total"),
+            "objects": row.get("records"), "counting": row.get("counting"), "no_snapshot": row.get("no_snapshot")}
 
 
 class _nullcontext:
