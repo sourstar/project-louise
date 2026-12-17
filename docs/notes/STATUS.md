@@ -18,6 +18,45 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-17
+
+- **EUR-LEX'S COMPLETE LISTING: UNDATED FOR A MONTH, AND NEVER FINISHED (architecture; branch
+  `listing-dates`).** Found while explaining eurlex5-nemo-1024's 221 "changed" units of 1,820.
+  - **D4, no dates.** Virtuoso binds no `?modified` inside `OPTIONAL { {…} UNION {…} UNION {…} }`,
+    the form of 318e6cd8 (2026-11-19). Asked from the architecture container: 0 of 12,709 rows
+    dated (2005 sv, 1990 it, 2021 nl), the fingerprint's `max` unbound. München counted the node's
+    kept windows: every window up to 11-19 dated (240,776 rows), every window from 11-26 undated
+    (1,473,066 rows), no mixed day. So it never bound: our regression, not Cellar's change. For a
+    month a held window was judged by its count alone and no changed unit was seen. MAX over three
+    plain OPTIONALs is wrong too (28 of 30 sampled units). Fixed: a plain UNION with a fourth branch
+    `NO_DATE` (1000-01-01, read as no date), 30 of 30 right; the fingerprint's max equal to its
+    pages' on four windows (0.7-3.0 s). Through the code, live: 2005 sv 4,285 of 4,285 dated (8.5 s),
+    2021 nl 3,065 of 3,065 (4.7 s). `cellar_listing.SHAPE` is bumped: every kept window is listed
+    once again.
+  - **D1, Cellar's 202.** "202 to the 1958 page at offset 0 (hu): b''" was not an episode: the pass
+    failed, logged as an error, and was not re-asked until the next discovery. Now it is retried, and
+    after the attempts it is an episode.
+  - **D2, one window ended the pass.** The complete listing went one year at a time, 24 languages a
+    window, in sequence. One window's episode threw the whole pass away. On 12-16: a 500 to the 1968
+    page at offset 10000 (18:43Z), then the 202 (18:52Z). No complete pass had finished since the Data
+    Dump (fetch_files: 282 rows). Now:
+    - a window is one language;
+    - windows run at most `LISTING_SLOTS` at once, on the endpoint's slots, in the listing's order;
+    - a window's episode is said and left to the next pass;
+    - a pass where no window answered is the origin's episode.
+    - Measured at four languages: a page answered 500, four times of four. At one language, 2-9 s.
+    - The no-year window (F2, prepare's alone until now) is in the complete listing too: 16-17 works a
+      language, 12-19 s.
+  - **D2 SHIPS ONLY WITH D4.** With every unit undated, a complete pass would re-ask every held unit's
+    tree: an undated mtime skips TreeUnits.fetch's "held ≥ listing date" shortcut.
+  - **D3, docs.** The Data Dump's MTD trees lag its `created`. sv 32005R1967, held against live: every
+    item identical; only tree.json differs (expression and XHTML dates 2026-02-03, one sameAs, an NBSP
+    in the title, build_info "manual loading SDCC-2325"). 61 of 64 examined are dated 2025-10..2026-02.
+    These are Cellar's re-ingestions, not a builder defect. The claim that the dump's unit is "byte for
+    byte the one Cellar serves" is corrected in source.py, `fetch_unit_from_tree` and eurlex_dump.py.
+    The bulk tree's own date against the listing's (`_bulk_tree`) is the guarantee, never `created`.
+    The dated complete listing refetches these 221.
+
 ### 2026-12-15
 
 - **DECIDED (operator, via München): Wikipedia's rebuild drops a declined article's vectors where keeping them
