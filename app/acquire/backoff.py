@@ -48,6 +48,9 @@ remain ours.
 from __future__ import annotations
 
 import email.utils
+import contextlib
+import contextvars
+import logging
 import random
 import time
 from dataclasses import dataclass
@@ -156,6 +159,48 @@ def _sleep_stop_aware(seconds: float, stop, sleep: Callable[[float], None]) -> N
         left -= step
 
 
+# ---- a per-unit deadline (records-vs-origin's re-fetch) ------------------------------------
+
+#: THE UNIT'S DEADLINE (architecture, 2026-12-17, after records-vs-origin sat
+#: ~25 min on one EUR-Lex unit, twice: each try was bounded, the retries and
+#: a trickling body were not). A caller that must not wait without a bound on
+#: one unit — the check's re-fetch (unit_origin) — binds it; every Retry and
+#: every body loop under it stops at it. Acquisition binds none: unchanged.
+_DEADLINE: "contextvars.ContextVar[tuple[float, str] | None]" = contextvars.ContextVar(
+    "louise_backoff_deadline", default=None)
+_log = logging.getLogger("louise.backoff")
+
+
+class DeadlinePassed(TransportError):
+    """The unit's deadline passed: read as UNREACHABLE by its caller, its
+    reason said — never retried here."""
+
+
+@contextlib.contextmanager
+def deadline(seconds: float, what: str, *, clock: Callable[[], float] | None = None):
+    """`with deadline(120, "the unit 32004R0001 (it)"):` — every request under it
+    stops once `seconds` have passed (DeadlinePassed)."""
+    clock = clock or time.monotonic
+    token = _DEADLINE.set((clock() + float(seconds), f"{what}: its bound of {seconds:.0f} s passed"))
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+def check_deadline(clock: Callable[[], float] | None = None) -> None:
+    """Raise DeadlinePassed where the bound deadline has passed; nothing
+    where none is bound."""
+    d = _DEADLINE.get()
+    if d is not None and (clock or time.monotonic)() >= d[0]:
+        raise DeadlinePassed(f"connection timed out: {d[1]}")
+
+
+def deadline_left(clock: Callable[[], float] | None = None) -> float | None:
+    d = _DEADLINE.get()
+    return None if d is None else max(0.0, d[0] - (clock or time.monotonic)())
+
+
 class Retry:
     """The loop every acquisition request runs:
 
@@ -202,8 +247,10 @@ class Retry:
 
     def __iter__(self) -> Iterator[int]:
         for k in range(self.policy.attempts):
+            check_deadline()                    # a bound unit's deadline: no further try
             if k:
                 self._wait(k)
+                check_deadline()
             self._attempt = k
             self._t0 = self.clock()
             yield k
@@ -224,6 +271,10 @@ class Retry:
                                     draw=self.draw)
         if cool and self.manager is not None and self.key:
             self.manager.cool_down(self.key, self._next, f"{self.what}: {reason}")
+        # ONE LINE A RETRY (architecture, 2026-12-17: a check sat 25 min in
+        # retries nothing logged, read by py-spy as one long read)
+        _log.info("retry %d/%d of %s in %.0f s: %s", self._attempt + 1, self.policy.attempts,
+                  self.what, self._next, reason)
 
     def _wait(self, attempt: int) -> None:
         seconds = self._next if self._next is not None else wait_s(attempt, self.policy, draw=self.draw)
@@ -232,6 +283,9 @@ class Retry:
             raise Deferred(f"connection timed out: {self.what}: {self.last}; the origin's wait "
                            f"({seconds:.0f} s) is longer than a round holds a thread, deferred "
                            f"to the next round") from self.cause
+        left = deadline_left()
+        if left is not None:
+            seconds = min(seconds, left)        # never waits past a bound unit's deadline
         _sleep_stop_aware(seconds, self.stop, self.sleep)
 
     def give_up(self, prefix: str = "") -> None:
