@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -198,6 +199,55 @@ def _copy(src: Path, dst: Path, root: str) -> str:
     return "copied"
 
 
+#: SHARD PARTS COPIED AT ONCE (München, 2026-12-17: gutenberg-nemo's re-create
+#: seeded 104 GB one part at a time at ~33 MB/s, tank's four raidz1 HDDs at
+#: ~55 % busy — 12–21 MB/s read each, block cloning working, 422G cloned —
+#: so a single stream of copy-then-verify left the pool idle half the time).
+#: Threads, not processes: each copy is `cp` and a read of its bytes, I/O
+#: that releases the GIL. Bounded by the node profile's `parallel.processes()`
+#: (the suite pins it to 1, which keeps every caller serial there).
+SEED_COPIES = 4
+
+
+def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
+                copies: int | None = None) -> None:
+    """Run the part copies `jobs` (each `_copy`, returning "copied" or
+    "present") up to `copies` at a time, counting their outcomes.
+
+    A stop (SIGTERM raises KeyboardInterrupt in the main thread, louise.py
+    `_stopped`) or a refusal cancels the copies not started; those in flight
+    finish whole — each is a hidden tmp renamed into place only once its root
+    matches — so a stop loses nothing and a resume finds them "present"
+    (invariant 2). The first failure in the parts' order is the one raised.
+
+    THE STANDARD: `concurrent.futures.ThreadPoolExecutor` with
+    `shutdown(cancel_futures=True)`; the house pattern is `forget.stores_under`."""
+    from concurrent.futures import ThreadPoolExecutor
+    from app import parallel
+    if not jobs:
+        return
+    n = max(1, min(int(copies or SEED_COPIES), parallel.processes(), len(jobs)))
+    if n == 1:
+        for job in jobs:
+            counts[job()] += 1
+        return
+    pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="seed-copy")
+    try:
+        futures = [pool.submit(job) for job in jobs]
+        for f in futures:
+            counts[f.result()] += 1
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _copy_unlisted(src: Path, dst: Path) -> str:
+    """A held figures container no snapshot lists: the source's own root,
+    read before the copy — it has no published root to hold it to, and its
+    copy must give back the same bytes."""
+    from . import shard as shard_mod
+    return _copy(src, dst, shard_mod.file_root(src)[0])
+
+
 def _preflight(src_shard: Path, dst_shard: Path, parts: list[tuple[str, int, str]], what: str) -> None:
     """The bytes of the parts the target does not hold yet, against the free
     space on its SHARD's filesystem (app/file_copy.py): nothing is copied
@@ -322,12 +372,14 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0, "absent": 0}
     absent: list[str] = []
+    jobs: list[Callable[[], str]] = []
     for path, _bytes, part_root in parts_of(snap):
         if not (src_shard / path).is_file() and not (dst_shard / path).exists():
             counts["absent"] += 1
             absent.append(path)
             continue
-        counts[_copy(src_shard / path, dst_shard / path, part_root)] += 1
+        jobs.append(partial(_copy, src_shard / path, dst_shard / path, part_root))
+    _copy_parts(jobs, counts)
     log(f"[snapshot create] {to_name}: holds {snap.snapshot_id} already (fetched, signed by its creator); "
         f"seeded from {from_name} — {counts['copied']} copied, "
         f"{counts['present']} already in place, {counts['absent']} not held by {from_name}"
@@ -364,17 +416,14 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     src_shard, dst_shard = col.shard_dir_of(root, from_name), col.shard_dir_of(root, to_name)
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0}
-    for path, _bytes, part_root in parts_of(snap):
-        counts[_copy(src_shard / path, dst_shard / path, part_root)] += 1
+    _copy_parts([partial(_copy, src_shard / path, dst_shard / path, part_root)
+                 for path, _bytes, part_root in parts_of(snap)], counts)
     held = unlisted_figures(src_shard, snap)
     if held:
         _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
                    f"carrying {from_name}'s held figures containers to {to_name}")
-        for path, _bytes in held:
-            from . import shard as shard_mod
-            # the source's own root, read before the copy: a container no snapshot lists has no
-            # published root to hold it to, and its copy must give back the same bytes
-            counts[_copy(src_shard / path, dst_shard / path, shard_mod.file_root(src_shard / path)[0])] += 1
+        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path)
+                     for path, _bytes in held], counts)
 
     db = _write_build_db(root / from_name / rec.STATE / rec.BUILD / pack_build.BUILD_DIR
                          / pack_build.BUILD_DB,
