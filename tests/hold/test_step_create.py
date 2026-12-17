@@ -205,6 +205,18 @@ def test_the_mets_prompt_is_the_platforms_text_until_the_test_names_another():
     assert sc.describe_prompt("met") == sc.defaults()["prompt"]
 
 
+def test_writing_is_named_never_read():
+    """The operator, 2026-12-17: "In general, in the description just mention
+    that there is an inscription, without deciphering it. The reliability is
+    too low." Both prompts, the description's and its correction's."""
+    d = sc.defaults()
+    for text in (d["prompt"], d["check"]["prompt"]):
+        assert "do not read" in text.lower() or "not read, quote or decipher" in text.lower()
+        assert "quoted exactly" not in text and "Quote an inscription" not in text
+    assert "do not name its script or language" in d["prompt"]
+    assert "unless it is written in the image" not in d["prompt"]
+
+
 def test_the_operators_prompt_file_is_its_text_and_an_empty_or_unreadable_one_is_refused(tmp_path):
     f = tmp_path / "p.txt"
     f.write_text("Describe the figure.\n", encoding="utf-8")
