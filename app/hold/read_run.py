@@ -519,7 +519,7 @@ def only_list(root: Path, name: str, text: str) -> frozenset[str]:
     """`only_uids` for her source: its plugin's `source_id` names a bare id's
     records (the Met's `met`)."""
     from app.collections import PLUGIN_REGISTRY
-    source = col.name_of(root, col.read(root, name).step_of["collection_id"])
+    source = col.step_source(root, col.read(root, name))
     plugin_name = getattr(col.read(root, source), "plugin", None)
     plugin = PLUGIN_REGISTRY.get(plugin_name)
     return only_uids(text, str(getattr(plugin, "source_id", None) or plugin_name))

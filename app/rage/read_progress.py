@@ -56,7 +56,7 @@ def row(root, collection, described: int) -> dict[str, Any] | None:
     try:
         if codex is None or not cx.is_step(codex):
             return None
-        source = col.name_of(root, codex.step_of["collection_id"])
+        source = col.step_source(root, codex)
         ids = seed.snapshot_ids(root, source)
     except Exception:  # noqa: BLE001 — unreadable, or her source not held: no row
         return None

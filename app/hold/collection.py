@@ -420,6 +420,30 @@ def name_of(root: Path, ref: str, *, exact: bool = False) -> str:
     return resolve(root, ref, exact=exact)[0]
 
 
+def step_source(root: Path, codex: Codex) -> str:
+    """The local name of a step-sister's SOURCE (02 §2.7, `step_of`): the
+    collection holding `step_of.collection_id`, else the one holding its
+    records BY A CARRY (`carry.records_twin_of`, 02 §2.4 A1f) — a source
+    re-created (case F: a new engine, a new collection_id, the same records
+    byte for byte) is still her source, as an annotations collection's
+    claims follow their target's records twin. 2026-12-17: the Met
+    re-created, met-described's card lost her figures row and her read stage
+    its source, both resolving the old id alone. Her Codex is never
+    rewritten for it (`step_of` is inside her collection_id). Raises
+    CodexError when neither is held here."""
+    from . import carry
+    src_id = codex.step_of["collection_id"]
+    try:
+        return name_of(root, src_id)
+    except CodexError:
+        pass
+    twins = sorted(n for n, _ in _held(root) if carry.records_twin_of(root / n / "state") == src_id)
+    if twins:
+        return twins[0]
+    raise CodexError(f"her source {src_id} is held here under no name, and no collection holds its "
+                     f"records by a carry")
+
+
 def where_now(root: Path, name: str, collection_id: str) -> str | None:
     """The local name that holds `collection_id` NOW: `name` while it still
     does, the name it was renamed to, or None when it is held under none.
