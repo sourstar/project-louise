@@ -237,8 +237,11 @@ def test_the_listing_says_each_window(mock):
     spec = _spec(mock)
     list(cellar.listing(spec.endpoints[0], spec, Filter(include=("lang=fr/*",)), years=range(2016, 2018),
                         say=said.append))
-    assert [m.split(":")[1].split("(")[0].strip() for m in said] == ["listed 2016", "listed 2017"]
-    assert all(" units in " in m for m in said)
+    assert [m.split(":")[1].split("(")[0].strip() for m in said] == ["listed 2016", "listed 2017",
+                                                                       "the complete listing"]
+    assert all(" units in " in m for m in said[:2])
+    assert said[-1] == said[-1].split(";")[0], "no window left out"
+    assert "2 of 2 window(s)" in said[-1]
 
 
 @pytest.mark.parametrize("text, episode", [
