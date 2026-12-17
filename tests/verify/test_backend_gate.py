@@ -196,7 +196,7 @@ def _cli_collection(tmp_path, monkeypatch, version: int, embed=True):
     c = SimpleNamespace(name="test", manifest_path=tmp_path / "manifest.db",
                         embed=object() if embed else None,
                         codex=SimpleNamespace(version=version))
-    monkeypatch.setattr(col, "resolve", lambda root, ref: ("test", c.codex))
+    monkeypatch.setattr(col, "resolve", lambda root, ref, **_kw: ("test", c.codex))
     monkeypatch.setattr(collections_mod, "by_name", lambda name: c)
     monkeypatch.setattr(collections_mod, "recipe_for",
                         lambda _c: SimpleNamespace(url="http://enc", api="openai", model="m"))
