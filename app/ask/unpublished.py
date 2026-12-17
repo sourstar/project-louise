@@ -51,6 +51,22 @@ def _row(collection, uid: str):
         con.close()
 
 
+def _mark_stamp(path: str) -> str:
+    from app.rage import degraded
+    try:
+        st = degraded.path_of(Path(path)).stat()
+    except OSError:
+        return "-"
+    return f"{st.st_size}.{st.st_mtime_ns}"
+
+
+def withheld_in(rec: dict[str, Any] | None) -> bool:
+    """Whether a published record names a picture its rule withheld
+    (`origin_gaps` "not-admitted"): one this node may hold since — the
+    Louvre's rule 2 (operator, 2026-12-17) holds every picture for local use."""
+    return any(str(g.get("why")) == "not-admitted" for g in (rec or {}).get("origin_gaps") or [])
+
+
 def record(collection, uid: str) -> dict[str, Any] | None:
     """The record this node holds for `uid`, parsed from its origin unit, in
     the record line's shape for what a hit shows (`uid`, `native_id`,
@@ -65,7 +81,10 @@ def record(collection, uid: str) -> dict[str, Any] | None:
         return None
     if row is None or not row["path"]:
         return None
-    key = (str(collection.name), uid, str(row["txt_hash"] or row["path"]))
+    # the unit's mark too: pictures landed later change the parse, not the
+    # notice's bytes. A stamp of a DERIVED cache, whose stale hit is harmless
+    # (CLAUDE.md, the content-identity rule)
+    key = (str(collection.name), uid, f'{row["txt_hash"] or row["path"]}|{_mark_stamp(row["path"])}')
     with _lock:
         if key in _cache:
             _cache.move_to_end(key)
