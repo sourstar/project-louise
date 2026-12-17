@@ -166,6 +166,7 @@
       <label class="check" title="serve this collection's records and the embeddings held here as bundles (04 §4.3); all p2p needs it. Unchecked: nothing new is served, the transfers under way finish first">
         <input type="checkbox" {{ 'checked' if c.share }}
                onchange="setShare('{{ c.name }}', this.checked, '{{ c.embed_mode_file or '' }}')">share</label>
+      {% if c.share_not_served %}<span class="badge err" data-share-not-served title="{{ c.share_not_served }}">not served</span>{% endif %}
       {% endif %}
     </div>
     {% endif %}
