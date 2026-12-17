@@ -704,7 +704,11 @@ def _default_space(recipe: dict, *, say) -> bool:
     note = default_space.apply(recipe)
     if note is not None:
         say(note)
-    return note is not None
+        return True
+    side = default_space.add_figures(recipe)     # its own space: the figures side by default
+    if side is not None:
+        say(side)
+    return False
 
 
 def _default_engine(space: dict, encoder: str, api: str, model: str) -> None:
@@ -7394,6 +7398,8 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    if getattr(codex.space, "figures", None) is None and a.dry_run:
+        return _figures_count_only(a, name, codex)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
     if not hold_runs.applies(codex):
         raise CodexError(f"{name}: a figure is written only from an answer whose run was "
@@ -7507,6 +7513,28 @@ def cmd_figures_embed(a) -> int:
         print("  interrupted between requests; what was answered was written and a re-run "
               "continues (07 §7.7)", file=sys.stderr)
         return 130
+    return 0
+
+
+def _figures_count_only(a, name: str, codex) -> int:
+    """`hold figures embed --dry-run` where the space has no figures side:
+    nothing could be embedded, so the images the latest snapshot holds are
+    counted for the card (`figure_embed.write_held`) and the reason said —
+    the card's row for a collection made before the figures side was the
+    default (operator, 2026-12-17). Exit 0; 2 where the records carry none."""
+    import time as _time
+
+    from app.hold import codex as codex_mod, figure_embed as fe
+    if int(getattr(codex, "record_line", None) or 1) < codex_mod.FIGURES_FROM_LINE:
+        raise CodexError(f"{name}: its records carry no figures (record_line "
+                         f"{getattr(codex, 'record_line', None) or 1}, 09 §9.3): nothing to count")
+    snapshot = _latest_snapshot(a.root, name, a.snapshot)
+    plates = fe.plates_of(snapshot)
+    if _figures_pass_is_whole(a, name, snapshot):
+        fe.write_held(a.root, name, plates=plates, snapshot_id=snapshot.snapshot_id, at=_time.time())
+    print(f"0 figure(s) would embed: {name}'s space has no figures side (09 §9.3 `space.figures`); "
+          f"it is re-created with one to embed them (docs/notes/figure-embeddings.md D7)")
+    print(f"  held        {plates} distinct image(s) in snapshot {snapshot.snapshot_id}")
     return 0
 
 

@@ -461,9 +461,12 @@ louise hold
                                                                        validated for the figures role (03 §3.3). Re-run, it asks for no figure already held
                                                                        at the same sha256; a changed figure is replaced, a vanished one dropped. A figure that
                                                                        does not decode is that figure's fault (`state/figure-faults.json`), skipped until it
-                                                                       changes; it never stalls the others. Refused (exit 2) where the space has no `figures`;
-                                                                       exit 3 on a deferral (no validated run); writes (added 2026-12-13,
-                                                                       docs/notes/figure-embeddings.md)
+                                                                       changes; it never stalls the others. Refused (exit 2) where the space has no `figures`,
+                                                                       but for --dry-run where the records carry figures: it counts the images the latest
+                                                                       snapshot holds for the card and says no side embeds them (exit 0; amended 2026-12-17:
+                                                                       every snapshot of such a collection counts them too, so every collection holding
+                                                                       images shows its images row); exit 3 on a deferral (no validated run); writes (added
+                                                                       2026-12-13, docs/notes/figure-embeddings.md)
   vectors     build <collection> [--shard <slice>/<n> | --delta ID]    embed; a signed bundle about every 15,000 chunks
               import <collection> (--bundle DIR | --archive ID [--retry] [--corpus DIR] [--shards …]) [--snapshot ID]
                      [--strict --allow KEY …] [--require-t3] [--budget] [--seed HEX]

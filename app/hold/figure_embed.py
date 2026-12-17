@@ -239,20 +239,55 @@ def write_progress(root: Path, name: str, *, target: int, faulted: int, at: floa
     (CLAUDE.md "A count travels with the time it was true"). Counting the
     target means reading every part's records, so the card never does it;
     the live side — the vectors held — is read when the card is drawn."""
+    _merge_progress(root, name, {"target": int(target), "faulted": int(faulted),
+                                 "counted_at": float(at)})
+
+
+def write_held(root: Path, name: str, *, plates: int, snapshot_id: str, at: float) -> None:
+    """The images a snapshot holds (09 §9.4 `figures`: DISTINCT plates), with
+    the snapshot and the time that count was true — written by every
+    snapshot of a collection whose records carry figures, figures side or
+    none (operator, 2026-12-17: "It must be an architectural requirement"),
+    so the card shows them without reading the snapshot."""
+    _merge_progress(root, name, {"held": {"plates": int(plates), "snapshot_id": str(snapshot_id),
+                                          "counted_at": float(at)}})
+
+
+def plates_of(snap) -> int:
+    """The distinct images a snapshot holds: its figures containers' counts."""
+    return sum(int(getattr(f, "figures", 0) or 0) for f in (getattr(snap, "figures", None) or ()))
+
+
+def _merge_progress(root: Path, name: str, update: dict[str, Any]) -> None:
     p = progress_path(root, name)
     p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        got = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = {}
+    got = {**(got if isinstance(got, dict) else {}), **update}
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"target": int(target), "faulted": int(faulted),
-                               "counted_at": float(at)}, sort_keys=True), encoding="utf-8")
+    tmp.write_text(json.dumps(got, sort_keys=True), encoding="utf-8")
     os.replace(tmp, p)
 
 
 def read_progress(root: Path, name: str) -> dict[str, Any] | None:
+    """The file as counted: `target` (an int, or None where no pass counted
+    yet) beside `held` (a dict, or None where no snapshot counted yet); None
+    where neither is."""
     try:
         got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(got, dict) or not isinstance(got.get("target"), int):
+    if not isinstance(got, dict):
+        return None
+    held = got.get("held")
+    held = held if isinstance(held, dict) and isinstance(held.get("plates"), int) else None
+    if not isinstance(got.get("target"), int):
+        got = {k: v for k, v in got.items() if k not in ("target", "faulted", "counted_at")}
+        got["target"] = None
+    got["held"] = held
+    if got["target"] is None and held is None:
         return None
     return got
 
