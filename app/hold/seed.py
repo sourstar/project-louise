@@ -356,6 +356,50 @@ def _stamp_record_dates(db: Path, plugin: str, dst_shard: Path, snap, *, always:
             f"first undated {undated or 'none'}")
 
 
+def seeded_snapshot_id(codex, src_id: str, staging: Path) -> tuple[str, str | None]:
+    """The id a seeded snapshot takes, and why where it is not its source's.
+
+    Its source's (09 §9.4: a FIRST snapshot takes the id it is given; a
+    carry names its predecessor's) — UNLESS the seeded records reach past
+    that period's record-date cutoff (06 §6.2), which a source snapshot made
+    before 2026-12-12 can: no build cut at the cutoff then, and gutenberg-
+    nemo's "2026-10", made mid-November, holds 121 books issued 2026-11-01..15
+    (München, 2026-12-17). Those records are what was held at an instant
+    after the cutoff, and 09 §9.4 names that snapshot since 2026-12-08: one
+    WITHIN the period that followed, `P.01`, whose cutoff is the instant it
+    was made ("every record held then belongs"). The id is the first such
+    period whose own cutoff the records do not pass — `2026-10.01` for
+    records newest 2026-11-15 — so it says what they are, never a closed
+    period they would claim whole. RULE 1 (amendment, 2026-12-17, recorded
+    at 09 §9.4): the predecessor's id would force a records build that
+    leaves those books out where the identical parts can be kept.
+
+    Where the staged build does not say how new its records are, or the
+    Codex has no per-record cutoff, the source's id stands and `snapshot
+    create` judges it in its own words."""
+    from . import records as rec, snapshot as sn
+    from app.pack import build as pack_build
+    want = rec.build_until(codex, src_id)
+    if want is None:
+        return src_id, None
+    newest, undated = pack_build.staged_newest(staging), pack_build.staged_undated(staging)
+    if newest is None or undated is None or (newest <= want and not undated):
+        return src_id, None
+    period = sn.period_of(src_id)
+    for _ in range(10_000):                       # bounded: a cutoff past `newest` is reached
+        nxt = sn.next_snapshot_id(period)
+        until = rec.build_until(codex, nxt)
+        if undated or until is None or newest <= until:
+            break
+        period = nxt
+    sid = sn.next_within_id(period)
+    past = f"its records reach {newest}" if newest > want else ""
+    none = f"it holds a record with no cutoff date ({undated})" if undated else ""
+    return sid, (f"{src_id} is cut at {want} and {' and '.join(x for x in (past, none) if x)}: they are "
+                 f"the records held at an instant after it, a snapshot within the period that followed "
+                 f"(09 §9.4)")
+
+
 def _write_build_db(src_db: Path, dst_db: Path, snap, *, plugin: str, dst_shard: Path) -> str:
     """The target's build database: the source's, as SQLite's backup copies
     it (plan, cursor, meta — a later `records build` of the target resumes
@@ -514,12 +558,16 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
                          / pack_build.BUILD_DB,
                          staging / pack_build.BUILD_DIR / pack_build.BUILD_DB, snap,
                          plugin=to.plugin, dst_shard=dst_shard)
+    sid, why = seeded_snapshot_id(to, snap.snapshot_id, staging)
     out = {"from": src.collection_id, "to": to.collection_id,
-           "snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
+           "snapshot_id": sid, "source_snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
            "parts": counts, "build_db": db}
+    if why:
+        out["snapshot_id_why"] = why
     log(f"[snapshot create] {to_name}: seeded from {from_name} {snap.snapshot_id} — "
         f"{counts['copied']} copied, "
-        f"{counts['present']} already in place; build database {db}")
+        f"{counts['present']} already in place; build database {db}"
+        + (f"; its snapshot is {sid}, not {snap.snapshot_id}: {why}" if why else ""))
     return out
 
 

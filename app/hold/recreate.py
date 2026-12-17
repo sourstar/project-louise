@@ -287,7 +287,10 @@ def seed_parts(root: Path, pred_name: str, name: str, *, now: str,
     from . import seed, snapshot as sn
     src = seed.latest_snapshot(root, pred_name)
     try:
-        mine = seed.latest_snapshot(root, name, src.snapshot_id)
+        # its own latest, whatever its id: a seeded snapshot takes its
+        # source's id, or `P.01` where the records reach past P's record-date
+        # cutoff (seed.seeded_snapshot_id)
+        mine = seed.latest_snapshot(root, name)
     except CodexError:
         mine = None
     if mine is not None and sorted(seed.parts_of(mine)) == sorted(seed.parts_of(src)):

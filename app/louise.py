@@ -6579,6 +6579,9 @@ def cmd_snapshot_create(a) -> int:
         seeded = seed.seed_shards(a.root, ref_name, source, from_snapshot=source_snapshot,
                                   log=lambda m: print(m, file=sys.stderr))
         snapshot_id = snapshot_id or seeded["snapshot_id"]
+        # the parts are held to the SOURCE's snapshot, whose id the seeded one
+        # need not share (seed.seeded_snapshot_id)
+        source_snapshot = source_snapshot or seeded["source_snapshot_id"]
     _whole_quota()
     snap = sn.create(a.root, a.collection, snapshot_id=snapshot_id)
     if seeding:

@@ -105,3 +105,67 @@ def test_the_parts_are_read_in_the_node_profiles_processes(pair, monkeypatch):  
     src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
     assert seen == [(seed.part_record_dates, len(src.shards))]
     assert _meta(_db(root, "new")) == want
+
+
+# ---- the seeded snapshot's id: its source's, or P.01 past P's cutoff ---------
+
+def _dated(monkeypatch, day):
+    """Every dated record of the fixture dated `day` (it holds 2003-11-01,
+    inside 2026-08's cutoff of 2026-08-31)."""
+    from app.pack import cutoff as cutoff_mod
+    real = cutoff_mod.record_key
+    monkeypatch.setattr(cutoff_mod, "record_key",
+                        lambda plugin, r: day if real(plugin, r) is not None else None)
+
+
+def test_records_inside_the_period_keep_the_source_id(pair):  # noqa: F811
+    root, _old, _new = pair
+    out = seed.seed_shards(root, "new", "old", log=quiet)
+    assert (out["snapshot_id"], out["source_snapshot_id"]) == ("2026-08", "2026-08")
+    assert "snapshot_id_why" not in out
+
+
+@pytest.mark.parametrize("day, sid", [("2026-09-15", "2026-08.01"), ("2026-09-30", "2026-08.01"),
+                                      ("2026-10-02", "2026-09.01")])
+def test_records_past_the_cutoff_take_the_snapshot_within_the_period_that_followed(pair, monkeypatch, day, sid):  # noqa: F811
+    """gutenberg-nemo's "2026-10", made mid-November before the record-date
+    rule: 121 books issued 2026-11-01..15. Its records are what was held at
+    an instant within November — `2026-10.01` (09 §9.4) — and every part is
+    the source's, so nothing is rebuilt."""
+    root, _old, _new = pair
+    _dated(monkeypatch, day)
+    lines = []
+    out = seed.seed_shards(root, "new", "old", log=lines.append)
+    assert (out["snapshot_id"], out["source_snapshot_id"]) == (sid, "2026-08")
+    assert f"its records reach {day}" in out["snapshot_id_why"] and f"its snapshot is {sid}" in lines[-1]
+    snap = sn.create(root, "new", snapshot_id=out["snapshot_id"], log=quiet)
+    assert snap.snapshot_id == sid
+    assert seed.same_parts_or_withdraw(root, "new", snap, "old", "2026-08") == []
+
+
+def test_the_source_id_refused_in_snapshot_creates_own_words(pair, monkeypatch):  # noqa: F811
+    """The premise: under the source's id the same build is refused."""
+    from app.hold.codex import CodexError
+    root, _old, _new = pair
+    _dated(monkeypatch, "2026-09-15")
+    seed.seed_shards(root, "new", "old", log=quiet)
+    with pytest.raises(CodexError, match="holds a record dated 2026-09-15, after it"):
+        sn.create(root, "new", snapshot_id="2026-08", log=quiet)
+
+
+def test_a_record_with_no_date_takes_the_snapshot_within(pair, monkeypatch):  # noqa: F811
+    from app.pack import cutoff as cutoff_mod
+    root, _old, _new = pair
+    monkeypatch.setattr(cutoff_mod, "record_key", lambda plugin, r: None)
+    out = seed.seed_shards(root, "new", "old", log=quiet)
+    assert out["snapshot_id"] == "2026-08.01" and "no cutoff date" in out["snapshot_id_why"]
+
+
+def test_the_recreation_seeds_under_the_id_and_finds_it_again_on_the_rerun(pair, monkeypatch):  # noqa: F811
+    from app.hold import recreate
+    root, _old, _new = pair
+    _dated(monkeypatch, "2026-09-15")
+    first = recreate.seed_parts(root, "old", "new", now="2026-12-17T10:00:00Z", log=quiet)
+    assert first["seeded"] == "seeded" and first["snapshot_id"] == "2026-08.01"
+    again = recreate.seed_parts(root, "old", "new", now="2026-12-17T10:00:00Z", log=quiet)
+    assert again["seeded"] == "present" and again["snapshot_id"] == "2026-08.01"
