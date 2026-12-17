@@ -3027,7 +3027,10 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # Offline is kept as a lock keeps it — searched by nobody, admins included, nothing
                                                # fetched or processed for it, its models not loaded for it, only renamed, exported,
                                                # removed or given another state — and, unlike a lock, it STILL SEEDS what it holds
-                                               # as `share` says (operator's Q3: peers do not see it go dormant, 08 §8.6). Absent:
+                                               # as `share` says (operator's Q3: peers do not see it go dormant, 08 §8.6), and
+                                               # `share` is the one setting it still takes, from the Archive tab's seed box
+                                               # (operator, 2026-12-17: "Boxed collections can be seeded or not, it shall be
+                                               # selectable in the archive tab"; a locked one does not). Absent:
                                                # online, where its table is. Going offline asks the lock's refusals (a sister reading
                                                # its text index, a folder it fetches for another); coming online asks the unlock's.
                                                # ready / lazy place the vector table: the Lance root / the directory beside
