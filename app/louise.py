@@ -7344,7 +7344,12 @@ def cmd_vectors_build(a) -> int:
             try:
                 # each chunk in its layer's form (input forms, 09 §9.3)
                 if by_run:
-                    return embeddings.embed_chunks(codex, chunks, recipe=recipe, runs=seen)
+                    # each vector with the run that computed it (09 §9.6
+                    # `run`), and every run that answered for the guard
+                    got = embeddings.RunsOf(len(chunks))
+                    vectors = embeddings.embed_chunks(codex, chunks, recipe=recipe, runs=got)
+                    seen.update(got)
+                    return embeddings.with_runs(vectors, got)
                 return embeddings.embed_chunks(codex, chunks, recipe=recipe)
             except Exception as e:                   # noqa: BLE001
                 raise emb.GateDeferred(
@@ -7470,7 +7475,12 @@ def cmd_figures_embed(a) -> int:
             # a run another group just named before its guard read it — the
             # guard then checks a superset, never less (invariant 1)
             try:
-                return embeddings.embed_figures(images, recipe=recipe, runs=seen)
+                # each figure's vector with the run that computed it (09 §9.6
+                # `run`); `seen` takes every run that answered, as before
+                got = embeddings.RunsOf(len(images))
+                vectors = embeddings.embed_figures(images, recipe=recipe, runs=got)
+                seen.update(got)
+                return embeddings.with_runs(vectors, got)
             except Exception as e:                   # noqa: BLE001
                 raise emb.GateDeferred(f"the figure load {recipe.model} at {recipe.url} "
                                        f"could not embed: {e}") from e

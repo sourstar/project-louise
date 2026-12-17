@@ -20,6 +20,25 @@ measured (published figures disagree).
 
 ### 2026-12-17
 
+- **EVERY VECTOR ROW NAMES THE RUN THAT COMPUTED IT (architecture; branch `run-column`;
+  operator: "Build the run column with the full run id").** Legal's question: eurlex5-nemo-1024
+  against EUR-Lex5 cut to 1,024 was fp16-exact on 1,430 of 1,455 chunks, the rest within one ulp,
+  and one chunk re-embedded on run c0643393 differed at cosine 0.99999988 — no row could say which
+  run wrote it. Now `run` (string, `sha256:` + 64 hex), LOCAL beside `source_hash` (09 §9.6,
+  amended 2026-12-17): outside every digest, root, signature and bundle; never read by a search.
+  - **Per input, not per call.** `embeddings.RunsOf`: the set every check reads (unchanged), plus
+    the run of the answer KEPT for each input — across the gated batch's requests in threads, a
+    split on a refusal, a NaN asked again (its run held to the check, named for no vector), the
+    coalescer's shared requests, VeGa's receipt per input (`vclient.verify_each`). A path that
+    hands a request another request's runs is `RunsMixed`, a refused run: nothing written.
+  - **Carried vectors keep their run:** a resumed or rechunked document, another version's article
+    (`cross_carry`), a truncated sister's cut, a moved figure. NULL for a peer's bundle, a genesis
+    archive, a row written before the column, a collection not gated by run.
+  - **Old tables:** the first write adds the column (Lance `add_columns`, one commit of its own):
+    ≈2 ms on formats 2.x; the legacy format (pubmed) needs a file of NULLs a fragment, measured
+    0.06–0.07 s a million rows. Size: ~0.02 B/row on 2.1, 2 B/row legacy; write and search timings
+    unchanged within noise.
+
 - **EUR-LEX'S COMPLETE LISTING: UNDATED FOR A MONTH, AND NEVER FINISHED (architecture; branch
   `listing-dates`).** Found while explaining eurlex5-nemo-1024's 221 "changed" units of 1,820.
   - **D4, no dates.** Virtuoso binds no `?modified` inside `OPTIONAL { {…} UNION {…} UNION {…} }`,

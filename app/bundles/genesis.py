@@ -1764,6 +1764,9 @@ def import_shard(con, collection, archive: GenesisArchive, shard: str, *,
                 pa.field("chapter", pa.string()), pa.field("text", pa.string()),
                 pa.field("vector", pa.list_(value_type, header_dim)),
                 pa.field(embeddings.SOURCE_COLUMN, embeddings.SOURCE_TYPE),
+                # NULL: a published archive's vectors name no run of this
+                # node's (09 §9.6 `run`, amended 2026-12-17)
+                pa.field(embeddings.RUN_COLUMN, embeddings.RUN_TYPE),
             ])
             conn.create_table(embeddings.TABLE, data=embeddings.fit_source_for(schema, rows),
                               schema=schema, storage_options=embeddings.NEW_TABLE_STORAGE)

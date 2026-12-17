@@ -305,3 +305,18 @@ def test_a_rerun_keeps_her_paused_for_the_whole_carry(pair, card, monkeypatch): 
     assert _new_half(root) == 0
     assert seen == [True], "paused while her manifest is carried in"
     assert "half" not in node_state.paused_collections(), "resumed by her finish"
+
+
+def test_her_rows_keep_the_run_of_the_row_each_was_cut_from(pair, card, monkeypatch):
+    """09 §9.6's `run`: her vector is her sister's cut, so it names the run
+    that computed her sister's."""
+    root, old, _ = pair
+    ids = _ready_old(root, old, card, monkeypatch)
+    tbl = embeddings._committed_table(embeddings._conn(_local(root, "old")))
+    for i, cid in enumerate(sorted(ids)):
+        tbl.update(where=f"id = '{cid}'", values={embeddings.RUN_COLUMN: f"sha256:{i:064x}"})
+    assert _new_half(root) == 0
+    at = embeddings._committed_table(embeddings._conn(_local(root, "half"))).to_arrow().sort_by("id")
+    assert at.column("id").to_pylist() == sorted(ids)
+    assert at.column(embeddings.RUN_COLUMN).to_pylist() == \
+        [f"sha256:{i:064x}" for i in range(len(ids))]

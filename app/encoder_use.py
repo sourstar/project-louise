@@ -146,7 +146,12 @@ def callables(codex, recipe, *, root, name: str, stop, holder: str,
         seen.clear()
         try:
             if by_run:
-                return embeddings.embed_chunks(codex, chunks, recipe=recipe, runs=seen)
+                # each vector with the run that computed it (09 §9.6 `run`),
+                # and every run that answered for the guard
+                got = embeddings.RunsOf(len(chunks))
+                vectors = embeddings.embed_chunks(codex, chunks, recipe=recipe, runs=got)
+                seen.update(got)
+                return embeddings.with_runs(vectors, got)
             return embeddings.embed_chunks(codex, chunks, recipe=recipe)
         except Exception as e:   # noqa: BLE001
             raise emb.GateDeferred(f"the encoder at {recipe.url} could not embed: {e}") from e

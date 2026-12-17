@@ -370,11 +370,13 @@ def build(codex, *, parts: Sequence[Any],
         vectors = answer.result()
         if before_write is not None:
             before_write()
-        for f, v in zip(figs_ok, vectors):
+        # the run of each answer, where `embed` names it (09 §9.6 `run`)
+        runs = getattr(vectors, "runs", None) or [None] * len(figs_ok)
+        for f, v, run in zip(figs_ok, vectors, runs):
             if f.id in held:
                 pending_replace.append(f.id)
                 out.replaced += 1
-            pending_rows.append(_row(f, v))
+            pending_rows.append(_row(f, v, run))
             pending_new += 1
             held[f.id] = (f.sha256, source_hex(f.source))
             faults.pop(f.id, None)
@@ -431,13 +433,15 @@ def build(codex, *, parts: Sequence[Any],
                 out.dropped += len(stale)
             if moves:
                 have = kept([f.id for f in moves])
+                # a moved vector keeps the run that computed it (`kept`'s `.runs`)
+                kept_runs = getattr(have, "runs", None) or {}
                 for f in moves:
                     v = have.get(f.id)
                     if v is None:
                         todo.append(f)       # gone meanwhile: embedded as any other
                         continue
                     pending_replace.append(f.id)
-                    pending_rows.append(_row(f, v))
+                    pending_rows.append(_row(f, v, kept_runs.get(f.id)))
                     held[f.id] = (f.sha256, source_hex(f.source))
                     out.moved += 1
                 if len(pending_rows) >= commit:
@@ -488,10 +492,11 @@ def build(codex, *, parts: Sequence[Any],
     return out
 
 
-def _row(f: Figure, vector) -> dict[str, Any]:
+def _row(f: Figure, vector, run: str | None = None) -> dict[str, Any]:
     from app import embeddings
     return {"id": f.id, "book_id": f.book_id, "seq": f.seq, "figure": f.sha256,
-            "chunk": f.chunk, "vector": list(vector), embeddings.SOURCE_COLUMN: _source(f.source)}
+            "chunk": f.chunk, "vector": list(vector), embeddings.SOURCE_COLUMN: _source(f.source),
+            embeddings.RUN_COLUMN: run}
 
 
 def _source(content_hash) -> bytes | None:

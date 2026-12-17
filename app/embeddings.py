@@ -209,6 +209,128 @@ def _note_run(response, runs: set | None) -> None:
         runs.add(headers.get(RUN_HEADER) or None)
 
 
+class RunsMixed(hold_runs.RunRefused):
+    """More than one run is named for ONE input's kept answer. Every input is
+    answered by exactly one request, so this is a defect of this module, never
+    of an engine: nothing is written (the run column would be a guess), and it
+    surfaces as a refused run does — the document deferred untouched, the
+    collection's embedding paused with this reason."""
+
+
+class RunsOf(set):
+    """The runs a call's answers named AND which input each answered: what the
+    vector table's `run` column records (09 §9.6, amended 2026-12-17; operator:
+    "Build the run column with the full run id"). The set itself is the union
+    every check reads (`run_check.check_write`, `gate_answers.record`): the run
+    of an attempt whose answer was not kept — a NaN asked again — stays in it,
+    held to the check as before. `of[i]` holds the run of the answer kept for
+    input i: one, by construction (`run_of`).
+
+    A request's header names one run for its whole batch (`add`); VeGa's
+    receipts name one per input (`each`); a call that splits its inputs gives
+    each part its own `RunsOf` (`_part_runs`) and places it back where the part
+    came from (`_placed`) — only once the part's answer is kept."""
+
+    def __init__(self, n: int) -> None:
+        super().__init__()
+        self.of: list[set] = [set() for _ in range(n)]
+
+    def add(self, run) -> None:
+        super().add(run)
+        for got in self.of:
+            got.add(run)
+
+    def update(self, *others) -> None:
+        runs = set().union(*others)
+        super().update(runs)
+        for got in self.of:
+            got.update(runs)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def each(self, per_input) -> None:
+        """One run per input, in order (VeGa's receipts)."""
+        per_input = list(per_input)
+        if len(per_input) != len(self.of):
+            raise RunsMixed(f"{len(per_input)} runs named for {len(self.of)} inputs")
+        super().update(per_input)
+        for got, run in zip(self.of, per_input):
+            got.add(run)
+
+    def seen(self, other) -> None:
+        """Runs whose answers were NOT kept: the union only."""
+        super().update(other)
+
+    def place(self, at, sub) -> None:
+        """A part's answers, kept: its inputs are ours at `at` (an offset, or
+        the positions in order)."""
+        super().update(sub)
+        parts = getattr(sub, "of", None)
+        if parts is None:
+            raise RunsMixed("a part's runs were kept without saying which input each answered")
+        where = range(at, at + len(parts)) if isinstance(at, int) else list(at)
+        if len(where) != len(parts) or (where and max(where) >= len(self.of)):
+            raise RunsMixed(f"{len(parts)} inputs placed at {len(where)} of {len(self.of)}")
+        for k, got in zip(where, parts):
+            self.of[k] |= got
+
+    def put(self, i: int, union, own) -> None:
+        """Input i's own run(s) `own`, from a request whose runs were `union`."""
+        super().update(union)
+        self.of[i] |= set(own)
+
+    def run_of(self, i: int) -> str | None:
+        """The run of input i's vector: None where its answer named none (an
+        endpoint that states no run, a node not by run)."""
+        got = self.of[i]
+        if len(got) > 1:
+            raise RunsMixed(f"input {i}: {len(got)} runs named for one answer "
+                            f"({', '.join(sorted(str(r) for r in got))})")
+        return next(iter(got), None)
+
+
+def _part_runs(runs: set | None, n: int) -> set | None:
+    """The runs a part of `n` inputs collects into: its own `RunsOf` where the
+    caller keeps them per input, the caller's own set (or None) otherwise."""
+    return RunsOf(n) if isinstance(runs, RunsOf) else runs
+
+
+def _placed(runs: set | None, at, part: set | None) -> None:
+    """A part's kept answers back into the caller's runs (`RunsOf.place`)."""
+    if runs is None or part is None or part is runs:
+        return
+    if isinstance(runs, RunsOf):
+        runs.place(at, part)
+    else:
+        runs.update(part)
+
+
+def _seen(runs: set | None, part: set | None) -> None:
+    """A part whose answers were NOT kept: its runs held to the check only."""
+    if runs is None or part is None or part is runs:
+        return
+    if isinstance(runs, RunsOf):
+        runs.seen(part)
+    else:
+        runs.update(part)
+
+
+class Answered(list):
+    """Vectors as a hold pass's `embed` callable returns them, carrying the
+    run of each (`runs[i]`, the run column's value; None where unknown)."""
+
+    def __init__(self, vectors, runs) -> None:
+        super().__init__(vectors)
+        self.runs: list[str | None] = list(runs)
+
+
+def with_runs(vectors, runs: "RunsOf") -> "Answered":
+    """`vectors` with the run of each, from the `RunsOf` they were asked with."""
+    return Answered(vectors, [runs.run_of(i) for i in range(len(vectors))])
+
+
 #: One encoder input: a text, or a tokenizer text pair (09 §9.3's `pair`
 #: form, amended 2026-10-08 — docs/notes/input-forms.md).
 Item = str | tuple[str, str]
@@ -493,6 +615,11 @@ def _request_vectors(batch: list[Item], timeout: float,
     exact run answered is what it answers again, so the card is not asked
     twice for one embedder. Every answer a gate gets is kept for the next."""
     from .hold import gate_answers
+    if isinstance(runs, RunsOf) and len(runs.of) != len(batch):
+        # every request is handed the runs of ITS inputs (`_part_runs`): a
+        # mismatch is a path of this module that forgot to, never an engine's
+        raise RunsMixed(f"a request of {len(batch)} inputs was handed the runs of "
+                        f"{len(runs.of)}")
     s = gate_answers.current()
     if s is None:
         return _request_sent(batch, timeout, recipe, runs)
@@ -502,10 +629,9 @@ def _request_vectors(batch: list[Item], timeout: float,
         if runs is not None:
             runs.add(s.run_id)
         return got
-    mine: set = set()
+    mine = RunsOf(len(batch))
     vecs = _request_sent(batch, timeout, recipe, mine)
-    if runs is not None:
-        runs.update(mine)
+    _placed(runs, 0, mine)
     s.record(batch, vecs, mine, api=recipe.api, window=window, model=recipe.model or "")
     return vecs
 
@@ -726,13 +852,15 @@ def _request_vouched(batch: list[Item], timeout: float,
         receipts = vclient.fetch_receipts(config.VEGA_URL, tagged.ids,
                                           timeout=min(timeout, RECEIPTS_TIMEOUT_S),
                                           get=httpc.get)
-        answered = vclient.verify(tagged, vectors, receipts)
+        each_run = vclient.verify_each(tagged, vectors, receipts)
     except vclient.Deferral as e:
         raise ReceiptDeferred(f"{recipe.url}: {e}") from None
     except vclient.Refusal as e:
         raise ReceiptRefused(f"{recipe.url}: {e}") from None
-    if runs is not None:
-        runs.update(answered)
+    if isinstance(runs, RunsOf):
+        runs.each(each_run)               # the run of EACH vector (09 §9.6's `run`)
+    elif runs is not None:
+        runs.update(each_run)
     return floats
 
 
@@ -906,12 +1034,16 @@ def _embed_batch(batch: list[Item], timeout: float,
             f"{recipe.api!r}; nothing is embedded through it")
     for attempt in range(10):
         cut = list(batch) if vouched else [_cut(t, budget) for t in batch]
+        # each attempt its own runs: the run of an answer asked again (a NaN)
+        # is held to the check, and never named as a kept vector's (`RunsOf`)
+        got = _part_runs(runs, len(cut))
         try:
             # `runs` only where asked for: a test's stand-in for this function
             # takes the three arguments it always took
             vecs = (_request_vectors(cut, timeout, recipe) if runs is None
-                    else _request_vectors(cut, timeout, recipe, runs))
+                    else _request_vectors(cut, timeout, recipe, got))
         except httpx.HTTPStatusError as e:
+            _seen(runs, got)
             # 400: llama-server's over-budget answer. 413: TEI's (BERT-class
             # servers enforce their 512-token window and do not auto-truncate
             # unless started with --auto-truncate). Same remedy either way:
@@ -954,8 +1086,10 @@ def _embed_batch(batch: list[Item], timeout: float,
             vecs = [cut_to(v, recipe.keep) for v in vecs]
         n_bad = sum(1 for v in vecs if _invalid(v))
         if raw and _unhealed.get() and len(vecs) == len(batch):
+            _placed(runs, 0, got)
             return vecs                  # as the engine gave them, a NaN among them (`unhealed`)
         if n_bad == 0 and len(vecs) == len(batch):
+            _placed(runs, 0, got)
             if raw:
                 return vecs
             out = []
@@ -963,6 +1097,7 @@ def _embed_batch(batch: list[Item], timeout: float,
                 n = math.sqrt(sum(x * x for x in v)) or 1.0
                 out.append([x / n for x in v])
             return out
+        _seen(runs, got)
         still_refused = None
         time.sleep(0.3 * (attempt + 1))
     if still_refused is not None:
@@ -992,8 +1127,12 @@ def _split(batch: list[Item], timeout: float, recipe: "collections_mod.EmbedReci
     if refused again), so the refusal lands on the one input it is about."""
     mid = len(batch) // 2
     if raw or runs is not None:
-        return (_embed_batch(batch[:mid], timeout, recipe, raw=raw, runs=runs)
-                + _embed_batch(batch[mid:], timeout, recipe, raw=raw, runs=runs))
+        first, second = _part_runs(runs, mid), _part_runs(runs, len(batch) - mid)
+        out = (_embed_batch(batch[:mid], timeout, recipe, raw=raw, runs=first)
+               + _embed_batch(batch[mid:], timeout, recipe, raw=raw, runs=second))
+        _placed(runs, 0, first)
+        _placed(runs, mid, second)
+        return out
     return (_embed_batch(batch[:mid], timeout, recipe)
             + _embed_batch(batch[mid:], timeout, recipe))
 
@@ -1178,8 +1317,12 @@ def _embed_one_at_a_time(texts: list[Item], *, recipe: "collections_mod.EmbedRec
     purpose — the gate sets this beside the way the peer really contributes
     to measure batch invariance (03 §3.3)."""
     side = _side(recipe, query)
-    return [_embed_batch([text], timeout, side, raw=True, runs=runs)[0]
-            for text in _sent(texts, side, query, asked)]
+    out = []
+    for i, text in enumerate(_sent(texts, side, query, asked)):
+        one = _part_runs(runs, 1)
+        out.append(_embed_batch([text], timeout, side, raw=True, runs=one)[0])
+        _placed(runs, i, one)
+    return out
 
 
 def _embed_texts(texts: list[Item], timeout: float = 300, *,
@@ -1214,15 +1357,16 @@ def _send_texts(texts: list[Item], timeout: float, recipe: "collections_mod.Embe
                 runs: set | None = None, raw: bool = False) -> list[list[float]]:
     """`texts` (already as their side receives them) in requests of the
     gated batch, EMBED_CONCURRENCY of them at once; vectors in order."""
-    def one(b: list[Item]) -> list[list[float]]:
+    def one(b: list[Item], part: set | None) -> list[list[float]]:
         # the two keywords only where asked for: a test's stand-in for
         # `_embed_batch` takes the three arguments it always took
-        if raw or runs is not None:
-            return _embed_batch(b, timeout, recipe, raw=raw, runs=runs)
+        if raw or part is not None:
+            return _embed_batch(b, timeout, recipe, raw=raw, runs=part)
         return _embed_batch(b, timeout, recipe)
 
     size = batch_size(recipe)
     batches = [texts[i:i + size] for i in range(0, len(texts), size)]
+    parts = [_part_runs(runs, len(b)) for b in batches]
     workers = min(config.EMBED_CONCURRENCY, len(batches))
     if workers > 1:
         # a pool thread starts with an EMPTY context: without handing over
@@ -1230,10 +1374,13 @@ def _send_texts(texts: list[Item], timeout: float, recipe: "collections_mod.Embe
         # default level instead of the caller's (one copy per task — a
         # Context cannot be entered by two threads at once)
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = [ex.submit(contextvars.copy_context().run, one, b) for b in batches]
+            futures = [ex.submit(contextvars.copy_context().run, one, b, part)
+                       for b, part in zip(batches, parts)]
             results = [f.result() for f in futures]
     else:
-        results = [one(b) for b in batches]
+        results = [one(b, part) for b, part in zip(batches, parts)]
+    for k, part in enumerate(parts):
+        _placed(runs, k * size, part)
     return [v for part in results for v in part]
 
 
@@ -1382,7 +1529,7 @@ class Coalescer:
 
     def _send(self, took: list[tuple[_Ask, int]]) -> None:
         raw = took[0][0].raw
-        seen: set = set()
+        seen = RunsOf(len(took))
         try:
             vectors = _send_texts([a.items[i] for a, i in took], self.timeout, self.recipe,
                                   runs=seen, raw=raw)
@@ -1398,8 +1545,8 @@ class Coalescer:
         with self._cv:
             self.requests += 1
             self.texts += len(took)
-        for (ask, i), v in zip(took, vectors):
-            self._deliver(ask, i, v, seen)
+        for j, ((ask, i), v) in enumerate(zip(took, vectors)):
+            self._deliver(ask, i, v, seen, j)
 
     def _answers(self) -> bool:
         """Does the endpoint answer at all, now? One word, a short bound."""
@@ -1416,22 +1563,26 @@ class Coalescer:
         for ask, i in took:
             parts.setdefault(id(ask), (ask, []))[1].append(i)
         for ask, idx in parts.values():
-            seen: set = set()
+            seen = RunsOf(len(idx))
             try:
                 vectors = _send_texts([ask.items[i] for i in idx], self.timeout, self.recipe,
                                       runs=seen, raw=raw)
             except BaseException as e:   # noqa: BLE001
                 self._fail([ask], e)
                 continue
-            for i, v in zip(idx, vectors):
-                self._deliver(ask, i, v, seen)
+            for j, (i, v) in enumerate(zip(idx, vectors)):
+                self._deliver(ask, i, v, seen, j)
 
-    def _deliver(self, ask: _Ask, i: int, vector, seen: set) -> None:
+    def _deliver(self, ask: _Ask, i: int, vector, seen: "RunsOf", j: int) -> None:
+        """`vector` is ask's input i, the request's input j: the request's runs
+        are the check's, j's own is i's (`RunsOf`)."""
         with self._cv:
             if ask.done.is_set():
                 return
             ask.vectors[i] = vector
-            if ask.runs is not None:
+            if isinstance(ask.runs, RunsOf):
+                ask.runs.put(i, seen, seen.of[j])
+            elif ask.runs is not None:
                 ask.runs |= seen
             ask.left -= 1
             if ask.left == 0:
@@ -1591,16 +1742,18 @@ def _embed_chunks(collection, chunks, *, recipe, timeout, runs, raw) -> list[lis
             f"{getattr(collection, 'name', 'the collection')}: a pair layer is fed "
             f"as `input_pairs` in the OpenAI-style body, and this encoder's api is "
             f"{recipe.api!r}")
-    kw = _kw(timeout, runs, raw)
     if not pairs_at:
-        return _embed_texts(items, recipe=recipe, **kw)
+        return _embed_texts(items, recipe=recipe, **_kw(timeout, runs, raw))
     out: list = [None] * len(items)
     texts_at = [i for i, x in enumerate(items) if isinstance(x, str)]
     for group in (pairs_at, texts_at):     # never one batch of both (`_body`)
         if group:
-            vectors = _embed_texts([items[i] for i in group], recipe=recipe, **kw)
+            part = _part_runs(runs, len(group))
+            vectors = _embed_texts([items[i] for i in group], recipe=recipe,
+                                   **_kw(timeout, part, raw))
             for i, v in zip(group, vectors):
                 out[i] = v
+            _placed(runs, group, part)
     return out
 
 
@@ -1696,8 +1849,9 @@ def embed_figures(images: list[Item], *, recipe: "collections_mod.EmbedRecipe",
     chunk's vector is. Work, not a check: the model's use counts it."""
     if any(not isinstance(t, vtag.Image) for t in images):
         raise InputFormError("embed_figures embeds figures (vega.tag.Image), nothing else")
+    part = _part_runs(runs, len(images))
     try:
-        return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+        vectors = _embed_texts(list(images), timeout, recipe=recipe, runs=part)
     except EndpointNoRoom:
         # THE CARD REFUSED THE FIGURES MEMORY (München, 2026-12-17: the pass deferred
         # with the card full of idle models; `ask_once_more`'s rule, operator 2026-11-29
@@ -1705,7 +1859,11 @@ def embed_figures(images: list[Item], *, recipe: "collections_mod.EmbedRecipe",
         # own kept — and the group asked ONCE more; no room made, the deferral stands
         if not _room_made_for_figures(recipe):
             raise
-        return _embed_texts(list(images), timeout, recipe=recipe, runs=runs)
+        _seen(runs, part)
+        part = _part_runs(runs, len(images))     # the answers asked again: their own runs
+        vectors = _embed_texts(list(images), timeout, recipe=recipe, runs=part)
+    _placed(runs, 0, part)
+    return vectors
 
 
 def _room_made_for_figures(recipe: "collections_mod.EmbedRecipe") -> bool:
@@ -1785,6 +1943,25 @@ SOURCE_TYPE = pa.binary(16)
 NO_SOURCE = bytes(16)
 SOURCE_PRESENT = f"{SOURCE_COLUMN} IS NOT NULL AND {SOURCE_COLUMN} != X'{NO_SOURCE.hex()}'"
 
+#: 09 §9.6 (amended 2026-12-17; operator: "Build the run column with the full
+#: run id"): the run (03 §3.3, `sha256:` + 64 hex) whose answer computed the
+#: row's vector — the `Louise-Run` header's, or the VeGa receipt's for that
+#: very input — and, for a vector carried by its text (06 §6.3; a recut, a
+#: truncated sister, a figure moved), the run of the row it was carried from.
+#: NULL where no run is known: a vector admitted from a peer's bundle or a
+#: published archive (its producer's run is its attestation's, 03 §3.5), a row
+#: written before the column, a collection not held by run (`_by_run`). LOCAL,
+#: as `source_hash`: no digest, root, signature, attestation or bundle byte
+#: reads it. What it answers (Legal, 2026-12-17): which engine wrote a stored
+#: vector — eurlex5-nemo-1024's 25 of 1,455 chunks one ulp off their sister's
+#: could not be traced to a run. A table written before it gains it on its
+#: next write (`_writable`).
+RUN_COLUMN = "run"
+RUN_TYPE = pa.string()
+#: the columns a row carries for this node alone, filled or dropped to fit a
+#: table written before them (`_conform`, `fit_source`)
+LOCAL_COLUMNS = (SOURCE_COLUMN, RUN_COLUMN)
+
 
 def add_source_column(collection, keys, vals, *, lock_con=None, checkpoint=None,
                       batch_size: int | None = None) -> int:
@@ -1829,24 +2006,26 @@ def add_source_column(collection, keys, vals, *, lock_con=None, checkpoint=None,
 
 
 def fit_source(tbl, rows: list[dict]) -> "list[dict] | pa.Table":
-    """Rows for THIS table as to `source_hash` alone: the key dropped for a
-    table written before the column, NULL where a row lacks it — for the
-    writers that add rows of their own shape (genesis, the bundle importer);
-    `_conform` does the same within its wider work."""
+    """Rows for THIS table as to its LOCAL columns (`source_hash`, `run`)
+    alone: a key dropped for a table written before its column, NULL where a
+    row lacks it — for the writers that add rows of their own shape (genesis,
+    the bundle importer); `_conform` does the same within its wider work."""
     return fit_source_for(tbl.schema, rows)
 
 
 def fit_source_for(schema, rows: list[dict]) -> "list[dict] | pa.Table":
     """`fit_source` against a schema (a table about to be created)."""
-    if SOURCE_COLUMN in schema.names:
-        return [r if SOURCE_COLUMN in r else dict(r, **{SOURCE_COLUMN: None}) for r in rows]
-    if rows and SOURCE_COLUMN in rows[0]:
-        return _without_source(rows)
-    return rows
+    names = set(schema.names)
+    fill = [c for c in LOCAL_COLUMNS if c in names]
+    if fill:
+        rows = [r if all(c in r for c in fill) else dict(r, **{c: None for c in fill if c not in r})
+                for r in rows]
+    drop = [c for c in LOCAL_COLUMNS if c not in names and rows and c in rows[0]]
+    return _without_source(rows, drop) if drop else rows
 
 
-def _without_source(rows: list[dict]) -> "pa.Table":
-    """Rows that carry `source_hash`, for a table without it, as the Arrow
+def _without_source(rows: list[dict], drop=(SOURCE_COLUMN,)) -> "pa.Table":
+    """Rows that carry `source_hash` (or `run`), for a table without it, as the Arrow
     table `tbl.add` would make of them, the column dropped: lancedb 0.40
     converts a list of dicts with `pa.Table.from_pylist(rows)` (no schema;
     `_into_pyarrow_reader`) and casts to the table's schema, and an Arrow
@@ -1855,7 +2034,7 @@ def _without_source(rows: list[dict]) -> "pa.Table":
     per-row copy for the column (measured, 2026-11-07: a dict copy per row
     was +0.8 ms a 1,024-row commit). Keys from the first row, as
     `from_pylist` takes them."""
-    return pa.Table.from_pylist(rows).drop_columns([SOURCE_COLUMN])
+    return pa.Table.from_pylist(rows).drop_columns(list(drop))
 
 
 def source_bytes(content_hash) -> bytes | None:
@@ -1897,9 +2076,41 @@ def _create_table(db, rows):
     # writer could not know it); one written before has none and is read and
     # written as before (`_conform`, `_sources_of`)
     fields.append(pa.field(SOURCE_COLUMN, SOURCE_TYPE))
-    rows = [r if SOURCE_COLUMN in r else dict(r, **{SOURCE_COLUMN: None}) for r in rows]
+    # and `run` (09 §9.6, amended 2026-12-17), NULL where no run is known
+    fields.append(pa.field(RUN_COLUMN, RUN_TYPE))
+    rows = [r if all(c in r for c in LOCAL_COLUMNS)
+            else dict(r, **{c: None for c in LOCAL_COLUMNS if c not in r}) for r in rows]
     return db.create_table(TABLE, data=rows, schema=pa.schema(fields),
                            storage_options=NEW_TABLE_STORAGE)
+
+
+def _writable(db, tbl, table: str = TABLE):
+    """`tbl`, with `run` (09 §9.6, amended 2026-12-17) if it was written
+    before the column: called under the write lock, before the write that
+    follows it. Lance's own schema evolution (`LanceDataset.add_columns`):
+    on formats 2.x a column with no data file, NULL for every row (~2 ms
+    whatever the size); a legacy (0.1) table cannot hold an all-null column
+    without data, so there each fragment gets a file of NULLs (measured
+    2026-12-17, pylance 9.0.1: 0.06–0.07 s a million rows, pubmed's table).
+    No vector, index or other column is touched; the commit is a version of
+    its own, logged as this process's and naming no document
+    (`_note_own_versions`), so no writer reads it as another's write. The
+    table is opened again: a Table opened before the add does not see the
+    column and refuses rows that carry it."""
+    if RUN_COLUMN in tbl.schema.names:
+        return tbl
+    before = tbl.version
+    ds = tbl.to_lance()
+    if str(getattr(ds, "data_storage_version", "0.1")) == "0.1":
+        ds.add_columns({RUN_COLUMN: "CAST(NULL AS STRING)"})
+    else:
+        ds.add_columns(pa.field(RUN_COLUMN, RUN_TYPE))
+    tbl = db.open_table(table)
+    if table == TABLE:
+        _note_own_versions(db.uri, before + 1, tbl.version, ())
+    log.info("vector table %s/%s: the `run` column added (version %d -> %d)",
+             db.uri, table, before, tbl.version)
+    return tbl
 
 
 def _conform(tbl, rows: list[dict]) -> "list[dict] | pa.Table":
@@ -1917,15 +2128,17 @@ def _conform(tbl, rows: list[dict]) -> "list[dict] | pa.Table":
     names = set(tbl.schema.names)
     have = set(rows[0]) if rows else set()
     if have <= names and all(c in have for c in VALIDITY_COLUMNS if c in names) \
-            and (SOURCE_COLUMN not in names or SOURCE_COLUMN in have):
+            and all(c in have for c in LOCAL_COLUMNS if c in names):
         return rows
     if rows and all(c in have for c in VALIDITY_COLUMNS) and not all(c in names for c in VALIDITY_COLUMNS):
         raise ValidityColumnsMissing(_COLUMNS_MISSING)
     validity_missing = [c for c in VALIDITY_COLUMNS if c in names and c not in have]
-    if have - names == {SOURCE_COLUMN} and not validity_missing:
+    extra = have - names
+    if extra and extra <= set(LOCAL_COLUMNS) and not validity_missing \
+            and all(c in have for c in LOCAL_COLUMNS if c in names):
         # a table written before `source_hash` (every collection's but those
-        # backfilled): the one difference, decided once for the batch
-        return _without_source(rows)
+        # backfilled) or `run`: the one difference, decided once for the batch
+        return _without_source(rows, sorted(extra))
     from app import validity as validity_mod
     out = []
     for r in rows:
@@ -1938,8 +2151,9 @@ def _conform(tbl, rows: list[dict]) -> "list[dict] | pa.Table":
             for c in validity_missing:
                 if c not in r2:
                     r2[c] = defaults[c]
-        if SOURCE_COLUMN in names and SOURCE_COLUMN not in r2:
-            r2[SOURCE_COLUMN] = None
+        for c in LOCAL_COLUMNS:
+            if c in names and c not in r2:
+                r2[c] = None
         out.append(r2)
     return out
 
@@ -2093,11 +2307,11 @@ def _written_chunks(db, book_id: int) -> dict[str, dict]:
         return {}
     try:
         tbl = db.open_table(TABLE)
-        cols = ["id", "text", "vector"] + _source_select(tbl)
+        cols = ["id", "text", "vector"] + _local_select(tbl)
         at = (tbl.search().where(_book_filter(book_id))
               .select(cols).limit(_RESUME_SCAN_MAX).to_arrow())
-        return {i: {"text": t, "vector": v, SOURCE_COLUMN: src}
-                for (i, t, v), src in zip(_held_columns(at), _sources_of(at))}
+        return {i: {"text": t, "vector": v, SOURCE_COLUMN: src, RUN_COLUMN: run}
+                for (i, t, v), src, run in zip(_held_columns(at), _sources_of(at), _runs_of(at))}
     except Exception:   # noqa: BLE001 — a resume is an optimisation
         return {}
 
@@ -2111,6 +2325,21 @@ def _source_select(tbl) -> list[str]:
     stale across `hold vectors source-hashes`, which runs in another
     process."""
     return [SOURCE_COLUMN] if SOURCE_COLUMN in tbl.schema.names else []
+
+
+def _local_select(tbl) -> list[str]:
+    """`_source_select` for every LOCAL column the table has (`source_hash`,
+    `run`), in one `tbl.schema` call."""
+    names = tbl.schema.names
+    return [c for c in LOCAL_COLUMNS if c in names]
+
+
+def _runs_of(at: "pa.Table") -> list:
+    """Each row's `run` of a read; all None for a read of a table without
+    the column."""
+    if RUN_COLUMN not in at.schema.names:
+        return [None] * at.num_rows
+    return [r or None for r in at.column(RUN_COLUMN).to_pylist()]
 
 
 def _sources_of(at: "pa.Table") -> list:
@@ -2136,12 +2365,15 @@ def record_chunk_hashes(con, book_id: int, chunks) -> None:
                         "VALUES(?,?,?)", rows)
 
 
-def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> int:
+def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int,
+                runs: dict | None = None) -> int:
     """06 §6.3 (amended 2026-10-12, RULE 1): in a versioned collection a
     chunk whose TEXT another record already holds a vector for is carried
     under its new id, never embedded again — a space is a function from
     cleaned text to vectors (02 §2.4), so the same text has one vector.
-    Extends `carry` (hash -> vector) and returns how many it added. The
+    Extends `carry` (hash -> vector) and returns how many it added; `runs`,
+    when given, gets hash -> the run of each vector carried (09 §9.6's
+    `run`, the holder's row's). The
     lookup is the manifest's hash table, then `vectors_by_chunk_id`, which
     reads by `book_id`: bounded by this document's chunks, never by the
     corpus."""
@@ -2168,12 +2400,15 @@ def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> i
         found = {h: cid for h, cid in found.items() if _uid_of_chunk(cid) in current}
     if not found:
         return 0
-    held = _by_chunk_id(list(found.values()), collection, with_text=True)
+    held = _by_chunk_id(list(found.values()), collection, with_text=True,
+                        with_run=runs is not None)
     n = 0
     for h, cid in found.items():
         got = held.get(cid)
         if got is not None and chunk_text_hash(got[0]) == h:
             carry[h] = got[1]
+            if runs is not None:
+                runs[h] = got[2]
             n += 1
     return n
 
@@ -2239,10 +2474,12 @@ def vectors_by_chunk_id(chunk_ids, collection=None) -> dict[str, list]:
     return _by_chunk_id(chunk_ids, collection)
 
 
-def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict:
+def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False,
+                 with_run: bool = False) -> dict:
     """`vectors_by_chunk_id`'s read: id -> vector, or, `with_text`, id ->
     (text, vector) — what `cross_carry` needs to see that a holder's row
-    still holds the text its hash was recorded for."""
+    still holds the text its hash was recorded for — and, `with_run` too,
+    id -> (text, vector, run): the run the carried vector keeps."""
     ids = list(chunk_ids)
     if not ids:
         return {}
@@ -2256,7 +2493,8 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
         out: dict = {}
         for value, books_ in vector_parts.route(collection, by_book, probe=_holds).items():
             out.update(_by_chunk_id([c for b in books_ for c in by_book.get(b, ())],
-                                    vector_parts.view(collection, value), with_text=with_text))
+                                    vector_parts.view(collection, value), with_text=with_text,
+                                    with_run=with_run))
         return out
     books: set[int] = set()
     for cid in ids:
@@ -2277,6 +2515,8 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
     out: dict = {}
     tbl = db.open_table(TABLE)
     columns = ["id", "text", "vector"] if with_text else ["id", "vector"]
+    if with_run:
+        columns += [c for c in _local_select(tbl) if c == RUN_COLUMN]
     # In batches: the predicate is a literal string, so a very large IN
     # list is a very large query, and Lance parses it per call.
     books_list = sorted(books)
@@ -2295,7 +2535,10 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
         rows = rows.filter(pc.is_in(rows.column("id"), value_set=wanted))
         for r in rows.to_pylist():
             v = list(r["vector"])
-            out[r["id"]] = (r["text"], v) if with_text else v
+            if with_run:
+                out[r["id"]] = (r["text"], v, r.get(RUN_COLUMN) or None)
+            else:
+                out[r["id"]] = (r["text"], v) if with_text else v
     return out
 
 
@@ -2556,6 +2799,9 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
     # them.
     rebuild = bool(set(have) - done)
     carry: dict[bytes, object] = {}
+    # the run of each carried vector, by the same hash (09 §9.6's `run`):
+    # a vector carried by its text keeps the run that computed it
+    carry_runs: dict[bytes, str | None] = {}
     if rebuild:
         # 06 §6.3: "its vectors are carried over BY CHUNK HASH, never by
         # chunk id: the peer maps the hashes of the chunks it already holds
@@ -2572,7 +2818,10 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # intact, so every chunk was re-embedded to learn what it already
         # knew — 73 encoder calls where 3 were needed.
         if reuse:
-            carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()}
+            for r in have.values():
+                h = chunk_text_hash(r["text"])
+                carry[h] = r["vector"]
+                carry_runs[h] = r.get(RUN_COLUMN)
         done = set()
     if given:
         # `given`: chunk_id -> vector from an accepted bundle held here that
@@ -2598,14 +2847,16 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # document may not keep its OWN (amended 2026-10-21, a re-embed):
         # `cross_carry` takes a text only from a holder whose vectors are
         # current, so what it carries is what the encoder would make now
-        crossed = cross_carry(lock_con, collection, todo, carry, exclude_book=int(book_id))
+        crossed = cross_carry(lock_con, collection, todo, carry, exclude_book=int(book_id),
+                              runs=carry_runs)
         if counts is not None and crossed:
             counts.crossed += crossed
     if sink is not None and len(todo) <= config.EMBED_SLICE_CHUNKS:
         # one slice: embedded here, committed with the rest of its batch
         sink.put(PendingDoc(int(book_id),
                             _rows_for(book_id, lang, todo, recipe, carry, dtype,
-                                      collection, counts, columns, source=source),
+                                      collection, counts, columns, source=source,
+                                      carry_runs=carry_runs),
                             purge=rebuild, seen=seen))
         if versioned:
             record_chunk_hashes(lock_con, book_id, chunks)
@@ -2616,7 +2867,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
     for start in range(0, len(todo), config.EMBED_SLICE_CHUNKS):
         part = todo[start:start + config.EMBED_SLICE_CHUNKS]
         rows = _rows_for(book_id, lang, part, recipe, carry, dtype, collection, counts, columns,
-                         source=source)
+                         source=source, carry_runs=carry_runs)
 
         with _write_lock(lock_con, collection):
             # existence re-checked INSIDE the lock: the pre-lock check picked
@@ -2625,7 +2876,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
             # and race create_table — caught by test_worker_parallel_embed
             # before it could happen live
             if TABLE in db.table_names():
-                tbl = db.open_table(TABLE)
+                tbl = _writable(db, db.open_table(TABLE))
                 before = tbl.version
                 if purge:
                     # once, and only when the document must be rebuilt: the
@@ -2650,7 +2901,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
                     # lock_con, or a cross-process writer between our check
                     # and create) — converge on the append path; that writer
                     # is by definition one this process cannot account for
-                    tbl = db.open_table(TABLE)
+                    tbl = _writable(db, db.open_table(TABLE))
                     before = tbl.version
                     if purge:
                         tbl.delete(_book_filter(book_id))
@@ -2689,7 +2940,8 @@ def _by_run(collection) -> bool:
 
 def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
               dtype, collection=None, counts: "EmbedCounts | None" = None,
-              columns: dict | None = None, *, source: bytes | None = None) -> list[dict]:
+              columns: dict | None = None, *, source: bytes | None = None,
+              carry_runs: dict | None = None) -> list[dict]:
     """One slice's rows. Embedding happens OUTSIDE the lock: it is the slow
     part, it touches the network, and holding a cross-process write lock
     across it would serialize every writer on the slowest endpoint call.
@@ -2701,13 +2953,19 @@ def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
     Here, because every write of the worker's — a slice of a long document,
     a small one left in the sink — is made of rows built here, so there is
     no second path to forget. The check is a lookup, inside no lock and no
-    transaction; it raises, and the caller defers the document untouched."""
+    transaction; it raises, and the caller defers the document untouched.
+
+    EACH ROW NAMES ITS RUN (09 §9.6 `run`, amended 2026-12-17): the run of
+    the answer that computed its vector (`RunsOf`), or, carried by its text,
+    the run of the row it was carried from (`carry_runs`); None where no run
+    is known — a collection not held by run asks for none."""
     # a pair chunk is never carried: its vector is its fields', not its text's
     fresh = [c for c in part
              if not _reusable(c) or chunk_text_hash(c["text"]) not in carry]
+    runs_of: dict[str, str | None] = {}
     if fresh and _by_run(collection):
         from . import run_check                  # it imports this module
-        seen: set = set()
+        seen = RunsOf(len(fresh))
         try:
             vectors = embed_chunks(collection, fresh, recipe=recipe, runs=seen)
         except ReceiptRefused:
@@ -2716,9 +2974,11 @@ def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
             run_check.forget(collection)
             raise
         run_check.check_write(collection, recipe, seen)
+        runs_of = {c["id"]: seen.run_of(j) for j, c in enumerate(fresh)}
     else:
         vectors = embed_chunks(collection, fresh, recipe=recipe) if fresh else []
     embedded = {c["id"]: vectors[j] for j, c in enumerate(fresh)}
+    carry_runs = carry_runs or {}
     if counts is not None:                   # after the answers, never before
         counts.embedded += len(fresh)
         counts.reused += len(part) - len(fresh)
@@ -2732,6 +2992,9 @@ def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
             else carry[chunk_text_hash(c["text"])], dtype=dtype),
         # the record this vector was made (or, carried by its text, kept) for
         SOURCE_COLUMN: source,
+        # the run that computed it, here or where it was carried from
+        RUN_COLUMN: (runs_of.get(c["id"]) if c["id"] in embedded
+                     else carry_runs.get(chunk_text_hash(c["text"]))),
         **({k: int(v) for k, v in columns.items()} if columns else {}),
     } for c in part]
 
@@ -2785,7 +3048,7 @@ def held_chunks(collection, book_ids) -> HeldRead:
     seen = tbl.version
     by_book: dict[int, dict[str, dict]] = {}
     ids = sorted({int(b) for b in book_ids})
-    cols = ["id", "book_id", "text", "vector"] + _source_select(tbl)    # once a call
+    cols = ["id", "book_id", "text", "vector"] + _local_select(tbl)     # once a call
     for i in range(0, len(ids), 500):
         part = ",".join(str(b) for b in ids[i:i + 500])
         at = (tbl.search().where(f"{BOOK_COLUMN_NAME} IN ({part})", prefilter=True)
@@ -2795,9 +3058,10 @@ def held_chunks(collection, book_ids) -> HeldRead:
             raise RuntimeError(f"{at.num_rows} stored rows for {len(ids[i:i + 500])} "
                                f"documents: more than one read returns")
         books = at.column("book_id").to_pylist() if at.num_rows else []
-        for book, (cid, text, vector), src in zip(books, _held_columns(at), _sources_of(at)):
+        for book, (cid, text, vector), src, run in zip(books, _held_columns(at), _sources_of(at),
+                                                       _runs_of(at)):
             by_book.setdefault(int(book), {})[cid] = {"text": text, "vector": vector,
-                                                      SOURCE_COLUMN: src}
+                                                      SOURCE_COLUMN: src, RUN_COLUMN: run}
     return HeldRead(by_book, seen, _np_dtype_of_table(tbl))
 
 
@@ -2869,7 +3133,7 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
     purge = [d.book_id for d in docs if d.purge]
     with _write_lock(lock_con, collection):
         if TABLE in db.table_names():
-            tbl = db.open_table(TABLE)
+            tbl = _writable(db, db.open_table(TABLE))
             before = tbl.version
             _purge_books(tbl, purge)
             stale = {d.book_id: [r["id"] for r in d.rows] for d in docs
@@ -2885,7 +3149,7 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
                 # lost a create race despite the lock: converge on the
                 # append path; that writer is one this process cannot
                 # account for, so every document is checked
-                tbl = db.open_table(TABLE)
+                tbl = _writable(db, db.open_table(TABLE))
                 before = tbl.version
                 _purge_books(tbl, purge)
                 _drop_clashing_many(tbl, {d.book_id: [r["id"] for r in d.rows]
@@ -3059,7 +3323,7 @@ def upsert_chunks(rows: list[dict], collection=None, lock_con=None, *,
 
     with _write_lock(lock_con, collection):
         if TABLE in db.table_names():
-            tbl = db.open_table(TABLE)
+            tbl = _writable(db, db.open_table(TABLE))
             books = sorted({int(r["book_id"]) for r in out})
             ids = {r["id"] for r in out}
             for i in range(0, len(books), 500):
@@ -3377,12 +3641,12 @@ def _search_table(collection, vector, k: int, langs, book_ids, validity) -> list
         from app import validity as validity_mod
         q = q.where(validity_mod.lance_where(validity), prefilter=True)
     hits = q.to_list()
-    if SOURCE_COLUMN in tbl.schema.names:
-        # a hit is what it was before the column: `source_hash` is the embed
-        # stage's bookkeeping, never part of an answer (and bytes in a hit
-        # would reach the JSON of every caller that returns one)
-        for h in hits:
-            h.pop(SOURCE_COLUMN, None)
+    # a hit is what it was before the LOCAL columns: `source_hash` and `run`
+    # are this node's bookkeeping, never part of an answer (and bytes in a
+    # hit would reach the JSON of every caller that returns one)
+    for h in hits:
+        for c in LOCAL_COLUMNS:
+            h.pop(c, None)
     return hits
 
 def search_records(query: str, depth: int, langs: list[str] | None = None, collection=None,

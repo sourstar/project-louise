@@ -333,6 +333,9 @@ def _write_rows(collection, native_id: int, lance_rows: list[dict], header) -> N
         pa.field("chapter", pa.string()), pa.field("text", pa.string()),
         pa.field("vector", pa.list_(value_type, header.dim)),
         pa.field(embeddings.SOURCE_COLUMN, embeddings.SOURCE_TYPE),
+        # NULL: a peer's vectors name no run of this node's (09 §9.6 `run`,
+        # amended 2026-12-17; the producer's run is its attestation's)
+        pa.field(embeddings.RUN_COLUMN, embeddings.RUN_TYPE),
     ])
     conn.create_table(embeddings.TABLE, data=embeddings.fit_source_for(schema, lance_rows),
                       schema=schema, storage_options=embeddings.NEW_TABLE_STORAGE)

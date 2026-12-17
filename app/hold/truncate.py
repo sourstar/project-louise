@@ -90,7 +90,7 @@ def _rows(coll, books: list[int]) -> dict[int, list[dict]]:
     tbl = embeddings._committed_table(embeddings._conn(coll))
     if tbl is None:
         return {}
-    cols = ["id", "book_id", "lang", "seq", "chapter", "text", "vector"] + embeddings._source_select(tbl)
+    cols = ["id", "book_id", "lang", "seq", "chapter", "text", "vector"] + embeddings._local_select(tbl)
     at = (tbl.search().where(f"{embeddings.BOOK_COLUMN_NAME} IN ({','.join(str(int(b)) for b in books)})",
                              prefilter=True)
           .select(cols).limit(embeddings._RESUME_SCAN_MAX).to_arrow())
@@ -105,11 +105,14 @@ def _rows(coll, books: list[int]) -> dict[int, list[dict]]:
     col = at.column("vector").combine_chunks()
     vectors = col.flatten().to_numpy(zero_copy_only=False).reshape(at.num_rows, col.type.list_size)
     sources = embeddings._sources_of(at)
+    # her vector is her sister's cut: the run that computed it is her sister's row's (09 §9.6 `run`)
+    runs = embeddings._runs_of(at)
     for i, (cid, book, lang, seq, chapter, text) in enumerate(zip(
             *(at.column(c).to_pylist() for c in ("id", "book_id", "lang", "seq", "chapter", "text")))):
         out.setdefault(int(book), []).append({"id": cid, "book_id": int(book), "lang": lang, "seq": seq,
                                               "chapter": chapter, "text": text, "vector": vectors[i],
-                                              embeddings.SOURCE_COLUMN: sources[i]})
+                                              embeddings.SOURCE_COLUMN: sources[i],
+                                              embeddings.RUN_COLUMN: runs[i]})
     return out
 
 

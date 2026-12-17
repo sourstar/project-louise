@@ -734,3 +734,24 @@ def test_an_ack_the_yes_would_not_carry_is_said_without_writing(tmp_path):
     (tmp_path / "v3" / "state" / "ack.json").write_text(json.dumps({"terms_sha256": "sha256:" + "ab" * 32}))
     assert recreate.ack_not_carried(tmp_path, "v3", "v4", codex) is None
     assert not (tmp_path / "v4").exists()
+
+
+def _runs_by(root, name, key="text") -> dict:
+    """`key` -> the `run` of each row of `name`'s table (09 §9.6)."""
+    at = embeddings._committed_table(embeddings._conn(_local(root, name))).to_arrow()
+    return dict(zip(at.column(key).to_pylist(), at.column(embeddings.RUN_COLUMN).to_pylist()))
+
+
+def test_a_carried_vector_keeps_the_run_that_computed_it(move):
+    """09 §9.6's `run`: a vector carried by its text names the run of the row
+    it came from, as its bytes are that row's."""
+    root, v3, v4, vectors = move
+    tbl = embeddings._committed_table(embeddings._conn(_local(root, "v3")))
+    ids = sorted(vectors)
+    for i, cid in enumerate(ids):
+        tbl.update(where=f"id = '{cid}'", values={embeddings.RUN_COLUMN: f"sha256:{i:064x}"})
+    source = _runs_by(root, "v3")
+    assert set(source.values()) >= {f"sha256:{i:064x}" for i in range(len(ids))}
+    _carried(root)
+    got = _runs_by(root, "v4")
+    assert got and all(run == source[text] for text, run in got.items())

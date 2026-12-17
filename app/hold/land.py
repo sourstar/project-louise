@@ -43,6 +43,9 @@ from .codex import CodexError
 #: `app.embeddings.SOURCE_COLUMN`, named here as this module names no vector
 #: store (the note above): the record's `content_hash` beside each vector
 SOURCE_COLUMN = "source_hash"
+#: `app.embeddings.RUN_COLUMN`: the run whose answer computed each vector
+#: (09 §9.6, amended 2026-12-17); NULL for a peer's, which `land` writes
+RUN_COLUMN = "run"
 
 
 def _source_bytes(content_hash) -> bytes | None:

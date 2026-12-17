@@ -219,7 +219,10 @@ def _carry_group(group: list[dict], held: dict, dtype, columns: dict, per: dict)
                 continue
             rows.append({"id": cid, "book_id": d["native_id"], "lang": d["lang"] or "und", "seq": seq,
                          "chapter": chapter, "text": r["text"], "vector": np.asarray(r["vector"], dtype=dtype),
-                         embeddings.SOURCE_COLUMN: source, **{k: int(v) for k, v in cols.items()}})
+                         embeddings.SOURCE_COLUMN: source,
+                         # carried by its text: the run that computed it (09 §9.6 `run`)
+                         embeddings.RUN_COLUMN: r.get(embeddings.RUN_COLUMN),
+                         **{k: int(v) for k, v in cols.items()}})
         new = {h for _cid, _s, _ch, h, _p in d["chunks"]}
         c["carried"] += len(rows)
         c["to_embed"] += len(d["chunks"]) - len(rows)

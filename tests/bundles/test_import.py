@@ -82,6 +82,10 @@ def test_imported_vectors_land_in_lance_exactly_once(bundle, con, collection):
     ids = stored.column("id").to_pylist()
     assert len(ids) == len(rows)
     assert len(set(ids)) == len(rows)
+    # a peer's vector names no run of this node's (09 §9.6 `run`, amended 2026-12-17):
+    # NULL, or no column at all in a table written before it
+    if embeddings.RUN_COLUMN in stored.column_names:
+        assert set(stored.column(embeddings.RUN_COLUMN).to_pylist()) == {None}
 
 
 def test_import_restores_text_locally(bundle, con, collection):
@@ -127,6 +131,9 @@ def test_import_onto_a_node_with_no_vector_table(con, collection, producer_key,
     assert result["ok"], result.get("error")
     assert result["chunks"] == len(rows)
     assert embeddings.stats(collection)["vectors"] == len(rows)
+    table = embeddings._conn(collection).open_table(embeddings.TABLE)
+    assert embeddings.RUN_COLUMN in table.schema.names
+    assert table.count_rows(f"{embeddings.RUN_COLUMN} IS NULL") == len(rows)
 
 
 def test_reimport_is_a_no_op(bundle, con, collection):

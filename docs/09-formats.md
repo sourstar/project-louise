@@ -1353,6 +1353,23 @@ vectors source-hashes` adds it, 07 §7.3). A table of Lance's legacy file
 format stores a NULL of it as 16 zero bytes, which read as NULL. Labels are computed by the
 importer against the centres it holds, never read from a bundle.
 
+*Amended 2026-12-17* (operator: "Build the run column with the full run
+id"; Legal: one chunk re-embedded on another run differed at cosine
+0.99999988, and no row could say which run wrote it). A row also carries
+`run` (string): the full run id (`sha256:` + 64 hex, 03 §3.3) of the
+answer that computed its vector — the `Louise-Run` header of its request,
+or its own VeGa receipt's `run_id` — and, for a vector carried by its text
+(06 §6.3: a resumed or rechunked document, another version's article, a
+truncated sister's cut, a moved figure), the run of the row it was carried
+from. NULL where this node did not compute it: a peer's bundle (its
+producer's run is its attestation's), a genesis archive, a row written
+before the column, a collection not gated by run. LOCAL, like
+`source_hash`: outside every digest, root, signature, attestation and
+bundle, never read by a search. A table written before it gains it on its
+first write (Lance's `add_columns`: a column with no data file on formats
+2.x; on the legacy format, a file of NULLs a fragment, ~0.06 s a million
+rows), one commit of its own, nothing else touched.
+
 **The figures table** (*amended 2026-12-13*, the operator's figure
 embeddings; docs/notes/figure-embeddings.md D3). A space that declares
 `figures` (§9.3) rests its figure vectors in a second table of the same
@@ -1365,7 +1382,7 @@ embedded), `chunk` (string, the id of the record's chunk that places the
 figure — the chunk carrying its `[Illustration…]` marker, by the rule that
 places a result's plates (05 §5.3), else the record's first chunk: what a
 hit of the figure leg reads), `vector` (the space's dim and dtype) and
-`source_hash` (as above). Its rows are written delete-then-insert on `id`,
+`source_hash` and `run` (as above). Its rows are written delete-then-insert on `id`,
 each from an answer of a run the gate validated for the figures role (03
 §3.3); a row whose figure is the same bytes and whose record changed is
 placed again and rewritten with the vector it holds. This

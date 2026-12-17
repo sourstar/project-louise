@@ -179,6 +179,10 @@ def build(codex, *, shards: Iterable[snap.Shard],
     §3.3: a vector is written only if the answer that carried it names a
     validated run — "checked on every answer, before the write"). It raises
     to stop; the batches already written stay written, this one is not.
+
+    `embed` may return its vectors with the run of each as `.runs`
+    (`embeddings.Answered`): each row then names it (09 §9.6 `run`,
+    amended 2026-12-17); NULL otherwise.
     """
     say = log or (lambda *_a: None)
     seen = written = tokens = n_shards = 0
@@ -210,12 +214,14 @@ def build(codex, *, shards: Iterable[snap.Shard],
             vectors = embed([layers_mod.chunk_input(c) for c in part])
             if before_write is not None:
                 before_write()
+            runs = getattr(vectors, "runs", None) or [None] * len(part)
             rows = [{"id": c["id"], "book_id": int(c["book_id"]),
                      "lang": c["lang"], "seq": int(c["seq"]),
                      "chapter": c["chapter"] or "", "text": c["text"],
                      "vector": list(v),
-                     land.SOURCE_COLUMN: land._source_bytes(c.get("source"))}
-                    for c, v in zip(part, vectors)]
+                     land.SOURCE_COLUMN: land._source_bytes(c.get("source")),
+                     land.RUN_COLUMN: run}
+                    for c, v, run in zip(part, vectors, runs)]
             write(rows)
             written += len(rows)
             tokens += sum(int(c.get("tokens") or 0) for c in part)

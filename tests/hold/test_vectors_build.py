@@ -289,3 +289,20 @@ def test_a_version_3_collection_needs_no_single_statement(buildable, capsys):
     assert louise.main(["hold", "vectors", "build", "gutenberg",
                         "--root", str(root), "--dry-run"]) == 0
     assert "would embed" in capsys.readouterr().out
+
+
+
+def test_each_row_names_the_run_its_embed_answered_with(buildable):
+    """09 §9.6's `run`: an `embed` that returns `embeddings.Answered` names
+    each vector's run, and each row keeps it."""
+    root, snapshot, codex = buildable
+    run = "sha256:" + "b7" * 32
+
+    def embed(texts):
+        runs = embeddings.RunsOf(len(texts))
+        runs.add(run)
+        return embeddings.with_runs(space_embed(texts, dim=codex.space.dim), runs)
+    out = _run(codex, snapshot, root, embed=embed)
+    stored = _stored(root, codex)
+    assert out.chunks_written == len(stored) > 0
+    assert {r[embeddings.RUN_COLUMN] for r in stored.values()} == {run}

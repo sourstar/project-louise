@@ -263,6 +263,13 @@ def verify(batch: TaggedBatch, vectors: Sequence[list[float] | bytes],
            receipts: dict[str, dict[str, str]]) -> set[str]:
     """The run(s) that produced these vectors, or a Refusal / Deferral. Pure:
     `vectors` as `parse_response` gives them, `receipts` by id."""
+    return set(verify_each(batch, vectors, receipts))
+
+
+def verify_each(batch: TaggedBatch, vectors: Sequence[list[float] | bytes],
+                receipts: dict[str, dict[str, str]]) -> list[str]:
+    """`verify`, the run of EACH vector in order: what the vector table's
+    `run` column records (09 §9.6, amended 2026-12-17)."""
     if len(vectors) != len(batch.ids):
         raise Refusal(f"{len(batch.ids)} inputs were sent and {len(vectors)} vectors came "
                       f"back")
@@ -271,7 +278,7 @@ def verify(batch: TaggedBatch, vectors: Sequence[list[float] | bytes],
         raise Deferral(f"no receipt for {len(missing)} of {len(batch.ids)} inputs (first: "
                        f"input {missing[0]}): expired, never written, or answered by a "
                        f"backend without VeGa's wrapper")
-    run_ids: set[str] = set()
+    run_ids: list[str] = []
     for i, (tid, want, vector) in enumerate(zip(batch.ids, batch.input_digests, vectors)):
         r = receipts[tid]
         if (r.get("id") != tid or not all(isinstance(r.get(k), str) and vtag.DIGEST.fullmatch(r[k])
@@ -287,7 +294,7 @@ def verify(batch: TaggedBatch, vectors: Sequence[list[float] | bytes],
         if r["vector_digest"] != got:
             raise Refusal(f"input {i}: the vector LocalAI returned is not the one the backend "
                           f"produced (vector digest {got} ≠ {r['vector_digest']})")
-        run_ids.add(r["run_id"])
+        run_ids.append(r["run_id"])
     return run_ids
 
 

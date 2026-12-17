@@ -161,6 +161,22 @@ def test_the_table_is_written_read_replaced_and_dropped(tmp_path):
     assert set(kept) == {"g:1:f2"} and kept["g:1:f2"][0] == 3.0
 
 
+def test_the_figure_table_keeps_each_rows_run_and_an_old_one_gains_the_column(tmp_path):
+    """09 §9.6's `run` on the figures table: written, read back with a kept
+    vector (`Kept.runs`), and added on the first write to a table written
+    before it, its old rows NULL."""
+    c = _collection(tmp_path)
+    run = "sha256:" + "f2" * 32
+    fv.write(c, [_row("g:1", 0)], dim=DIM, dtype="f16")
+    tbl = embeddings._conn(c).open_table(fv.TABLE)
+    tbl.to_lance().drop_columns([embeddings.RUN_COLUMN])         # as written before 2026-12-17
+    embeddings._dbs.clear()
+    fv.write(c, [dict(_row("g:2", 0), **{embeddings.RUN_COLUMN: run})], dim=DIM, dtype="f16")
+    kept = fv.vectors_of(c, ["g:1:f0", "g:2:f0"])
+    assert set(kept) == {"g:1:f0", "g:2:f0"}
+    assert kept.runs == {"g:1:f0": None, "g:2:f0": run}
+
+
 def test_a_row_of_another_width_or_id_is_refused(tmp_path):
     c = _collection(tmp_path)
     with pytest.raises(fv.FigureVectorsError):
@@ -293,6 +309,34 @@ def test_a_changed_record_with_the_same_figure_moves_its_row_and_keeps_its_vecto
     row = store.rows["g:1:f0"]
     assert row["vector"] == before and row[embeddings.SOURCE_COLUMN] == bytes.fromhex("11" * 16)
     assert store.writes[-1] == (["g:1:f0"], ["g:1:f0"])
+
+
+def test_each_figure_row_names_its_run_and_a_moved_row_keeps_it(part):
+    """09 §9.6's `run`: each answer's run on its row; a row moved by a changed
+    record keeps the run that computed its vector (`figure_vectors.Kept`)."""
+    store = _Store()
+    run = "sha256:" + "f1" * 32
+
+    def embed(images):
+        runs = embeddings.RunsOf(len(images))
+        runs.add(run)
+        return embeddings.with_runs(_embed([])(images), runs)
+
+    def kept(ids):
+        out = fv.Kept()
+        for i in ids:
+            if i in store.rows:
+                out[i] = store.rows[i]["vector"]
+                out.runs[i] = store.rows[i][embeddings.RUN_COLUMN]
+        return out
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=embed, write=store.write, drop=store.drop, kept=kept)
+    assert {i: r[embeddings.RUN_COLUMN] for i, r in store.rows.items()} == \
+        {"g:1:f0": run, "g:2:f0": run}
+    part.records[0]["content_hash"] = "11" * 16
+    out = fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop, kept=kept)
+    assert out.moved == 1 and store.rows["g:1:f0"][embeddings.RUN_COLUMN] == run
 
 
 def test_a_changed_figure_is_replaced_and_a_vanished_one_dropped(part):

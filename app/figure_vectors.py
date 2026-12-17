@@ -114,21 +114,34 @@ def held(collection) -> dict[str, Held]:
                                at.column(embeddings.SOURCE_COLUMN).to_pylist())}
 
 
-def vectors_of(collection, ids: Sequence[str]) -> dict[str, list[float]]:
+class Kept(dict):
+    """{id: vector}, with `runs` {id: run}: the run each kept vector was
+    computed by (09 §9.6 `run`), which a moved row keeps."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.runs: dict[str, str | None] = {}
+
+
+def vectors_of(collection, ids: Sequence[str]) -> "Kept":
     """{id: vector} of the rows `ids` names: a row KEPT whose record moved
     (its text re-cut, its figure the same bytes) is rewritten with the
-    vector it has (RULE 1), never embedded again. One filtered read per
-    `_IN` ids."""
+    vector it has (RULE 1), never embedded again — and the run that
+    computed it (`Kept.runs`). One filtered read per `_IN` ids."""
     tbl = _table(collection)
     ids = sorted(set(ids))
+    out = Kept()
     if tbl is None or not ids:
-        return {}
-    out: dict[str, list[float]] = {}
+        return out
+    cols = ["id", "vector"] + ([embeddings.RUN_COLUMN]
+                               if embeddings.RUN_COLUMN in tbl.schema.names else [])
     for i in range(0, len(ids), _IN):
         part = ids[i:i + _IN]
-        at = (tbl.search().where(f"id IN ({_quoted(part)})").select(["id", "vector"])
+        at = (tbl.search().where(f"id IN ({_quoted(part)})").select(cols)
               .limit(len(part)).to_arrow())
-        out.update(zip(at.column("id").to_pylist(), at.column("vector").to_pylist()))
+        got = at.column("id").to_pylist()
+        out.update(zip(got, at.column("vector").to_pylist()))
+        out.runs.update(zip(got, embeddings._runs_of(at)))
     return out
 
 
@@ -143,7 +156,9 @@ def _schema(dim: int, dtype: str) -> pa.Schema:
                       pa.field("seq", pa.int64()), pa.field("figure", pa.string()),
                       pa.field("chunk", pa.string()),
                       pa.field("vector", pa.list_(vt, dim)),
-                      pa.field(embeddings.SOURCE_COLUMN, embeddings.SOURCE_TYPE)])
+                      pa.field(embeddings.SOURCE_COLUMN, embeddings.SOURCE_TYPE),
+                      # the run that computed it (09 §9.6, amended 2026-12-17)
+                      pa.field(embeddings.RUN_COLUMN, embeddings.RUN_TYPE)])
 
 
 def _delete(tbl, ids: Sequence[str]) -> None:
@@ -166,10 +181,14 @@ def write(collection, rows: list[dict[str, Any]], *, dim: int, dtype: str,
     out = [{"id": r["id"], "book_id": int(r["book_id"]), "seq": int(r["seq"]),
             "figure": str(r["figure"]), "chunk": str(r["chunk"]),
             "vector": np.asarray(r["vector"], dtype=np_dtype),
-            embeddings.SOURCE_COLUMN: r.get(embeddings.SOURCE_COLUMN)} for r in rows]
+            embeddings.SOURCE_COLUMN: r.get(embeddings.SOURCE_COLUMN),
+            embeddings.RUN_COLUMN: r.get(embeddings.RUN_COLUMN)} for r in rows]
     gone = sorted(set(replace) | {r["id"] for r in out}) if replace else []
     with embeddings._write_lock(lock_con, collection):
         tbl = _table(collection)
+        if tbl is not None:
+            # a table written before `run` gains it (`embeddings._writable`)
+            tbl = embeddings._writable(embeddings._conn(collection), tbl, TABLE)
         if tbl is None:
             if not out:
                 return 0
