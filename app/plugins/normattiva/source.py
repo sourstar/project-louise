@@ -301,6 +301,8 @@ ISSUES = {
 
 
 class NormattivaSource:
+    #: its figures are described with the legal collections' prompt (eli.py)
+    describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "normattiva"
     #: NO publication-year fields: the historical reader (app/reading.py)
     #: never reads an act (operator, 2026-11-18: "Only Gutenberg, normattiva

@@ -492,6 +492,8 @@ def _is_main(name: str) -> int | None:
 
 
 class NeurisSource:
+    #: its figures are described with the legal collections' prompt (eli.py)
+    describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "neuris"
     ISSUES = ISSUES
     ELI_PROFILE = PROFILE
