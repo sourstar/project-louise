@@ -371,23 +371,48 @@ class LouvreListing:
 #: compacted by `prepare`. In the corpus, so it survives a re-create.
 FETCHED = ".louvre-fetched.jsonl"
 
+#: THE PICTURE RULE a ledger line was written under (`rule`; none = 1). Rule 2
+#: (operator, 2026-12-17: every picture of the Louvre's host held for local
+#: use): a notice fetched under rule 1 whose mark names a picture rule 1
+#: withheld is named revised ONCE by `prepare`, so its pictures are asked
+#: again; every other rule-1 line is rewritten as rule 2 — one look at its
+#: mark per notice, never one per pass.
+PICTURE_RULE = 2
 
-def read_fetched(corpus: Path) -> tuple[dict[str, int], int]:
-    """({ark: the `ask_by` it was last fetched under}, the ledger's lines)."""
+
+def read_ledger(corpus: Path) -> tuple[dict[str, int], set[str], int]:
+    """({ark: its `ask_by`}, the arks whose last line is under `PICTURE_RULE`,
+    the ledger's lines)."""
     try:
         text = (corpus / FETCHED).read_text(encoding="utf-8")
     except FileNotFoundError:
-        return {}, 0
+        return {}, set(), 0
     out: dict[str, int] = {}
+    ruled: set[str] = set()
     lines = 0
     for line in text.splitlines():
         lines += 1
         try:
             entry = json.loads(line)
-            out[str(entry["ark"])] = int(entry["mtime"])
-        except (ValueError, KeyError, TypeError):
+            ark = str(entry["ark"])
+            out[ark] = int(entry["mtime"])
+            if int(entry.get("rule") or 1) >= PICTURE_RULE:
+                ruled.add(ark)
+            else:
+                ruled.discard(ark)
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue                     # a torn line: its notice is asked again
+    return out, ruled, lines
+
+
+def read_fetched(corpus: Path) -> tuple[dict[str, int], int]:
+    """({ark: the `ask_by` it was last fetched under}, the ledger's lines)."""
+    out, _ruled, lines = read_ledger(corpus)
     return out, lines
+
+
+def _line(ark: str, mtime: int, ruled: bool) -> str:
+    return json.dumps({"ark": ark, "mtime": int(mtime), **({"rule": PICTURE_RULE} if ruled else {})}) + "\n"
 
 
 class LouvreUnits:
@@ -419,30 +444,44 @@ class LouvreUnits:
         engine fetches them and adopts every other held notice from disk."""
         corpus = Path(collection.corpus_dir)
         with self._lock:
-            ledger, lines = read_fetched(corpus)
+            ledger, ruled, lines = read_ledger(corpus)
             if lines > 2 * len(ledger) + 1000:
                 path = corpus / FETCHED
                 tmp = path.with_name(path.name + ".tmp")
                 try:
-                    tmp.write_text("".join(json.dumps({"ark": a, "mtime": m}) + "\n"
-                                           for a, m in ledger.items()), encoding="utf-8")
+                    tmp.write_text("".join(_line(a, m, a in ruled) for a, m in ledger.items()),
+                                   encoding="utf-8")
                     os.replace(tmp, path)
                 except OSError:
                     # a full disk compacts nothing: the ledger as read answers (B5)
                     tmp.unlink(missing_ok=True)
+        from app.rage import degraded
         revised: list[str] = []
+        upgraded: list[str] = []
         for f in files:
             ark = ark_of(f.rel_path)
-            if ark is None or ledger.get(ark) == f.mtime:
+            if ark is None:
                 continue
-            if (corpus / f.rel_path).is_file():
+            held = corpus / f.rel_path
+            if ledger.get(ark) == f.mtime:
+                if ark in ruled or not held.is_file():
+                    continue
+                # PICTURE_RULE: once per notice fetched under rule 1
+                if any(rule_withheld(d) for d in (degraded.read(held) or {}).get("withheld") or []):
+                    revised.append(f.rel_path)
+                else:
+                    upgraded.append(_line(ark, f.mtime, True))
+                continue
+            if held.is_file():
                 revised.append(f.rel_path)
+        if upgraded:
+            with self._lock, open(corpus / FETCHED, "a", encoding="utf-8") as fh:
+                fh.write("".join(upgraded))
         return revised
 
     def _record_fetched(self, corpus: Path, ark: str, mtime: int) -> None:
-        line = json.dumps({"ark": ark, "mtime": int(mtime)})
         with self._lock, open(corpus / FETCHED, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+            fh.write(_line(ark, mtime, True))
 
     def unserved(self, files: list[RemoteFile], collection) -> set[str]:
         """Of the pending units given, the objects the JSON route said it does
