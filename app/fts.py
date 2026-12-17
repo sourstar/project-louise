@@ -1119,6 +1119,38 @@ def _say_failure(group: str, collection, e: Exception) -> str:
     return why
 
 
+def _elided(idx, clean: str, algorithm: str | None) -> tuple[str, list[str]]:
+    """An elided word typed without its apostrophe ("darco" for "d'Arco",
+    app/elision.py; the operator, 2026-12-17): each query word this index
+    holds no document for is read as its elided phrase where one matches.
+    Returns the query text with those phrases added (an unstemmed index) or
+    the text and the phrases, stemmed, apart (a PyStemmer index, whose query
+    is stemmed word by word and would lose the quotes)."""
+    from . import elision
+    fields = ["body_stem"] if algorithm else (["body_idx"] if HEADING_IN_BODY else ["body", "chapter"])
+    searcher = idx.searcher()
+
+    def form(text: str) -> str:
+        if not algorithm:
+            return text
+        inner = text.strip('"')
+        stem = stemming.stem_text(algorithm, inner)
+        return f'"{stem}"' if text.startswith('"') else stem
+
+    def matches(text: str) -> bool:
+        q = form(text)
+        if not q.strip('" '):
+            return False
+        return bool(searcher.search(idx.parse_query_lenient(q, fields)[0], 1).hits)
+    found = elision.recover(re.findall(r"\w+", clean), matches)
+    phrases = [p for ps in found.values() for p in ps]
+    if not phrases:
+        return clean, []
+    if algorithm:
+        return clean, [form(p) for p in phrases]
+    return " ".join([clean] + phrases), []
+
+
 def search(group: str, query: str, limit: int = 20, collection=None,
            book_ids: list[int] | None = None, langs: list[str] | None = None,
            validity: dict | None = None, raise_errors: bool = False) -> list[dict]:
@@ -1143,10 +1175,11 @@ def search(group: str, query: str, limit: int = 20, collection=None,
         if not clean:
             return []
         algorithm = pystem_algorithm(group)
+        clean, phrases = _elided(idx, clean, algorithm)
         if algorithm:
             # the query must pass through the SAME stemmer the documents
             # did, or a stemmed index answers nothing at all
-            stemmed = stemming.stem_text(algorithm, clean)
+            stemmed = " ".join([stemming.stem_text(algorithm, clean)] + phrases).strip()
             if not stemmed:
                 return []
             q = idx.parse_query_lenient(stemmed, ["body_stem"])[0]
