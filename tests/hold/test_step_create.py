@@ -213,7 +213,26 @@ def test_the_legal_prompt_transcribes_printed_text_and_never_guesses():
     assert p != sc.defaults()["prompt"]
 
 
-def test_writing_is_named_never_read():
+def test_a_source_with_a_figures_side_gives_her_its_text_space(monkeypatch):
+    """2026-12-17 (München): `create step --of met` refused, "space: unknown
+    field(s) figures": the Met re-created at Codex 16. Her space is the
+    source's text space, one of the source's admitted spaces."""
+    from tests.hold.test_codex_figures import _figures
+    d = json.loads(_source().canonical())
+    d.update(version=16, record_line=2)
+    d["space"] = dict(d["space"], figures=_figures())
+    src = cx.from_dict(d)
+    m = sc.method(SimpleNamespace(weights="sha256:" + "4" * 64,
+                                  engine=dict(json.loads(src.canonical())["space"]["encoder"]["engine"],
+                                              **GOOD_ENGINE)),
+                  config="sha256:" + "3" * 64, label="d", set_id="sha256:" + "5" * 64,
+                  precision="F16", settings=dict(sc.defaults()))
+    her = cx.from_dict(sc.codex_dict(src, "2026-12", m, label="d", nonce="0" * 32))
+    assert her.space.figures is None and "figures" not in json.loads(her.canonical())["space"]
+    assert her.space_id in src.admitted_spaces and her.space_id != src.space_id
+
+
+
     """The operator, 2026-12-17: "In general, in the description just mention
     that there is an inscription, without deciphering it. The reliability is
     too low." Both prompts, the description's and its correction's."""
