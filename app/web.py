@@ -3008,7 +3008,7 @@ def _read_grow_view(collection) -> dict | None:
     counted = read_run.counted_slices(root, collection.name)
     try:
         from .hold import collection as col
-        source = col.name_of(root, codex.step_of["collection_id"])
+        source = col.step_source(root, codex)
         # only a source whose plugin names her slices (the Met's `read_slices`)
         # offers a choice: any other step-sister reads every figure
         src_plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(col.read(root, source), "plugin", None))
