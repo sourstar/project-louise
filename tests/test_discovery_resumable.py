@@ -138,7 +138,15 @@ def test_scan_commits_in_batches_and_signals_the_plugin(tmp_path, monkeypatch):
         fts_dir=tmp_path / "fk" / "fts", lance_dir=tmp_path / "fk" / "lancedb")
     con = db.connect(c)
     begins = []
-    con.set_trace_callback(lambda s: begins.append(s) if s.strip().upper().startswith("BEGIN") else None)
+
+    def trace(x):
+        x.set_trace_callback(lambda s: begins.append(s) if s.strip().upper().startswith("BEGIN") else None)
+        return x
+    trace(con)
+    real = discovery.db.connect
+    # the batches are written on the scan's writer thread, on its own
+    # connection (discovery._Pipeline): every connection the scan opens is traced
+    monkeypatch.setattr(discovery.db, "connect", lambda *a, **k: trace(real(*a, **k)))
 
     stats = discovery.sync_collection(con, c)
     assert stats["added"] == 4500

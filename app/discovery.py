@@ -7,6 +7,7 @@ no-change run is just a stat scan — discover() never touches file content.
 """
 import contextlib
 import dataclasses
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 import threading
 import time
@@ -281,10 +282,11 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
     # a manifest empty when the scan begins holds no row a new id supersedes
     superseded = con.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is not None
     interrupted = False
-    applied = 0                 # refs durably written so far
     batch: list[DocRef] = []
     batch_uids: set[str] = set()
-    with _Progress(con) as progress:
+    with _Progress(con) as progress, _Pipeline(
+            con, plugin, collection, counts, stop, state, withdraw=withdraw, adopt=adopt,
+            superseded=superseded, timing=progress.timing) as pipe:
         state.say = progress.source
         state.log = progress.always
         refs = plugin.discover(state)
@@ -302,18 +304,14 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
                 # would both plan as new. Flushing first keeps last-write-wins by
                 # arrival order exact: the later ref sees the earlier one committed.
                 if batch and (uid in batch_uids or len(batch) >= DISCOVER_BATCH_REFS):
-                    if not _apply_batch(con, plugin, batch, counts, stop, wait=True, adopt=adopt,
-                                        withdraw=withdraw, collection=collection, superseded=superseded,
-                                        timing=progress.timing):
+                    if not pipe.submit(batch, batch_uids, wait=True):
                         interrupted = True      # stop arrived while the manifest was contended
                         batch = []
                         break
-                    applied += len(batch)
-                    _signal_committed(state, applied)
                     batch, batch_uids = [], set()
                 batch.append(ref)
                 batch_uids.add(uid)
-                state.received = applied + len(batch)
+                state.received = pipe.taken + len(batch)
                 progress.refs(state.received, counts)
         except ScanStopped:
             # the stop heard INSIDE the source's walk (DiscoverState.stopped,
@@ -325,13 +323,10 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
             # the tail (or the batch a stop request cut short): one attempt if
             # stopping — a contended manifest must not hold SIGTERM past its
             # grace; what is not committed is simply re-enumerated next scan
-            if _apply_batch(con, plugin, batch, counts, stop, wait=not interrupted, adopt=adopt,
-                            withdraw=withdraw, collection=collection, superseded=superseded,
-                            timing=progress.timing):
-                applied += len(batch)
-                _signal_committed(state, applied)
-            else:
+            if not pipe.submit(batch, batch_uids, wait=not interrupted):
                 interrupted = True          # not committed: the next scan re-enumerates it
+        if not pipe.finish():
+            interrupted = True              # the last batch in flight was not committed
     if not interrupted and (counts["added"] or counts["changed"]
                             or counts["relocated"] or counts["missing"]):
         # a pure stat pass changed nothing in_scope could depend on; scope
@@ -414,6 +409,95 @@ def register(con, collection, refs: list[DocRef], *, stop=None) -> dict:
     db.log_event(con, "info", "discover", f"registered {len(refs)} unit(s) placed by the worker: "
                                           f"added {counts['added']}, changed {counts['changed']}")
     return counts
+
+
+class _Pipeline:
+    """A scan's batches, each DECIDED on the scan's thread while the one
+    before it is WRITTEN on a thread of its own (München's profile of the
+    wikidata rescan, 2026-12-18: rows 21 %, hashes 35 %, the write phase
+    37 % of the scan thread — one after the other). STANDARD: a two-stage
+    pipeline with a one-slot queue (a single-thread executor and at most
+    one batch in flight); the writes stay in arrival order, one writer.
+
+    What keeps the decisions exact: a batch is decided against the
+    manifest as its predecessors COMMITTED it. Batch N+1 is decided while N
+    is in flight only when no uid of N+1 is in N (`submit`) and the source
+    names no alternative ids (`superseded_ids`, whose rows a batch reads
+    beyond its own uids); otherwise N is settled first, as the scan did
+    before. The writer has its own manifest connection, opened and closed
+    on its thread. `committed` (the cursor's word, `_signal_committed`)
+    moves only when a batch's commit is known, on the scan's thread; a
+    batch not committed ends the scan as interrupted and nothing after it
+    is written."""
+
+    def __init__(self, con, plugin, collection, counts: dict, stop, state, *, withdraw,
+                 adopt: bool, superseded: bool, timing: dict) -> None:
+        self.con, self.plugin, self.collection, self.counts = con, plugin, collection, counts
+        self.stop, self.state, self.withdraw = stop, state, withdraw
+        self.adopt, self.superseded, self.timing = adopt, superseded, timing
+        self.applied = 0                      # refs durably written
+        self.taken = 0                        # refs handed over (decided or in flight)
+        self.failed = False
+        self._pending: tuple | None = None    # (future, refs, uids)
+        self._wcon = None
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scan-write")
+        self._alts = superseded and getattr(plugin, "superseded_ids", None) is not None
+
+    def __enter__(self) -> "_Pipeline":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.finish()
+
+    def _write(self, plan: "_Plan", wait: bool) -> bool:
+        if self._wcon is None:
+            self._wcon = db.connect(self.collection)
+        return _commit(self._wcon, plan, self.counts, self.stop, wait=wait, withdraw=self.withdraw,
+                       collection=self.collection, timing=self.timing)
+
+    def _settle(self) -> bool:
+        if self._pending is None:
+            return not self.failed
+        fut, n, _ = self._pending
+        self._pending = None
+        if fut.result():
+            self.applied += n
+            _signal_committed(self.state, self.applied)
+            return True
+        self.failed = True
+        return False
+
+    def submit(self, batch: list, uids: set, *, wait: bool) -> bool:
+        """Decide `batch` and hand it to the writer. False: a batch could
+        not be committed — this one or the one before it."""
+        if self.failed:
+            return False
+        if self._pending is not None and (self._alts or not uids.isdisjoint(self._pending[2])):
+            if not self._settle():
+                return False
+        plan = _decide(self.con, self.plugin, batch, self.counts, adopt=self.adopt,
+                       superseded=self.superseded, collection=self.collection)
+        if not self._settle():
+            return False
+        self._pending = (self._pool.submit(self._write, plan, wait), len(batch), set(uids))
+        self.taken += len(batch)
+        return True
+
+    def finish(self) -> bool:
+        """The batch in flight settled, the writer's connection closed and
+        its thread ended. True when everything handed over is committed."""
+        try:
+            ok = self._settle()
+        finally:
+            if self._pool is not None:
+                def close() -> None:
+                    if self._wcon is not None:
+                        self._wcon.close()
+                        self._wcon = None
+                self._pool.submit(close).result()
+                self._pool.shutdown(wait=True)
+                self._pool = None
+        return ok
 
 
 def _signal_committed(state, n: int) -> None:
@@ -633,12 +717,33 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     contended, `wait=False`, or a withdrawal the indexes refused); the
     caller then treats the scan as interrupted — nothing half-applied,
     nothing in the cursor past it."""
+    plan = _decide(con, plugin, batch, counts, adopt=adopt, superseded=superseded, collection=collection)
+    return _commit(con, plan, counts, stop, wait=wait, withdraw=withdraw, collection=collection,
+                   timing=timing)
+
+
+@dataclasses.dataclass
+class _Plan:
+    """One batch DECIDED (`_decide`) and not yet written (`_commit`): what
+    the write phase needs, and nothing it must read again."""
+    local: dict
+    unenumerable: list
+    writes: list
+    to_withdraw: list
+    regroup: dict
+
+
+def _decide(con, plugin, batch: list, counts: dict, *, adopt: bool, superseded: bool,
+            collection) -> _Plan:
+    """Phase 1 of `_apply_batch`: the rows and the hashes read, every ref
+    decided, holding no lock and writing nothing to the manifest (a
+    container scan report is logged). `counts` only names the keys."""
     # `shown` on the COLLECTION's day (its Codex's clock), as the rdf stage
     # recomputes a chain (architecture's review of #799: the UTC day here)
     from app import validity as _validity
     vday = _validity.today(collection) if collection is not None else None
     now = int(time.time())
-    local = {k: 0 for k, v in counts.items() if isinstance(v, int)}
+    local = {k: 0 for k, v in list(counts.items()) if isinstance(v, int)}   # merged on another thread
     unenumerable: list[str] = []             # what a failed scan names (UNENUMERABLE_KEPT of them)
     writes: list[tuple[str, tuple]] = []
     order = getattr(plugin, "origin_order", None)
@@ -892,6 +997,15 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         # one `forget` a row, the same Work recomputed for each of its
         # languages, ~900 rows a minute after EUR-Lex5.next's walk)
         writes.append((_forget_validity_many, (forgotten, vday)))
+    return _Plan(local, unenumerable, writes, to_withdraw, regroup)
+
+
+def _commit(con, plan: _Plan, counts: dict, stop, *, wait: bool, withdraw, collection,
+            timing: dict | None = None) -> bool:
+    """Phase 2 of `_apply_batch`: the withdrawals, the writes under
+    `BEGIN IMMEDIATE`, the counts merged on commit. False: not committed."""
+    local, unenumerable, writes = plan.local, plan.unenumerable, plan.writes
+    to_withdraw, regroup = plan.to_withdraw, plan.regroup
     if to_withdraw and withdraw is not None:
         # BEFORE the tombstones commit (app/unindexable.py's order): a stop or
         # a crash in between leaves the batch uncommitted, the cursor short of
