@@ -472,6 +472,33 @@ def test_the_command_writes_one_attestation_per_completed_check(
     assert len(list(d.glob("*.json"))) == 1
 
 
+def test_a_check_is_attested_as_it_ends_and_a_run_stopped_later_keeps_it(
+        checkable, monkeypatch, capsys):
+    """2026-12-18: wikidata's roots and chunks PASSED on 12-16 and the run's
+    3 h bound ended it during the next check; attestations were written only
+    at the run's end, so none was, and the copy stayed in quarantine."""
+    from app import louise
+    from app.hold import check as chk
+    root, snapshot, codex = checkable
+    monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
+    monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", codex.toolchain.platform_image)
+
+    def stopped(ctx):
+        raise KeyboardInterrupt          # the SIGTERM of the scheduled check's bound
+    monkeypatch.setitem(chk.CHECKS, "centres", stopped)
+    try:
+        code = louise.main(["hold", "check", "gutenberg", "--root", str(root),
+                            "--checks", "roots,centres", "--seed", SEED.hex()])
+    except KeyboardInterrupt:
+        code = 130
+    assert code == 130, "stopped, as SIGTERM ends it"
+    d = (root / "gutenberg" / "state" / "attestations" /
+         shard_mod._hex(codex.collection_id))
+    body, = [json.loads(p.read_bytes()) for p in d.glob("*.json")]
+    body = body.get("body", body)
+    assert body["check"] == "roots", "the check that ended before the stop is attested"
+
+
 def test_an_attestation_names_the_image_that_ran_it(checkable, monkeypatch, capsys):
     """09 §9.8: `platform_image` is "the image the verifier ran". It was the
     Codex's, whatever ran — so on 2026-09-21 a new image's equivalence
