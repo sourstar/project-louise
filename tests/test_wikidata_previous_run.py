@@ -86,3 +86,66 @@ def test_the_moved_rows_go_back_and_the_next_scan_finds_the_edited_entity(tmp_pa
     kept = con.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=1 AND txt_hash IS NOT NULL").fetchone()[0]
     assert kept == 4, "the unchanged keep every mark, hashed now"
     con.close()
+
+
+def test_an_entity_the_next_run_no_longer_holds_is_withdrawn(tmp_path):
+    """06 §6.1's deletion signal, as wikipedia's: 29,459 entities 20261123 no
+    longer lists stayed live rows on the 20261012 lines (2026-12-18). Read
+    from the previous run's PACK, its dump file gone; an entity pruned in the
+    previous run (the scholarly article) is never signalled."""
+    corpus = tmp_path / "corpus"
+    lines = entity_lines()          # Q42, Q5, Q33010486 (pruned), P31, Q2711, Q3331
+    a = a_dump(corpus, "20261012", lines)
+    a_dump(corpus, "20261123", [lines[0], lines[1], lines[2], lines[5]])     # P31 and Q2711 gone
+    src = WikidataSource(languages=("en",))
+    _scan(src, corpus, "20261012", tmp_path / "scratch-a")
+    a.unlink()
+    (tmp_path / "s").mkdir()
+    refs = list(src.discover(DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
+    gone = sorted((r.native_id, r.extra.get("reason")) for r in refs if r.deleted)
+    from app.plugins.wikidata import ids
+    assert gone == sorted([("2711", "withdrawn"), (str(ids.PROPERTY_BASE + 31), "withdrawn")])
+    g = next(r for r in refs if r.native_id == "2711")
+    assert g.error.startswith("withdrawn: wikidata's run 20261123 no longer holds Q2711 (its run 20261012 did)")
+    assert split_locator(g.locator) == (a, 4)
+    assert [r.native_id for r in refs if not r.deleted] == ["42", "5", "3331"]
+
+
+def test_a_first_run_signals_nothing(tmp_path):
+    corpus = tmp_path / "corpus"
+    a_dump(corpus, "20261123")
+    (tmp_path / "s").mkdir()
+    refs = list(WikidataSource(languages=("en",)).discover(
+        DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
+    assert refs and not any(r.deleted for r in refs)
+
+
+def test_the_id_bitmap():
+    import numpy as np
+
+    from app.plugins.wikidata import ids
+    from app.rage.gone import IdBitmap
+    b = IdBitmap((0, ids.PROPERTY_BASE))
+    b.add(np.array([1, 9, 140_000_000, ids.PROPERTY_BASE + 31]))
+    got = b.has(np.array([1, 2, 9, 140_000_000, 150_000_000, ids.PROPERTY_BASE + 31, ids.PROPERTY_BASE + 32]))
+    assert got.tolist() == [True, False, True, True, False, True, False]
+
+
+def test_a_null_pruned_reads_as_not_pruned(tmp_path, monkeypatch):
+    import pyarrow as pa
+    corpus = tmp_path / "corpus"
+    lines = entity_lines()
+    a_dump(corpus, "20261012", lines)
+    a_dump(corpus, "20261123", [lines[0], lines[1], lines[2], lines[5]])
+    src = WikidataSource(languages=("en",))
+    _scan(src, corpus, "20261012", tmp_path / "scratch-a")
+    real = pack.index_columns
+
+    def nulled(path):
+        t = real(path)
+        i = t.schema.get_field_index("pruned")
+        return t.set_column(i, "pruned", pa.array([None] * t.num_rows, pa.bool_()))
+    monkeypatch.setattr(pack, "index_columns", nulled)
+    (tmp_path / "s").mkdir()
+    refs = list(src.discover(DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
+    assert sorted(r.native_id for r in refs if r.deleted) == sorted(["2711", "1000000031"])

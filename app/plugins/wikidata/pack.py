@@ -2137,6 +2137,13 @@ def chunk_files(dump: Path) -> list[Path]:
     return [chunk_path(d, i) for i in range(int(meta.get("chunks") or 0))]
 
 
+def native_ids(path: Path, table: pa.Table | None = None):
+    """A chunk file's native ids as int64 (the column is a string)."""
+    import pyarrow.compute as pc
+    col = (table if table is not None else pq.read_table(path, columns=["native_id"])).column("native_id")
+    return pc.cast(col, pa.int64()).to_numpy()
+
+
 def index_columns(path: Path) -> pa.Table:
     """A chunk file's index columns — everything but the lines."""
     return pq.read_table(path, columns=["index", "id", "kind", "native_id", "modified", "lastrevid", "pruned"])

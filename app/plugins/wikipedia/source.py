@@ -768,19 +768,14 @@ class WikipediaSource:
         signal. Its index is read once, when this run's dump is enumerated
         (the scan cursor skips it after)."""
         import numpy as np
+
+        from app.rage import gone as rage_gone      # RAGE's deletion signal (app/rage/gone.py)
         wiki = dump.name.split("-")[0]
-        before = sorted((d.name for d in dump.parent.parent.iterdir()
-                         if d.is_dir() and len(d.name) == 8 and d.name.isdigit() and d.name < run),
-                        reverse=True) if dump.parent.parent.is_dir() else []
-        prev_index = None
-        for prev in before:
-            p = dump.parent.parent / prev / f"{wiki}-{prev}{_INDEX_SUFFIX}"
-            if p.is_file():
-                prev_index = p
-                break
-        if prev_index is None:
+        prev = rage_gone.previous_run(dump.parent.parent, run,
+                                      lambda r: (dump.parent.parent / r / f"{wiki}-{r}{_INDEX_SUFFIX}").is_file())
+        if prev is None:
             return
-        prev = prev_index.parent.name
+        prev_index = dump.parent.parent / prev / f"{wiki}-{prev}{_INDEX_SUFFIX}"
         locator = str(prev_index.parent / f"{wiki}-{prev}{_DUMP_SUFFIX}")
         now = np.unique(np.frombuffer(held, dtype=np.int64)) if len(held) else np.zeros(0, np.int64)
 
@@ -795,10 +790,9 @@ class WikipediaSource:
                 pid, title = batch[int(k)]
                 if self._covered_here(covered, lang, pid):
                     continue
-                yield DocRef(
-                    source_id=self.source_id, native_id=str(native_id_of(lang, pid)), locator=locator,
-                    error=f"withdrawn: {wiki}'s run {run} no longer holds page {pid} (its run {prev} did)",
-                    deleted=True, extra={"reason": "withdrawn", "lang": lang, "title": title})
+                yield rage_gone.withdrawn(self.source_id, str(native_id_of(lang, pid)), locator, origin=wiki,
+                                          run=run, before=prev, what=f"page {pid}",
+                                          extra={"lang": lang, "title": title})
         try:
             batch: list[tuple[int, str]] = []
             with bz2.open(prev_index, "rt", encoding="utf-8", errors="replace") as f:
@@ -817,10 +811,8 @@ class WikipediaSource:
                 yield from gone(batch)
         except (OSError, EOFError, ValueError) as e:
             # the old run's index unreadable: nothing is withdrawn on its word
-            yield DocRef(source_id=self.source_id, native_id=prev_index.name,
-                         locator=str(prev_index), scope="container",
-                         error=(f"{prev_index.name}: the run before {run} could not be read for the "
-                                f"pages it held ({type(e).__name__}: {e}); none withdrawn")[:300])
+            yield rage_gone.unreadable(self.source_id, prev_index.name, str(prev_index), run=run, units="pages",
+                                       e=e)
 
     def _superseded(self, dumps):
         """`(lang, page id) -> bool`: parser 7's rule, True for an archive
