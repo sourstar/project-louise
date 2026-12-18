@@ -261,3 +261,18 @@ def test_a_ref_with_no_stamp_at_its_own_locator_is_not_fetched(con, monkeypatch)
 def test_wikidata_compares_the_next_dump_with_the_line_the_row_names():
     from app.plugins.wikidata.source import WikidataSource
     assert WikidataSource.ORIGIN_MOVES_ALONE is True
+
+
+def test_a_batch_times_its_write_phase(con, monkeypatch):
+    # the scan's progress line splits a batch's write phase (München,
+    # 2026-12-18): lock wait, statements, commit — accumulated across batches
+    plugin = _Plugin()
+    plugin.bytes["/c/1"] = b"hello"
+    monkeypatch.setattr(discovery.time, "time", lambda: T0 + 0.5)
+    timing: dict = {}
+    for _ in range(2):
+        counts = {k: 0 for k in KEYS}
+        assert discovery._apply_batch(con, plugin, [_ref(T0 - 10)], counts, None, wait=True,
+                                      withdraw=None, collection=None, timing=timing)
+    assert timing["statements"] >= 1
+    assert all(timing[k] >= 0.0 for k in ("lock_s", "write_s", "commit_s"))

@@ -136,9 +136,26 @@ class _Progress:
         self._owner = threading.current_thread()
         self._end = threading.Event()
         self._thread: threading.Thread | None = None
+        self.counts: dict | None = None
+        self.timing: dict = {}
+
+    def tally(self) -> str:
+        """What the batches so far did and where their write phase went:
+        the split a slow scan is diagnosed by (München, 2026-12-18: the
+        wikidata rescan's log said only "units taken"). Empty before the
+        first batch."""
+        c, t = self.counts, dict(self.timing)
+        if not c:
+            return ""
+        what = ", ".join(f"{c.get(k, 0):,} {k}" for k in ("added", "changed", "relocated", "withdrawn",
+                                                           "missing", "superseded"))
+        if not t.get("statements"):
+            return f"; {what}"
+        return (f"; {what}; writes {t.get('statements', 0):,} statements in {t.get('write_s', 0.0):.1f} s, "
+                f"lock waited {t.get('lock_s', 0.0):.1f} s, commits {t.get('commit_s', 0.0):.1f} s")
 
     def _line(self, message: str) -> None:
-        text = f"corpus scan: {message} ({_span(time.monotonic() - self.t0)} in)"
+        text = f"corpus scan: {message}{self.tally()} ({_span(time.monotonic() - self.t0)} in)"
         if threading.current_thread() is self._owner:
             db.log_event(self.con, "info", "discover", text)
         else:
@@ -168,6 +185,7 @@ class _Progress:
 
     def refs(self, taken: int, counts: dict) -> None:
         self.taken = taken
+        self.counts = counts
         if taken % 512 == 0 and self._due():
             self._line(f"{taken:,} units taken so far, {counts['added']:,} new, {counts['changed']:,} changed")
 
@@ -280,7 +298,8 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
                 # arrival order exact: the later ref sees the earlier one committed.
                 if batch and (uid in batch_uids or len(batch) >= DISCOVER_BATCH_REFS):
                     if not _apply_batch(con, plugin, batch, counts, stop, wait=True, adopt=adopt,
-                                        withdraw=withdraw, collection=collection, superseded=superseded):
+                                        withdraw=withdraw, collection=collection, superseded=superseded,
+                                        timing=progress.timing):
                         interrupted = True      # stop arrived while the manifest was contended
                         batch = []
                         break
@@ -302,7 +321,8 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
             # stopping — a contended manifest must not hold SIGTERM past its
             # grace; what is not committed is simply re-enumerated next scan
             if _apply_batch(con, plugin, batch, counts, stop, wait=not interrupted, adopt=adopt,
-                            withdraw=withdraw, collection=collection, superseded=superseded):
+                            withdraw=withdraw, collection=collection, superseded=superseded,
+                            timing=progress.timing):
                 applied += len(batch)
                 _signal_committed(state, applied)
             else:
@@ -580,7 +600,8 @@ def _rows_of(con, uids: list[str]) -> dict[str, Any]:
 
 
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
-                 withdraw, collection, adopt: bool = False, superseded: bool = True) -> bool:
+                 withdraw, collection, adopt: bool = False, superseded: bool = True,
+                 timing: dict | None = None) -> bool:
     """Apply one batch of refs to the manifest. Two phases, so the write
     lock is held only for the writes:
 
@@ -893,15 +914,27 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                          f"leave their old text-index group yet ({type(e).__name__}: {e}); deferred"[:400])
             return False
     waited = False
+    t_lock = time.monotonic()
     while True:
         try:
             con.execute("BEGIN IMMEDIATE")
+            t_write = time.monotonic()
             for sql, params in writes:
                 if callable(sql):
                     sql(con, *params)
                 else:
                     con.execute(sql, params)
+            t_commit = time.monotonic()
             con.execute("COMMIT")
+            if timing is not None:
+                # where a batch's write phase went, for the scan's progress
+                # line (`_Progress.tally`): waiting for the lock, the
+                # statements, the commit — measured, not inferred
+                t_end = time.monotonic()
+                timing["lock_s"] = timing.get("lock_s", 0.0) + (t_write - t_lock)
+                timing["write_s"] = timing.get("write_s", 0.0) + (t_commit - t_write)
+                timing["commit_s"] = timing.get("commit_s", 0.0) + (t_end - t_commit)
+                timing["statements"] = timing.get("statements", 0) + len(writes)
             break
         except sqlite3.OperationalError as e:
             try:
