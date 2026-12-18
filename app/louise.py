@@ -1375,14 +1375,29 @@ def cmd_collection_refit(a) -> int:
     params = _layer_params(a.layer_param)
     given = getattr(a, "reliability", None)
     sister = getattr(a, "reliability_of", None)
-    if sum(map(bool, (params, given, sister))) != 1:
+    credits_of = getattr(a, "archive_credits_of", None)
+    if sum(map(bool, (params, given, sister, credits_of))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
                          "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (the index of "
-                         "her descriptions' author, held by SISTER or by herself), one of the three")
+                         "reliability index, 09 §9.3 version 14), --reliability-of SISTER (the index of "
+                         "her descriptions' author, held by SISTER or by herself) or --archive-credits-of "
+                         "SISTER (the archive entries her layers read, 02 §2.7), one of the four")
     old = refit_mod.predecessor(root, name)
     make = None
-    if given or sister:
+    genesis = None
+    if credits_of:
+        from app import collections as collections_mod
+        from app.hold import collection as col, deposit
+        of = col.resolve(root, credits_of)[1]
+        make = lambda c: refit_mod.with_archive_credits(c, of)     # noqa: E731
+        layers = old.layers
+        new = make(old)                                 # refused in words before anything
+        # what she imports stays what she imported: her sister's space's vectors are not hers
+        imported = collections_mod._load_one(deposit.held_file(root, name)).genesis_archive
+        first = [c.archive for c in cx.archive_credits(new)]
+        if (first[0] if first else None) != imported:
+            genesis = imported or ""
+    elif given or sister:
         if sister:
             from app.hold import collection as col
             of = old if sister == name else col.resolve(root, sister)[1]
@@ -1404,11 +1419,19 @@ def cmd_collection_refit(a) -> int:
     log = lambda m: print(m, flush=True)        # noqa: E731
     if a.dry_run:
         pl = refit_mod.plan(root, name, layers, key=key, processes=a.processes, dry=True,
-                            affected_max=a.affected_max, log=log, make=make)
+                            affected_max=a.affected_max, log=log, make=make, genesis=genesis)
         print(f"refit {name} (a dry run: nothing written)")
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
-        if make is not None:
+        if credits_of:
+            added = [c for c in cx.archive_credits(pl["codex"]) if c not in cx.archive_credits(old)]
+            for c in added:
+                print(f"  credit      archive {c.archive} from {credits_of}: coverage {json.dumps(c.coverage)}")
+            print(f"  space       {pl['codex'].space_id} (unchanged)")
+            print(f"  file        genesis_archive = {json.dumps(genesis)} (imports none of its vectors)"
+                  if genesis is not None else "  file        genesis_archive as it is")
+            print("  affected    none: a credit is in no record byte, and her stored cut is her sister's")
+        elif make is not None:
             author = rel.author_of((old.step_of or {}).get("method") or {})
             print(f"  author      {author['id']} — model {author['model'][:23]}…, prompt {author['prompt'][:23]}…")
             for e in pl["codex"].reliability or ():
@@ -1452,7 +1475,7 @@ def cmd_collection_refit(a) -> int:
               "replace the old id everywhere, re-key the others and platform.toml, attest; then restart the node")
         return 0
     refit_mod.run(root, name, layers, key=key, now=_utc_now(), processes=a.processes,
-                  affected_max=a.affected_max, log=log, make=make)
+                  affected_max=a.affected_max, log=log, make=make, genesis=genesis)
     return 0
 
 
@@ -1907,7 +1930,12 @@ def _sister_new(a, say) -> int:
         name = col.name_of(root, sister.collection_id)
         if sister.space_id != source.space_id:
             raise CodexError(f"{name}: made in space {sister.space_id[:23]}…, not {source_name}'s: forget it")
+        # the archives her layers read and her sister's encoder embedded: not
+        # imported into her (02 §2.7, amended 2026-12-18)
+        genesis = col.imported_archive(sister, her_sister, space_from=None if (
+            layer_params or truncate is not None or encoder_from) else source)
         held = _write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
+                                genesis_archive=genesis,
                                 **(_encoder_of(root, her_sister_name, {
                                     "encoder": a.encoder, "api": api, "embed_model": model})
                                                  if layer_params or truncate is not None else
@@ -3061,7 +3089,8 @@ def _write_held_file(root, codex, encoder: str | None = None,
                      query_encoder: str | None = None, *, source: str | None = None,
                      api: str = "openai", embed_model: str | None = None,
                      query_model: str | None = None, share: bool = False,
-                     embed: str = "off", selection: str | None = None) -> Path:
+                     embed: str = "off", selection: str | None = None,
+                     genesis_archive: str | None = None) -> Path:
     """07 §7.8: `hold collection create` writes `collections/<name>.toml`,
     and the file existing is the collection being held.
 
@@ -3089,6 +3118,11 @@ def _write_held_file(root, codex, encoder: str | None = None,
     `p2p` publishes, so it needs sharing: asked for on a collection that is
     not shared, it is written as `all`, which is how the worker would run it
     anyway (07 §7.8: "a file … p2p with share = false runs as all").
+
+    `genesis_archive`: stated only where the Codex's default is not what
+    this node imports (`col.imported_archive`): `""` for a sister in a new
+    space whose archive credit her layers read and whose vectors are her
+    sister's space's (02 §2.7, amended 2026-12-18).
     """
     embed = check_embed_mode(embed)
     if embed == "p2p" and not share:
@@ -3131,6 +3165,7 @@ def _write_held_file(root, codex, encoder: str | None = None,
                       else 'kinds = ["records", "vectors"]\n')
                    + f'embed = "{embed}"\n'
                    + f"share = {'true' if share else 'false'}\n"
+                   + (f"genesis_archive = {q(genesis_archive)}\n" if genesis_archive is not None else "")
                    # 07 §7.8 `source`: a fetched collection reads its documents
                    # from the shards it holds (app/plugins/shard.py)
                    + (f'source = "{source}"\n' if source else "")
@@ -3473,12 +3508,13 @@ def cmd_derive(a) -> int:
                         key=key, now=_utc_now(), pairs=pairs,
                         name=getattr(a, "name", None))
     _acceptance(her_sister, sister)
+    genesis = col.imported_archive(sister, her_sister, declared=a.archives or (), space_from=space_from)
     if encoder:
         held = _write_held_file(a.root, sister, encoder, query_encoder, api=api,
-                                embed_model=models[0], query_model=models[1])
+                                embed_model=models[0], query_model=models[1], genesis_archive=genesis)
     else:
-        held = _write_held_file(a.root, sister, **_inherited_encoder(a.root, sister, her_sister,
-                                                                     space_from))
+        held = _write_held_file(a.root, sister, genesis_archive=genesis,
+                                **_inherited_encoder(a.root, sister, her_sister, space_from))
     print(f"held: {held}", file=sys.stderr)
     print(sister.collection_id)
     return 0
@@ -10202,6 +10238,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "prompt, 09 §9.3, 2026-12-12), taken from SISTER — a step-sister whose "
                         "descriptions the same author wrote — or from herself (re-keyed on the author); "
                         "another author is refused: it has no index until its own campaign")
+    p.add_argument("--archive-credits-of", dest="archive_credits_of", default=None, metavar="SISTER",
+                   help="instead of --layer-param: SISTER's archive entries for the archives her layers' "
+                        "`archive:` rules read, as `derive` keeps them for a sister in a new space (02 §2.7, "
+                        "amended 2026-12-18) — her identity replaced everywhere, no record or cut moved, and "
+                        "her file states genesis_archive = \"\" (those vectors are SISTER's space's)")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
