@@ -7083,7 +7083,29 @@ def _reader_stands_down(collection) -> str | None:
             return "her licence terms are not acknowledged (invariant 9)"
     except Exception as e:   # noqa: BLE001 — fail closed
         return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    # EMBED OFF DESCRIBES NOTHING (operator, 2026-12-18: "Embed off must shut
+    # off the description of the images as well"): her embed mode as the
+    # embed stage reads it (the manifest's scope: the file, or a Library
+    # override until the next restart — invariant 10's one resolution)
+    mode = _embed_mode_of(collection)
+    if mode == "off":
+        return 'her embedding is off (embed = "off"): no image is described'
     return None
+
+
+def _embed_mode_of(collection) -> str | None:
+    """A collection's effective embed mode (`db.get_scope`), None where its
+    manifest cannot be read (a new one: nothing to stand down for)."""
+    try:
+        con = db.connect(collection, shared=True)
+    except Exception:   # noqa: BLE001 — no manifest yet
+        return None
+    try:
+        return str(db.get_scope(con).get("embed_mode") or "") or None
+    except Exception:   # noqa: BLE001 — unreadable: no rule
+        return None
+    finally:
+        con.close()
 
 
 def _mode_chats() -> tuple[str, dict[str, str]]:
