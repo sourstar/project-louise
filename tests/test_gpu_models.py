@@ -233,3 +233,28 @@ def test_a_paged_model_shows_what_is_paged_and_a_parked_one_is_never_the_cpus():
     assert "models in RAM · 2" in paging
     assert paging.index("vega-qwen3") < paging.index("vega-bge-m3"), "the largest first"
     assert "2.00 GiB" in paging and "600 MiB" in paging
+
+
+def test_the_card_lists_the_weights_name_its_codex_states_not_the_served_name():
+    """Operator, 2026-12-18: "Nemo 3.5.1 model is listed in the card as
+    vega-nemotron-3-embed-1b" — the served entry kept its name when the 3.5.1
+    weights were adopted in place; the Codex's label names what runs."""
+    def codex(label):
+        return NS(space=NS(encoder=NS(label=label)))
+    cols = [NS(name="wikidata", codex=codex("nvidia/Nemotron 3.5.1 Embed 1B (f16 GGUF; vega-nemotron-3-embed-1b)"),
+               embed=NS(url="http://nas:30286", model="vega-nemotron-3-embed-1b", query_url=None, query_model=None),
+               reranker=None),
+            NS(name="legi", codex=codex("nvidia/Nemotron 3.5.1 Embed 1B (f16 GGUF)"),
+               embed=NS(url="http://nas:30286", model="vega-nemotron-3-embed-1b", query_url=None, query_model=None),
+               reranker=None),
+            NS(name="ann", codex=NS(space=None),
+               embed=NS(url="http://nas:30286", model="vega-other", query_url=None, query_model=None), reranker=None)]
+    assert gm.louise_names(cols) == {"vega-nemotron-3-embed-1b": "Nemotron 3.5.1 Embed 1B"}
+    system = {"loaded_models": [{"id": "vega-nemotron-3-embed-1b", "backend": "b", "size_vram": GIB},
+                                {"id": "vega-other", "backend": "b", "size_vram": GIB}]}
+    rows = {r.model: r for r in gm.panel(cols, get_json=lambda u: system)["rows"]}
+    assert rows["vega-nemotron-3-embed-1b"].shown == "Nemotron 3.5.1 Embed 1B"
+    assert rows["vega-other"].shown == "vega-other", "no Codex names it: the served name"
+    from pathlib import Path
+    frag = (Path(__file__).parents[1] / "app/templates/_fragments/gpu.html").read_text()
+    assert "<td>{{ r.model }}" not in frag and frag.count('title="served as {{ r.model }}">{{ r.shown }}') == 4

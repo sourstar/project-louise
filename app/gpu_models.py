@@ -38,10 +38,21 @@ class ModelRow:
     paged: int = 0
     #: LocalAI says it is PARKED: its weights in host memory, its process kept
     parked: bool = False
+    #: THE WEIGHTS' NAME, as the Codex of the collection that serves it names
+    #: them (`louise_names`); "" where no Codex names the served model
+    name: str = ""
 
     @property
     def louise(self) -> bool:
         return bool(self.uses)
+
+    @property
+    def shown(self) -> str:
+        """What the card lists (operator, 2026-12-18: "Nemo 3.5.1 model is
+        listed in the card as vega-nemotron-3-embed-1b"): the weights' name
+        where a Codex states it, the served name otherwise — the served name
+        stays in the tooltip, as the Library's tag does (web._embedder_tag)."""
+        return self.name or self.model
 
 
 def louise_uses(collections, *, chat_model: str = "", translate_model: str = "",
@@ -77,6 +88,30 @@ def louise_uses(collections, *, chat_model: str = "", translate_model: str = "",
     return out
 
 
+def louise_names(collections) -> dict[str, str]:
+    """served model -> the WEIGHTS' name the Codex of each collection serving
+    it as its document encoder states (`space.encoder.label`,
+    `display_names.encoder_name`: "Nemotron 3.5.1 Embed 1B"). A refit that
+    adopts renamed weights in place keeps the served entry's name (2026-12-14:
+    `vega-nemotron-3-embed-1b` loads the 3.5.1 file), so the label, which
+    travels with the weights' digest, is what names what runs. Two Codexes
+    naming one served model differently: both names, never one by guess."""
+    from app import display_names
+    out: dict[str, list[str]] = {}
+    for c in collections:
+        e = getattr(c, "embed", None)
+        if e is None or not e.model:
+            continue
+        try:
+            label = c.codex.space.encoder.label
+        except Exception:   # noqa: BLE001 — no Codex, no space (annotations): no name stated
+            continue
+        name = display_names.encoder_name(label)
+        if name and name not in out.setdefault(str(e.model), []):
+            out[str(e.model)].append(name)
+    return {m: " / ".join(sorted(ns)) for m, ns in out.items() if ns}
+
+
 def origins(collections, extra_urls=()) -> list[str]:
     """Every distinct scheme://host:port Louise sends model requests to."""
     urls = []
@@ -100,7 +135,8 @@ def origins(collections, extra_urls=()) -> list[str]:
     return seen
 
 
-def rows_from(system: dict, uses: dict[str, list[str]], seen: set | None = None) -> list[ModelRow]:
+def rows_from(system: dict, uses: dict[str, list[str]], seen: set | None = None,
+              names: dict[str, str] | None = None) -> list[ModelRow]:
     """A LocalAI `/system` answer as rows. `seen` holds (model, pid, start)
     of rows already taken: two addresses that reach ONE LocalAI (a name and
     an IP, a path prefix) answer the same models, counted once."""
@@ -120,7 +156,8 @@ def rows_from(system: dict, uses: dict[str, list[str]], seen: set | None = None)
                              uses=tuple(uses.get(str(m.get("id")), ())),
                              pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
                              paged=host if isinstance(host, int) and not isinstance(host, bool) and host > 0 else 0,
-                             parked=park is not None))
+                             parked=park is not None,
+                             name=(names or {}).get(str(m.get("id")), "")))
     return rows
 
 
@@ -224,6 +261,7 @@ def panel(collections, *, extra_urls=(), chat_model: str = "", translate_model: 
     get_json = get_json or _get_json
     uses = louise_uses(collections, chat_model=chat_model, translate_model=translate_model,
                        reading=reading, speech=speech)
+    names = louise_names(collections)
     rows: list[ModelRow] = []
     seen: set = set()
     asked, failed = [], []
@@ -236,7 +274,7 @@ def panel(collections, *, extra_urls=(), chat_model: str = "", translate_model: 
         if not isinstance(system, dict) or "loaded_models" not in system:
             continue              # not a LocalAI
         asked.append(o)
-        rows += rows_from(system, uses, seen)
+        rows += rows_from(system, uses, seen, names)
     rows.sort(key=lambda r: (-r.vram, r.model))
     return {"rows": rows, "asked": asked, "failed": failed,
             "louise": sum(r.vram for r in rows if r.louise),
