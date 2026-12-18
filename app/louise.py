@@ -7431,7 +7431,7 @@ def cmd_figures_embed(a) -> int:
     off = db_mod.model_work_off(local) if not a.dry_run else None
     if off:
         print(f"louise: {off} — its images are not embedded", file=sys.stderr)
-        return 2
+        return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
     _take_figures_lease(a.root, name)
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
@@ -7574,7 +7574,7 @@ class _ModeStop:
         if now - self._asked >= self.MODE_EVERY_S:
             self._asked = now
             from app import db as db_mod
-            off = db_mod.model_work_off(self._collection)
+            off = db_mod.model_work_off(self._collection, unread_is_off=False)
             if off:
                 self.off = off
                 self._event.set()
