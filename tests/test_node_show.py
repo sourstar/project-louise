@@ -29,8 +29,7 @@ def test_overrides_jobs_and_the_last_round_are_shown(isolated_config, capsys):
     node_state.set_paused("gutenberg", True)
     node_state.set_bandwidth_override(1_000_000.0, 600)
     job = jobs.submit(jobs.CREATE, {"recipe": "x.toml"})
-    c = collections_mod.load_all()[0]
-    con = db.connect(c)
+    con = db.control()                    # where the worker writes a round (state/node.sqlite)
     db.log_event(con, "info", "sched", "an old round")
     con.execute("UPDATE events SET ts = ts - 3600")
     db.log_event(con, "info", "sched", "embed — gutenberg: 100% in 3 turns")
@@ -84,3 +83,21 @@ def test_a_kept_collections_pause_can_be_lifted_and_it_stays_kept(monkeypatch, i
     assert "Normattiva-DAR" not in node_state.paused_collections()
     assert louise._locked_refusal(SimpleNamespace(fn=louise.cmd_node_pause, collection="Normattiva-DAR")), \
         "a pause of a kept collection stays refused"
+
+
+def test_the_last_round_is_the_one_the_worker_wrote_never_a_collection_s(isolated_config):
+    """THE READER AND THE WRITER MEET IN ONE FILE. The worker writes its
+    rounds to the node's own log since 2026-11-28 (`_stats_publisher`:
+    `db.control()`), and `node show` read the first collection's manifest
+    until 2026-12-18: it gave the last round of 2026-11-28, or none. A line
+    left in a manifest from before is not a round of now."""
+    from contextlib import closing
+    assert node_show.last_round() == [], "no log yet: no round, and none made by reading"
+    assert not node_state.path().exists()
+    for c in collections_mod.load_all():
+        with closing(db.connect(c)) as con:
+            db.log_event(con, "info", "sched", f"a round from before, left in {c.name}'s manifest")
+    with closing(db.control()) as con:
+        db.log_event(con, "info", "sched", "embed — wikidata: 100% in 2 turns")
+        db.log_event(con, "info", "models", "not a round line")
+    assert [l["line"] for l in node_show.last_round()] == ["embed — wikidata: 100% in 2 turns"]

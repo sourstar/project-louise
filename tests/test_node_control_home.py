@@ -57,10 +57,12 @@ def test_the_worker_s_samples_are_read_from_the_node_s_file(isolated_config):
 
 
 def test_a_model_pin_s_line_is_written_to_the_node_s_file_and_opens_no_manifest(isolated_config, monkeypatch):
-    """The last node line that still went through the first collection's
-    manifest (app/model_pins.py `_publish`, until 2026-12-18): it took that
-    collection's write lock for a line about the node, and under a root
-    whose first collection held nothing yet it MADE the manifest."""
+    """The last writer of node lines that still went through the first
+    collection's manifest (app/model_pins.py `_publish`, until 2026-12-18:
+    the pins, and through `node_event` the card's and the resident set's
+    lines): it took that collection's write lock for a line about the node,
+    and under a root whose first collection held nothing yet it MADE the
+    manifest."""
     from app import collections as collections_mod, model_pins
     opened: list = []
     real = db.connect
@@ -90,3 +92,18 @@ def test_the_pin_writer_s_thread_writes_the_node_s_file(isolated_config):
         assert [r[0] for r in ro.execute("SELECT message FROM events WHERE stage='models'")] == ["pin: one"]
     finally:
         ro.close()
+
+
+def test_the_node_s_lines_are_read_newest_first_by_stage_window_and_name(isolated_config):
+    """`db.node_lines`, the one reader of the node's lines."""
+    with closing(db.control()) as con:
+        for ts, stage, message in [(100, "models", "card: unloaded qwen"), (200, "sched", "embed — a: 100%"),
+                                   (300, "models", "cold start: qwen loaded in 41.0 s"),
+                                   (400, "models", "pin: bge-m3 held")]:
+            con.execute("INSERT INTO events(ts,level,stage,message) VALUES(?,?,?,?)", (ts, "info", stage, message))
+    assert [m for _t, _l, m in db.node_lines("models")] == ["pin: bge-m3 held", "cold start: qwen loaded in 41.0 s",
+                                                            "card: unloaded qwen"]
+    assert [t for t, _l, _m in db.node_lines("models", since=300, until=400)] == [400, 300]
+    assert db.node_lines("models", until=350, naming="qwen", limit=1) == [(300, "info", "cold start: qwen loaded in 41.0 s")]
+    assert db.node_lines("sched") == [(200, "info", "embed — a: 100%")]
+    assert db.node_lines("chat") == []
