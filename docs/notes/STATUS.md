@@ -52,6 +52,27 @@ measured (published figures disagree).
   from peers reads its switches once a beat; a past version fetched for a question reads neither the
   freeze nor "do not fetch".
 
+- **THE NODE'S LINES ARE READ WHERE THEY ARE WRITTEN: ONE READER (architecture,
+  `models-lines-one-home`).** Since 2026-11-28 (operator, choice A) the node's lines live in
+  `state/node.sqlite`. Two readers still read the FIRST collection's manifest, each agreeing with its own
+  test and neither with the writer:
+  - `louise node show`'s last round read the `sched` lines there; the worker writes them to the node's
+    file (`_stats_publisher`). On the node (München, 2026-12-18, e03cf7c): `"last_round": []`.
+  - a question's trace (`query_trace._model_events`, `_last_event_of`) read the `models` lines there.
+    One writer was left writing there too — the pins' (`model_pins._publish`: the pins, and through
+    `node_event` the card's and the resident set's lines) — so the traces hold those. They lack what
+    `model_load.publish` writes to the node's file: a cold start with how long it took, and a parked
+    model's return. Counted by München over the trace files: 21 `cold start:` lines on 11-27, 10 and one
+    `parked:` on 11-28 (the last at 18:04:20Z), none on any day from 11-29 to 12-18.
+  MY FIRST READING WAS WRONG and München's count corrected it (22 trace files, 821 lines, 2026-11-27 to
+  12-18): I had written that the traces held the pins alone and no eviction. They hold the evictions and
+  the parks, every day; the commit message of 02e7db9 says otherwise and is not to be believed. Now:
+  the pins' writer writes `db.control()`, and `db.node_lines(stage, …)` is the one reader, used by the
+  trace and by `node show`. The System page's log already read both stores. The lines already in the
+  first collection's manifest stay and age out of its 5,000 rows. Not carried: a model stopped before
+  the deploy and asked after it has no `how` for that one cold start. Found by the layout work's walk
+  of a collection's folder (stage 2): a pin's line MADE the first collection's manifest under a test's
+  root, and its journal was the file no row claimed.
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
