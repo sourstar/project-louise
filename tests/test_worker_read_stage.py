@@ -109,5 +109,34 @@ def test_what_holds_her_reading_beside_the_mode_rule(monkeypatch, state, runs, l
     monkeypatch.setattr(node_state, "worker_state", lambda: state)
     monkeypatch.setattr(node_state, "profile_runs", lambda activity: runs)
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: lic)
+    monkeypatch.setattr(worker, "_embed_mode_of", lambda c: "all")
     got = worker._reader_stands_down(SimpleNamespace(name="met-described"))
     assert got is None if says is None else (got is not None and says in got)
+
+
+@pytest.mark.parametrize("mode, stands_down", [("off", True), ("all", False), ("lazy", False),
+                                                ("p2p", False), (None, False)])
+def test_embed_off_describes_no_image(monkeypatch, mode, stands_down):
+    """Operator, 2026-12-18: "Embed off must shut off the description of the
+    images as well"."""
+    monkeypatch.setattr(node_state, "worker_state", lambda: "running")
+    monkeypatch.setattr(node_state, "profile_runs", lambda activity: True)
+    monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: "ok")
+    monkeypatch.setattr(worker, "_embed_mode_of", lambda c: mode)
+    got = worker._reader_stands_down(SimpleNamespace(name="met-described"))
+    assert (got is not None and 'embed = "off"' in got) if stands_down else got is None
+
+
+def test_the_embed_mode_is_the_manifests(monkeypatch, tmp_path):
+    """The embed stage's own resolution (`db.get_scope`), the manifest opened
+    and closed; a manifest not made yet stands nothing down."""
+    import sqlite3
+    from app import db
+    monkeypatch.setattr(db, "connect", lambda c, shared=False: sqlite3.connect(":memory:"))
+    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "off"})
+    assert worker._embed_mode_of(_c("met-described", cx.STEP_PLUGIN, tmp_path)) == "off"
+
+    def none(c, shared=False):
+        raise db.NoManifest("x")
+    monkeypatch.setattr(db, "connect", none)
+    assert worker._embed_mode_of(_c("met-described", cx.STEP_PLUGIN, tmp_path)) is None

@@ -34,7 +34,11 @@ read as its first producer (`app/hold/read_stage.py`), wired in the worker
   open the stage: `louise hold collection read met-described --gate` once.
 - **Run modes.** It reads in `running` and `acquire-only` (query mode's run
   mode). It stands down when paused or seed-only, when the node profile holds
-  model work, or when her licence is not acknowledged.
+  model work, when her licence is not acknowledged, or when her embed mode is
+  `off` (operator, 2026-12-18: "Embed off must shut off the description of the
+  images as well"): a collection set not to embed loads no describer and
+  describes no image. Her embed mode is the embed stage's own resolution
+  (`db.get_scope`: the file, or a Library override until the next restart).
 - **The mode rule compares weights files** (`parameters.model`) of the
   describer and of each mode's chat model, as LocalAI serves them
   (`/api/models/edit`). Model files are read as JSON, or as YAML for those two
