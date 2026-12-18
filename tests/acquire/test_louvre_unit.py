@@ -60,21 +60,33 @@ def _fetch(origin, tmp_path, mtime=100):
     return tmp_path / rel
 
 
-def test_a_picture_not_admitted_is_never_asked_and_withheld_not_degraded(tmp_path):
+def test_every_picture_of_the_louvres_host_is_held_whatever_its_credit(tmp_path):
+    """For local use, every picture (operator, 2026-12-17): the credit and the
+    work's copyright withhold nothing; the figures stay origin-only."""
     obj = _obj()
     obj["image"][1]["copyright"] = "© 2020 Musée du Louvre / © Adagp, Paris"
+    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"
     origin = _Origin(json.dumps(obj).encode())
     mark = _fetch(origin, tmp_path)
     pics = al.picture_names(obj)
-    denied = [p for p in pics if not p.admitted]
-    assert [p.role for p in denied] == ["image", "thumbnail"]
-    assert not {_path(p.url) for p in denied} & set(origin.asked), "never fetched"
-    assert origin.asked[-1] == al.remote_of(ARK) or origin.asked[0] == al.remote_of(ARK)
-    assert not any((mark.parent / p.name).exists() for p in denied)
-    m = degraded.read(mark)
-    assert sorted(d["part"] for d in m["withheld"]) == sorted(p.name for p in denied)
-    assert m["degraded"] is False and degraded.get(mark) is None, "a withheld picture is no fault of the origin"
-    assert {g["why"] for g in degraded.gaps(m)} == {"not-admitted"}
+    assert all(p.admitted for p in pics)
+    assert all((mark.parent / p.name).exists() for p in pics)
+    assert degraded.read(mark) is None or not degraded.read(mark).get("withheld")
+
+
+def test_a_picture_the_old_rule_withheld_is_asked_again(tmp_path):
+    obj = _obj()
+    notice = json.dumps(obj).encode()
+    mark = _fetch(_Origin(notice), tmp_path)
+    first = al.picture_names(obj)[0]
+    (mark.parent / first.name).unlink()
+    degraded.mark(mark, why="1 image(s) its JSON names withheld by the collection's admitted rule", lacks=[],
+                  withheld=[{"part": first.name, "url": first.url, "why": al.RULE_WITHHELD[0]}])
+    again = _Origin(notice)
+    al.LouvreUnits(again)._unit(EP, ARK, mark, corpus=tmp_path, lastmod=100)
+    assert _path(first.url) in again.asked, "withheld by the credit before: asked again"
+    assert (mark.parent / first.name).exists()
+    assert degraded.get(mark) is None and not (degraded.read(mark) or {}).get("withheld")
 
 
 def test_a_picture_over_the_medium_size_is_dropped_and_withheld(tmp_path):
@@ -115,16 +127,16 @@ def test_a_notice_asked_again_with_the_same_bytes_keeps_its_pictures(tmp_path):
     assert (mark.parent / first.name).read_bytes() == held
 
 
-def test_a_changed_notice_is_revised_in_place_and_the_rule_applied_anew(tmp_path):
+def test_a_changed_notice_is_revised_in_place(tmp_path):
     obj = _obj()
     mark = _fetch(_Origin(json.dumps(obj).encode()), tmp_path)
     first = al.picture_names(obj)[0]
     obj["image"] = obj["image"][:1]
-    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"     # no longer admitted
+    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"     # held all the same, for local use
     al.LouvreUnits(_Origin(json.dumps(obj).encode()))._unit(EP, ARK, mark, corpus=tmp_path, lastmod=300)
-    assert sorted(f.name for f in mark.parent.iterdir()) == sorted([al.MARK, degraded.path_of(mark).name]), \
-        "every picture removed: one no longer named, the other withheld"
-    assert {d["part"] for d in degraded.read(mark)["withheld"]} == {first.name, "2-" + first.name}
+    kept = {f.name for f in mark.parent.iterdir()}
+    assert {first.name, "2-" + first.name} <= kept, "the pictures still named are held"
+    assert not {p.name for p in al.picture_names(_obj())[2:]} & kept, "those no longer named are removed"
 
 
 def test_a_notice_answered_with_another_ark_lands_nothing(tmp_path):

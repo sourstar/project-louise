@@ -200,7 +200,9 @@ def test_a_picture_not_held_leaves_its_seq_free_and_is_an_origin_gap(tmp_path):
     for a withheld one."""
     from app.rage import degraded
     obj = json.loads((FIX / "cl010062370.json").read_bytes())
-    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"      # another museum's
+    for k in ("urlImage", "urlThumbnail"):                                     # not the Louvre's host
+        obj["image"][0][k] = str(obj["image"][0][k]).replace("https://collections.louvre.fr/",
+                                                             "https://elsewhere.example/")
     mark = tmp_path / al.unit_path("cl010062370")
     mark.parent.mkdir(parents=True)
     mark.write_bytes(json.dumps(obj).encode())
@@ -539,20 +541,48 @@ def test_a_compaction_on_a_full_disk_is_skipped_and_prepare_answers(tmp_path, mo
     assert al.read_fetched(tmp_path)[1] == 1500 and not (tmp_path / (al.FETCHED + ".tmp")).exists()
 
 
+def test_a_notice_fetched_under_the_old_picture_rule_is_revisited_once(tmp_path):
+    """Operator, 2026-12-17 (rule 2): a notice whose mark names a picture the
+    credit or copyright rule withheld is named revised once; a rule-1 notice
+    without one is rewritten as rule 2; neither is looked at again."""
+    from app.rage import degraded
+    withheld, clean = "cl010000780", "cl010062370"
+    for ark in (withheld, clean):
+        _hold(tmp_path, ark)
+    degraded.mark(tmp_path / al.unit_path(withheld), why="w", lacks=[], withheld=[
+        {"part": "x.jpg", "url": "https://collections.louvre.fr/media/x.jpg",
+         "why": "the credit is outside the admitted list"}])
+    (tmp_path / al.FETCHED).write_text("".join(json.dumps({"ark": a, "mtime": 100}) + "\n"
+                                               for a in (withheld, clean)))      # rule 1
+    files = [RemoteFile(rel_path=al.unit_path(a), mtime=100) for a in (withheld, clean)]
+    units = al.LouvreUnits(_Transport({}))
+    col = SimpleNamespace(corpus_dir=tmp_path)
+    assert units.prepare(files, files, col, EP) == [al.unit_path(withheld)]
+    assert al.read_ledger(tmp_path)[1] == {clean}, "the clean one is rule 2 now"
+    units._record_fetched(tmp_path, withheld, 100)                  # re-landed under rule 2
+    assert units.prepare(files, files, col, EP) == []
+    assert al.read_ledger(tmp_path)[1] == {withheld, clean}
+    lines = al.read_ledger(tmp_path)[2]
+    units.prepare(files, files, col, EP)
+    assert al.read_ledger(tmp_path)[2] == lines, "nothing written once all are rule 2"
+
+
 # ---- B2: a picture only of a work out of copyright --------------------------------
 
 def _figs(extra):
     return al.picture_names(extra)
 
 
-def test_a_picture_of_a_protected_work_is_denied_whatever_its_credit():
+def test_a_picture_of_a_protected_work_is_held_for_local_use():
+    """Operator, 2026-12-17: every picture is held for local use; the copyright
+    test stays for what a share would have to ask."""
     image = [{"urlImage": "https://collections.louvre.fr/media/cache/large/x.jpg", "position": 0,
               "copyright": "© 2010 Musée du Louvre / Angèle Dequier"}]
     braque = {"image": image, "dateCreated": [{"startYear": 1953, "endYear": 1953}],
               "creator": [{"label": "Braque, Georges", "dates": [
                   {"date": "1963", "place": "Paris", "type": "date de mort"},
                   {"date": "1882", "type": "date de naissance"}]}]}
-    assert [f.admitted for f in _figs(braque)] == [False]
+    assert [f.admitted for f in _figs(braque)] == [True]
     assert not ls.out_of_copyright(dict(braque, creator=[{"label": "Anonyme"}])), "no death year: denied"
     assert not ls.out_of_copyright({"image": image}), "no dates at all: denied"
     assert ls.out_of_copyright(dict(braque, creator=[{"dates": [{"date": "1900", "type": "date de mort"}]}]))
@@ -561,7 +591,7 @@ def test_a_picture_of_a_protected_work_is_denied_whatever_its_credit():
         "every creator entry must state its death"
     for ark in ("cl010062370", "cl010000780"):        # Leonardo (1519), Byzantine (641)
         assert ls.out_of_copyright(SRC.parse(_raw(ark)).extra), ark
-    assert "protected work" in _figs(braque)[0].why
+    assert not ls.out_of_copyright(braque)
 
 def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
     for ark in ("cl010062370", "cl010000780"):
@@ -658,14 +688,16 @@ def test_a_demo_corpus_builds_one_record_per_landed_object(isolated_config, tmp_
 
 
 def _withheld_unit(root: Path, ark: str) -> Path:
-    """A notice whose every picture the admitted rule withholds (a credit
-    naming ADAGP): the fetch lands its JSON and RAGE's mark, no picture —
+    """A notice whose every picture the admitted rule withholds (not the
+    Louvre's own media host): the fetch lands its JSON and RAGE's mark, no picture —
     the shape of München's 17 of 2026-12-12 (louvre:10000006 …)."""
     from app.rage import degraded
     obj = json.loads((FIX / "cl010062370.json").read_bytes())
     obj["arkId"] = ark
-    for im in obj["image"]:
-        im["copyright"] = "© Succession Picasso / ADAGP"
+    for im in obj["image"]:        # withheld by the host rule (credit no longer withholds: 2026-12-17)
+        for k in ("urlImage", "urlThumbnail"):
+            if im.get(k):
+                im[k] = str(im[k]).replace("https://collections.louvre.fr/", "https://elsewhere.example/")
     data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     pics = al.picture_names(obj)
     assert pics and not any(p.admitted for p in pics)

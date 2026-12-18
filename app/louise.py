@@ -1743,9 +1743,16 @@ def _sister_new(a, say) -> int:
                          f"{her_sister_name}'s space carries its vectors (`dev carry`)")
     # what cuts the chunks, compared as the carry compares it (hold/carry.py
     # A1h/A1i): the chunker whole, the rule, the input form — a layer written
-    # before version 5 names no `input`, and its form is text
+    # before version 5 names no `input`, and its form is text — and what the
+    # rule reads beyond the record (`layers.rule_input`, 2026-12-18: an
+    # `archive:` rule over her own credits, which a new space does not carry;
+    # wikipedia-nemo cut the archive-read articles by CDC under her sister's
+    # rule and read an index cut VERBATIM)
+    from app import layers as layers_mod
+
     def cut(c) -> list:
-        return [(l.chunker.to_dict(), l.rule, l.form) for l in c.layers]
+        return [(l.chunker.to_dict(), l.rule, l.form, layers_mod.rule_input(c, l.rule))
+                for l in c.layers]
     if source.cleaning_version != her_sister.cleaning_version:
         raise CodexError(f"--sister-of {her_sister_name}: its cleaning is {her_sister.cleaning_version}, "
                          f"{source_name}'s space's {source.cleaning_version}: a sister keeps her sister's "
@@ -5256,8 +5263,27 @@ def cmd_embedder_tree_diff(a) -> int:
 def cmd_node_release_oom(a) -> int:
     """`node release-oom --cause TEXT | --diagnostic TEXT` (07 §7.3): the
     worker's OOM hold lifted, naming which (app/oom_hold.py); its guard
-    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force."""
+    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force.
+    With `--check NAME`: that collection's scheduled check, held after the
+    kernel killed it for memory (app/scheduled_checks.py `release`); it runs
+    again at the worker's next beat."""
     from app import oom_hold
+    if getattr(a, "check", None):
+        from app import collections as collections_mod, scheduled_checks
+        try:
+            out = scheduled_checks.release(collections_mod.louise_root() / "collections", a.check,
+                                           cause=a.cause, diagnostic=a.diagnostic)
+        except ValueError as e:
+            print(f"louise node release-oom: {e}", file=sys.stderr)
+            return 2
+        if out is None:
+            print(f"louise node release-oom: {a.check}: its scheduled check is not held for memory",
+                  file=sys.stderr)
+            return 2
+        _print({"collection": a.check, "released": out["released"],
+                "says": "its scheduled check runs again at the worker's next beat, admitted at the default "
+                        "until it measures its own peak"})
+        return 0
     try:
         out = oom_hold.release(cause=a.cause, diagnostic=a.diagnostic)
     except ValueError as e:
@@ -6575,9 +6601,12 @@ def cmd_snapshot_create(a) -> int:
             held = seed.seed_holder(a.root, ref_name, source, from_snapshot=source_snapshot,
                                     log=lambda m: print(m, file=sys.stderr))
             print(held["snapshot"])
+            _attest_seeded(a.root, ref_name, ref_codex, seed.latest_snapshot(a.root, ref_name, src_snap.snapshot_id),
+                           source=source, verified=held["verified"])
             return 0
         seeded = seed.seed_shards(a.root, ref_name, source, from_snapshot=source_snapshot,
                                   log=lambda m: print(m, file=sys.stderr))
+        verified = seeded["verified"]
         snapshot_id = snapshot_id or seeded["snapshot_id"]
         # the parts are held to the SOURCE's snapshot, whose id the seeded one
         # need not share (seed.seeded_snapshot_id)
@@ -6607,7 +6636,30 @@ def cmd_snapshot_create(a) -> int:
         return 0
     doc = sn.sign_snapshot(a.root, name, snap, key, now=_utc_now())
     print(f"  signed by   {len(doc['signatures'])} key(s)")
+    if seeding:
+        _attest_seeded(a.root, name, ref_codex, snap, source=source, verified=verified, key=key)
     return 0
+
+
+def _attest_seeded(root, name: str, codex, snap, *, source: str, verified, key=None) -> dict:
+    """A seeded snapshot's checks from what its seed proved (03 §3.4, amended
+    2026-12-18; app/hold/seeded_checks.py): roots from the seed's own hashes,
+    the source's verdicts by this key carried. A peer with no key or no known
+    image attests nothing, and the scheduled plan checks it as before."""
+    from app.hold import equivalence, seeded_checks
+    if key is None:
+        from app.bundles import keys as node_keys
+        try:
+            key = node_keys.load_signing_key()
+        except Exception as e:                          # noqa: BLE001 — an unsigned peer still works
+            print(f"note: seeded checks not attested — {e}", file=sys.stderr)
+            return {}
+    got = seeded_checks.attest_seeded(root, name, codex, snap, source=source, verified=verified,
+                                      key=key, platform_image=equivalence.running_image(),
+                                      log=lambda m: print(m, file=sys.stderr))
+    if got.get("why"):
+        print(f"note: seeded checks — {got['why']}", file=sys.stderr)
+    return got
 
 
 def cmd_vectors_export(a) -> int:
@@ -7424,8 +7476,15 @@ def cmd_figures_embed(a) -> int:
     # writes the `figures` table, which the worker never touches, so it runs
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
-    _take_figures_lease(a.root, name)
     local = rec.local_collection(a.root, name, codex)
+    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
+    # model path of a collection; operator, 2026-12-18)
+    from app import db as db_mod
+    off = db_mod.model_work_off(local) if not a.dry_run else None
+    if off:
+        print(f"louise: {off} — its images are not embedded", file=sys.stderr)
+        return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
+    _take_figures_lease(a.root, name)
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -7452,7 +7511,7 @@ def cmd_figures_embed(a) -> int:
                              renditions=renditions, place=place, held=held)
 
     holder = _lease_holder("hold figures embed")
-    stop = threading.Event()
+    stop = _ModeStop(local) if not a.dry_run else threading.Event()
     seen: set = set()
     recipe = None
     embed = lambda images: []                       # noqa: E731 — a dry run asks nothing
@@ -7530,10 +7589,52 @@ def cmd_figures_embed(a) -> int:
         for line in out.faults[:10]:
             print(f"    {line}", file=sys.stderr)
     if out.interrupted:
+        why = getattr(stop, "off", None)
+        if why:
+            print(f"louise: {why} — set during the pass: stopped after the batch in flight, "
+                  f"what was answered was written", file=sys.stderr)
+            return 2
         print("  interrupted between requests; what was answered was written and a re-run "
               "continues (07 §7.7)", file=sys.stderr)
         return 130
     return 0
+
+
+class _ModeStop:
+    """`hold figures embed`'s stop: a signal, or the collection's embed mode
+    turned "off" during the pass (`db.model_work_off`, asked at most every
+    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    committed (invariant 2)."""
+
+    MODE_EVERY_S = 30.0
+
+    def __init__(self, collection) -> None:
+        import threading
+        self._event = threading.Event()
+        self._collection = collection
+        self._asked = 0.0
+        self.off: str | None = None
+
+    def set(self) -> None:
+        self._event.set()
+
+    def is_set(self) -> bool:
+        import time as _time
+        if self._event.is_set():
+            return True
+        now = _time.monotonic()
+        if now - self._asked >= self.MODE_EVERY_S:
+            self._asked = now
+            from app import db as db_mod
+            off = db_mod.model_work_off(self._collection, unread_is_off=False)
+            if off:
+                self.off = off
+                self._event.set()
+                return True
+        return False
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._event.wait(timeout) or self.is_set()
 
 
 def _figures_count_only(a, name: str, codex) -> int:
@@ -7727,7 +7828,7 @@ def run_check(a):
     run = origin_run_mod.run_of(codex, snapshot)
     origin_dir = _check_origin(a, codex, local=local, run=run)
     report = chk.run(
-        a.root, name, codex, snapshot, seed=seed,
+        a.root, name, codex, snapshot, seed=seed, keep=_kept_checks(a, name, codex, snapshot),
         checks=a.checks.split(",") if a.checks else None, sample=a.sample,
         embed=embed, reference=reference,
         reparse=_reparse_from(codex, name, origin_dir, run=run),
@@ -7782,6 +7883,25 @@ def run_check(a):
                     platform_image=ran_in, now=_utc_now())
     report = dataclasses.replace(report, attestations=written)
     return name, codex, snapshot, seed, report
+
+
+def _kept_checks(a, name: str, codex, snapshot):
+    """`--keep-attested` (the scheduled check's first run of a snapshot): a
+    check this peer's own PASS attestation of this very snapshot, younger than
+    one cadence, already covers is reported from it and not run again (03
+    §3.4, amended 2026-12-18; app/hold/seeded_checks.py `kept`). Without a
+    key nothing of this peer's is held, and every check runs."""
+    if not getattr(a, "keep_attested", False):
+        return None
+    from app import scheduled_checks
+    from app.bundles import keys as node_keys
+    from app.hold import envelope as env, seeded_checks
+    try:
+        key = node_keys.load_signing_key()
+    except Exception:                                   # noqa: BLE001 — nothing of ours to keep
+        return None
+    return seeded_checks.kept(a.root, name, codex, snapshot, key_text=env.key_text(key.verify_key),
+                              period_s=scheduled_checks.period_of(codex))
 
 
 def _check_build(a) -> int:
@@ -9667,6 +9787,9 @@ def build_parser() -> argparse.ArgumentParser:
     rel = p.add_mutually_exclusive_group(required=True)
     rel.add_argument("--cause", default=None, help="what it was processing and its measured peak, in words")
     rel.add_argument("--diagnostic", default=None, help="what was added that will name it the next time")
+    p.add_argument("--check", default=None, metavar="COLLECTION",
+                   help="lift the hold on this collection's scheduled check instead (the kernel killed it "
+                        "for memory; the worker went on)")
     p.set_defaults(fn=cmd_node_release_oom)
     p = nverbs.add_parser("resume", help="the node — back to what its mode runs — or one collection")
     p.add_argument("collection", nargs="?", default=None)
@@ -10802,6 +10925,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "against the current trusted list and fresh revocation responses")
     p.add_argument("--json", action="store_true",
                    help="09 §9.8's report object")
+    p.add_argument("--keep-attested", dest="keep_attested", action="store_true",
+                   help="roots, records, chunks and records-vs-origin that this peer's own PASS attestation "
+                        "of this very snapshot, younger than one cadence, already covers are reported from it "
+                        "and not run again — the scheduled check's first run of a snapshot (03 §3.4, "
+                        "amended 2026-12-18)")
     p.add_argument("--build", action="store_true",
                    help="the BUILD's checks instead of the plan's: how the collection was made on this "
                         "node (one unit one live row; a document with no chunk states why), from its "

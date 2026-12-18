@@ -18,6 +18,21 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-18
+
+- **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
+  `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
+  after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,
+  records-vs-origin 12,126 s; gutenberg-nemo.next roots 250 s; normattiva-nemo-1024 roots 28 s,
+  chunks 282 s. Now: roots from the seed's own hash of each part; records, chunks and
+  records-vs-origin CARRIED from this key's PASS of the source where its seed draws the same parts,
+  each equal (byte-identical to the attestation by the book with that seed, image and time; never
+  another key's, never a fail; no wire change); the scheduler's first run of a snapshot keeps what
+  this key attested of it within one cadence (`hold check --keep-attested`), every later run runs
+  the plan. Quarantine clears at the seed's end where chunks is carried. Standard: a
+  content-addressed result cache (Bazel's action cache, Nix). AFTER owed: docs/notes/scheduling-log.md
+  2026-12-18.
+
 ### 2026-12-17
 
 - **EUR-LEX'S COMPLETE LISTING: UNDATED FOR A MONTH, AND NEVER FINISHED (architecture; branch

@@ -38,7 +38,7 @@ import time
 from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from . import codex as cx
 from . import shard as shard_mod
@@ -90,6 +90,10 @@ class Outcome:
     #: time by check is measured, not inferred (München, 2026-11-28: a 36.5-min
     #: scheduled check whose report named no time)
     secs: float | None = field(default=None, compare=False)
+    #: the id of THIS PEER'S OWN attestation the outcome is read from, the
+    #: check not run again (`seeded_checks.kept`, 03 §3.2 amended 2026-12-18):
+    #: nothing new is attested for it — the report names that attestation
+    kept: str | None = field(default=None, compare=False)
 
     @property
     def attestable(self) -> bool:
@@ -287,6 +291,11 @@ class Ctx:
     #: 38/s on one core, ~27 h; München, 2026-11-01). None: `reparse`, one
     #: record at a time — and the outcome is the same either way.
     reparse_many: Callable[[Any], Any] | None = None
+    #: where a check says what it is about to do, before it does it — the
+    #: run's log (`run`'s `log`): a check killed for memory leaves no outcome,
+    #: and its last line must name what it was holding (CLAUDE.md, "an OOM
+    #: kill is not relaunched until its cause is known")
+    log: Callable[[str], None] | None = None
     #: the origin base IS the copy this node keeps (its corpus directory):
     #: re-parsing it proves the parser and the copy agree, never that the
     #: origin still serves those bytes (louise._reparse_from's docstring).
@@ -298,6 +307,14 @@ class Ctx:
     #: answers where its exact statement and a tripwire allow
     #: (`run_check.check_answers`). None: every answer asked of the encoder.
     calibration_answers: Callable[[], Any] | None = None
+    #: `roots`: a part's path in the SHARD -> the pieces root THIS PROCESS
+    #: hashed its bytes to a moment ago — the seed's own check of every part
+    #: it copied or found in place (app/hold/seed.py `_copy`). A part whose
+    #: listed root is the one hashed is not read a second time (RULE 1;
+    #: gutenberg-nemo's roots re-read 1,643 parts, 250 s, right after the
+    #: seed had hashed every one of them, München 2026-12-18); any other is
+    #: read as before.
+    verified: Mapping[str, str] | None = None
 
     @property
     def shard_tree(self) -> Path:
@@ -333,9 +350,19 @@ def _shard_ids(codex, shards: Sequence[snap.Shard], space: str | None = None
 # (operator, 2026-10-30: "multi threading is a must"). Serial where the node
 # allows one process (PARSE_PROCESSES; the tests pin it to 1).
 
-def _map_parts(fn, tasks: list[tuple]) -> list:
+def _map_parts(fn, tasks: list[tuple]):
+    """`fn(*task)` for every task, in order, in the pass's processes — an
+    ITERATOR, never a list (2026-12-18): a caller holds no more of the
+    results than `parallel.each_part`'s window, 2n, while it works on them.
+    Until today this was `list(...)`, which held every result at once in
+    this process: records-vs-origin's second pass held the canonical line
+    of every record it would compare before comparing the first —
+    wikipedia-nemo's scheduled check, one process at 18.8 GiB, killed by
+    the worker cgroup's memory limit after 2,649 s (München, 2026-12-18).
+    The standard is the bounded producer–consumer pipeline (backpressure):
+    the children compute ahead by the window and wait for the caller."""
     from app import parallel
-    return list(parallel.each_part(fn, tasks))
+    return parallel.each_part(fn, tasks)
 
 
 # --------------------------------------------------------------------------
@@ -513,8 +540,12 @@ def check_roots(ctx: Ctx) -> Outcome:
     """
     failed, held = [], []
     shards = _shards(ctx, "roots", every=True)
-    for s, ok in zip(shards, _map_parts(_root_part, [(str(ctx.shard_tree / s.path), s.root)
-                                                     for s in shards])):
+    known = ctx.verified or {}
+    hashed = [s for s in shards if known.get(s.path) == s.root]
+    read = [s for s in shards if known.get(s.path) != s.root]
+    held.extend(hashed)                       # hashed to its root by this process just now
+    for s, ok in zip(read, _map_parts(_root_part, [(str(ctx.shard_tree / s.path), s.root)
+                                                   for s in read])):
         if ok is None:
             continue
         held.append(s)
@@ -524,7 +555,8 @@ def check_roots(ctx: Ctx) -> Outcome:
     # 2026-11-11, when records builds began writing them): unchecked, a
     # corrupted edge part would pass every check while the graph it serves
     # is wrong
-    rels = tuple(getattr(ctx.snapshot, "relations", ()) or ())
+    rels = tuple(r for r in getattr(ctx.snapshot, "relations", ()) or ()
+                 if known.get(shard_mod.relations_path(r.slice, r.n)) != r.root)
     for r, ok in zip(rels, _map_parts(_root_part, [(str(ctx.shard_tree / shard_mod.relations_path(r.slice, r.n)),
                                                     r.root) for r in rels])):
         if ok is not None and not ok:
@@ -541,7 +573,9 @@ def check_roots(ctx: Ctx) -> Outcome:
     return Outcome("roots", FAIL if failed else PASS, {"failed": sorted(failed)},
                    None, _shard_ids(ctx.codex, held),
                    why=f"{len(held)} shard(s) held, {len(failed)} whose bytes "
-                       f"are not the snapshot's root")
+                       f"are not the snapshot's root"
+                       + (f"; {len(hashed)} hashed by this process's seed a moment ago, "
+                          f"not read again" if hashed else ""))
 
 
 def _family_map(ctx: Ctx):
@@ -1068,33 +1102,57 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
     in_part, drawn = _compared_in_part(ctx, tasks, of_task, unit_id, keep, size_of,
                                        per_unit, bound, shared_of)
     compared_in: dict[tuple[str, str], int] = {}
-
-    def chosen():
-        """The sampled records of the taken units, as (uid, origin, line),
-        their frames read again in the processes and only the taken records
-        decoded there."""
-        # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
-        # to `record_line` 1, which drops the `figures` key — so on a
-        # plates collection this re-canonicalised a shape-2 record as
-        # shape 1 and compared it against a shape-2 re-parse. Every
-        # record differed, and the difference was this line (caught on
-        # a six-book trial over real illustrated epubs).
-        shape = int(getattr(ctx.codex, "record_line", 1) or 1)
-        if keep is None:
-            jobs = [(*t, shape, None) for t in tasks]
-            for got in _map_parts(_lines_part, jobs):
-                for _pos, uid, origin, line in got:
-                    yield uid, origin, line
-            return
+    # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
+    # to `record_line` 1, which drops the `figures` key — so on a
+    # plates collection this re-canonicalised a shape-2 record as
+    # shape 1 and compared it against a shape-2 re-parse. Every
+    # record differed, and the difference was this line (caught on
+    # a six-book trial over real illustrated epubs).
+    shape = int(getattr(ctx.codex, "record_line", 1) or 1)
+    units: dict[int, str] = {}
+    owners: list = []
+    if keep is None:
+        jobs = [(*t, shape, None) for t in tasks]
+        to_compare = sampled_records
+    else:
         units = {unit_id[u]: u for u in keep}        # a taken unit's id -> the unit
         heavy = {unit_id[u] for u in in_part}
-        jobs, owners = [], []
+        jobs, to_compare = [], 0
         for i, (t, ids) in enumerate(zip(tasks, of_task)):
             marks = bytes(1 if u in units and (u not in heavy or (i, p) in drawn) else 0
                           for p, u in enumerate(ids))
             if any(marks):
                 jobs.append((*t, shape, marks))
                 owners.append(ids)
+                to_compare += sum(marks)
+    # WHAT THE BOUND TOOK, SAID BEFORE THE FIRST COMPARISON (2026-12-18):
+    # the outcome says it too, but a check killed on the way says nothing
+    # else. A unit whose size nobody could give is taken as 0 bytes
+    # (`_origin_units_taken`), so a run of them is a bound that bounds
+    # nothing — counted here, by name.
+    if ctx.log is not None:
+        if keep is None:
+            ctx.log(f"records-vs-origin: {to_compare:,} sampled record(s) to compare, every one "
+                    f"(no origin unit is given, so nothing bounds the run)")
+        else:
+            blind = sum(1 for u in keep if size_of.get(u) is None) if ctx.weigh_unit is None else 0
+            ctx.log(f"records-vs-origin: {to_compare:,} of {sampled_records:,} sampled record(s) to "
+                    f"compare, from {len(keep):,} of {len(size_of):,} origin unit(s), "
+                    f"{_mib(int(bound.get('origin_bytes') or 0))} of the bound's "
+                    f"{_mib(int(bound.get('origin_bytes_bound') or ctx.origin_bytes))}"
+                    + (f"; {blind:,} unit(s) taken with no size known, each counted as 0 bytes"
+                       if blind else ""))
+
+    def chosen():
+        """The sampled records of the taken units, as (uid, origin, line),
+        their frames read again in the processes and only the taken records
+        decoded there — STREAMED: a frame's lines are compared and let go
+        while the next frames are read, never all held at once."""
+        if keep is None:
+            for got in _map_parts(_lines_part, jobs):
+                for _pos, uid, origin, line in got:
+                    yield uid, origin, line
+            return
         for ids, got in zip(owners, _map_parts(_lines_part, jobs)):
             for pos, uid, origin, line in got:
                 unit = units[ids[pos]]
@@ -1756,12 +1814,17 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
         only_shards: Sequence[str] | None = None,
         live: Path | None = None,
         log=None, reparse_many=None, origin_is_copy: bool = False,
-        calibration_answers=None) -> Report:
+        calibration_answers=None, verified: Mapping[str, str] | None = None,
+        keep: Callable[[str], Outcome | None] | None = None) -> Report:
     """Run the plan and report. Writes nothing — `attest` does that.
 
     `origin_bytes` RAISES what `records-vs-origin` may read of the origin for
     this run and cannot lower it — 07 §7.3's rule for `--sample`, for the same
-    reason: a peer may always check more than the rule asks, never less."""
+    reason: a peer may always check more than the rule asks, never less.
+
+    `verified`: `Ctx.verified`. `keep(check)`: this peer's own attestation of
+    the check on this very snapshot, as an Outcome naming it (`kept`), where
+    the check need not run again (`seeded_checks.kept`); None runs it."""
     say = log or (lambda *_a: None)
     planned = plan_of(root, name, codex)
     want = tuple(checks) if checks else planned
@@ -1783,11 +1846,25 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
               vectors_for, reference, reparse, origin_unit,
               max(ORIGIN_BYTES, int(origin_bytes or 0)), against, tuple(only_shards) if only_shards else None,
               Path(live) if live else None, weigh_unit, reparse_many=reparse_many,
-              origin_is_copy=bool(origin_is_copy), calibration_answers=calibration_answers)
+              origin_is_copy=bool(origin_is_copy), calibration_answers=calibration_answers,
+              verified=verified)
     outcomes = []
+    ctx = dataclasses.replace(ctx, log=say)
+    # the SEED, said first: a run whose report is never written (a kill, a
+    # stop) can still be run again on the very same sample (`--seed`)
+    say(f"{'seed':<13} {seed.hex()}")
     for c in want:
         began = time.monotonic()
+        held = keep(c) if keep is not None else None
+        if held is not None:
+            say(f"{held.result.upper():<13} {held.check:<18} {held.why}")
+            outcomes.append(dataclasses.replace(held, secs=time.monotonic() - began))
+            continue
         try:
+            # each check's START said with its UTC time (2026-12-18): a check
+            # the kernel kills leaves no outcome line, and its kill must be
+            # placed against the log and the cgroup's own events
+            say(f"{'started':<13} {c:<18} {time.strftime('%H:%M:%SZ', time.gmtime())}")
             o = CHECKS[c](ctx)
         except CheckError:
             # the plan itself is wrong, which is not one check's verdict
@@ -1807,10 +1884,38 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
                         why=f"the check itself failed: {type(e).__name__}: "
                             f"{e}"[:400])
         o = dataclasses.replace(o, secs=time.monotonic() - began)
-        say(f"{o.result.upper():<13} {o.check:<18} {o.why} ({o.secs:.0f} s)")
+        say(f"{o.result.upper():<13} {o.check:<18} {o.why} ({_peaks()}; {o.secs:.0f} s)")
+        if o.result == FAIL:
+            # WHAT FAILED, SAID AS IT ENDS (2026-12-18): wikipedia-nemo's
+            # chunks failed "14 failing" in a run the kernel killed later,
+            # and the names were only in the JSON report it never wrote
+            named = _failures(o.detail)
+            if named:
+                say(f"{'':<13} {o.check:<18} failing: {', '.join(named[:FAILURES_SAID])}"
+                    + (f" and {len(named) - FAILURES_SAID} more" if len(named) > FAILURES_SAID else ""))
         outcomes.append(o)
     return Report(codex.collection_id, snapshot.snapshot_id, snapshot.hash,
                   tuple(outcomes))
+
+
+#: how many of a failing check's names its line says
+FAILURES_SAID = 40
+
+
+def _failures(detail: Any) -> list[str]:
+    """A failing outcome's names (its detail's `failed`), as strings."""
+    got = detail.get("failed") if isinstance(detail, dict) else None
+    return [str(x) for x in got] if isinstance(got, (list, tuple)) else []
+
+
+def _peaks() -> str:
+    """This process's high-water mark so far, and the largest of its children
+    that have ended (`getrusage`, KiB on Linux) — said on each check's line,
+    so the check that raised the peak is named by its own line."""
+    import resource
+    me = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    child = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return f"peak {me / (1 << 20):.1f} GiB here, {child / (1 << 20):.1f} GiB a child"
 
 
 def landed_checks(codex) -> tuple[str, ...]:
@@ -1917,15 +2022,23 @@ def write_attestations(root, name: str, report: Report, codex,
         # was renamed or forgotten meanwhile writes nothing here (its caller
         # resolves the name by identity, `collection.where_now`)
         return out
-    d = (Path(root) / name / "state" / "attestations" /
-         shard_mod._hex(codex.collection_id))
     for o in report.outcomes:
+        if o.kept:
+            out[o.check] = o.kept             # attested already: nothing new is written
+            continue
         if not o.attestable:
             continue
         doc = attestation(o, codex, snapshot, key, platform_image=platform_image,
                           now=now)
-        aid = env.body_id(doc["body"])
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{shard_mod._hex(aid)}.json").write_bytes(cx.canonical_json(doc))
-        out[o.check] = aid
+        out[o.check] = write_attestation(root, name, codex, doc)
     return out
+
+
+def write_attestation(root, name: str, codex, doc: dict[str, Any]) -> str:
+    """One signed attestation at 09 §9.8's path; its id."""
+    aid = env.body_id(doc["body"])
+    d = (Path(root) / name / "state" / "attestations" /
+         shard_mod._hex(codex.collection_id))
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{shard_mod._hex(aid)}.json").write_bytes(cx.canonical_json(doc))
+    return aid

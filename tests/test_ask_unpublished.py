@@ -153,3 +153,46 @@ def test_her_hit_with_no_snapshot_is_described_from_her_reading_and_its_unpublis
     assert d["source_uid"] == f"met:{oid}" and d["source_collection"] == "met"
     assert d["stale"] is False, "her reading names the content the source has now"
     assert d["pictures"]["link"].startswith("https://www.metmuseum.org/") and d["pictures"]["preview"]
+
+
+def test_a_published_record_whose_pictures_its_rule_withheld_shows_those_held_since(tmp_path, monkeypatch):
+    """Operator, 2026-12-17 ("this fucking show them!!!"): a snapshot record
+    naming a "not-admitted" picture reads the record this node holds when
+    that one has pictures; any other snapshot record is read as published."""
+    from app.ask import figures as figures_mod, pictures
+    from app.share import seeder
+    from app import collections as collections_mod
+    snap_rec = {"uid": "louvre:1", "figures": [], "origin_gaps": [{"part": "a.jpg", "why": "not-admitted"}]}
+    plain = {"uid": "louvre:2", "figures": [], "origin_gaps": [{"part": "b.jpg", "why": "absent"}]}
+    monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: object())
+    monkeypatch.setattr(figures_mod, "record_of",
+                        lambda tree, snap, uid, order: ({"louvre:1": snap_rec, "louvre:2": plain}[uid], None))
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(name=n))
+    held = {"uid": "louvre:1", "figures": [{"hash": SHA}]}
+    monkeypatch.setattr(unpublished, "record", lambda c, uid: held)
+    codex = SimpleNamespace(step_of=None, slicing=None)
+    assert pictures._record(tmp_path, "louvre", codex, "louvre:1") is held
+    assert pictures._record(tmp_path, "louvre", codex, "louvre:2") is plain
+    monkeypatch.setattr(unpublished, "record", lambda c, uid: {"uid": uid, "figures": []})
+    assert pictures._record(tmp_path, "louvre", codex, "louvre:1") is snap_rec, "nothing held since: as published"
+
+
+def test_pictures_landed_later_are_parsed_again(tmp_path, monkeypatch):
+    """The cache keys on the unit's mark too: a re-land changes the parse,
+    not the notice's bytes (its txt_hash)."""
+    from app import plugin_io
+    from app.rage import degraded
+    unit = tmp_path / "1.json"
+    unit.write_bytes(b"{}")
+    row = {"uid": "louvre:1", "native_id": "1", "path": str(unit), "txt_hash": "h"}
+    monkeypatch.setattr(unpublished, "_row", lambda c, uid: row)
+    monkeypatch.setattr(plugin_io, "stale_unit", lambda p, r, c=None: None)
+    calls = []
+    monkeypatch.setattr(plugin_io, "canonical_doc", lambda p, r: calls.append(r) or _doc(r["uid"]))
+    degraded.mark(unit, why="w", lacks=[], withheld=[{"part": "a.jpg", "url": "u", "why": "x"}])
+    unpublished.record(_collection(tmp_path), "louvre:1")
+    unpublished.record(_collection(tmp_path), "louvre:1")
+    assert len(calls) == 1
+    degraded.clear(unit)
+    unpublished.record(_collection(tmp_path), "louvre:1")
+    assert len(calls) == 2

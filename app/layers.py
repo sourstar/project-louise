@@ -399,6 +399,33 @@ def _rule_matches(rule: str, collection, native_id: int, row=None) -> bool:
     return False
 
 
+def rule_input(collection, rule: str) -> Any:
+    """What a layer RULE reads beyond the record, so two collections with one
+    rule and one record put a document in one layer only when this agrees
+    too. `archive:<id>`: the coverage of that archive as the collection
+    declares it (`_rule_matches`' own reading: its Codex's credits, the
+    platform's registry for a collection that declares none), None where it
+    covers nothing. Every other rule reads the record alone: None.
+
+    WHY (wikipedia-nemo, 2026-12-18): a sister derived into a new space keeps
+    no archive credit (02 §2.7: the archive credit follows the SPACE), so her
+    `archive:upstash-wikipedia-2024-06` rule matched nothing and the
+    archive-read articles fell to her CDC layer. Her rules were her sister's
+    word for word, so `record_differences` and the text index identity called
+    the two cuts one, and she carried her sister's chunks_root: the scheduled
+    check re-cut 14 parts of 1,339 differently."""
+    if not rule.startswith("archive:"):
+        return None
+    archive_id = rule[len("archive:"):]
+    declared = (getattr(collection, "credits", None)
+                or getattr(getattr(collection, "codex", None), "credits", None))
+    if declared:
+        return _codex_coverage(collection, archive_id)
+    from .bundles.genesis import ARCHIVES
+    archive = ARCHIVES.get(archive_id)
+    return None if archive is None else {"registry": archive.coverage()}
+
+
 def _index_among(layers: tuple[Layer, ...], collection, native_id, row=None) -> int:
     if len(layers) == 1:
         return 0

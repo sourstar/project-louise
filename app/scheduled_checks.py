@@ -55,6 +55,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from app import oom_hold
+
 STATE_FILE = "scheduled-check.json"
 #: written before a run starts and removed at its end or at a stop: one that
 #: a turn finds is a run the worker died under
@@ -68,6 +70,12 @@ STOP_GRACE_S = 30.0
 CHECK_SHARE = 4
 PERIOD_S = {"monthly": 30 * 86400.0, "weekly": 7 * 86400.0}
 INTERRUPTED = "interrupted"
+#: a check the kernel killed for memory (2026-12-18): HELD — not run again,
+#: for this snapshot or any other, until `louise node release-oom --check
+#: <name> --cause TEXT | --diagnostic TEXT` (CLAUDE.md, "AN OOM KILL IS NOT
+#: RELAUNCHED UNTIL ITS CAUSE IS KNOWN"); the worker goes on meanwhile
+#: (app/oom_hold.py `own`)
+MEMORY_KILLED = "killed for memory"
 #: THE CRASH-LOOP BOUND, the standard one — systemd's StartLimitBurst within
 #: StartLimitIntervalSec, Kubernetes' CrashLoopBackOff — with the collection's
 #: cadence as the interval: after this many runs of ONE snapshot that the
@@ -140,6 +148,37 @@ def held_back(prev: dict[str, Any] | None, *, now: float, period: float) -> bool
             and now - float(prev.get("time", 0)) < period)
 
 
+def memory_held(prev: dict[str, Any] | None) -> bool:
+    """The record is a memory kill not yet released."""
+    return prev is not None and prev.get("outcome") == MEMORY_KILLED and not prev.get("released")
+
+
+def release(root: Path, name: str, *, cause: str | None = None, diagnostic: str | None = None,
+            now: float | None = None) -> dict[str, Any] | None:
+    """The check's memory hold lifted, naming the cause determined or the
+    diagnostic added, one of them in words; kept with the hold in the
+    collection's `state/oom-holds.log`, as an update pass's is. None where
+    the check is not held. Its next run is admitted at ADMIT_DEFAULT_BYTES
+    until it measures its own peak (`last_peak`): the killed run's peak was
+    the defect's."""
+    if bool((cause or "").strip()) == bool((diagnostic or "").strip()):
+        raise ValueError("a release names the cause determined (--cause) or the diagnostic added "
+                         "(--diagnostic), one of them, in words")
+    prev = last(root, name)
+    if not memory_held(prev):
+        return None
+    at = _utc(time.time() if now is None else now)
+    said = {"at": at, **({"cause": cause.strip()} if cause else {"diagnostic": diagnostic.strip()})}
+    entry = {"scheduled_check": {k: prev.get(k) for k in ("time", "snapshot_id", "exit", "secs", "peak_rss",
+                                                       "oom_kill")}, "released": said}
+    log = Path(root) / name / "state" / "oom-holds.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    _write_json(state_path(root, name), {**prev, "released": said})
+    return entry
+
+
 def due(root: Path, name: str, codex, snapshot_id: str | None, *, now: float,
         snapshot_hash: str | None = None) -> bool:
     """Has this collection a snapshot, and either no scheduled check of it
@@ -152,6 +191,10 @@ def due(root: Path, name: str, codex, snapshot_id: str | None, *, now: float,
     if snapshot_id is None:
         return False
     prev = last(root, name)
+    if memory_held(prev):
+        return False
+    if prev is not None and prev.get("outcome") == MEMORY_KILLED:
+        return True                    # released: run again at once
     if prev is None or prev.get("snapshot_id") != snapshot_id:
         return True
     if snapshot_hash is not None and prev.get("snapshot_hash") not in (None, snapshot_hash):
@@ -160,6 +203,27 @@ def due(root: Path, name: str, codex, snapshot_id: str | None, *, now: float,
     if prev.get("outcome") == INTERRUPTED:
         return not held_back(prev, now=now, period=period)
     return now - float(prev.get("time", 0)) >= period
+
+
+#: THE FIRST RUN OF A SNAPSHOT reports what this peer already attested of it
+#: within the cadence — a seeded snapshot's roots and carried verdicts, a
+#: landed copy's roots — instead of running it again (`hold check
+#: --keep-attested`, 03 §3.4 amended 2026-12-18; München 2026-12-18:
+#: eurlex5-nemo-1024's plan re-ran roots 96 s, chunks 734 s and
+#: records-vs-origin 12,126 s over parts byte for byte EUR-Lex5's). Every
+#: later run of the same snapshot runs the whole plan, a fresh seed each.
+KEEP_ATTESTED = ["--keep-attested"]
+
+
+def first_of_snapshot(prev: dict[str, Any] | None, snapshot_id: str | None,
+                      snapshot_hash: str | None) -> bool:
+    """Is the run about to start the first of this snapshot — no record yet,
+    or the record of another snapshot (by id, or by hash where both name
+    one)? A run after an interrupted one of the same snapshot is not: it
+    runs the whole plan, never trusting a cadence it cannot date."""
+    if prev is None or prev.get("snapshot_id") != snapshot_id:
+        return True
+    return snapshot_hash is not None and prev.get("snapshot_hash") not in (None, snapshot_hash)
 
 
 def mark_started(root: Path, name: str, snapshot_id: str, *, now: float,
@@ -250,6 +314,10 @@ def held_paused() -> set[str] | None:
 
 #: what `summary` says of a paused collection's scheduled check
 HELD_PAUSED = "held: the collection is paused; its scheduled check waits for `louise node resume {name}`"
+#: ...and of a check the kernel killed for memory
+HELD_MEMORY = ("held for memory: the kernel killed its scheduled check{peak}; not run again until "
+               "`louise node release-oom --check {name} --cause TEXT | --diagnostic TEXT` "
+               "(its last lines are in {stderr})")
 
 
 def summary(root: Path, name: str, codex=None) -> dict[str, Any] | None:
@@ -262,6 +330,12 @@ def summary(root: Path, name: str, codex=None) -> dict[str, Any] | None:
     if got is None:
         return {"held": held} if held else None
     out = {k: got.get(k) for k in ("time", "snapshot_id", "outcome", "exit", "secs")}
+    if memory_held(got):
+        peak = f" at {_gib(got['peak_rss'])} GiB" if got.get("peak_rss") else ""
+        held = HELD_MEMORY.format(peak=peak, name=name, stderr=started_path(root, name).parent / STDERR_FILE) \
+            + (f"; {held}" if held else "")
+    elif got.get("released"):
+        out["released"] = got["released"]
     if held:
         out["held"] = held
     if got.get("peak_rss"):
@@ -316,6 +390,8 @@ def cgroup_memory(cgroup: str | None = None) -> tuple[int, int] | None:
 
 def last_peak(root: Path, name: str) -> int | None:
     got = last(root, name) or {}
+    if got.get("outcome") == MEMORY_KILLED:
+        return None             # the defect's peak, not the check's (`release`)
     try:
         return int(got["peak_rss"]) if got.get("peak_rss") else None
     except (TypeError, ValueError):
@@ -436,9 +512,29 @@ def _signal(child: subprocess.Popen, sig: int) -> None:
         pass                          # already gone
 
 
+#: the check's `oom_score_adj` (its pool's children inherit it): when the
+#: worker's cgroup fills, the kernel's OOM killer adds this share of the
+#: cgroup's limit (×1/1000) to the check's score, so the check goes first
+#: unless another process holds that much more than it — never the worker
+#: or its parse pool for a check's climb (2026-12-18: wikipedia-nemo's
+#: check took the cgroup to 24.0 of 24 GiB; the kernel happened to pick it).
+#: THE STANDARD: Linux's own `oom_score_adj` (systemd's OOMScoreAdjust=,
+#: kubelet's 1000 for a BestEffort pod). Not 1000: a small check beside a
+#: runaway worker would be killed for the worker's climb and held for it.
+#: The kernel's exact bound, a cgroup of its own (`memory.max`), needs the
+#: container's cgroup delegated, which the node's Docker does not give
+#: (app/parallel.py); a container of its own for checks is the alternative.
+CHECK_OOM_SCORE_ADJ = 500
+
+
 def _nice() -> None:                  # in the child, before exec
     try:
         os.nice(10)
+    except OSError:
+        pass
+    try:                              # raising it needs no privilege
+        with open("/proc/self/oom_score_adj", "w", encoding="ascii") as f:
+            f.write(str(CHECK_OOM_SCORE_ADJ))
     except OSError:
         pass
 
@@ -479,11 +575,17 @@ def run_one(collection, *, stop: Callable[[], bool], timeout_s: float = TIMEOUT_
             # its OWN SESSION, so a stop reaches the check's pool too (below),
             # and a pool of CHECK_PROCESSES children: the worker's cgroup holds
             # this check beside the parse pool
+            kills_before = oom_hold.oom_kills()
             child = subprocess.Popen(argv or argv_for(collection), stdout=out_f, stderr=err_f,
                                      preexec_fn=_nice if posix else None,
                                      start_new_session=posix, env=child_env())
         except OSError as e:
             return {"exit": None, "outcome": f"could not start: {type(e).__name__}: {e}", "secs": 0.0}
+        # ITS MEMORY KILL IS ITS OWN (app/oom_hold.py `own`): the worker's
+        # watcher leaves it to this record and goes on
+        oom_hold.own(child.pid, f"{getattr(collection, 'name', '?')}'s scheduled check",
+                     exit_of=child.poll)
+        files.callback(oom_hold.disown, child.pid)
         ended = None
         peak = said = 0
         while child.poll() is None:
@@ -511,6 +613,10 @@ def run_one(collection, *, stop: Callable[[], bool], timeout_s: float = TIMEOUT_
         # 2026-11-07: twelve of wikidata's check, 5.3 GB, after its parent went)
         _signal(child, signal.SIGKILL)
         child.wait()
+        kills_after = oom_hold.oom_kills()
+        rose = None not in (kills_before, kills_after) and kills_after > kills_before
+        if ended is None and (child.returncode == -signal.SIGKILL or (child.returncode != 0 and rose)):
+            oom_hold.killed()           # read now, while this run is still its owner's
         out_f.seek(0)
         out = out_f.read()
         tail = _tail(err_f)
@@ -521,8 +627,16 @@ def run_one(collection, *, stop: Callable[[], bool], timeout_s: float = TIMEOUT_
         report = None
     outcome = ended or {0: "pass", 1: "fail", 2: "refused", 3: "inconclusive"}.get(child.returncode,
                                                                                f"exit {child.returncode}")
+    # A MEMORY KILL (2026-12-18), as an update pass's (app/hold/update.py
+    # `note_child`): SIGKILL that no stop of ours sent, or any failed end
+    # while the cgroup's oom_kill rose — a pool child of the check killed
+    # leaves the check to end inconclusive. Held until released (`release`)
+    memory = ended is None and (child.returncode == -signal.SIGKILL or (child.returncode != 0 and rose))
+    if memory:
+        outcome = MEMORY_KILLED
     return {"exit": child.returncode, "outcome": outcome, "secs": round(time.time() - t0, 1),
-            "report": report, "stderr_tail": tail, **({"peak_rss": peak} if peak else {})}
+            "report": report, "stderr_tail": tail, **({"peak_rss": peak} if peak else {}),
+            **({"oom_kill": [kills_before, kills_after]} if memory and rose else {})}
 
 
 def record(root: Path, name: str, snapshot_id: str, got: dict[str, Any], *, now: float,
@@ -603,13 +717,19 @@ def turn(*, stop: Callable[[], bool], log: Callable[[str], None], now: float | N
                 f"interrupted {died['interrupts']} time(s), "
                 + (f"not retried before {_utc(when)} or a new snapshot (crash-loop bound, "
                    f"{CHECK_MAX_INTERRUPTS})" if when else "retried"))
+        if memory_held(last(root, c.name)):
+            _say_deferred(log, root, c.name, "held for memory: the kernel killed its last run; released by "
+                          f"`louise node release-oom --check {c.name} --cause TEXT | --diagnostic TEXT`", now=t)
+            continue
         if not due(root, c.name, codex, sid, now=t, snapshot_hash=shash):
             continue
         admitted, why = admission(root, c.name, cgroup=cgroup)
         if not admitted:
             _say_deferred(log, root, c.name, why, now=t)
             continue
-        log(f"{c.name}: the plan, scheduled (03 §3.2), snapshot {sid}")
+        first = first_of_snapshot(last(root, c.name), sid, shash)
+        log(f"{c.name}: the plan, scheduled (03 §3.2), snapshot {sid}"
+            + (" — its first run: what this peer attested of it is kept" if first else ""))
         marker = mark_started(root, c.name, sid, now=t, snapshot_hash=shash)
 
         def stopping(name: str = c.name, run_id: str = marker["run"]) -> bool:
@@ -620,7 +740,8 @@ def turn(*, stop: Callable[[], bool], log: Callable[[str], None], now: float | N
                 return True
             return False
         runner = run or functools.partial(run_one, log_dir=started_path(root, c.name).parent,
-                                          on_peak=_peak_writer(root, c.name, marker))
+                                          on_peak=_peak_writer(root, c.name, marker),
+                                          argv=argv_for(c) + (KEEP_ATTESTED if first else []))
         try:
             got = runner(c, stop=stopping)
             if got.get("outcome") == "stopped":
@@ -637,7 +758,10 @@ def turn(*, stop: Callable[[], bool], log: Callable[[str], None], now: float | N
             record(root, where, sid, got, now=t, snapshot_hash=shash)
             log(f"{where}: scheduled check {got['outcome']} in {got['secs']:.0f}s"
                 + (f", peak {_gib(got['peak_rss'])} GiB" if got.get("peak_rss") else "")
-                + (f" (started as {c.name}, renamed meanwhile)" if where != c.name else ""))
+                + (f" (started as {c.name}, renamed meanwhile)" if where != c.name else "")
+                + (f" — HELD: not run again until `louise node release-oom --check {where} --cause TEXT | "
+                   f"--diagnostic TEXT`; its stderr is {started_path(root, where).parent / STDERR_FILE}"
+                   if got.get("outcome") == MEMORY_KILLED else ""))
             return c.name
         finally:
             _end_started(root, c.name, codex.collection_id, marker["run"])

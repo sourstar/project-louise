@@ -603,6 +603,29 @@ lines made for the twin (the reference image may not read the newer Codex),
 and the twin's copy state carries: a copy listed in use before quarantine
 lists its twin too (`[node] quarantine_in_use_before`), since nothing about
 its records differs. gutenberg6 was the first (docs/notes/v5-migration.md).
+*Amended 2026-12-18 (RULE 1), a seeded snapshot's checks from what is
+already proved:* the seed hashes every part it copies or finds present
+against the source snapshot's root; the snapshot's plan was re-reading the
+same bytes (München, 2026-12-18: eurlex5-nemo-1024's roots 96 s over 26,177
+parts, chunks 734 s, records-vs-origin 12,126 s, over parts byte for byte
+EUR-Lex5's). Three things follow, and nothing else changes. (1) `roots`
+reads no part whose listed root the seed hashed a moment ago; a part it did
+not hash, and every relations part, is read. (2) `records`, `chunks` and
+`records-vs-origin` are CARRIED from the source when this key's own latest
+attestation of the source's snapshot passed, names a seed, and that seed
+drawn over the new snapshot (§3.2) gives the same parts, each equal to the
+source's in every field the seed compares and hashed by the seed — and the
+source still holds that snapshot. The carried attestation is the one this
+key would write running the check with that seed, image and time: same
+seed, same parts, same detail, same platform image, the source's `time`,
+so its validity (§3.6) is the source's; never another key's verdict, never
+a fail. (3) The FIRST scheduled run of a snapshot keeps a check this key
+attested PASS of that very snapshot within one cadence (`hold check
+--keep-attested`): roots where its attestation covers every part held, a
+sampled check where its seed draws the parts the plan's fraction draws. It
+writes no new attestation and its report names the kept one. Every later
+run of the snapshot — a retry after an interrupted one included — runs the
+whole plan with a fresh seed, so independence (§3.6) is untouched.
 
 For encoders the word is **compliant**, not equivalent, because the
 statement is statistical: an engine that passes calibration may

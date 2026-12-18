@@ -7083,6 +7083,11 @@ def _reader_stands_down(collection) -> str | None:
             return "her licence terms are not acknowledged (invariant 9)"
     except Exception as e:   # noqa: BLE001 — fail closed
         return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    # EMBED OFF DESCRIBES NOTHING, its read gate included (db.model_work_off,
+    # the one rule for every model path of a collection)
+    off = db.model_work_off(collection)
+    if off:
+        return f"{off} — no image is described"
     return None
 
 
