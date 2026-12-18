@@ -149,3 +149,13 @@ def test_a_null_pruned_reads_as_not_pruned(tmp_path, monkeypatch):
     (tmp_path / "s").mkdir()
     refs = list(src.discover(DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
     assert sorted(r.native_id for r in refs if r.deleted) == sorted(["2711", "1000000031"])
+
+
+def test_the_walk_says_where_it_is(tmp_path):
+    corpus = tmp_path / "corpus"
+    a_dump(corpus, "20261123")
+    said: list[str] = []
+    (tmp_path / "s").mkdir()
+    list(WikidataSource(languages=("en",)).discover(
+        DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123", say=said.append)))
+    assert any(str(m).startswith("wikidata-20261123-all.json.bz2: chunk file 1 of ") for m in said), said

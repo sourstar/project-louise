@@ -75,3 +75,33 @@ def test_no_ingestion_pass_reads_one_row_per_item_in_a_loop():
              for p in PASSES for n, sql in _point_selects_in_loops(p)]
     assert not found, ("a point SELECT inside a loop — read the batch's rows once with "
                        "app/rage/rows.py `by_key`:\n" + "\n".join(found))
+
+
+def test_readers_read_the_same_rows_on_their_threads(tmp_path):
+    """München's py-spy (2026-12-18): wikidata's rescan spent 72 % of its
+    thread in this read, one window after another against a 35.7 GB
+    manifest. The windows read at once give the same rows."""
+    import threading
+    path = tmp_path / "m.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE t (k TEXT PRIMARY KEY, a INT, b TEXT)")
+    con.executemany("INSERT INTO t VALUES (?,?,?)", [(f"k{i:05d}", i, str(i)) for i in range(5000)])
+    con.commit()
+    keys = [f"k{i:05d}" for i in range(0, 6000, 2)]
+    serial = rows.by_key(con, "t", "k", ["a", "b"], keys)
+    r = rows.readers_for(con)
+    assert r is not None and rows.readers_for(con) is r, "one per database file"
+    names: set[str] = set()
+    real = r._con
+    r._con = lambda: names.add(threading.current_thread().name) or real()
+    pooled = rows.by_key(con, "t", "k", ["a", "b"], keys, readers=r)
+    assert {k: None if v is None else tuple(v) for k, v in pooled.items()} == \
+        {k: None if v is None else tuple(v) for k, v in serial.items()}
+    assert isinstance(next(v for v in pooled.values() if v is not None), sqlite3.Row)
+    assert names and all(n.startswith("rows-read") for n in names)
+
+
+def test_an_in_memory_database_has_no_readers():
+    assert rows.readers_for(_con()) is None
