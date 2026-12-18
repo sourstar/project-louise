@@ -450,29 +450,82 @@ def due(name: str, now: float) -> list[str]:
     return out
 
 
-def tick(now: float | None = None, log=print) -> int:
-    """One pass over every deposit collection's due sources; how many were
-    refreshed. A source's failure is logged and never stops the others."""
-    from app import collections as collections_mod, node_state
-    # A URL fetched is a DOWNLOAD and its text is PARSED: a node the operator
-    # has paused, or set to seeding or downloading only, fetches nothing
-    # here — its due sources wait (07 §7.8's modes). An agent's own writes
-    # are not this: they run in every mode (app/jobs.py DEPOSIT).
+#: what was said of a collection whose due sources wait, once per reason
+_held_said: dict[str, str] = {}
+
+
+def _mode_fetches() -> bool:
+    """A URL fetched is a DOWNLOAD and its text is PARSED: a node the operator
+    has paused, or set to seeding or downloading only, fetches nothing here
+    — its due sources wait (07 §7.8's modes). An agent's own writes are not
+    this: they run in every mode (app/jobs.py DEPOSIT)."""
+    from app import node_state
     mode = node_state.worker_state()
-    if not (node_state.runs(mode, node_state.FETCH)
-            and node_state.runs(mode, node_state.PARSE)):
+    return node_state.runs(mode, node_state.FETCH) and node_state.runs(mode, node_state.PARSE)
+
+
+def held(name: str, url: str) -> str | None:
+    """WHY THE NODE DOES NOT REFRESH THIS SOURCE NOW, on its own; None where
+    it does. Asked before EACH source (07 §7.7: the unit is the source), so
+    a switch thrown while a tick runs holds the sources still to come.
+
+    - the collection PAUSED (`node pause <collection>`): "runs nothing for
+      it" (07 §7.3) — a first fetch waits too, as it waits for the node's
+      mode;
+    - the collection FROZEN (`node freeze`): it keeps the version it holds,
+      and a refresh is how a subscribed page's update arrives
+      (docs/notes/collection-freeze.md §1). A source NEVER fetched is not
+      an update: it is the fetch of the `source add` a person typed, which a
+      freeze does not stop ("freeze governs what the node does on its own").
+
+    Until 2026-12-18 only the node's mode was read, once a tick: a paused or
+    frozen deposit collection went on being refreshed at every interval.
+    Unreadable switches hold the source: a deferral, asked at the next tick."""
+    from app import node_state
+    try:
+        if name in node_state.paused_collections():
+            return f"paused: its due sources wait for `louise node resume {name}`"
+        if name in node_state.frozen_collections() and last_update(name, url):
+            return f"frozen: its sources are not refreshed until `louise node unfreeze {name}`"
+    except Exception as e:   # noqa: BLE001 — unread: nothing is fetched this tick
+        return f"its switches could not be read ({type(e).__name__}): asked again at the next tick"
+    return None
+
+
+def tick(now: float | None = None, log=print, stop=None) -> int:
+    """One pass over every deposit collection's due sources; how many were
+    refreshed. A source's failure is logged and never stops the others.
+    Before each source: the process's `stop`, the node's mode and the
+    collection's own switches (`held`), said once per collection and reason."""
+    from app import collections as collections_mod
+    if not _mode_fetches():
         return 0
     now = time.time() if now is None else now
     n = 0
     for c in collections_mod.load_all():
         if c.codex is None or not deposit.is_deposit(c.codex):
             continue
+        waits = None
         for url in due(c.name, now):
+            if stop is not None and stop.is_set():
+                return n
+            if not _mode_fetches():
+                return n                                    # the mode changed while the tick ran
+            why = held(c.name, url)
+            if why:
+                waits = why
+                continue
             try:
                 if refresh(c.name, url, now=now):
                     n += 1
             except Exception as e:                          # noqa: BLE001
                 log(f"[warn:sources] {c.name}: {url}: {type(e).__name__}: {e}")
+        if waits != _held_said.get(c.name):
+            if waits:
+                _held_said[c.name] = waits
+                log(f"[info:sources] {c.name}: {waits}")
+            else:
+                _held_said.pop(c.name, None)
     return n
 
 
@@ -483,7 +536,7 @@ def serve(stop, tick_s: float = TICK_S, log=print) -> None:
     waits on."""
     while not stop.is_set():
         try:
-            tick(log=log)
+            tick(log=log, stop=stop)
         except Exception as e:                              # noqa: BLE001
             log(f"[warn:sources] {type(e).__name__}: {e}")
         deadline = time.monotonic() + tick_s

@@ -4414,3 +4414,41 @@ for louise node unfreeze <c>` and no `update pass` line; for every other
 collection the `update pass` / `update exit` lines as before. Nothing else
 of the round loop should move.
 
+
+## 2026-12-18 — the intake from peers and a deposit's sources read the collection's switches while they run (fetchers-heed-switches)
+
+**What changed.** No stage, batch, pool or order. When two of the node's own
+fetchers END, for one collection:
+- THE INTAKE FROM PEERS (`share/transport.beat`, `share/accept.beat`,
+  `from_digests`, `newer_from_digests`). The node's mode, the collection's
+  pause and its freeze were read once, at the beat's start, and in flight
+  only the process's stop. The worker now hands the intake one stop per
+  collection (`worker._intake_stop`: the list of its own fetch, without
+  `acquire_enabled`, which is of the origin): a member's fetch and a
+  bundle's end at their unit, the bundles still to come wait unacted, the
+  other collections keep their turn. A collection's retirement waits,
+  inside its own bound, for the unit the intake is in
+  (`transport.wait_out`) before its lock goes.
+- A DEPOSIT'S SUBSCRIBED SOURCES (`hold/sources.tick`). Only the node's
+  mode was read, once a tick, and the worker's stop not at all between two
+  sources. Now before each source: the stop, the mode, the collection's
+  pause and its freeze. A frozen collection is not refreshed; a source
+  never fetched is the `source add` a person typed and is fetched.
+
+**Cost, measured** (this container, a node store of four keys): the
+intake's check is 2.1 µs a collection and a bundle (five events), `working`
+1.4 µs a unit, the retirement's wait 0.5 µs with nothing at work. A due
+source costs 0.64 ms more (the mode 0.27, the pauses 0.18, the freezes
+0.19), beside a fetch over the network.
+
+**Scenario owed with the AFTER.** Which collections take members or bundles
+in, which are deposits with sources, and what is paused or frozen.
+
+**AFTER owed** (München, at the first pause or freeze of a collection that
+is taking something in): `[<c>] share: paused, frozen or the node's mode
+changed while its members were being fetched: the fetch ended at its unit`
+where members were in flight; no `share:` line of an accepted bundle for it
+after the pause answered; `[info:sources] <c>: paused: …` or `frozen: …`
+once for a deposit with due sources. Nothing else of the round loop should
+move, and `node pause <c>` should answer as fast as before (the intake's
+unit is waited for inside the retirement's own 60 s).
