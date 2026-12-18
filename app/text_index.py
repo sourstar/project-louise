@@ -100,16 +100,27 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _layer_key(layer: Any) -> Any:
+def _layer_key(layer: Any, codex: Any = None) -> Any:
     """A layer as its index reads it: a text input stated (Codex version 5
     and later) or absent (below 5, read as text, codex.Layer.form) is the
     same cut, the same chunks and the same index. Absent is kept, so a
     collection below version 5 hashes as it did (gutenberg-nemo, 2026-11-27:
     a sister written at version 11 of an older sister would otherwise never
-    share her index)."""
+    share her index).
+
+    An `archive:` rule's layer adds `covers`, the coverage the rule reads
+    (`layers.rule_input`, 2026-12-18): wikipedia-nemo's rule was her sister's
+    word for word over no archive credit, cut the archive-read articles by
+    CDC, and read an index cut VERBATIM. Only such a layer: every other
+    layer hashes as it did."""
     plain = _plain(layer)
     if isinstance(plain, dict) and plain.get("input") == {"form": "text"}:
         plain = {**plain, "input": None}
+    rule = getattr(layer, "rule", None) or (plain.get("rule") if isinstance(plain, dict) else None)
+    if codex is not None and isinstance(plain, dict) and isinstance(rule, str) \
+            and rule.startswith("archive:"):
+        from . import layers as layers_mod
+        plain = {**plain, "covers": layers_mod.rule_input(codex, rule)}
     return plain
 
 
@@ -137,7 +148,7 @@ def _identity_body(collection) -> dict[str, Any] | None:
         "parser": _plain(codex.parser),
         "cleaning_version": codex.cleaning_version,
         "slicing": _slicing_key(codex.slicing),
-        "layers": [_layer_key(l) for l in codex.layers],
+        "layers": [_layer_key(l, codex) for l in codex.layers],
         "update": _plain(codex.update),
         "slices": list(held) if held is not None else getattr(collection, "slices", "all"),
         "validity": validity.declared(collection) is not None,

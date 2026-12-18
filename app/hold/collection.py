@@ -497,6 +497,57 @@ def _merge_credits(kept: Iterable[Credit],
     return tuple(sorted(tuple(kept) + tuple(archives), key=cx.credit_order))
 
 
+def archives_her_layers_read(her_sister: Codex, layers) -> tuple[Credit, ...]:
+    """The archive entries a sister in a NEW space keeps from her sister:
+    those her own layers' `archive:<id>` rules name (02 §2.7, amended
+    2026-12-18, the operator's choice A for wikipedia-nemo).
+
+    The rule reads the archive's coverage from the Codex's credits to decide
+    which layer a document falls in (06 §6.3, `layers._codex_coverage`). A
+    sister who keeps her sister's layers in a new space (`--encoder-from`,
+    case J) and lost the entry cut her sister's archive-read articles by
+    her last layer, while her records — her sister's, whose text stands on
+    that archive (06 §6.4) — and her text index were her sister's: 7 of
+    1,339 parts failed her chunks check. The entry is kept for the text and
+    the coverage only. The archive's vectors are her sister's space's, not
+    hers, and her file says so (`genesis_archive = ""`,
+    `imported_archive`)."""
+    named = {layer.rule[len("archive:"):] for layer in layers
+             if str(layer.rule).startswith("archive:")}
+    return tuple(c for c in cx.archive_credits(her_sister) if c.archive in named)
+
+
+def _with_read(declared, read) -> tuple[Credit, ...]:
+    """`--archives` plus the entries her layers read, each archive once (a
+    declared one as the registry gives it now)."""
+    have = {c.archive for c in declared}
+    return tuple(declared) + tuple(c for c in read if c.archive not in have)
+
+
+def imported_archive(sister: Codex, her_sister: Codex, *, declared=(),
+                     space_from: Codex | None = None) -> str | None:
+    """What a new sister's collection file says of `genesis_archive` (the
+    archive this node imports vectors from into her), where the default
+    would be wrong: None to say nothing — the default, the first archive
+    her credits name (`collections.codex_defaults`) — `""` for none, or the
+    declared archive's id.
+
+    The default is right in her sister's space and with `--space-from`:
+    their archives' vectors are admissible to her (03 §3.5). In a new space
+    the entries `archives_her_layers_read` kept are not: those vectors were
+    made by her sister's encoder, and an import would only meet the
+    same-function proof's refusal after a shard's read. So she imports
+    what she declared (`--archives`), or nothing."""
+    if space_from is not None or sister.space_id == her_sister.space_id:
+        return None
+    credited = [c.archive for c in cx.archive_credits(sister)]
+    if not credited:
+        return None
+    wanted = sorted({str(a) for a in declared} & set(credited))
+    want = wanted[0] if wanted else ""
+    return None if want == credited[0] else want
+
+
 # ---- the four ways to make one -------------------------------------------
 
 def create(root: Path, codex: Codex, *, name: str | None = None) -> Codex:
@@ -1033,10 +1084,12 @@ def derive(root: Path, sister_id: str, *,
 
     The ARCHIVE credits follow the space (02 §2.7): her sister's when
     `space_id` matches, the `space_from` Codex's when that supplied the
-    space, and otherwise whatever `credits` names — none when it names
-    nothing. The caller expands archive ids into `Credit`s from the
-    platform's registry, exactly as `create` does; nothing here composes one
-    by hand.
+    space, and otherwise whatever `credits` names plus her sister's entries
+    for the archives her own layers' `archive:` rules read
+    (`archives_her_layers_read`, amended 2026-12-18) — none when she names
+    nothing and her layers read no archive. The caller expands archive ids
+    into `Credit`s from the platform's registry, exactly as `create` does;
+    nothing here composes one by hand.
 
     The CORPUS and COMMUNITY credits do not follow the space and are kept
     on every path: a sister shares the corpus by definition, and a new
@@ -1172,12 +1225,14 @@ def derive(root: Path, sister_id: str, *,
         if space_from is not None:
             raise CodexError("derive: --space-from brings that Codex's archive "
                              "credits; --archives is refused here")
-        sister = _replace(sister, credits=_merge_credits(kept, credits))
+        sister = _replace(sister, credits=_merge_credits(
+            kept, _with_read(credits, archives_her_layers_read(her_sister, new_layers))))
     elif space_from is not None:
         sister = _replace(sister, credits=_merge_credits(
             kept, cx.archive_credits(space_from)))
     elif not same_space:
-        sister = _replace(sister, credits=_merge_credits(kept, ()))
+        sister = _replace(sister, credits=_merge_credits(
+            kept, archives_her_layers_read(her_sister, new_layers)))
 
     if truncate is not None:
         sister = _replace(sister, derivation=cx.Derivation(her_sister.space_id, cx.TRUNCATE,

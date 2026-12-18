@@ -1361,10 +1361,10 @@ def test_refit_takes_a_reliability_file_or_layer_params_one_of_the_two(held_gb, 
     f = tmp_path / "rel.json"
     f.write_text("[]", encoding="utf-8")
     assert _refit(root, *FIT, extra=("--reliability", str(f))) == 2
-    assert "one of the three" in capsys.readouterr().err
+    assert "one of the four" in capsys.readouterr().err
     assert _refit(root) == 2
     assert _refit(root, extra=("--reliability", str(f), "--reliability-of", "gb-editions")) == 2
-    assert "one of the three" in capsys.readouterr().err
+    assert "one of the four" in capsys.readouterr().err
     # gutenberg is no step-sister: refused in words, nothing written
     from tests.hold.test_reliability import _entry
     f.write_text(json.dumps([_entry()]), encoding="utf-8")

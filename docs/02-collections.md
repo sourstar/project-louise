@@ -1491,6 +1491,23 @@ already credited. So the archive entries are never a field a sister sets
 beside the others — they are determined by the space, and `--archives`
 reaches them only where the space is new.
 
+**Except where her layers read the archive** (amended 2026-12-18, the
+operator's choice A: "Give wikipedia-nemo the archive credit back"). An
+`archive:<id>` layer rule (06 §6.3) reads the coverage in the Codex's
+credits to decide which layer a document falls in. A sister in a new
+space keeps, from her sister, the archive entries her own layers' rules
+name, whatever else she declares: without them the rule matches nothing,
+and a sister who keeps her sister's layers — `--encoder-from` (07 §7.3,
+case J) — would cut her sister's archive-read documents by another layer
+while her records, whose text stands on that archive (06 §6.4), and her
+text index are her sister's. wikipedia-nemo, made before this amendment,
+failed her chunks check on 7 of 1,339 parts that way, and was given the
+entry by `hold collection refit --archive-credits-of wikipedia`. Such an
+entry credits the text and the coverage, not vectors: the archive's
+vectors are her sister's space's and inadmissible to hers (03 §3.5's
+same-function proof refuses them), so her collection file states
+`genesis_archive = ""` and her node never asks.
+
 **The other two kinds do not follow the space, and are not a choice
 either.** Her corpus entry is that of the collection she comes from on
 every relation without exception: a sister shares the corpus by

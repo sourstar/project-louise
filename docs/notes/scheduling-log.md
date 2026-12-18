@@ -4339,3 +4339,48 @@ to read; how many API searches in the window and from whom.
   end; the pass's `stands aside: a person's question or search` lines in
   that window, then its next gate or reading after it;
 - any 35B load (`cold start`) in the window: none expected.
+
+## 2026-12-18 — a seeded snapshot's checks from what is already proved (sister-check-reuse, #89)
+
+**What changed.** No round-loop stage, selection, pool or batch changed.
+What a check of a SEEDED snapshot (`hold snapshot create --shards-from`, a
+re-creation's carry) computes, and what the scheduled plan's FIRST run of a
+snapshot runs (03 §3.4, amended 2026-12-18; app/hold/seeded_checks.py):
+- `roots` reads no part whose listed root the seed hashed a moment ago
+  (`seed._copy` already hashes every part, copied or present); relations
+  parts and parts the seed did not hash are read;
+- `records`, `chunks`, `records-vs-origin` are carried from this key's own
+  PASS of the source snapshot when its seed draws the same parts from the
+  new snapshot, each equal and hashed by the seed, and the source still
+  holds that snapshot — the attestation by-the-book would write with that
+  seed, image and time;
+- the scheduler passes `hold check --keep-attested` on a snapshot's first
+  run only: a check this key attested PASS of that very snapshot within one
+  cadence is kept, not run. Every later run runs the whole plan.
+
+**BEFORE** (München, 2026-12-18, SHARDs on tank; the plan after a seed):
+
+| collection | roots | chunks | other |
+|---|---|---|---|
+| gutenberg-nemo.next | 1,643 parts, 250 s | 83 parts, 9 s | |
+| eurlex5-nemo-1024 | 26,177 parts, 96 s | 1,309 parts, 734 s | records-vs-origin 12,126 s |
+| normattiva-nemo-1024 | 7,461 parts, 28 s | 374 parts, 282 s | |
+
+Expected AFTER, from those rows: the seed's own roots instead of 250 / 96 /
+28 s; chunks 9 / 734 / 282 s carried where this key's source attestation
+names a seed drawing the same parts (a reproduced claim, or a sample drawn
+over a source with other parts, is not carried and runs in the plan);
+records-vs-origin 12,126 s on eurlex5-nemo-1024 carried when EUR-Lex5's
+PASS is this key's and within its cadence.
+
+**Scenario owed with the AFTER.** Node mode; which source attestations
+existed (check, seed or none, age); the SHARD's filesystem.
+
+**AFTER owed** (the next seed or re-creation, then its first scheduled run):
+- the `[seeded checks] <c>: roots …` line and its seconds; each `PASS
+  carried` / `not carried — <why>` line;
+- the first scheduled run's log line "its first run: what this peer
+  attested of it is kept" and its report's `kept:` lines, with the run's
+  seconds against the rows above;
+- `hold collection show`: out of quarantine at the seed's end where chunks
+  was carried.
