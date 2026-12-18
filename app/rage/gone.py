@@ -56,6 +56,32 @@ def withdrawn(source_id: str, native_id: str, locator: str, *, origin: str, run:
                   deleted=True, extra={"reason": "withdrawn", **(extra or {})})
 
 
+def pruned(source_id: str, native_id: str, locator: str, *, origin: str, run: str, before: str,
+           what: str, rule: str, extra: dict | None = None) -> DocRef:
+    """A unit the run before held as a record and `run` still holds, now
+    under a PRUNING RULE the collection's guidelines write (invariant 11:
+    wikidata's D1, scholarly articles): a deletion whose 09 §9.4 tombstone
+    reason is `pruned` (operator, 2026-12-18, choice B: "add a new pruned
+    reason"), the note naming the rule. `tombstone_reason` reads it back
+    from the manifest's error for the records build."""
+    return DocRef(source_id=source_id, native_id=native_id, locator=locator,
+                  error=(f"{PRUNED_PREFIX}{origin}'s run {run} holds {what} under the pruning rule "
+                         f"{rule} (its run {before} held it as a record)"),
+                  deleted=True, extra={"reason": "pruned", "pruned": rule, **(extra or {})})
+
+
+#: the error a `pruned` deletion carries begins so (`tombstone_reason`)
+PRUNED_PREFIX = "pruned: "
+
+
+def tombstone_reason(error: str | None) -> str | None:
+    """A plugin's `tombstone_reason` for RAGE's deletion signal (app/pack/
+    build.py `_plan_rows`): `pruned` for `pruned`'s error, None otherwise —
+    a `withdrawn` deletion needs no word, `withdrawn` being the default
+    for a record gone from the parts (app/hold/snapshot.py)."""
+    return "pruned" if error is not None and error.startswith(PRUNED_PREFIX) else None
+
+
 def unreadable(source_id: str, name: str, locator: str, *, run: str, units: str, e: BaseException) -> DocRef:
     """The run before could not be read for what it held: a scan report
     (container scope), and none withdrawn."""
