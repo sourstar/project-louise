@@ -13,7 +13,7 @@ the 2026-11 SHARD, its text index and its vectors; those whose family
 moved are the ones the records check sees.
 
 WHAT IT DOES. For every manifest row the previous run's pack holds (its
-entity table, app/plugins/wikidata/entities.py) and whose path names
+chunk files' index columns; the dump file itself may be gone) and whose path names
 another dump: `path` back to the previous run's locator (`<dump>#<index>`),
 nothing else. Rows the previous run does not hold (entities new in the next
 dump, parsed from it) are left. Then the scan cursor is cleared
@@ -26,7 +26,7 @@ as the book makes it, and nothing more is recomputed.
 
 Writes the manifest's `path` only; deletes nothing. Resumable: a row
 already at the previous run is skipped, a stop finishes the group in hand
-(one entity-table row group, 65,536 entities, one BEGIN IMMEDIATE) and
+(one pack chunk file, one BEGIN IMMEDIATE) and
 exits 130. The cursor is cleared only once every group is done.
 
 Usage:
@@ -44,34 +44,41 @@ from pathlib import Path
 
 from app import collections as collections_mod, db
 from app.plugins import cursor
-from app.plugins.wikidata import entities
-from app.plugins.wikidata.source import _LOCATOR_SEP, find_dumps, split_locator
+from app.plugins.wikidata import pack
+from app.plugins.wikidata.source import _LOCATOR_SEP, split_locator
 
 #: primary-key reads per statement
 IN_BATCH = 500
 
 
 def previous_dump(col, run: str) -> Path:
-    found = find_dumps(Path(col.corpus_dir), run)
-    if not found:
-        raise SystemExit(f"{col.name}: no dump of run {run} under {col.corpus_dir}")
-    return found[0]
+    """The previous run's dump PATH, by name — the file itself may be gone
+    (München, 2026-12-18: the update's old-run unlinked
+    wikidata-20261012-all.json.bz2 and left its pack): what is read is its
+    pack (`pack.line`, `pack.chunk_files`), which never opens the dump. The
+    path the pack's meta says is complete, bz2 first."""
+    d = Path(col.corpus_dir) / "wikidatawiki" / "entities" / run
+    for z in ("bz2", "gz"):
+        dump = d / f"wikidata-{run}-all.json.{z}"
+        if (pack.read_meta(dump) or {}).get("complete"):
+            return dump
+    raise SystemExit(f"{col.name}: no complete pack of run {run} under {d} (looked for its .bz2 and .gz)")
 
 
-def groups(table: Path):
-    """The entity table's row groups: (native ids, indexes) numpy arrays."""
-    import pyarrow.parquet as pq
-    with pq.ParquetFile(table) as pf:
-        for g in range(pf.num_row_groups):
-            t = pf.read_row_group(g, columns=["key", "index"])
-            yield t.column("key").to_numpy(), t.column("index").to_numpy()
+def groups(dump: Path):
+    """The previous pack's chunk files, one at a time: (native ids, indexes),
+    from the index columns alone (no line read, no entity table: that one is
+    keyed on the dump file's stat, gone with it)."""
+    for path in pack.chunk_files(dump):
+        t = pack.index_columns(path)
+        yield t.column("native_id").to_pylist(), t.column("index").to_pylist()
 
 
 def repoint_group(con, source: str, dump: Path, keys, indexes, *, apply: bool) -> Counter:
     """One row group: each held row whose path names another dump, back to
     `dump`'s locator. Counts `repointed`, `already` (at `dump`), `absent`."""
     n = Counter()
-    want = {f"{source}:{int(k)}": f"{dump}{_LOCATOR_SEP}{int(i)}" for k, i in zip(keys, indexes)}
+    want = {f"{source}:{k}": f"{dump}{_LOCATOR_SEP}{int(i)}" for k, i in zip(keys, indexes)}
     uids = list(want)
     moves: list[tuple[str, str, str]] = []
     for i in range(0, len(uids), IN_BATCH):
@@ -107,19 +114,18 @@ def repoint_group(con, source: str, dump: Path, keys, indexes, *, apply: bool) -
 
 def run(col, previous: str, *, apply: bool, stop: threading.Event | None = None, log=print) -> dict:
     dump = previous_dump(col, previous)
-    table = entities.ensure(dump)
     source = col.plugin_instance().source_id
     con = db.connect(collection=col)
     total: Counter = Counter()
     t0 = time.monotonic()
     interrupted = False
     try:
-        for g, (keys, indexes) in enumerate(groups(table)):
+        for g, (keys, indexes) in enumerate(groups(dump)):
             if stop is not None and stop.is_set():
                 interrupted = True
                 break
             total.update(repoint_group(con, source, dump, keys, indexes, apply=apply))
-            if g % 100 == 0:
+            if g % 10 == 0:
                 log(f"[wikidata_previous_run] {col.name}: group {g}: {dict(total)} "
                     f"({time.monotonic() - t0:.0f} s)")
     finally:

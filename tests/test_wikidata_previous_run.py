@@ -52,6 +52,8 @@ def test_the_moved_rows_go_back_and_the_next_scan_finds_the_edited_entity(tmp_pa
     state_dir = col.manifest_path.parent
     src = WikidataSource(languages=("en",))
     _scan(src, corpus, "20261012", tmp_path / "scratch-a")
+    # THE NODE'S STATE: old-run unlinked the 20261012 dump, its pack stays
+    a.unlink()
     refs_b = _scan(src, corpus, "20261123", state_dir)
     con = db.connect(col)
     # THE DEFECT'S STATE: every entity at the next dump's locator, no hash, parsed
