@@ -729,6 +729,14 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
             choice = call(READING_TIMEOUT_S)["choices"][0]
     except Exception:   # noqa: BLE001 — the caller falls back to TRANSLATE_MODEL
         return None
+    # IT ANSWERED: THE MODEL'S USE (app/model_use.py). Until 2026-12-18 a
+    # reading model's answers were counted as nobody's — `_touch` above writes
+    # TRANSLATE_MODEL's row alone — so the keeper saw a model in use as idle
+    # since its load and chose it first when room was wanted; the describer's
+    # same omission was 2026-12-15's. Counted where the answer came, not
+    # where its text was usable: an empty answer used the model as well
+    from . import model_use
+    model_use.touch(config.TRANSLATE_URL, model)
     out = choice.get("text") if path == "/v1/completions" else (choice.get("message") or {}).get("content")
     out = (out or "").replace("<think>", "").replace("</think>", "").strip()
     return out or None

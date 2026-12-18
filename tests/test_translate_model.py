@@ -322,6 +322,48 @@ def test_a_reading_model_that_fails_hands_the_item_to_madlad(client, monkeypatch
     assert calls == [[("Gallia est omnis divisa", "it")]]
 
 
+def test_a_reading_model_s_answer_is_its_use_and_a_request_that_failed_is_not(monkeypatch):
+    """THE KEEPER'S COUNT (app/model_use.py). A reading model's answers were
+    counted as nobody's until 2026-12-18 — `_touch` writes TRANSLATE_MODEL's
+    row alone — so a model translating a reader's Latin read as idle since
+    its load, and was the first chosen when room was wanted. The describer's
+    same omission was found 2026-12-15."""
+    from app import model_load, model_use
+    counted = []
+    monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
+    monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: None)
+    answers = [_Resp({"choices": [{"text": "Tutta la Gallia"}]}), httpx.ConnectError("refused"),
+               _Resp({"choices": [{"text": "  "}]})]
+
+    def post(url, json=None, timeout=None, headers=None):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(mt.httpc, "post", post)
+    ask = ("index-translate-9b", "Gallia est omnis divisa", "la", "it")
+    assert mt.translate_reading(*ask) == "Tutta la Gallia"
+    assert counted == [("http://gpu:30448", "index-translate-9b")]
+    assert mt.translate_reading(*ask) is None
+    assert len(counted) == 1, "a request that failed used nothing"
+    assert mt.translate_reading(*ask) is None, "an empty answer goes to TRANSLATE_MODEL"
+    assert len(counted) == 2, "and the model answered it all the same"
+
+
+def test_a_reading_model_s_warm_is_nobody_s_use(monkeypatch):
+    """The node's own request (the keeper's load): never a use, or a model
+    nobody asks would look used at every load."""
+    from app import model_use
+    counted = []
+    monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
+    monkeypatch.setattr(mt.httpc, "post",
+                        lambda url, json=None, timeout=None, headers=None: _Resp({"choices": [{"text": "OK"}]}))
+    mt._reading_warm("index-translate-9b", 30.0)
+    assert counted == []
+
+
 def test_a_search_never_uses_a_reading_model(monkeypatch):
     """Query translation is mt.translate alone: the reading map is not consulted."""
     _reading(monkeypatch, {"la": "index-translate-9b"})
