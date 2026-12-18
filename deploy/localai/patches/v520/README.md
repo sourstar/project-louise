@@ -704,3 +704,34 @@ missing one. With `llama-embedding` and the patched libraries, bge-m3 F16 (`--po
 the twins' gates (a new engine name: invariant 12), run with the node in `node pause --acquire-only` until every
 one has passed (approved-encoders.md, swap step 0, operator 2026-12-16). Swapping engines needs the operator's
 own word.
+
+## The one series (2026-12-19)
+
+The operator, 2026-12-19: "The goal of the backend is to have one version that we carry on ... integrate everything
+so that we keep maintaining one version only". `../series` is THE engine for every card, built by `build.sh` when
+`SERIES_FILE` is unset: the node's engine (0001–0063, `engine-520-figures-grid`, `3f11fb921e1b`), then the candidates
+that had stayed on branches of their own: 0055–0059 (SYCL, the Nemotron 3.5 reranker) and 0064–0065 (HIP). Every one
+of them that changes a default is behind its switch, off unless a model's `env:` sets it, so a model that sets none
+runs the code it ran on `3f11fb921e1b`; 0059 adds a model; 0064 touches CUDA/HIP builds only.
+
+| patch | inner | switch |
+|---|---|---|
+| `0055` | 1056 (was 1053) | `GGML_SYCL_Q8_0_DNN=1` |
+| `0056` | 1057 (was 1054) | `GGML_SYCL_HOST_OVERFLOW=1` |
+| `0057` | 1058 (was 1055) | `GGML_SYCL_W8A8=1` |
+| `0058` | 1059 (was 1056), refreshed: it applied with fuzz 1 after 1056–1058 | `GGML_SYCL_FA_ONEDNN_BUCKET=N` |
+| `0059` | 1060 (was 1057) | — (a new model) |
+| `0063` | 1053 | — (IntelLLVM compile flags, integer edge alignment) |
+| `0064` | 1054 | — (`ggml_cuda_unroll` inlined, llama.cpp issue 32178; CUDA/HIP) |
+| `0065` | 1055, refreshed: it applied with fuzz 1 after LocalAI's 0041 | `LOUISE_HIP_FATTN_TILE=1` |
+
+Inner numbers: 0055–0057 took 1053–1055 on their branches and 0063–0065 took them again on theirs. 0061–0063 are
+inside the deployed engines (`bec12474de55`, `771df3f8b1a0`, `3f11fb921e1b`), whose names are digests of their bytes,
+so they keep theirs, and the candidates move. Checked here: the 65 mails `git am` onto `238b1cbd`, and the 88 inner
+patches (LocalAI's and ours) apply to `7c02357` with no fuzz and no shared number.
+
+The candidates' own series are records now, and their names changed with the renumbering (the code did not):
+q8-dnn `sycl_f16-d98d0d17069f` (built as `276c6daa661e`), overflow `sycl_f16-4cdba79de9fe` (`793262e06443`), w8a8
+`sycl_f16-7c0cf18bfc22` (`17443616ab5e`), fa-bucket `sycl_f16-b00ee13ac49d` (`ff7e15f1e2d0`), nemo35-rerank
+`sycl_f16-c8c02a914ce6` (`9af7dde4f77e`). The staged Nemotron 3.5 reranker entry runs on the one engine.
+A new patch is appended to `../series`; a candidate is a copy of it plus the patch, never a series of its own.

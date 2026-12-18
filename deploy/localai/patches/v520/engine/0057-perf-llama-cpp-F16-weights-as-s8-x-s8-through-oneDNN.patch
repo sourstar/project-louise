@@ -11,7 +11,7 @@ mode, took a 1B reranker's products in one forward pass at 268 / 1,036
 / 2,060 / 3,072 tokens in 8.4 / 16.8 / 29.4 / 39.9 ms, against 11.3 /
 25.4 / 45.4 / 61.5 ms through oneMKL's f16 GEMM.
 
-llama.cpp patch 1055 sends such products, behind GGML_SYCL_W8A8=1, to
+llama.cpp patch 1058 sends such products, behind GGML_SYCL_W8A8=1, to
 that matmul:
 - the weight's s8 copy, with one f16 scale per row, is made from its
   f16 bytes at its first product and kept beside the tensor (half the
@@ -33,15 +33,15 @@ config's env:).
 
 Assisted-by: Claude Code
 ---
- .../patches/1055-sycl-w8a8-onednn.patch       | 374 ++++++++++++++++++
+ .../patches/1058-sycl-w8a8-onednn.patch       | 374 ++++++++++++++++++
  1 file changed, 374 insertions(+)
- create mode 100644 backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
+ create mode 100644 backend/cpp/llama-cpp/patches/1058-sycl-w8a8-onednn.patch
 
-diff --git a/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch b/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
+diff --git a/backend/cpp/llama-cpp/patches/1058-sycl-w8a8-onednn.patch b/backend/cpp/llama-cpp/patches/1058-sycl-w8a8-onednn.patch
 new file mode 100644
 index 0000000..0738adf
 --- /dev/null
-+++ b/backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch
++++ b/backend/cpp/llama-cpp/patches/1058-sycl-w8a8-onednn.patch
 @@ -0,0 +1,374 @@
 +ggml-sycl: F16 weights as s8 x s8 through oneDNN, behind GGML_SYCL_W8A8
 +
@@ -94,7 +94,7 @@ index 0000000..0738adf
 +256 weight, 268 columns of a 512 x 2048 weight and 76 of a 256 x 8192
 +weight.
 +
-+The inner patch applies with patch -p1 after 1053.
++The inner patch applies with patch -p1 after 1056.
 +---
 +diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
 +index 3006980..58ae199 100644

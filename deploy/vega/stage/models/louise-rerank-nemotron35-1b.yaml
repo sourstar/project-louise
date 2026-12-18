@@ -4,14 +4,14 @@
 # (16 layers, d 2048, 24 heads of 128 over 8 KV heads, vocab 131,072, YaRN), mean-pooled, a `score` head: a raw logit.
 # Its pair, written by the engine from the GGUF's rerank template: "query: {q}\n\npassage: {d}", no BOS or EOS, both
 # texts tokenized as plain text (tokenizer.chat_template.rerank.parse_special = false).
-# Runs ONLY on the engine built from deploy/localai/patches/staged/engine-520-nemo35-rerank.series
-# (sycl_f16-9af7dde4f77e: the live vad62 engine plus v520/engine/0059, inner 1057); installed under the build's name
+# Runs on THE engine, deploy/localai/patches/series (2026-12-19, the one series, which carries 0059 as inner 1060;
+# first built as sycl_f16-9af7dde4f77e, the live vad62 engine plus 0059); installed under the build's name
 # (an AOT or a pinned stack adds its suffix to the tar, the backend keeps this name).
 # Converted with that tree's convert_hf_to_gguf.py at f16 from the HF weights (bf16), the vision tower left out.
 # The settings are 1b-v2's live ones (the strict, bit-exact set): SYCL DNN off, FA oneDNN off, parallel 1, ctx =
 # batch = ubatch 3,072, so the two compare on equal terms. docs/notes/reranker-survey-2026-12.md, "The port".
 {
-  "backend": "louise-sycl-f16-llama-cpp-9af7dde4f77e",
+  "backend": "louise-sycl-f16-llama-cpp-38dd8c273a85",
   "context_size": 3072,
   "embeddings": true,
   "env": {
