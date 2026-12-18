@@ -22,6 +22,9 @@ since 3.32), which a window of 500 never nears.
 from __future__ import annotations
 
 import re
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable
 
 #: keys asked for at once — a page of the index per few hundred is what is
@@ -39,18 +42,92 @@ def _ident(name: str) -> str:
     return name
 
 
-def by_key(con, table: str, key: str, cols: Iterable[str], keys: Iterable[Any]) -> dict[Any, Any]:
+def by_key(con, table: str, key: str, cols: Iterable[str], keys: Iterable[Any], *,
+           readers: "Readers | None" = None) -> dict[Any, Any]:
     """Every key's row of `table` (the `key` column first, then `cols`), None
     where it has none, read in sorted windows of AT_ONCE. A key named twice
-    is read once. The connection's row factory decides what a row is."""
+    is read once. The connection's row factory decides what a row is.
+    `readers`: the windows read at once on its threads, each on its own
+    read-only connection (`Readers`) — the same rows."""
     cols = [_ident(c) for c in cols]
     table, key = _ident(table), _ident(key)
     keys = list(keys)
     out: dict[Any, Any] = dict.fromkeys(keys)
     todo = sorted(set(keys))
     sql = f"SELECT {key},{','.join(cols)} FROM {table} WHERE {key} IN "
-    for i in range(0, len(todo), AT_ONCE):
-        window = todo[i:i + AT_ONCE]
-        for r in con.execute(sql + f"({','.join('?' * len(window))})", window):
+    # with readers, smaller windows: a batch of 2,000 refs is 16 reads in
+    # flight on READERS threads, not 4
+    size = AT_ONCE if readers is None else READER_WINDOW
+    windows = [todo[i:i + size] for i in range(0, len(todo), size)]
+
+    def read(c, window):
+        return c.execute(sql + f"({','.join('?' * len(window))})", window).fetchall()
+    if readers is not None and len(windows) > 1:
+        got = readers.map(read, windows)
+    else:
+        got = (read(con, w) for w in windows)
+    for rows_ in got:
+        for r in rows_:
             out[r[0]] = r
     return out
+
+
+#: windows read at once (`Readers`): a manifest far larger than the page
+#: cache answers each row with a read from the drive, one at a time on one
+#: thread — latency, not bandwidth
+READERS = 8
+#: keys a window asks for when the windows are read at once
+READER_WINDOW = 125
+
+
+class Readers:
+    """THE WINDOWS OF A BATCH READ AT ONCE (2026-12-18, München's py-spy of
+    wikidata's rescan: 72 % of the scan thread in `by_key`, the 35.7 GB
+    manifest read ~2,800 times a second at 1-6 ms each on one thread, ~330
+    refs/s). `READERS` threads, each with its own read-only connection to
+    the database file (WAL: readers never block the writer nor each other;
+    sqlite3 lets the GIL go while it reads), so the drive sees a queue of
+    reads instead of one. Each window is one statement, as on one connection.
+    STANDARD: a thread pool over independent SQLite read connections, what
+    SQLite's own docs give for concurrent readers under WAL."""
+
+    def __init__(self, path: str, row_factory=None, threads: int = READERS):
+        self.path, self.row_factory = path, row_factory
+        self._local = threading.local()
+        self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="rows-read")
+
+    def _con(self):
+        c = getattr(self._local, "con", None)
+        if c is None:
+            c = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+            c.execute("PRAGMA busy_timeout=30000")
+            if self.row_factory is not None:
+                c.row_factory = self.row_factory
+            self._local.con = c
+        return c
+
+    def map(self, fn, windows):
+        return self._pool.map(lambda w: fn(self._con(), w), windows)
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=True)
+
+
+_readers: dict[str, Readers] = {}
+_readers_lock = threading.Lock()
+
+
+def readers_for(con) -> "Readers | None":
+    """The process's `Readers` for `con`'s database file, made once; None
+    for a database with no file (in memory)."""
+    try:
+        path = next((r[2] for r in con.execute("PRAGMA database_list").fetchall() if r[1] == "main"), "")
+    except sqlite3.Error:
+        return None
+    if not path:
+        return None
+    with _readers_lock:
+        got = _readers.get(path)
+        if got is None:
+            got = _readers[path] = Readers(path, getattr(con, "row_factory", None))
+        return got

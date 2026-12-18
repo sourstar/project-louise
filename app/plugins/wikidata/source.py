@@ -496,9 +496,16 @@ class WikidataSource:
             # same dump moves no entity
             look = progress.moved(dump)
             last_index = -1
-            for path in pack.chunk_files(dump):
+            say = getattr(state, "say", None)
+            files = pack.chunk_files(dump)
+            for i, path in enumerate(files):
                 if chunks.unchanged(path):
                     continue
+                if say is not None:
+                    # WHERE THE WALK IS (München, 2026-12-18: "the source has not
+                    # said where it is" over a 100 h rescan): the platform keeps
+                    # one line a minute
+                    say(f"{dump.name}: chunk file {i + 1} of {len(files)}")
                 t = pack.index_columns(path)
                 for index, native_id, pruned, modified in zip(t.column("index").to_pylist(),
                                                                t.column("native_id").to_pylist(),
