@@ -54,3 +54,39 @@ def test_the_worker_s_samples_are_read_from_the_node_s_file(isolated_config):
         ro.close()
     from app import web
     assert web._worker_stats() == {"gutenberg": {"in_flight": 2}}
+
+
+def test_a_model_pin_s_line_is_written_to_the_node_s_file_and_opens_no_manifest(isolated_config, monkeypatch):
+    """The last node line that still went through the first collection's
+    manifest (app/model_pins.py `_publish`, until 2026-12-18): it took that
+    collection's write lock for a line about the node, and under a root
+    whose first collection held nothing yet it MADE the manifest."""
+    from app import collections as collections_mod, model_pins
+    opened: list = []
+    real = db.connect
+    monkeypatch.setattr(db, "connect", lambda *a, **k: (opened.append(a), real(*a, **k))[1])
+    before = {c.name: c.manifest_path.exists() for c in collections_mod.load_all()}
+    model_pins._publish("warn", "pin: restore of bge-m3 failed (1st attempt)")
+    assert opened == [], "no collection's manifest is opened for a node line"
+    assert {c.name: c.manifest_path.exists() for c in collections_mod.load_all()} == before
+    ro = db.read_only_control()
+    try:
+        rows = [tuple(r) for r in ro.execute("SELECT level, stage, message FROM events")]
+    finally:
+        ro.close()
+    assert rows == [("warn", "models", "pin: restore of bge-m3 failed (1st attempt)")]
+
+
+def test_the_pin_writer_s_thread_writes_the_node_s_file(isolated_config):
+    """Through the queue, as the worker's pins say it (`_queued`)."""
+    import time
+    from app import model_pins
+    model_pins._queued("info", "pin: one")
+    deadline = time.time() + 5
+    while model_pins._writer is not None and time.time() < deadline:
+        time.sleep(0.05)
+    ro = db.read_only_control()
+    try:
+        assert [r[0] for r in ro.execute("SELECT message FROM events WHERE stage='models'")] == ["pin: one"]
+    finally:
+        ro.close()
