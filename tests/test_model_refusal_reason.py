@@ -51,6 +51,7 @@ def test_the_ask_paths_model_calls_say_why(monkeypatch):
     now with the reason."""
     from app import config, translate
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://models:8080")
-    monkeypatch.setattr(httpx, "post", lambda url, **k: _answer(400, "model louise-translate-madlad not loaded"))
+    monkeypatch.setattr(translate.httpc, "post",
+                        lambda url, **k: _answer(400, "model louise-translate-madlad not loaded"))
     with pytest.raises(httpx.HTTPStatusError, match="louise-translate-madlad not loaded"):
         translate._completion({"a": 1}, timeout=1)

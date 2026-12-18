@@ -927,8 +927,9 @@ def test_for_a_question_the_chat_and_the_translator_say_why_and_can_tell_it_from
         llm.refuse_on_error(_no_room("louise-chat: the context cannot be created now"))
     assert e.value.retry_after_s == 2.0 and "cannot be created now" in str(e.value)
     monkeypatch.setattr(config, "TRANSLATE_URL", S)
-    monkeypatch.setattr(httpx, "post", lambda url, **k: _no_room("louise-translate-madlad: the weights cannot come "
-                                                                 "back to the device now"))
+    monkeypatch.setattr(translate.httpc, "post",
+                        lambda url, **k: _no_room("louise-translate-madlad: the weights cannot come "
+                                                  "back to the device now"))
     with pytest.raises(httpx.HTTPStatusError) as e:
         translate._completion({"a": 1}, timeout=1)
     assert getattr(e.value, "retry_after_s", None) == 2.0
