@@ -122,15 +122,17 @@ class FiguresShard:
 class Tombstone:
     """A uid no longer present, with the reason (09 §9.4). `"retracted"` —
     the origin says the record should not have existed; `"withdrawn"` — the
-    origin no longer supplies it."""
+    origin no longer supplies it; `"pruned"` — the origin still supplies it,
+    and a pruning rule the collection's guidelines write now leaves it out
+    (operator, 2026-12-18)."""
     uid: str
-    reason: str                # "retracted" | "withdrawn"
+    reason: str                # "retracted" | "withdrawn" | "pruned"
 
     def to_dict(self) -> dict[str, Any]:
         return {"uid": self.uid, "reason": self.reason}
 
 
-REASONS = ("retracted", "withdrawn")
+REASONS = ("retracted", "withdrawn", "pruned")
 
 
 @dataclass(frozen=True)
@@ -546,7 +548,7 @@ def compute_delta(previous: dict[str, str] | None, current: dict[str, str], *,
     for uid, why in reasons.items():
         if why not in REASONS:
             raise CodexError(f"tombstone reason for {uid} must be "
-                             f"{' or '.join(REASONS)}, got {why!r}")
+                             f"{', '.join(REASONS)}, got {why!r}")
     tombstoned = tuple(Tombstone(u, reasons.get(u, "withdrawn")) for u in gone)
     return Delta(added, changed, tombstoned)
 
