@@ -138,6 +138,7 @@ class _Progress:
         self._thread: threading.Thread | None = None
         self.counts: dict | None = None
         self.timing: dict = {}
+        self.said: str | None = None         # the source's last word on where it is
 
     def tally(self) -> str:
         """What the batches so far did and where their write phase went:
@@ -171,9 +172,10 @@ class _Progress:
 
     def source(self, message: Any) -> bool:
         """`DiscoverState.say`: the source's own word on where it is."""
+        self.said = str(message)[:300]
         if not self._due():
             return False
-        self._line(str(message)[:300])
+        self._line(self.said)
         return True
 
     def always(self, message: Any) -> None:
@@ -192,8 +194,11 @@ class _Progress:
     def _beat(self) -> None:
         while not self._end.wait(self.every_s) and self._owner.is_alive():
             if self._due():
-                self._line(f"still walking; {self.taken:,} units taken so far, and the source has "
-                           f"not said where it is (DiscoverState.say)")
+                # the source's last word, if it gave one (a walk that says
+                # where it is once per chunk file is still there, not silent)
+                where = (f"last at: {self.said}" if self.said is not None else
+                         "and the source has not said where it is (DiscoverState.say)")
+                self._line(f"still walking; {self.taken:,} units taken so far, {where}")
 
     def __enter__(self) -> "_Progress":
         self._thread = threading.Thread(target=self._beat, name="scan-progress", daemon=True)
