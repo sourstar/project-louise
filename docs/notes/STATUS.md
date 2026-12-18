@@ -50,6 +50,22 @@ measured (published figures disagree).
   Codex pins them; a figure run would have found it out, after her snapshots carried the member. Now
   `carry_calibration` takes first the source that holds her figure reference and reads it back, as it
   reads the text one, refusing in words where none holds it.
+- **MAIN HELD FOUR FAILING TESTS SINCE 2026-12-17, AND NO GATE SAID SO (branch
+  `suite-green-1217`).** The whole suite, run serially on main's tree for the layout work (16,321
+  tests, 74 min), ended `4 failed`; each fails alone on 76b09f1. All four come from the three
+  sharing changes of 2026-12-17 (7e2c7ac2, 84c76cc1, 63923bcc), each of which ran the files near it
+  (80, 159 and 358 tests) and not the suite. TWO WERE DEFECTS OF THE CODE: the Library's "not
+  served" line read the file's `share` raw instead of the resolution (`precision.shares`;
+  tests/share/test_precision.py holds every reader to it), and loaded the snapshot UNCACHED for
+  every card of the page (`seeder.current_snapshot`, ~175 ms a collection by München's reading of
+  2026-10-22, so about 3.7 s a Library page over 21 collections, inferred and not measured here;
+  now `cached_snapshot`, as tests/test_ask_one_search.py requires of web.py). TWO WERE TESTS LEFT
+  STATING THE RULE OF THE DAY BEFORE: an offline file refusing `share` (it takes it since "Boxed
+  collections can be seeded or not"), and the licence test of the seeding tick, whose two
+  collections no longer want serving since "share = false serves nothing" and so proved nothing
+  about the licence. The Archive card's file word is named in the rule test with its reason.
+  OPEN, for München: which gate let a red main be deployed — a change's own files are not the
+  suite.
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,
