@@ -260,7 +260,7 @@ def test_a_pull_answers_only_a_snapshot_id(tmp_path, monkeypatch):
     monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
     monkeypatch.setattr(col, "read", lambda root, name: NS())
     monkeypatch.setattr(col, "shard_dir_of", lambda root, name: tree)
-    monkeypatch.setattr(messages, "unserved", lambda codex: False)
+    monkeypatch.setattr(messages, "withheld", lambda name, codex: (NS(name=name), None))
     assert messages.answer_pull(tmp_path, {"collection_id": "x", "what": "snapshot",
                                            "snapshot_id": "../codex"}) == {"items": []}
     (tree / "snapshots" / "2026-11.01.json").write_text("{}")

@@ -252,9 +252,42 @@ def _shared_collection(name: str):
     return None
 
 
+def withheld(name: str, codex):
+    """`(collection, why)`: the collection `name` as this peer gives it to
+    others and None — or None and why a pull of it is answered with nothing.
+    The Codex's own bar first (`unserved`), then THE resolution every path
+    that hands a collection out asks (`seeder.refusal`: `share = true` in its
+    file, its copy in use, its terms acknowledged on this peer), so what the
+    digest announces, the seeder serves and a pull answers cannot differ
+    (04 §4.2: "announcing what you do not serve would be a lie"; §4.3: served
+    "unless the collection's TOML says `share = false`"; §4.4; invariant 9).
+
+    Found 2026-12-18, filling in the table of what a peer is given: a pull of
+    a Codex, of a snapshot — its parts, their roots and every uid of its
+    delta — and of the attestations was answered to any neighbour that named
+    the id, for a collection whose file says `share = false` and for one
+    whose terms this peer never acknowledged. The digest (2026-12-11), the
+    seeder and the part patch (2026-12-11) asked; these three were the pull
+    answers the fixes of 2026-12-06 and 2026-12-11 left on the Codex's bar
+    alone."""
+    if unserved(codex):
+        return None, "its Codex is not public, or its space is below half precision"
+    from app.share import seeder
+    c = _shared_collection(name)
+    if c is None:
+        return None, "no collection this node shares has that name"
+    try:
+        why = seeder.refusal(c)
+    except Exception as e:   # noqa: BLE001 — a gate that fails withholds, never serves
+        why = f"its share could not be read ({type(e).__name__})"
+    return (None, why) if why is not None else (c, None)
+
+
 def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     """`{"items": [...]}` — the exact stored bytes of what was asked, or an
-    empty list for a collection this peer does not hold."""
+    empty list for a collection this peer does not hold, or holds and does
+    not give to others (`withheld`): the same answer, so the asker moves on
+    and learns nothing of what is held here."""
     from app.hold import collection as col
     root = Path(root)
     try:
@@ -262,7 +295,8 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         codex = col.read(root, name)
     except (CodexError, FileNotFoundError, OSError):
         return {"items": []}
-    if unserved(codex):
+    shared, _why = withheld(name, codex)
+    if shared is None:
         return {"items": []}
     shard_tree = col.shard_dir_of(root, name)
     what = body["what"]
@@ -293,7 +327,7 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
                 items.append(item(rel, p.read_bytes()))
         return {"items": items}
     if what == "patch":
-        return {"items": _answer_patch(root, name, shard_tree, body)}
+        return {"items": _answer_patch(root, name, shard_tree, body, shared)}
     since = parse_time(body["since"]) if body.get("since") else None
     d = root / name / "state" / "attestations" / shard_mod._hex(codex.collection_id)
     items = []
@@ -310,7 +344,7 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     return {"items": items}
 
 
-def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any]) -> list[dict[str, Any]]:
+def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any], c) -> list[dict[str, Any]]:
     """A `patch` pull (app/share/patch.py): the patch from the asker's lines
     to the part as the named snapshot lists it, from this peer's cache when
     another peer asked the same. Nothing when this peer does not hold that
@@ -341,8 +375,7 @@ def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any])
     member = shard_mod.records_member(entry.slice) if kind == "records" \
         else f"figures-{shard_mod.check_slice(entry.slice)}"
     from app.share import seeder
-    c = _shared_collection(name)
-    if c is None or seeder.refusal(c, member) is not None:
+    if seeder.refusal(c, member) is not None:
         return []
     target = shard_tree / entry.path
     try:
