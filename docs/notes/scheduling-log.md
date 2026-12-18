@@ -4487,3 +4487,18 @@ reset the window to the head of the order — the same done parts.
 collection; no new per-round query. **After**: to measure — gutenberg-nemo
 chunks/h over the first full hour after the deploy, and the count of
 "embedding idle" lines.
+
+## 2026-12-18 — p2p: no idle while a candidate exists (p2p-no-idle)
+
+**Operator**: "The performance of local vs p2p embedding must be the same";
+"in p2p embedding there must be no idle slowdowns due to not having a job
+ready". After p2p-job-batch one idle remained: this peer's order exhausted
+(its parts drained, bundles not yet accepted) while candidates wait in parts
+another live peer leads — Perugia live but its gutenberg paused since 20:32Z,
+so those parts move at no one's pace. Now, when `next_batch` cannot move the
+view, `_backfill_rows` takes the head of the candidates unfiltered (the plain
+walk's index prefix, `LIMIT`): a part embedded twice costs less than an idle
+card, and the first bundle accepted closes it. **Cost**: one bounded page
+read per round in that state, as under `all`. **After**: with
+p2p-job-batch — gutenberg-nemo chunks/h under p2p against an hour under
+`all`, and zero "embedding idle" lines while candidates remain.

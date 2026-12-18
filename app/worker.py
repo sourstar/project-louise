@@ -1887,6 +1887,16 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                 if leading.next_batch(collection):
                     with _lead_cursor_lock:
                         _lead_cursor.pop(key, None)
+                else:
+                    # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18:
+                    # "in p2p embedding there must be no idle slowdowns due to
+                    # not having a job ready"; "The performance of local vs p2p
+                    # embedding must be the same"): this peer's order is
+                    # exhausted, so the candidates left are in parts another
+                    # peer leads — embedding one twice costs less than an idle
+                    # card, and the first bundle accepted closes the part
+                    rows = con.execute(_BACKFILL_SQL.format(covered=""),
+                                       (config.MAX_RETRIES, -1, limit)).fetchall()
         # THE VERSION WALK IS WINDOWED HERE TOO. Its prefix ends at
         # embed_done=1, which is EVERY embedded document, and `embed_version`
         # is then tested row by row — so with no archive this read the whole

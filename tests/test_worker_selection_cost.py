@@ -874,12 +874,17 @@ def test_the_skip_walk_reads_the_candidates_never_the_table(tmp_path, monkeypatc
                 read.append(len(rows))
                 return type("R", (), {"fetchall": lambda self_: rows})()
             return cur
-    assert worker._backfill_rows(Counting(), c, 5) == []
-    assert sum(read) == candidates, f"read {sum(read)} rows for {candidates} candidates"
+    got = worker._backfill_rows(Counting(), c, 5)
+    # the sweep read the candidates, never the table; then, this peer's order
+    # exhausted, NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): the
+    # head of the candidates, another peer's or not, one bounded page
+    assert sum(read[:-1]) == candidates, f"read {sum(read[:-1])} rows for {candidates} candidates"
+    assert len(got) == 5 and read[-1] == 5
     assert worker._lead_cursor[str(c.manifest_path)][2] is not None, "an empty sweep: idle"
     read.clear()
-    assert worker._backfill_rows(Counting(), c, 5) == [] and read == [], \
-        "inside the idle TTL an empty sweep is not repeated"
+    got = worker._backfill_rows(Counting(), c, 5)
+    assert len(got) == 5 and read == [5], \
+        "inside the idle TTL the sweep is not repeated; the card still gets work"
 
 
 def test_the_version_walk_leaves_another_peers_parts_too(tmp_path, monkeypatch):
