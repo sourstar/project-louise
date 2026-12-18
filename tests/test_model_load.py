@@ -254,7 +254,7 @@ def test_translation_timeout_excludes_the_load(runner, monkeypatch):
     monkeypatch.setattr(config, "TRANSLATE_URL", SERVER)
     monkeypatch.setattr(config, "TRANSLATE_MODEL", "louise-translate-madlad")
     monkeypatch.setattr(translate, "TIMEOUT_S", 0.1)
-    monkeypatch.setattr(translate.httpx, "post", runner.post)
+    monkeypatch.setattr(translate.httpc, "post", runner.post)
     assert translate.translate([("whale", "it")]) == ["[it] whale"]
     # the shape probe and the warm are bounded by the LOAD bound; the request keeps its own
     assert [c["timeout"] for c in runner.calls] == [5.0, 5.0, 0.1]

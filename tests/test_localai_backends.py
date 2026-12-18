@@ -404,7 +404,7 @@ def test_the_platforms_client_and_the_backend_agree_on_the_one_prompt(tmp_path, 
             request=httpx.Request("POST", url))
 
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://models:8080/upstream/madlad")
-    monkeypatch.setattr(mt.httpx, "post", localai)
+    monkeypatch.setattr(mt.httpc, "post", localai)
     mt.reset()
     assert mt.languages() == frozenset({"de", "it", "la"})
     assert mt.translate([("über", "it"), ("x", "zz"), ("y", "la")]) == \

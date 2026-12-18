@@ -38,7 +38,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import httpx
 
 from . import config, httpc, model_evict, model_load
 from .rage import dispatch
@@ -87,7 +86,7 @@ def _completion(request: dict, timeout: float, headers: dict[str, str] | None = 
             "max_tokens": max_tokens if max_tokens is not None else _batch_bound(request)}
     if config.TRANSLATE_MODEL:
         body["model"] = config.TRANSLATE_MODEL
-    r = httpx.post(f"{config.TRANSLATE_URL}/v1/completions", json=body,
+    r = httpc.post(f"{config.TRANSLATE_URL}/v1/completions", json=body,
                    timeout=timeout, headers=headers or {})
     httpc.raise_for_status(r)
     return json.loads(r.json()["choices"][0]["text"])
@@ -338,7 +337,7 @@ def _tokenize(text: str, timeout: float) -> list[int] | None:
     if config.TRANSLATE_MODEL:
         body["model"] = config.TRANSLATE_MODEL
     # its level too (09 §9.12: every request to a model endpoint carries one)
-    r = httpx.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout,
+    r = httpc.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout,
                    headers=dispatch.level_headers())
     if r.status_code != 200:
         return None
@@ -553,7 +552,7 @@ def _t5_completion(code: str, segment: str, timeout: float, headers: dict[str, s
     url = f"{config.TRANSLATE_URL}/v1/completions"
     if warm:
         from . import model_evict
-        r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
+        r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpc.post(
             url, json={**body, **rage_keep.warm_body()}, timeout=timeout, headers=headers or {}))
         httpc.raise_for_status(r)
     else:
@@ -562,7 +561,7 @@ def _t5_completion(code: str, segment: str, timeout: float, headers: dict[str, s
                                level="translate", plugin="") as kept:
             # the card refused the translator its memory: the oldest idle model unloaded, asked once more
             from . import model_evict
-            r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
+            r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpc.post(
                 url, json={**body, **kept.body}, timeout=timeout, headers=headers or {}))
             httpc.raise_for_status(r)
     return clean_up(r.json()["choices"][0]["text"])
@@ -581,7 +580,7 @@ def _t5_languages(timeout: float = 30.0) -> frozenset[str]:
         body: dict = {"tokens": list(range(start, start + step))}
         if config.TRANSLATE_MODEL:
             body["model"] = config.TRANSLATE_MODEL
-        r = httpx.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout,
+        r = httpc.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout,
                        headers=dispatch.level_headers())
         if r.status_code != 200:
             step //= 2                       # past the end: narrow the chunk
@@ -718,7 +717,7 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
     path, body = req
 
     def call(timeout: float) -> dict:
-        r = httpx.post(f"{config.TRANSLATE_URL}{path}", json=body, timeout=timeout,
+        r = httpc.post(f"{config.TRANSLATE_URL}{path}", json=body, timeout=timeout,
                        headers=dispatch.level_headers())
         httpc.raise_for_status(r)
         return r.json()
@@ -737,6 +736,6 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
 
 def _reading_warm(model: str, bound_s: float) -> None:
     path, body = _reading_request(model, "OK", "en", "it") or ("/v1/completions", {"model": model, "prompt": "OK"})
-    r = httpx.post(f"{config.TRANSLATE_URL}{path}", json={**body, "max_tokens": 4},
+    r = httpc.post(f"{config.TRANSLATE_URL}{path}", json={**body, "max_tokens": 4},
                    timeout=bound_s, headers=dispatch.header_for(dispatch.Level.TRANSLATE))
     httpc.raise_for_status(r)
