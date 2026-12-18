@@ -180,6 +180,8 @@ def test_the_survivor_takes_the_announced_bundle_in_and_serves_it(ready, tmp_pat
 
 
 def test_a_newer_snapshot_announced_is_pulled_from_its_announcer(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
     from app import api
     from app.hold import envelope as env, snapshot as sn
@@ -256,6 +258,8 @@ def test_a_codex_announced_enters_the_catalogue_once_and_a_chain_that_does_not_r
 
 
 def test_a_flag_received_has_its_attestations_pulled_and_is_a_claim_until_seconded(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
     from app import api, copy_state
     from app.hold import envelope as env
@@ -544,6 +548,8 @@ def test_a_newer_snapshot_a_neighbours_digest_lists_is_pulled_without_any_event(
     """No code path emits a `snapshot` event: a peer follows a collection's
     next snapshot from what its neighbours' digests list (2026-10-23, found
     when annotations collections began to be updated, not replaced)."""
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
     from app import api
     from app.share import fetch
@@ -605,6 +611,8 @@ def test_an_updated_annotations_collection_reaches_the_peer_that_holds_it(node, 
     """The operator, 2026-10-23: annotations are updated, not replaced. The
     holder of the first snapshot takes the second of the SAME collection
     from its neighbour's digest — its id unchanged, the chain intact."""
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from datetime import datetime, timezone
     from fastapi.testclient import TestClient
     from app import api

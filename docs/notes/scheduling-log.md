@@ -4499,3 +4499,52 @@ version is in flight, then within that unit (a version: 20 s at most), and
 `[warn:worker] <c>: … is still in a unit after the retirement's bound`
 only for a source's refresh longer than the bound (a clone).
 
+## 2026-12-18 — the p2p embed window is two job batches, a swept part replaced at once (p2p-job-batch)
+
+**Operator**: "IT IS A FUCKING JOB BATCH"; "Agree on 2 10 minutes job
+batches, then after the first batch is done request another batch so that
+when one batch ends you have more material to process while requesting a
+new batch"; "This also ensures that if a node goes offline the timeouts are
+more effective".
+
+**Before** (gutenberg-nemo under `p2p`, the node, 2026-12-18 22:51–23:21
+CET): 10,692 chunks in 30 min, the encoder busy 974 s of 1,800, 12 idle
+rounds, 1–10 books per burst, gaps up to 3 min — against 55–62k chunks/h in
+the steady hours 04:00–10:00Z. Cause: the window was 2 parts (`JOBS`); a
+part stays open until its bundle is accepted (the publish pass, every 15
+min), so the window held parts already embedded here, the walk found
+nothing, idled `_BACKFILL_CURSOR_TTL_S` (120 s), and every accepted bundle
+reset the window to the head of the order — the same done parts.
+
+**Change** (`app/share/leading.py`, `app/worker.py`):
+- the window admits parts of `job_order` until their REAL work reaches
+  `BATCHES` (2) × `BATCH_S` (600 s) at this peer's benchmark, never fewer
+  than `JOBS`; a part's real work is its snapshot tokens (chunks × ctx, an
+  upper bound) × the measured fill (`_fill`: a bounded sample of embedded
+  documents, tokens per chunk / ctx, read once an hour) — 745 / 8,191 for
+  gutenberg-nemo, the bound alone was 11× too much;
+- a sweep of `_lead_walk` that keeps no row of a part admitted for the
+  whole sweep drains it (`sweep_ended`): it leaves the order until the hour
+  or the snapshot changes, and the next part enters while the other batch
+  is still embedding; a whole window drained moves on at once
+  (`next_batch`, the cursor dropped, no idle TTL).
+
+**Cost**: one set add per kept row; one `LIMIT 2000` read an hour per
+collection; no new per-round query. **After**: to measure — gutenberg-nemo
+chunks/h over the first full hour after the deploy, and the count of
+"embedding idle" lines.
+
+## 2026-12-18 — p2p: no idle while a candidate exists (p2p-no-idle)
+
+**Operator**: "The performance of local vs p2p embedding must be the same";
+"in p2p embedding there must be no idle slowdowns due to not having a job
+ready". After p2p-job-batch one idle remained: this peer's order exhausted
+(its parts drained, bundles not yet accepted) while candidates wait in parts
+another live peer leads — Perugia live but its gutenberg paused since 20:32Z,
+so those parts move at no one's pace. Now, when `next_batch` cannot move the
+view, `_backfill_rows` takes the head of the candidates unfiltered (the plain
+walk's index prefix, `LIMIT`): a part embedded twice costs less than an idle
+card, and the first bundle accepted closes it. **Cost**: one bounded page
+read per round in that state, as under `all`. **After**: with
+p2p-job-batch — gutenberg-nemo chunks/h under p2p against an hour under
+`all`, and zero "embedding idle" lines while candidates remain.

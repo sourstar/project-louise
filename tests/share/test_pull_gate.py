@@ -91,6 +91,78 @@ def test_no_patch_for_a_collection_this_node_does_not_share(node, monkeypatch): 
     assert messages.answer_pull(node, body) == {"items": []}
 
 
+def _attested(node, c, codex) -> None:  # noqa: F811
+    """One attestation held for the collection, as a check leaves it."""
+    from app.hold import envelope as env
+    from app.hold.codex import canonical_json
+    from tests.share.test_messages import PEER, PEER_KEY
+    d = node / c.name / "state" / "attestations" / shard_mod._hex(codex.collection_id)
+    d.mkdir(parents=True, exist_ok=True)
+    body = {"kind": "louise-attestation", "version": 1, "key": PEER_KEY, "time": "2026-10-01T00:00:00Z",
+            "check": "roots", "result": "pass", "n": 0}
+    (d / f"{'ab' * 16}00.json").write_bytes(canonical_json(env.sign(env.ATTESTATION, body, PEER)))
+
+
+def _not_in_use(monkeypatch, c):
+    from app import copy_state
+    monkeypatch.setattr(copy_state, "of", lambda collection: copy_state.CopyState(
+        copy_state.QUARANTINE, ("its roots are not checked yet",), copy_state.ORIGIN_PASSED, True))
+
+
+def _no_file(monkeypatch, c):
+    monkeypatch.setattr(collections_mod, "by_name", lambda name: None)
+    monkeypatch.setattr(collections_mod, "load_annotations", list)
+    monkeypatch.setattr(collections_mod, "load_offline", list)
+
+
+@pytest.mark.parametrize("what", ["codex", "snapshot", "attestations"])
+@pytest.mark.parametrize("change", [
+    lambda m, c: _as(m, replace(c, share=False)),
+    lambda m, c: m.setattr(licensing, "state_for", lambda c, *a, **k: licensing.MISSING),
+    _not_in_use,
+    _no_file,
+], ids=["share-off", "terms-not-acknowledged", "copy-not-in-use", "no-file-names-it"])
+def test_no_pull_is_answered_for_a_collection_this_peer_does_not_give(node, monkeypatch, what, change):  # noqa: F811
+    """THE SAME RESOLUTION AS THE DIGEST, THE SEEDER AND THE PATCH (found
+    2026-12-18): a neighbour that named the id was given the Codex, the
+    snapshot — its parts, their roots, every uid of its delta — and the
+    attestations of a collection whose file says `share = false`, and of one
+    whose terms this peer never acknowledged. The answer is the one a
+    collection not held gets."""
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+    _attested(node, c, codex)
+    body = {"what": what, "collection_id": codex.collection_id, "snapshot_id": None, "since": None}
+    assert messages.answer_pull(node, body)["items"], "shared from here: answered"
+    change(monkeypatch, c)
+    assert messages.answer_pull(node, body) == {"items": []}
+
+
+def test_a_share_that_cannot_be_read_answers_nothing(node, monkeypatch):  # noqa: F811
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+
+    def broken(collection, member_name=None):
+        raise OSError("the collection's file cannot be read")
+    monkeypatch.setattr(seeder, "refusal", broken)
+    for what in ("codex", "snapshot", "attestations"):
+        assert messages.answer_pull(node, {"what": what, "collection_id": codex.collection_id,
+                                           "snapshot_id": None, "since": None}) == {"items": []}
+
+
+def test_what_the_digest_names_a_pull_answers_and_nothing_else(node, monkeypatch):  # noqa: F811
+    """04 §4.2: "announcing what you do not serve would be a lie" — and the
+    other way round, answering what is not announced gives what was
+    withheld."""
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+    body = {"what": "codex", "collection_id": codex.collection_id}
+    for change in (None, lambda: _as(monkeypatch, replace(c, share=False))):
+        if change is not None:
+            change()
+        held = collections_mod.by_name(c.name)
+        named = [e["collection_id"] for e in gossip.entries(node, [held])]
+        answered = bool(messages.answer_pull(node, body)["items"])
+        assert answered == (named == [codex.collection_id])
+
+
 def test_the_digest_does_not_name_a_collection_whose_terms_are_not_acknowledged(node, monkeypatch):  # noqa: F811
     """The seeder withholds it (app/acquire/seeding.py), so naming its
     members would be a lie (04 §4.2)."""

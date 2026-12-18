@@ -76,6 +76,25 @@ measured (published figures disagree).
   rules); the chat's client, built once an answer, is a cell of that table and not this change.
   Tests: `tests/test_translate_t5.py` (two new: nine requests build no client; the module names no
   `httpx`), `tests/test_measure_client_per_request.py`.
+- **A PULL IS ANSWERED ONLY FOR WHAT THIS PEER GIVES (`pull-answers-ask-the-share`).** A neighbour that
+  named a collection's id was given its Codex, its snapshot — the parts, their roots and every uid of its
+  delta — and the attestations held for it, where the collection's file says `share = false` and where
+  this peer never acknowledged its terms. Probe on main fd456d3: of codex, snapshot and attestations,
+  each answered in both cases (attestations where any are held). The digest names no such collection
+  (2026-12-11), the seeder serves none of it, a part patch is refused (2026-12-11): the three other pull
+  answers had been left on the Codex's own bar (`unserved`: not public, below half precision —
+  2026-12-06). 04 §4.3 says a public collection is served "unless the collection's TOML says `share =
+  false`", §4.2 that announcing what is not served is a lie; the operator, 2026-12-17: share = false
+  serves nothing. Now every pull answer asks `messages.withheld`, which is the Codex's bar and then
+  `seeder.refusal` — THE resolution of the digest and the seeder (share = true, the copy in use, the
+  terms acknowledged here) — and answers what a collection not held answers. A gate that cannot be read
+  withholds. Nothing changes for a collection the digest announces. No node of this code emits a `flag`
+  (its receiver pulls the flagger's attestations): a flagger that does not share the collection would
+  answer none.
+  Found by filling in the layout work's table of what a peer is given (door 4), which is not this change.
+  Tests: `tests/share/test_pull_gate.py` (14 new: three pulls × share off, terms not acknowledged, copy
+  not in use, no file naming it; an unreadable share; what the digest names is what a pull answers), all
+  failing on the tree before.
 
 - **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
   `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch

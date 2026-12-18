@@ -146,7 +146,9 @@ def test_find_dht_probes_both_keys_of_twelve_ids_and_takes_the_newest_answered()
 
 # ---- pulling and holding -------------------------------------------------------------------
 
-def test_fetch_holds_the_codex_and_the_signed_snapshot_from_a_peer_given_by_hand(node, fetcher):  # noqa: F811
+def test_fetch_holds_the_codex_and_the_signed_snapshot_from_a_peer_given_by_hand(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     codex, name, d, snap = a_shard(node)
     client = TestClient(api.app)
     out = fetch.fetch(fetcher, codex.collection_id, from_address=SHARER, client=client,
@@ -172,7 +174,9 @@ def test_fetch_holds_the_codex_and_the_signed_snapshot_from_a_peer_given_by_hand
     assert (fd / "snapshots/2026-08.sig.json").read_bytes() == canonical_json(side), "the union of one"
 
 
-def test_the_chain_is_walked_back_and_an_unsigned_snapshot_is_staged_not_promoted(node, fetcher):  # noqa: F811
+def test_the_chain_is_walked_back_and_an_unsigned_snapshot_is_staged_not_promoted(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     codex, name, d, first = a_shard(node)
     second = second_snapshot(d, first, signed=False)
     out = fetch.fetch(fetcher, codex.collection_id, from_address=SHARER, client=TestClient(api.app),
@@ -196,7 +200,9 @@ def test_the_chain_is_walked_back_and_an_unsigned_snapshot_is_staged_not_promote
     assert (fd / "snapshots/2026-09.json").read_bytes() == second.canonical()
 
 
-def test_a_chain_that_does_not_link_is_refused_and_nothing_is_written(node, fetcher):  # noqa: F811
+def test_a_chain_that_does_not_link_is_refused_and_nothing_is_written(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     codex, name, d, first = a_shard(node)
     second_snapshot(d, first, previous="sha256:" + "9" * 64, signed=True)
     with pytest.raises(fetch.FetchError, match="does not link") as e:
@@ -206,6 +212,8 @@ def test_a_chain_that_does_not_link_is_refused_and_nothing_is_written(node, fetc
 
 
 def test_a_lie_bans_the_sender_and_the_next_source_is_tried(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     codex, name, d, snap = a_shard(node)
     now = time.time()
     lie = messages.collection_entry(codex, snap, (), codex_bytes=b"not the bytes",
@@ -225,6 +233,8 @@ def test_a_lie_bans_the_sender_and_the_next_source_is_tried(node, fetcher, monke
 
 
 def test_tampered_bytes_are_a_lie_and_a_bad_hash_claim_is_refused(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     codex, name, d, snap = a_shard(node)
     real = messages.answer_pull
 
@@ -298,7 +308,9 @@ def test_the_command_writes_the_slices_and_kinds_asked_for_into_the_file(node, f
         assert tomllib.load(f)["slices"] == "all"
 
 
-def test_show_lists_the_snapshots_and_the_holdings(node, fetcher, capsys):  # noqa: F811
+def test_show_lists_the_snapshots_and_the_holdings(node, fetcher, capsys, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from app import louise
     codex, name, d, snap = a_shard(node)
     out = fetch.fetch(fetcher, codex.collection_id, from_address=SHARER, client=TestClient(api.app),
@@ -377,12 +389,14 @@ def test_a_slice_asked_for_is_named_as_the_snapshot_lists_it(node, fetcher, monk
     assert louise.main(args + ["year=2023"]) == 0
 
 
-def test_fetch_pulls_the_attestations_the_sharer_holds_with_the_collection(node, fetcher):  # noqa: F811
+def test_fetch_pulls_the_attestations_the_sharer_holds_with_the_collection(node, fetcher, monkeypatch):  # noqa: F811
     """04 §4.2 `pull attestations`, 2026-10-19: attestations travelled only
     as events, so a peer that joined after the node's checks could not
     contribute (no records-vs-origin for the snapshot) until the node's
     operator republished them by hand. `share fetch` pulls what the sharer
     holds, with the collection."""
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from app import copy_state
     from app.share import attest
     from tests.share.test_attest import an_attestation
