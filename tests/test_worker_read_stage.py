@@ -109,34 +109,29 @@ def test_what_holds_her_reading_beside_the_mode_rule(monkeypatch, state, runs, l
     monkeypatch.setattr(node_state, "worker_state", lambda: state)
     monkeypatch.setattr(node_state, "profile_runs", lambda activity: runs)
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: lic)
-    monkeypatch.setattr(worker, "_embed_mode_of", lambda c: "all")
+    monkeypatch.setattr(worker.db, "model_work_off", lambda c: None)
     got = worker._reader_stands_down(SimpleNamespace(name="met-described"))
     assert got is None if says is None else (got is not None and says in got)
 
 
-@pytest.mark.parametrize("mode, stands_down", [("off", True), ("all", False), ("lazy", False),
-                                                ("p2p", False), (None, False)])
-def test_embed_off_describes_no_image(monkeypatch, mode, stands_down):
+@pytest.mark.parametrize("off, stands_down", [('met-described: embed is off (embed = "off"): no model work', True),
+                                               (None, False)])
+def test_embed_off_describes_no_image(monkeypatch, off, stands_down):
     """Operator, 2026-12-18: "Embed off must shut off the description of the
-    images as well"."""
+    images as well" — the read stage AND its read gate (`_blocked` asks the
+    stand-down before the gate)."""
     monkeypatch.setattr(node_state, "worker_state", lambda: "running")
     monkeypatch.setattr(node_state, "profile_runs", lambda activity: True)
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: "ok")
-    monkeypatch.setattr(worker, "_embed_mode_of", lambda c: mode)
+    monkeypatch.setattr(worker.db, "model_work_off", lambda c: off)
     got = worker._reader_stands_down(SimpleNamespace(name="met-described"))
-    assert (got is not None and 'embed = "off"' in got) if stands_down else got is None
+    assert (got is not None and 'embed = "off"' in got and "no image is described" in got) \
+        if stands_down else got is None
 
 
-def test_the_embed_mode_is_the_manifests(monkeypatch, tmp_path):
-    """The embed stage's own resolution (`db.get_scope`), the manifest opened
-    and closed; a manifest not made yet stands nothing down."""
-    import sqlite3
-    from app import db
-    monkeypatch.setattr(db, "connect", lambda c, shared=False: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "off"})
-    assert worker._embed_mode_of(_c("met-described", cx.STEP_PLUGIN, tmp_path)) == "off"
-
-    def none(c, shared=False):
-        raise db.NoManifest("x")
-    monkeypatch.setattr(db, "connect", none)
-    assert worker._embed_mode_of(_c("met-described", cx.STEP_PLUGIN, tmp_path)) is None
+def test_the_read_gate_is_not_run_when_she_stands_down():
+    """The gate (`_gate_itself`, the 35B's load) comes after the stand-down
+    in `_blocked`: an embed-off collection never loads the describer."""
+    import inspect
+    src = inspect.getsource(read_stage.ReadProducer._blocked)
+    assert src.index("self.stands_down()") < src.index("self._gate_itself(")
