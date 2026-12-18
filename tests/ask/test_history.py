@@ -463,3 +463,142 @@ def test_a_query_s_fetch_takes_the_next_connection_before_the_regular_pass():
     bulk.join(5)
     assert order == ["query", "pass"]
     assert not m.urgent_waiting("https://cellar"), "the gate is lifted once it has its connection"
+
+
+# ---- a collection that leaves while a question's fetch runs (2026-12-18) -------
+
+class _Stops:
+    """What the worker hands a request (`worker._history_stop`): one stop per
+    collection."""
+    def __init__(self) -> None:
+        import threading
+        self.events: dict = {}
+        self._new = threading.Event
+
+    def __call__(self, name):
+        return self.events.setdefault(name, self._new())
+
+
+def test_a_collection_switched_off_while_a_question_s_fetch_runs_is_fetched_nothing_more(tmp_path, cellar_mock,
+                                                                                         monkeypatch):
+    """Until 2026-12-18 the request read the worker's stop alone: three
+    versions were fetched for a collection paused at the first — and, where
+    it had been FORGOTTEN, the landing made its folder again (measured: the
+    stray `<root>/<name>/origin/` of 2026-12-02, through another fetcher)."""
+    cellar_mock.listed = ["01979D0491-20061025", "01979D0491-20040501", "01979D0491-19950101"]
+    stops, asked = _Stops(), []
+
+    def unit(base, celex, lang, dest, **kw):
+        asked.append(celex)
+        stops("eurlex4").set()                   # paused or retired while the first version is fetched
+    logged = []
+    monkeypatch.setattr(cellar, "fetch_unit_from_tree", unit)
+    monkeypatch.setattr(history, "_fact", lambda *a, **k: (None, None))
+    monkeypatch.setattr(history, "_log", lambda cs, fetches, **kw: logged.append(kw))
+    out = _fetch(coll(tmp_path / "origin"), history=True, stop_for=stops)
+    assert len(asked) == 1, "the versions still to come were not asked of the origin"
+    assert [f["status"] for f in out["fetches"]] == ["fetched", "refused", "refused"]
+    assert all("paused or retired" in f["why"] for f in out["fetches"][1:])
+    assert logged == [{"stop_for": stops}], "its own log is written by the same word (`_log`, below)"
+
+
+def test_a_version_is_at_work_for_its_collection_before_its_stop_is_asked(tmp_path, cellar_mock, monkeypatch):
+    """ENTER, THEN ASK (app/at_work.py): the retirement sets the stop and
+    then waits for what is at work. A unit that asked first and registered
+    after would begin behind the wait's back."""
+    from app import at_work
+    seen = []
+
+    class Asked:
+        def is_set(self) -> bool:
+            seen.append(at_work.at("eurlex4"))
+            return False
+    monkeypatch.setattr(cellar, "fetch_unit_from_tree",
+                        lambda base, celex, lang, dest, **kw: seen.append(("unit", at_work.wait_out("eurlex4", 0.0))))
+    monkeypatch.setattr(history, "_fact", lambda *a, **k: (None, None))
+    monkeypatch.setattr(history, "_log", lambda cs, fetches, **kw: None)
+    _fetch(coll(tmp_path / "origin"), history=True, stop_for=lambda name: Asked())
+    assert [history.AT_WORK] in seen, "its stop was asked with the version already at work"
+    assert ("unit", False) in seen, "and the fetch itself is at work: a retirement waits for it"
+    assert at_work.wait_out("eurlex4", 0.0) is True, "nothing is left at work"
+
+
+def test_the_log_of_a_collection_that_left_is_not_opened(tmp_path, monkeypatch):
+    from app import db
+    opened = []
+    monkeypatch.setattr(db, "connect", lambda c: opened.append(c.name) or (_ for _ in ()).throw(OSError("no")))
+    stops = _Stops()
+    stops("gone").set()
+    cs = [SimpleNamespace(name="gone"), SimpleNamespace(name="here")]
+    fetches = [{"collection": n, "version": "v", "language": "it", "status": "fetched", "why": None}
+               for n in ("gone", "here")]
+    history._log(cs, fetches, stop_for=stops)
+    assert opened == ["here"]
+    opened.clear()
+    history._log(cs, fetches)
+    assert opened == ["gone", "here"], "without the worker's word nothing is off"
+
+
+def test_serve_leaves_the_landed_units_of_a_collection_that_left_to_the_next_scan(tmp_path, monkeypatch):
+    from app import collections as collections_mod, node_state
+    c = coll(tmp_path / "origin")
+    monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
+    monkeypatch.setattr(node_state, "paused_collections", lambda con=None: set())
+    monkeypatch.setattr(collections_mod, "load_all", lambda: [c])
+    monkeypatch.setattr(history, "fetch", lambda *a, **k: {"facts": [], "fetches": [],
+                                                           "landed": {"eurlex4": [str(tmp_path / "u")]}})
+    stops, registered = _Stops(), []
+    register = lambda collection, units: registered.append(collection.name)  # noqa: E731
+    got = history.serve({"query": Q, "collections": ["eurlex4"], "history": True}, register=register,
+                        stop_for=stops)
+    assert registered == ["eurlex4"] and got["fetches"] == []
+    stops("eurlex4").set()
+    got = history.serve({"query": Q, "collections": ["eurlex4"], "history": True}, register=register,
+                        stop_for=stops)
+    assert registered == ["eurlex4"], "not registered again: its manifest is not this request's to open"
+    assert [f["status"] for f in got["fetches"]] == ["error"] and "registered by the next scan" in got["fetches"][0]["why"]
+
+
+def test_the_worker_s_history_stop_is_the_pause_the_retirement_and_the_mode_and_not_the_freeze(monkeypatch):
+    import threading
+    from app import worker
+    name = "history-switches"
+    for d in (worker._own_pauses, worker._gone):
+        monkeypatch.setitem(d, name, threading.Event())
+    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker, "_paused", threading.Event())
+    monkeypatch.setattr(worker, "_stop", threading.Event())
+    assert worker._history_stop(name).is_set() is False
+    for ev in (worker._own_pause_event(name), worker._gone_event(name), worker._paused, worker._stop):
+        ev.set()
+        assert worker._history_stop(name).is_set() is True
+        ev.clear()
+    worker._frozen_event(name).set()
+    assert worker._history_stop(name).is_set() is False, \
+        "whether a question may fetch into a frozen collection is a rule nobody wrote: unchanged"
+    import inspect
+    assert '"stop_for": _history_stop' in inspect.getsource(worker._history_server)
+
+
+def test_a_collection_forgotten_while_its_question_s_fetch_runs_is_not_made_again(tmp_path, cellar_mock,
+                                                                                monkeypatch):
+    """The measurement, kept: the folder removed after the versions were
+    listed, the version landed all the same and `<root>/<name>/origin/
+    history/…` stood again — what 2026-12-02's forget found of a fetch that
+    went on after it. The retirement sets the collection's stop first."""
+    import shutil
+    root = tmp_path / "collections" / "eurlex4"
+    corpus = root / "origin"
+    c = coll(corpus)
+    stops, real = _Stops(), history.wanted_versions
+
+    def wanted(*a, **k):
+        got = real(*a, **k)
+        stops("eurlex4").set()                   # the worker retires it...
+        shutil.rmtree(root, ignore_errors=True)  # ...and the forget removes it
+        return got
+    monkeypatch.setattr(history, "wanted_versions", wanted)
+    monkeypatch.setattr(history, "_log", lambda cs, fetches, **kw: None)
+    out = _fetch(c, history=True, stop_for=stops)
+    assert [(f["version"], f["status"]) for f in out["fetches"]] == [(CONS[0], "refused")]
+    assert out["landed"] == {} and not root.exists(), "nothing landed, and the folder was not made again"

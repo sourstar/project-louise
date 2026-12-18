@@ -2972,6 +2972,10 @@ def _fetch_stop(fetcher: str, name: str, *more: threading.Event) -> "_AnyStop":
     events = {switch: _switch_event(switch, name) for switch in fetch_switches.in_flight(fetcher)}
     stop = _AnyStop(*events.values(), *more)
     stop.of = events
+    # the row's switches that say the collection is LEAVING, apart (the
+    # table's `leaves`): what a unit that begins something asks
+    leaving = [events[s] for s in fetch_switches.leaving() if s in events]
+    stop.leaves = _AnyStop(*leaving) if leaving else None
     return stop
 
 
@@ -2980,8 +2984,24 @@ def _intake_stop(name: str) -> "_AnyStop":
     `stop_of`): the process's, the collection's own pause, its retirement,
     the node's mode fetching nothing and its freeze — the row of the
     worker's own fetch without `acquire_enabled`, which is of the ORIGIN
-    alone (07 §7.8)."""
+    alone (07 §7.8). Its `leaves` (`_fetch_stop`) is what tells a frozen
+    collection, which still applies its producers' withdrawals, from one
+    being paused or forgotten, which begins nothing
+    (app/share/transport.py `left`)."""
     return _fetch_stop(fetch_switches.INTAKE, name)
+
+
+def _history_stop(name: str) -> "_AnyStop":
+    """THE STOP A READER'S HISTORY FETCH FOR `name` ENDS AT, between its
+    units (app/ask/history.py `fetch`): its row's — the process's, the
+    collection's own pause, its retirement and the node's mode fetching
+    nothing. Until 2026-12-18 it read the process's stop alone: a
+    collection paused, or forgotten, while a question's fetch ran had its
+    versions landed all the same — into a folder the forget had removed,
+    which the landing made again. NOT its freeze nor `acquire_enabled`:
+    whether a reader's question may fetch under either is a rule nobody
+    wrote (the row's `open` cells, asked of the operator)."""
+    return _fetch_stop(fetch_switches.HISTORY, name)
 
 
 _acquire_threads: dict[str, threading.Thread] = {}
@@ -5529,6 +5549,10 @@ class _AnyStop:
         #: that stands for each switch of the row — so the fetch can tell
         #: WHICH switch fired from the very events its stop polls
         self.of: dict[str, threading.Event] = {}
+        #: the switches of the row that say the collection is LEAVING the
+        #: node's hands (app/fetch_switches.toml `leaves`: its pause, its
+        #: retirement), apart — without the freeze
+        self.leaves: "_AnyStop | None" = None
 
     def is_set(self) -> bool:
         for e in self._events:
@@ -5873,7 +5897,8 @@ def _history_server() -> None:
             active = [t for t in active if t.is_alive()]
             for rid, request in history_mod.take(n=history_mod.CONCURRENT - len(active)):
                 t = threading.Thread(target=history_mod.serve_one, args=(rid, request),
-                                     kwargs={"halt": _stop}, name=f"history-{rid}", daemon=True)
+                                     kwargs={"halt": _stop, "stop_for": _history_stop},
+                                     name=f"history-{rid}", daemon=True)
                 t.start()
                 active.append(t)
             if time.monotonic() - swept > 60:
@@ -9668,18 +9693,22 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     for thread in threads:
         if thread is not threading.current_thread():
             thread.join(timeout=max(0.0, deadline - time.time()))
-    # THE INTAKE FROM PEERS TOO (2026-12-18): one thread for every collection,
-    # so there is nothing of this collection's to join — its stop is the
-    # events set above (`_intake_stop`), and the unit it is in is waited for
-    # here, before the lock goes (app/share/transport.py `wait_out`)
+    # WHAT WRITES INTO IT FROM A THREAD THAT IS NOT ITS OWN (2026-12-18): the
+    # intake from peers, a reader's history fetch, its sources' refresh —
+    # one thread for every collection, so there is nothing of this
+    # collection's to join. Their stop is the events set above
+    # (`_intake_stop`, `_history_stop`) or the switch they ask before each
+    # unit, and the unit each is in is waited for here, before the lock goes
+    # (app/at_work.py: they register, THEN ask)
     try:
-        from .share import transport as _intake
+        from . import at_work
         bound = max(0.0, deadline - time.time())
-        if not _intake.wait_out(name, bound):
-            print(f"[warn:worker] {name}: its intake from peers is still in a unit after the retirement's "
-                  f"bound of {bound:.1f} s; it ends at that unit and takes no other", flush=True)
+        if not at_work.wait_out(name, bound):
+            print(f"[warn:worker] {name}: {', '.join(at_work.at(name)) or 'a unit'} is still in a unit after "
+                  f"the retirement's bound of {bound:.1f} s; it ends at that unit and takes no other",
+                  flush=True)
     except Exception as e:   # noqa: BLE001 — the retirement goes on
-        print(f"[warn:worker] {name}: its intake from peers could not be waited for: "
+        print(f"[warn:worker] {name}: what is at work for it could not be waited for: "
               f"{type(e).__name__}: {e}", flush=True)
     # its catalog writer too, held by path: the directory goes, and a
     # collection made again under this name would inherit a writer on

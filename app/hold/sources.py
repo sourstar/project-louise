@@ -469,6 +469,10 @@ def held(name: str, url: str) -> str | None:
     it does. Asked before EACH source (07 §7.7: the unit is the source), so
     a switch thrown while a tick runs holds the sources still to come.
 
+    - the collection NO LONGER HELD — forgotten, or locked, since the tick
+      listed it: until 2026-12-18 each of its sources still due was
+      downloaded and then refused at the write ("no collection is held"),
+      measured: three pages fetched for a collection forgotten at the first;
     - the collection PAUSED (`node pause <collection>`): "runs nothing for
       it" (07 §7.3) — a first fetch waits too, as it waits for the node's
       mode;
@@ -481,8 +485,10 @@ def held(name: str, url: str) -> str | None:
     Until 2026-12-18 only the node's mode was read, once a tick: a paused or
     frozen deposit collection went on being refreshed at every interval.
     Unreadable switches hold the source: a deferral, asked at the next tick."""
-    from app import fetch_switches as fs
+    from app import collections as collections_mod, fetch_switches as fs
     try:
+        if collections_mod.by_name(name) is None:
+            return "no longer held here: nothing more is fetched for it"
         at = fs.read()
     except Exception as e:   # noqa: BLE001 — unread: nothing is fetched this tick
         return f"its switches could not be read ({type(e).__name__}): asked again at the next tick"
@@ -500,12 +506,16 @@ def held(name: str, url: str) -> str | None:
     return None
 
 
+#: what a source's refresh is, in the registry of what is at work for a collection
+AT_WORK = "its sources' refresh"
+
+
 def tick(now: float | None = None, log=print, stop=None) -> int:
     """One pass over every deposit collection's due sources; how many were
     refreshed. A source's failure is logged and never stops the others.
     Before each source: the process's `stop`, the node's mode and the
     collection's own switches (`held`), said once per collection and reason."""
-    from app import collections as collections_mod
+    from app import at_work, collections as collections_mod
     if not _mode_fetches():
         return 0
     now = time.time() if now is None else now
@@ -519,15 +529,19 @@ def tick(now: float | None = None, log=print, stop=None) -> int:
                 return n
             if not _mode_fetches():
                 return n                                    # the mode changed while the tick ran
-            why = held(c.name, url)
-            if why:
-                waits = why
-                continue
-            try:
-                if refresh(c.name, url, now=now):
-                    n += 1
-            except Exception as e:                          # noqa: BLE001
-                log(f"[warn:sources] {c.name}: {url}: {type(e).__name__}: {e}")
+            # ENTER, THEN ASK (app/at_work.py): the source is at work for its
+            # collection before the collection's switches are read, so a
+            # pause waits for the one being fetched and none begins behind it
+            with at_work.working(c.name, AT_WORK):
+                why = held(c.name, url)
+                if why:
+                    waits = why
+                    continue
+                try:
+                    if refresh(c.name, url, now=now):
+                        n += 1
+                except Exception as e:                      # noqa: BLE001
+                    log(f"[warn:sources] {c.name}: {url}: {type(e).__name__}: {e}")
         if waits != _held_said.get(c.name):
             if waits:
                 _held_said[c.name] = waits

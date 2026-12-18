@@ -140,8 +140,9 @@ members = [
     "collection_files",
     # the three tiers, and the node's own state
     "config", "platform_config", "node_profile", "node_state", "node_mode",
-    # which switch holds which fetch (app/fetch_switches.toml; a door, §5.8)
-    "fetch_switches",
+    # which switch holds which fetch (app/fetch_switches.toml; a door, §5.8),
+    # and what is at work for a collection, which its retirement waits for
+    "fetch_switches", "at_work",
     "cpu_limit", "site_title", "display_names",
     # the manifest
     "db", "catalog", "fts", "embed_marks", "live_counts", "issues", "stats",

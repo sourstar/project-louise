@@ -63,6 +63,8 @@ class Switch:
     says: str
     #: it ends what runs and holds nothing back: there is no cell for it BEFORE a fetch
     ends_only: bool
+    #: it says the collection is LEAVING the node's hands, not only "not now"
+    leaves: bool
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,8 @@ class Fetcher:
 def _table() -> tuple[tuple[Switch, ...], tuple[Fetcher, ...]]:
     data = tomllib.loads(TABLE.read_text(encoding="utf-8"))
     switches = tuple(Switch(name=s["name"], what=s["what"], says=s["says"],
-                            ends_only=bool(s.get("ends_only", False))) for s in data["switch"])
+                            ends_only=bool(s.get("ends_only", False)),
+                            leaves=bool(s.get("leaves", False))) for s in data["switch"])
     fetchers = tuple(Fetcher(name=f["name"], what=f["what"], unit=f["unit"],
                              before=tuple(f["before"]), before_at=f["before_at"],
                              in_flight=tuple(f["in_flight"]), in_flight_at=f["in_flight_at"],
@@ -120,6 +123,14 @@ def before(fetcher: str) -> tuple[str, ...]:
 
 def in_flight(fetcher: str) -> tuple[str, ...]:
     return row(fetcher).in_flight
+
+
+def leaving() -> tuple[str, ...]:
+    """The switches that say a collection is leaving the node's hands — its
+    pause, its retirement — in the table's order. A unit that BEGINS
+    something for a collection asks these apart from the rest of its row: a
+    freeze holds a fetch and begins nothing less."""
+    return tuple(s.name for s in switches() if s.leaves)
 
 
 def mode_fetches(state: str) -> bool:

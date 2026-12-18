@@ -33,6 +33,14 @@
 # a collection's own pause stands before the retirement that pause causes,
 # or a resume re-arms nothing (app/worker.py `_acquire_worker`).
 #
+# LEAVING. Two switches say more than "not now": the collection is leaving
+# the node's hands (`leaves = true`: its pause, its retirement). A unit that
+# BEGINS something for it — applying a withdrawal, registering what landed
+# — asks those two apart (`_AnyStop.leaves`, app/share/transport.py `left`):
+# a frozen collection still applies its producers' withdrawals, one being
+# paused or forgotten begins nothing. And what is at work for a collection
+# is waited for by its retirement (app/at_work.py: ENTER, THEN ASK).
+#
 # NOT HERE, each with a door of its own: the licence acknowledgement
 # (invariant 9, app/licensing.py); the free-space floor (app/disk_guard.py);
 # the cutoff hold of a period's snapshot (app/acquire/cutoff_hold.py); the
@@ -48,12 +56,14 @@ says = "07 §7.7: finish the current unit, commit, exit"
 
 [[switch]]
 name = "pause"
+leaves = true
 what = "the collection is paused: `louise node pause <collection>`"
 says = "07 §7.3: the node runs nothing for it; the pause waits until the worker has let go of the collection's write lock, at the end of its current unit"
 
 [[switch]]
 name = "gone"
 ends_only = true
+leaves = true
 what = "the collection is retired here: forgotten, renamed, no longer held, or its threads retired for its pause"
 says = "app/worker.py `retire_collection`: scans and fetches stop at their next unit"
 
@@ -142,18 +152,13 @@ what = "the past versions a reader's question asks for, fetched from the origin 
 unit = "the request: three versions at most, 20 s each (app/ask/history.py LIMIT, FETCH_TIMEOUT_S)"
 before = ["mode", "pause"]
 before_at = "app/ask/history.py:serve"
-in_flight = ["stop"]
-in_flight_at = "app/ask/history.py:fetch"
-[fetcher.reads]
-"in_flight.stop" = "app/ask/history.py:fetch: halt.is_set()"
+in_flight = ["stop", "pause", "gone", "mode"]
+in_flight_at = "app/worker.py:_history_stop"
 [fetcher.unheeded]
 "before.freeze" = "open: no document says whether a reader's question may fetch a past version into a frozen collection (asked of the operator, 2026-12-18)"
 "before.origin-off" = "open: no document says whether a reader's question may fetch from an origin the file turned off (asked of the operator, 2026-12-18)"
-"in_flight.pause" = "reading: the request is the unit, and it ends by itself within a minute"
-"in_flight.mode" = "reading: as the pause"
 "in_flight.freeze" = "open: as before it starts"
 "in_flight.origin-off" = "open: as before it starts"
-"in_flight.gone" = "open: not measured — what a version landing does in a collection forgotten while the request ran"
 
 [[fetcher]]
 name = "source-refresh"
@@ -161,17 +166,17 @@ what = "a deposit collection's subscribed source fetched again at its interval (
 unit = "the source (07 §7.7): each is asked before it is fetched"
 before = ["mode", "pause", "freeze"]
 before_at = "app/hold/sources.py:held"
-in_flight = ["stop", "mode", "pause", "freeze"]
+in_flight = ["stop", "gone", "mode", "pause", "freeze"]
 in_flight_at = "app/hold/sources.py:tick"
 [fetcher.reads]
 "in_flight.stop" = "app/hold/sources.py:tick: stop.is_set()"
+"in_flight.gone" = "app/hold/sources.py:held: collections_mod.by_name(name) is None"
 "in_flight.mode" = "app/hold/sources.py:tick: _mode_fetches()"
 "in_flight.pause" = "app/hold/sources.py:tick: held(c.name, url)"
 "in_flight.freeze" = "app/hold/sources.py:tick: held(c.name, url)"
 [fetcher.unheeded]
 "before.origin-off" = "not: `acquire_enabled` is off unless a file sets it (app/collections.py) and a deposit's sources are fetched all the same; a source is switched off by `source remove` (06 §6.7)"
 "in_flight.origin-off" = "not: as before it starts"
-"in_flight.gone" = "open: not measured — what the next due source does in a collection forgotten while the tick ran"
 
 [[fetcher]]
 name = "source-first"
@@ -179,10 +184,11 @@ what = "a deposit collection's source fetched for the first time: the fetch of t
 unit = "the source"
 before = ["mode", "pause"]
 before_at = "app/hold/sources.py:held"
-in_flight = ["stop", "mode", "pause"]
+in_flight = ["stop", "gone", "mode", "pause"]
 in_flight_at = "app/hold/sources.py:tick"
 [fetcher.reads]
 "in_flight.stop" = "app/hold/sources.py:tick: stop.is_set()"
+"in_flight.gone" = "app/hold/sources.py:held: collections_mod.by_name(name) is None"
 "in_flight.mode" = "app/hold/sources.py:tick: _mode_fetches()"
 "in_flight.pause" = "app/hold/sources.py:tick: held(c.name, url)"
 [fetcher.unheeded]
@@ -190,7 +196,6 @@ in_flight_at = "app/hold/sources.py:tick"
 "in_flight.freeze" = "reading: as before it starts"
 "before.origin-off" = "not: as a refresh"
 "in_flight.origin-off" = "not: as a refresh"
-"in_flight.gone" = "open: as a refresh"
 
 [[fetcher]]
 name = "anchor"

@@ -821,6 +821,78 @@ chunk_ids=…)`.
   with vectors that were gone. `layout` holds the door; `main` gets the
   same result written into the three paths.
 
+**Door 2. Which switch holds which fetch is one table:
+`app/fetch_switches.toml`, read by `app/fetch_switches.py` (store).**
+
+- *What was there.* Six things say "not now" to a download — the process
+  stopping, the collection's pause, its retirement, the node's mode, its
+  freeze, `acquire_enabled = false` — and eight things on the node
+  download: the corpus fetch, the archive pass, the intake from peers, the
+  update by cadence, a question's history fetch, a deposit's sources (a
+  refresh, a first fetch) and a certified collection's anchor. Each of the
+  eight read the six in its own place: whether the mode fetches was asked
+  in six places, and three stops were put together by hand in the
+  worker. The same omission was made once per fetcher — a switch read
+  where a fetch STARTS and not while it RUNS (seed-only's ten hours,
+  09-13; the freeze and "do not fetch", 11-26; the update, the intake and
+  the sources, 12-18), or not read at all.
+- *The table.* Every fetcher answers for every switch twice, BEFORE it
+  starts and IN FLIGHT: 8 × 6 × 2 cells, less the two switches that only
+  end what runs (the stop, the retirement) before a start — 80 cells, each
+  stated exactly once: 58 heeded, 1 `through`, 9 `not`, 8 `reading`, 4
+  `open`. A cell is HEEDED (read through the door, or by the
+  function's own reader, whose spelling the row names) or not, with the
+  kind of reason as its first word: `through` another switch of the row,
+  `not` (a document or a measured fact says why), `reading`
+  (architecture's reading of a rule nobody wrote), `open` (nobody decided).
+- *The door.* `held(fetcher, name)` names the first thrown switch of the
+  fetcher's row, from one reading of the node's store per beat; switches
+  that cannot be read are never a yes. The worker's stop is composed from
+  the row in one function (`_fetch_stop`), in the row's order — the first
+  event set is the one named afterwards, and a pause stands before the
+  retirement it causes. Two switches are marked `leaves`: a unit that
+  BEGINS something for a collection (applying a withdrawal, registering
+  what landed) asks those two apart, so a frozen collection still applies
+  its producers' withdrawals and one being paused or forgotten begins
+  nothing.
+- *Through it now:* the corpus fetch, the archive pass, the intake and a
+  question's history fetch take their stop from their row; the intake's
+  beat, the history server and a deposit's sources ask `held`; whether the
+  mode fetches is asked in one place (one other reader is left, the
+  settle, which asks what the MODE runs and not the node). The update by
+  cadence and the anchor keep their own readers, named cell by cell.
+- *The test* (`tests/test_fetch_switches.py`, 170): every cell
+  answered once and none for a switch that does not exist; a heeded cell
+  read where its row says — the function asks with the fetcher's name, or
+  holds the spelling the row gives; the door against a real store, per
+  fetcher, phase and switch; no stop on a switch's event built outside
+  `_fetch_stop`; the mode's reader; and the cells nobody decided, pinned
+  by name, which only go down.
+- *What is not decided, counted:* 4 `open` — may a reader's question
+  fetch a past version into a FROZEN collection, or from an origin the
+  file turned OFF, before it starts and while it runs (`ask/history.serve`
+  reads neither; asked of the operator). 8 `reading`, the operator's to
+  overrule: a deposit's source never fetched is fetched once under a
+  freeze (the `source add` a person typed); the anchor is fetched under a
+  freeze (the certifier's word on the key, like a withdrawal), and its one
+  bounded fetch is not interrupted.
+- *Not in the table, each with a door of its own:* the licence
+  acknowledgement, the free-space floor, the cutoff hold, the bandwidth
+  budget. And a command a person types, which a freeze does not stop.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  Filling the cells meant measuring the ones nobody could answer.
+  `fetchers-heed-switches`: the intake from peers and a deposit's sources
+  went on under a pause or a freeze thrown while they ran. Then
+  `fetchers-heed-retirement`: a deposit collection forgotten at the first
+  source of a tick had its other due sources downloaded and refused at the
+  write (three pages fetched, two refused); a question's history fetch
+  landed its versions in a collection forgotten meanwhile and made its
+  folder again. Its fix is the second half of this door: what is at work
+  for a collection registers BEFORE it asks its stop, and the retirement
+  sets the stop and then waits for what is registered
+  (`app/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
+  wait for the operator's word; `layout` holds them with the door.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

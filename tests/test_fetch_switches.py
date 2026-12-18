@@ -139,10 +139,8 @@ def test_the_cells_nobody_decided_are_counted_and_only_go_down():
                 kinds[word].append(f"{f.name}.{key}")
     assert sorted(kinds["open"]) == sorted([
         "history.before.freeze", "history.before.origin-off",
-        "history.in_flight.freeze", "history.in_flight.origin-off", "history.in_flight.gone",
-        "source-refresh.in_flight.gone", "source-first.in_flight.gone"])
+        "history.in_flight.freeze", "history.in_flight.origin-off"])
     assert sorted(kinds["reading"]) == sorted([
-        "history.in_flight.pause", "history.in_flight.mode",
         "source-first.before.freeze", "source-first.in_flight.freeze",
         "anchor.before.freeze", "anchor.in_flight.freeze",
         "anchor.in_flight.stop", "anchor.in_flight.pause", "anchor.in_flight.gone", "anchor.in_flight.mode"])
@@ -151,10 +149,10 @@ def test_the_cells_nobody_decided_are_counted_and_only_go_down():
 # ---- one place ----------------------------------------------------------------
 
 def test_a_fetch_s_stop_is_composed_in_one_place():
-    """The three fetches the worker stops by events put no stop together
+    """The four fetches the worker stops by events put no stop together
     themselves, and nothing but `_fetch_stop` builds a stop on the event of
     the node's mode."""
-    for function in ("_acquire_worker", "_archive_worker", "_intake_stop"):
+    for function in ("_acquire_worker", "_archive_worker", "_intake_stop", "_history_stop"):
         assert "_AnyStop(" not in _function("app/worker.py", function), function
     text = (REPO / "app/worker.py").read_text(encoding="utf-8")
     tree = ast.parse(text)
@@ -296,7 +294,7 @@ def test_every_switch_of_the_table_has_the_event_that_carries_it(events):
         worker._switch_event("a-new-switch", name)
 
 
-@pytest.mark.parametrize("fetcher", (fs.CORPUS, fs.ARCHIVE, fs.INTAKE))
+@pytest.mark.parametrize("fetcher", (fs.CORPUS, fs.ARCHIVE, fs.INTAKE, fs.HISTORY))
 def test_the_worker_s_stop_is_its_row_in_its_row_s_order(events, fetcher):
     worker, name = events
     row = fs.row(fetcher)
@@ -326,6 +324,29 @@ def test_a_pause_is_named_before_the_retirement_it_causes(events):
     worker._own_pause_event(name).set()
     worker._gone_event(name).set()
     assert stop.is_set() and stop.fired is stop.of[fs.PAUSE]
-    for fetcher in (fs.CORPUS, fs.INTAKE):
+    for fetcher in (fs.CORPUS, fs.INTAKE, fs.HISTORY):
         row = fs.in_flight(fetcher)
         assert row.index(fs.PAUSE) < row.index(fs.GONE), fetcher
+
+
+def test_leaving_is_the_pause_and_the_retirement_and_never_the_freeze(events):
+    """What a unit that BEGINS something asks (app/share/transport.py `left`):
+    the row's switches the table marks `leaves`, apart. A frozen collection
+    still applies its producers' withdrawals (docs/notes/collection-freeze.md
+    §1); one being paused or forgotten begins nothing."""
+    worker, name = events
+    assert fs.leaving() == (fs.PAUSE, fs.GONE)
+    for fetcher in (fs.INTAKE, fs.HISTORY):
+        stop = worker._fetch_stop(fetcher, name)
+        assert stop.leaves is not None and not stop.leaves.is_set()
+        assert list(stop.leaves._events) == [stop.of[s] for s in fs.leaving()]
+    worker._frozen_event(name).set()
+    worker._paused.set()
+    stop = worker._intake_stop(name)
+    assert stop.is_set() and not stop.leaves.is_set(), "a freeze and the node's mode are not leaving"
+    for switch in fs.leaving():
+        worker._switch_event(switch, name).set()
+        assert worker._intake_stop(name).leaves.is_set(), switch
+        worker._switch_event(switch, name).clear()
+    # a row that heeds neither has nothing to ask apart
+    assert worker._fetch_stop(fs.ANCHOR, name).leaves is None
