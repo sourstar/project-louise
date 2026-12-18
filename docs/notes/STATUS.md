@@ -20,6 +20,16 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **THE PINNED RUN REFUSED EVERY COLLECTION ACKNOWLEDGED BY ITS OWN RECORD (branch
+  `pin-run-ack-kept`).** `dev pin-run`'s own inventory of the files that name a collection's id
+  (app/hold/pin_run.py, "read from the code, 2026-11-17") listed `state/ack.json` under "names no
+  id". `hold collection ack` writes the id into it, so the sweep met a file it did not know and
+  refused, nothing written. Not met on the node: wikidata, the one collection pinned, is green and
+  has no such file. FOUND by walking 4,261 collections the test suite leaves behind for the files
+  that hold their own id (the layout's files table, architecture-layout.md §5.1): 88 hold it in
+  `ack.json`. Now KEPT byte for byte, as a refit keeps it (refit.py `KEPT`): an acknowledgement
+  is of a text (04 §4.4), which the pin does not change. THE LESSON is the layout note's own: a
+  list written from a reading of the code is right the day it is written.
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,

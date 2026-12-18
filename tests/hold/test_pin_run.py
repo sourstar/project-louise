@@ -295,6 +295,29 @@ def test_a_file_naming_the_old_id_that_the_pass_does_not_know_refuses_it(data_di
     assert pin_run.plan(root, NAME)["not_swept"], "the kinds not read are named"
 
 
+def test_the_operator_s_acknowledgement_is_kept_byte_for_byte(data_dir, config_dir, isolated_config, tmp_path,
+                                                             monkeypatch, capsys):
+    """`hold collection ack` writes the collection's id into `state/ack.json`
+    (app/louise.py), and this module's own list said the file named none: the
+    sweep refused every collection acknowledged by its own record (found
+    2026-12-18 by walking the suite's collections for the files holding their
+    id). An acknowledgement is of a TEXT (04 §4.4), which the pin does not
+    change: the file stays byte for byte, as a refit keeps it."""
+    from app.hold import codex as cx
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    ack = root / NAME / "state" / "ack.json"
+    ack.write_bytes(cx.canonical_json({"kind": "louise-ack", "version": 1, "terms_sha256": "sha256:" + "ab" * 32,
+                                       "time": "2026-11-17T10:00:00Z", "collection_id": bad.collection_id}))
+    before = ack.read_bytes()
+    assert pin_run.plan(root, NAME)["naming"]["state/ack.json"].startswith(pin_run.KEPT)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    capsys.readouterr()
+    assert ack.read_bytes() == before
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] == "done"
+    assert col.read(root, NAME).collection_id != bad.collection_id, "pinned: the name holds the corrected Codex"
+
+
 def test_a_pin_under_way_is_said_by_the_dry_run_and_finished_by_yes(data_dir, config_dir, isolated_config,
                                                                     tmp_path, monkeypatch, capsys):
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
