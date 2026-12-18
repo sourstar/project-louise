@@ -83,7 +83,11 @@ def records_slicing(c: Codex) -> Any:
 def record_differences(a: Codex, b: Codex) -> list[str]:
     """What decides a record byte and differs between two Codexes: 02 §2.7's
     list, `record_line`, and each layer's chunker (id, version,
-    params) and rule. `[]` means their records are the same records."""
+    params), rule and what that rule reads beyond the record
+    (`layers.rule_input`: an `archive:` rule's coverage, from the credits).
+    `[]` means their records are the same records, cut the same way."""
+    from app import layers as layers_mod
+
     def fields(c: Codex) -> dict[str, Any]:
         return {
             "plugin": c.plugin,
@@ -97,7 +101,10 @@ def record_differences(a: Codex, b: Codex) -> list[str]:
             "erasure": c.erasure,
             "modality": c.modality,
             "record_line": int(c.record_line or 1),
-            "layers": [(l.chunker.to_dict(), l.rule) for l in c.layers],
+            # the rule's INPUT too (2026-12-18): one rule over two coverages
+            # puts one document in two layers (wikipedia-nemo's chunks FAIL)
+            "layers": [(l.chunker.to_dict(), l.rule, layers_mod.rule_input(c, l.rule))
+                       for l in c.layers],
         }
     fa, fb = fields(a), fields(b)
     return [k for k in fa if fa[k] != fb[k]]
