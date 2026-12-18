@@ -29,3 +29,23 @@ def test_measure_counts_kinds_spans_and_failures():
     assert got["failed"] == {"ValueError": 1}
     assert sum(k["docs"] for k in got["by_kind"].values()) == 4
     assert got["profile"], "cProfile's top functions"
+
+
+def test_saved_uids_are_read_back_in_order(tmp_path):
+    f = tmp_path / "uids.txt"
+    f.write_text("w:2\n\nw:1\n", encoding="utf-8")
+    assert rdf_cost.read_uids(f) == ["w:2", "w:1"]
+
+
+def test_unpatched_parses_with_the_librarys_own_parse_anything():
+    import mwparserfromhell
+    from mwparserfromhell import utils
+
+    from app.plugins.wikipedia import mwp_imports
+    mwp_imports.install()
+    patched = utils.parse_anything
+    with rdf_cost._parse_anything(True):
+        assert utils.parse_anything is not patched
+    assert utils.parse_anything is patched and mwparserfromhell.utils.parse_anything is patched
+    with rdf_cost._parse_anything(False):
+        assert utils.parse_anything is patched

@@ -178,6 +178,13 @@ class WikidataSource:
     chunking_profile = "wikidata"
     #: entities change between dumps; a dated dump is immutable (D1)
     mutability = Mutability.MUTABLE
+    #: an entity of the next dump is at another locator (the dump, its
+    #: index): discovery hashes it (`_looks`: a ref with no stamp at another
+    #: locator) and, where the row never recorded a hash, compares it with the
+    #: line the row still names while that dump is on disk (`_held_hash`) —
+    #: an unchanged entity keeps its record, a changed one is parsed again
+    #: (2026-12-18: the 2026-11 update kept every entity's previous line)
+    ORIGIN_MOVES_ALONE = True
     #: app/backend.py: a record is a line of the JSON dump, read from the pack's chunk files
     backend = (OriginForm("the JSON entity dump", Template.DUMP_PACK, ("wikidata-pack",)),)
     protocol_version = PROTOCOL_VERSION
