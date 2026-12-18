@@ -219,7 +219,7 @@ names = []
 
 [[file]]
 path = "state/ack.json"
-what = "the licence acknowledgement: when, and the sha256 of the terms (invariant 9)"
+what = "the licence acknowledgement: when, the sha256 of the terms (invariant 9), and under which Codex it was read: a record of a TEXT, kept byte for byte through a change of id (04 §4.4)"
 writer = "licensing"
 kind = "state"
 names = ["id"]
@@ -642,5 +642,35 @@ names = []
 path = "state/wikipedia-archive-ids/"
 what = "the ids an imported archive covers, as arrays"
 writer = "plugins.wikipedia.archive"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/figure-unpublished/"
+what = "the plates of records not yet published, kept to show them"
+writer = "ask.unpublished"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/snapshot-delta/"
+what = "a freeze's working buckets of the delta between two snapshots"
+writer = "hold.snapshot"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/annotations-build/"
+what = "an annotations collection's build area: the claims being written, before its snapshot"
+writer = "hold.annotations"
+kind = "derived"
+names = []
+
+# ---- beside the five folders ------------------------------------------------------
+
+[[file]]
+path = ".shard.annotation-claim-index/"
+what = "an annotations collection's claims indexed by what they annotate, a folder per snapshot, where no fast drive is named"
+writer = "hold.claim_index"
 kind = "derived"
 names = []
