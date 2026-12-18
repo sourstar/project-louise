@@ -314,3 +314,18 @@ def test_landed_readings_owe_her_a_scan_at_most_once_per_window(monkeypatch):
     worker._reading_landed("louvre-described")
     assert worker._owe_read_scans(now=1010.0) == [], "inside the window"
     assert worker._owe_read_scans(now=1000.0 + worker.READ_SCAN_EVERY_S) == ["louvre-described"]
+
+
+def test_a_scan_line_carries_what_the_batches_did_and_where_their_writes_went(collection):
+    # München, 2026-12-18: the wikidata rescan's log said only "units taken",
+    # so the write cost could not be split by statement kind
+    con = db.connect(collection)
+    p = discovery._Progress(con, every_s=0.0)
+    assert p.tally() == "", "nothing before the first batch"
+    p.refs(1, {"added": 3, "changed": 2, "relocated": 1_500, "withdrawn": 4})
+    p.timing.update(statements=1_509, write_s=1.25, lock_s=0.5, commit_s=0.25)
+    assert p.source("chunk file 3 of 9") is True
+    line = next(m for m in _said(con) if m.startswith("corpus scan: chunk file 3 of 9"))
+    assert "3 added, 2 changed, 1,500 relocated, 4 withdrawn" in line
+    assert "writes 1,509 statements in 1.2 s, lock waited 0.5 s, commits 0.2 s" in line
+
