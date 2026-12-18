@@ -4,12 +4,13 @@ the wikidata rescan's thread spends ~66 % in discovery.py's write loop, about
 0.75 ms an UPDATE, after the batched read stopped being the top cost).
 
   python tools/measure/manifest_writes.py MANIFEST [-n 2000] [--offset ROWID]
-      [--cache-mib 0,256] [--order uid,rowid] [--repeat 3]
+      [--cache-mib 0,256] [--order uid,rowid] [--kind relocated,changed] [--repeat 3]
 
 Takes `-n` consecutive rows of `documents` from rowid `--offset` (a scan
 batch walks the dump in order, and the rows were inserted in that order),
-and runs the relocated branch's UPDATE on each — `path` set to the value it
-already has, `updated_at` likewise — inside `BEGIN IMMEDIATE`, then ROLLS
+and runs discovery's UPDATE on each — `relocated` (the locator rewritten to a
+value of the same length) or `changed` (every stage mark reset, a new
+txt_hash) — inside `BEGIN IMMEDIATE`, then ROLLS
 BACK. Nothing is changed; the write lock is held for the length of one
 variant, as a scan batch holds it. Variants: the connection's `cache_size`
 (0 = SQLite's default) and the order the statements are sent in (`uid`: the
@@ -32,7 +33,7 @@ def sample(con: sqlite3.Connection, n: int, offset: int) -> list[tuple[int, str,
                        "ORDER BY rowid LIMIT ?", (offset, n)).fetchall()
 
 
-def run_variant(path: str, rows: list, *, cache_mib: int, order: str) -> float:
+def run_variant(path: str, rows: list, *, cache_mib: int, order: str, kind: str = "relocated") -> float:
     con = sqlite3.connect(path, isolation_level=None)
     try:
         con.execute("PRAGMA busy_timeout=60000")
@@ -42,12 +43,18 @@ def run_variant(path: str, rows: list, *, cache_mib: int, order: str) -> float:
         for i in range(0, len(uids), 500):           # warm, as the batched read leaves it
             w = uids[i:i + 500]
             con.execute(f"SELECT uid, path FROM documents WHERE uid IN ({','.join('?' * len(w))})", w).fetchall()
-        if order == "rowid":
-            stmts = [("UPDATE documents SET path=?, updated_at=? WHERE rowid=?", (p, u, rid))
-                     for rid, _, p, u in sorted(rows)]
-        else:
-            stmts = [("UPDATE documents SET path=?, updated_at=? WHERE uid=?", (p, u, uid))
-                     for _, uid, p, u in rows]
+        # `relocated`: the locator rewritten (to a value of the same length,
+        # as 20261012 -> 20261123); `changed`: the changed branch's columns —
+        # every stage mark reset (idx_documents_scope moves) and a new txt_hash
+        sets = {"relocated": "path=?, updated_at=updated_at+1",
+                "changed": "path=?, txt_hash='x'||coalesce(txt_hash,''), rdf_done=0, fts_done=0, "
+                           "embed_done=0, summary_done=0, error=NULL, retries=0, updated_at=updated_at+1"}[kind]
+        def moved(p):
+            return None if p is None else p[:-1] + ("#" if p[-1:] != "#" else "@")
+        key = sorted(rows) if order == "rowid" else rows
+        col = "rowid" if order == "rowid" else "uid"
+        stmts = [(f"UPDATE documents SET {sets} WHERE {col}=?", (moved(p), rid if order == "rowid" else uid))
+                 for rid, uid, p, _ in key]
         con.execute("BEGIN IMMEDIATE")
         try:
             t = time.perf_counter()
@@ -67,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--offset", type=int, default=1)
     ap.add_argument("--cache-mib", default="0,256")
     ap.add_argument("--order", default="uid,rowid")
+    ap.add_argument("--kind", default="relocated,changed")
     ap.add_argument("--repeat", type=int, default=3)
     a = ap.parse_args(argv)
     ro = sqlite3.connect(f"file:{a.manifest}?mode=ro", uri=True)
@@ -77,8 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     out: dict = {"manifest": a.manifest, "rows": len(rows), "offset": a.offset, "variants": []}
     for cache in (int(x) for x in a.cache_mib.split(",")):
         for order in a.order.split(","):
-            secs = [run_variant(a.manifest, rows, cache_mib=cache, order=order) for _ in range(a.repeat)]
-            out["variants"].append({"cache_mib": cache, "order": order, "seconds": [round(s, 3) for s in secs],
+          for kind in a.kind.split(","):
+            secs = [run_variant(a.manifest, rows, cache_mib=cache, order=order, kind=kind) for _ in range(a.repeat)]
+            out["variants"].append({"cache_mib": cache, "order": order, "kind": kind, "seconds": [round(s, 3) for s in secs],
                                     "ms_per_update": [round(1000 * s / max(1, len(rows)), 3) for s in secs]})
     print(json.dumps(out, indent=1))
     return 0
