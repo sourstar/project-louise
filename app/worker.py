@@ -1788,7 +1788,7 @@ _lead_cursor_lock = threading.Lock()
 _LEAD_PAGE = 512
 
 
-def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
+def _lead_walk(con, key: str, limit: int, keep, deadline: float, on_end=None) -> list:
     """The new walk when some candidates are another peer's (04 §4.5): ON
     THE SCOPE INDEX, by rowid from a cursor — the plain walk's prefix
     (in_scope, rdf_done, fts_done, embed_done=0) with `rowid>?`, so a sweep
@@ -1800,7 +1800,9 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
     again); a sweep that reaches the end having found work restarts at once
     from the top (documents below the cursor may have become candidates);
     one that found nothing waits `_BACKFILL_CURSOR_TTL_S` from its end. A
-    call stops at `deadline` and the sweep carries on at the next."""
+    call stops at `deadline` and the sweep carries on at the next. `on_end`
+    is told each time a sweep reaches the end of the candidates (the p2p job
+    batch drains the parts it found nothing in, `leading.sweep_ended`)."""
     sql = _BACKFILL_SQL.format(covered="")
     with _lead_cursor_lock:
         pos, found, idle = _lead_cursor.get(key, (-1, False, None))
@@ -1822,6 +1824,8 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
             state = (int(out[0]["rid"]) - 1, True, None)
             break
         if not rows:                               # the end of the candidates
+            if on_end is not None:
+                on_end()
             if found and not restarted:
                 pos, found, restarted = -1, False, True
                 continue
@@ -1872,13 +1876,17 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                                (config.MAX_RETRIES, -1, limit)).fetchall()
         else:
             rows = _lead_walk(con, key, limit, keep,
-                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S)
+                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S,
+                              on_end=lambda: leading.sweep_ended(collection))
             if not rows:
                 # 04 §4.5 (2026-10-20): nothing left among the parts at this
                 # rank — the bounty list has no leader, so the next rank's
                 # parts are this peer's at the next round; never idle while
-                # open parts remain
-                leading.widen(collection)
+                # open parts remain; the batch drained here, the next one is
+                # walked at once (no `_BACKFILL_CURSOR_TTL_S` idle in between)
+                if leading.next_batch(collection):
+                    with _lead_cursor_lock:
+                        _lead_cursor.pop(key, None)
         # THE VERSION WALK IS WINDOWED HERE TOO. Its prefix ends at
         # embed_done=1, which is EVERY embedded document, and `embed_version`
         # is then tested row by row — so with no archive this read the whole
@@ -1920,7 +1928,7 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                 con, ver_sql, start, end, (config.EMBED_VERSION, config.MAX_RETRIES), n, keep),
             limit - len(rows), deadline, coverage)
     if not rows and keep is not None:
-        leading.widen(collection)             # as above, the archive-bounded walk
+        leading.next_batch(collection)        # as above, the archive-bounded walk
     return rows
 
 
