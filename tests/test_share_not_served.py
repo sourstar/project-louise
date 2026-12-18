@@ -17,7 +17,9 @@ def _patch(monkeypatch, *, state="in-use", reasons=(), refusal=None, snapshot=ob
     monkeypatch.setattr(copy_state, "of", lambda c: SimpleNamespace(in_use=state == "in-use", state=state,
                                                                   reasons=tuple(reasons)))
     monkeypatch.setattr(seeder, "refusal", lambda c: refusal)
-    monkeypatch.setattr(seeder, "current_snapshot", lambda d: snapshot)
+    # the cached reader: this line is asked for every card of the Library
+    # (tests/test_ask_one_search.py holds web.py to it)
+    monkeypatch.setattr(seeder, "cached_snapshot", lambda d: snapshot)
 
 
 def test_served_or_not_shared_says_nothing(monkeypatch):

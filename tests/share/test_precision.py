@@ -189,6 +189,9 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
     allowed = {
         ("app/worker.py", "shared_moved"),          # the file's word moved: re-resolve the mode
         ("app/web.py", '"share": bool(getattr(collection, "share", False))'),  # the card's file word
+        # the Archive card's seed box: the file's word of an OFFLINE collection,
+        # which still seeds as it says (07 §7.8; the operator, 2026-12-17)
+        ("app/archive.py", '"share": bool(getattr(c, "share", False))'),
     }
     root = Path(__file__).resolve().parents[2]
     found = []
