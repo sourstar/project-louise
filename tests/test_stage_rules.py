@@ -224,6 +224,10 @@ WAITS: dict[str, tuple[int, str]] = {
     "api_commands:run:communicate": (1, "killed"),
     "ask.preview:_render:wait": (2, "killed"),
     "cancel:while_connected:result": (1, "done"),
+    # the scan's writer thread (main d3c2257, 2026-12-18): the batch's commit,
+    # which the scan's own thread did itself until then, and its connection closed
+    "discovery:_Pipeline._settle:result": (1, "threads"),
+    "discovery:_Pipeline.finish:result": (1, "threads"),
     "embed_select:_items:result": (1, "threads"),
     "embeddings:_send_texts:result": (1, "threads"),
     "file_copy:_cp:run": (1, "OPEN"),
