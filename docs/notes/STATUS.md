@@ -20,6 +20,62 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
+  layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
+  that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
+  fts, and embed only with `WORKER_EMBED_PRODUCERS=0`. With the producers on — the node as
+  configured — every document is embedded inside `_embed_parallel`, which noted nothing: an embed
+  stage that stood was said by nobody (wikidata, 2026-12-08, 3.4 h, read off the card). Now the stream
+  is a step from the moment it has candidates, and each batch it commits is noted while it runs, so
+  the bound counts from its last commit: "embed has committed NOTHING for 31 min in a step that is
+  still running", or "embed has made NO PROGRESS for 31 min: 280 step(s) ended without a commit" where
+  every stream defers. A call that selects nothing is not noted. Cost, measured: 0.46 µs a batch
+  committed, 1.2 µs a stream; nothing of what runs when changes. It reports and pauses nothing, as
+  before. TO EXPECT ON THE NODE: one such line every thirty minutes for each collection whose encoder
+  has answered nothing for thirty minutes while it is still tried (a model not on the platform, a
+  card held by a long chat) — true, and new. Not noted, looked at: a bundle import, an archive pass
+  and a reader's copy of its writer's index marks are bounded passes of the pipeline thread; a slice
+  of a long document is not a commit of the stage.
+
+- **A CARRY NEVER CROSSES A FIGURES SIDE CHANGED OR REMOVED (architecture; branch
+  `carry-figures-side`; 02 §2.4 A1m amended 2026-12-18).** `dev carry` by hand admitted a target whose
+  space embeds its figures with another projector or input rule, or not at all, and moved the vector
+  store whole — the source's figure rows into a space that makes them otherwise (invariant 1). Only a
+  re-creation refused. Shown on the code before the fix (the carry went through), refused now before
+  anything moves; a side ADDED crosses as before. No held collection took that route. Not run on the
+  node. docs/notes/figure-embeddings.md, 2026-12-18.
+  THE SAME BRANCH, THE SAME CAUSE: a sister derived with `--space-from` a collection that embeds
+  figures took her OWN sister's calibration member — the first of the same text reference
+  (`_same_reference` does not hear the figures side) — which holds no `figure_vectors`, though her
+  Codex pins them; a figure run would have found it out, after her snapshots carried the member. Now
+  `carry_calibration` takes first the source that holds her figure reference and reads it back, as it
+  reads the text one, refusing in words where none holds it.
+- **MAIN HELD FOUR FAILING TESTS SINCE 2026-12-17, AND NO GATE SAID SO (branch
+  `suite-green-1217`).** The whole suite, run serially on main's tree for the layout work (16,321
+  tests, 74 min), ended `4 failed`; each fails alone on 76b09f1. All four come from the three
+  sharing changes of 2026-12-17 (7e2c7ac2, 84c76cc1, 63923bcc), each of which ran the files near it
+  (80, 159 and 358 tests) and not the suite. TWO WERE DEFECTS OF THE CODE: the Library's "not
+  served" line read the file's `share` raw instead of the resolution (`precision.shares`;
+  tests/share/test_precision.py holds every reader to it), and loaded the snapshot UNCACHED for
+  every card of the page (`seeder.current_snapshot`, ~175 ms a collection by München's reading of
+  2026-10-22, so about 3.7 s a Library page over 21 collections, inferred and not measured here;
+  now `cached_snapshot`, as tests/test_ask_one_search.py requires of web.py). TWO WERE TESTS LEFT
+  STATING THE RULE OF THE DAY BEFORE: an offline file refusing `share` (it takes it since "Boxed
+  collections can be seeded or not"), and the licence test of the seeding tick, whose two
+  collections no longer want serving since "share = false serves nothing" and so proved nothing
+  about the licence. The Archive card's file word is named in the rule test with its reason.
+  OPEN, for München: which gate let a red main be deployed — a change's own files are not the
+  suite.
+- **THE PINNED RUN REFUSED EVERY COLLECTION ACKNOWLEDGED BY ITS OWN RECORD (branch
+  `pin-run-ack-kept`).** `dev pin-run`'s own inventory of the files that name a collection's id
+  (app/hold/pin_run.py, "read from the code, 2026-11-17") listed `state/ack.json` under "names no
+  id". `hold collection ack` writes the id into it, so the sweep met a file it did not know and
+  refused, nothing written. Not met on the node: wikidata, the one collection pinned, is green and
+  has no such file. FOUND by walking 4,261 collections the test suite leaves behind for the files
+  that hold their own id (the layout's files table, architecture-layout.md §5.1): 88 hold it in
+  `ack.json`. Now KEPT byte for byte, as a refit keeps it (refit.py `KEPT`): an acknowledgement
+  is of a text (04 §4.4), which the pin does not change. THE LESSON is the layout note's own: a
+  list written from a reading of the code is right the day it is written.
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,

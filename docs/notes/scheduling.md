@@ -87,6 +87,13 @@ Two ownership rules follow from the table and are load-bearing:
 8. **Deferral is not failure.** A busy manifest, an unreachable endpoint,
    a pool that did not answer: the document is untouched and retried; no
    error is written to it.
+   The rule is ONE function, `worker.transient_failure`: the embed
+   stream asks it, and the single-document step (`_run_step`) asks it last,
+   after the branches that add their own words. They had come apart
+   (2026-12-18: a vector table without its validity columns was deferred by
+   the stream and written as an error by the step), and
+   `tests/test_deferral_matrix.py` now runs every kind of deferral over
+   every stage and fails on a kind the code learns without a row there.
 
 ## 4. What things cost — measured on the reference node, 2026-08-26
 
