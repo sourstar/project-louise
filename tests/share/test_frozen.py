@@ -277,6 +277,8 @@ def test_bundle_and_snapshot_events_wait_unacted_for_the_unfreeze(node, monkeypa
 # ---- reading the newer snapshot, aside ---------------------------------------------------------------
 
 def test_the_newer_snapshot_a_digest_lists_is_read_aside_and_the_copy_does_not_move(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     monkeypatch.setattr(frozen, "_tried", {})
     codex, name, d, first = a_shard(node)
     client = TestClient(api.app)
@@ -317,6 +319,8 @@ def test_the_newer_snapshot_a_digest_lists_is_read_aside_and_the_copy_does_not_m
 
 
 def test_a_snapshot_whose_hash_is_not_the_one_advertised_is_not_kept(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     monkeypatch.setattr(frozen, "_tried", {})
     codex, name, d, first = a_shard(node)
     client = TestClient(api.app)

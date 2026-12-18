@@ -641,8 +641,9 @@ def refusal(collection, member_name: str | None = None) -> str | None:
     """Why this peer does not give `collection` — or, with `member_name`,
     that member of it — to another peer; None when it does. THE resolution
     the paths that hand a collection's content out ask: the digest (what is
-    announced, app/share/gossip.py) and the pull answer (a part patch,
-    app/share/messages.py), beside the worker's live seeding set
+    announced, app/share/gossip.py) and every pull answer (its Codex, a
+    snapshot, the attestations, a part patch: app/share/messages.py
+    `withheld`), beside the worker's live seeding set
     (app/acquire/seeding.py), so what is announced, seeded and answered
     cannot differ (04 §4.2: "announcing what you do not serve would be a
     lie"). In order: the share itself (`wants_serving`: share = true, half

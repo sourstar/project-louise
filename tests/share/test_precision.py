@@ -109,6 +109,8 @@ def test_a_bundle_of_it_is_never_taken(tmp_path):
 
 
 def test_it_is_never_fetched_and_no_other_peer_is_asked(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
 
     from app import api
@@ -215,7 +217,9 @@ def test_a_pull_of_it_is_answered_with_nothing(node, monkeypatch, what, make):  
     2026-12-06): a peer that knows the id gets nothing, as for one not held."""
     from app.hold import collection as col
     from app.share import messages
-    codex, *_ = a_shard(node)
+    from tests.share.test_messages import sharing
+    codex, name, *_ = a_shard(node)
+    sharing(node, monkeypatch, codex, name)
     body = {"what": what, "collection_id": codex.collection_id}
     assert messages.answer_pull(node, body)["items"], "a public 16-bit collection is answered"
     real = col.read
