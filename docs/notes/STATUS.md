@@ -20,6 +20,21 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **A QUESTION'S TRACE READS THE MODELS LINES WHERE THEY ARE WRITTEN: THE NODE'S OWN LOG (architecture,
+  `models-lines-one-home`).** Two halves, each consistent alone. Since 2026-11-28 (operator, choice A)
+  the node's lines live in `state/node.sqlite`, and `model_load.publish` writes its `models` lines there —
+  the cold starts, the loads, the evictions, the parks and returns. `model_pins._publish` was left
+  writing through the FIRST collection's manifest, and a question's trace (`query_trace._model_events`,
+  `_last_event_of`) read the `models` lines from that manifest. So every trace since 2026-11-28 held the
+  pins' lines and none of model_load's, and a cold model's `how` — "what stopped it" — named no eviction:
+  the evidence the paging question was to be decided on (operator, 2026-12-10) was missing its main half.
+  Not counted on the node: München can count the traces whose `model_events` hold a cold start. Now one
+  home: the pins write `db.control()`, the trace reads the node's log by the path its own thread
+  resolved, read only. The System page's log already read both stores, so it loses nothing; the lines
+  already in the first collection's manifest stay there and age out of its 5,000 rows. Not carried: a
+  model stopped before the deploy and asked after it has no `how` for that one cold start. Found by the
+  layout work's walk of a collection's folder (stage 2): a pin's line MADE the first collection's
+  manifest under a test's root, and its journal was the file nobody claimed.
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
