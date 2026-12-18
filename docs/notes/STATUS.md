@@ -20,6 +20,35 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **A COLLECTION THAT LEAVES — PAUSED, FORGOTTEN — IS WAITED FOR AND FETCHED NOTHING MORE, BY EVERY FETCHER
+  (architecture, `fetchers-heed-retirement`, on top of `fetchers-heed-switches`).** Found by filling in the
+  layout's table of which switch holds which fetch (docs/notes/architecture-layout.md §5.8, door 2): the
+  cells "retired while it ran" of two fetchers had never been measured. MEASURED here, on the code:
+  - *a deposit's sources*: a collection forgotten at the first source of a tick had its two sources still
+    due DOWNLOADED and then refused at the write ("no collection 'alice' is held"). Nothing landed; the
+    bytes moved. Now asked before each source (`sources.held`: no longer held);
+  - *history on request*: a collection forgotten after a question's versions were listed had the version
+    landed all the same, and `<root>/<name>/origin/history/…` STOOD AGAIN — the stray folder 2026-12-02's
+    forget found of the Met's fetch, through another fetcher. The request read the worker's stop alone;
+    its log line (`history._log`) and its registration (`discovery.register`) opened the collection's
+    manifest besides. Now the worker hands the request one stop per collection (`worker._history_stop`:
+    its pause, its retirement, the node's mode), asked before each version, the log and the registration.
+  ONE WAIT FOR ALL THREE. The morning's wait of a collection's retirement for the intake's unit
+  (`transport.wait_out`) is now a registry of its own, `app/at_work.py`, where the intake, a question's
+  fetch and a source's refresh each register their unit; `worker.retire_collection` waits for all of it
+  inside its bound and names what is still at work. And the order is fixed in one sentence there: ENTER,
+  THEN ASK. The retirement sets the stop and then waits; a unit that asked first and registered a moment
+  later began behind the wait's back — the morning's intake did exactly that (a check, then `working`),
+  a gap of microseconds I had left. Its fetching units now ask once at work (`transport.unit`), and its
+  two removal steps (a producer's withdrawal, a deprecated copy's expiry) are not begun for a collection
+  that is LEAVING (`transport.left`: the pause and the retirement) while a FROZEN one still applies them
+  (docs/notes/collection-freeze.md §1).
+  MY READING, stated as one: a pause or a retirement holds a question's fetch because the collection is
+  no longer the node's to write into, not because of any rule about readers. The freeze and
+  `acquire_enabled = false` are NOT read by a question's fetch, as before: that is the rule nobody wrote,
+  still the operator's (below).
+  NOT COUNTED on the node: whether either happened there. Both need a forget within a tick or within a
+  question's 90 s, of a deposit with due sources or of EUR-Lex with a history question in flight.
 - **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
   `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
   measurement, read against 07 §7.3 and the freeze note:
