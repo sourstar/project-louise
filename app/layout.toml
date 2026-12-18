@@ -158,7 +158,7 @@ no network, no pool."""
 members = [
     "verify", "plugins.base", "bundles.format", "bundles.keys",
     # the format modules still under hold/
-    "hold.codex", "hold.default_space", "hold.bundle", "hold.envelope",
+    "hold.codex", "hold.aspects", "hold.default_space", "hold.bundle", "hold.envelope",
     "hold.vectors", "hold.figures", "hold.attribution", "hold.reliability",
     "hold.read_set", "hold.update_state", "hold.rage_settings",
     "hold.object_check", "hold.lock", "hold.tsl", "hold.xmldsig",
