@@ -564,7 +564,7 @@ def _erase(collection, con, key: str) -> None:
     no rescan can take the deposit back in; the derived copies next; the
     rows after them, so a re-run still finds the deposit by its key; the
     directory last."""
-    from app import embeddings, fts
+    from app import fts, vector_removal
     from app.plugins.deposit import source as src
 
     from app import db
@@ -574,7 +574,9 @@ def _erase(collection, con, key: str) -> None:
     (d / src.SIDECAR).unlink(missing_ok=True)
     book_id = int(row["native_id"])
     fts.delete_book(row["lang"] or "und", book_id, collection)
-    embeddings.delete_book(book_id, collection, lock_con=con)
+    # its vectors by the one door (app/vector_removal.py): the marks it
+    # writes go with the row just below, and the order is the same
+    vector_removal.remove(con, collection, uids=[row["uid"]])
     con.execute("BEGIN IMMEDIATE")
     try:
         for table, column in _keyed_tables(con):

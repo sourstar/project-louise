@@ -116,6 +116,8 @@ members = [
     "parallel", "pool_progress", "parse_journal", "sched",
     # the model clients
     "httpc", "llm", "embeddings", "encoder_resolve", "encoder_use",
+    # the one way a document's vectors are removed (architecture-layout.md §5.8)
+    "vector_removal",
     "encoder_timeouts", "translate", "translate_slots", "run_check",
     "gate_twin", "verify.backend_gate",
     # the card, and what is loaded on it

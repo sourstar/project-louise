@@ -755,6 +755,60 @@ they are of two kinds:
   `db.node_lines`. The journal has no row on purpose: on a quiet node it
   is a finding.
 
+### Stage 3 — the doors (§5.8), on `layout`
+
+**Door 1. A document's vectors are removed in one place:
+`app/vector_removal.py` (engines).** `remove(con, collection, uids=…,
+chunk_ids=…)`.
+
+- *What was there.* Rows were deleted from twelve places in five modules,
+  and the marks that must change with them were written in five ways: the
+  worker in a CASE of its own, `louise dev unindexable` unconditionally,
+  share's withdraw after its delete, carry and refit before theirs and
+  again after, and discovery's retraction and `hold.identity` only half
+  (`embed_done`, never the version).
+- *What changes with the rows* — the manifest says four things about a
+  document's vectors, and the door moves all four: `embed_done`,
+  `embed_version`, the rows' provenance (`chunk_verification`, which only
+  carry removed), and the text hashes where every row goes
+  (`chunk_hashes`, 06 §6.3).
+- *The order: the mark never says more than the table holds.* Invariant
+  2's "a stage marks done only after its durable commit", read for a
+  removal: (1) not embedded and the provenance gone, committed; (2) the
+  rows, under the vector write lock; (3) the table asked what is left —
+  version 0 where nothing is, and `embed_done = 0` written again, which is
+  what makes step 1 safe beside a running worker (a document it embedded
+  between 1 and 2 lost those rows in 2). Each step is repeatable; a
+  caller stopped anywhere calls again. Called with a write transaction
+  open it refuses and touches nothing.
+- *Through it now:* the not-indexable withdraw and its four callers (the
+  worker, `dev unindexable`, discovery's retraction, `hold.identity`),
+  share's withdraw of a faulty bundle, the erasure of a deposit. The worker's and the command's own copies of the marks are
+  gone.
+- *The test* (`tests/test_vector_removal.py`, 14): the order seen from a
+  second connection while the delete runs, a delete that fails, a worker
+  that embeds in between, a document whose rows span two windows; and who
+  may delete — every call of a method named `delete` in `app/` that is
+  not a web route (12, in `embeddings` and four named modules), and every
+  call of `embeddings`' three deleters from outside it (11 in six
+  modules: the door, two REPLACE sites, the deleter share hands the door,
+  and the debt).
+- *The debt, named and only going down:* `hold/carry.py` (five calls and
+  two filters of its own: reconcile, recut, drop-producer, drop-rows,
+  `vectors check --drop`) and `hold/refit.py` (one). Both already write
+  the three steps in this order; carry's first step also clears a declined
+  document's mark, which the door keeps. They move in stage 4, with the
+  verbs.
+- *Not a removal, and not through it:* a writer's delete-then-insert of
+  rows it is about to write (invariant 2); the store removed whole
+  (`forget --kinds vectors`, one function already); the queues of work.
+- *Found on `main` by building it, fixed there on a branch of its own*
+  (`withdraw-leaves-nothing`): a retired document kept the version of
+  rows it no longer held, and read as holding an older version's vectors
+  when its origin listed it again; an archive or a bundle stayed credited
+  with vectors that were gone. `layout` holds the door; `main` gets the
+  same result written into the three paths.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

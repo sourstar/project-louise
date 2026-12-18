@@ -4868,10 +4868,11 @@ def cmd_dev_unindexable(a) -> int:
             return 0
         out = unindexable.withdraw(con, coll, a.uid)
         con.execute("BEGIN IMMEDIATE")
-        # its vectors are gone (withdraw, just above): no earlier version is
-        # held, so the version goes with the mark (app/embed_marks.py, "NOT HELD")
-        con.execute("UPDATE documents SET error=?, embed_done=0, embed_version=0, updated_at=? "
-                    "WHERE uid=?", (reason, int(time.time()), a.uid))
+        # its vectors are gone (withdraw, just above), and its marks say so:
+        # written by the one door (app/vector_removal.py), as the worker's
+        # own withdraw — a declined document (-1) kept as it was
+        con.execute("UPDATE documents SET error=?, updated_at=? WHERE uid=?",
+                    (reason, int(time.time()), a.uid))
         con.execute("COMMIT")
         db.log_event(con, "info", "unindexable", f"not indexable: {reason}", a.uid)
         _print({**out, "collection": name, "error": reason})
