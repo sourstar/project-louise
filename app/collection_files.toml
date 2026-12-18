@@ -1,0 +1,646 @@
+# WHAT LIES UNDER collections/<name>/ — every file and folder a collection's
+# own folder may hold, one row each (docs/07 §7.8, "The state directory";
+# docs/notes/architecture-layout.md §5.1).
+#
+# WHY. 07 §7.8 names five folders and seven things in `state/`. The code
+# writes about ninety kinds, and each whole-collection verb — forget, rename,
+# refit, re-create, carry, the pinned run, the shelf mover — keeps its own
+# list of the ones it knows (hold/pin_run.py's header is the fullest). A file
+# a verb's list forgets is left naming an id the collection no longer has, or
+# is deleted with a folder nobody knew it was in.
+#
+# A ROW.
+#   path    relative to the collection's folder. `<x>` is one varying piece of
+#           a name; a trailing `/` claims the folder and everything in it,
+#           except what a longer row claims.
+#   what    in plain words.
+#   writer  the module of app/ that owns it. Its source names the row's fixed
+#           name (tests/test_collection_files.py).
+#   kind    copy      part of the SHARD: what `share` serves (02 §2.6). The
+#                     only kind that travels.
+#           origin    the origin's own files (06 §6.2).
+#           state     this peer's authoritative state: lost, it is work lost.
+#           vectors   the vector tables: made again only by embedding.
+#           derived   made again from what else is held (invariant 6).
+#           journal   a verb's own marker: where it is, what it came from.
+#           lock      a lock file.
+#           log       a log.
+#           aside     what a verb set aside or took in and has not promoted.
+#   names   which identity the thing states or is keyed by: "id" (the
+#           collection_id), "space" (the space_id), both, or neither. A verb
+#           that changes that identity must rewrite it, re-key it, set it
+#           aside or refuse. CHECKED ONE WAY: a file found holding the
+#           collection's id or its space's must be in a row that says so.
+#   spec    where a document names it; absent where none does.
+#
+# THE CHECK. Every test that leaves a collection's folder behind has it
+# walked (tests/conftest.py): a path no row claims, and a file holding an id
+# its row does not name, fail the session, naming the test that wrote it.
+#     python -m app.collection_files <folder>      the same walk, read-only
+#
+# NOTHING READS THIS FILE BUT THE CHECK, yet. The verbs come onto it one at a
+# time (architecture-layout.md, stage 4): what each does with a row — keep,
+# move, set aside, re-key, delete — is added here when the verb reads it,
+# never before: a column nothing reads is one more list that drifts.
+
+# ---- the five folders ----------------------------------------------------------
+
+[[file]]
+path = "shard/codex.json"
+what = "the Codex: the collection's identity is the hash of this file less its descriptive block"
+writer = "hold.collection"
+kind = "copy"
+names = ["id", "space"]
+spec = "02 §2.6, 09 §9.3"
+
+[[file]]
+path = "shard/snapshots/"
+what = "the snapshots and, beside each, the sidecar of its signatures"
+writer = "hold.snapshot"
+kind = "copy"
+names = ["id"]
+spec = "02 §2.6, 09 §9.4"
+
+[[file]]
+path = "shard/records/"
+what = "the record parts, a folder per slice"
+writer = "hold.records"
+kind = "copy"
+names = []
+spec = "02 §2.6, 09 §9.5"
+
+[[file]]
+path = "shard/relations/"
+what = "the relations parts, written for this collection's own id"
+writer = "hold.records"
+kind = "copy"
+names = ["id"]
+spec = "02 §2.6, 09 §9.5"
+
+[[file]]
+path = "shard/figures/"
+what = "the figures containers: the plates the records name"
+writer = "hold.figures"
+kind = "copy"
+names = []
+spec = "02 §2.6, 09 §9.5"
+
+[[file]]
+path = "shard/calibration/"
+what = "the calibration member and its signature, named by the calibration set"
+writer = "hold.shard"
+kind = "copy"
+names = ["space"]
+spec = "09 §9.12"
+
+[[file]]
+path = "shard/validation.json"
+what = "the checks the Codex names, as the build wrote them"
+writer = "hold.records"
+kind = "copy"
+names = []
+spec = "02 §2.6"
+
+[[file]]
+path = "shard/LICENSE-TERMS"
+what = "the origin's terms, byte-exact (invariant 9)"
+writer = "hold.shard"
+kind = "copy"
+names = []
+spec = "09 §9.13"
+
+[[file]]
+path = "shard/LICENSE-TERMS-OWN"
+what = "a step-sister's own terms beside her source's"
+writer = "hold.shard"
+kind = "copy"
+names = []
+spec = "09 §9.13"
+
+[[file]]
+path = "shard/slicing/"
+what = "the slicing map the Codex names by its hash"
+writer = "hold.shard"
+kind = "copy"
+names = []
+spec = "02 §2.2"
+
+[[file]]
+path = "shard/seals/"
+what = "the origin's seals over its units, and the trust lists they were checked against"
+writer = "hold.shard"
+kind = "copy"
+names = ["id"]
+spec = "09 §9.13"
+
+[[file]]
+path = "shard/rage-settings/"
+what = "the measured settings of a card for this collection, signed by the node that measured them"
+writer = "hold.rage_settings"
+kind = "copy"
+names = ["id", "space"]
+
+[[file]]
+path = "shard/.replaced/"
+what = "the SHARD files of the Codex a refit replaced, set aside under the old id"
+writer = "hold.refit"
+kind = "aside"
+names = ["id"]
+
+[[file]]
+path = "shard/.discarded/"
+what = "a discarded snapshot and the parts only it named"
+writer = "hold.discard"
+kind = "aside"
+names = ["id"]
+
+[[file]]
+path = "index/"
+what = "the text index of the parts held, the catalogue and the facet values"
+writer = "text_index"
+kind = "derived"
+names = ["id", "space"]
+spec = "07 §7.8, 05 §5.7"
+
+[[file]]
+path = "lance/"
+what = "the vector tables search reads: the chunks' and, where the space embeds them, the figures'"
+writer = "embeddings"
+kind = "vectors"
+names = ["space"]
+spec = "07 §7.8, 09 §9.6"
+
+[[file]]
+path = "origin/"
+what = "the origin files the records are parsed from"
+writer = "collections"
+kind = "origin"
+names = []
+spec = "07 §7.8, 06 §6.2"
+
+# ---- state/: this peer's alone ---------------------------------------------------
+
+[[file]]
+path = "state/manifest.sqlite"
+what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues"
+writer = "db"
+kind = "state"
+names = ["id", "space"]
+spec = "07 §7.8"
+
+[[file]]
+path = "state/lock"
+what = "the collection's write lock"
+writer = "hold.lock"
+kind = "lock"
+names = []
+spec = "07 §7.7"
+
+[[file]]
+path = "state/figures.lock"
+what = "the lock of the figures stage, beside the write lock"
+writer = "hold.lock"
+kind = "lock"
+names = []
+
+[[file]]
+path = "state/acquire.lock"
+what = "the claim of the one process acquiring this collection's origin"
+writer = "acquire.claim"
+kind = "lock"
+names = []
+
+[[file]]
+path = "state/update.lock"
+what = "the claim of the one update under way"
+writer = "hold.update"
+kind = "lock"
+names = []
+
+[[file]]
+path = "state/ack.json"
+what = "the licence acknowledgement: when, and the sha256 of the terms (invariant 9)"
+writer = "licensing"
+kind = "state"
+names = ["id"]
+spec = "07 §7.8, 04 §4.4"
+
+[[file]]
+path = "state/origin-ack.json"
+what = "the operator's word that the origin check is acknowledged unchecked"
+writer = "copy_state"
+kind = "state"
+names = ["id"]
+spec = "03 §3.6"
+
+[[file]]
+path = "state/origin-check.json"
+what = "the note of an origin check that could not run"
+writer = "copy_state"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/attestations/"
+what = "this peer's own attestations, a folder per collection id"
+writer = "hold.check"
+kind = "state"
+names = ["id"]
+spec = "07 §7.8, 09 §9.8"
+
+[[file]]
+path = "state/calibration.json"
+what = "what the creation measured on its encoder: the statement of the run it calibrated with"
+writer = "louise"
+kind = "state"
+names = ["id", "space"]
+
+[[file]]
+path = "state/calibration/"
+what = "the gate's statements, one per role and run, and the ones a later gate set aside"
+writer = "hold.runs"
+kind = "state"
+names = ["id", "space"]
+spec = "03 §3.3"
+
+[[file]]
+path = "state/gate-batching.json"
+what = "the batch and concurrency the gate validated the run at"
+writer = "hold.runs"
+kind = "state"
+names = []
+
+[[file]]
+path = "state/gate-canary.json"
+what = "the gate's canary: the last answer it re-asked and when"
+writer = "hold.runs"
+kind = "state"
+names = []
+
+[[file]]
+path = "state/gate-parks.json"
+what = "the runs the gate parked, and why"
+writer = "hold.runs"
+kind = "state"
+names = []
+
+[[file]]
+path = "state/gate-carried.json"
+what = "the gate's verdicts carried from the collection this one was carried from"
+writer = "hold.runs"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/cpu-reference/"
+what = "the CPU reference vectors of the space's encoder over the calibration set"
+writer = "hold.cpu_reference"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/backend_baseline-<name>.json"
+what = "the baseline a backend's change of build is held to"
+writer = "verify.backend_gate"
+kind = "state"
+names = []
+
+[[file]]
+path = "state/<plugin>_scan_cursor.json"
+what = "how far the scan of the origin's files went"
+writer = "discovery"
+kind = "derived"
+names = []
+spec = "07 §7.8"
+
+[[file]]
+path = "state/<plugin>_scan_digests.json"
+what = "the digest of each origin file the scan read, so a change is judged by content"
+writer = "plugins.cursor"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/build/.codex.json"
+what = "the build area's claim: the Codex its parts are being built for"
+writer = "hold.records"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/build/"
+what = "the records build's area: its database, the parts not yet moved into the SHARD"
+writer = "hold.records"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/published/"
+what = "which snapshots this node published, and when"
+writer = "hold.cascade"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/woken.json"
+what = "the annotations cascade's note of the snapshot that last woke it"
+writer = "hold.cascade"
+kind = "state"
+names = []
+
+[[file]]
+path = "state/update.json"
+what = "the update under way: its step, its run, what it found"
+writer = "hold.update_state"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/update.mem.log"
+what = "the memory an update's child used, for the worker's cap"
+writer = "worker"
+kind = "log"
+names = []
+
+[[file]]
+path = "state/oom-holds.log"
+what = "the memory kills that hold this collection's passes until their cause is known"
+writer = "scheduled_checks"
+kind = "log"
+names = []
+
+[[file]]
+path = "state/scheduled-check.json"
+what = "the last scheduled check: when, which snapshot, what it found"
+writer = "scheduled_checks"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/scheduled-check.started.json"
+what = "a scheduled check under way"
+writer = "scheduled_checks"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/scheduled-check.stderr"
+what = "what the last scheduled check's process said"
+writer = "scheduled_checks"
+kind = "log"
+names = []
+
+[[file]]
+path = "state/text-index.json"
+what = "whose text index this collection reads: its own, or a sister's by her path"
+writer = "text_index"
+kind = "state"
+names = ["id"]
+spec = "07 §7.8"
+
+[[file]]
+path = "state/method.json"
+what = "the method an annotations collection's claims are derived by"
+writer = "hold.annotation_methods"
+kind = "state"
+names = ["id"]
+spec = "07 §7.8"
+
+[[file]]
+path = "state/figure-progress.json"
+what = "how far the figures stage has embedded"
+writer = "hold.figure_embed"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/frozen/"
+what = "while the collection is frozen, the newer snapshot its alignment is read against"
+writer = "share.frozen"
+kind = "state"
+names = ["id"]
+spec = "07 §7.8, 04 §4.3"
+
+# ---- state/: a verb's marker -------------------------------------------------------
+
+[[file]]
+path = "state/carry.json"
+what = "the carry's marker: which collection this one took its state from, and how far it got"
+writer = "hold.carry"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/line-carry.json"
+what = "the marker of record lines carried from another collection's parts"
+writer = "hold.line_carry"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/reconcile-content.sqlite"
+what = "a carry's working database: each document's content hash in the two snapshots"
+writer = "hold.carry"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/recreated-from.json"
+what = "the collection this one re-creates, kept until the swap"
+writer = "hold.recreate"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/refit.json"
+what = "a refit's journal: the old and the new id, the step reached"
+writer = "hold.refit"
+kind = "journal"
+names = ["id", "space"]
+
+[[file]]
+path = "state/refit-target.json"
+what = "on a collection that refers to a refitted one: the re-targeting under way"
+writer = "hold.refit"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/refit-family.json"
+what = "the marker of a weights refit, in every member of the family it moves"
+writer = "hold.refit"
+kind = "journal"
+names = ["id", "space"]
+
+[[file]]
+path = "state/.replaced/"
+what = "the state files of the Codex a refit replaced, set aside under the old id"
+writer = "hold.refit"
+kind = "aside"
+names = ["id", "space"]
+
+[[file]]
+path = "state/pin-run.json"
+what = "the pinned run's journal: the step reached"
+writer = "hold.pin_run"
+kind = "journal"
+names = ["id"]
+
+[[file]]
+path = "state/vectors-move.json"
+what = "a move of the vector tables between roots: where from, where to, the step reached"
+writer = "vector_place"
+kind = "journal"
+names = []
+
+[[file]]
+path = "state/vectors-move.journal"
+what = "the same move's journal of what was copied"
+writer = "vector_place"
+kind = "journal"
+names = []
+
+[[file]]
+path = "state/source-hashes.sqlite"
+what = "the working database of a vectors import: each source row's hash"
+writer = "vector_sources"
+kind = "derived"
+names = []
+
+# ---- state/: exchange ---------------------------------------------------------------
+
+[[file]]
+path = "state/bundles/"
+what = "the vector bundles produced here and accepted from peers, by space and part; the inbox"
+writer = "bundles.importer"
+kind = "state"
+names = ["id", "space"]
+spec = "07 §7.8, 09 §9.7"
+
+[[file]]
+path = "state/bundles.moved-<time>/"
+what = "the bundles folder as it was before it moved under BUNDLES_ROOT, for the operator to delete"
+writer = "hold.collection"
+kind = "aside"
+names = ["id", "space"]
+
+[[file]]
+path = "state/bundle-export-job<n>-<x>/"
+what = "the working folder of one bundle export job"
+writer = "jobs"
+kind = "aside"
+names = ["id", "space"]
+
+[[file]]
+path = "state/refused-bundles/"
+what = "the bundles a contribution refused, kept as evidence"
+writer = "share.contribute"
+kind = "aside"
+names = ["id", "space"]
+
+[[file]]
+path = "state/predecessors.json"
+what = "the Codexes whose contributions this collection admits as its own"
+writer = "share.contribute"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/predecessors.json.lock"
+what = "the lock of that file's writers"
+writer = "share.contribute"
+kind = "lock"
+names = []
+
+[[file]]
+path = "state/part-keys/"
+what = "per part, the keys its records name: a cache of the contribution check"
+writer = "share.contribute"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/share/"
+what = "what the seeder serves and counts: the torrents, the possession index, the bundle roots"
+writer = "share.seeder"
+kind = "derived"
+names = ["id", "space"]
+
+[[file]]
+path = "state/staging/"
+what = "what a fetch brought and has not promoted, and what it refused"
+writer = "share.fetch"
+kind = "aside"
+names = ["id", "space"]
+
+[[file]]
+path = "state/chain/"
+what = "the Codexes the held one comes from, fetched from a peer"
+writer = "share.fetch"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/patches/"
+what = "the patches between two versions of a part, cached for the peers that ask"
+writer = "share.messages"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/incoming/"
+what = "a deposit under way: the bytes received and not yet admitted"
+writer = "hold.deposit"
+kind = "aside"
+names = []
+
+[[file]]
+path = "state/anchor/"
+what = "a certifier's anchor, by collection id"
+writer = "hold.anchor"
+kind = "state"
+names = ["id"]
+
+[[file]]
+path = "state/pointer/"
+what = "a certifier's pointer to the snapshot it certified, by collection id"
+writer = "hold.certify"
+kind = "state"
+names = ["id"]
+
+# ---- state/: derived data kept here where no fast drive is named (invariant 6) ------
+
+[[file]]
+path = "state/edition-facts/"
+what = "per part, the edition facts a works answer reads"
+writer = "ask.works"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/figure-placement/"
+what = "per part, the chunk that places each figure"
+writer = "ask.figures"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/figure-preview/"
+what = "figures rendered for display: a view, never information held"
+writer = "ask.preview"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/gutenberg-editions-books/"
+what = "per part, the books an editions method groups"
+writer = "gutenberg_editions"
+kind = "derived"
+names = []
+
+[[file]]
+path = "state/wikipedia-archive-ids/"
+what = "the ids an imported archive covers, as arrays"
+writer = "plugins.wikipedia.archive"
+kind = "derived"
+names = []

@@ -637,6 +637,9 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "strict_encoder: load collection files as the node does — a file "
                    "naming no [encoder] is refused, never given the test encoder")
+    config.addinivalue_line(
+        "markers", "own_files(*patterns): files this test writes into a collection's folder itself, "
+                   "which no row of app/collection_files.toml claims (fnmatch, from the folder)")
 
 
 @pytest.fixture(autouse=True)
@@ -717,3 +720,78 @@ def _legal_tokenizer():
         tok.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
         wd.register(chunking_legal.NEMOTRON_TOKENIZER, tok)
     yield
+
+
+# ---- a collection's folder holds what the table says (app/collection_files.toml) ------------
+
+def _collection_folders(base: Path, depth: int = 6):
+    """Every `collections/<name>/` under a test's folder that holds one of a
+    collection's five folders. Found from the top, never by walking into
+    one: a corpus is not read to find it."""
+    FIVE = ("state", "shard", "index", "lance", "origin")
+    todo = [(Path(base), 0)]
+    while todo:
+        d, at = todo.pop()
+        try:
+            kids = [e for e in os.scandir(d) if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+        if d.name == "collections":
+            for e in sorted(kids, key=lambda e: e.name):
+                if any(os.path.lexists(os.path.join(e.path, f)) for f in FIVE):
+                    yield Path(e.path)
+            continue
+        if at < depth:
+            todo.extend((Path(e.path), at + 1) for e in kids)
+
+
+def _ids_of(folder: Path) -> dict[str, str]:
+    """The collection's id and its space's, from the Codex it holds; nothing
+    where it holds none that reads."""
+    try:
+        from app.hold import codex as cx
+        c = cx.loads((folder / "shard" / "codex.json").read_bytes())
+        return {"id": c.collection_id, "space": c.space_id}
+    except Exception:  # noqa: BLE001 — a test's broken Codex is that test's matter
+        return {}
+
+
+@pytest.fixture(autouse=True)
+def a_collection_s_folder_holds_what_the_table_says(request):
+    """EVERY TEST THAT LEAVES A COLLECTION'S FOLDER BEHIND HAS IT WALKED
+    (docs/notes/architecture-layout.md §5.1). A path no row of
+    app/collection_files.toml claims, and a file holding the collection's id
+    or its space's in a row that does not say so, fail the test at its end:
+    the table is what the whole-collection verbs will read, so a file it
+    does not know is a file a verb forgets.
+
+    A test that writes a file of its own into a collection's folder says so:
+        @pytest.mark.own_files("state/mystery.json", "shard/p*")
+    (`fnmatch` patterns, from the collection's folder).
+
+    Only what lies under the test's `tmp_path` is seen; tests/test_collection_files.py
+    holds the table itself."""
+    yield
+    base = getattr(request.node, "funcargs", {}).get("tmp_path")
+    if base is None:
+        return
+    from fnmatch import fnmatch
+
+    from app import collection_files as cf
+    own = [pat for m in request.node.iter_markers("own_files") for pat in m.args]
+    said: list[str] = []
+    for folder in _collection_folders(Path(base)):
+        at = folder.relative_to(base).as_posix()
+        for rel in cf.unclaimed(folder):
+            if not any(fnmatch(rel, pat) or fnmatch(rel.rstrip("/"), pat) for pat in own):
+                said.append(f"{at}/{rel}: no row claims it")
+        ids = _ids_of(folder)
+        for rel, which in (cf.misnamed(folder, ids) if ids else ()):
+            said.append(f"{at}/{rel}: holds the collection's {'id' if which == 'id' else 'space id'}, "
+                        f"and its row's `names` does not say so")
+    if said:
+        pytest.fail("app/collection_files.toml does not describe what this test left in a collection's "
+                    "folder (a new file needs a row; a test's own file needs "
+                    "@pytest.mark.own_files):\n  " + "\n  ".join(said[:20])
+                    + (f"\n  … and {len(said) - 20} more" if len(said) > 20 else ""), pytrace=False)
+
