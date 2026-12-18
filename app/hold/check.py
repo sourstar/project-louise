@@ -1850,6 +1850,9 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
               verified=verified)
     outcomes = []
     ctx = dataclasses.replace(ctx, log=say)
+    # the SEED, said first: a run whose report is never written (a kill, a
+    # stop) can still be run again on the very same sample (`--seed`)
+    say(f"{'seed':<13} {seed.hex()}")
     for c in want:
         began = time.monotonic()
         held = keep(c) if keep is not None else None
@@ -1882,9 +1885,27 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
                             f"{e}"[:400])
         o = dataclasses.replace(o, secs=time.monotonic() - began)
         say(f"{o.result.upper():<13} {o.check:<18} {o.why} ({_peaks()}; {o.secs:.0f} s)")
+        if o.result == FAIL:
+            # WHAT FAILED, SAID AS IT ENDS (2026-12-18): wikipedia-nemo's
+            # chunks failed "14 failing" in a run the kernel killed later,
+            # and the names were only in the JSON report it never wrote
+            named = _failures(o.detail)
+            if named:
+                say(f"{'':<13} {o.check:<18} failing: {', '.join(named[:FAILURES_SAID])}"
+                    + (f" and {len(named) - FAILURES_SAID} more" if len(named) > FAILURES_SAID else ""))
         outcomes.append(o)
     return Report(codex.collection_id, snapshot.snapshot_id, snapshot.hash,
                   tuple(outcomes))
+
+
+#: how many of a failing check's names its line says
+FAILURES_SAID = 40
+
+
+def _failures(detail: Any) -> list[str]:
+    """A failing outcome's names (its detail's `failed`), as strings."""
+    got = detail.get("failed") if isinstance(detail, dict) else None
+    return [str(x) for x in got] if isinstance(got, (list, tuple)) else []
 
 
 def _peaks() -> str:

@@ -1556,3 +1556,24 @@ def test_each_check_says_its_start_and_the_peak_on_its_line(checkable):
         < said.index(next(s for s in said if s.startswith("PASS") and " roots " in s))
     ends = [s for s in said if s.startswith(("PASS", "FAIL", "INCON"))]
     assert len(ends) == 2 and all("peak " in s and " GiB here" in s and s.endswith(" s)") for s in ends)
+
+
+def test_a_failing_check_names_its_failures_on_its_line_and_the_run_says_its_seed(checkable, monkeypatch):
+    """wikipedia-nemo, 2026-12-18: "FAIL chunks … 14 failing" in a run the
+    kernel killed later — the names were only in the JSON report it never
+    wrote, and the seed with them. Both are said as the run goes."""
+    root, snapshot, codex = checkable
+    from app import layers as layers_mod
+    real = layers_mod.chunks_for_document
+
+    def shifted(collection, row, sections, title=None):
+        return [dict(c, text=c["text"] + " ") for c in real(collection, row, sections, title=title)]
+    monkeypatch.setattr(layers_mod, "chunks_for_document", shifted)
+    said: list[str] = []
+    o = _run(root, codex, snapshot, ["chunks"], sample="1", log=said.append).outcome("chunks")
+    assert o.result == chk.FAIL and o.detail["failed"]
+    assert said[0].split() == ["seed", SEED.hex()], "the seed first: the same sample can be run again"
+    end = said.index(next(s for s in said if s.startswith("FAIL") and " chunks " in s))
+    assert said[end + 1].split()[:2] == ["chunks", "failing:"]
+    assert all(f in said[end + 1] for f in o.detail["failed"][:chk.FAILURES_SAID])
+    assert chk._failures({"failed": ["a"] * 50}) == ["a"] * 50 and chk._failures({"error": "x"}) == []
