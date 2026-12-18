@@ -520,3 +520,39 @@ def test_another_process_fetching_makes_the_pass_wait_not_fail(node, monkeypatch
     assert got.state == "waiting" and got.exit == update.EXIT_WAITING and got.step == "fetch", got.says
     assert "another process is fetching wikipedia now (8@1)" in got.says
     assert node.marker()["failure"] is None, "waiting is not failing"
+
+
+def test_the_old_run_stays_while_a_live_row_reads_it_and_its_pack_goes_whole_after(node, monkeypatch):
+    """2026-12-18: wikidata's old-run unlinked the 20261012 dump while every
+    row still read its lines, then tried the 99 GB pack beside it (a
+    directory: IsADirectoryError, which alone saved it)."""
+    from app import derived
+    node.publish(NEW, NEW_PAGES)
+    assert node.pass_().step == "old-run"
+    sn.sign_snapshot(node.root, "wikipedia", node.snapshot("2026-11"), KEY, now="2026-12-02T04:00:00Z")
+    old = node.corpus / "trwiki" / wiki_runs.FIRST
+    dump = next(p for p in old.iterdir() if p.is_file() and "multistream" in p.name)
+    pack_dir = old / derived.BESIDE / dump.name
+    (pack_dir / "chunks").mkdir(parents=True)
+    (pack_dir / "chunks" / "00000.parquet").write_bytes(b"x" * 10)
+    c = collections_mod.by_name("wikipedia")
+    con = db.connect(c)
+    try:
+        held = con.execute("SELECT uid, path FROM documents WHERE error IS NULL LIMIT 1").fetchone()
+        con.execute("UPDATE documents SET path=? WHERE uid=?", (f"{dump}|7", held[0]))
+        con.commit()
+    finally:
+        con.close()
+    got = node.pass_()
+    assert got.state == "waiting" and got.step == "old-run", got.says
+    assert f"still read run {wiki_runs.FIRST}" in got.says
+    assert dump.is_file() and pack_dir.is_dir(), "nothing of the old run goes while a row reads it"
+    con = db.connect(c)
+    try:
+        con.execute("UPDATE documents SET path=? WHERE uid=?", (held[1], held[0]))
+        con.commit()
+    finally:
+        con.close()
+    got = node.pass_()
+    assert got.state == "done", got.says
+    assert not old.exists(), "the run, and the pack derived from it, gone whole"
