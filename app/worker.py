@@ -1820,7 +1820,10 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float, on_end=None) ->
                 out.append(r)
                 if len(out) >= limit:
                     break
-        if out:
+        # a page with a few kept rows does not end the call: the round is
+        # filled to `limit` (operator, 2026-12-18: "no idle slowdowns"; one
+        # kept row in a page of 512 gave the card ONE document a round)
+        if out and (len(out) >= limit or not rows or time.monotonic() >= deadline):
             state = (int(out[0]["rid"]) - 1, True, None)
             break
         if not rows:                               # the end of the candidates
@@ -1887,16 +1890,19 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                 if leading.next_batch(collection):
                     with _lead_cursor_lock:
                         _lead_cursor.pop(key, None)
-                else:
-                    # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18:
-                    # "in p2p embedding there must be no idle slowdowns due to
-                    # not having a job ready"; "The performance of local vs p2p
-                    # embedding must be the same"): this peer's order is
-                    # exhausted, so the candidates left are in parts another
-                    # peer leads — embedding one twice costs less than an idle
-                    # card, and the first bundle accepted closes the part
-                    rows = con.execute(_BACKFILL_SQL.format(covered=""),
-                                       (config.MAX_RETRIES, -1, limit)).fetchall()
+            if len(rows) < limit:
+                # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18: "in
+                # p2p embedding there must be no idle slowdowns due to not
+                # having a job ready"; "The performance of local vs p2p
+                # embedding must be the same"): the round is filled from the
+                # head of the candidates, another peer's parts included — this
+                # peer's batch first, then what would otherwise leave the card
+                # waiting; a part embedded twice costs less than an idle card,
+                # and the first bundle accepted closes it
+                taken = {r["uid"] for r in rows}
+                head = con.execute(_BACKFILL_SQL.format(covered=""),
+                                   (config.MAX_RETRIES, -1, limit + len(taken))).fetchall()
+                rows = list(rows) + [r for r in head if r["uid"] not in taken][:limit - len(rows)]
         # THE VERSION WALK IS WINDOWED HERE TOO. Its prefix ends at
         # embed_done=1, which is EVERY embedded document, and `embed_version`
         # is then tested row by row — so with no archive this read the whole
