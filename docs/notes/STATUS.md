@@ -25,13 +25,13 @@ measured (published figures disagree).
   `state/node.sqlite`. Two readers still read the FIRST collection's manifest, each agreeing with its own
   test and neither with the writer:
   - `louise node show`'s last round read the `sched` lines there; the worker writes them to the node's
-    file (`_stats_publisher`). By the code it has shown the last round of 2026-11-28, or none, since.
-    Not read on the node yet.
+    file (`_stats_publisher`). On the node (München, 2026-12-18, e03cf7c): `"last_round": []`.
   - a question's trace (`query_trace._model_events`, `_last_event_of`) read the `models` lines there.
     One writer was left writing there too — the pins' (`model_pins._publish`: the pins, and through
     `node_event` the card's and the resident set's lines) — so the traces hold those. They lack what
     `model_load.publish` writes to the node's file: a cold start with how long it took, and a parked
-    model's return.
+    model's return. Counted by München over the trace files: 21 `cold start:` lines on 11-27, 10 and one
+    `parked:` on 11-28 (the last at 18:04:20Z), none on any day from 11-29 to 12-18.
   MY FIRST READING WAS WRONG and München's count corrected it (22 trace files, 821 lines, 2026-11-27 to
   12-18): I had written that the traces held the pins alone and no eviction. They hold the evictions and
   the parks, every day; the commit message of 02e7db9 says otherwise and is not to be believed. Now:
