@@ -797,9 +797,15 @@ def test_backfill_leaves_the_parts_another_peer_leads(tmp_path, monkeypatch):
     assert len(ids) >= 2
     _skipping(monkeypatch, {ids[0]})
     scope = _p2p(con)
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
-    assert picked == set(ids[1:]), "the peer's part is its to embed"
-    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, 100, c)} == set(ids[1:])
+    n = len(ids) - 1
+    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, n)]
+    assert set(picked) == set(ids[1:]), "this peer's parts first: a full round leaves the other's part"
+    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, n, c)} == set(ids[1:])
+    # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): a round this
+    # peer's parts cannot fill takes the other's part too, after its own
+    worker.reset_backfill_cursors()
+    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)]
+    assert set(picked) == set(ids) and picked[-1] == ids[0], "own parts first, then the rest"
 
 
 def test_all_local_embeds_every_part_whoever_leads_it(tmp_path, monkeypatch):
