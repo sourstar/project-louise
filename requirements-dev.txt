@@ -6,3 +6,9 @@
 grpcio==1.84.0
 protobuf==7.36.1
 grpcio-tools==1.84.0
+
+# THE LAYOUT'S CHECK (operator, 2026-12-18: "D plus import-linter"; docs/07
+# §7.4, tools/layout.py, tests/test_layout.py): the standard tool for which
+# module may import which, over the grimp import graph. It reads the source
+# and imports none of it. Nothing under app/ uses it.
+import-linter==2.18

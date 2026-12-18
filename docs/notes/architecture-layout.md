@@ -1,9 +1,11 @@
-# The layout of app/ — a proposal
+# The layout of app/
 
 *Architecture, 2026-12-18, measured on main 77aec6f. The operator: "Analyze
 the whole architecture and propose a consistent and robust layout also at
-the light of the recurring issues." This note is a PROPOSAL. Nothing in
-the code or in 01–09 changes until the operator chooses in §9.*
+the light of the recurring issues." §1 to §9 are the PROPOSAL as it was
+put. **DECIDED the same day** — the operator: "D plus import-linter, but
+not on the live node, I need it untouched until January". §10 is the
+decision, how it is carried out, and where the work stands.*
 
 ## 1. The finding
 
@@ -490,95 +492,100 @@ the documents as they stand.
 This replaces the hold-layer question of the same day: the three kinds
 of code it found in `hold` are layers 0, 2 and 3 of §4.
 
-## Appendix. The draft table
+## 10. The decision, and where the work stands
 
-The layer each module was counted in for §4's numbers. It is a draft:
-the table that stage 0 would commit is reviewed row by row first.
+**The operator, 2026-12-18: "D plus import-linter, but not on the live
+node, I need it untouched until January".** All seven stages, the flat
+modules moved into packages, import-linter as the tool.
 
-**0 format**
+**How "not on the live node" is kept.** München deploys `main`. Every
+commit of this work is on ONE branch, `layout`, which is not merged to
+`main` and not deployed before January — its tests and documents
+included, so that nothing about the node changes, not even what a session
+working on `main` is held to. `main` is merged INTO `layout` as it moves.
+The cost of that reading: until January the check binds nobody on `main`,
+so a session may add an upward import or a module with no row there, and
+each merge of `main` into `layout` has to give it a row or a debt entry.
+The landing itself is planned with München (dry runs on the node for the
+verbs of stage 4, a ZFS snapshot first, the order of the merges).
 
-- `bundles/`: format, keys
-- `hold/`: attribution, bundle, codex, default_space, envelope, figures,
-  lock, object_check, rage_settings, read_set, reliability, tsl,
-  update_state, vectors, xmldsig
-- `pack/`: manifest
-- `plugins/`: base
-- `verify/` (7 modules)
-- flat: bz2_blocks, chunking, chunking_legal, citations, container_pack,
-  credits, elision, embed_first, encoder_timeouts, entities, fdlimit,
-  file_copy, index_segments, issues, keyed_origin, layers, leg_depth,
-  live_counts, log_lines, lookahead, origin_missing, parse_journal,
-  plugin_io, process_exit, query_language, sched, single_flight, sizing,
-  speaker_texts, speech_numbers, stack_dump, stats, stemming, superseded,
-  work_dedup
+**The order inside the branch.** Checks and new modules that wrap what
+exists first; the large mechanical moves (helpers out of `louise.py`,
+the flat modules into packages, `worker.py`'s stages) last and by
+re-runnable script, just before the landing, because every one of them
+conflicts with whatever `main` changed meanwhile.
 
-**1 store**
+### Stage 0 — done on `layout`
 
-- `refs/`: store
-- `vega/`: store
-- flat: catalog, collection_lock, config, db, derived, disk_guard,
-  display_names, embed_marks, fetch_identity, figure_vectors, fts,
-  identity, lance_child, licensing, log_file, node_mode, node_profile,
-  node_state, platform_config, shelf, slice_scope, spaces, text_index,
-  unindexable, validity, vector_index, vector_parts, vector_place,
-  vector_rewrite, vector_sources
+- `app/layout.toml`, the table: 521 modules, each with one row, reviewed
+  row by row against its docstring and its importers.
+- `tools/layout.py` writes import-linter's contracts from it and runs
+  them (`python -m tools.layout`, 0.7 s); `tests/test_layout.py` fails a
+  build on a module with no row, an upward import, an import between
+  `share` and `ask`, and a debt entry that is gone. The same code is run
+  over a small package with each fault put in, so the check is known to
+  fail.
+- 07 §7.4 states the layers; the test reads the document against the
+  table. `import-linter==2.18` is in requirements-dev.txt only.
+- Corrected: `app/hold/__init__.py` (it named `hold.index` and
+  `hold.key`, which do not exist), `app/rage/__init__.py` (five parts of
+  eighteen; now all, and tested), `app/pack/__init__.py` (the retired
+  commands), scheduling.md §8's two paths.
 
-**2 engines**
+**The reviewed table against the draft of §4.** 51 rows moved. Under it,
+145 imports point upward and 15 cross between `share` and `ask` (the
+draft counted 186 upward, and 13 between the two).
 
-- `acquire/` (42 modules)
-- `hold/`: calibrate, cpu_reference, describer, embedder, figure_embed,
-  gate_answers, image_embedders, model_pass, origin_run, read_run,
-  read_stage, runs
-- `pack/` (7 modules)
-- `plugins/` (83 modules)
-- `rage/` (18 modules)
-- `refs/` (17 modules)
-- `transfer/` (5 modules)
-- `vega/` (11 modules)
-- flat: archive, backend, collection_file, collections, cpu_limit,
-  deadman, discovery, embed_select, embeddings, encoder_resolve,
-  encoder_use, gate_twin, gpu, gpu_busy, gpu_clock, gpu_governor,
-  gpu_level, gpu_memory, gpu_models, gpu_pmu, gpu_probe, httpc, idle_trim,
-  llm, localai_reclaimer, memory_trace, memory_yield, model_evict,
-  model_load, model_pins, model_use, oom_hold, own_unloads, parallel,
-  pool_progress, resident, run_check, transcribe, translate,
-  translate_slots, warmup
+| Layer | Modules |
+|---|---|
+| 6 surfaces | 10 |
+| 5 node | 13 |
+| 4 share / ask | 27 / 63 |
+| 3 hold | 82 |
+| 2 engines | 258 |
+| 1 store | 29 |
+| 0 format | 39 |
 
-**3 hold**
+| From → to | Imports |
+|---|---|
+| engines → hold | 52 |
+| hold → share | 26 |
+| store → engines | 21 |
+| engines → ask | 15 |
+| ask → share (sideways) | 14 |
+| hold → node, hold → ask | 5, 5 |
+| engines → node, engines → share | 4, 4 |
+| every other pair | 14 |
 
-- `bundles/` (10 modules)
-- `hold/`: admission, admit, anchor, annotation_methods, annotations,
-  annotations_delta, annotations_export, annotations_stream, calibration,
-  carry, cascade, cascade_keeper, certify, chain, check, claim_index,
-  collection, deposit, derived_check, discard, drift, equivalence, export,
-  fingerprint, forgery, forget, identity, integrity, land, line_carry,
-  node_key, pin_run, rechunk, records, records_fetch, recreate, refit,
-  relations, relocate, rename, revocation, reweigh, seals, seals_live,
-  seed, seeded_checks, shard, snapshot, sources, step_create,
-  superseded_repair, template, truncate, trust_file, update,
-  vectors_build, vectors_check, workflow
-- flat: build_check, copy_state, effective_config, gutenberg_editions,
-  record_source, shelf_mover, status, wiki_versions
+What moved, by kind: the pure functions only Ask calls went from format
+to `ask`; the round's own tools (`lookahead`, `sizing`, `origin_missing`)
+to `node`; `licensing`, `spaces`, `validity`, `slice_scope` from store to
+the engines, because each needs the plugin and the acquisition spec;
+`text_index`, `shelf`, `collection_lock`, `archive` to `hold`, because
+each is a state or a share between sisters; `refs`, `vega` and `pack`
+are whole packages in the engines; `verify/backend_gate` is an engine,
+`bundles/ledger` and `bundles/writer_lock` are store.
 
-**4 share, ask**
+### Left open by stage 0
 
-- `ask/` (21 modules)
-- `share/` (26 modules)
-- flat: ask_hold, ask_pdf, auth, cancel, chat_group, condense, fillers,
-  followups, gutenberg_data, gutenberg_titles, historical, language_plan,
-  localagi, openai_stores, plain_chat, query_service, query_trace,
-  question_card, question_chain, question_kind, reader, reading, relay,
-  retrieval, site_title, speaker, speaker_enrol, speech, summarize,
-  synthetic_voice, users, viewing, voice, voice_ping, voice_wake,
-  voiceprints, wikipedia_coverage, wikipedia_titles, work_kind
+- **The deploy gate does not carry import-linter.** The gate image is
+  built from requirements.txt alone, on purpose (STATUS, "Where the
+  roadmap stands"), so there the import tests are SKIPPED and only the
+  table's own tests run (every module has a row). At the landing the
+  gate needs one more step in the test image: `python -m tools.layout`.
+  It is a change to München's runbook, to be put with the landing plan.
+- **Four docstrings still cite architecture-v2.md for their design**
+  (`bundles`, `transfer`, `verify`, `plugins/base`). The file exists and
+  the sections resolve; each is re-pointed at 01–09 when its package is
+  moved.
+- **"The template" names two things** (collection-backend.md's and
+  collection-template.md's). A vocabulary question for the operator,
+  asked when stage 2 reaches the files table.
+- **Loops inside a layer** (75 modules in the engines, 39 in `hold`) are
+  not touched by a layers contract. An order among the engines is set
+  when the flat modules move.
 
-**5 node**
+## Appendix. The table
 
-- flat: dev_processes, health, jobs, node_init, node_show,
-  scheduled_checks, stage_progress, worker, worker_guard, working_state
-
-**6 surfaces**
-
-- `ask/`: api, mcp
-- `share/`: api
-- flat: api, api_commands, louise, web, web_main
+`app/layout.toml`. The draft that §4's numbers were counted with is in
+this note's first version (`git show 341f322:docs/notes/architecture-layout.md`).

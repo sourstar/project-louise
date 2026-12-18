@@ -86,6 +86,16 @@ server address, a protocol, a model name or a Codex field is a defect.
   `llama-amd-rx-9060-xt`, `tools/vega_repro_check.py`), measure the
   DEPLOYED flags and env, check that a doc's number was counted rather
   than inferred, and watch free space — measurement is a writer.
+- **ADDING A MODULE OR AN IMPORT — `app/layout.toml` FIRST** (operator,
+  2026-12-18: "D plus import-linter"; docs/07 §7.4,
+  docs/notes/architecture-layout.md). Every module under app/ has one row,
+  in one of seven layers, and a module imports its own layer and the
+  layers below it, inside a function as at the top of a file. A new module
+  gets its row in the same commit. An import that points upward is not
+  written: the function moves down, or the caller passes what is needed.
+  The table's debt only shrinks, and nothing is added to it without the
+  operator. `python -m tools.layout` checks it (import-linter, in the test
+  image; tests/test_layout.py).
 - Read the existing code in app/ for conventions before writing new modules.
 
 ## Invariants (violating any of these is a blocking bug)

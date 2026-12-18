@@ -1743,6 +1743,38 @@ member names and roots of 09 §9.16, which `records`, `snapshot`, `check`,
 `serve` and `fetch` all read) and is free to exist, but it never becomes
 the place a command's behaviour lives.
 
+**The layers** (*amended 2026-12-18*; operator, on
+docs/notes/architecture-layout.md: "D plus import-linter"). Every module
+under `app/` is in one of seven layers, and a module imports its own
+layer and the layers BELOW it — at the top of the file or inside a
+function:
+
+| | Layer | What it is |
+|---|---|---|
+| 6 | **surfaces** | The command tree, the HTTP routes, the pages, MCP. Each parses, calls one function below, and renders. |
+| 5 | **node** | The daemon: the rounds, the stages and maintainers, the job queue, health. It adds no operation of its own (§7.1). |
+| 4 | **share**, **ask** | `share` is a `hold` function plus a transport (§7.1); `ask` is retrieval, reading, chat and voice. They stand beside each other: neither imports the other. |
+| 3 | **hold** | Custody with no other peer involved: one module per noun, each verb a resumable change to one collection. |
+| 2 | **engines** | The machines that do one kind of work for any caller and know no command: `acquire` with `transfer`, `plugins`, RAGE (docs/notes/rage.md) with the model clients it feeds, `parallel`. |
+| 1 | **store** | A node's files (§7.8) and the only code that opens them: the manifest, the node database, the vector table, the lexical index, the derived caches, the configuration tiers. |
+| 0 | **format** | Every byte 09 fixes and the pure functions that make it, the plugin protocols, and the plain utilities that know nothing of a node. No file of a node, no model, no network, no pool. |
+
+`app/layout.toml` is the table, and every module has exactly one row in
+it. A package's row covers what is inside it; a module inside may have a
+row of its own: `hold` is custody, `hold/codex.py` is format, and
+`hold/embedder.py` is an engine — RAGE's model work, which rage.md §4
+moves into `app/rage` when its code is next changed. A layer is a row in
+the table before it is a directory: the modules directly under `app/`
+move into their packages as the last stage of that note.
+
+The check is import-linter's `layers` contract, generated from the table
+(`python -m tools.layout`, `tests/test_layout.py`). A new module with no
+row fails it, and so does a new import that points upward. The imports
+that broke the rule on the day it was written — 145 upward, and 15
+between `share` and `ask` — are listed in the table as a DEBT THAT ONLY
+SHRINKS: an entry whose import is gone must be deleted (the check fails
+on it), and none is added without the operator.
+
 `hold.records.build(collection, snapshot)` is what `louise hold records
 build` calls and nothing else; `share.contribute(collection)` builds the
 vectors of the parts this peer leads and announces them; `share

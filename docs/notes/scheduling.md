@@ -822,7 +822,7 @@ metadata too.
 | the publisher: finished led parts bundled and announced under "all p2p" | `app/worker.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
 | the shelf mover: offline folders to the archive root and back, in the background | `app/shelf_mover.py` (`beat`, `converge`, `_out`, `_in`), `app/shelf.py` (`move`, `abort`, `prune`), `app/worker.py` (the thread) |
 | the knobs | `app/config.py` (`WORKER_*`, `FTS_BATCH_*`, `RDF_BATCH_DOCS`, `GENESIS_*`, `PARSE_*`, `VECTOR_INDEX_*`) |
-| the history and the incidents | `docs/architecture-v2.md` §17 amendments 37, 38, 42, 45, 47–51; `docs/STATUS.md` |
+| the history and the incidents | `docs/notes/architecture-v2.md` §17 amendments 37, 38, 42, 45, 47–51; `docs/notes/STATUS.md` |
 
 ## 9. What happens when everything fires at once
 
