@@ -20,6 +20,16 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **A READING MODEL'S ANSWER IS ITS USE (`reading-use-counted`, on `translate-pooled-client`).** A
+  `[translate] reading` model (operator, 2026-10-12: a model per source language) answered and nobody
+  counted it: `translate._touch` writes TRANSLATE_MODEL's row alone, so the keeper read a model
+  translating a reader's Latin as idle since its load and chose it first when room was wanted — the
+  describer's omission of 2026-12-15, in the one caller left. `translate_reading` now calls
+  `model_use.touch` where the answer came; a request that failed counts nothing, the warm counts nothing.
+  Not measured on the node: whether a reading model is configured there is asked of München. Found by the
+  layout work's table of model calls (door 3: `use`, one of six rules). Tests:
+  `tests/test_translate_model.py` (two new).
+
 - **THE TRANSLATOR SENDS THROUGH THE PROCESS'S CLIENT (architecture, `translate-pooled-client`).** Every
   request of app/translate.py went out by `httpx.post`, which builds a whole client for one request and
   throws it away — a TLS context that parses the CA bundle, for an endpoint that speaks plain HTTP on the
