@@ -1624,6 +1624,10 @@ def _stated_snapshot(stated: str, current: str | None, codex, where: str) -> str
 def _warn_deprecated(path: Path, raw: dict) -> None:
     import sys
     for key in DEPRECATED_CODEX_KEYS:
+        if key == "genesis_archive" and raw.get(key) == "":
+            # the one statement the Codex cannot make: a credited archive
+            # whose vectors are not this space's (02 §2.7, amended 2026-12-18)
+            continue
         if key in raw and (str(path), key) not in _WARNED:
             _WARNED.add((str(path), key))
             print(f"[warn:config] {path}: `{key}` is not a key of 07 §7.8's "

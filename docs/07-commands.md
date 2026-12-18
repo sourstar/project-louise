@@ -110,7 +110,9 @@ louise hold
                  C's encoder side whole — encoder and engine, dim, dtype, ctx, cut, pooling, instructions, query
                  side, calibration set, reference and tolerance, carried, nothing embedded; her endpoint and model
                  C's file's; her manifest and text index S's, her manifest copied and her text index S's OWN, read where it lies (`state/text-index.json` names `S/index`; never copied nor hard-linked; it moves nothing, so no node stop: routed; the static share, 2026-11-27), one index identity, so she reads S's
-                 (docs/notes/sister-shared-index.md); her slices S's. gutenberg-nemo, 2026-11-27)
+                 (docs/notes/sister-shared-index.md); her slices S's. gutenberg-nemo, 2026-11-27). S's archive
+                 entries for the archives her layers' `archive:` rules read are hers too, for the coverage they
+                 give those rules, and her file says `genesis_archive = ""` (02 §2.7, amended 2026-12-18)
               new <plugin> --name N --sister-of S --truncate D [--dry-run]
                 (a TRUNCATED SISTER, 02 §2.7, added 2026-12-03, normattiva-nemo-1024: S's space at D dimensions,
                  `derivation` {from: S's space_id, kind: truncate, params: {keep: D}} (09 §9.3); her calibration
@@ -129,7 +131,21 @@ louise hold
                                                                        Every case keeps the new collection PAUSED from before her file exists until her gate has run
                                                                        (added 2026-11-08: legi's gate lost her writer to the worker), then resumes her, unless the operator
                                                                        had paused her; a worker already holding her writer is waited for, at most 600 s
-              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE | --reliability-of SISTER [--processes N] [--affected-max N] [--dry-run]
+              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE | --reliability-of SISTER | --archive-credits-of SISTER [--processes N] [--affected-max N] [--dry-run]
+                (--archive-credits-of, added 2026-12-18, the operator's choice A for wikipedia-nemo: "Give
+                 wikipedia-nemo the archive credit back"): SISTER's archive entries for the archives her own
+                 layers' `archive:` rules read, as `derive` keeps them for a sister in a new space (02 §2.7) —
+                 the same offline pass, no document reset and no part cut again (a credit is in no record byte),
+                 her identity replaced everywhere as below, her space_id unchanged. Refused where her layers are
+                 not SISTER's (chunker, rule, input) and where her credits name those archives already; where
+                 she holds a vector row (read from the table) or an entry of her own text index for a document
+                 the entry moves to another layer; and where any part of her latest snapshot she holds, re-cut
+                 by the new Codex (03 §3.2's chunks check, whole, in the pass's processes, the dry run too),
+                 fails its `chunks` or `chunks_root` — her stored cut must already be the one the entry
+                 decides, as a sister seeded from SISTER's snapshot holds it. A text
+                 index she reads is no refusal when the new Codex gives her its writer's identity (that is what
+                 the refit is for). Her file then states `genesis_archive = ""`: the archive's vectors are her
+                 sister's space's, and her node imports none of them
                 (--reliability-of, added 2026-12-12, the operator: "Use the same reliability index of the Met described";
                  keyed on the AUTHOR the same day, 09 §9.3): the entries of her descriptions' author (model and prompt)
                  that SISTER holds, byte for byte, re-keyed on the author where SISTER still keys them on her whole

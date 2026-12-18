@@ -88,6 +88,50 @@ _CODEX_VALUE_RE = re.compile(r'^([ \t]*codex[ \t]*=[ \t]*)("[^"\r\n]*"|\'[^\'\r\
                              re.MULTILINE)
 
 
+#: the `genesis_archive` line, as `_CODEX_VALUE_RE` reads the codex line
+_GENESIS_LINE_RE = re.compile(r'^[ \t]*genesis_archive[ \t]*=.*$', re.MULTILINE)
+
+
+def state_genesis(path: Path, archive: str) -> str:
+    """The file's `genesis_archive` stated as `archive` (`""`: none), the one
+    edit beside `recodex` that a refit makes (02 §2.7, amended 2026-12-18:
+    a sister given back the archive credit her layers read imports none of
+    its vectors, which are her sister's space's). As `recodex`: only that
+    line, before the first table — written in place of the one there, or
+    added after the `codex` line — every other byte kept; read back, it
+    must differ in `genesis_archive` alone, or nothing is written. Atomic,
+    repeatable. What was done, in words."""
+    text = path.read_bytes().decode("utf-8")
+    head_end = re.search(r'^\[', text, re.MULTILINE)
+    head, tail = (text[:head_end.start()], text[head_end.start():]) if head_end else (text, "")
+    before = tomllib.loads(text)
+    if before.get("genesis_archive") == archive:
+        return f"genesis_archive {archive!r} already"
+    found = _GENESIS_LINE_RE.findall(head)
+    eol = "\r\n" if "\r\n" in text else "\n"
+    line = f"genesis_archive = {_toml_scalar(archive)}"
+    if len(found) == 1:
+        out = _GENESIS_LINE_RE.sub(lambda m: line + ("\r" if m.group(0).endswith("\r") else ""), head,
+                                   count=1) + tail
+    elif not found and len(_CODEX_LINE_RE.findall(head)) == 1:
+        m = _CODEX_LINE_RE.search(head)
+        end = head.index("\n", m.end()) + 1 if "\n" in head[m.end():] else len(head)
+        out = head[:end] + ("" if head[:end].endswith("\n") else eol) + line + eol + head[end:] + tail
+    else:
+        raise SetRefused(f"{path}: its genesis_archive or codex is not on one line of its own before its "
+                         f"first table; nothing was written")
+    after = tomllib.loads(out)
+    if after.get("genesis_archive") != archive or \
+            {k: v for k, v in after.items() if k != "genesis_archive"} != \
+            {k: v for k, v in before.items() if k != "genesis_archive"}:
+        raise SetRefused(f"{path}: stating its genesis_archive would change more than that; nothing was "
+                         f"written")
+    tmp = path.with_suffix(".toml.tmp")
+    tmp.write_bytes(out.encode("utf-8"))
+    tmp.replace(path)
+    return f"genesis_archive {before.get('genesis_archive')!r} → {archive!r}"
+
+
 def recodex(path: Path, collection_id: str) -> str:
     """THE ONE EDIT OF A FILE'S `codex` (amendment A1l in place, 2026-11-27;
     app/hold/refit.py): the collection keeps its name and its file while its
