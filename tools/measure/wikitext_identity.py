@@ -88,6 +88,19 @@ def check(spans: list[tuple[str, int, int]], namespaces: tuple[str, ...] | None,
     live = types.SimpleNamespace(parse_all=functools.partial(wt.parse_all, tables=False),
                                  redirect_info=wt.redirect_info)
     from tools.measure import wikitext_reference as ref
+    # THE CODE BEFORE, UNPATCHED (München, 2026-12-18): wikitext.py rebinds
+    # mwparserfromhell's parse_anything in this process (mwp_imports), so the
+    # reference runs with the library's own put back, and the check compares
+    # the patch too
+    from app.plugins.wikipedia import mwp_imports
+
+    def unpatched(fn):
+        def run(text):
+            with mwp_imports.original():
+                return fn(text)
+        return run
+    ref = types.SimpleNamespace(parse_all=unpatched(ref.parse_all), redirect_info=unpatched(ref.redirect_info),
+                                is_redirect=ref.is_redirect)
     out = {"read": 0, "compared": 0, "parse_all": 0, "redirect_info": 0, "both_raised": 0,
            "chars": 0, "ref_s": 0.0, "live_s": 0.0, "differ": []}
     for k, (dump, start, end) in enumerate(spans):
