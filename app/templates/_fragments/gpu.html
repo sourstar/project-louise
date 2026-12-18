@@ -77,7 +77,7 @@
   <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded{% set npaged = cm.rows|selectattr('paged')|list|length %}{% if npaged %}, {{ npaged }} in RAM{% endif %}</summary>
   <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th><th>in RAM</th></tr>
     {% for r in cm.rows %}
-    <tr><td>{{ r.model }}</td>
+    <tr><td title="served as {{ r.model }}">{{ r.shown }}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
       <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td><td>{{ '%.1f'|format(d.share(r.vram)) }}%</td>
       <td>{% if r.paged %}{{ r.paged|size }}{% if r.parked %} <span class="note">parked</span>{% endif %}{% else %}<span class="note">—</span>{% endif %}</td></tr>
@@ -116,7 +116,7 @@
   <details class="more" id="paged-models-{{ d.pdev }}" data-keep-open><summary>models in RAM · {{ paged_rows|length }}</summary>
   <table><tr><th>model</th><th>used by</th><th>in RAM</th></tr>
     {% for r in paged_rows %}
-    <tr><td>{{ r.model }}{% if r.parked %} <span class="note">parked</span>{% endif %}</td>
+    <tr><td title="served as {{ r.model }}">{{ r.shown }}{% if r.parked %} <span class="note">parked</span>{% endif %}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
       <td>{{ r.paged|size }}</td></tr>
     {% endfor %}
@@ -148,7 +148,7 @@
   <details class="more" id="cpu-models" data-keep-open><summary>models · {{ cards.cpu|length }} loaded</summary>
   <table><tr><th>model</th><th>used by</th><th>backend</th></tr>
     {% for r in cards.cpu %}
-    <tr><td>{{ r.model }}</td>
+    <tr><td title="served as {{ r.model }}">{{ r.shown }}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
       <td class="note">{{ r.backend }}</td></tr>
     {% endfor %}
@@ -165,7 +165,7 @@
   <details class="more" id="unplaced-models" data-keep-open><summary>models · {{ cards.unplaced|length }} loaded</summary>
   <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th></tr>
     {% for r in cards.unplaced %}
-    <tr><td>{{ r.model }}</td>
+    <tr><td title="served as {{ r.model }}">{{ r.shown }}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
       <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td></tr>
     {% endfor %}
