@@ -130,58 +130,21 @@ def split_locator(locator: str) -> tuple[Path, int]:
 def previous_run_dump(dump: Path) -> Path | None:
     """The newest dated run before `dump`'s whose pack is complete, by name
     (the dump file itself may be gone: the update's old-run deletes it, a
-    pack can stay), or None."""
+    pack can stay), or None (RAGE's `gone.previous_run`)."""
+    from app.rage import gone
     m = _DUMP_RE.match(Path(dump).name)
-    entities_dir = Path(dump).parent.parent
-    if m is None or not entities_dir.is_dir():
+    if m is None:
         return None
-    for run in sorted((d.name for d in entities_dir.iterdir()
-                       if d.is_dir() and len(d.name) == 8 and d.name.isdigit() and d.name < m.group(1)),
-                      reverse=True):
+    entities_dir = Path(dump).parent.parent
+
+    def complete(run: str) -> Path | None:
         for z in ("bz2", "gz"):
             prev = entities_dir / run / f"wikidata-{run}-all.json.{z}"
             if (pack.read_meta(prev) or {}).get("complete"):
                 return prev
-    return None
-
-
-class _IdBitmap:
-    """A set of native ids as two bitmaps, items and properties
-    (ids.PROPERTY_BASE + n): one bit an id, grown as ids come."""
-
-    def __init__(self) -> None:
-        self._bits = {False: np.zeros(0, np.uint8), True: np.zeros(0, np.uint8)}
-
-    @staticmethod
-    def _split(nids: np.ndarray):
-        prop = nids >= ids.PROPERTY_BASE
-        return prop, np.where(prop, nids - ids.PROPERTY_BASE, nids)
-
-    def add(self, nids: np.ndarray) -> None:
-        prop, n = self._split(np.asarray(nids, dtype=np.int64))
-        for kind in (False, True):
-            got = n[prop == kind]
-            if not len(got):
-                continue
-            need = int(got.max()) // 8 + 1
-            bm = self._bits[kind]
-            if len(bm) < need:
-                bm = np.concatenate([bm, np.zeros(need - len(bm), np.uint8)])
-            np.bitwise_or.at(bm, got >> 3, (1 << (got & 7)).astype(np.uint8))
-            self._bits[kind] = bm
-
-    def has(self, nids: np.ndarray) -> np.ndarray:
-        prop, n = self._split(np.asarray(nids, dtype=np.int64))
-        out = np.zeros(len(n), dtype=bool)
-        for kind in (False, True):
-            sel = np.flatnonzero(prop == kind)
-            bm = self._bits[kind]
-            byte = n[sel] >> 3
-            inside = byte < len(bm)
-            hit = np.zeros(len(sel), dtype=bool)
-            hit[inside] = ((bm[byte[inside]] >> (n[sel][inside] & 7).astype(np.uint8)) & 1).astype(bool)
-            out[sel] = hit
-        return out
+        return None
+    run = gone.previous_run(entities_dir, m.group(1), lambda r: complete(r) is not None)
+    return None if run is None else complete(run)
 
 
 def find_dumps(corpus_root: Path, snapshot: str | None = None) -> list[Path]:
@@ -554,26 +517,22 @@ class WikidataSource:
         progress.flush()
 
     def _gone_since(self, dump: Path) -> Iterator[DocRef]:
-        """06 §6.1's DELETION SIGNAL for a dated-dump origin, as wikipedia's
-        (`WikipediaSource._gone_since`): every entity the run BEFORE this
-        one held (unpruned) and this run does not hold at all — deleted,
-        merged or redirected on Wikidata — as a `deleted` ref, reason
-        `withdrawn` (09 §9.4: "the origin no longer supplies it"). Until
+        """06 §6.1's DELETION SIGNAL (RAGE's, app/rage/gone.py): every entity
+        the run before held unpruned and this run does not hold at all —
+        deleted, merged or redirected on Wikidata — withdrawn. Until
         2026-12-18 wikidata had none: 29,459 entities 20261123 no longer
         lists stayed live rows on the 20261012 lines and went into the
-        2026-11 snapshot. The run before is the newest dated run older than
-        this one whose PACK is complete (its dump file may be gone, the
-        update's old-run took 20261012's); none: no signal. An entity this
-        run holds pruned is not signalled here (D1's rule, not the origin's).
-        This run's ids are held as a bitmap (an item's number, a property's
-        PROPERTY_BASE + n: ~18 MB for 140 M items), never as a list."""
+        2026-11 snapshot. The run before is read from its PACK (its dump file
+        may be gone). An entity this run holds pruned is not signalled here
+        (D1's rule, not the origin's)."""
+        from app.rage import gone
         prev = previous_run_dump(dump)
         if prev is None:
             return
         run = _DUMP_RE.match(dump.name).group(1)
         before = _DUMP_RE.match(prev.name).group(1)
         try:
-            held = _IdBitmap()
+            held = gone.IdBitmap((0, ids.PROPERTY_BASE))
             for path in pack.chunk_files(dump):
                 held.add(pack.native_ids(path))
             for path in pack.chunk_files(prev):
@@ -583,16 +542,11 @@ class WikidataSource:
                 index = t.column("index").to_numpy()
                 eids = t.column("id").to_pylist()
                 for k in np.flatnonzero(~held.has(nids) & ~pruned):
-                    yield DocRef(
-                        source_id=self.source_id, native_id=str(int(nids[k])),
-                        locator=f"{prev}{_LOCATOR_SEP}{int(index[k])}",
-                        error=f"withdrawn: wikidata's run {run} no longer holds {eids[k]} (its run {before} did)",
-                        deleted=True, extra={"reason": "withdrawn"})
+                    yield gone.withdrawn(self.source_id, str(int(nids[k])), f"{prev}{_LOCATOR_SEP}{int(index[k])}",
+                                         origin="wikidata", run=run, before=before, what=eids[k])
         except (OSError, ValueError, pack.PackError) as e:
             # a pack unreadable: nothing is withdrawn on its word
-            yield DocRef(source_id=self.source_id, native_id=prev.name, locator=str(prev), scope="container",
-                         error=(f"{prev.name}: the run before {run} could not be read for the entities it "
-                                f"held ({type(e).__name__}: {e}); none withdrawn")[:300])
+            yield gone.unreadable(self.source_id, prev.name, str(prev), run=run, units="entities", e=e)
 
     # ---- fetch / parse ----------------------------------------------------------------------
 

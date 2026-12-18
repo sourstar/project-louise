@@ -80,3 +80,15 @@ def recorded(mtime: int | None, now: int) -> int | None:
     """The mtime the manifest records for a ref looked at `now`: the stamp's
     own once settled, else NULL, so the next scan looks again."""
     return mtime if settled(mtime, now) else None
+
+
+def unstamped_move(ref, row) -> bool:
+    """THE GATE'S FOURTH WORD (2026-12-18): a ref that carries NO stamp and
+    names another locator than the row. Nothing says its bytes are the
+    row's, so the gate looks (app/discovery.py `_looks`). Wikidata's refs
+    carry no (mtime, size) and a dump the cursor never saw gives no `look`:
+    every entity of the 20261123 run read as relocated, its path moved and
+    its marks kept, never hashed — and the update built from the previous
+    run's lines."""
+    return (ref.mtime is None and ref.size is None and bool(row["path"])
+            and row["path"] != ref.locator)

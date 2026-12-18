@@ -124,8 +124,8 @@ def test_the_id_bitmap():
     import numpy as np
 
     from app.plugins.wikidata import ids
-    from app.plugins.wikidata.source import _IdBitmap
-    b = _IdBitmap()
+    from app.rage.gone import IdBitmap
+    b = IdBitmap((0, ids.PROPERTY_BASE))
     b.add(np.array([1, 9, 140_000_000, ids.PROPERTY_BASE + 31]))
     got = b.has(np.array([1, 2, 9, 140_000_000, 150_000_000, ids.PROPERTY_BASE + 31, ids.PROPERTY_BASE + 32]))
     assert got.tolist() == [True, False, True, True, False, True, False]
