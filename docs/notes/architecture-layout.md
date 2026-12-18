@@ -893,6 +893,75 @@ chunk_ids=…)`.
   (`app/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
   wait for the operator's word; `layout` holds them with the door.
 
+**Door 3. Who calls a model server, and which rules its call keeps, is
+one table: `app/model_calls.toml`.**
+
+- *What was there.* Six rules stand between Louise and a model server,
+  each written after an incident and each one function already: the pooled
+  client, the server's gate (or the node's claim), the request's level,
+  the warm before the request, room made where the card refused, the real
+  use counted. Fourteen kinds of request are sent from ten modules, and
+  each caller put the six together by hand. The omissions came one caller
+  at a time: the reranker's tokenizer called before its warm (10-27), the
+  describer loaded with no room made (11-30), its use never counted
+  (12-15), a plain chat past all of them (12-05).
+- *The table.* A request that is the node's work answers for every rule:
+  14 rows × 6 = 84 cells — 60 kept (each where its row says, in the
+  spelling it gives), 8 `not`, 5 `reading`, 11 `open`. The
+  node's own requests to a model (a warm, a ping: 7 functions) count no
+  use. The runner's and the wrapper's management API (37 functions) is
+  listed, so that every call is somebody's.
+- *The net.* Every function of `app/` that names an HTTP client, in a
+  module the bandwidth invariant exempts as a model-server caller — 64 in
+  29 modules, found by that invariant's own detector — belongs to exactly
+  one row. A new call fails the test until someone has answered the six
+  rules for it. This is what "a model server called from one place" is
+  here: not one `send()`, which would be a rewrite of the node's hottest
+  paths for fourteen protocols and three kinds of refusal, but one place
+  where each call answers.
+- *The one rule the client keeps itself: the level.* 09 §9.12 says every
+  request to a model endpoint carries `Louise-Level`; seven kinds sent
+  none (the describer, the five of the voice path, the reranker's
+  tokenizer). The pooled client now puts on its caller's level where the
+  caller named none (`httpc._level`, httpx's own `event_hooks`), read at
+  the send in the caller's thread. Advisory, as the spec says: no answer
+  depends on it. The same hook is the standard alternative for `pool` and
+  `use`, written down in the table's head with what it would take.
+- *The test* (`tests/test_model_calls.py`, 165): the net; every
+  cell answered once; a kept rule found where its row says; a pooled row
+  sent by no client of its own; the node's own requests counting no use;
+  the level put on and a caller's own level left alone; and the undecided
+  cells pinned by name, which only go down.
+- *What is not decided, counted.* 11 `open`:
+  - **the voice path** (8 cells): a sentence spoken, a clip's voice
+    activity, its transcription, the speaker's vector and a voice drawn
+    are sent with a bound that holds the model's load ("on a model that
+    may have to load first", five times), where the operator's rule is
+    "timeouts shall not include cold start" and a cold model is loaded
+    by the request itself with no room made — the keeper preloads them
+    and a reading pins them, which is why it is rare. A clip's voice
+    activity and its transcription make no room when the card refuses
+    them, where a sentence spoken does. A voice drawn is counted as
+    nobody's use;
+  - **the chat's client** (2): built for each answer. 35 ms measured off
+    the node; once an answer, which `httpc` calls the right use, but also
+    on a question's short calls. Not moved here: 56 test stand-ins of
+    `httpx.Client` would move with it;
+  - **the translator's tokenizer** (1): its probe may be the request that
+    loads the model.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  `translate-pooled-client`: every request of the translator, each
+  segment of a question's translation on its thread, built a whole HTTP
+  client and threw it away — the cost the pooled client was written
+  against in September, which the translator never moved onto (measured
+  off the node, the model's time modelled, `tools/measure/
+  client_per_request.py`: a client alone 35 ms; 40 segments on 7 threads
+  at 400 ms an answer 3,571 ms against 2,431 ms; on the node, owed).
+  `reading-use-counted`: a reading model's answer was the model's use to
+  nobody, and the node has one configured for Latin and Greek. Both wait
+  for the operator's word; `layout` holds them with the door, which is
+  why the table has 11 open cells and not 12.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

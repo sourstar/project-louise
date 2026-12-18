@@ -50,13 +50,33 @@ _lock = threading.Lock()
 _client: httpx.Client | None = None
 
 
+def _level(request: httpx.Request) -> None:
+    """THE REQUEST'S LEVEL, PUT ON HERE WHERE ITS CALLER NAMED NONE (09 §9.12,
+    07 §7.8: "every request a node makes to a model endpoint carries the
+    request header `Louise-Level`"). The encoder's, the reranker's, the
+    translator's and the chat's callers each read it themselves
+    (`dispatch.level_headers()`); the callers written after them — the
+    describer, the voice path, the reranker's tokenizer — sent none, one
+    omission a caller (app/model_calls.toml, the `level` column). Read at
+    the send, in the caller's own thread and context: the level is the
+    call's (app/llm.py `_stream`, #932). A caller on a pool thread, which
+    carries no level, still names its own and is left as it said.
+
+    ADVISORY, as the spec says: no answer depends on it. httpx's own
+    `event_hooks`, which is the client's standard place for it."""
+    from .rage import dispatch
+    if dispatch.LEVEL_HEADER not in request.headers:
+        request.headers.update(dispatch.level_headers())
+
+
 def client() -> httpx.Client:
     """The process's client, built on first use."""
     global _client
     if _client is None:
         with _lock:
             if _client is None:
-                _client = httpx.Client(limits=LIMITS, follow_redirects=False)
+                _client = httpx.Client(limits=LIMITS, follow_redirects=False,
+                                       event_hooks={"request": [_level]})
     return _client
 
 
