@@ -4,6 +4,7 @@ docs/notes/architecture-layout.md §5.1).
 
     rows()                  the table
     row_for("state/x.json") the row that claims a path, or None
+    at(folder, "state/x.json")  the path, refused where no row claims it
     walk(folder)            every path under a collection's folder with its row
     unclaimed(folder)       the paths no row claims
     misnamed(folder, ids)   the files holding an id their row does not name
@@ -93,6 +94,18 @@ def row_for(rel: str) -> Row | None:
         if r.regex.fullmatch(rel) and (best is None or len(r.path) > len(best.path)):
             best = r
     return best
+
+
+def at(folder: Path | str, rel: str) -> Path:
+    """`folder/rel`, for a path a row claims: how NEW code names a file of a
+    collection, so that what it writes has its row before it has a caller.
+    A path no row claims is refused by name. (The 311 places that join
+    `"state" / …` by hand today are counted in tests/test_collection_files.py;
+    the count only goes down.)"""
+    if row_for(rel) is None:
+        raise KeyError(f"{rel}: no row of app/collection_files.toml claims it — a file of a collection "
+                       f"gets its row first")
+    return Path(folder) / rel
 
 
 @lru_cache(maxsize=None)

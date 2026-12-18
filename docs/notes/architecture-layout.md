@@ -699,6 +699,12 @@ Three nets hold it, because each misses what another catches:
   in `<LOUISE_ROOT>/state/`. The code names nineteen
   (`THE_NODE_S_OWN` in the test). Outside this table, which is of a
   collection's folder; a row for each when a verb needs one.
+- *Paths joined by hand: a count that only goes down (§6).* New code
+  names a file with `collection_files.at(folder, "state/x.json")`, which
+  refuses a path that has no row. The joins written before it are 311
+  places in 88 modules (§3 said 258 in 89, by a looser count of
+  literals); the test holds the two numbers and asks for them to be
+  lowered when they fall.
 - *For the landing.* `python -m app.collection_files <folder> …` is the
   same walk, read-only: run over the node's collections before anything
   else lands, it names what the node holds that no test ever made.

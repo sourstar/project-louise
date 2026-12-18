@@ -170,6 +170,41 @@ def test_every_cache_of_a_part_is_a_row():
         assert row is not None and row.kind == "derived", f"state/{kind}/: a part cache with no derived row"
 
 
+# ---- paths joined by hand: a count that only goes down -------------------------------------
+
+#: a collection's folder joined to one of its five by a literal:
+#: `d / "state" / …`, `"shard/codex.json"`
+_BY_HAND = re.compile(r'''/\s*["'](?:state|shard|index|lance|origin)["']|["'](?:state|shard)/[A-Za-z0-9_.\-/]+["']''')
+#: 2026-12-18: 311 places in 88 modules (architecture-layout.md §3 counted 258
+#: with a looser pattern, and the same 89 modules)
+PLACES_BY_HAND, MODULES_BY_HAND = 311, 88
+
+
+def test_the_places_that_join_a_collection_s_folder_by_hand_only_go_down():
+    """New code asks `collection_files.at(folder, "state/x.json")`, which
+    refuses a path with no row. The joins written before it are a debt: the
+    two numbers are lowered as the verbs come onto the table (stage 4) and
+    never raised."""
+    places, modules = 0, 0
+    for py in sorted(APP.rglob("*.py")):
+        if py.name == "collection_files.py":
+            continue                       # its examples
+        n = len(_BY_HAND.findall(py.read_text(encoding="utf-8")))
+        places, modules = places + n, modules + bool(n)
+    assert places <= PLACES_BY_HAND and modules <= MODULES_BY_HAND, (
+        f"{places} places in {modules} modules join a collection's folder by hand "
+        f"({PLACES_BY_HAND} in {MODULES_BY_HAND} allowed): name the file with collection_files.at()")
+    assert (places, modules) == (PLACES_BY_HAND, MODULES_BY_HAND), (
+        f"fewer now ({places} in {modules}): lower PLACES_BY_HAND and MODULES_BY_HAND to hold the gain")
+
+
+def test_new_code_names_a_file_through_the_table(tmp_path):
+    assert cf.at(tmp_path, "state/ack.json") == tmp_path / "state" / "ack.json"
+    assert cf.at(tmp_path, "state/attestations/ab/roots.json").name == "roots.json"
+    with pytest.raises(KeyError, match="gets its row first"):
+        cf.at(tmp_path, "state/brand-new.json")
+
+
 # ---- what the verbs' own lists say ---------------------------------------------------------
 
 def test_the_table_knows_every_file_the_verbs_know_names_the_id():
