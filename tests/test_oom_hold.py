@@ -496,3 +496,85 @@ def test_a_broken_pool_without_a_kill_is_still_a_crash(tmp_path, monkeypatch):
     monkeypatch.setattr(louise, "_run_releasing", lambda a: (_ for _ in ()).throw(BrokenProcessPool("x")))
     with pytest.raises(BrokenProcessPool):
         louise.main(["node", "show"])
+
+
+# ---- A KILL ITS OWNER HOLDS ITSELF (2026-12-18: wikipedia-nemo's scheduled check,
+# killed at 18.8 GiB, and the worker's watcher stopped every stage for 14 min) ----
+
+def _sampled(*procs: dict) -> None:
+    oom_hold._sample.clear()
+    oom_hold._sample.update({"at": "2026-12-18T03:15:30Z", "processes": list(procs)})
+
+
+CHECK = {"pid": 279, "sid": 279, "ppid": 1, "rss_anon": 18_996 * 2 ** 20, "comm": "python", "oom_score_adj": 500}
+CHECK_CHILD = {"pid": 280, "sid": 279, "ppid": 279, "rss_anon": 400 * 2 ** 20, "comm": "louise-parse"}
+WORKER_CHILD = {"pid": 300, "sid": 1, "ppid": 7, "rss_anon": 2 * 2 ** 30, "comm": "louise-parse"}
+
+
+def test_a_kill_its_owner_holds_leaves_the_worker_running_and_the_next_kill_is_read(tmp_path, monkeypatch, capsys):
+    cg = _cgroup(tmp_path, kills=2)
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
+    seen: list[tuple[int, int]] = []
+    oom_hold.on_kill(lambda b, a: seen.append((b, a)))
+    assert oom_hold.baseline() == 2
+    oom_hold.own(279, "wikipedia-nemo's scheduled check", exit_of=lambda: -9)
+    _sampled(CHECK, CHECK_CHILD, WORKER_CHILD)
+    monkeypatch.setattr(oom_hold, "processes", lambda cgroup=None: [WORKER_CHILD])
+    _cgroup(tmp_path, kills=3)
+    assert oom_hold.killed() is None and seen == [], "the check's kill is not the worker's"
+    assert oom_hold.held() is None and oom_hold.baseline() == 3, "no hold; the baseline moves past it"
+    owned = oom_hold.owned_kills()
+    assert len(owned) == 1 and owned[0]["owner"] == "wikipedia-nemo's scheduled check"
+    assert owned[0]["killed"]["pid"] == 279 and owned[0]["oom_kill"] == [2, 3]
+    assert _log()[-1]["owned_kill"]["owner"] == "wikipedia-nemo's scheduled check", "kept in the hold log"
+    err = capsys.readouterr().err
+    assert "[oom] the kernel killed wikipedia-nemo's scheduled check for memory" in err
+    assert "pid 279" in err and "the worker goes on" in err
+    # the NEXT kill, of the worker's own child, is the worker's as before
+    _sampled(WORKER_CHILD)
+    monkeypatch.setattr(oom_hold, "processes", lambda cgroup=None: [])
+    _cgroup(tmp_path, kills=4)
+    assert oom_hold.killed() == (3, 4) and seen == [(3, 4)]
+    assert oom_hold.victim_seen()["pid"] == 300
+
+
+def test_whose_kill_is_read_from_the_session_and_the_parent_and_doubt_is_the_workers():
+    oom_hold.own(279, "wikipedia-nemo's scheduled check", exit_of=lambda: None)
+    oom_hold.own(900, "wikidata's update pass", exit_of=lambda: -9)
+
+    def v(p: dict, **kw) -> dict:
+        return oom_hold.victim({"processes_before": {"processes": [p]}, "processes_now": [], **kw})
+    assert oom_hold.owner_of(v(CHECK), [CHECK], 1) == "wikipedia-nemo's scheduled check", "its own process"
+    assert oom_hold.owner_of(v(CHECK_CHILD), [CHECK_CHILD], 1) == "wikipedia-nemo's scheduled check", \
+        "a child of its pool, in its session"
+    pass_child = {"pid": 901, "sid": 1, "ppid": 900, "rss_anon": 2 ** 30}
+    assert oom_hold.owner_of(v(pass_child), [pass_child], 1) == "wikidata's update pass", "a child of the pass"
+    assert oom_hold.owner_of(v(WORKER_CHILD), [WORKER_CHILD], 1) is None, "the worker's own child"
+    assert oom_hold.owner_of(None, [], 1) is None, "nothing read: the worker's"
+    # several kills at once, and one of the processes gone is the worker's
+    assert oom_hold.owner_of(v(CHECK), [CHECK, WORKER_CHILD], 2) is None
+    assert oom_hold.owner_of(v(CHECK), [CHECK, CHECK_CHILD], 2) == "wikipedia-nemo's scheduled check"
+    # the owner's own process ended another way
+    oom_hold.own(279, "wikipedia-nemo's scheduled check", exit_of=lambda: 0)
+    assert oom_hold.owner_of(v(CHECK), [CHECK], 1) is None
+    # a part of the worker's own ended by SIGKILL is certain, and the worker's
+    certain = oom_hold.victim({"in_flight": [{"pid": 4242, "exitcode": -9, "bytes": 1}],
+                               "processes_before": {"processes": [CHECK]}, "processes_now": []})
+    assert certain["certain"] and oom_hold.owner_of(certain, [CHECK], 1) is None
+
+
+def test_an_owner_outlives_its_process_by_the_grace_then_is_forgotten():
+    oom_hold.own(279, "x's scheduled check")
+    oom_hold.disown(279, now=1000.0)
+    assert oom_hold.owner_of({"pid": 279}, [], 1) == "x's scheduled check", "the watcher reads 5 s late"
+    oom_hold.disown(1, now=1000.0 + oom_hold.OWNED_GRACE_S + 1)
+    assert oom_hold.owner_of({"pid": 279}, [], 1) is None
+
+
+def test_a_sample_says_each_process_s_session_and_parent(tmp_path):
+    import os
+    cg = tmp_path / "cg"
+    cg.mkdir()
+    (cg / "cgroup.procs").write_text(f"{os.getpid()}\n")
+    me = oom_hold.processes(str(cg))
+    assert me[0]["pid"] == os.getpid() and me[0]["sid"] == os.getsid(0) and me[0]["ppid"] == os.getppid()

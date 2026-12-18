@@ -5256,8 +5256,27 @@ def cmd_embedder_tree_diff(a) -> int:
 def cmd_node_release_oom(a) -> int:
     """`node release-oom --cause TEXT | --diagnostic TEXT` (07 §7.3): the
     worker's OOM hold lifted, naming which (app/oom_hold.py); its guard
-    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force."""
+    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force.
+    With `--check NAME`: that collection's scheduled check, held after the
+    kernel killed it for memory (app/scheduled_checks.py `release`); it runs
+    again at the worker's next beat."""
     from app import oom_hold
+    if getattr(a, "check", None):
+        from app import collections as collections_mod, scheduled_checks
+        try:
+            out = scheduled_checks.release(collections_mod.louise_root() / "collections", a.check,
+                                           cause=a.cause, diagnostic=a.diagnostic)
+        except ValueError as e:
+            print(f"louise node release-oom: {e}", file=sys.stderr)
+            return 2
+        if out is None:
+            print(f"louise node release-oom: {a.check}: its scheduled check is not held for memory",
+                  file=sys.stderr)
+            return 2
+        _print({"collection": a.check, "released": out["released"],
+                "says": "its scheduled check runs again at the worker's next beat, admitted at the default "
+                        "until it measures its own peak"})
+        return 0
     try:
         out = oom_hold.release(cause=a.cause, diagnostic=a.diagnostic)
     except ValueError as e:
@@ -9716,6 +9735,9 @@ def build_parser() -> argparse.ArgumentParser:
     rel = p.add_mutually_exclusive_group(required=True)
     rel.add_argument("--cause", default=None, help="what it was processing and its measured peak, in words")
     rel.add_argument("--diagnostic", default=None, help="what was added that will name it the next time")
+    p.add_argument("--check", default=None, metavar="COLLECTION",
+                   help="lift the hold on this collection's scheduled check instead (the kernel killed it "
+                        "for memory; the worker went on)")
     p.set_defaults(fn=cmd_node_release_oom)
     p = nverbs.add_parser("resume", help="the node — back to what its mode runs — or one collection")
     p.add_argument("collection", nargs="?", default=None)

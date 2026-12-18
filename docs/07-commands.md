@@ -582,7 +582,7 @@ louise node
   checkpoint watch [--after 2h] [--dry-run] [--json]                   the watchdog's one check: no beat for --after and past any declared step -> the dev units on stdout one a line (or
                                                                        JSON) and the restore; exit 0 nothing to do, 10 restored, 11 expired under --dry-run, 1 the restore failed in part
   health [<collection>] [--errors]                                     every stage's state per collection; exit 1 when a stage has work it cannot start (added 2026-10-08)
-  release-oom --cause TEXT | --diagnostic TEXT                         lift the OOM HOLD (operator, 2026-11-19: "the very first time a worker is killed because of OOM, it is
+  release-oom --cause TEXT | --diagnostic TEXT [--check COLLECTION]   lift the OOM HOLD (operator, 2026-11-19: "the very first time a worker is killed because of OOM, it is
                                                                        not relauched until the cause has been determined or diagnostics has been added"): the first time
                                                                        the kernel kills for memory in the worker's cgroup — the worker, a parse-pool child, any process in
                                                                        it — state/oom-hold.json is written with what it was doing (the worker's last lines, the parts in
@@ -591,7 +591,11 @@ louise node
                                                                        it first. --cause names what was determined, --diagnostic what was added that names it the next
                                                                        time, one of them in words; both kept in state/oom-holds.jsonl; exit 2 with none in force. An
                                                                        operator pass has its own beside its supervisor's hold file: `deploy/release-oom.sh <name>
-                                                                       --cause|--diagnostic` (added 2026-11-19)
+                                                                       --cause|--diagnostic` (added 2026-11-19). A kill of a process the worker runs as a child of its
+                                                                       own and holds itself — a scheduled check (its session), an update pass (it and its children) —
+                                                                       is that owner's: the worker writes no hold and goes on, the line `[oom] … its owner holds it`
+                                                                       kept in state/oom-holds.jsonl. The check is then held (`hold collection show` says it) until
+                                                                       --check COLLECTION with --cause or --diagnostic, kept in its state/oom-holds.log (2026-12-18)
   speech show                                                          the Ask page's voice: the speech models as the node resolves them (platform.toml `[speech]`, §7.8),
                                                                        the model server they run on, what the page offers and why not, whether the server lists each
                                                                        model (`GET /v1/models`) (added 2026-11-07, operator)

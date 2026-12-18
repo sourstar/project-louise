@@ -561,3 +561,114 @@ def test_an_annotations_collection_is_checked_like_any_other(isolated_config, mo
     assert ran == ["articles", "gutenberg"], "by name, one a turn, the annotations collection among them"
     assert sc.last(root, "articles")["snapshot_id"] == "2026-09"
     assert "--origin-else" not in sc.argv_for(articles)
+
+
+def test_the_check_is_the_kernels_first_choice_when_the_cgroup_fills(tmp_path):
+    """2026-12-18: wikipedia-nemo's check took the worker's cgroup to 24.0 of
+    24 GiB. The check and its pool's children carry oom_score_adj 500, so
+    the kernel kills the check, never the worker, for a check's climb."""
+    import os
+    import sys
+    if not os.path.exists("/proc/self/oom_score_adj"):
+        pytest.skip("no /proc/self/oom_score_adj here")
+    own = int(open("/proc/self/oom_score_adj").read())
+    if own > sc.CHECK_OOM_SCORE_ADJ:
+        pytest.skip("this test process already scores higher")
+    probe = ("import json, subprocess, sys; "
+             "me = int(open('/proc/self/oom_score_adj').read()); "
+             "kid = int(subprocess.run([sys.executable, '-c', "
+             "\"print(open('/proc/self/oom_score_adj').read())\"], "
+             "capture_output=True, text=True).stdout); "
+             "print(json.dumps({'me': me, 'child': kid}))")
+    got = sc.run_one(None, stop=lambda: False, argv=[sys.executable, "-c", probe], log_dir=tmp_path)
+    assert got["outcome"] == "pass", got
+    assert got["report"] == {"me": sc.CHECK_OOM_SCORE_ADJ, "child": sc.CHECK_OOM_SCORE_ADJ}
+    assert int(open("/proc/self/oom_score_adj").read()) == own, "the worker's own is untouched"
+
+
+# ---- A CHECK THE KERNEL KILLED FOR MEMORY (2026-12-18: wikipedia-nemo's, 18.8 GiB) ----
+
+@posix_only
+def test_a_check_killed_for_memory_is_held_and_the_worker_goes_on(tmp_path, monkeypatch):
+    """The kernel kills the check: the cgroup's oom_kill rises and the check
+    ends by SIGKILL. The worker's watcher reads it as the check's own — no
+    worker hold — and the record says MEMORY_KILLED with the counter."""
+    import threading
+    from app import oom_hold
+    cg = tmp_path / "cg"
+    cg.mkdir()
+    (cg / "memory.events").write_text("oom 0\noom_kill 0\n")
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
+    held: list = []
+    oom_hold.on_kill(lambda b, a: held.append((b, a)))
+    assert oom_hold.baseline() == 0
+    pidfile, go = tmp_path / "check.pid", tmp_path / "go"
+    argv = _script(tmp_path, "check", "import os, signal, time\n"
+                                      f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+                                      f"while not os.path.exists({str(go)!r}): time.sleep(0.02)\n"
+                                      f"open({str(cg / 'memory.events')!r}, 'w').write('oom 1\\noom_kill 1\\n')\n"
+                                      "os.kill(os.getpid(), signal.SIGKILL)\n")
+
+    def watcher() -> None:          # the worker's 5 s sample, with the check in it
+        assert _until(pidfile.exists)
+        (cg / "cgroup.procs").write_text(pidfile.read_text())
+        oom_hold._sample.update({"at": "now", "processes": oom_hold.processes(str(cg))})
+        go.touch()
+    t = threading.Thread(target=watcher)
+    t.start()
+    got = sc.run_one(SimpleNamespace(name="wikipedia-nemo"), stop=lambda: False, argv=argv, log_dir=tmp_path)
+    t.join()
+    pid = int(pidfile.read_text())
+    assert got["outcome"] == sc.MEMORY_KILLED and got["exit"] == -signal.SIGKILL and got["oom_kill"] == [0, 1]
+    assert held == [] and oom_hold.held() is None, "the worker writes no hold and goes on"
+    assert [k["owner"] for k in oom_hold.owned_kills()] == ["wikipedia-nemo's scheduled check"]
+    assert oom_hold.owned_kills()[0]["killed"]["sid"] == pid
+    assert oom_hold.baseline() == 1, "the next kill is read again"
+
+
+def test_a_check_ended_by_sigkill_that_no_stop_sent_is_a_memory_kill(tmp_path):
+    argv = _script(tmp_path, "die", "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n")
+    got = sc.run_one(SimpleNamespace(name="c"), stop=lambda: False, argv=argv, log_dir=tmp_path)
+    assert got["outcome"] == sc.MEMORY_KILLED and "oom_kill" not in got, "no counter reads here"
+    argv = _script(tmp_path, "fails", "raise SystemExit(1)\n")
+    assert sc.run_one(SimpleNamespace(name="c"), stop=lambda: False, argv=argv, log_dir=tmp_path)["outcome"] == "fail"
+
+
+def test_a_held_check_waits_for_its_release_whatever_the_snapshot(isolated_config, monkeypatch, tmp_path, capsys):
+    from app import louise
+    root = _running_with_a_snapshot(monkeypatch)
+    monthly = SimpleNamespace(update=SimpleNamespace(cadence="monthly"))
+    sc.record(root, "gutenberg", "2026-09", {"exit": -9, "outcome": sc.MEMORY_KILLED, "secs": 2649.0,
+                                             "peak_rss": 18_996 * MIB, "oom_kill": [0, 1]},
+              now=NOW, snapshot_hash="sha256:aa")
+    assert not sc.due(root, "gutenberg", monthly, "2026-09", now=NOW + 60, snapshot_hash="sha256:aa")
+    assert not sc.due(root, "gutenberg", monthly, "2026-10", now=NOW + 60), "a new snapshot is no release"
+    assert not sc.due(root, "gutenberg", monthly, "2026-09", now=NOW + 400 * 86400), "nor time"
+    shown = sc.summary(root, "gutenberg")
+    assert shown["held"].startswith("held for memory: the kernel killed its scheduled check at 18.6 GiB")
+    assert "louise node release-oom --check gutenberg" in shown["held"] and sc.STDERR_FILE in shown["held"]
+    ran, lines = [], []
+    assert sc.turn(stop=lambda: False, log=lines.append, now=NOW + 60, run=_passes(ran)) is None
+    assert ran == [] and any("held for memory" in m and "release-oom --check gutenberg" in m for m in lines)
+    assert sc.last_peak(root, "gutenberg") is None, "the killed run's peak is the defect's, not the check's"
+    # the release names the cause or the diagnostic, in words
+    for bad in ({}, {"cause": "x", "diagnostic": "y"}, {"cause": "  "}):
+        with pytest.raises(ValueError, match="in words"):
+            sc.release(root, "gutenberg", **bad)
+    assert louise.main(["node", "release-oom", "--check", "gutenberg", "--cause",
+                        "records-vs-origin held every line it compared; streamed since"]) == 0
+    assert "runs again at the worker's next beat" in capsys.readouterr().out
+    rec = sc.last(root, "gutenberg")
+    assert rec["outcome"] == sc.MEMORY_KILLED and rec["released"]["cause"].startswith("records-vs-origin")
+    log = (root / "gutenberg" / "state" / "oom-holds.log").read_text().splitlines()
+    import json
+    kept = json.loads(log[0]) if len(log) == 1 else {}
+    assert kept["scheduled_check"]["peak_rss"] == 18_996 * MIB and kept["scheduled_check"]["oom_kill"] == [0, 1]
+    assert kept["released"]["cause"].startswith("records-vs-origin")
+    assert sc.due(root, "gutenberg", monthly, "2026-09", now=NOW + 120, snapshot_hash="sha256:aa"), \
+        "released: run again at once"
+    assert "held" not in sc.summary(root, "gutenberg") and sc.summary(root, "gutenberg")["released"]
+    assert louise.main(["node", "release-oom", "--check", "gutenberg", "--diagnostic", "x"]) == 2, \
+        "nothing held: exit 2"
+    assert sc.turn(stop=lambda: False, log=lines.append, now=NOW + 180, run=_passes(ran)) == "gutenberg"
+    assert ran == ["gutenberg"]

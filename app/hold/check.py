@@ -287,6 +287,11 @@ class Ctx:
     #: 38/s on one core, ~27 h; München, 2026-11-01). None: `reparse`, one
     #: record at a time — and the outcome is the same either way.
     reparse_many: Callable[[Any], Any] | None = None
+    #: where a check says what it is about to do, before it does it — the
+    #: run's log (`run`'s `log`): a check killed for memory leaves no outcome,
+    #: and its last line must name what it was holding (CLAUDE.md, "an OOM
+    #: kill is not relaunched until its cause is known")
+    log: Callable[[str], None] | None = None
     #: the origin base IS the copy this node keeps (its corpus directory):
     #: re-parsing it proves the parser and the copy agree, never that the
     #: origin still serves those bytes (louise._reparse_from's docstring).
@@ -333,9 +338,19 @@ def _shard_ids(codex, shards: Sequence[snap.Shard], space: str | None = None
 # (operator, 2026-10-30: "multi threading is a must"). Serial where the node
 # allows one process (PARSE_PROCESSES; the tests pin it to 1).
 
-def _map_parts(fn, tasks: list[tuple]) -> list:
+def _map_parts(fn, tasks: list[tuple]):
+    """`fn(*task)` for every task, in order, in the pass's processes — an
+    ITERATOR, never a list (2026-12-18): a caller holds no more of the
+    results than `parallel.each_part`'s window, 2n, while it works on them.
+    Until today this was `list(...)`, which held every result at once in
+    this process: records-vs-origin's second pass held the canonical line
+    of every record it would compare before comparing the first —
+    wikipedia-nemo's scheduled check, one process at 18.8 GiB, killed by
+    the worker cgroup's memory limit after 2,649 s (München, 2026-12-18).
+    The standard is the bounded producer–consumer pipeline (backpressure):
+    the children compute ahead by the window and wait for the caller."""
     from app import parallel
-    return list(parallel.each_part(fn, tasks))
+    return parallel.each_part(fn, tasks)
 
 
 # --------------------------------------------------------------------------
@@ -1068,33 +1083,57 @@ def check_records_vs_origin(ctx: Ctx) -> Outcome:
     in_part, drawn = _compared_in_part(ctx, tasks, of_task, unit_id, keep, size_of,
                                        per_unit, bound, shared_of)
     compared_in: dict[tuple[str, str], int] = {}
-
-    def chosen():
-        """The sampled records of the taken units, as (uid, origin, line),
-        their frames read again in the processes and only the taken records
-        decoded there."""
-        # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
-        # to `record_line` 1, which drops the `figures` key — so on a
-        # plates collection this re-canonicalised a shape-2 record as
-        # shape 1 and compared it against a shape-2 re-parse. Every
-        # record differed, and the difference was this line (caught on
-        # a six-book trial over real illustrated epubs).
-        shape = int(getattr(ctx.codex, "record_line", 1) or 1)
-        if keep is None:
-            jobs = [(*t, shape, None) for t in tasks]
-            for got in _map_parts(_lines_part, jobs):
-                for _pos, uid, origin, line in got:
-                    yield uid, origin, line
-            return
+    # THE CODEX'S SHAPE, on both sides. `canonical_line` defaults
+    # to `record_line` 1, which drops the `figures` key — so on a
+    # plates collection this re-canonicalised a shape-2 record as
+    # shape 1 and compared it against a shape-2 re-parse. Every
+    # record differed, and the difference was this line (caught on
+    # a six-book trial over real illustrated epubs).
+    shape = int(getattr(ctx.codex, "record_line", 1) or 1)
+    units: dict[int, str] = {}
+    owners: list = []
+    if keep is None:
+        jobs = [(*t, shape, None) for t in tasks]
+        to_compare = sampled_records
+    else:
         units = {unit_id[u]: u for u in keep}        # a taken unit's id -> the unit
         heavy = {unit_id[u] for u in in_part}
-        jobs, owners = [], []
+        jobs, to_compare = [], 0
         for i, (t, ids) in enumerate(zip(tasks, of_task)):
             marks = bytes(1 if u in units and (u not in heavy or (i, p) in drawn) else 0
                           for p, u in enumerate(ids))
             if any(marks):
                 jobs.append((*t, shape, marks))
                 owners.append(ids)
+                to_compare += sum(marks)
+    # WHAT THE BOUND TOOK, SAID BEFORE THE FIRST COMPARISON (2026-12-18):
+    # the outcome says it too, but a check killed on the way says nothing
+    # else. A unit whose size nobody could give is taken as 0 bytes
+    # (`_origin_units_taken`), so a run of them is a bound that bounds
+    # nothing — counted here, by name.
+    if ctx.log is not None:
+        if keep is None:
+            ctx.log(f"records-vs-origin: {to_compare:,} sampled record(s) to compare, every one "
+                    f"(no origin unit is given, so nothing bounds the run)")
+        else:
+            blind = sum(1 for u in keep if size_of.get(u) is None) if ctx.weigh_unit is None else 0
+            ctx.log(f"records-vs-origin: {to_compare:,} of {sampled_records:,} sampled record(s) to "
+                    f"compare, from {len(keep):,} of {len(size_of):,} origin unit(s), "
+                    f"{_mib(int(bound.get('origin_bytes') or 0))} of the bound's "
+                    f"{_mib(int(bound.get('origin_bytes_bound') or ctx.origin_bytes))}"
+                    + (f"; {blind:,} unit(s) taken with no size known, each counted as 0 bytes"
+                       if blind else ""))
+
+    def chosen():
+        """The sampled records of the taken units, as (uid, origin, line),
+        their frames read again in the processes and only the taken records
+        decoded there — STREAMED: a frame's lines are compared and let go
+        while the next frames are read, never all held at once."""
+        if keep is None:
+            for got in _map_parts(_lines_part, jobs):
+                for _pos, uid, origin, line in got:
+                    yield uid, origin, line
+            return
         for ids, got in zip(owners, _map_parts(_lines_part, jobs)):
             for pos, uid, origin, line in got:
                 unit = units[ids[pos]]
@@ -1785,9 +1824,14 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
               Path(live) if live else None, weigh_unit, reparse_many=reparse_many,
               origin_is_copy=bool(origin_is_copy), calibration_answers=calibration_answers)
     outcomes = []
+    ctx = dataclasses.replace(ctx, log=say)
     for c in want:
         began = time.monotonic()
         try:
+            # each check's START said with its UTC time (2026-12-18): a check
+            # the kernel kills leaves no outcome line, and its kill must be
+            # placed against the log and the cgroup's own events
+            say(f"{'started':<13} {c:<18} {time.strftime('%H:%M:%SZ', time.gmtime())}")
             o = CHECKS[c](ctx)
         except CheckError:
             # the plan itself is wrong, which is not one check's verdict
@@ -1807,10 +1851,20 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
                         why=f"the check itself failed: {type(e).__name__}: "
                             f"{e}"[:400])
         o = dataclasses.replace(o, secs=time.monotonic() - began)
-        say(f"{o.result.upper():<13} {o.check:<18} {o.why} ({o.secs:.0f} s)")
+        say(f"{o.result.upper():<13} {o.check:<18} {o.why} ({_peaks()}; {o.secs:.0f} s)")
         outcomes.append(o)
     return Report(codex.collection_id, snapshot.snapshot_id, snapshot.hash,
                   tuple(outcomes))
+
+
+def _peaks() -> str:
+    """This process's high-water mark so far, and the largest of its children
+    that have ended (`getrusage`, KiB on Linux) — said on each check's line,
+    so the check that raised the peak is named by its own line."""
+    import resource
+    me = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    child = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return f"peak {me / (1 << 20):.1f} GiB here, {child / (1 << 20):.1f} GiB a child"
 
 
 def landed_checks(codex) -> tuple[str, ...]:

@@ -1467,12 +1467,27 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     out-of-memory takes the pass and never the worker. `on_poll(pid)` is
     called at each poll (the keeper measures the child there); never let
     raise."""
-    import json
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
     proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
                                     "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
                             stdout=subprocess.PIPE, stderr=None, text=True, env=env)
+    # ITS MEMORY KILL IS ITS OWN (app/oom_hold.py `own`, 2026-12-18): held
+    # by `note_child`, and the worker's watcher goes on
+    from app import oom_hold
+    oom_hold.own(proc.pid, f"{name}'s update pass", exit_of=proc.poll)
+    try:
+        return _run_child_wait(proc, stop=stop, grace_s=grace_s, poll_s=poll_s, on_poll=on_poll)
+    finally:
+        if proc.returncode is not None and proc.returncode != 0:
+            oom_hold.killed()           # read now, while the pass is still its owner's
+        oom_hold.disown(proc.pid)
+
+
+def _run_child_wait(proc, *, stop: Callable[[], bool], grace_s: float, poll_s: float,
+                    on_poll: Callable[[int], None] | None) -> tuple[int, dict | None]:
+    import json
+    import subprocess
     signalled_at = None
     killed = False
     while True:
