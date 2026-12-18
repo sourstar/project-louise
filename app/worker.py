@@ -2935,6 +2935,18 @@ _own_pauses: dict[str, threading.Event] = {}
 def _own_pause_event(name: str) -> threading.Event:
     return _own_pauses.setdefault(name, threading.Event())
 
+
+
+def _intake_stop(name: str) -> "_AnyStop":
+    """THE STOP `name`'s INTAKE FROM PEERS ENDS AT (app/share/transport.py
+    `stop_of`): the process's, the node's mode fetching nothing, the
+    collection's own pause, its retirement and its freeze — the list of the
+    worker's own fetch (`_acquire_worker`) without `acquire_enabled`, which
+    is of the ORIGIN alone (07 §7.3). Built at each asking: a collection
+    that runs again has fresh events (`_hold_locks`)."""
+    return _AnyStop(_stop, _paused, _own_pause_event(name), _gone_event(name), _frozen_event(name))
+
+
 _acquire_threads: dict[str, threading.Thread] = {}
 _acquire_done: dict[str, bool] = {}      # collection -> did it fetch anything
 #: collections whose corpus fetch the node's PAUSE stopped or refused — not
@@ -9227,7 +9239,10 @@ def run_forever():
                      kwargs={"log": lambda m: print(f"{time.strftime('%H:%M:%S')} [node info:share] {m}", flush=True),
                              # record shards promoted: a plain scan, at once (9f)
                              "on_promoted": lambda name: _request_discovery(name, "members promoted",
-                                                                            acquire=False)},
+                                                                            acquire=False),
+                             # a pause, a freeze or the mode thrown WHILE a beat runs ends
+                             # that collection's intake at its unit (2026-12-18)
+                             "stop_for": _intake_stop},
                      name="share-fetch", daemon=True).start()
     job_thread = threading.Thread(target=_job_runner, name="jobs", daemon=True)
     job_thread.start()
@@ -9618,6 +9633,19 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     for thread in threads:
         if thread is not threading.current_thread():
             thread.join(timeout=max(0.0, deadline - time.time()))
+    # THE INTAKE FROM PEERS TOO (2026-12-18): one thread for every collection,
+    # so there is nothing of this collection's to join — its stop is the
+    # events set above (`_intake_stop`), and the unit it is in is waited for
+    # here, before the lock goes (app/share/transport.py `wait_out`)
+    try:
+        from .share import transport as _intake
+        bound = max(0.0, deadline - time.time())
+        if not _intake.wait_out(name, bound):
+            print(f"[warn:worker] {name}: its intake from peers is still in a unit after the retirement's "
+                  f"bound of {bound:.1f} s; it ends at that unit and takes no other", flush=True)
+    except Exception as e:   # noqa: BLE001 — the retirement goes on
+        print(f"[warn:worker] {name}: its intake from peers could not be waited for: "
+              f"{type(e).__name__}: {e}", flush=True)
     # its catalog writer too, held by path: the directory goes, and a
     # collection made again under this name would inherit a writer on
     # deleted files (`catalog.release_under`). Its text index's writers too,
