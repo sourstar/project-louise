@@ -6054,6 +6054,22 @@ def _run_step(con, collection, stage, row) -> bool:
             # document, the fault of none — deferred, said once a while
             _say_platform_missing(con, collection, stage, e)
             return False
+        if transient_failure(e):
+            # ONE RULE FOR BOTH EMBED PATHS, ASKED LAST (2026-12-18). What the
+            # stream defers (`_embed_parallel`, by `transient_failure`), this
+            # step defers: the branches above add their own words and holds,
+            # and a kind that rule learns and this ladder does not name is no
+            # longer written as an ERROR on the document. One was: the vector
+            # table without its validity columns (`ValidityColumnsMissing`, a
+            # deferral in the stream since 2026-10-13), on the path taken with
+            # WORKER_EMBED_PRODUCERS=0 — every document of the collection out
+            # of every selection, one a round. The same row is said once a
+            # while (tests/test_deferral_matrix.py)
+            if _deferral_news(collection, stage, row["uid"]):
+                db.log_event(con, "warn", stage,
+                             f"{stage} deferred — {e}; the document is untouched and will be "
+                             f"retried"[:500], row["uid"])
+            return False
         # what is written from here is written on the row that FAILED: the
         # selected row, or the peer that led its batch in its place, the
         # selected row deferred (`_lead`) — never the deferred row, which
