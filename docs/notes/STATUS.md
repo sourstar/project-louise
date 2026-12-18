@@ -20,6 +20,22 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
+  found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
+  leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go
+  too (`share/withdraw.py`). Two things the manifest says of those rows stayed. (1) `embed_version`:
+  discovery's retraction and `hold.identity` cleared `embed_done` alone, so a retired document kept
+  the version of rows it no longer held and, listed again by its origin, read as holding an older
+  version's vectors (the card's grey) until embedded. (2) `chunk_verification`, who made an imported
+  vector: left by all four paths, so an archive or a bundle stayed credited with vectors that were
+  gone — what `genesis recount` and carry's keep read. Now each path writes, after its delete: not
+  embedded, version 0 where the table holds no row (`embed_marks.mark_dropped`), the rows' provenance
+  removed, and `chunk_hashes` where every row went (06 §6.3). A declined document keeps its mark.
+  Tests: `tests/test_withdraw_leaves_nothing.py`, `tests/share/test_withdraw.py`. Nothing of what runs
+  when changes: two more short write transactions a withdrawal. NOT REPAIRED: rows already left on
+  the node. `louise dev superseded-repair` finds the versions; the provenance of rows that are gone
+  has no repair pass (its two readers are `genesis recount`, an operator's command, and a carry).
+
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
