@@ -731,9 +731,13 @@ the tests chosen for each change (the operator's rule of 2026-12-01), so
 nothing ran these four. That is the gate working as decided; the cost is
 that a rule test in a file nobody listed can stay red on `main`.
 
-The suite again, on the stage 2 tree with the walk on
-(SUITE-RESULT-STAGE-2). The walk failed 33 teardowns in 13 files, and
-they are of two kinds:
+The suite again, on the stage 2 tree with the walk on: first 16,482
+passed, 69 skipped, 7 failed and 33 teardowns refused by the walk (tree
+0c91ddb); then, with what follows done, **16,682 passed, 69 skipped,
+nothing failed and no teardown refused, in 1 h 14 min** (tree 10b8cc9,
+which is stage 2 before `main` d3c2257 was merged into it; the merged
+tree's own run is SUITE-RESULT-MERGED). The 33 teardowns were in 13 files,
+and they are of two kinds:
 
 - *Thirty tests in eleven files write files of their own* into a
   collection's folder: a stray the verb under test must refuse
@@ -754,6 +758,14 @@ they are of two kinds:
   where the reader read. Branch `models-lines-one-home`: one reader,
   `db.node_lines`. The journal has no row on purpose: on a quiet node it
   is a finding.
+
+*What merging `main` d3c2257 brought, found by stage 1's rules and not by
+the tests chosen for the merge:* the scan's new writer thread waits on two
+futures with no bound (`discovery._Pipeline`). They are the batch's commit,
+which the scan's own thread did itself until then, and the writer's
+connection closed: named in the list of waits as work of this process's
+own threads, like twenty others — not a defect, and exactly what the list
+is for.
 
 ## Appendix. The table
 
