@@ -129,3 +129,23 @@ def test_the_id_bitmap():
     b.add(np.array([1, 9, 140_000_000, ids.PROPERTY_BASE + 31]))
     got = b.has(np.array([1, 2, 9, 140_000_000, 150_000_000, ids.PROPERTY_BASE + 31, ids.PROPERTY_BASE + 32]))
     assert got.tolist() == [True, False, True, True, False, True, False]
+
+
+def test_a_null_pruned_reads_as_not_pruned(tmp_path, monkeypatch):
+    import pyarrow as pa
+    corpus = tmp_path / "corpus"
+    lines = entity_lines()
+    a_dump(corpus, "20261012", lines)
+    a_dump(corpus, "20261123", [lines[0], lines[1], lines[2], lines[5]])
+    src = WikidataSource(languages=("en",))
+    _scan(src, corpus, "20261012", tmp_path / "scratch-a")
+    real = pack.index_columns
+
+    def nulled(path):
+        t = real(path)
+        i = t.schema.get_field_index("pruned")
+        return t.set_column(i, "pruned", pa.array([None] * t.num_rows, pa.bool_()))
+    monkeypatch.setattr(pack, "index_columns", nulled)
+    (tmp_path / "s").mkdir()
+    refs = list(src.discover(DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
+    assert sorted(r.native_id for r in refs if r.deleted) == sorted(["2711", "1000000031"])

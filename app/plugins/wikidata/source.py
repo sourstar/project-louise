@@ -538,7 +538,10 @@ class WikidataSource:
             for path in pack.chunk_files(prev):
                 t = pack.index_columns(path)
                 nids = pack.native_ids(path, table=t)
-                pruned = t.column("pruned").to_numpy(zero_copy_only=False)
+                # a null `pruned` reads as not pruned (München's review: an
+                # object array would make `~pruned` raise TypeError at the
+                # walk's end, outside the except below)
+                pruned = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
                 index = t.column("index").to_numpy()
                 eids = t.column("id").to_pylist()
                 for k in np.flatnonzero(~held.has(nids) & ~pruned):
