@@ -804,6 +804,31 @@ def get_scope(con) -> dict:
             pass
     return scope
 
+def model_work_off(collection) -> str | None:
+    """THE ONE RULE for a collection's model work (operator, 2026-12-18:
+    "Embed off must shut off the description of the images as well"; "Fix
+    it at architectural level"): with its embed mode "off" nothing of it
+    goes to a model — no text embedded (the embed stage), no image described
+    (a step-sister's read stage and her read gate), no image embedded (`hold
+    figures embed`). The reason where it is off, None otherwise. The embed
+    mode is the embed stage's own resolution (`get_scope`: its file, or a
+    Library override until the next restart — invariant 10). A manifest that
+    cannot be read yet holds nothing back."""
+    try:
+        con = connect(collection, shared=True)
+    except Exception:   # noqa: BLE001 — no manifest yet: nothing of it runs anyway
+        return None
+    try:
+        mode = get_scope(con).get("embed_mode")
+    except Exception:   # noqa: BLE001 — unreadable: no rule
+        return None
+    finally:
+        con.close()
+    if mode == "off":
+        return f'{getattr(collection, "name", "?")}: embed is off (embed = "off"): no model work'
+    return None
+
+
 def set_scope(con, scope: dict):
     merged = dict(DEFAULT_SCOPE)
     merged.update({k: v for k, v in scope.items() if k in DEFAULT_SCOPE})

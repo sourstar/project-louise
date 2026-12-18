@@ -7424,8 +7424,15 @@ def cmd_figures_embed(a) -> int:
     # writes the `figures` table, which the worker never touches, so it runs
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
-    _take_figures_lease(a.root, name)
     local = rec.local_collection(a.root, name, codex)
+    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
+    # model path of a collection; operator, 2026-12-18)
+    from app import db as db_mod
+    off = db_mod.model_work_off(local) if not a.dry_run else None
+    if off:
+        print(f"louise: {off} — its images are not embedded", file=sys.stderr)
+        return 2
+    _take_figures_lease(a.root, name)
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -7452,7 +7459,7 @@ def cmd_figures_embed(a) -> int:
                              renditions=renditions, place=place, held=held)
 
     holder = _lease_holder("hold figures embed")
-    stop = threading.Event()
+    stop = _ModeStop(local) if not a.dry_run else threading.Event()
     seen: set = set()
     recipe = None
     embed = lambda images: []                       # noqa: E731 — a dry run asks nothing
@@ -7530,10 +7537,52 @@ def cmd_figures_embed(a) -> int:
         for line in out.faults[:10]:
             print(f"    {line}", file=sys.stderr)
     if out.interrupted:
+        why = getattr(stop, "off", None)
+        if why:
+            print(f"louise: {why} — set during the pass: stopped after the batch in flight, "
+                  f"what was answered was written", file=sys.stderr)
+            return 2
         print("  interrupted between requests; what was answered was written and a re-run "
               "continues (07 §7.7)", file=sys.stderr)
         return 130
     return 0
+
+
+class _ModeStop:
+    """`hold figures embed`'s stop: a signal, or the collection's embed mode
+    turned "off" during the pass (`db.model_work_off`, asked at most every
+    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    committed (invariant 2)."""
+
+    MODE_EVERY_S = 30.0
+
+    def __init__(self, collection) -> None:
+        import threading
+        self._event = threading.Event()
+        self._collection = collection
+        self._asked = 0.0
+        self.off: str | None = None
+
+    def set(self) -> None:
+        self._event.set()
+
+    def is_set(self) -> bool:
+        import time as _time
+        if self._event.is_set():
+            return True
+        now = _time.monotonic()
+        if now - self._asked >= self.MODE_EVERY_S:
+            self._asked = now
+            from app import db as db_mod
+            off = db_mod.model_work_off(self._collection)
+            if off:
+                self.off = off
+                self._event.set()
+                return True
+        return False
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._event.wait(timeout) or self.is_set()
 
 
 def _figures_count_only(a, name: str, codex) -> int:
