@@ -76,6 +76,18 @@ measured (published figures disagree).
   rules); the chat's client, built once an answer, is a cell of that table and not this change.
   Tests: `tests/test_translate_t5.py` (two new: nine requests build no client; the module names no
   `httpx`), `tests/test_measure_client_per_request.py`.
+- **THE SEEDER PUBLISHES AND ANNOUNCES ONLY WHAT THIS PEER GIVES (`seeder-announce-asks-the-share`, on
+  `pull-answers-ask-the-share`).** `share.seeder.sync` asked `wants_serving` (the file's share, the
+  space, the Codex's privacy, the copy's use) and not the terms: a collection shared in its file whose
+  terms this peer has not acknowledged had its torrents hashed and its key announced through the DHT —
+  one announce in the probe — while the digest named nothing of it, the live set withheld its torrents
+  and a pull answered nothing. A searcher was led to a peer that gives it nothing (04 §4.2). `sync` now
+  asks `refusal`, as the digest and the pull answers do; a collection served whose terms stop being
+  acknowledged (an acknowledgement is of a text, by its hash) is unpublished, its transfers under way
+  finishing. NOT EXPOSED ON THE NODE: its one shared collection is acknowledged. Tests:
+  `tests/share/test_pull_gate.py` (three new, failing before); tests/share, the seeding and the licence
+  gate's tests: 443 passed.
+
 - **A PULL IS ANSWERED ONLY FOR WHAT THIS PEER GIVES (`pull-answers-ask-the-share`).** A neighbour that
   named a collection's id was given its Codex, its snapshot — the parts, their roots and every uid of its
   delta — and the attestations held for it, where the collection's file says `share = false` and where
