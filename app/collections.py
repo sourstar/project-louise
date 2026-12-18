@@ -734,8 +734,16 @@ def read_codex(p: Path):
     return codex
 
 
-def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
+def _codex_collection(path: Path, raw: dict[str, Any], name: str, *,
+                      node_root: Path | None = None) -> Collection:
     """A collection the worker runs FROM ITS CODEX (07 §7.8).
+
+    `node_root` is the `<LOUISE_ROOT>` it is loaded AT: its Codex, its state,
+    its index and its vector table are read there. None reads the
+    environment's (`louise_root()`), which is the surfaces' and the daemon's
+    entry to do and to pass down (docs/notes/architecture-layout.md §5.4):
+    a tool pointed at a copy of the node loads the copy's Codex, never the
+    node's own under the same name.
 
     The bridge between the `hold` tree and the running node, and the one
     piece that stood between "migrated" and "in use": step 8 produced
@@ -760,7 +768,7 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
 
     want = str(raw["codex"])
     want = want if want.startswith("sha256:") else "sha256:" + want
-    d = louise_root() / "collections" / name
+    d = (louise_root() if node_root is None else Path(node_root)) / "collections" / name
     p = d / "shard" / "codex.json"
     if not p.is_file():
         raise ValueError(
@@ -1668,13 +1676,15 @@ class VectorsUnreachable(ValueError):
     folder gone. Refused for THAT collection (`refusals()`), never fatal."""
 
 
-def _load_one(path: Path) -> Collection:
+def _load_one(path: Path, *, node_root: Path | None = None) -> Collection:
+    """One collection from its file. `node_root`: the `<LOUISE_ROOT>` its
+    folder is under (`_codex_collection`); None reads the environment's."""
     with open(path, "rb") as f:
         raw: dict[str, Any] = tomllib.load(f)
     name = raw.get("name") or path.stem
     if not raw.get("codex"):
         raise NotConverted(NOT_CONVERTED)
-    return _codex_collection(path, raw, name)
+    return _codex_collection(path, raw, name, node_root=node_root)
 
 
 def config_toml_path(name: str) -> Path:

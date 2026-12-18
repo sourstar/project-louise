@@ -3310,6 +3310,16 @@ collection is another name.
 └── keys/                    the peer key, at NODE_KEY_PATH
 ```
 
+**The whole list** (*amended 2026-12-18*, architecture-layout.md §5.1). The
+tree above names what a reader needs. EVERY file and folder a collection's
+own folder may hold is a row of `app/collection_files.toml`: its path, what
+it is, the module that owns it, its kind (the copy, the origin, this peer's
+state, the vectors, derived, a verb's marker, a lock, a log, set aside) and
+whether it states the collection's id or its space's. Every test that
+leaves a collection's folder behind has it walked against that table: a
+path no row claims fails the test. `python -m app.collection_files
+<folder>` is the same walk, read-only.
+
 
 **No hard links** (*amended 2026-11-27*, operator, verbatim: "Never use
 hard links, always consciously load from a path. It already happened that

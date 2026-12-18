@@ -658,8 +658,8 @@ def test_collection_files_name_an_encoder(request, monkeypatch):
     from app import collections as collections_mod
     real = collections_mod._load_one
 
-    def load(path):
-        c = real(path)
+    def load(path, **at):
+        c = real(path, **at)
         if c.embed is not None:
             return c
         if c.codex is not None:

@@ -182,8 +182,8 @@ spec = "07 §7.8, 06 §6.2"
 
 [[file]]
 path = "state/manifest.sqlite"
-what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues"
-writer = "db"
+what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues (app/db.py is the only code that opens it)"
+writer = "collections"
 kind = "state"
 names = ["id", "space"]
 spec = "07 §7.8"
@@ -194,7 +194,7 @@ what = "the collection's write lock"
 writer = "hold.lock"
 kind = "lock"
 names = []
-spec = "07 §7.7"
+spec = "07 §7.8, 07 §7.7"
 
 [[file]]
 path = "state/figures.lock"
@@ -388,7 +388,7 @@ path = "state/scheduled-check.stderr"
 what = "what the last scheduled check's process said"
 writer = "scheduled_checks"
 kind = "log"
-names = []
+names = ["id"]
 
 [[file]]
 path = "state/text-index.json"
@@ -669,7 +669,7 @@ names = []
 # ---- beside the five folders ------------------------------------------------------
 
 [[file]]
-path = ".shard.annotation-claim-index/"
+path = ".<shard>.annotation-claim-index/"
 what = "an annotations collection's claims indexed by what they annotate, a folder per snapshot, where no fast drive is named"
 writer = "hold.claim_index"
 kind = "derived"
