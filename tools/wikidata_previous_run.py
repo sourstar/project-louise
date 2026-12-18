@@ -36,10 +36,13 @@ from __future__ import annotations
 
 import argparse
 import signal
+import sqlite3
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 
 from app import collections as collections_mod, db
@@ -65,76 +68,107 @@ def previous_dump(col, run: str) -> Path:
     raise SystemExit(f"{col.name}: no complete pack of run {run} under {d} (looked for its .bz2 and .gz)")
 
 
-def groups(dump: Path):
-    """The previous pack's chunk files, one at a time: (native ids, indexes),
-    from the index columns alone (no line read, no entity table: that one is
-    keyed on the dump file's stat, gone with it)."""
-    for path in pack.chunk_files(dump):
-        t = pack.index_columns(path)
-        yield t.column("native_id").to_pylist(), t.column("index").to_pylist()
-
-
-def repoint_group(con, source: str, dump: Path, keys, indexes, *, apply: bool) -> Counter:
-    """One row group: each held row whose path names another dump, back to
-    `dump`'s locator. Counts `repointed`, `already` (at `dump`), `absent`."""
-    n = Counter()
-    want = {f"{source}:{k}": f"{dump}{_LOCATOR_SEP}{int(i)}" for k, i in zip(keys, indexes)}
+def chunk_moves(manifest: str, source: str, dump: Path, path: Path) -> tuple[list, Counter]:
+    """One chunk file of the previous pack, READ: its index columns (no line,
+    no entity table: that one is keyed on the dump file's stat, gone with
+    it), each entity's row by its uid on this thread's own read-only
+    connection, and the moves — (new path, uid, old path) — for the rows
+    whose path names another dump. Counts `already` (at `dump`), `absent`,
+    `no_path`."""
+    n: Counter = Counter()
+    t = pack.index_columns(path)
+    want = {f"{source}:{k}": f"{dump}{_LOCATOR_SEP}{int(i)}"
+            for k, i in zip(t.column("native_id").to_pylist(), t.column("index").to_pylist())}
     uids = list(want)
     moves: list[tuple[str, str, str]] = []
-    for i in range(0, len(uids), IN_BATCH):
-        part = uids[i:i + IN_BATCH]
-        held = {r[0]: r[1] for r in con.execute(
-            f"SELECT uid, path FROM documents WHERE uid IN ({','.join('?' * len(part))})", part)}
-        n["absent"] += len(part) - len(held)
-        for uid, path in held.items():
-            if not path:
-                n["no_path"] += 1
-                continue
-            try:
-                at, _index = split_locator(path)
-            except ValueError:
-                n["no_path"] += 1
-                continue
-            if at == dump:
-                n["already"] += 1
-            else:
-                moves.append((want[uid], uid, path))
-    n["repointed"] += len(moves)
-    if apply and moves:
-        con.execute("BEGIN IMMEDIATE")
-        try:
-            # the path read is the guard: a row the worker moved meanwhile is left
-            con.executemany("UPDATE documents SET path=? WHERE uid=? AND path=?", moves)
-            con.execute("COMMIT")
-        except BaseException:
-            con.execute("ROLLBACK")
-            raise
-    return n
+    con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True)
+    try:
+        for i in range(0, len(uids), IN_BATCH):
+            part = uids[i:i + IN_BATCH]
+            held = dict(con.execute(
+                f"SELECT uid, path FROM documents WHERE uid IN ({','.join('?' * len(part))})", part))
+            n["absent"] += len(part) - len(held)
+            for uid, at_path in held.items():
+                try:
+                    at, _index = split_locator(at_path or "")
+                except ValueError:
+                    n["no_path"] += 1
+                    continue
+                if at == dump:
+                    n["already"] += 1
+                else:
+                    moves.append((want[uid], uid, at_path))
+    finally:
+        con.close()
+    return moves, n
 
 
-def run(col, previous: str, *, apply: bool, stop: threading.Event | None = None, log=print) -> dict:
+def write_moves(con, moves: list) -> None:
+    """The writer: one chunk file's moves, one BEGIN IMMEDIATE. The path read
+    is the guard: a row the worker moved meanwhile is left."""
+    if not moves:
+        return
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.executemany("UPDATE documents SET path=? WHERE uid=? AND path=?", moves)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def readers() -> int:
+    """READ ON THREADS (CLAUDE.md, multi-threading is a must): sqlite3 and
+    Arrow let the GIL go in their reads. The dry run of 2026-12-18 on one
+    thread: 2,941 s for 121.9 M entities. The node profile's cores, 8 at most."""
+    from app import parallel
+    return max(1, min(8, parallel.processes()))
+
+
+def run(col, previous: str, *, apply: bool, stop: threading.Event | None = None, log=print,
+        workers: int | None = None) -> dict:
     dump = previous_dump(col, previous)
     source = col.plugin_instance().source_id
-    con = db.connect(collection=col)
+    files = pack.chunk_files(dump)
+    manifest = str(Path(col.manifest_path))
+    workers = workers or readers()
+    con = db.connect(collection=col) if apply else None
     total: Counter = Counter()
     t0 = time.monotonic()
     interrupted = False
     try:
-        for g, (keys, indexes) in enumerate(groups(dump)):
-            if stop is not None and stop.is_set():
-                interrupted = True
-                break
-            total.update(repoint_group(con, source, dump, keys, indexes, apply=apply))
-            if g % 10 == 0:
-                log(f"[wikidata_previous_run] {col.name}: group {g}: {dict(total)} "
-                    f"({time.monotonic() - t0:.0f} s)")
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            pending: deque = deque()
+            it = iter(files)
+            for f in islice(it, 2 * workers):
+                pending.append(ex.submit(chunk_moves, manifest, source, dump, f))
+            g = 0
+            while pending:
+                moves, n = pending.popleft().result()
+                if apply:
+                    write_moves(con, moves)
+                total.update(n)
+                total["repointed"] += len(moves)
+                g += 1
+                if g % 10 == 0:
+                    log(f"[wikidata_previous_run] {col.name}: {g} of {len(files)} chunk file(s): "
+                        f"{dict(total)} ({time.monotonic() - t0:.0f} s, {workers} readers)")
+                if stop is not None and stop.is_set():
+                    interrupted = True
+                    for fut in pending:
+                        fut.cancel()
+                    break
+                nxt = next(it, None)
+                if nxt is not None:
+                    pending.append(ex.submit(chunk_moves, manifest, source, dump, nxt))
     finally:
-        con.close()
+        if con is not None:
+            con.close()
     cleared = False
     if apply and not interrupted:
         cleared = cursor.clear(Path(col.manifest_path).parent, col.plugin)
     out = {"collection": col.name, "previous": str(dump), "apply": apply, "interrupted": interrupted,
-           "cursor_cleared": cleared, **dict(total)}
+           "cursor_cleared": cleared, "secs": round(time.monotonic() - t0), **dict(total)}
     log(f"[wikidata_previous_run] {out}")
     return out
 

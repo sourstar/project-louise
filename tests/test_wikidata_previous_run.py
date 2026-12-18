@@ -65,7 +65,7 @@ def test_the_moved_rows_go_back_and_the_next_scan_finds_the_edited_entity(tmp_pa
 
     dry = wpr.run(col, "20261012", apply=False, log=lambda m: None)
     assert dry["repointed"] == 5 and not dry["cursor_cleared"]
-    out = wpr.run(col, "20261012", apply=True, log=lambda m: None)
+    out = wpr.run(col, "20261012", apply=True, log=lambda m: None, workers=3)
     assert out["repointed"] == 5 and out["cursor_cleared"] and not out["interrupted"]
     con = db.connect(col)
     paths = dict(con.execute("SELECT uid, path FROM documents").fetchall())
