@@ -309,6 +309,19 @@ VEGA tag form `image` (09's tag section).
   collection with figures, step 7) and the reranker's reading of a figure
   hit (today the placing chunk with the record's title line above it, as
   any chunk).
+- 2026-12-18: A1m HELD THE OTHER WAY TOO. `space_differences` never named
+  the figures side — which is what let a side be added — and nothing else in
+  `carry` asked about it, so `dev carry` by hand into a target with another
+  projector, or with none, moved `lance/` whole, the `figures` rows with it
+  (shown by a test on the code before the fix: it carried). Only a
+  re-creation refused (`recreate.differences`). Now one function,
+  `carry.figures_side_lost`, asked by both; a carry that takes the table
+  refuses a side changed or removed, before anything moves. Found by moving
+  every field of the Codex in turn and seeing which comparison notices
+  (docs/notes/architecture-layout.md, stage 2). No collection on the node
+  was carried that way: the four re-creations added their side. Tests: one
+  in tests/hold/test_codex_figures.py, three in tests/hold/test_carry.py.
+  Amended: 02 §2.4 (A1m).
 - 2026-12-13, step 7 (code part): A1m. `space_differences` never named the
   figures side, so a carry into the same space with figures already finds
   no difference; `Codex.admitted_spaces` now admits the space without its
