@@ -575,7 +575,8 @@ _ROW_COLS = ("path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error
 def _rows_of(con, uids: list[str]) -> dict[str, Any]:
     """Every uid's documents row, None where it has none: RAGE's batched
     read (app/rage/rows.py), not one point read per ref."""
-    return _rows.by_key(con, "documents", "uid", _ROW_COLS.split(","), uids)
+    return _rows.by_key(con, "documents", "uid", _ROW_COLS.split(","), uids,
+                        readers=_rows.readers_for(con) if len(uids) > _rows.AT_ONCE else None)
 
 
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
