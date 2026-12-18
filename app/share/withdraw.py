@@ -264,6 +264,12 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
                         con, collection, {c.rsplit(":", 2)[0] for c in chunk_ids},
                         log=(lambda m: log(f"[{name}] withdraw: {m}")) if log else None)
                     out["documents_reset"] += got["reset"]
+                    # and who made the rows (2026-12-18): left, the withdrawn
+                    # bundle stayed credited with vectors that are gone
+                    for i in range(0, len(chunk_ids), 500):
+                        part = chunk_ids[i:i + 500]
+                        con.execute(f"DELETE FROM chunk_verification WHERE chunk_id IN "
+                                    f"({','.join('?' * len(part))})", part)
         shutil.rmtree(d, ignore_errors=True)
         con.execute("DELETE FROM coverage WHERE bundle_id=?", (bid,))
         out["dropped"] += 1

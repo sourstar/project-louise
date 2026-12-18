@@ -144,7 +144,7 @@ def _is_warm(body: dict) -> bool:
 @pytest.fixture(autouse=True)
 def published(monkeypatch):
     """What the publisher thread would write to the event log, kept here
-    instead (the real one opens the first collection's manifest)."""
+    instead (the real one writes the node's own log, state/node.sqlite)."""
     got: list = []
     monkeypatch.setattr(model_load, "publish", got.append)
     return got

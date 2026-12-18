@@ -173,7 +173,7 @@ def test_a_tombstone_carries_a_reason_and_withdrawn_is_the_honest_default():
 
 
 def test_an_unknown_tombstone_reason_is_refused():
-    with pytest.raises(CodexError, match="must be retracted or withdrawn"):
+    with pytest.raises(CodexError, match="must be retracted, withdrawn, pruned"):
         sn.compute_delta({"a": "h"}, {}, reasons={"a": "deleted"})
 
 
@@ -350,3 +350,12 @@ def test_the_bounds_are_keyed_once_per_snapshot_and_order(monkeypatch):
         s.shards_of(nid, "numeric")
     assert len(calls) == 2 * len(s.shards) + 4, "each bound keyed once, then one key per lookup"
     assert s == snap() and s.hash == snap().hash, "the cache is not part of the snapshot"
+
+
+def test_a_pruned_tombstone_is_a_reason_of_its_own():
+    # operator, 2026-12-18 (B): the origin still supplies it, a pruning rule
+    # the guidelines write leaves it out — neither retracted nor withdrawn
+    from app.hold import snapshot as sn
+    d = sn.compute_delta({"w:1": "a", "w:2": "b"}, {}, reasons={"w:1": "pruned"})
+    assert [t.to_dict() for t in d.tombstoned] == [{"uid": "w:1", "reason": "pruned"},
+                                                   {"uid": "w:2", "reason": "withdrawn"}]

@@ -329,3 +329,15 @@ def test_a_scan_line_carries_what_the_batches_did_and_where_their_writes_went(co
     assert "3 added, 2 changed, 1,500 relocated, 4 withdrawn" in line
     assert "writes 1,509 statements in 1.2 s, lock waited 0.5 s, commits 0.2 s" in line
 
+
+
+def test_the_heartbeat_repeats_where_the_source_last_said_it_was(collection, capsys):
+    # München, 2026-12-18: wikidata says "chunk file i of n" once per chunk, and
+    # the heartbeat between called it silent
+    con = db.connect(collection)
+    p = discovery._Progress(con, every_s=0.05)
+    assert p.source("wikidata-20261123: chunk file 4 of 640") is False   # too soon: remembered
+    with p:
+        time.sleep(0.3)
+    out = capsys.readouterr().out
+    assert "still walking; 0 units taken so far, last at: wikidata-20261123: chunk file 4 of 640" in out

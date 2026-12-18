@@ -56,6 +56,8 @@ from typing import Iterator
 
 import numpy as np
 
+from app.rage.gone import tombstone_reason as _rage_tombstone_reason
+
 from app import derived
 from app.plugins import cursor
 from app.backend import OriginForm, Template
@@ -125,6 +127,11 @@ def split_locator(locator: str) -> tuple[Path, int]:
     if not sep or not index.isdigit():
         raise ValueError(f"wikidata locator carries no entity index: {locator!r}")
     return Path(path), int(index)
+
+
+#: the guideline that prunes an entity, as a withdrawal's note names it
+#: (`gone.pruned`): wikidata's D1, scholarly articles (pack.PRUNED_CLASSES)
+PRUNING_RULE = "D1 (scholarly articles: " + ", ".join(sorted(pack.PRUNED_CLASSES)) + ")"
 
 
 def previous_run_dump(dump: Path) -> Path | None:
@@ -207,6 +214,9 @@ class WikidataSource:
     #: an unchanged entity keeps its record, a changed one is parsed again
     #: (2026-12-18: the 2026-11 update kept every entity's previous line)
     ORIGIN_MOVES_ALONE = True
+    #: 09 §9.4's reason of a deletion the manifest holds: `pruned` for an
+    #: entity D1 now prunes (RAGE's deletion signal, app/rage/gone.py)
+    tombstone_reason = staticmethod(_rage_tombstone_reason)
     #: app/backend.py: a record is a line of the JSON dump, read from the pack's chunk files
     backend = (OriginForm("the JSON entity dump", Template.DUMP_PACK, ("wikidata-pack",)),)
     protocol_version = PROTOCOL_VERSION
@@ -530,8 +540,11 @@ class WikidataSource:
         2026-12-18 wikidata had none: 29,459 entities 20261123 no longer
         lists stayed live rows on the 20261012 lines and went into the
         2026-11 snapshot. The run before is read from its PACK (its dump file
-        may be gone). An entity this run holds pruned is not signalled here
-        (D1's rule, not the origin's)."""
+        may be gone). An entity this run holds PRUNED that the run before
+        held as a record (reclassified a scholarly article on Wikidata: 799
+        between 20261012 and 20261123) is withdrawn too, its note naming D1
+        (`gone.pruned`, tombstone reason `pruned`; operator, 2026-12-18,
+        choice B)."""
         from app.rage import gone
         prev = previous_run_dump(dump)
         if prev is None:
@@ -539,9 +552,14 @@ class WikidataSource:
         run = _DUMP_RE.match(dump.name).group(1)
         before = _DUMP_RE.match(prev.name).group(1)
         try:
-            held = gone.IdBitmap((0, ids.PROPERTY_BASE))
+            held = gone.IdBitmap((0, ids.PROPERTY_BASE))           # this run's records
+            now_pruned = gone.IdBitmap((0, ids.PROPERTY_BASE))     # this run's, pruned by D1
             for path in pack.chunk_files(dump):
-                held.add(pack.native_ids(path))
+                t = pack.index_columns(path)
+                nids = pack.native_ids(path, table=t)
+                p = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
+                held.add(nids[~p])
+                now_pruned.add(nids[p])
             for path in pack.chunk_files(prev):
                 t = pack.index_columns(path)
                 nids = pack.native_ids(path, table=t)
@@ -551,9 +569,16 @@ class WikidataSource:
                 pruned = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
                 index = t.column("index").to_numpy()
                 eids = t.column("id").to_pylist()
-                for k in np.flatnonzero(~held.has(nids) & ~pruned):
-                    yield gone.withdrawn(self.source_id, str(int(nids[k])), f"{prev}{_LOCATOR_SEP}{int(index[k])}",
-                                         origin="wikidata", run=run, before=before, what=eids[k])
+                gone_now = ~held.has(nids) & ~pruned
+                moved = now_pruned.has(nids)
+                for k in np.flatnonzero(gone_now):
+                    where = f"{prev}{_LOCATOR_SEP}{int(index[k])}"
+                    if moved[k]:
+                        yield gone.pruned(self.source_id, str(int(nids[k])), where, origin="wikidata", run=run,
+                                          before=before, what=eids[k], rule=PRUNING_RULE)
+                    else:
+                        yield gone.withdrawn(self.source_id, str(int(nids[k])), where,
+                                             origin="wikidata", run=run, before=before, what=eids[k])
         except (OSError, ValueError, pack.PackError) as e:
             # a pack unreadable: nothing is withdrawn on its word
             yield gone.unreadable(self.source_id, prev.name, str(prev), run=run, units="entities", e=e)
