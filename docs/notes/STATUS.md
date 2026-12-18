@@ -37,6 +37,19 @@ measured (published figures disagree).
   and a reader's copy of its writer's index marks are bounded passes of the pipeline thread; a slice
   of a long document is not a commit of the stage.
 
+- **A CARRY NEVER CROSSES A FIGURES SIDE CHANGED OR REMOVED (architecture; branch
+  `carry-figures-side`; 02 §2.4 A1m amended 2026-12-18).** `dev carry` by hand admitted a target whose
+  space embeds its figures with another projector or input rule, or not at all, and moved the vector
+  store whole — the source's figure rows into a space that makes them otherwise (invariant 1). Only a
+  re-creation refused. Shown on the code before the fix (the carry went through), refused now before
+  anything moves; a side ADDED crosses as before. No held collection took that route. Not run on the
+  node. docs/notes/figure-embeddings.md, 2026-12-18.
+  THE SAME BRANCH, THE SAME CAUSE: a sister derived with `--space-from` a collection that embeds
+  figures took her OWN sister's calibration member — the first of the same text reference
+  (`_same_reference` does not hear the figures side) — which holds no `figure_vectors`, though her
+  Codex pins them; a figure run would have found it out, after her snapshots carried the member. Now
+  `carry_calibration` takes first the source that holds her figure reference and reads it back, as it
+  reads the text one, refusing in words where none holds it.
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,

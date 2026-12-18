@@ -195,12 +195,11 @@ def differences(pred: Codex, new: Codex) -> dict[str, list[str]]:
                  descriptive block and the computed reference hashes left
                  out: `space.encoder.engine` for an engine's re-creation;
                  `[]` is the predecessor itself, nothing to re-create."""
-    from .carry import space_differences
+    from .carry import figures_side_lost, space_differences
     from .seed import record_differences
     space = space_differences(pred, new)
     if not space and not same_text_space(pred.space_id, new):
-        pf, nf = getattr(pred.space, "figures", None), getattr(new.space, "figures", None)
-        if pf is not None and (nf is None or pf.in_space_id() != nf.in_space_id()):
+        if figures_side_lost(pred, new):
             space = ["figures (the projector or the input rule its figure vectors were made with)"]
         else:
             space = ["layers (their chunkers, parameters, rules or input forms)"]
