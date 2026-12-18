@@ -1,0 +1,584 @@
+# The layout of app/ — a proposal
+
+*Architecture, 2026-12-18, measured on main 77aec6f. The operator: "Analyze
+the whole architecture and propose a consistent and robust layout also at
+the light of the recurring issues." This note is a PROPOSAL. Nothing in
+the code or in 01–09 changes until the operator chooses in §9.*
+
+## 1. The finding
+
+`app/` has no layers the code can be held to. An import can be written at
+the top of a file or inside a function; counting both, 364 of its 522
+modules (217,210 of 261,951 lines, 83 %) import each other in one loop,
+so that from any of them every other can be reached. Every document that
+states a boundary states it in words, and almost none has a test (§3).
+
+The code is nevertheless close to layered. Under the seven layers of §4,
+2,970 of its 3,156 imports already point downward. 186 (6 %), in 98
+modules, point upward. Without those 186 the loop of 364 falls apart into
+loops inside single layers, the largest of 75 modules (the plugins,
+acquisition and the flat modules between them) and 39 (the custody verbs
+of `hold`, which call each other).
+
+The record of incidents (§2) says what a layout can and cannot do. Of 230
+catalogued:
+
+- 95 (41 %) are outside any layout: a measurement mis-run, a dependency's
+  behaviour assumed, a check that could not fail, an operations slip;
+- 75 (33 %) are about what runs when: a cost that grows with the corpus,
+  serial work, a race, memory without a budget, a wait without a bound;
+- 48 (21 %) are a rule or a fact that lived in several places and was
+  missing from one;
+- 12 (5 %) are a declaration that did not match what ran.
+
+Directories fix none of these. So the proposal has two parts:
+
+- **layers**, with a check that refuses a new upward import (§4, §6);
+- **eight things that get one place each**, each with a test that finds
+  what was left out (§5). One of the eight is the table of the worker's
+  stages, where the largest group sits.
+
+Neither part rewrites anything: the existing code is wrapped and moved
+when it is next touched, as CLAUDE.md requires.
+
+## 2. The recurring issues, by cause
+
+230 incidents were catalogued from the notes: `STATUS.md` (145), the
+pitfalls of scheduling.md (34), measuring.md (22), lessons-learned.md
+(17), CLAUDE.md's rules (9) and the amendments of architecture-v2.md (3).
+The cause of each is the note's own sentence; the grouping of causes is
+this note's. Two limits on the numbers. `STATUS.md` was read in full from
+2026-11-27 on and sampled before that, so this is a sample, denser for
+the last three weeks. And about a tenth of the incidents would fit a
+second group as well.
+
+| Cause | Incidents |
+|---|---|
+| **What runs when** | **75 (33 %)** |
+| A cost that grows with the corpus or with progress, not with the work available | 21 |
+| Serial work where the profile allowed many | 12 |
+| A race, a lock's scope, the worker against itself | 11 |
+| Memory or card room with no byte budget | 9 |
+| A deferral or a refusal recorded as an error; one unit's failure taken as the pass's | 8 |
+| A stall that nothing re-arms | 6 |
+| A wait without a bound, a stop not honoured | 4 |
+| A refusal or a fallback that said nothing | 4 |
+| **A rule or a fact in several places, missing from one** | **48 (21 %)** |
+| A rule, a fix or a guard on one path; a sibling path reached the same thing without it | 17 |
+| One fact kept or counted in two places that disagreed | 10 |
+| The signature of a change did not cover what changed | 9 |
+| Identity by name, path or position | 8 |
+| One large thing built by many threads at once, site after site | 4 |
+| **What was declared is not what ran** | **12 (5 %)** |
+| **Outside any layout** | **95 (41 %)** |
+| A measurement mis-run or misread | 23 |
+| A dependency's behaviour assumed, not read or measured | 22 |
+| A check that could not fail for the defect | 13 |
+| An operations slip: a deploy, a rollback, a signal | 11 |
+| A fix that introduced or moved the defect | 8 |
+| Corpus fidelity | 6 |
+| Unclassed | 12 |
+
+What the notes themselves say came back:
+
+- **A large thing built by every thread at once**, at four sites:
+  2026-10-30, 2026-11-08, and twice on 2026-12-07 ("THE SAME MISS, A THIRD
+  SITE").
+- **"No downloads" that did not reach the fetch in flight**, for three
+  switches: seed-only (2026-09-13), the freeze, `acquire_enabled`
+  (2026-11-26, "THE SAME OMISSION").
+- **A cache or a cursor keyed on a name**, three times.
+- **Four paths that deleted vectors and left the document marked
+  embedded** (2026-11-07).
+- **A status computed three times with three definitions** (2026-11-07),
+  then a rate taken from a borrowed clock (2026-12-08).
+- **The gate run once per collection**, twice in two days (2026-12-05,
+  2026-12-06).
+- **Two chat models loaded together**, by three ways (2026-12-14).
+- **A records build on one core**, twice (2026-10-24, 2026-10-30).
+- **OOM loops** of 13, about 150, 20 and 43 kills (2026-11-07 to
+  2026-11-19).
+- **Scheduling "reworked six times in one day"**, three of the reworks
+  fixing what the previous one had introduced.
+- And on 2026-12-18: a derived collection that lost an input of its cut
+  (#253), and a step-sister that had no replacement step (#254).
+
+Two readings of this table carry the proposal.
+
+**The second group has one shape.** The rule was right and was applied
+where its author was looking. The fix was the same each time, and it is
+the notes' own: put the thing behind one function and add a test that
+names every caller ("the test now names all of them", 2026-11-26). §5
+does that before the next incident instead of after it.
+
+**The first group has its rules already.** scheduling.md §3 states
+eight and CLAUDE.md a dozen more, each paid for. Of the eight causes in
+that group, the notes name a test that covers every case for one (query
+plans). The others are tested at the site where an incident happened, or
+reviewed. §5.6 gives one test over every stage to the rules a table can
+test: a deferral recorded as an error, a stall, an unbounded wait, a
+silent refusal, serial work (34 incidents). It cannot do the same for
+the rest. A cost that grows with the corpus (21) shows only against a
+real manifest, which is §5.7. A race and a memory budget (20) get a
+declaration per stage, not a proof.
+
+## 3. What was measured
+
+The script is an AST walk of every `app/**/*.py`; imports inside
+functions are counted separately from those at the top of a file.
+
+| Package | Modules | Lines |
+|---|---|---|
+| flat, directly under `app/` | 168 | 112,586 |
+| `hold` | 86 | 53,283 |
+| `plugins` | 85 | 30,864 |
+| `acquire` | 43 | 20,133 |
+| `share` | 28 | 10,821 |
+| `ask` | 24 | 8,667 |
+| `refs` | 19 | 5,559 |
+| `bundles` | 13 | 5,318 |
+| `pack` | 9 | 4,520 |
+| `rage` | 19 | 4,225 |
+| `vega` | 13 | 2,617 |
+| `verify` | 8 | 1,840 |
+| `transfer` | 6 | 1,518 |
+| **all** | **522** | **261,951** |
+
+- **Imports.** 1,080 at the top of a file, 2,115 inside a function
+  (66 %). With the top-level ones alone there is no loop: an import
+  inside a function avoids the loop when the module loads, and the
+  dependency is still there.
+- **Four modules are a quarter of the code.** `louise.py` 11,585 lines,
+  `worker.py` 9,627, `web.py` 6,803, `api.py` 2,072. Together they hold
+  855 functions and import 291 of the other modules between them.
+- **`louise.py` is not thin.** 07 §7.4 calls it "one function per command,
+  calling the modules below". It has 136 command functions (5,032 lines;
+  44 of them longer than 40 lines) and 151 helpers (3,906 lines), among
+  them `_sister_new` (440 lines), `_recreate_carry` (146) and
+  `_recreate_swap` (93). `share.accept`, `share.fetch` and `jobs` import
+  `louise` to reach them; `hold.deposit`, `bundles.importer`,
+  `bundles.genesis` and `run_check` import `worker`.
+- **`hold` is three kinds of code.** Its docstring promises that "a script
+  that computes a Codex id must not need a database, an encoder or a
+  network". That is true of 15 of its 86 modules (7,576 lines): those
+  import nothing above the format. Twelve are RAGE's model work (§4). The
+  rest are the custody verbs.
+- **A collection's files are named by hand.** 258 places in 89 modules
+  join a collection's folder to `state`, `shard`, `vectors`, `index`,
+  `parts`, `bundles`, `runs` or `figures` (a count of the literals, so
+  approximate). The verbs that move or delete a whole collection each
+  carry their own list of what a collection is made of.
+- **The manifest is everyone's.** About 130 modules contain SQL, 60 read the
+  `documents` table, 44 open a database themselves.
+- **The node's root is ambient.** 53 modules call `louise_root()`;
+  `collections._load_one` reads a collection's Codex from it whatever
+  root the caller passed.
+- **Two Codexes are compared in six modules**, by nine functions
+  (`seed.record_differences`, `carry.space_differences`,
+  `carry.layers_version_only`, `carry.origin_only_adds`,
+  `refit.layers_refit_only`, `recreate.same_text_space`,
+  `collection._same_reference`, and two in `louise.py`).
+- **Three modules write a Codex file** (`hold/collection.py`,
+  `hold/refit.py`, `hold/pin_run.py`), and twelve differently named
+  journal files record a long verb's progress.
+- **Tests.** 1,141 test files. Seven of them hold an architecture rule by
+  reading the source (the GPU boundary, bandwidth, storage, the origin
+  form, the backend templates, RAGE's names, no hard links). None reads
+  the import graph.
+
+### What the documents already decide
+
+Most of this layout is already written down. What is missing is the
+check.
+
+| The documents say | Where | Held by a test? |
+|---|---|---|
+| Hold is "everything about keeping your own copy complete, current and checked, with no other peer involved" | 01, `hold/__init__.py` | No. 22 module-to-module imports go from `hold` into `share`. |
+| "Everything under `share` is something under `hold` plus a transport, one to one" | 01, 07 §7.1 | No. |
+| `louise.py` is "one function per command, calling the modules below", and a module that backs no command "never becomes the place a command's behaviour lives" | 07 §7.4 | No. |
+| `hold` "imports nothing heavy" | `hold/__init__.py` | No. True of 15 modules of 86. |
+| RAGE is "the one code path"; a part of it living elsewhere "moves in when its code is next changed" | rage.md §1, §4 | Its names only (`tests/test_rage_name.py`). |
+| "Every writer stays in the worker; the pool only computes" | scheduling.md §3 | No. |
+| "Every value has exactly one home" | 07 §7.8 | No. |
+| "Architecture owns the template … A session never adds a mechanism the template lacks" | collection-template.md §1 | Review. |
+| One resolution each for the licence gate, the configuration tiers, the document stages, the budget, the GPU boundary, the cache directory | CLAUDE.md invariants 5 to 10, `status.py` | Yes, each. |
+
+The last row is the argument for §6. The boundaries that have a test are
+the ones that held; CLAUDE.md says the same of its invariants ("the ones
+enforced by review alone are the ones that have drifted").
+
+Statements that are stale today, to be corrected with stage 0 (§7):
+
+- `hold/__init__.py` lists `hold.index` and `hold.key`, which do not
+  exist, as modules that "mirror the command tree one to one"; the
+  package has 86 modules and 07 §7.4 names 19.
+- `rage/__init__.py` lists five parts; `app/rage` has eighteen, and
+  rage.md §4 names a different set.
+- `pack/__init__.py` describes `pack build` and `pack verify`, retired by
+  07 §7.6.
+- Four docstrings (`bundles`, `transfer`, `verify`, `plugins/base`) give
+  as their authority `architecture-v2.md`, superseded on 2026-10-25, and
+  `verify` and that note still plan for a coordinator that 01's promise 6
+  excludes.
+- "The template" names two things that do not refer to each other: the
+  storage templates of collection-backend.md (`app/backend.py`) and the
+  ten layers of collection-template.md.
+- scheduling.md §8 cites `docs/architecture-v2.md` and `docs/STATUS.md`;
+  both are under `docs/notes/`.
+
+## 4. The layout: seven layers, and imports go down
+
+A module imports its own layer and the layers below it, whether the
+import is at the top of the file or inside a function. The names are the
+documents' own (01, 07 §7.1, rage.md); only "format", "store" and
+"engines" are new words, for things the documents describe without
+naming.
+
+| # | Layer | What it is | What is there today |
+|---|---|---|---|
+| 0 | **format** | Every byte 09 fixes, and the pure functions that make it: the Codex and its ids, record lines and roots, chunkers, cleaning and layers, bundle and envelope bytes, seals, the plugin protocols. No file of a node, no model, no network, no pool. | 15 `hold` modules (`codex`, `bundle`, `envelope`, `figures`, `vectors`, …), `verify/`, `bundles/format`, `chunking`, `layers`, `plugins/base` |
+| 1 | **store** | A node's files: where each thing of a collection and of the node is on disk (07 §7.8), and the only code that opens it. The manifest, the node database, the Lance table, the text index, the derived caches, the locks, the three configuration tiers, the acknowledgements. | `db`, `node_state`, `config`, `platform_config`, `vector_*`, `fts`, `text_index`, `derived`, `licensing`, … |
+| 2 | **engines** | The machines that do one kind of work for any caller and know no command. Four of them: `acquire` with `transfer` (bytes, under the budget); `plugins` (an origin into records, adapting a template); RAGE (rage.md: it chooses, fills, shares the card, admits and measures, and holds the ingestion every collection shares) with the model clients it feeds; `parallel` (the pools). | those packages, `vega`, twelve `hold` modules that are RAGE's model work (`embedder`, `runs`, `gate_answers`, `calibrate`, `describer`, `read_stage`, `read_run`, `model_pass`, `figure_embed`, `image_embedders`, `origin_run`, `cpu_reference`) and 41 flat modules (`embeddings`, `llm`, `model_*`, `gpu*`, `run_check`, `discovery`, `collections`, …) |
+| 3 | **hold** | Custody "with no other peer involved": one module per `hold` noun, each verb a resumable change to one collection. | 58 `hold` modules, `bundles/`, `status`, `copy_state` |
+| 4 | **share**, **ask** | `share`: "a Hold function plus a transport". `ask`: retrieval, reading, chat and voice. Neither imports the other (13 imports cross between them today). | `share/`, `ask/`, and 39 flat modules that are Ask's (`retrieval`, `reading`, `question_*`, `speech`, `voice*`, …) |
+| 5 | **node** | The daemon: the rounds, the scheduler, the stages and maintainers, the job queue, health. It "adds no operation of its own" (07 §7.1). | `worker`, `jobs`, `health`, `node_show`, `scheduled_checks`, … |
+| 6 | **surfaces** | The command tree, the HTTP routes, the pages, MCP. Each parses, calls one function below, and renders. | `louise`, `api`, `web`, `ask/api`, `ask/mcp`, `share/api` |
+
+RAGE is an engine, not a layer above the engines. Its ingestion rule has
+the plugins call it ("built once here and called by the plugins"), and
+the model clients call its dispatch.
+
+Where today's 186 upward imports are:
+
+| From → to | Imports | What it shows |
+|---|---|---|
+| engines → hold | 52 | RAGE's gate and stages, the records build and the collection loader reach into custody: `hold.collection` (7), `hold.shard` (5), `hold.calibration` (5), `hold.check` (4). Some of these targets are format in substance and would move down. |
+| store → engines | 38 | Storage modules load a whole collection (9), call the embedding client (9) and the pool (5). |
+| hold → share, ask | 32 | Hold asks the seeder which snapshot is current (`seeder.current_snapshot`, eighteen calls): a custody fact kept in `share`. |
+| engines → share, ask | 24 | The model clients and the warm-up know which questions are being asked (`query_trace`, `retrieval`, `speech`). |
+| every other pair | 40 | |
+
+Four consequences worth stating:
+
+- **`hold` splits in three**, as the question of this morning proposed:
+  its format modules are layer 0, RAGE's model work joins the engines,
+  the custody verbs are layer 3. rage.md §4 already says of RAGE's parts
+  that each "moves in when its code is next changed"; this gives the same
+  rule to the format.
+- **A whole collection is assembled above the store.** Today
+  `collections.py` builds the object every stage receives from the Codex,
+  the held file, the plugin and the recipe, and 91 modules import it,
+  storage ones included. The store takes a root and a name; only the
+  engines and what is above them need the plugin.
+- **The 168 flat modules are not moved.** A module's layer is its row in
+  a table (the appendix), and a new module without a row fails the check.
+  Moving files gives a check nothing more to verify and breaks every open
+  branch of the other sessions. A file moves when it is being split
+  anyway.
+- **Layers do not order what is inside one.** The engines are 236
+  modules, and 75 of them still form a loop when every upward import is
+  gone. An order among the four engines is a later refinement and is not
+  proposed here.
+
+## 5. Eight things that get one place
+
+Each of these is a fact or a rule that several modules hold a copy of
+today. For each: the one place, and the test that finds what was left
+out. The test matters more than the place, because it is what stops the
+next copy.
+
+### 5.1 A collection's files
+
+- **Today.** 07 §7.8 lists what is under `collections/<name>/` and the
+  roots it may link to. The code has no such list: paths are joined by
+  hand in 89 modules, and forget, rename, refit, re-create, carry and
+  the shelf mover each know their own subset.
+- **One place.** A table in the store, one row per thing: its path;
+  whether it follows the collection's name, its id or its space; whether
+  it travels; whether it can be made again; and what each whole-collection
+  verb does with it (keep, move, set aside, re-key, delete).
+- **The test.** A fixture collection is taken through the whole pipeline
+  and its folder walked: a file no row claims fails. So does a verb that
+  leaves a file its row says it moves.
+
+### 5.2 Changing what a collection is
+
+- **Today.** Refit has the fullest version: it sets the old copy aside,
+  re-targets the collections that refer to it, decides each attestation's
+  fate, re-keys the quarantine, journals and resumes. Re-create's swap,
+  rename, a sister's and a step-sister's creation and the pinned run each
+  have part of it, two of them in `louise.py`. A step-sister had no
+  replacement step at all, and #254 was finished by hand on the node.
+- **One place.** One step in `hold`: plan, refusals, locks, snapshot or
+  set-aside, rewrite by the table of §5.1, re-key what refers to it,
+  checks, release; one journal. Each verb hands it a plan.
+- **The test.** Every kind of plan runs on the same fixture against the
+  same post-conditions: every check passes, nothing names the old id, no
+  file is unclaimed.
+
+### 5.3 Comparing two Codexes
+
+- **Today.** Nine functions in six modules, each listing the fields it
+  thinks matter. #253 was an input of the cut that the derive did not
+  carry: the archive credits a layer rule reads.
+- **One place.** One function beside the Codex, returning the differing
+  fields per named aspect: records, cut, space, engine, travel, credits,
+  description. A caller asks for an aspect.
+- **The test.** Every field of the Codex belongs to exactly one aspect. A
+  field added without one fails.
+
+### 5.4 Loading a collection
+
+- **Today.** `louise_root()` is read in 53 modules, and the loader reads
+  the Codex from it whatever root it was given, so a tool pointed at a
+  copy would read the node's own Codex.
+- **One place.** The loader takes the root. The surfaces and the
+  daemon's entry read the environment and pass it down.
+- **The test.** The number of modules below the node layer that read the
+  ambient root may only go down.
+
+### 5.5 What a collection's card says
+
+- **Today.** The document stages have had one definition since
+  2026-11-07 (`status.py`, held by `tests/test_one_status.py`), made
+  after the card, `node show` and `/api/status` gave three answers to one
+  question. The rest of a card is still assembled by the page itself
+  (`web._collection_shelf`, 379 lines with its own SQL, and
+  `web._genesis_state`): the fetch, the archive, the queue, the pictures
+  and descriptions. Nothing but the HTTP app imports that module, so no
+  command prints that part from the same code.
+- **One place.** The same move, finished: one function returns the whole
+  card — the stages, each count with the time it was true, what is
+  missing and what would supply it. The command prints it, the API
+  returns it, the page renders it (07 §7.5 rule 6 already says a
+  published state "is what that command shows"). The rows a card has
+  (texts, pictures, descriptions) come from the collection template, so
+  a collection with figures shows them without a page being edited.
+- **The test.** The page and the API are rendered from that function's
+  result and may not query.
+
+### 5.6 A stage, and the rules it runs under
+
+- **Today.** A third of the record is here (§2). scheduling.md §1 is a
+  table of thirteen runners, what each owns and what it must never do.
+  In the code the runners are 246 functions and 36 thread starts in
+  `worker.py`, and each rule is tested where an incident happened.
+- **One place.** That table as data: each stage, maintainer and pass
+  declares its selection (bounded, from a cursor), its unit and where it
+  stops (07 §7.7), what counts as progress, what it takes (the card,
+  cores, the budget, a writer), its bound on waiting, its memory cap,
+  what re-arms it and what it says when idle. The tests read the table
+  first. The loop reads it later, if ever: nothing in `worker.py` moves
+  for the tests.
+- **The test.** One test per rule, run over every row. A deferral (an
+  unreachable endpoint, a locked manifest, a pool that did not answer)
+  writes no error on a document. A stop is honoured within its bound. A
+  pass that did nothing does not report work. No wait is without a
+  timeout. A pass uses the cores the profile allows. A row added without
+  its declarations fails.
+
+### 5.7 SQL on the manifest
+
+- **Today.** 60 modules read `documents`. The rule that a selection is
+  plan-checked and timed against a real manifest is applied query by
+  query, by whoever remembers.
+- **One place.** Named queries in the store: every selection and every
+  count over the manifest is a function there, plan-checked and timed in
+  one test.
+- **The test.** The number of modules outside the store that name
+  `documents` in SQL may only go down.
+
+### 5.8 The doors that carry a rule
+
+- **Today.** The largest cause in the second group (17 incidents): a
+  rule on one path while a sibling path reached the same thing without
+  it. Four paths deleted vectors and left the document marked embedded.
+  Three switches that say "no downloads" each missed the fetch in flight.
+  A plain chat called the model server directly, past the keeper. The
+  pull answer served a never-shared collection by its id.
+- **One place.** A thing with a rule is reached through one function, in
+  the lowest layer that can hold the rule: deleting a document's vectors
+  (the mark and the rows change together), starting or continuing a
+  fetch (the node's mode), calling a model server (the keeper and the
+  gate), serving bytes to a peer (the share rule), reading a deposit (the
+  viewing rule).
+- **The test.** The kind the tree already has for Lance, the embedding
+  client, the cache directory and the licence gate: the thing is called
+  by one module alone, and the test names it.
+
+## 6. How it is enforced
+
+Words did not hold these boundaries, so each rule gets a check that
+fails a build.
+
+- **The layers.** Every module has a layer; an import to a higher layer
+  fails unless it is on a named list. The list starts as today's 186 and
+  only shrinks: an entry whose import is gone must be removed.
+- **The counts that only go down.** The ambient root (53 modules), paths
+  joined by hand (258 places), modules reading `documents` (60), and the
+  lines of `louise.py` that are not a command function (3,906).
+- **The doors of §5.8**: each is called by one module alone.
+- **The completeness tests of §5.1 to §5.3 and the rule tests of §5.6**,
+  which are ordinary pytest.
+
+For the layers there is a standard tool, and CLAUDE.md says to use it:
+**import-linter** (2.18, its `layers` contract for §4 and its `forbidden`
+contract for §5.8, over the `grimp` import graph). Tried on `app/` today
+with the draft table: it reads imports inside functions, reports each
+with its line, and runs in under a second. It found the same 186 upward
+imports as our own walk, and one that walk had left out. Its
+`unmatched_ignore_imports_alerting` setting is exactly the list that only
+shrinks. It would be a development dependency, in the test environment
+only, never in the app's image.
+
+The alternative is about a hundred lines of AST walking in the style of
+`tests/test_invariant_5_bandwidth.py`: no dependency, one more thing of
+ours to maintain. A new dependency needs the operator's yes (§9).
+
+## 7. How to get there
+
+In order of incidents reached per unit of risk. Every stage is a set of
+small branches, each with its tests, each reviewed and deployed by
+München as usual.
+
+| Stage | What | Touches the node? |
+|---|---|---|
+| 0 | The rule and its check. 07 §7.4 gains the layer table (an amendment, named), the stale statements of §3 are corrected, the layers check lands with today's list. | No. Documents and tests only. |
+| 1 | The rule tests of §5.6, over a table of today's stages and passes. No code moves. | No. A test that fails on today's code names a defect, fixed before the next step. |
+| 2 | The three small places: the Codex comparison (§5.3), the files table and its test, not yet read by the verbs (§5.1), the loader's root (§5.4). | No behaviour changes. The files test is expected to find omissions. |
+| 3 | The remaining doors of §5.8, one at a time: vectors deleted in one place, a fetch stopped in one place, a model server called from one place. | Yes, small: each replaces several call sites by one. |
+| 4 | The one change step (§5.2), then the verbs onto it one at a time: rename, a step-sister's replacement, re-create's swap, refit's modes. | Yes. These verbs can damage a collection: each move gets a dry run on the node and a ZFS snapshot first, as #253 had. |
+| 5 | The surfaces made thin: `louise.py`'s helpers into their `hold` modules (`_sister_new` first), the whole card from one function (§5.5), the pages rendering it. | The pages change source, not content. |
+| 6 | The loop reading the stage table, and the named queries (§5.7). | Yes, and it is what runs when: scheduling.md first, its checklist, numbers in every commit. Started only on a measured need. |
+
+## 8. What this does not do
+
+- It changes no byte of 09, no wire message, no schema and no command.
+- It does not rewrite: every step wraps what exists and moves a call
+  site when that code is next touched.
+- It does nothing for 41 % of the record. A measurement run on a busy
+  node, a library whose behaviour was assumed and a test that could not
+  fail are matters of method; measuring.md and the gate hold them, and
+  this note adds nothing there.
+- It does not by itself make the node survive an OOM kill or a card out
+  of memory. Its contribution is §5.6: a memory cap, a wait bound and a
+  re-arm declared per stage and tested, instead of remembered.
+- It does not make `worker.py` small. Only stage 6 does.
+
+## 9. The choice
+
+How much of this layout to adopt now.
+
+| | Choice | Pros | Cons |
+|---|---|---|---|
+| A | Nothing: today's state | No work, no risk. | Every boundary and most runtime rules stay words. The causes of §2's first two groups keep arriving. |
+| B | Stages 0 and 1: the checks, no code moved | Two or three branches, nothing deployed. No new upward import from that day; the runtime rules a table can test are tested over every stage; every later move has a number. | Fixes nothing that exists, except what the new tests find. The 186 shrink only as code is touched. |
+| C | Stages 0 to 5 | Covers the second group of §2 whole (48 incidents by cause) and the 34 of the first group that a table of stages can test. Each step is small and wraps what exists. | By estimate, twelve to fifteen branches over several weeks. Stage 4 is in the verbs that can damage a collection, so other work waits for its dry runs. Costs that grow with the corpus (21) are left to stage 6. |
+| D | All seven stages, and the flat modules moved into packages | Adds the named queries, so every selection is plan-checked and timed in one place; the tree reads like the documents; `worker.py` shrinks. | The largest and the riskiest: it changes what runs when, which was reworked six times in one day, and the moves break every open branch. |
+
+And inside B, C or D, the tool for the layers and the doors:
+
+| | Choice | Pros | Cons |
+|---|---|---|---|
+| 1 | import-linter, in the test environment only | The standard tool; nothing of ours to maintain; a line number in every report. | One more development dependency. |
+| 2 | Our own AST test | No dependency; the style of the architecture tests already there. | A wheel reinvented, about a hundred lines to keep. |
+
+**Recommended: C, with import-linter.** If the operator says nothing,
+nothing is written beyond this note, and branches are reviewed against
+the documents as they stand.
+
+This replaces the hold-layer question of the same day: the three kinds
+of code it found in `hold` are layers 0, 2 and 3 of §4.
+
+## Appendix. The draft table
+
+The layer each module was counted in for §4's numbers. It is a draft:
+the table that stage 0 would commit is reviewed row by row first.
+
+**0 format**
+
+- `bundles/`: format, keys
+- `hold/`: attribution, bundle, codex, default_space, envelope, figures,
+  lock, object_check, rage_settings, read_set, reliability, tsl,
+  update_state, vectors, xmldsig
+- `pack/`: manifest
+- `plugins/`: base
+- `verify/` (7 modules)
+- flat: bz2_blocks, chunking, chunking_legal, citations, container_pack,
+  credits, elision, embed_first, encoder_timeouts, entities, fdlimit,
+  file_copy, index_segments, issues, keyed_origin, layers, leg_depth,
+  live_counts, log_lines, lookahead, origin_missing, parse_journal,
+  plugin_io, process_exit, query_language, sched, single_flight, sizing,
+  speaker_texts, speech_numbers, stack_dump, stats, stemming, superseded,
+  work_dedup
+
+**1 store**
+
+- `refs/`: store
+- `vega/`: store
+- flat: catalog, collection_lock, config, db, derived, disk_guard,
+  display_names, embed_marks, fetch_identity, figure_vectors, fts,
+  identity, lance_child, licensing, log_file, node_mode, node_profile,
+  node_state, platform_config, shelf, slice_scope, spaces, text_index,
+  unindexable, validity, vector_index, vector_parts, vector_place,
+  vector_rewrite, vector_sources
+
+**2 engines**
+
+- `acquire/` (42 modules)
+- `hold/`: calibrate, cpu_reference, describer, embedder, figure_embed,
+  gate_answers, image_embedders, model_pass, origin_run, read_run,
+  read_stage, runs
+- `pack/` (7 modules)
+- `plugins/` (83 modules)
+- `rage/` (18 modules)
+- `refs/` (17 modules)
+- `transfer/` (5 modules)
+- `vega/` (11 modules)
+- flat: archive, backend, collection_file, collections, cpu_limit,
+  deadman, discovery, embed_select, embeddings, encoder_resolve,
+  encoder_use, gate_twin, gpu, gpu_busy, gpu_clock, gpu_governor,
+  gpu_level, gpu_memory, gpu_models, gpu_pmu, gpu_probe, httpc, idle_trim,
+  llm, localai_reclaimer, memory_trace, memory_yield, model_evict,
+  model_load, model_pins, model_use, oom_hold, own_unloads, parallel,
+  pool_progress, resident, run_check, transcribe, translate,
+  translate_slots, warmup
+
+**3 hold**
+
+- `bundles/` (10 modules)
+- `hold/`: admission, admit, anchor, annotation_methods, annotations,
+  annotations_delta, annotations_export, annotations_stream, calibration,
+  carry, cascade, cascade_keeper, certify, chain, check, claim_index,
+  collection, deposit, derived_check, discard, drift, equivalence, export,
+  fingerprint, forgery, forget, identity, integrity, land, line_carry,
+  node_key, pin_run, rechunk, records, records_fetch, recreate, refit,
+  relations, relocate, rename, revocation, reweigh, seals, seals_live,
+  seed, seeded_checks, shard, snapshot, sources, step_create,
+  superseded_repair, template, truncate, trust_file, update,
+  vectors_build, vectors_check, workflow
+- flat: build_check, copy_state, effective_config, gutenberg_editions,
+  record_source, shelf_mover, status, wiki_versions
+
+**4 share, ask**
+
+- `ask/` (21 modules)
+- `share/` (26 modules)
+- flat: ask_hold, ask_pdf, auth, cancel, chat_group, condense, fillers,
+  followups, gutenberg_data, gutenberg_titles, historical, language_plan,
+  localagi, openai_stores, plain_chat, query_service, query_trace,
+  question_card, question_chain, question_kind, reader, reading, relay,
+  retrieval, site_title, speaker, speaker_enrol, speech, summarize,
+  synthetic_voice, users, viewing, voice, voice_ping, voice_wake,
+  voiceprints, wikipedia_coverage, wikipedia_titles, work_kind
+
+**5 node**
+
+- flat: dev_processes, health, jobs, node_init, node_show,
+  scheduled_checks, stage_progress, worker, worker_guard, working_state
+
+**6 surfaces**
+
+- `ask/`: api, mcp
+- `share/`: api
+- flat: api, api_commands, louise, web, web_main
