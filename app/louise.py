@@ -6575,9 +6575,12 @@ def cmd_snapshot_create(a) -> int:
             held = seed.seed_holder(a.root, ref_name, source, from_snapshot=source_snapshot,
                                     log=lambda m: print(m, file=sys.stderr))
             print(held["snapshot"])
+            _attest_seeded(a.root, ref_name, ref_codex, seed.latest_snapshot(a.root, ref_name, src_snap.snapshot_id),
+                           source=source, verified=held["verified"])
             return 0
         seeded = seed.seed_shards(a.root, ref_name, source, from_snapshot=source_snapshot,
                                   log=lambda m: print(m, file=sys.stderr))
+        verified = seeded["verified"]
         snapshot_id = snapshot_id or seeded["snapshot_id"]
         # the parts are held to the SOURCE's snapshot, whose id the seeded one
         # need not share (seed.seeded_snapshot_id)
@@ -6607,7 +6610,30 @@ def cmd_snapshot_create(a) -> int:
         return 0
     doc = sn.sign_snapshot(a.root, name, snap, key, now=_utc_now())
     print(f"  signed by   {len(doc['signatures'])} key(s)")
+    if seeding:
+        _attest_seeded(a.root, name, ref_codex, snap, source=source, verified=verified, key=key)
     return 0
+
+
+def _attest_seeded(root, name: str, codex, snap, *, source: str, verified, key=None) -> dict:
+    """A seeded snapshot's checks from what its seed proved (03 §3.4, amended
+    2026-12-18; app/hold/seeded_checks.py): roots from the seed's own hashes,
+    the source's verdicts by this key carried. A peer with no key or no known
+    image attests nothing, and the scheduled plan checks it as before."""
+    from app.hold import equivalence, seeded_checks
+    if key is None:
+        from app.bundles import keys as node_keys
+        try:
+            key = node_keys.load_signing_key()
+        except Exception as e:                          # noqa: BLE001 — an unsigned peer still works
+            print(f"note: seeded checks not attested — {e}", file=sys.stderr)
+            return {}
+    got = seeded_checks.attest_seeded(root, name, codex, snap, source=source, verified=verified,
+                                      key=key, platform_image=equivalence.running_image(),
+                                      log=lambda m: print(m, file=sys.stderr))
+    if got.get("why"):
+        print(f"note: seeded checks — {got['why']}", file=sys.stderr)
+    return got
 
 
 def cmd_vectors_export(a) -> int:
@@ -7727,7 +7753,7 @@ def run_check(a):
     run = origin_run_mod.run_of(codex, snapshot)
     origin_dir = _check_origin(a, codex, local=local, run=run)
     report = chk.run(
-        a.root, name, codex, snapshot, seed=seed,
+        a.root, name, codex, snapshot, seed=seed, keep=_kept_checks(a, name, codex, snapshot),
         checks=a.checks.split(",") if a.checks else None, sample=a.sample,
         embed=embed, reference=reference,
         reparse=_reparse_from(codex, name, origin_dir, run=run),
@@ -7782,6 +7808,25 @@ def run_check(a):
                     platform_image=ran_in, now=_utc_now())
     report = dataclasses.replace(report, attestations=written)
     return name, codex, snapshot, seed, report
+
+
+def _kept_checks(a, name: str, codex, snapshot):
+    """`--keep-attested` (the scheduled check's first run of a snapshot): a
+    check this peer's own PASS attestation of this very snapshot, younger than
+    one cadence, already covers is reported from it and not run again (03
+    §3.4, amended 2026-12-18; app/hold/seeded_checks.py `kept`). Without a
+    key nothing of this peer's is held, and every check runs."""
+    if not getattr(a, "keep_attested", False):
+        return None
+    from app import scheduled_checks
+    from app.bundles import keys as node_keys
+    from app.hold import envelope as env, seeded_checks
+    try:
+        key = node_keys.load_signing_key()
+    except Exception:                                   # noqa: BLE001 — nothing of ours to keep
+        return None
+    return seeded_checks.kept(a.root, name, codex, snapshot, key_text=env.key_text(key.verify_key),
+                              period_s=scheduled_checks.period_of(codex))
 
 
 def _check_build(a) -> int:
@@ -10802,6 +10847,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "against the current trusted list and fresh revocation responses")
     p.add_argument("--json", action="store_true",
                    help="09 §9.8's report object")
+    p.add_argument("--keep-attested", dest="keep_attested", action="store_true",
+                   help="roots, records, chunks and records-vs-origin that this peer's own PASS attestation "
+                        "of this very snapshot, younger than one cadence, already covers are reported from it "
+                        "and not run again — the scheduled check's first run of a snapshot (03 §3.4, "
+                        "amended 2026-12-18)")
     p.add_argument("--build", action="store_true",
                    help="the BUILD's checks instead of the plan's: how the collection was made on this "
                         "node (one unit one live row; a document with no chunk states why), from its "

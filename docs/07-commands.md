@@ -397,7 +397,10 @@ louise hold
             filesystem clones blocks), after a preflight of its bytes, and checked against the
             source snapshot's root, the staging
                                                                        claim and build database written as a build would leave them; then the ordinary create, of
-                                                                       the source snapshot's period unless --snapshot names one (added 2026-10-09)
+                                                                       the source snapshot's period unless --snapshot names one (added 2026-10-09). Then the
+                                                                       snapshot's checks from what the seed proved (amended 2026-12-18): `roots` from the seed's own
+                                                                       hash of each part, and `records`, `chunks`, `records-vs-origin` carried from this key's PASS of
+                                                                       the source where that attestation's seed draws the same parts, each equal; each line `[seeded checks]`
               delta <collection> <from> <to>                           what changed between two snapshots
               list <collection>
               discard <collection> <snapshot> [--yes]                  the LATEST snapshot, which this node never served and attested nothing of, moved
@@ -481,6 +484,10 @@ louise hold
                                                                        [--type T] [--partitions N]: the vector index type and its IVF partitions (default: VECTOR_INDEX_TYPE, from the row count)
               show <collection>
   check       <collection> [--checks …] [--sample F] [--seed HEX]      run the validation plan; print the report
+              [--keep-attested]                                        a check this key attested PASS of this very snapshot within one cadence is KEPT, not run:
+                                                                       roots where its attestation covers every part held, a sampled check where its seed draws the
+                                                                       parts the plan's fraction draws; the report names the kept attestation and writes none. The
+                                                                       scheduler passes it on a snapshot's FIRST run only (03 §3.4, amended 2026-12-18)
               <collection> --build [--checks …]                        the BUILD's checks instead (added 2026-11-25, operator: "a consistency check shall be available
                                                                        also for whom is willing to create a compliant collection"): how the collection was MADE on this
                                                                        node, read from its manifest, read-only — `units` (no unit held by two live rows), `chunkless`
