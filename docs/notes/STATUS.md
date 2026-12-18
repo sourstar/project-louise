@@ -35,6 +35,22 @@ measured (published figures disagree).
   when changes: two more short write transactions a withdrawal. NOT REPAIRED: rows already left on
   the node. `louise dev superseded-repair` finds the versions; the provenance of rows that are gone
   has no repair pass (its two readers are `genesis recount`, an operator's command, and a carry).
+- **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
+  measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
+  Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
+  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
+  by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
+  or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
+  2026-12-08: paused at 23:39, the pass ended 23:44 — the fix then kept the pause, not the promise).
+  The corpus fetch had this omission three times (seed-only's ten hours, the freeze, "do not fetch");
+  this is the same one, one fetcher further. Now a frozen collection gets no pass, said once, and the
+  three are asked at every poll of the child: the pass ends at its unit. Cost: 0.33 ms a second while a
+  pass runs (docs/notes/scheduling-log.md). Tests: `tests/test_update_keeper.py` (five fail without
+  it). STILL OPEN from the same measurement, each to be read against 07 before it is called a defect: a
+  deposit's source refresh reads neither a pause nor a freeze and has no stop in flight; the intake
+  from peers reads its switches once a beat; a past version fetched for a question reads neither the
+  freeze nor "do not fetch".
 
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage

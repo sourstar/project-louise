@@ -4384,3 +4384,33 @@ existed (check, seed or none, age); the SHARD's filesystem.
   seconds against the rows above;
 - `hold collection show`: out of quarantine at the seed's end where chunks
   was carried.
+
+## 2026-12-18 — the update by cadence reads the collection's own switches (update-heeds-freeze)
+
+**What changed.** No stage, batch, pool or order. Which collections the
+update keeper (`worker._update_beat`) takes, and when it ends a pass:
+- a FROZEN collection gets no pass (07 §7.3: "only its updates stop"); said
+  once a freeze; a pause of the keeper's left on it is given back;
+- while a pass runs, the child's stop (polled every 1 s) also asks whether
+  the collection was frozen, paused by anyone but the keeper, or had its
+  file turn acquisition off — the pass then ends at its unit (SIGTERM, exit
+  130, the marker keeps the step), as at the night's end.
+
+Before, the keeper read the freeze nowhere, and the other two only where a
+pass starts.
+
+**Cost, measured** (this container, a node store of two keys): the poll's
+two reads are 202 µs (`frozen_collections`) and 128 µs (`pause_of`) — 0.33
+ms a second while a pass runs, beside the 202 µs `worker_state` it already
+read. Per beat: one `frozen_collections` read for each collection that has
+a step to run.
+
+**Scenario owed with the AFTER.** Which collections are frozen and whether
+any has an update due; the node mode and the night window.
+
+**AFTER owed** (München, the first night after the deploy): for a frozen
+collection with an update due, one line `<c>: frozen — its update (…) waits
+for louise node unfreeze <c>` and no `update pass` line; for every other
+collection the `update pass` / `update exit` lines as before. Nothing else
+of the round loop should move.
+
