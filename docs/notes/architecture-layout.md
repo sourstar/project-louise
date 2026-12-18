@@ -731,6 +731,30 @@ the tests chosen for each change (the operator's rule of 2026-12-01), so
 nothing ran these four. That is the gate working as decided; the cost is
 that a rule test in a file nobody listed can stay red on `main`.
 
+The suite again, on the stage 2 tree with the walk on
+(SUITE-RESULT-STAGE-2). The walk failed 33 teardowns in 13 files, and
+they are of two kinds:
+
+- *Thirty tests in eleven files write files of their own* into a
+  collection's folder: a stray the verb under test must refuse
+  (`state/left.txt`, `state/mystery.json`), a layout the test makes up
+  (`fts/` and `lancedb/` at the folder's root). They say so now
+  (`@pytest.mark.own_files(...)`), and the walk passes over what they
+  name and nothing else.
+- *Two left `state/manifest.sqlite-journal`* in a collection that held
+  nothing. **A defect, and a second one behind it.** The node's lines
+  live in `state/node.sqlite` since 2026-11-28 (operator, choice A). One
+  writer was left on the FIRST collection's manifest (the pins', which
+  also carries the card's and the resident set's lines) and under a
+  test's root it made that manifest. Two readers were left there too: a
+  question's trace, which therefore held no cold start after 11-28 (21
+  on 11-27, 10 on 11-28, none on any later day: München's count of the
+  trace files), and `louise node show`'s last round, which reads `[]` on
+  the node. Each reader agreed with its own test, which wrote the lines
+  where the reader read. Branch `models-lines-one-home`: one reader,
+  `db.node_lines`. The journal has no row on purpose: on a quiet node it
+  is a finding.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in
