@@ -21,8 +21,9 @@ def test_variants_measured_and_manifest_unchanged(tmp_path, capsys):
     assert manifest_writes.main([str(p), "-n", "100", "--offset", "50", "--repeat", "2"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["rows"] == 100
-    assert {(v["cache_mib"], v["order"], v["kind"]) for v in out["variants"]} == {
-        (c, o, k) for c in (0, 256) for o in ("uid", "rowid") for k in ("relocated", "changed")}
+    assert {(v["cache_mib"], v["order"], v["kind"], v["warm"]) for v in out["variants"]} == {
+        (c, o, k, w) for c in (0, 256) for o in ("uid", "rowid") for k in ("relocated", "changed")
+        for w in ("self", "other", "none")}
     assert all(len(v["seconds"]) == 2 for v in out["variants"])
     con = sqlite3.connect(p)
     assert con.execute("SELECT * FROM documents ORDER BY rowid").fetchall() == before

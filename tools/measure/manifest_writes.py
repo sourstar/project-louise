@@ -4,7 +4,8 @@ the wikidata rescan's thread spends ~66 % in discovery.py's write loop, about
 0.75 ms an UPDATE, after the batched read stopped being the top cost).
 
   python tools/measure/manifest_writes.py MANIFEST [-n 2000] [--offset ROWID]
-      [--cache-mib 0,256] [--order uid,rowid] [--kind relocated,changed] [--repeat 3]
+      [--cache-mib 0,256] [--order uid,rowid] [--kind relocated,changed]
+      [--warm self,other,none] [--repeat 3]
 
 Takes `-n` consecutive rows of `documents` from rowid `--offset` (a scan
 batch walks the dump in order, and the rows were inserted in that order),
@@ -16,7 +17,10 @@ variant, as a scan batch holds it. Variants: the connection's `cache_size`
 (0 = SQLite's default) and the order the statements are sent in (`uid`: the
 order given, as the scan does; `rowid`: sorted by rowid, keyed `WHERE
 rowid=?`). Each variant reads the rows first (as the batched read would),
-so the cost measured is the writes', warm.
+`--warm`: the rows read first on the WRITER's own connection (`self`),
+on a SEPARATE connection as the live scan's reader threads do since
+8696eeb4 (`other`: the writer's page cache stays cold, the OS cache warm),
+or not at all (`none`).
 
 One JSON object on stdout: per variant, the seconds and ms per UPDATE of
 each repeat."""
@@ -33,16 +37,20 @@ def sample(con: sqlite3.Connection, n: int, offset: int) -> list[tuple[int, str,
                        "ORDER BY rowid LIMIT ?", (offset, n)).fetchall()
 
 
-def run_variant(path: str, rows: list, *, cache_mib: int, order: str, kind: str = "relocated") -> float:
+def run_variant(path: str, rows: list, *, cache_mib: int, order: str, kind: str = "relocated", warm: str = "self") -> float:
     con = sqlite3.connect(path, isolation_level=None)
     try:
         con.execute("PRAGMA busy_timeout=60000")
         if cache_mib:
             con.execute(f"PRAGMA cache_size=-{cache_mib * 1024}")
         uids = [r[1] for r in rows]
-        for i in range(0, len(uids), 500):           # warm, as the batched read leaves it
-            w = uids[i:i + 500]
-            con.execute(f"SELECT uid, path FROM documents WHERE uid IN ({','.join('?' * len(w))})", w).fetchall()
+        reader = con if warm == "self" else sqlite3.connect(f"file:{path}?mode=ro", uri=True) if warm == "other" else None
+        if reader is not None:
+            for i in range(0, len(uids), 500):           # warm, as the batched read leaves it
+                w = uids[i:i + 500]
+                reader.execute(f"SELECT uid, path FROM documents WHERE uid IN ({','.join('?' * len(w))})", w).fetchall()
+            if reader is not con:
+                reader.close()
         # `relocated`: the locator rewritten (to a value of the same length,
         # as 20261012 -> 20261123); `changed`: the changed branch's columns —
         # every stage mark reset (idx_documents_scope moves) and a new txt_hash
@@ -75,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache-mib", default="0,256")
     ap.add_argument("--order", default="uid,rowid")
     ap.add_argument("--kind", default="relocated,changed")
+    ap.add_argument("--warm", default="self,other,none")
     ap.add_argument("--repeat", type=int, default=3)
     a = ap.parse_args(argv)
     ro = sqlite3.connect(f"file:{a.manifest}?mode=ro", uri=True)
@@ -86,8 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     for cache in (int(x) for x in a.cache_mib.split(",")):
         for order in a.order.split(","):
           for kind in a.kind.split(","):
-            secs = [run_variant(a.manifest, rows, cache_mib=cache, order=order, kind=kind) for _ in range(a.repeat)]
-            out["variants"].append({"cache_mib": cache, "order": order, "kind": kind, "seconds": [round(s, 3) for s in secs],
+           for warm in a.warm.split(","):
+            secs = [run_variant(a.manifest, rows, cache_mib=cache, order=order, kind=kind, warm=warm)
+                    for _ in range(a.repeat)]
+            out["variants"].append({"cache_mib": cache, "order": order, "kind": kind, "warm": warm, "seconds": [round(s, 3) for s in secs],
                                     "ms_per_update": [round(1000 * s / max(1, len(rows)), 3) for s in secs]})
     print(json.dumps(out, indent=1))
     return 0
