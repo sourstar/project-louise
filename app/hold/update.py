@@ -1113,6 +1113,24 @@ def old_run_files(ctx: _Ctx, prev: str) -> list[str]:
     return [f.rel_path for f in files if f"/{prev}/" in f"/{f.rel_path}"]
 
 
+def rows_naming_run(collection, run: str) -> tuple[int, str] | None:
+    """(how many, one path) of the live documents whose locator names run
+    `run`'s directory (`/<run>/`, as `old_run_files` names its files), or
+    None. A tombstone keeps the last unit's locator by design (02 §2.2): only
+    rows without an error count. One pass over the manifest, once a run."""
+    from app import db
+    con = db.read_only_connect(collection)
+    if con is None:
+        return None
+    try:
+        n, example = con.execute(
+            "SELECT COUNT(*), MIN(path) FROM documents WHERE error IS NULL AND instr(path, ?) > 0",
+            (f"/{run}/",)).fetchone()
+    finally:
+        con.close()
+    return (int(n), str(example)) if n else None
+
+
 def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
     from app import db
 
@@ -1125,7 +1143,18 @@ def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
         raise _Waiting(gate.says)
     corpus = Path(ctx.collection.corpus_dir)
     rels = old_run_files(ctx, prev)
+    named = rows_naming_run(ctx.collection, prev)
+    if named:
+        # NOTHING A LIVE ROW STILL READS GOES (2026-12-18): wikidata's scan of
+        # 12-10 left every entity's row on the 20261012 lines (relocated
+        # unhashed, app/discovery.py before 91b8479d); this step unlinked the
+        # dump and then tried the 99 GB pack those rows' records were taken
+        # from — saved only by an IsADirectoryError. A row whose path names
+        # the old run means the scan of the new one is not whole: waited for
+        raise _Waiting(f"{named[0]:,} live document(s) still read run {prev} (e.g. {named[1]}): its "
+                       f"files stay until the scan of run {run_} has moved them")
     deleted, freed = 0, 0
+    import shutil
     from app import derived
     for rel in rels:
         if ctx.stop.is_set():
@@ -1137,6 +1166,13 @@ def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
         beside = sorted((f.parent / derived.BESIDE).glob(f.name + "*")) \
             if (f.parent / derived.BESIDE).is_dir() else []
         for p in (f, f.with_name(f.name + ".part"), *beside):
+            if p.is_dir() and not p.is_symlink():
+                # a pack is a DIRECTORY named after its dump: removed whole,
+                # and only here, after `rows_naming_run` found no reader
+                size = sum(q.stat().st_size for q in p.rglob("*") if q.is_file() and not q.is_symlink())
+                shutil.rmtree(p)
+                freed += size
+                continue
             try:
                 size = p.stat().st_size
             except OSError:
