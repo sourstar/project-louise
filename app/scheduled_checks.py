@@ -205,6 +205,27 @@ def due(root: Path, name: str, codex, snapshot_id: str | None, *, now: float,
     return now - float(prev.get("time", 0)) >= period
 
 
+#: THE FIRST RUN OF A SNAPSHOT reports what this peer already attested of it
+#: within the cadence — a seeded snapshot's roots and carried verdicts, a
+#: landed copy's roots — instead of running it again (`hold check
+#: --keep-attested`, 03 §3.4 amended 2026-12-18; München 2026-12-18:
+#: eurlex5-nemo-1024's plan re-ran roots 96 s, chunks 734 s and
+#: records-vs-origin 12,126 s over parts byte for byte EUR-Lex5's). Every
+#: later run of the same snapshot runs the whole plan, a fresh seed each.
+KEEP_ATTESTED = ["--keep-attested"]
+
+
+def first_of_snapshot(prev: dict[str, Any] | None, snapshot_id: str | None,
+                      snapshot_hash: str | None) -> bool:
+    """Is the run about to start the first of this snapshot — no record yet,
+    or the record of another snapshot (by id, or by hash where both name
+    one)? A run after an interrupted one of the same snapshot is not: it
+    runs the whole plan, never trusting a cadence it cannot date."""
+    if prev is None or prev.get("snapshot_id") != snapshot_id:
+        return True
+    return snapshot_hash is not None and prev.get("snapshot_hash") not in (None, snapshot_hash)
+
+
 def mark_started(root: Path, name: str, snapshot_id: str, *, now: float,
                  snapshot_hash: str | None = None) -> dict[str, Any]:
     """The started marker, before the run, written atomically as `record`
@@ -706,7 +727,9 @@ def turn(*, stop: Callable[[], bool], log: Callable[[str], None], now: float | N
         if not admitted:
             _say_deferred(log, root, c.name, why, now=t)
             continue
-        log(f"{c.name}: the plan, scheduled (03 §3.2), snapshot {sid}")
+        first = first_of_snapshot(last(root, c.name), sid, shash)
+        log(f"{c.name}: the plan, scheduled (03 §3.2), snapshot {sid}"
+            + (" — its first run: what this peer attested of it is kept" if first else ""))
         marker = mark_started(root, c.name, sid, now=t, snapshot_hash=shash)
 
         def stopping(name: str = c.name, run_id: str = marker["run"]) -> bool:
@@ -717,7 +740,8 @@ def turn(*, stop: Callable[[], bool], log: Callable[[str], None], now: float | N
                 return True
             return False
         runner = run or functools.partial(run_one, log_dir=started_path(root, c.name).parent,
-                                          on_peak=_peak_writer(root, c.name, marker))
+                                          on_peak=_peak_writer(root, c.name, marker),
+                                          argv=argv_for(c) + (KEEP_ATTESTED if first else []))
         try:
             got = runner(c, stop=stopping)
             if got.get("outcome") == "stopped":

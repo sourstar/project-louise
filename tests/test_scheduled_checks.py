@@ -672,3 +672,40 @@ def test_a_held_check_waits_for_its_release_whatever_the_snapshot(isolated_confi
         "nothing held: exit 2"
     assert sc.turn(stop=lambda: False, log=lines.append, now=NOW + 180, run=_passes(ran)) == "gutenberg"
     assert ran == ["gutenberg"]
+
+
+def test_the_first_run_of_a_snapshot_is_told_by_its_record():
+    """03 §3.4, amended 2026-12-18: the first run of a snapshot keeps what
+    this peer attested of it; a record of the same snapshot — passed, failed
+    or interrupted — means a later run, which runs the whole plan."""
+    assert sc.first_of_snapshot(None, "2026-09", "sha256:aa")
+    assert sc.first_of_snapshot({"snapshot_id": "2026-08", "snapshot_hash": "sha256:aa"}, "2026-09", "sha256:aa")
+    assert sc.first_of_snapshot({"snapshot_id": "2026-09", "snapshot_hash": "sha256:bb"}, "2026-09", "sha256:aa"), \
+        "the same id over other bytes is another snapshot"
+    assert not sc.first_of_snapshot({"snapshot_id": "2026-09", "snapshot_hash": "sha256:aa"}, "2026-09", "sha256:aa")
+    assert not sc.first_of_snapshot({"snapshot_id": "2026-09"}, "2026-09", "sha256:aa"), "a record naming no hash"
+    assert not sc.first_of_snapshot({"snapshot_id": "2026-09", "outcome": "interrupted"}, "2026-09", None)
+
+
+def test_only_a_snapshots_first_scheduled_run_keeps_what_was_attested(isolated_config, monkeypatch):
+    """The scheduler appends `--keep-attested` to the first run of a
+    snapshot only; the run a cadence later, of the same snapshot, runs the
+    plan in full with a fresh seed."""
+    from app.share import seeder
+    _running_with_a_snapshot(monkeypatch)
+    argvs = []
+
+    def fake(collection, *, stop, argv=None, **kw):
+        argvs.append(list(argv or []))
+        return {"exit": 0, "outcome": "pass", "secs": 1.0, "report": None}
+    monkeypatch.setattr(sc, "run_one", fake)
+    lines = []
+    assert sc.turn(stop=lambda: False, log=lines.append, now=NOW) == "gutenberg"
+    assert "--keep-attested" in argvs[-1] and any("its first run" in m for m in lines)
+    later = NOW + 400 * 86400
+    assert sc.turn(stop=lambda: False, log=lines.append, now=later) == "gutenberg"
+    assert "--keep-attested" not in argvs[-1], "a later run of the same snapshot runs the plan"
+    monkeypatch.setattr(seeder, "current_snapshot",
+                        lambda d: SimpleNamespace(snapshot_id="2026-10", hash="sha256:bb"))
+    assert sc.turn(stop=lambda: False, log=lines.append, now=later + 60) == "gutenberg"
+    assert "--keep-attested" in argvs[-1], "a new snapshot's first run"

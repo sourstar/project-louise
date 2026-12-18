@@ -210,6 +210,17 @@ def _copy(src: Path, dst: Path, root: str) -> str:
     return "copied"
 
 
+def _copy_hashed(verified: dict[str, str], path: str, src: Path, dst: Path, root: str) -> str:
+    """`_copy`, and `path` -> `root` in `verified` once the bytes in place
+    hashed to it — which `_copy` checks of every part, copied or present.
+    The seeded snapshot's `roots` reads that instead of hashing every part a
+    second time (`check.Ctx.verified`; seeded_checks.attest_seeded). Threads
+    write distinct keys: one dict assignment each, atomic under the GIL."""
+    got = _copy(src, dst, root)
+    verified[path] = root
+    return got
+
+
 #: SHARD PARTS COPIED AT ONCE (München, 2026-12-17: gutenberg-nemo's re-create
 #: seeded 104 GB one part at a time at ~33 MB/s, tank's four raidz1 HDDs at
 #: ~55 % busy — 12–21 MB/s read each, block cloning working, 422G cloned —
@@ -532,12 +543,13 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     counts = {"copied": 0, "present": 0, "absent": 0}
     absent: list[str] = []
     jobs: list[Callable[[], str]] = []
+    verified: dict[str, str] = {}
     for path, _bytes, part_root in parts_of(snap):
         if not (src_shard / path).is_file() and not (dst_shard / path).exists():
             counts["absent"] += 1
             absent.append(path)
             continue
-        jobs.append(partial(_copy, src_shard / path, dst_shard / path, part_root))
+        jobs.append(partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root))
     _copy_parts(jobs, counts)
     unlisted = _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
     log(f"[snapshot create] {to_name}: holds {snap.snapshot_id} already (fetched, signed by its creator); "
@@ -547,7 +559,7 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
         + (f"; {unlisted} held figures container(s) its snapshot does not list, carried beside them "
            f"(in the counts above)" if unlisted else ""))
     return {"from": src.collection_id, "to": to.collection_id, "snapshot_id": snap.snapshot_id,
-            "snapshot": mine.hash, "parts": counts, "holder": True}
+            "snapshot": mine.hash, "parts": counts, "holder": True, "verified": verified}
 
 
 def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None = None,
@@ -578,7 +590,8 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     src_shard, dst_shard = col.shard_dir_of(root, from_name), col.shard_dir_of(root, to_name)
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0}
-    _copy_parts([partial(_copy, src_shard / path, dst_shard / path, part_root)
+    verified: dict[str, str] = {}
+    _copy_parts([partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root)
                  for path, _bytes, part_root in parts_of(snap)], counts)
     _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
 
@@ -589,7 +602,7 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     sid, why = seeded_snapshot_id(to, snap.snapshot_id, staging)
     out = {"from": src.collection_id, "to": to.collection_id,
            "snapshot_id": sid, "source_snapshot_id": snap.snapshot_id, "snapshot": snap.hash,
-           "parts": counts, "build_db": db}
+           "parts": counts, "build_db": db, "verified": verified}
     if why:
         out["snapshot_id_why"] = why
     log(f"[snapshot create] {to_name}: seeded from {from_name} {snap.snapshot_id} — "
