@@ -463,14 +463,7 @@ def _looks(order, ref, row) -> bool:
     — and the update's records build took the previous dump's line for it
     (2026-12-18: wikidata 2026-11, records failing their family slice)."""
     return (ref.look or row["mtime"] != ref.mtime or row["size"] != ref.size
-            or _other_unit(order, ref, row) or _unstamped_move(ref, row))
-
-
-def _unstamped_move(ref, row) -> bool:
-    """The ref carries no stamp and names another locator than the row: no
-    evidence its bytes are the row's, so they are hashed (`_looks`)."""
-    return (ref.mtime is None and ref.size is None and bool(row["path"])
-            and row["path"] != ref.locator)
+            or _other_unit(order, ref, row) or scan.unstamped_move(ref, row))
 
 
 def _carried(order, ref, row, now: int) -> bool:

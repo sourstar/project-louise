@@ -54,6 +54,8 @@ import re
 from pathlib import Path
 from typing import Iterator
 
+import numpy as np
+
 from app import derived
 from app.plugins import cursor
 from app.backend import OriginForm, Template
@@ -123,6 +125,26 @@ def split_locator(locator: str) -> tuple[Path, int]:
     if not sep or not index.isdigit():
         raise ValueError(f"wikidata locator carries no entity index: {locator!r}")
     return Path(path), int(index)
+
+
+def previous_run_dump(dump: Path) -> Path | None:
+    """The newest dated run before `dump`'s whose pack is complete, by name
+    (the dump file itself may be gone: the update's old-run deletes it, a
+    pack can stay), or None (RAGE's `gone.previous_run`)."""
+    from app.rage import gone
+    m = _DUMP_RE.match(Path(dump).name)
+    if m is None:
+        return None
+    entities_dir = Path(dump).parent.parent
+
+    def complete(run: str) -> Path | None:
+        for z in ("bz2", "gz"):
+            prev = entities_dir / run / f"wikidata-{run}-all.json.{z}"
+            if (pack.read_meta(prev) or {}).get("complete"):
+                return prev
+        return None
+    run = gone.previous_run(entities_dir, m.group(1), lambda r: complete(r) is not None)
+    return None if run is None else complete(run)
 
 
 def find_dumps(corpus_root: Path, snapshot: str | None = None) -> list[Path]:
@@ -489,9 +511,45 @@ class WikidataSource:
                                  locator=f"{dump}{_LOCATOR_SEP}{index}", look=look,
                                  extra={"modified": modified})
                 chunks.stage(path, complete_at=state.received)
+            yield from self._gone_since(dump)
             progress.stage(dump, complete_at=state.received)
         chunks.flush()
         progress.flush()
+
+    def _gone_since(self, dump: Path) -> Iterator[DocRef]:
+        """06 §6.1's DELETION SIGNAL (RAGE's, app/rage/gone.py): every entity
+        the run before held unpruned and this run does not hold at all —
+        deleted, merged or redirected on Wikidata — withdrawn. Until
+        2026-12-18 wikidata had none: 29,459 entities 20261123 no longer
+        lists stayed live rows on the 20261012 lines and went into the
+        2026-11 snapshot. The run before is read from its PACK (its dump file
+        may be gone). An entity this run holds pruned is not signalled here
+        (D1's rule, not the origin's)."""
+        from app.rage import gone
+        prev = previous_run_dump(dump)
+        if prev is None:
+            return
+        run = _DUMP_RE.match(dump.name).group(1)
+        before = _DUMP_RE.match(prev.name).group(1)
+        try:
+            held = gone.IdBitmap((0, ids.PROPERTY_BASE))
+            for path in pack.chunk_files(dump):
+                held.add(pack.native_ids(path))
+            for path in pack.chunk_files(prev):
+                t = pack.index_columns(path)
+                nids = pack.native_ids(path, table=t)
+                # a null `pruned` reads as not pruned (München's review: an
+                # object array would make `~pruned` raise TypeError at the
+                # walk's end, outside the except below)
+                pruned = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
+                index = t.column("index").to_numpy()
+                eids = t.column("id").to_pylist()
+                for k in np.flatnonzero(~held.has(nids) & ~pruned):
+                    yield gone.withdrawn(self.source_id, str(int(nids[k])), f"{prev}{_LOCATOR_SEP}{int(index[k])}",
+                                         origin="wikidata", run=run, before=before, what=eids[k])
+        except (OSError, ValueError, pack.PackError) as e:
+            # a pack unreadable: nothing is withdrawn on its word
+            yield gone.unreadable(self.source_id, prev.name, str(prev), run=run, units="entities", e=e)
 
     # ---- fetch / parse ----------------------------------------------------------------------
 
