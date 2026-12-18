@@ -140,11 +140,13 @@ def _publish(level: str, text: str) -> None:
     choice A).
 
     Until 2026-12-18 this one writer still wrote through the FIRST
-    collection's manifest: a pin's line took that collection's write lock,
-    and a question's trace (app/query_trace.py), which read the `models`
-    lines from that manifest, held the pins and none of model_load's lines —
-    the cold starts, the loads, the evictions, the parks and returns — which
-    had moved to the node's file. One home, written here and read there."""
+    collection's manifest — the pins, and through `node_event` the card's
+    lines (app/model_evict.py) and the resident set's (app/resident.py): a
+    line about the node took that collection's write lock, and a question's
+    trace (app/query_trace.py), which read the `models` lines from that
+    manifest, held these and none of model_load's own (a cold start and how
+    long it took, a parked model's return), written to the node's file. One
+    home, written here and read through `db.node_lines`."""
     from contextlib import closing
     from . import db
     with closing(db.control()) as con:

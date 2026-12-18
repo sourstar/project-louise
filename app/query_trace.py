@@ -82,7 +82,6 @@ from __future__ import annotations
 import contextvars
 import datetime as _dt
 import json
-import sqlite3
 import sys
 import threading
 import time
@@ -240,33 +239,19 @@ def _node_log_path() -> Path | None:
         return None
 
 
-def _node_log(path: Path | None) -> sqlite3.Connection | None:
-    """THE NODE'S OWN LOG, read only: state/node.sqlite (`db.control`), where
-    model_load and model_pins write the `models` lines — `db.read_only_control`'s
-    open, on a path resolved earlier. None before the file exists.
-
-    Until 2026-12-18 the lines were read from the FIRST collection's
-    manifest, where only model_pins still wrote: every trace since
-    2026-11-28 held the pins and none of model_load's lines, and a cold
-    model's `how` named no eviction."""
-    path = _node_log_path() if path is None else path
-    if path is None or not path.exists():
-        return None
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-
-
 def _model_events(since: float, until: float, path: Path | None = None) -> list[list]:
     """The node's `models` lines from `since` to `until` (seconds), as
-    [UTC ISO, level, message]: the events table of the node's own log
-    (`_node_log`; a table bounded at 5,000 rows, db.log_event)."""
-    con = _node_log(path)
-    if con is None:
-        return []
-    with closing(con):
-        rows = con.execute("SELECT ts, level, message FROM events WHERE stage = 'models' "
-                           "AND ts >= ? AND ts <= ? ORDER BY id",
-                           (int(since), int(until) + 1)).fetchall()
-    return [[_iso(r[0]), r[1], r[2]] for r in rows]
+    [UTC ISO, level, message], oldest first: read from the node's own log
+    (`db.node_lines`; a table bounded at 5,000 rows, db.log_event), where
+    model_load, the pins, the card and the resident set write them.
+
+    Until 2026-12-18 they were read from the FIRST collection's manifest,
+    where the pins' writer still wrote (the pins, the card's and the
+    resident set's lines) and model_load no longer did: a trace since
+    2026-11-28 held no cold start and no parked model's return."""
+    from app import db
+    rows = db.node_lines("models", since=since, until=until + 1, path=path)
+    return [[_iso(ts), level, message] for ts, level, message in reversed(rows)]
 
 
 def _safe(fn, *args):
@@ -650,15 +635,10 @@ def _state(use: dict, held: tuple[int, int] | None, rest: int | None = None) -> 
 def _last_event_of(model: str, before: float, path: Path | None = None) -> list | None:
     """The node's last `models` line naming `model` before `before` (epoch
     seconds): what stopped it — the evictor, the reclaimer, a stop. Read
-    from the node's own log (`_node_log`)."""
-    con = _node_log(path)
-    if con is None:
-        return None
-    with closing(con):
-        row = con.execute("SELECT ts, level, message FROM events WHERE stage = 'models' AND ts <= ? "
-                          "AND instr(message, ?) > 0 ORDER BY id DESC LIMIT 1",
-                          (int(before) + 1, model)).fetchone()
-    return [_iso(row[0]), row[1], row[2]] if row else None
+    from the node's own log (`db.node_lines`)."""
+    from app import db
+    rows = db.node_lines("models", until=before + 1, naming=model, limit=1, path=path)
+    return [_iso(rows[0][0]), rows[0][1], rows[0][2]] if rows else None
 
 
 #: THE ADMIN'S QUESTION THIS THREAD WORKS FOR (`current`): the models it asks

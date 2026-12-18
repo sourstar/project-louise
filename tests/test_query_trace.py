@@ -156,12 +156,11 @@ def test_model_events_are_the_nodes_models_lines_in_the_window(isolated_config):
 
 
 def test_a_trace_holds_the_lines_of_both_writers_and_says_what_stopped_a_model(isolated_config, capsys):
-    """THE WRITERS AND THE READER MEET IN ONE FILE. Until 2026-12-18 a pin's
-    line went to the first collection's manifest and the trace read that
-    manifest, while model_load wrote the node's file: every trace since
-    2026-11-28 lacked the cold starts, the loads and the evictions — the
-    evidence the paging question was to be decided on (operator,
-    2026-12-10) — and a cold model's `how` named no eviction."""
+    """THE WRITERS AND THE READER MEET IN ONE FILE. Until 2026-12-18 the
+    pins' writer (the pins, the card's and the resident set's lines) wrote
+    the first collection's manifest and the trace read that manifest, while
+    model_load wrote the node's file: a trace since 2026-11-28 held no cold
+    start and no parked model's return."""
     from app import model_load, model_pins
     now = time.time()
     model_load.publish(model_load.ColdStart(time=now, server="http://ai", model="qwen", caller="chat",
@@ -184,6 +183,7 @@ def test_a_trace_reads_the_log_its_own_thread_saw_and_nothing_before_the_file_ex
     absent = tmp_path / "elsewhere" / "node.sqlite"
     assert query_trace._model_events(0, time.time() + 1, absent) == []
     assert query_trace._last_event_of("qwen", time.time(), absent) is None
+    assert db.node_lines("models", path=absent) == []
     assert not absent.exists() and not absent.parent.exists()
     with closing(db.control()) as con:
         db.log_event(con, "info", "models", "evicted qwen")
