@@ -1,0 +1,225 @@
+# WHAT THIS PEER GIVES ANOTHER, AND WHAT EACH WAY ASKS FIRST — one table
+# (stage 3, door 4; docs/notes/architecture-layout.md §5.8: "serving bytes
+# to a peer (the share rule)").
+#
+# WHY A TABLE. A collection leaves this node for a peer in ten ways — named
+# in its digest, said in an event, seeded as torrents, announced through
+# the DHT, answered in a pull — and "does this peer give it?" is one
+# resolution, `seeder.refusal`. Each way asked its own part of it, and the
+# same omission was made once per way: the pull answer served any held
+# collection by its id (2026-12-06), a part patch whatever the sharer's
+# terms, share or narrowing (2026-12-11), the digest named a collection the
+# seeder withheld (2026-12-11), the Network card seeded what the Library
+# said was not shared (2026-12-17), a pull gave the Codex, the snapshot and
+# the attestations of a collection not shared, and the seeder announced one
+# whose terms were not acknowledged (both 2026-12-18, found filling this
+# in). Here every way answers for every rule.
+#
+# WHO READS IT. tests/test_peer_gives.py, which holds every cell to the
+# code it names and holds the net: every function of app/ that makes a
+# digest or an event, announces or puts through the DHT, adds a torrent to
+# the session, sends to a neighbour or answers a route of the peer API
+# belongs to exactly one row.
+#
+# NOT ONE FUNCTION, and the standard alternative. The ways are a signed
+# digest, two kinds of event, libtorrent's session, its DHT and four HTTP
+# answers: nothing they share but the question. The door is the question's
+# one answer (`seeder.refusal`, with a member's name where a member is
+# given), asked at each. The standard alternative is a policy decision
+# point every exit calls with (subject, action, resource) — XACML's PDP,
+# Open Policy Agent — and for the HTTP answers a dependency on the router;
+# adopting it means one more process or one more language for five rules
+# that are five functions already. It would pay if peers were given
+# different things by who they are (04 §4.4's `restricted` with an allow
+# list, which nothing implements).
+#
+# THREE KINDS OF ROW.
+#   gives     a way this peer's collection reaches another peer. It answers
+#             for every rule;
+#   relay     what others said, handed on as received: this peer's
+#             collections are not in it. Listed, so every send is somebody's;
+#   receives  a route that takes a peer's message in. Listed for the same
+#             reason; what comes IN has doors of its own (the licence gate,
+#             the fetch switches of door 2).
+#
+# A row with `within` is a PART of what another row's function makes (the
+# digest's benchmarks, which `build_digest` puts beside its collections):
+# it answers the rules by itself, and the net holds it by that function.
+#
+# A CELL IS ONE OF:
+#   - an entry of `[way.heeds]`: KEPT, "<path>:<function>: <spelling in its
+#     source>";
+#   - an entry of `[way.unheeded]`, whose first word says which kind:
+#       not:      not asked, and a document or the thing's nature says why;
+#       reading:  not asked, by architecture's reading of a rule nobody
+#                 wrote — the operator's to overrule;
+#       open:     nobody decided, or nobody measured. A question.
+#   `reading` and `open` are counted by the test, and only go down.
+#
+# NOT HERE: the pieces a FETCH gives back to its swarm while it runs
+# (BitTorrent's own exchange; the `fetch` row lists where its torrents
+# join the session) — whether a collection being taken with `share = false`
+# may give its pieces back meanwhile is nobody's written rule. And what a
+# person exports with a command (`hold collection export`), which is not a
+# peer's request.
+
+[[rule]]
+name = "gives"
+what = "this peer gives the collection to others: `share = true` in its file, a space of half precision or better, a public Codex, its copy in use, its terms acknowledged here"
+by = "app/share/seeder.py:refusal"
+says = "04 §4.2 (announcing what is not served is a lie), §4.3 (`share = false`), §4.4 (the terms; never-share, restricted); 03 §3.6 (in use); operator 2026-12-06 (half precision), 2026-12-17 (share = false serves nothing); invariant 9"
+
+[[rule]]
+name = "member"
+what = "the member is not narrowed out: `share --slices/--kinds`, and RAGE's members that stay on the node"
+by = "app/share/seeder.py:serves"
+says = "04 §4.3, §4.4; 07 §7.8 `share_slices`, `share_kinds`"
+
+[[rule]]
+name = "frozen"
+what = "a frozen copy gives only what is still current upstream"
+by = "app/share/frozen.py:alignment_for"
+says = "04 §4.3, §4.5, amended 2026-11-07"
+
+[[rule]]
+name = "mode"
+what = "the node's mode seeds: paused is \"no seeding\""
+by = "app/node_state.py:runs"
+says = "07 §7.7, §7.8; 04 §4.5: a producer serves where its file shares AND its mode seeds"
+
+[[rule]]
+name = "budget"
+what = "the bytes leave under the node's UP budget"
+by = "app/transfer/manager.py:get_manager"
+says = "invariant 5"
+
+# ---- what this peer says of its collections --------------------------------------
+
+[[way]]
+name = "digest-collections"
+kind = "gives"
+what = "the digest's `collections`: one entry per collection this peer serves a snapshot of, its members and its coverage (09 §9.9)"
+at = ["app/share/gossip.py:build_digest", "app/share/gossip.py:send_digest"]
+[way.heeds]
+gives = "app/share/gossip.py:entries: seeder.refusal(c) is None"
+member = "app/share/gossip.py:entries: seeder.serves(c, m.name)"
+frozen = "app/share/gossip.py:entries: frozen_mod.offered(aligned, members)"
+budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
+[way.unheeded]
+mode = "open: a node whose mode does not seed still sends its digest naming the members its seeder has stopped serving; 04 §4.5 calls serving the share AND a mode that seeds, and 04 §4.2 calls the rest a lie"
+
+[[way]]
+name = "digest-benchmarks"
+kind = "gives"
+what = "the digest's `benchmarks`: this peer's run per space it leads, by which the others' rendezvous ranks it for the collection's parts (04 §4.5)"
+at = ["app/share/gossip.py:benchmarks"]
+within = "app/share/gossip.py:build_digest"
+[way.heeds]
+frozen = "app/share/gossip.py:leads: frozen_mod.frozen_names()"
+budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
+[way.unheeded]
+gives = "open: `leads` asks the file's share, the space's precision and the embed mode — not the Codex's privacy, the copy's use or the terms: a peer whose copy is in quarantine is ranked for parts by the others"
+member = "not: a benchmark is a space's (09 §9.9), no member's"
+mode = "open: a paused node, which embeds nothing, still states the benchmark that ranks it for parts; the others move on only at 04 §4.5's limit"
+
+[[way]]
+name = "bundle-event"
+kind = "gives"
+what = "a `bundle` event: a bundle this peer accepted, named with its files so a fetcher computes its torrents (09 §9.9)"
+at = ["app/share/contribute.py:announce"]
+[way.heeds]
+frozen = "app/worker.py:_publish_pass: frozen_mod.alignment_for(root, collection,"
+mode = "app/worker.py:_publish_pass: node_state.runs(node_state.worker_state(), node_state.SEED)"
+budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
+[way.unheeded]
+gives = "open: `serving` is resolved twice and neither is `seeder.refusal`: the worker asks the file's share and the space's precision (app/worker.py `_publish_pass`), the command the file's share alone, read by itself (app/louise.py `_serves_here`: not the precision of 2026-12-06); the copy's use is asked by neither there"
+member = "open: a bundle is the `vectors` kind, and a `share --kinds` that leaves vectors out is not asked before its event is said"
+
+[[way]]
+name = "attestation-event"
+kind = "gives"
+what = "an `attestation` event: this peer's signed statement about a collection — a check passed, a forgery proved, a bundle withdrawn or deprecated (03 §3.6, 09 §9.8)"
+at = ["app/share/attest.py:publish"]
+[way.heeds]
+budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
+[way.unheeded]
+gives = "reading: a statement about a collection is not the collection: it is said for one held and not shared, and so names its holder — a proof of forgery is owed to the network whoever holds the copy"
+member = "not: it names a collection, a snapshot or a bundle, and gives no member's bytes"
+frozen = "not: what was checked is not what is offered"
+mode = "reading: said in any mode: a proof of forgery does not wait for the node to seed"
+
+# ---- what this peer serves -------------------------------------------------------
+
+[[way]]
+name = "torrents"
+kind = "gives"
+what = "the members of a snapshot and the bundles held, each file a torrent in the session (09 §9.16) — and a retired `torrent publish`'s corpus torrent, served under the same share and terms (app/acquire/seeding.py `tick`)"
+at = ["app/acquire/torrent_publish.py:seed"]
+[way.heeds]
+gives = "app/share/seeder.py:sync: given = refusal(c) is None"
+member = "app/share/seeder.py:publish: serves(collection, member.name)"
+frozen = "app/share/seeder.py:publish: alignment.bundle_dir(member.base)"
+mode = "app/acquire/seeding.py:tick: seeder.set_paused(worker_state not in SEEDING_STATES)"
+budget = "app/acquire/seeding.py:Seeder.limit_upload: manager.bucket(Direction.UP).core.rate"
+
+[[way]]
+name = "dht"
+kind = "gives"
+what = "the collection's, the lineage's and the swarm's key announced through the DHT, and a certified collection's pointer put there (04 §4.2, 09 §9.11)"
+at = ["app/share/seeder.py:announce", "app/share/pointer.py:put"]
+[way.heeds]
+gives = "app/share/seeder.py:sync: given = refusal(c) is None"
+frozen = "app/share/seeder.py:sync: if is_frozen and not (served(con) or {}).get(\"torrents\"):"
+mode = "app/share/seeder.py:sync: if seeds and session is not None and port:"
+[way.unheeded]
+member = "not: three keys a snapshot, however many members it has (04 §4.2)"
+budget = "reading: an announce and a put are libtorrent's own datagrams, in the session whose upload limit the seeder sets from the bucket; they are not drawn one by one"
+
+# ---- what this peer answers ------------------------------------------------------
+
+[[way]]
+name = "pull"
+kind = "gives"
+what = "a pull answered with the exact stored bytes: the Codex and its chain, a snapshot and its signatures, the attestations held (09 §9.9)"
+at = ["app/share/api.py:codex_fetch", "app/share/api.py:snapshot_fetch", "app/share/api.py:attestations_fetch"]
+[way.heeds]
+gives = "app/share/messages.py:answer_pull: withheld(name, codex)"
+budget = "app/share/api.py:_pull: answered.pace"
+[way.unheeded]
+member = "not: the Codex, a snapshot and the attestations are the whole collection's — what any fetcher needs before a slice is of use to it (04 §4.3)"
+frozen = "reading: a frozen copy answers the snapshot it holds, the one its digest advertises; what it no longer offers of it is its members'"
+mode = "open: the web answers a pull in any mode of the node, paused included"
+
+[[way]]
+name = "pull-patch"
+kind = "gives"
+what = "a part patch: the lines of a part the asker's version lacks (09 §9.9, amended 2026-10-12)"
+at = ["app/share/api.py:patch_fetch"]
+[way.heeds]
+gives = "app/share/messages.py:answer_pull: withheld(name, codex)"
+member = "app/share/messages.py:_answer_patch: seeder.refusal(c, member)"
+budget = "app/share/api.py:_pull: answered.pace"
+[way.unheeded]
+frozen = "open: a frozen copy's part that is no longer current upstream is neither offered nor seeded (04 §4.3, 2026-11-07); whether its patch is still answered was not measured"
+mode = "open: as the other pulls — and a patch is the part's own lines, which the paused seeder no longer serves"
+
+# ---- listed, so that every send and every answer is somebody's --------------------
+
+[[way]]
+name = "relay"
+kind = "relay"
+what = "every event received and not yet forwarded, to every neighbour with its hops as kept: what others said (04 §4.2)"
+at = ["app/share/gossip.py:forward_events"]
+
+[[way]]
+name = "receives"
+kind = "receives"
+what = "a neighbour's digest and a neighbour's event, taken in"
+at = ["app/share/api.py:digest_share", "app/share/api.py:event_share"]
+
+[[way]]
+name = "fetch"
+kind = "receives"
+what = "a fetch's own torrents joining the session, and its pulls: what this peer TAKES (door 2 holds its switches); the pieces it gives back to its swarm meanwhile are the header's NOT HERE"
+at = ["app/acquire/transport_torrent.py:torrent_info", "app/acquire/transport_torrent.py:_add_for_download",
+      "app/share/transport.py:fetch_file", "app/share/fetch.py:Puller.pull"]

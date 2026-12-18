@@ -962,6 +962,64 @@ one table: `app/model_calls.toml`.**
   for the operator's word; `layout` holds them with the door, which is
   why the table has 11 open cells and not 12.
 
+**Door 4. What this peer gives another, and what each way asks first, is
+one table: `app/peer_gives.toml`.**
+
+- *What was there.* "Does this peer give the collection?" is one
+  resolution already, `seeder.refusal` (the file's share, the space's
+  precision, the Codex's privacy, the copy's use, the terms acknowledged
+  here), written 2026-12-11 as "THE resolution". A collection leaves the
+  node in ten ways — named in the digest, said in an event, seeded,
+  announced through the DHT, answered in a pull — and each asked its own
+  part of it. The omissions came one way at a time: 12-06 (a pull served
+  any held collection), 12-11 (a part patch; the digest), 12-17 (the
+  corpus torrent).
+- *The table.* A way this peer's collection reaches another answers five
+  rules — `gives`, the member's narrowing, the freeze, the node's mode,
+  the UP budget: 8 rows × 5 = 40 cells — 23 kept, 5 `not`, 4 `reading`,
+  8 `open`. What is relayed or taken in (3 rows) is listed, so that every
+  send and every answer is somebody's.
+- *The net.* Every function of `app/` that makes a digest, an event or a
+  pull, announces or puts through the DHT, adds a torrent to the session,
+  sends to a neighbour or answers a route of the peer API — 18, found by
+  their own calls — belongs to exactly one row.
+- *Not one function.* A signed digest, two kinds of event, libtorrent's
+  session and its DHT, four HTTP answers: they share the question and
+  nothing else. The door is the question's one answer, asked at each; the
+  parts of it (`wants_serving`, `precision.shares`) are asked apart in six
+  places, pinned by name, a list that only goes down. The standard
+  alternative (a policy decision point: XACML, Open Policy Agent) is
+  written in the table's head with when it would pay.
+- *The test* (`tests/test_peer_gives.py`, 78): the net; the cells; a way
+  that asks whether this peer gives asks the one resolution; and THE WAYS
+  AGREE — for a collection shared, not shared, with its terms not
+  acknowledged, with its copy not in use, the digest names it, the seeder
+  publishes it, the DHT announces it and a pull answers it together or
+  not at all.
+- *What is not decided, counted.* 8 `open`:
+  - **a node whose mode does not seed** (4 cells): paused, it still sends
+    its digest naming the members its seeder stopped serving, still states
+    the benchmark that ranks it for parts, and still answers pulls, a part
+    patch included. 04 §4.5 calls serving the share AND a mode that seeds;
+  - **a bundle's event** (2): `serving` is resolved twice, by the worker
+    and by the command, and neither is the resolution (the command reads
+    the file's `share` itself and not the precision of 12-06); a `share
+    --kinds` without vectors is not asked;
+  - **the benchmark** (1): `leads` asks the share and the embed mode, not
+    the copy's use;
+  - **a frozen copy's patch** (1): not measured.
+  And one thing outside the table: a fetch gives pieces back to its swarm
+  while it runs, whatever the collection's `share`.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  `pull-answers-ask-the-share`: a neighbour that named a collection's id
+  was given its Codex, its snapshot and its attestations where the file
+  says `share = false` and where the terms were never acknowledged — on
+  the node, 13 collections of 14. `seeder-announce-asks-the-share`: a
+  collection shared in its file with its terms not acknowledged had its
+  torrents hashed and its key announced through the DHT. Both wait for
+  the operator's word; `layout` holds them with the door, and the
+  agreement test stands on them.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in
