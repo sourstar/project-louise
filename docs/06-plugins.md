@@ -1017,7 +1017,12 @@ apply, because a collection's `extra` keys are fixed for its life (09 §9.5).
 
 **URL sources.** A deposit collection may be subscribed to URLs, each
 with a refresh interval in minutes (default 60). The subscription is
-desired state, in the collection's file (07 §7.8). Each source is ONE
+desired state, in the collection's file (07 §7.8). *Amended 2026-12-18:* a
+source is fetched where the node's mode fetches and parses, the
+collection is not paused (07 §7.3), and — for a refresh — it is not
+frozen; a source added to a frozen collection is fetched once, the
+subscription being a person's own act (docs/notes/collection-freeze.md
+§1). Each is read before each source. Each source is ONE
 deposit, whose key is `source-<collection>-<sanitised url>.txt`: the
 URL lower-cased, each of `://` `/` `?` `&` `=` `#` `@` `:` `.` `+` and
 space replaced by `-`, runs of `-` collapsed to one, leading and

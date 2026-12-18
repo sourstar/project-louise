@@ -20,6 +20,25 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
+  `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
+  measurement, read against 07 §7.3 and the freeze note:
+  - *the intake from peers* read the mode, the pause and the freeze once a beat, and in flight only the
+    process's stop. A beat is as long as what it fetches (a first snapshot's members are hours; one beat
+    took 291 bundles in over an hour, Perugia, 2026-10-19): a collection paused or frozen meanwhile was filled to
+    the beat's end, and `node pause <c>` answered while a bundle was still being written, the intake
+    being one thread for every collection and none the retirement joins. Now each collection's intake
+    ends at its own stop, at its unit, and the retirement waits for that unit inside its bound;
+  - *a deposit's subscribed sources* read the node's mode alone: a paused or frozen deposit collection
+    was refreshed at every interval. Now read before each source.
+  MY READING, where the documents do not say it: under a freeze a source never fetched IS fetched (the
+  `source add` a person typed: "freeze governs what the node does on its own"); a refresh is not.
+  Written into docs/notes/collection-freeze.md §1 and 06 §6.7; the operator's to overrule.
+  NOT COUNTED on the node: whether either ever happened there. By the code both could.
+  STILL OPEN, a rule nobody wrote: history on request (`ask/history.serve`) obeys the mode and the pause
+  and reads neither the freeze nor `acquire_enabled = false` ("the node fetches nothing for this
+  collection from its origin"). A reader's question is not the operator's command; a question for the
+  operator, not a fix.
 - **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
   measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
   Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
