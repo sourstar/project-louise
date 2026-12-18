@@ -7863,6 +7863,7 @@ def run_check(a):
     from app.hold import origin_run as origin_run_mod
     run = origin_run_mod.run_of(codex, snapshot)
     origin_dir = _check_origin(a, codex, local=local, run=run)
+    attest = _Attester(a.root, name, codex, snapshot)
     report = chk.run(
         a.root, name, codex, snapshot, seed=seed, keep=_kept_checks(a, name, codex, snapshot),
         checks=a.checks.split(",") if a.checks else None, sample=a.sample,
@@ -7879,46 +7880,74 @@ def run_check(a):
             ids, collection=local),
         origin_is_copy=_is_kept_copy(local, origin_dir, root=a.root, name=name),
         calibration_answers=calibration_answers,
+        on_outcome=attest,
         log=lambda m: print(m, file=sys.stderr))
+    report = dataclasses.replace(report, attestations=attest.written)
+    return name, codex, snapshot, seed, report
 
-    written: dict[str, str] = {}
-    if any(o.attestable for o in report.outcomes):
+
+class _Attester:
+    """Each check's attestation written AS THE CHECK ENDS (`chk.run`'s
+    `on_outcome`), not when the run ends: a run stopped at its bound or by a
+    signal keeps what it proved (2026-12-18: wikidata's roots and chunks
+    passed on 12-16 and the 3 h bound ended the run during the next check,
+    so neither was written, and the copy stayed in quarantine). The key and
+    the image are read at the first attestable outcome, and their notes
+    said once, as before."""
+
+    def __init__(self, root, name: str, codex, snapshot) -> None:
+        self.root, self.name, self.codex, self.snapshot = root, name, codex, snapshot
+        self.written: dict[str, str] = {}
+        self._ready = False
+        self._key = self._image = None
+
+    def _prepare(self) -> None:
+        self._ready = True
         from app.bundles import keys as node_keys
         try:
-            key = node_keys.load_signing_key()
+            self._key = node_keys.load_signing_key()
         except Exception as e:                          # noqa: BLE001
             # 07 §7.8: "`NODE_KEY_PATH` unset means this peer cannot sign …
             # import, check and search work without it". The report counts
             # on this peer alone, which is what §7.3 says it does.
             print(f"note: unsigned — {e}", file=sys.stderr)
-            key = None
+            return
         # 09 §9.8: `platform_image` is "the image the verifier ran" — never
         # the Codex's, which it wrote until 2026-09-21 and so turned a new
         # image's equivalence failure into the collection's own (03 §3.4).
         # A process that cannot name its image attests nothing.
         from app.hold import equivalence
-        ran_in = equivalence.running_image()
-        if key is not None and ran_in is None:
+        self._image = equivalence.running_image()
+        if self._image is None:
             print("note: unattested — this process does not know the image it "
                   "runs in (LOUISE_PLATFORM_IMAGE, which the deploy sets), and an "
                   "attestation names it (09 §9.8)", file=sys.stderr)
-        if key is not None and ran_in is not None:
-            # by identity at the end, not by the name the check started under
-            # (a scheduled check runs for up to half an hour; the gutenberg
-            # re-pin renamed its collection meanwhile, 2026-10-20)
-            name_now = col.where_now(a.root, name, codex.collection_id)
-            if name_now is None:
-                print(f"note: unattested — {name} is held under no name now (forgotten while it was "
-                      f"checked); nothing written", file=sys.stderr)
-            else:
-                if name_now != name:
-                    print(f"note: {name} was renamed {name_now} while it was checked; the attestations "
-                          f"are kept there", file=sys.stderr)
-                written = chk.write_attestations(
-                    a.root, name_now, report, codex, snapshot, key,
-                    platform_image=ran_in, now=_utc_now())
-    report = dataclasses.replace(report, attestations=written)
-    return name, codex, snapshot, seed, report
+
+    def __call__(self, outcome) -> None:
+        if not (outcome.attestable or outcome.kept):
+            return
+        if not self._ready:
+            self._prepare()
+        if self._key is None or self._image is None:
+            return
+        # by identity at each write, not by the name the check started under
+        # (a scheduled check runs for hours; the gutenberg re-pin renamed its
+        # collection meanwhile, 2026-10-20)
+        name_now = col.where_now(self.root, self.name, self.codex.collection_id)
+        if name_now is None:
+            print(f"note: unattested — {self.name} is held under no name now (forgotten while it was "
+                  f"checked); nothing written for {outcome.check}", file=sys.stderr)
+            return
+        if name_now != self.name:
+            print(f"note: {self.name} was renamed {name_now} while it was checked; the attestations "
+                  f"are kept there", file=sys.stderr)
+            self.name = name_now
+        from app.hold import check as chk
+        one = chk.Report(self.codex.collection_id, self.snapshot.snapshot_id, self.snapshot.hash,
+                         (outcome,))
+        self.written.update(chk.write_attestations(
+            self.root, name_now, one, self.codex, self.snapshot, self._key,
+            platform_image=self._image, now=_utc_now()))
 
 
 def _kept_checks(a, name: str, codex, snapshot):

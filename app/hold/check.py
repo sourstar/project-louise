@@ -1815,8 +1815,13 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
         live: Path | None = None,
         log=None, reparse_many=None, origin_is_copy: bool = False,
         calibration_answers=None, verified: Mapping[str, str] | None = None,
-        keep: Callable[[str], Outcome | None] | None = None) -> Report:
-    """Run the plan and report. Writes nothing — `attest` does that.
+        keep: Callable[[str], Outcome | None] | None = None,
+        on_outcome: Callable[[Outcome], None] | None = None) -> Report:
+    """Run the plan and report. Writes nothing — `attest` does that, or
+    `on_outcome`, called with each check's outcome AS IT ENDS (2026-12-18:
+    wikidata's roots and chunks PASSED on 12-16, 509 s and 1,482 s, and the
+    run was ended at its 3 h bound during the next check, so nothing was
+    attested and the copy stayed in quarantine for a pass it had made).
 
     `origin_bytes` RAISES what `records-vs-origin` may read of the origin for
     this run and cannot lower it — 07 §7.3's rule for `--sample`, for the same
@@ -1859,6 +1864,8 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
         if held is not None:
             say(f"{held.result.upper():<13} {held.check:<18} {held.why}")
             outcomes.append(dataclasses.replace(held, secs=time.monotonic() - began))
+            if on_outcome is not None:
+                on_outcome(outcomes[-1])
             continue
         try:
             # each check's START said with its UTC time (2026-12-18): a check
@@ -1894,6 +1901,8 @@ def run(root, name: str, codex, snapshot: snap.Snapshot, *, seed: bytes,
                 say(f"{'':<13} {o.check:<18} failing: {', '.join(named[:FAILURES_SAID])}"
                     + (f" and {len(named) - FAILURES_SAID} more" if len(named) > FAILURES_SAID else ""))
         outcomes.append(o)
+        if on_outcome is not None:
+            on_outcome(o)
     return Report(codex.collection_id, snapshot.snapshot_id, snapshot.hash,
                   tuple(outcomes))
 
