@@ -49,6 +49,34 @@ measured (published figures disagree).
   still the operator's (below).
   NOT COUNTED on the node: whether either happened there. Both need a forget within a tick or within a
   question's 90 s, of a deposit with due sources or of EUR-Lex with a history question in flight.
+- **A READING MODEL'S ANSWER IS ITS USE (`reading-use-counted`, on `translate-pooled-client`).** A
+  `[translate] reading` model (operator, 2026-10-12: a model per source language) answered and nobody
+  counted it: `translate._touch` writes TRANSLATE_MODEL's row alone, so the keeper read a model
+  translating a reader's Latin as idle since its load and chose it first when room was wanted — the
+  describer's omission of 2026-12-15, in the one caller left. `translate_reading` now calls
+  `model_use.touch` where the answer came; a request that failed counts nothing, the warm counts nothing.
+  Not measured on the node: whether a reading model is configured there is asked of München. Found by the
+  layout work's table of model calls (door 3: `use`, one of six rules). Tests:
+  `tests/test_translate_model.py` (two new).
+
+- **THE TRANSLATOR SENDS THROUGH THE PROCESS'S CLIENT (architecture, `translate-pooled-client`).** Every
+  request of app/translate.py went out by `httpx.post`, which builds a whole client for one request and
+  throws it away — a TLS context that parses the CA bundle, for an endpoint that speaks plain HTTP on the
+  LAN. app/httpc.py was written against exactly that on 2026-09-22 (the encoders: 16 % of the worker's
+  CPU) and says "the wrong call inside a loop"; the translator never moved onto it, and its loop is a
+  question's translation, one segment a thread: the threads of a wave built their clients one behind the
+  other. Now all seven call sites are `httpc.post`, and the module names `httpx` nowhere.
+  MEASURED OFF THE NODE, the model's time MODELLED (`python -m tools.measure.client_per_request`, a
+  loopback server that answers after a set time; 4 cores, nothing else running): a client built alone
+  35 ms; 40 segments on 7 threads, each answered after 400 ms, 3,571 ms against 2,431 ms; 12 segments
+  1,475 ms against 815 ms; the process's CPU for 40 segments 6.5 s against 0.07 s. NOT MEASURED ON THE
+  NODE: its gain is the web log's `info:translate` lines and `tools/measure/translation_waits.py` over
+  the query traces, before and after — München's reading, owed. Found by filling in the layout work's
+  table of model calls (door 3: every call of a model server answers for the pooled client, among six
+  rules); the chat's client, built once an answer, is a cell of that table and not this change.
+  Tests: `tests/test_translate_t5.py` (two new: nine requests build no client; the module names no
+  `httpx`), `tests/test_measure_client_per_request.py`.
+
 - **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
   `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
   measurement, read against 07 §7.3 and the freeze note:
