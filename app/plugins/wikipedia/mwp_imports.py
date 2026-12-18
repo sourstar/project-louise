@@ -16,8 +16,15 @@ below: the library's own body, version 0.7.3, its imports done once at
 module level. The same branches in the same order, so the same tree for the
 same input (tests/test_wikitext_identity.py compares parse_all's bytes with
 the code before, and tests/test_mwp_imports.py the trees and the binding).
-Installed only on the version it was copied from; another version keeps the
-library's own function, untouched.
+Installed only where the library's own function IS this body: its source,
+read at install, is compared with ours as syntax trees with the docstrings
+and the `from . import` lines left out (`same_body`). The node's 0.7.2 and
+0.7.3 have the same body (checked against both sources, 2026-12-18); any
+version that differs keeps the library's own function, untouched.
+
+`original()` puts the library's own back for the length of a `with` block:
+tools/measure/wikitext_identity.py runs its reference side under it, so the
+check compares the code before, UNPATCHED, with the live code, patched.
 
 The standard alternative, written down: the change belongs upstream
 (earwig/mwparserfromhell, utils.py: import the four names lazily once, e.g.
@@ -26,7 +33,13 @@ ships, this module is deleted and nothing else changes.
 """
 from __future__ import annotations
 
+import ast
+import contextlib
+import inspect
 import sys
+import textwrap
+import threading
+from typing import Any
 
 import mwparserfromhell
 from mwparserfromhell import utils as _utils
@@ -35,13 +48,16 @@ from mwparserfromhell.parser import Parser
 from mwparserfromhell.smart_list import SmartList
 from mwparserfromhell.wikicode import Wikicode
 
-#: the library version whose `parse_anything` body this is
-COPIED_FROM = "0.7.3"
+#: the library versions whose `parse_anything` body was read and found this
+#: one (said in the docstring); the gate itself is `same_body`
+COPIED_FROM = ("0.7.2", "0.7.3")
 
 _ORIGINAL = _utils.parse_anything
 
 
-def parse_anything(value, context=0, *, skip_style_tags=False):
+def parse_anything(
+    value: Any, context: int = 0, *, skip_style_tags: bool = False
+) -> Wikicode:
     """`mwparserfromhell.utils.parse_anything` (0.7.3), its imports hoisted."""
     if isinstance(value, Wikicode):
         return value
@@ -72,19 +88,67 @@ def parse_anything(value, context=0, *, skip_style_tags=False):
         raise ValueError(error.format(type(value).__name__, value)) from exc
 
 
+def _body(fn) -> str:
+    """A function's body as a syntax tree, its docstring and its `from .
+    import` statements left out."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    func = tree.body[0]
+    body = [st for st in func.body
+            if not isinstance(st, ast.ImportFrom)
+            and not (isinstance(st, ast.Expr) and isinstance(getattr(st, "value", None), ast.Constant)
+                     and isinstance(st.value.value, str))]
+    return "\n".join(ast.dump(st) for st in body) + "|" + ast.dump(func.args)
+
+
+def same_body(original=None) -> bool:
+    """The library's `parse_anything` is ours but for its imports."""
+    try:
+        return _body(original or _ORIGINAL) == _body(parse_anything)
+    except (OSError, TypeError, SyntaxError, IndexError):
+        return False        # its source cannot be read: not proven the same
+
+
+def _bound(fn) -> list:
+    return [mod for name, mod in list(sys.modules.items())
+            if (name == "mwparserfromhell" or name.startswith("mwparserfromhell."))
+            and getattr(mod, "parse_anything", None) is fn]
+
+
+def _rebind(old, new) -> None:
+    for mod in _bound(old):
+        mod.parse_anything = new
+    if mwparserfromhell.parse is old:
+        mwparserfromhell.parse = new
+
+
 def installed() -> bool:
     return _utils.parse_anything is parse_anything
 
 
 def install() -> bool:
     """Rebind every library module's `parse_anything` to ours; True where it
-    did, False on a library version this body was not copied from."""
-    if getattr(mwparserfromhell, "__version__", None) != COPIED_FROM:
+    did, False where the library's own is not this body."""
+    if installed():
+        return True
+    if not same_body():
         return False
-    for name, mod in list(sys.modules.items()):
-        if (name == "mwparserfromhell" or name.startswith("mwparserfromhell.")) and \
-                getattr(mod, "parse_anything", None) is _ORIGINAL:
-            mod.parse_anything = parse_anything
-    if mwparserfromhell.parse is _ORIGINAL:
-        mwparserfromhell.parse = parse_anything
+    _rebind(_ORIGINAL, parse_anything)
     return True
+
+
+_switch = threading.Lock()
+
+
+@contextlib.contextmanager
+def original():
+    """The library's own `parse_anything` for the block, ours again after
+    (where it was installed). One process, one block at a time."""
+    with _switch:
+        was = installed()
+        if was:
+            _rebind(parse_anything, _ORIGINAL)
+        try:
+            yield
+        finally:
+            if was:
+                _rebind(_ORIGINAL, parse_anything)

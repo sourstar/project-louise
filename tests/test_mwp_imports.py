@@ -41,6 +41,27 @@ def test_a_wrong_type_is_refused_in_the_same_words():
     assert str(ours.value) == str(theirs.value)
 
 
-def test_another_library_version_keeps_its_own(monkeypatch):
-    monkeypatch.setattr(mwparserfromhell, "__version__", "0.8.0")
-    assert mwp_imports.install() is False
+def test_a_library_whose_body_differs_keeps_its_own():
+    """The gate is the source, not a version string (the node runs 0.7.2,
+    this container 0.7.3: the same body, both installed)."""
+    assert mwp_imports.same_body()
+
+    def parse_anything(value, context=0, *, skip_style_tags=False):
+        from mwparserfromhell.wikicode import Wikicode  # noqa: F401
+        return value          # another body
+    assert not mwp_imports.same_body(parse_anything)
+
+
+def test_the_library_s_own_body_is_ours_but_for_its_imports():
+    import inspect
+    src = inspect.getsource(mwp_imports._ORIGINAL)
+    assert src.count("from .") == 4, "the four local imports this removes"
+
+
+def test_original_puts_the_library_s_own_back_for_the_block():
+    with mwp_imports.original():
+        assert mwparserfromhell.parse is mwp_imports._ORIGINAL
+        for name, mod in sys.modules.items():
+            if name.startswith("mwparserfromhell") and hasattr(mod, "parse_anything"):
+                assert mod.parse_anything is mwp_imports._ORIGINAL, name
+    assert mwp_imports.installed()
