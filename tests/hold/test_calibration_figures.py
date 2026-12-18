@@ -220,3 +220,46 @@ def test_a_known_image_embedder_gives_its_own_input_to_codex_and_reference(tmp_p
                                       normalise=True, dim=DIM)
     assert h == fi.calibration["vectors"]
     assert np.array_equal(cal.read_figure_vectors(d / member, expect=h), want)
+
+
+# ---- a derived collection inherits the figure reference with the text one ----
+
+def _plain_and_figs(root):
+    """Two collections of one text reference: `plain` embeds no figures,
+    `figs` does (its space is plain's with the side added, A1m)."""
+    slicing = dict(template.default_slicing(template.source_for("gutenberg")), container="jsonl")
+    figured = figure_recipe()
+    plain = col.create_from_recipe(
+        root, "gutenberg", recipe(space=dict(SPACE, exactness="exact", document={"instruction": "passage: "}),
+                                  record_line=2, slicing=slicing, validation=figured["validation"]),
+        platform_image=PLATFORM, embed=fake_embed, embed_query=fake_query_embed, key=KEY, now=NOW,
+        name="plain")
+    figs = col.create_from_recipe(root, "gutenberg", figured, platform_image=PLATFORM, embed=fake_embed,
+                                  embed_figures=fake_embed_figures, embed_query=fake_query_embed,
+                                  key=KEY, now=NOW, name="figs")
+    assert col._same_reference(plain, figs), "one text reference"
+    return plain, figs
+
+
+def test_a_sister_takes_the_member_that_holds_her_figure_reference(isolated_config, tmp_path):
+    """2026-12-18: her own sister's member was the first of the same text
+    reference and was copied — with no `figure_vectors`, which her Codex
+    pins; a figure run found it out much later. Found by moving every field
+    of the Codex in turn: `_same_reference` does not hear the figures side."""
+    root = tmp_path / "collections"
+    plain, figs = _plain_and_figs(root)
+    child = col.derive(root, plain.collection_id, space_from=figs, key=KEY, now=NOW, name="child")
+    assert child.space.figures == figs.space.figures
+    member, _ = shard_mod.calibration_paths(child.space.calibration.set)
+    got = cal.read_figure_vectors(root / "child" / "shard" / member,
+                                  expect=child.space.figures.calibration["vectors"])
+    assert got.shape == (cal.IMAGE_SIZE, DIM)
+
+
+def test_a_child_whose_figure_reference_no_source_holds_is_refused_in_words(isolated_config, tmp_path):
+    root = tmp_path / "collections"
+    plain, figs = _plain_and_figs(root)
+    with pytest.raises(CodexError, match="embeds figures, and no source it derives from holds its figure"):
+        col.carry_calibration(root, figs, tmp_path / "elsewhere", plain)
+    # and the same member, from the source that holds it, is taken
+    col.carry_calibration(root, figs, tmp_path / "there", plain, figs)

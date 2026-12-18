@@ -322,6 +322,17 @@ VEGA tag form `image` (09's tag section).
   was carried that way: the four re-creations added their side. Tests: one
   in tests/hold/test_codex_figures.py, three in tests/hold/test_carry.py.
   Amended: 02 §2.4 (A1m).
+- 2026-12-18: THE FIGURE REFERENCE IS INHERITED WITH THE TEXT ONE.
+  `collection._same_reference` compares the text reference (the engine, the
+  weights, the set, both hashes, the envelope) and `carry_calibration` took
+  the member of the first source that had it: for a sister derived with
+  `--space-from` a collection that embeds figures, her own sister's — no
+  `figure_vectors` tensor, though her Codex pins its hash (shown by a test on
+  the code before the fix). The text hashes were read back after the copy and
+  the figure one was not. Now the source that holds her figure reference is
+  taken first and the tensor read back (`calibration.read_figure_vectors`);
+  where no source holds it, refused in words at the derive. Tests: two in
+  tests/hold/test_calibration_figures.py.
 - 2026-12-13, step 7 (code part): A1m. `space_differences` never named the
   figures side, so a carry into the same space with figures already finds
   no difference; `Codex.admitted_spaces` now admits the space without its
