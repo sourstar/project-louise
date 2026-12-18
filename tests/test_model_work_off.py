@@ -13,7 +13,7 @@ from app import db
 
 
 def _with_mode(monkeypatch, mode):
-    monkeypatch.setattr(db, "connect", lambda c, shared=False: sqlite3.connect(":memory:"))
+    monkeypatch.setattr(db, "read_only_connect", lambda c: sqlite3.connect(":memory:"))
     monkeypatch.setattr(db, "get_scope", lambda con: {"embed_mode": mode})
 
 
@@ -24,11 +24,50 @@ def test_the_embed_mode_decides(monkeypatch, mode, off):
     assert (got is not None and 'embed = "off"' in got) if off else got is None
 
 
-def test_no_manifest_holds_nothing_back(monkeypatch):
-    def none(c, shared=False):
-        raise db.NoManifest("x")
-    monkeypatch.setattr(db, "connect", none)
-    assert db.model_work_off(SimpleNamespace(name="met")) is None
+def test_no_manifest_holds_nothing_back_and_none_is_made(tmp_path):
+    """Asked in the worker and the hold tools, where `connect` MAKES a
+    missing manifest: the rule reads as a poll and never makes one
+    (`never_make_manifests`' defect, `worker._unborn_paused`)."""
+    c = SimpleNamespace(name="met-described.next", manifest_path=tmp_path / "state" / "manifest.sqlite")
+    assert db.makes_manifests()
+    assert db.model_work_off(c) is None
+    assert not c.manifest_path.exists() and not (tmp_path / "state").exists()
+
+
+def _manifest(path, scope):
+    import json
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE control(key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO control VALUES('scope', ?)", (json.dumps(scope),))
+    con.commit()
+    con.close()
+
+
+def test_a_real_manifest_is_read_and_left_as_it_was(tmp_path):
+    """No schema script, no migration, no write: a manifest with only its
+    control table keeps only that table (a poll every turn and every 30 s)."""
+    c = SimpleNamespace(name="met", manifest_path=tmp_path / "manifest.sqlite")
+    _manifest(c.manifest_path, {"embed_mode": "off"})
+    assert 'embed = "off"' in db.model_work_off(c)
+    _manifest(tmp_path / "other.sqlite", {"embed_mode": "all"})
+    assert db.model_work_off(SimpleNamespace(name="o", manifest_path=tmp_path / "other.sqlite")) is None
+    con = sqlite3.connect(c.manifest_path)
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    con.close()
+    assert tables == {"control"}, "the rule ran DDL on the manifest"
+
+
+def test_a_mode_that_cannot_be_read_fails_closed(monkeypatch):
+    """Off must mean off: unread, nothing goes to a model this turn — a
+    deferral, by its opening; a pass already admitted reads it as no change."""
+    def locked(c):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(db, "read_only_connect", locked)
+    got = db.model_work_off(SimpleNamespace(name="met"))
+    assert got and db.MODE_UNREAD in got
+    assert db.model_work_off(SimpleNamespace(name="met"), unread_is_off=False) is None
 
 
 def test_every_model_path_asks_it():
@@ -47,7 +86,8 @@ def test_a_mode_turned_off_during_the_image_pass_stops_it(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
     state = {"off": None}
-    monkeypatch.setattr(db, "model_work_off", lambda c: state["off"])
+    asked = []
+    monkeypatch.setattr(db, "model_work_off", lambda c, **k: asked.append(k) or state["off"])
     stop = louise._ModeStop(SimpleNamespace(name="met"))
     assert not stop.is_set()
     state["off"] = 'met: embed is off (embed = "off"): no model work'
@@ -55,6 +95,8 @@ def test_a_mode_turned_off_during_the_image_pass_stops_it(monkeypatch):
     assert not stop.is_set(), "asked at most every MODE_EVERY_S"
     clock[0] += louise._ModeStop.MODE_EVERY_S
     assert stop.is_set() and stop.off and 'embed = "off"' in stop.off
+    assert asked and all(k == {"unread_is_off": False} for k in asked), \
+        "mid-pass, a mode that cannot be read is no change"
     s2 = louise._ModeStop(SimpleNamespace(name="met"))
     s2.set()
     assert s2.is_set() and s2.off is None, "a signal is not the mode"
@@ -75,3 +117,8 @@ def test_the_image_pass_is_refused_when_embed_is_off(monkeypatch, capsys):
     assert louise.cmd_figures_embed(a) == 2
     assert "its images are not embedded" in capsys.readouterr().err
     assert leased == [], "refused before the lease"
+    # a mode that cannot be read now DEFERS the pass (07 §7.7: exit 3), it is not refused
+    monkeypatch.setattr(db, "model_work_off",
+                        lambda c: f"met: {db.MODE_UNREAD} (OperationalError: database is locked): no model work")
+    assert louise.cmd_figures_embed(a) == 3
+    assert leased == []

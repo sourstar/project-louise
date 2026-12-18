@@ -804,7 +804,12 @@ def get_scope(con) -> dict:
             pass
     return scope
 
-def model_work_off(collection) -> str | None:
+#: how `model_work_off`'s reason opens when the mode could not be read THIS
+#: time — a deferral (CLAUDE.md), never a verdict on the collection
+MODE_UNREAD = "its embed mode cannot be read now"
+
+
+def model_work_off(collection, *, unread_is_off: bool = True) -> str | None:
     """THE ONE RULE for a collection's model work (operator, 2026-12-18:
     "Embed off must shut off the description of the images as well"; "Fix
     it at architectural level"): with its embed mode "off" nothing of it
@@ -812,20 +817,33 @@ def model_work_off(collection) -> str | None:
     (a step-sister's read stage and her read gate), no image embedded (`hold
     figures embed`). The reason where it is off, None otherwise. The embed
     mode is the embed stage's own resolution (`get_scope`: its file, or a
-    Library override until the next restart — invariant 10). A manifest that
-    cannot be read yet holds nothing back."""
+    Library override until the next restart — invariant 10).
+
+    READ AS A POLL IS (`read_only_connect`): it is asked by the read stage
+    every turn and by the image pass every 30 s, so no schema script, no
+    write lock, and never a manifest MADE where there is none — `connect`
+    makes one in the worker and the hold tools (`never_make_manifests`'
+    defect: an empty manifest defeats `worker._unborn_paused`). No manifest:
+    nothing of it runs anyway, None. A mode that cannot be read FAILS CLOSED,
+    as her licence does in the read stage — off must mean off — with a
+    reason opening `MODE_UNREAD`, a deferral asked again at the next turn;
+    `unread_is_off=False` (a pass already admitted, asking again mid-way)
+    reads it as no change."""
+    name = getattr(collection, "name", "?")
     try:
-        con = connect(collection, shared=True)
-    except Exception:   # noqa: BLE001 — no manifest yet: nothing of it runs anyway
-        return None
-    try:
-        mode = get_scope(con).get("embed_mode")
-    except Exception:   # noqa: BLE001 — unreadable: no rule
-        return None
-    finally:
-        con.close()
+        con = read_only_connect(collection)
+        if con is None:
+            return None
+        try:
+            mode = get_scope(con).get("embed_mode")
+        finally:
+            con.close()
+    except Exception as e:   # noqa: BLE001 — fail closed
+        if not unread_is_off:
+            return None
+        return f"{name}: {MODE_UNREAD} ({type(e).__name__}: {e}): no model work until it reads"
     if mode == "off":
-        return f'{getattr(collection, "name", "?")}: embed is off (embed = "off"): no model work'
+        return f'{name}: embed is off (embed = "off"): no model work'
     return None
 
 
