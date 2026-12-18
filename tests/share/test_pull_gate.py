@@ -172,6 +172,59 @@ def test_the_digest_does_not_name_a_collection_whose_terms_are_not_acknowledged(
     assert gossip.entries(node, [c]) == []
 
 
+def test_the_seeder_neither_publishes_nor_announces_a_collection_whose_terms_are_not_acknowledged(
+        node, monkeypatch):  # noqa: F811
+    """Found 2026-12-18: its torrents were hashed and its keys announced
+    through the DHT — one announce in the probe — while the digest named
+    nothing of it, the live set withheld the torrents and a pull answered
+    nothing: a searcher led to a peer that gives it nothing (04 §4.2)."""
+    from app import db
+    from tests.share.test_seeder import FakeSession, quiet_sessions
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+    quiet_sessions(monkeypatch)
+    monkeypatch.setattr(seeder, "_last_announce", {})
+    monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: licensing.MISSING)
+    con = db.connect(c)
+    s = FakeSession()
+    got = seeder.sync([c], {c.name: con}, con, "running", session=s, port=30042)
+    assert (got["published"], got["announced"], got["swarm"], s.calls) == ([], 0, 0, [])
+    assert seeder.served(con) is None, "nothing was hashed for it"
+
+
+def test_a_collection_served_whose_terms_stop_being_acknowledged_is_unpublished(node, monkeypatch):  # noqa: F811
+    """An acknowledgement is of a text, by its hash (04 §4.4): terms that
+    change leave the collection shared in its file and not acknowledged."""
+    from app import db
+    from tests.share.test_seeder import FakeSession, quiet_sessions
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+    quiet_sessions(monkeypatch)
+    monkeypatch.setattr(seeder, "_last_announce", {})
+    con = db.connect(c)
+    s = FakeSession()
+    got = seeder.sync([c], {c.name: con}, con, "running", session=s, port=30042)
+    assert got["published"] == [c.name] and got["announced"] == 1
+    monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: licensing.MISSING)
+    monkeypatch.setattr(seeder, "_last_announce", {})
+    got = seeder.sync([c], {c.name: con}, con, "running", session=s, port=30042)
+    assert got["unpublished"] == [c.name] and got["announced"] == 0 and len(s.calls) == 1
+
+
+def test_a_gate_that_fails_publishes_nothing(node, monkeypatch):  # noqa: F811
+    from app import db
+    from tests.share.test_seeder import FakeSession, quiet_sessions
+    c, codex, *_ = a_shared_collection(node, monkeypatch)
+    quiet_sessions(monkeypatch)
+    monkeypatch.setattr(seeder, "_last_announce", {})
+
+    def broken(c, *a, **k):
+        raise OSError("terms unreadable")
+    monkeypatch.setattr(licensing, "state_for", broken)
+    con = db.connect(c)
+    s = FakeSession()
+    got = seeder.sync([c], {c.name: con}, con, "running", session=s, port=30042)
+    assert (got["published"], got["announced"], s.calls) == ([], 0, [])
+
+
 def test_the_refusal_says_why(node, monkeypatch):  # noqa: F811
     c, *_ = a_shared_collection(node, monkeypatch)
     assert seeder.refusal(c) is None and seeder.refusal(c, f"records-{SLICE}") is None
