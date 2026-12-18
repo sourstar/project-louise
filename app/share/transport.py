@@ -615,24 +615,24 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
     """One beat over every collection that wants members: skipped when the
     mode does not fetch, when the collection is in its backoff after a
     beat nobody served, or when nothing is missing. `stop_for`: `stop_of`."""
-    from app import collections as collections_mod, db, licensing, node_state
+    from app import collections as collections_mod, db, fetch_switches, licensing
     now = time.time() if now is None else now
     out: dict[str, Any] = {}
-    if not node_state.runs(worker_state, node_state.FETCH):
+    if not fetch_switches.mode_fetches(worker_state):
         return out
     # a collection the operator paused takes nothing in — no member, no
     # bundle, no withdrawal or expiry: "runs nothing for it" (07 §7.8).
     # München, 2026-10-20: the paused, emptied gutenberg was refilled by
-    # twelve "taken again" bundles between the re-pin's carry and rename
+    # twelve "taken again" bundles between the re-pin's carry and rename.
+    # A FROZEN collection keeps the version it holds (07 §7.3 `node
+    # freeze`; docs/notes/collection-freeze.md): no member, no newer
+    # snapshot, no bundle is taken in — each a deferral, owed to the
+    # unfreeze, never an error. Both are the intake's ROW's
+    # (app/fetch_switches.toml), read in one opening of the node's store:
+    # unreadable, nothing is taken this beat
     try:
-        paused = node_state.paused_collections(node_con) if node_con is not None else node_state.paused_collections()
-        # A FROZEN collection keeps the version it holds (07 §7.3 `node
-        # freeze`; docs/notes/collection-freeze.md): no member, no newer
-        # snapshot, no bundle is taken in — each a deferral, owed to the
-        # unfreeze, never an error. Read with the pause: unreadable, nothing
-        # is taken this beat
-        frozen = node_state.frozen_collections(node_con) if node_con is not None \
-            else node_state.frozen_collections()
+        paused, frozen = fetch_switches.holding(
+            fetch_switches.INTAKE, fetch_switches.read(node_con, state=worker_state))
     except Exception:   # noqa: BLE001 — unreadable: nothing is taken this beat
         return out
     if paused:

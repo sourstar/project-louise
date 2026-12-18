@@ -459,9 +459,9 @@ def _mode_fetches() -> bool:
     has paused, or set to seeding or downloading only, fetches nothing here
     — its due sources wait (07 §7.8's modes). An agent's own writes are not
     this: they run in every mode (app/jobs.py DEPOSIT)."""
-    from app import node_state
+    from app import fetch_switches, node_state
     mode = node_state.worker_state()
-    return node_state.runs(mode, node_state.FETCH) and node_state.runs(mode, node_state.PARSE)
+    return fetch_switches.mode_fetches(mode) and node_state.runs(mode, node_state.PARSE)
 
 
 def held(name: str, url: str) -> str | None:
@@ -481,14 +481,22 @@ def held(name: str, url: str) -> str | None:
     Until 2026-12-18 only the node's mode was read, once a tick: a paused or
     frozen deposit collection went on being refreshed at every interval.
     Unreadable switches hold the source: a deferral, asked at the next tick."""
-    from app import node_state
+    from app import fetch_switches as fs
     try:
-        if name in node_state.paused_collections():
-            return f"paused: its due sources wait for `louise node resume {name}`"
-        if name in node_state.frozen_collections() and last_update(name, url):
-            return f"frozen: its sources are not refreshed until `louise node unfreeze {name}`"
+        at = fs.read()
     except Exception as e:   # noqa: BLE001 — unread: nothing is fetched this tick
         return f"its switches could not be read ({type(e).__name__}): asked again at the next tick"
+    # WHICH switches hold a source is its row's (app/fetch_switches.toml): a
+    # refresh's, and where that is the freeze, a first fetch's if it is one
+    why = fs.held(fs.SOURCE_REFRESH, name, at=at)
+    if why == fs.FREEZE and not last_update(name, url):
+        why = fs.held(fs.SOURCE_FIRST, name, at=at)
+    if why == fs.PAUSE:
+        return f"paused: its due sources wait for `louise node resume {name}`"
+    if why == fs.FREEZE:
+        return f"frozen: its sources are not refreshed until `louise node unfreeze {name}`"
+    if why == fs.MODE:
+        return "the node's mode fetches nothing: its due sources wait for it"
     return None
 
 

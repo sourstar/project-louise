@@ -40,7 +40,7 @@ import httpx
 
 from . import (backend, catalog, chunking, collections as collections_mod, config, cpu_limit, db,
                discovery, embed_select, layers as layers_mod, parallel, embeddings,
-               encoder_timeouts, entities,
+               encoder_timeouts, entities, fetch_switches,
                fts, issues as issues_mod, lookahead, memory_yield, model_load, model_pins, origin_missing,
                resident,
                node_state,
@@ -2937,14 +2937,51 @@ def _own_pause_event(name: str) -> threading.Event:
 
 
 
+def _switch_event(switch: str, name: str) -> threading.Event:
+    """A SWITCH OF app/fetch_switches.toml AS THE EVENT THIS PROCESS SETS FOR
+    IT, for collection `name`: the round loop reads the node's store once a
+    round and sets these (`_note_pause_from_state`, `_hold_locks`,
+    `_sync_frozen`, `_apply_acquire_change`), so a fetch in flight polls an
+    event and never the store. A switch with no event here is refused: one
+    added to the table must be given the event that carries it."""
+    if switch == fetch_switches.STOP:
+        return _stop
+    if switch == fetch_switches.PAUSE:
+        return _own_pause_event(name)
+    if switch == fetch_switches.GONE:
+        return _gone_event(name)
+    if switch == fetch_switches.MODE:
+        return _paused
+    if switch == fetch_switches.FREEZE:
+        return _frozen_event(name)
+    if switch == fetch_switches.ORIGIN_OFF:
+        return _acquire_off_event(name)
+    raise KeyError(f"no event carries the switch {switch!r} in this process")
+
+
+def _fetch_stop(fetcher: str, name: str, *more: threading.Event) -> "_AnyStop":
+    """THE STOP A FETCH OF COLLECTION `name` ENDS AT, COMPOSED FROM ITS ROW
+    (app/fetch_switches.toml `in_flight`, in the row's order — the first set
+    is the one `fired` names): the ONE place a fetch's stop is put together
+    (docs/notes/architecture-layout.md §5.8). Three were written by hand, and
+    each lacked a switch once — the mode (seed-only's ten hours, 2026-09-13),
+    the freeze and "do not fetch" (2026-11-26), the intake's own (2026-12-18).
+    `more`: an event that is no switch (the corpus fetch's "`[fetch]`
+    changed", which starts it again). Built at each asking: a collection
+    that runs again has fresh events (`_hold_locks`, `_gone.pop`)."""
+    events = {switch: _switch_event(switch, name) for switch in fetch_switches.in_flight(fetcher)}
+    stop = _AnyStop(*events.values(), *more)
+    stop.of = events
+    return stop
+
+
 def _intake_stop(name: str) -> "_AnyStop":
     """THE STOP `name`'s INTAKE FROM PEERS ENDS AT (app/share/transport.py
-    `stop_of`): the process's, the node's mode fetching nothing, the
-    collection's own pause, its retirement and its freeze — the list of the
-    worker's own fetch (`_acquire_worker`) without `acquire_enabled`, which
-    is of the ORIGIN alone (07 §7.3). Built at each asking: a collection
-    that runs again has fresh events (`_hold_locks`)."""
-    return _AnyStop(_stop, _paused, _own_pause_event(name), _gone_event(name), _frozen_event(name))
+    `stop_of`): the process's, the collection's own pause, its retirement,
+    the node's mode fetching nothing and its freeze — the row of the
+    worker's own fetch without `acquire_enabled`, which is of the ORIGIN
+    alone (07 §7.8)."""
+    return _fetch_stop(fetch_switches.INTAKE, name)
 
 
 _acquire_threads: dict[str, threading.Thread] = {}
@@ -3135,12 +3172,12 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # `.part` kept and the offset committed; the unfreeze asks it again
         # ...AND SO IS ITS FILE TURNING ACQUISITION OFF (`_acquire_off_event`)
         # its own pause BEFORE the retirement it causes: `fired` names the first set
-        own_pause = _own_pause_event(collection.name)
         # ...AND ITS FILE'S `[fetch]` CHANGING (`_fetch_changed_event`): started
-        # again below, under the new values
-        stop = _AnyStop(_stop, own_pause, _gone_event(collection.name), _paused,
-                        _frozen_event(collection.name), _acquire_off_event(collection.name),
-                        _fetch_changed_event(collection.name))
+        # again below, under the new values. Composed from the fetcher's row
+        # (`_fetch_stop`), and the pause's event taken FROM the stop: the one
+        # it polls is the one `fired` is compared with
+        stop = _fetch_stop(fetch_switches.CORPUS, collection.name, _fetch_changed_event(collection.name))
+        own_pause = stop.of[fetch_switches.PAUSE]
         result = acquire_engine.run_acquisition(
             con, collection, spec, profile, stop=stop)
         fetched_any = bool(result.get("fetched"))
@@ -3510,8 +3547,7 @@ def _archive_worker(collection, reason: str) -> None:
         # STARTING one — so a shard already downloading ignored a pause.
         result = bundle_genesis_fetch.run_fetcher(
             con, collection,
-            stop=_AnyStop(_stop, _gone_event(collection.name), _paused, _frozen_event(collection.name),
-                          _acquire_off_event(collection.name)),
+            stop=_fetch_stop(fetch_switches.ARCHIVE, collection.name),
             log_state=state)
         if result.get("fetched"):
             db.log_event(con, "info", "genesis",
@@ -4470,7 +4506,7 @@ def _refresh_anchor(con, collection) -> bool:
     codex = getattr(collection, "codex", None)
     if codex is None or getattr(codex, "publication", "open") != "certified":
         return False
-    if not node_state.runs(node_state.worker_state(), node_state.FETCH):
+    if not fetch_switches.mode_fetches(node_state.worker_state()):
         return False
     from .hold import anchor as anchor_mod
     root = collections_mod.louise_root() / "collections"
@@ -5489,6 +5525,10 @@ class _AnyStop:
         #: threads; every writer stores an event that was genuinely set at
         #: the time, so the race is benign.
         self.fired: threading.Event | None = None
+        #: for a stop composed from a fetcher's row (`_fetch_stop`): the event
+        #: that stands for each switch of the row — so the fetch can tell
+        #: WHICH switch fired from the very events its stop polls
+        self.of: dict[str, threading.Event] = {}
 
     def is_set(self) -> bool:
         for e in self._events:
@@ -8343,7 +8383,7 @@ def _note_pause_from_state(state: str) -> None:
     the comment at the call in `_stats_publisher`. Stopping late is the
     bug; resuming a round late is harmless, so this can only ever make the
     stop prompter, never make the node do work it was told not to."""
-    if not node_state.runs(state, node_state.FETCH):     # paused, seed-only
+    if not fetch_switches.mode_fetches(state):           # paused, seed-only
         _paused.set()
 
 
@@ -9310,7 +9350,7 @@ def run_forever():
             _say_profile()
             # WHAT A MODE RUNS is one table (app/node_state.py: MODE_RUNS;
             # operator, 2026-09-19), read here and by every other gate.
-            if not node_state.runs(state, node_state.FETCH):
+            if not fetch_switches.mode_fetches(state):
                 # paused, seed-only: nothing is fetched, parsed or indexed.
                 # What seed-only keeps alive — the seeder, on the stats
                 # beat — does not live in this loop, so the gating here is

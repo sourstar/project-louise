@@ -488,15 +488,18 @@ def serve(request: dict, *, halt=None, client=None, register=None) -> dict[str, 
     collection's pause obeyed (the module docstring), the versions fetched
     and landed, exactly those units registered (`register(collection,
     units)`; discovery.register by default) where the mode parses."""
-    from app import collections as collections_mod, node_state, refs
+    from app import collections as collections_mod, fetch_switches, node_state, refs
     names = list(request.get("collections") or [])
     entry = lambda name, status, why: {"collection": name, "act": None, "language": None,  # noqa: E731
                                        "version": None, "status": status, "why": why}
     mode = node_state.peek_worker_state()
-    if not node_state.runs(mode, node_state.FETCH):
+    if not fetch_switches.mode_fetches(mode):
         return {"facts": [], "fetches": [entry(n, REFUSED, f"the node is in {mode}: nothing is fetched")
                                          for n in names]}
-    paused = node_state.paused_collections()
+    # which switches hold a question's fetch is its row's (app/fetch_switches.toml)
+    at = fetch_switches.read(state=mode)
+    paused = {n for n in names
+              if fetch_switches.held(fetch_switches.HISTORY, n, at=at) == fetch_switches.PAUSE}
     by_name = {c.name: c for c in collections_mod.load_all()}
     fetches = [entry(n, REFUSED, f"{n} is paused on this node: nothing is fetched for it") for n in names
                if n in paused]

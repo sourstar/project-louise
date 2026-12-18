@@ -121,8 +121,20 @@ def test_every_fetch_stop_carries_the_switch():
     """The corpus fetch and the archive fetch: the omission that let seed-only
     download for ten hours (2026-09-13) was a stop that did not carry the
     pause; this one did not carry the file's own "do not fetch"."""
-    for fn in (worker._acquire_worker, worker._archive_worker):
-        assert "_acquire_off_event(collection.name)" in inspect.getsource(fn), fn.__name__
+    from app import fetch_switches
+    for fn, fetcher in ((worker._acquire_worker, fetch_switches.CORPUS),
+                        (worker._archive_worker, fetch_switches.ARCHIVE)):
+        # its stop is composed from its row (stage 3, door 2), which heeds the switch...
+        assert f"_fetch_stop(fetch_switches.{fetcher.upper()}, collection.name" in inspect.getsource(fn), fn.__name__
+        assert fetch_switches.ORIGIN_OFF in fetch_switches.in_flight(fetcher)
+        # ...and the stop so composed fires on the collection's own event
+        stop = worker._fetch_stop(fetcher, "carries-the-switch")
+        assert not stop.is_set()
+        worker._acquire_off_event("carries-the-switch").set()
+        try:
+            assert stop.is_set() and stop.fired is worker._acquire_off_event("carries-the-switch")
+        finally:
+            worker._acquire_off_event("carries-the-switch").clear()
 
 
 def test_the_documented_key_is_no_longer_called_not_a_key(isolated_config, tmp_path, capsys):
