@@ -453,9 +453,24 @@ def _looks(order, ref, row) -> bool:
     — a container plugin's refs carry the container's stat, so without the
     cursor's word the gate dropped what the cursor saw. A row whose stamp was
     racy holds none (`scan.recorded`): NULL equals no stamp, so it is looked
-    at again."""
+    at again.
+
+    A REF WITH NO STAMP AT ANOTHER LOCATOR is looked at too (CLAUDE.md: a
+    file's change is judged by its content). Wikidata's refs carry no
+    (mtime, size), and a dump the cursor never saw gives no word
+    (`Progress.moved`), so every entity of the next dump read here as
+    "relocated": its path moved, its txt_hash and marks kept, never hashed
+    — and the update's records build took the previous dump's line for it
+    (2026-12-18: wikidata 2026-11, records failing their family slice)."""
     return (ref.look or row["mtime"] != ref.mtime or row["size"] != ref.size
-            or _other_unit(order, ref, row))
+            or _other_unit(order, ref, row) or _unstamped_move(ref, row))
+
+
+def _unstamped_move(ref, row) -> bool:
+    """The ref carries no stamp and names another locator than the row: no
+    evidence its bytes are the row's, so they are hashed (`_looks`)."""
+    return (ref.mtime is None and ref.size is None and bool(row["path"])
+            and row["path"] != ref.locator)
 
 
 def _carried(order, ref, row, now: int) -> bool:
