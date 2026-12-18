@@ -258,6 +258,7 @@ def test_the_bound_counts_the_bytes_fetched(recreated, origin, monkeypatch):
     assert 0 < o.detail["compared"] < FILLERS + 5, "a share, drawn by the seed"
 
 
+@pytest.mark.own_files("origin.away")
 def test_a_check_by_hand_finds_the_copy_and_builds_the_index_whole(recreated, origin, monkeypatch):
     """`hold check` with no `--origin` and no `--origin-else` (the operator's,
     in its own container): the copy is the collection's own corpus, its index

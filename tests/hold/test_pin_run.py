@@ -336,6 +336,7 @@ def test_a_pin_under_way_is_said_by_the_dry_run_and_finished_by_yes(data_dir, co
 
 # ---- a doubt refuses: what cannot be read is never "nothing published" ----------
 
+@pytest.mark.own_files("state/manifest.sqlite.aside")
 @pytest.mark.parametrize("case", ["locked node database", "unreadable codex.json", "missing manifest"])
 def test_what_cannot_be_read_refuses_the_pin(case, data_dir, config_dir, isolated_config, tmp_path, monkeypatch,
                                              capsys):

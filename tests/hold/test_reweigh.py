@@ -578,6 +578,7 @@ def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_si
         assert _left(root, NAME, needle) == [], needle
 
 
+@pytest.mark.own_files("state/something.json")
 @pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file"])
 def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
     from app.hold import envelope as env, update_state

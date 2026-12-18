@@ -486,6 +486,7 @@ def test_a_tree_digest_sees_one_byte(tmp_path):
     assert recreate.tree_digest(tmp_path / "none") == {"files": 0, "bytes": 0, "sha256": None}
 
 
+@pytest.mark.own_files("a", "shard/parts/", "vectors")
 def test_the_forget_plan_names_the_shared_folders_and_frees_only_what_is_not_linked(tmp_path, monkeypatch):
     """`forget --dry-run` named the directory alone and under-said the SHARD,
     origin and bundles folders its links point at; the size counts a part

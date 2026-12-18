@@ -216,6 +216,7 @@ def found(filters_):
     return {int(h["book_id"]) for h in out["hits"]}
 
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_a_search_is_restricted_by_a_legal_facet(held):
     ids, codex, d = held
     assert set(ids) == {"REGIO DECRETO repealed", "DECRETO", "LEGGE"}
@@ -232,6 +233,7 @@ def test_a_search_is_restricted_by_a_legal_facet(held):
     assert listed["values"] == {"regi-decreti": 2, "codici": 1} and "this peer's" in listed["note"]
 
 
+@pytest.mark.own_files("fresh-index/", "fts/", "lancedb/")
 def test_a_part_is_read_once_for_every_facet_and_not_again_at_its_root(held, monkeypatch):
     _ids, codex, d = held
     reads = []

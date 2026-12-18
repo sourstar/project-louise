@@ -342,6 +342,7 @@ def _rdf(con, nid):
     return con.execute("SELECT rdf_done FROM documents WHERE uid=?", (f"normattiva:{nid}",)).fetchone()[0]
 
 
+@pytest.mark.own_files("shard/p*")
 def test_the_rederivation_reads_the_held_records_and_runs_once(held):
     con, c = held.con, held.c
     assert worker._rederive_amendments(con, c) is True
@@ -355,6 +356,7 @@ def test_the_rederivation_reads_the_held_records_and_runs_once(held):
     assert db.get_control(con, worker.AMENDMENTS_PARTS_KEY) is None
 
 
+@pytest.mark.own_files("shard/p*")
 def test_an_unreadable_part_is_left_once_and_the_pass_ends(held):
     """Defect 2: a part that cannot be read made the pass re-read every part
     every turn. Its versions go to the end — re-parsed only where they still
@@ -372,6 +374,7 @@ def test_an_unreadable_part_is_left_once_and_the_pass_ends(held):
     assert held.reads == ["p1", "p2"]
 
 
+@pytest.mark.own_files("shard/p*")
 @pytest.mark.parametrize("why", ["stop", "pause"])
 def test_a_pass_stopped_between_parts_resumes_after_them(held, monkeypatch, why):
     from app import node_state
@@ -421,6 +424,7 @@ def test_a_plugin_without_the_hook_is_marked_and_nothing_is_copied(tmp_path, iso
         r[0].startswith("_validity") for r in con.execute("SELECT name FROM sqlite_master"))
 
 
+@pytest.mark.own_files("shard/p*")
 def test_the_nodes_mode_holds_the_pass_and_it_resumes_when_running(held, monkeypatch):
     """Architecture session, 2026-11-12: the pass is maintenance, so the node's
     mode (paused / acquire-only / seed-only, invariant 10) holds it as the
@@ -434,6 +438,7 @@ def test_the_nodes_mode_holds_the_pass_and_it_resumes_when_running(held, monkeyp
     assert validity.amendments_current(con)
 
 
+@pytest.mark.own_files("shard/p*")
 def test_from_version_2_only_the_versions_in_the_old_form_are_rewritten(held, monkeypatch):
     """Version 2 wrote every row right but an annex's WORD article; from 2,
     the parts are read and only the versions holding a row of the old form

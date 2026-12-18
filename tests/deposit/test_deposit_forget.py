@@ -79,6 +79,7 @@ def test_forgetting_what_is_not_held_is_nothing_to_do(node):  # noqa: F811
 
 # ---- only the vectors -------------------------------------------------------
 
+@pytest.mark.own_files("shard/records-all/")
 def test_kinds_vectors_takes_the_vector_side_only(node):  # noqa: F811
     codex = held_with_deposits(node)
     shard_tree = node / "alice" / "shard"
