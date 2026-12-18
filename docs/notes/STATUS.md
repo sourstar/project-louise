@@ -20,6 +20,23 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
+  layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
+  that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
+  fts, and embed only with `WORKER_EMBED_PRODUCERS=0`. With the producers on — the node as
+  configured — every document is embedded inside `_embed_parallel`, which noted nothing: an embed
+  stage that stood was said by nobody (wikidata, 2026-12-08, 3.4 h, read off the card). Now the stream
+  is a step from the moment it has candidates, and each batch it commits is noted while it runs, so
+  the bound counts from its last commit: "embed has committed NOTHING for 31 min in a step that is
+  still running", or "embed has made NO PROGRESS for 31 min: 280 step(s) ended without a commit" where
+  every stream defers. A call that selects nothing is not noted. Cost, measured: 0.46 µs a batch
+  committed, 1.2 µs a stream; nothing of what runs when changes. It reports and pauses nothing, as
+  before. TO EXPECT ON THE NODE: one such line every thirty minutes for each collection whose encoder
+  has answered nothing for thirty minutes while it is still tried (a model not on the platform, a
+  card held by a long chat) — true, and new. Not noted, looked at: a bundle import, an archive pass
+  and a reader's copy of its writer's index marks are bounded passes of the pipeline thread; a slice
+  of a long document is not a commit of the stage.
+
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,

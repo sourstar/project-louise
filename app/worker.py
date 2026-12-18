@@ -2244,6 +2244,22 @@ def batch_rate(chunks: int, seconds: float) -> str:
     return f" in {took}, {chunks / seconds:.1f} chunks/s"
 
 
+def _execute_stream(con, collection, recipe, *, slots: int | None = None,
+                    keep_going=None, may_go_on=None) -> bool:
+    """`_embed_parallel`, NOTED (app/stage_progress.py, as `_execute_step`
+    is `_run_step`, noted): a step from the moment the stream has
+    candidates, each batch it commits noted while it runs, so that an embed
+    stage that commits nothing for the bound is said by the worker itself.
+    Until 2026-12-18 only rdf and fts were noted, and with the producers on
+    every document is embedded here. One dictionary write a batch committed;
+    nothing of what runs when changes."""
+    with stage_progress.step(getattr(collection, "name", str(collection)), "embed", None,
+                             begun=False) as noted:
+        noted.did = _embed_parallel(con, collection, recipe, slots=slots, keep_going=keep_going,
+                                    may_go_on=may_go_on)
+        return noted.did
+
+
 def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     keep_going=None, may_go_on=None) -> bool:
     """CPU-encoder collections (recipe.concurrency > 1) embed several WHOLE
@@ -2302,6 +2318,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     stats.recorder().set_backlog(collection.name, bool(rows))
     if not rows:
         return _idle(NO_CANDIDATES, repeat=False)
+    # it has work: a step of the stage from here (`_execute_stream` ends it)
+    stage_progress.begin(collection.name, "embed", rows[0]["uid"])
     sink = embeddings.PendingWrites()
     # WHY each document was deferred, counted by reason (München, 2026-12-02:
     # "65 document(s) deferred" every 6 s named six possible causes, not
@@ -2608,6 +2626,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         else:
             mark_done([row["uid"]])
             done += 1
+            stage_progress.committed(collection.name, "embed")
 
     # THE BATCH IS WRITTEN OFF THE STREAM (München, 2026-12-08; the operator:
     # "Fix the gpu idle"). The commit ran on THIS thread, and while it waited
@@ -2678,6 +2697,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         ok, dfr = fut.result()
         done += ok
         deferred += dfr
+        if ok:
+            stage_progress.committed(collection.name, "embed")
 
     def flush(block: bool = False, final: bool = False) -> None:
         """Hand what was embedded since the last batch to the writer, unless
@@ -6200,7 +6221,7 @@ def _run_one_step(con, collection, last_idle_log: dict,
     if stage == "embed":
         recipe = collections_mod.recipe_for(collection)
         if recipe.concurrency > 1:
-            return _embed_parallel(con, collection, recipe)
+            return _execute_stream(con, collection, recipe)
     if row is None:
         now = time.time()
         if not pipeline_active and not cpu_paused and \
@@ -6930,7 +6951,7 @@ def _producer_step(con, collection) -> bool:
         # stream at its next refill: what is in flight finishes and is
         # committed, and the next `_embedding_allowed` stands aside until the
         # gate ends (app/run_check.py `gating_elsewhere`; München, 2026-11-11)
-        return _embed_parallel(
+        return _execute_stream(
             con, collection, recipe, slots=slots,
             keep_going=lambda: not _embedding_stands_down()
             and run_check.gating_elsewhere(collection) is None,
