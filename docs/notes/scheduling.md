@@ -30,7 +30,7 @@ the part that prevents the seventh.
 | **pipeline thread**, one per collection (`_pipeline_worker`) | that collection's rdf/fts (rdf also commits each batch's catalog-index entries, app/catalog.py, before the marks), its archive passes, and — when the collection `owns_own_embed` (its encoder is its own container) — its embed step | touch another collection's manifest, index or Lance table |
 | **fts look-ahead** (a chain of links, a daemon thread per link, `app/lookahead.py`; only under a pipeline thread with a parse pool and no binding profile, `FTS_OVERLAP=0` turns it off; a chain walks one class of pending rows, not yet embedded or embedded — a carried collection's — since 2026-11-24, pitfall 22) | waiting on the pool for the NEXT fts batches while the pipeline thread commits and marks this one (2026-11-07), up to two batches of rows: a batch's carry and the rows after it, and the rows each rdf commit makes pending, the moment it commits | write anything — the pipeline thread takes whole links, re-reads their rows, and writes; or abandons them, and the results are dropped |
 | **index maintainer** (one thread, `_index_maintainer`, at `nice 10` like the parse pool — and the pylance runtime it creates with it) | the vector index and the `book_id` index of every collection, one at a time; and each collection's catalog-index BACKFILL (app/catalog.py) until it is complete, in rowid windows, `CATALOG_BACKFILL_BUDGET_S` per turn | run on a pipeline thread (a refresh took 41 minutes and idled wikivec), hold a manifest write transaction while it works |
-| **stats publisher** | telemetry, the seeding table | do any pipeline work |
+| **stats publisher** (`_stats_publisher`) | telemetry, the seeding table | do any pipeline work |
 | **resident keeper** (`_resident_keeper`, one thread, every `SETTLE_BEAT_S`; its loads on one `resident-warm` thread at a time; a trial, 2026-11-08) | the preload of the models Ask uses (app/resident.py): a model of the set not loaded, loaded through its caller's own bounded warm when it is in the BUDGET (threshold × total − the working margin, the growth over the at-rest sizes measured over 6 h, − an AIMD penalty for the reclaimer's evictions; filled at rest by priority: chat, rerankers, speech; query encoders; document encoders; MADLAD; the loads in that order — amended 2026-11-08, the set itself overran the card) and the card has room for it under the reclaimer's line; backing off 10 min … 2 h after a repeat eviction. Per beat: the probe once, LocalAI's settings once and `/system` three times per server, whatever the set's size | pin anything (the reclaimer must be able to evict it when space is claimed), unload anything (the budget only decides what is preloaded), wait on the settle thread (a run check can embed a whole set), load two models at once, or load inside a transaction |
 | **publisher** (one thread, `_publisher`, every `PUBLISH_BEAT_S`) | for every SHARED collection, where the mode embeds: the open parts whose vectors the node holds, bundled, laddered, recorded and announced (`contribute.once(build=False)`), one collection at a time, each pass bounded by `PUBLISH_BUDGET_S` and resumable; `embed = "p2p"` adds the build, which is the embed stage's | embed anything beyond a bundle's sixteen challenge rows; run on a pipeline thread (a pass is minutes of part reads and hashing) |
 | **shelf mover** (one thread, `shelf_mover.loop`, every `BEAT_S` = 60 s; operator 2026-12-07, "C") | an offline collection's folder to the archive root and an online one's back, a box's index deletions first, the table to the Lance root where `ready` puts it (app/shelf_mover.py, docs/notes/collection-states.md §5), one collection at a time, under the collection's own lock, the seeder let go of its manifest (`LET_GO_S` = 120 s bound); idle: one TOML read and about three stats per collection file a beat | move a folder an open SQLite file of this process is under (`open_here`), run a collection that is coming back (it is kept until its folder is back), wait for a stop longer than a block of the copy |
@@ -38,6 +38,36 @@ the part that prevents the seventh.
 | **acquisition** (background, budgeted) | fetching corpus and archive bytes | bypass the transfer manager's budget |
 | **parse pool** (`app/parallel.py`, spawned children at `nice 10`) | fetch/parse/chunk per document, metadata, SHARD record lines, `prepare` prefetches | write ANYTHING — every writer stays in the worker |
 | **encoders** (separate containers) | embeddings | — |
+
+**The table above is the runners that own pipeline work. The worker starts 36 kinds of thread in all** (*added 2026-12-18*; until then this section listed thirteen runners and `app/worker.py` started thirty-six). The list is data, `app/stages.toml` — every thread `app/worker.py` starts, what it runs, whether it lives with the node, with a collection or with one piece of work — and `tests/test_stage_rules.py` holds it to the code and this section to it: a thread started with no row fails, a runner not named here fails, a loop that neither waits on the stop nor asks for it fails. The others, each one thread for the node:
+
+| thread | runs | owns |
+|---|---|---|
+| `model-pass` | `model_pass.run` | the derived work that asks a chat-class model, one unit at a time, between a person's questions |
+| `jobs` | `_job_runner` | what the web process queues because it holds no key: a creation, an export |
+| `commands` | `jobs.serve_commands` | the commands queued through the API, one at a time, each a child process |
+| `deposits` | `jobs.serve_deposits` | deposits written through the API, and an erase a crash cut short |
+| `sources` | `sources.serve` | the refresh of the sources a deposit collection follows |
+| `scheduled-checks` | `scheduled_checks.loop` | the checks the scheduler owes, one at a time, each a child process |
+| `share-fetch` | `transport.loop` | what peers offer, fetched within the budget |
+| `update-keeper` | `_update_keeper` | a collection's update by its cadence, in the node's night |
+| `claim-index` | `_claim_index_keeper` | the derived state of the annotations collections |
+| `history-requests` | `_history_server` | the fetches a question asks for, each on a thread of its own |
+| `settle-runs` | `_settle_runs_for_search` | the re-check of a kept run statement before the vector leg relies on it |
+| `card-record` | `card_record.run` | the record of what the card did, second by second |
+| `question-watch` | `question_card.watch` | the card made free at a question's first second |
+| `translate-slots` | `translate_slots.reconcile` | the translator's slots as platform.toml states them |
+| `stop-watch` | `_watch_stop_request` | `louise node stop`, read from the node's state and turned into the stop |
+| `stop-deadline` | `_leave_at_stop_deadline` | the stop's bound: it waits for the stop, then leaves at the budget whatever still runs |
+| `oom-watch` | `oom_hold.watch` | a memory kill in the worker's cgroup: the hold, written once |
+| `memory-yield` | `memory_yield.watch` | the worker's memory read against its limit, for the collections to yield to |
+| `memory-trace` | `memory_trace.watch` | a sample of what holds the worker's memory |
+| `pool-progress` | `pool_progress.watch` | a part in flight in the parse pool, said after a minute |
+| `stage-progress` | `stage_progress.watch` | a stage that commits nothing for thirty minutes, said |
+
+And the threads started for ONE piece of work, which end with it: `scan-{collection.name}` (one discovery scan: the corpus into the manifest, in batches); `acquire-{collection.name}` (one fetch of corpus bytes, within the budget); `archive-{collection.name}` (one fetch of archive bytes, within the budget); `acquire-retry-{n}` (one fetch asked again after a refusal); `acquire-again-{n}` (one fetch of what an origin held back); `history-{rid}` (one question's fetch, answered whatever happens); `mode-models` (one switch of the node's mode of use: the model left unloaded, the one entered loaded); `chat-group` (one line at the start, on the chat models outside their group).
+
+Every one of them is a daemon: a stop waits only for what `run_forever` joins, each join with its bound, and `stop-deadline` leaves at `STOP_BUDGET_S` whatever still runs.
 
 Two ownership rules follow from the table and are load-bearing:
 
@@ -828,6 +858,8 @@ metadata too.
 | the embedder sweep and the encoder leases that hold it off | `app/worker.py` (`_sweep_unheld_embedders`), `app/node_state.py` (`encoder_leases`), `app/encoder_use.py` |
 | the publisher: finished led parts bundled and announced under "all p2p" | `app/worker.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
 | the shelf mover: offline folders to the archive root and back, in the background | `app/shelf_mover.py` (`beat`, `converge`, `_out`, `_in`), `app/shelf.py` (`move`, `abort`, `prune`), `app/worker.py` (the thread) |
+| every thread the worker starts and the units of work of a collection's two threads, as data; each rule of §3 run over every row | `app/stages.toml`, `tools/stages.py` (`python -m tools.stages [--starts] [--waits]`), `tests/test_stage_rules.py`, `tests/test_deferral_matrix.py` |
+| a stage that commits nothing for thirty minutes, said: rdf and fts through `_execute_step`, the embed stream through `_execute_stream` | `app/stage_progress.py`, `app/worker.py` |
 | the knobs | `app/config.py` (`WORKER_*`, `FTS_BATCH_*`, `RDF_BATCH_DOCS`, `GENESIS_*`, `PARSE_*`, `VECTOR_INDEX_*`) |
 | the history and the incidents | `docs/notes/architecture-v2.md` §17 amendments 37, 38, 42, 45, 47–51; `docs/notes/STATUS.md` |
 

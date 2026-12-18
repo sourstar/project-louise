@@ -1,0 +1,306 @@
+# WHO RUNS WHAT IN THE WORKER, AND THE RULES EACH RUNS UNDER
+# (docs/notes/architecture-layout.md §5.6; docs/notes/scheduling.md §1 is the
+# prose of this table and §3 the rules; operator, 2026-12-18).
+#
+# THE CHECK (tests/test_stage_rules.py; the reading is tools/stages.py, `ast`
+# over the files). One test per rule, run over every row:
+#   - a thread the worker starts with no row here fails, and a row that names
+#     nothing fails;
+#   - every thread is a daemon, so that a stop never waits for one, and what
+#     the worker's stop does wait for has a bound;
+#   - a runner that lives with the node or with a collection learns of the
+#     stop inside its loop, within a bounded wait;
+#   - a deferral writes no error on a document, at every stage
+#     (tests/test_deferral_matrix.py);
+#   - a stage that makes no progress is said by the worker itself
+#     (app/stage_progress.py), or its row says it is not;
+#   - no wait is written without a bound, but the ones the test names with
+#     their reason.
+#
+# NOTHING READS THIS FILE BUT THE TESTS. The loop may one day (the note's
+# stage 6); until then a row is a declaration held to the code, not a switch.
+
+# ---- the runners: every thread app/worker.py starts ---------------------------
+#
+# name   the thread's name as the code writes it
+# runs   what it runs (module under app/ : function)
+# life   node: started once, runs until the worker stops
+#        collection: one per collection, started and ended with it
+#        work: started for one piece of work, ends with it
+# owns   one line; scheduling.md §1 says what it must never do
+
+[[runner]]
+name = "main loop"
+runs = "worker:run_forever"
+life = "node"
+owns = "the node's control state, discovery requests, telemetry, and the threads below matched to the collections held"
+
+[[runner]]
+name = "pipeline-{name}"
+runs = "worker:_pipeline_worker"
+life = "collection"
+owns = "its collection's rdf and fts, its bundle imports, its archive passes"
+
+[[runner]]
+name = "embed-{name}"
+runs = "worker:_embed_producer"
+life = "collection"
+owns = "its collection's embedding: the stream, its selection and its commits"
+
+[[runner]]
+name = "index-maintainer"
+runs = "worker:_index_maintainer"
+life = "node"
+owns = "every collection's vector index and catalogue backfill, one at a time"
+
+[[runner]]
+name = "stats-publisher"
+runs = "worker:_stats_publisher"
+life = "node"
+owns = "telemetry and the seeding table"
+
+[[runner]]
+name = "resident"
+runs = "worker:_resident_keeper"
+life = "node"
+owns = "the preload of the models Ask uses, within the card's budget"
+
+[[runner]]
+name = "publisher"
+runs = "worker:_publisher"
+life = "node"
+owns = "a shared collection's open parts bundled and announced"
+
+[[runner]]
+name = "shelf-mover"
+runs = "shelf_mover:loop"
+life = "node"
+owns = "an offline collection's folder to the archive root and back"
+
+[[runner]]
+name = "model-pass"
+runs = "hold.model_pass:Pass.run"
+life = "node"
+owns = "the derived work that asks a chat-class model, one unit at a time, between a person's questions"
+
+[[runner]]
+name = "jobs"
+runs = "worker:_job_runner"
+life = "node"
+owns = "what the web process queues because it holds no key: a creation, an export"
+
+[[runner]]
+name = "commands"
+runs = "jobs:serve_commands"
+life = "node"
+owns = "the commands queued through the API, one at a time, each a child process"
+
+[[runner]]
+name = "deposits"
+runs = "jobs:serve_deposits"
+life = "node"
+owns = "deposits written through the API, and an erase a crash cut short"
+
+[[runner]]
+name = "sources"
+runs = "hold.sources:serve"
+life = "node"
+owns = "the refresh of the sources a deposit collection follows"
+
+[[runner]]
+name = "scheduled-checks"
+runs = "scheduled_checks:loop"
+life = "node"
+owns = "the checks the scheduler owes, one at a time, each a child process"
+
+[[runner]]
+name = "share-fetch"
+runs = "share.transport:loop"
+life = "node"
+owns = "what peers offer, fetched within the budget"
+
+[[runner]]
+name = "update-keeper"
+runs = "worker:_update_keeper"
+life = "node"
+owns = "a collection's update by its cadence, in the node's night"
+
+[[runner]]
+name = "claim-index"
+runs = "worker:_claim_index_keeper"
+life = "node"
+owns = "the derived state of the annotations collections"
+
+[[runner]]
+name = "history-requests"
+runs = "worker:_history_server"
+life = "node"
+owns = "the fetches a question asks for, each on a thread of its own"
+
+[[runner]]
+name = "settle-runs"
+runs = "worker:_settle_runs_for_search"
+life = "node"
+owns = "the re-check of a kept run statement before the vector leg relies on it"
+
+[[runner]]
+name = "card-record"
+runs = "rage.card_record:CardRecorder.run"
+life = "node"
+owns = "the record of what the card did, second by second"
+
+[[runner]]
+name = "question-watch"
+runs = "question_card:watch"
+life = "node"
+owns = "the card made free at a question's first second"
+
+[[runner]]
+name = "translate-slots"
+runs = "translate_slots:reconcile"
+life = "node"
+owns = "the translator's slots as platform.toml states them"
+
+[[runner]]
+name = "stop-watch"
+runs = "worker:_watch_stop_request"
+life = "node"
+owns = "`louise node stop`, read from the node's state and turned into the stop"
+
+[[runner]]
+name = "stop-deadline"
+runs = "worker:_leave_at_stop_deadline"
+life = "node"
+owns = "the stop's bound: it waits for the stop, then leaves at the budget whatever still runs"
+waits_for_the_stop = true
+
+[[runner]]
+name = "oom-watch"
+runs = "oom_hold:watch"
+life = "node"
+owns = "a memory kill in the worker's cgroup: the hold, written once"
+
+[[runner]]
+name = "memory-yield"
+runs = "memory_yield:watch"
+life = "node"
+owns = "the worker's memory read against its limit, for the collections to yield to"
+
+[[runner]]
+name = "memory-trace"
+runs = "memory_trace:watch"
+life = "node"
+owns = "a sample of what holds the worker's memory"
+
+[[runner]]
+name = "pool-progress"
+runs = "pool_progress:watch"
+life = "node"
+owns = "a part in flight in the parse pool, said after a minute"
+
+[[runner]]
+name = "stage-progress"
+runs = "stage_progress:watch"
+life = "node"
+owns = "a stage that commits nothing for thirty minutes, said"
+
+[[runner]]
+name = "scan-{collection.name}"
+runs = "worker:_scan_worker"
+life = "work"
+owns = "one discovery scan: the corpus into the manifest, in batches"
+
+[[runner]]
+name = "acquire-{collection.name}"
+runs = "worker:_acquire_worker"
+life = "work"
+owns = "one fetch of corpus bytes, within the budget"
+
+[[runner]]
+name = "archive-{collection.name}"
+runs = "worker:_archive_worker"
+life = "work"
+owns = "one fetch of archive bytes, within the budget"
+
+[[runner]]
+name = "acquire-retry-{n}"
+runs = "worker:_acquire_retried"
+life = "work"
+owns = "one fetch asked again after a refusal"
+
+[[runner]]
+name = "acquire-again-{n}"
+runs = "worker:_ask_again_fetch"
+life = "work"
+owns = "one fetch of what an origin held back"
+
+[[runner]]
+name = "history-{rid}"
+runs = "ask.history:serve_one"
+life = "work"
+owns = "one question's fetch, answered whatever happens"
+
+[[runner]]
+name = "mode-models"
+runs = "worker:_mode_models"
+life = "work"
+owns = "one switch of the node's mode of use: the model left unloaded, the one entered loaded"
+
+[[runner]]
+name = "chat-group"
+runs = "chat_group:say_outside"
+life = "work"
+owns = "one line at the start, on the chat models outside their group"
+
+# ---- the units of work: what a collection's two threads do --------------------
+#
+# stage     the name it is logged and noted under
+# runner    the thread it runs on
+# through   the function the runner calls for it
+# unit      what a stop lets it finish (07 §7.7)
+# progress  "noted": app/stage_progress.py is told of each step, and says when
+#           the stage has committed nothing for thirty minutes;
+#           "pass": a bounded pass that says its own lines and is NOT noted
+
+[[unit]]
+stage = "rdf"
+runner = "pipeline-{name}"
+through = "worker:_execute_step"
+unit = "the batch of documents of one transaction"
+progress = "noted"
+
+[[unit]]
+stage = "fts"
+runner = "pipeline-{name}"
+through = "worker:_execute_step"
+unit = "the batch of documents of one index commit"
+progress = "noted"
+
+[[unit]]
+stage = "embed"
+runner = "embed-{name}"
+through = "worker:_producer_step"
+noted_by = "worker:_execute_stream"
+unit = "the batch: the chunks in flight to the encoder"
+progress = "noted"
+
+[[unit]]
+stage = "bundle"
+runner = "pipeline-{name}"
+through = "worker:_drain_bundle_inbox"
+unit = "the bundle, marked applied in the same transaction as its last row"
+progress = "pass"
+
+[[unit]]
+stage = "genesis"
+runner = "pipeline-{name}"
+through = "worker:_drain_remote_archive"
+unit = "the archive shard's rows flushed so far; the rest resumes"
+progress = "pass"
+
+[[unit]]
+stage = "fts copy"
+runner = "pipeline-{name}"
+through = "worker:_fts_copy_round"
+unit = "one short transaction: the writer's index marks copied"
+progress = "pass"

@@ -585,6 +585,52 @@ are whole packages in the engines; `verify/backend_gate` is an engine,
   not touched by a layers contract. An order among the engines is set
   when the flat modules move.
 
+### Stage 1 — done on `layout`
+
+The rule tests of §5.6 over a table of today's runners and units of work.
+No code moved. Two tests failed on the code as it was, and each named a
+defect: both are fixed on branches of their own from `main`, because the
+node does not have to wait for January for them.
+
+- `app/stages.toml`, the table: every thread `app/worker.py` starts (36
+  kinds, and the main loop), what each runs, whether it lives with the
+  node, a collection or one piece of work; and the six units of work of a
+  collection's two threads, with the unit a stop lets each finish (07
+  §7.7) and whether the no-progress watch is told of it.
+- `tools/stages.py` reads app/ with `ast` (nothing is imported): where a
+  thread, a pool or a child is started (180 places in 83 modules), where a
+  wait is written without a bound, how a loop learns of a stop. 3 s.
+- `tests/test_stage_rules.py` (141 tests) and
+  `tests/test_deferral_matrix.py` (49), one test per rule over every row.
+
+| Rule | Over | Found |
+|---|---|---|
+| A deferral writes no error on a document | 17 kinds of deferral × the stages that can meet each | **A defect.** A vector table without its validity columns was a deferral in the embed stream and an error written on the document in the one-document path (`WORKER_EMBED_PRODUCERS=0`). The rule was in two places. Branch `deferral-one-rule`. |
+| A stage that makes no progress is said | the six units | **A defect.** `stage_progress` was told of rdf and fts only. The embed stream, where the node as configured embeds every document, was noted by nobody: wikidata stood 3.4 h on 2026-12-08, read off the card. Branch `embed-stream-noted`. Three bounded passes (a bundle import, an archive pass, a reader's copy of index marks) stay not noted: a count that only goes down. |
+| A runner with no row, a row with no runner | every thread of `app/worker.py` | scheduling.md §1 listed thirteen runners; the worker starts thirty-six kinds of thread. §1 now names each, and the test holds it to the table. |
+| A stop never waits for a thread | the 97 threads of app/ | Holds: each is a daemon (two `Timer`s set it after they are made), the three processes started by hand are polled and ended at a stop. |
+| A runner learns of the stop in its loop | the 29 runners that live with the node or a collection | Holds: each waits on the stop for a bounded time, or asks for it between two bounded sleeps. |
+| No wait without a bound | every wait of app/ | 66 are written without one, in 60 places. 57 are not open: the future is done, the child was killed on the line above, the work is this process's own thread, the wait is the stop itself. Each is named with its kind, and four kinds are checked against the code. **9 wait for ANOTHER PROCESS with no bound** (`parallel.each_part` and `each_part_unordered`, `lance_child` twice, the part writer's answer, wikisource's count twice, two `cp`): a child the kernel kills ends the wait, a child that hangs does not. A count that only goes down. |
+| The cores are counted in one place | every `os.cpu_count()` | Three places asked the host instead of `config.available_cpus()`: `figures embed`'s threads, a snapshot's figure roots, the text leg's searches at once. Changed on `layout`. |
+
+**What stage 1 could not test, and §2's estimate corrected.** §2 said a
+table of stages reaches 34 of the 75 incidents about what runs when. It
+reaches 22. The other 12 are passes that ran on one core, and no static
+test finds one: which functions a command can reach by name was tried (a
+call graph over the 9,656 functions of app/), and 113 of the 136 commands
+reach a pool that way, the ones that ran serially among them. A test that
+cannot fail was not written. It stays a measurement, as CLAUDE.md says
+(`docker top`). What would make it a check is the pass measuring itself —
+its CPU seconds over its wall seconds against the cores it may use, said
+after five minutes, as `stage_progress` says a stall: new behaviour, not
+built, for the operator to want or not.
+
+**The nine open waits are not called defects here.** No fixed time is
+right for a copy of a terabyte or an index build of an hour, and none of
+the nine has hung in the record. The bound they want is on progress. In
+the worker `pool_progress` already says a part in flight after a minute;
+an operator's pass has nothing that does.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

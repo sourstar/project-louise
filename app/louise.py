@@ -7496,7 +7496,7 @@ def cmd_figures_embed(a) -> int:
     was written."""
     import threading
 
-    from app import copy_state, cpu_limit, embeddings, figure_vectors as fv, licensing
+    from app import config, copy_state, cpu_limit, embeddings, figure_vectors as fv, licensing
     from app.collections import PLUGIN_REGISTRY
     from app.hold import collection as col, embedder as emb, figure_embed as fe, \
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
@@ -7583,7 +7583,8 @@ def cmd_figures_embed(a) -> int:
 
     faults = fe.read_faults(a.root, name)
     cores = cpu_limit.current().cores           # None: no limit; 0: paused (one thread)
-    threads = (os.cpu_count() or 1) if cores is None else max(1, int(cores))
+    # the cores this process may use, not the host's (config.available_cpus)
+    threads = config.available_cpus() if cores is None else max(1, int(cores))
     try:
         out = fe.build(
             codex, parts=parts, figures_for=figures_for, held=fv.held(local), embed=embed,

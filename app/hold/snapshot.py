@@ -1864,9 +1864,10 @@ def _figures_shards(shard_dir, codex, shards, *, held=None) -> tuple[FiguresShar
                             figures=len(figures_mod.read_index(p)), bytes=size)
     if len(held) <= 1:
         return tuple(one(sp) for sp in held)
-    import os
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(len(held), os.cpu_count() or 4, 8),
+    from app import config
+    # the cores this process may use, not the host's (config.available_cpus)
+    with ThreadPoolExecutor(max_workers=min(len(held), config.available_cpus(), 8),
                             thread_name_prefix="figures-root") as pool:
         return tuple(pool.map(one, held))
 

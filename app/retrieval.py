@@ -1122,7 +1122,7 @@ def _catalog_variant(collection, hits: list[dict], query: str, restrict: dict) -
 
 #: the text leg's searches at once, per collection: its language groups and
 #: their variants (wikipedia: 10 groups x 2 variants an Ask)
-FTS_THREADS = max(2, min(16, os.cpu_count() or 4))
+FTS_THREADS = max(2, min(16, config.available_cpus()))   # this process's cores, not the host's
 
 
 def _figure_leg(con, collection, vector, limit: int, restrict: dict, langs) -> list[dict]:

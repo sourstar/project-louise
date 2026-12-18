@@ -74,7 +74,10 @@ server address, a protocol, a model name or a Codex field is a defect.
   the single reference: the model, the measured costs, and a catalogue
   of the pitfalls that have already cost six reworks. Measure with
   `louise dev schedule-report` before proposing anything; a scheduling
-  change whose commit message has no numbers in it is a guess.
+  change whose commit message has no numbers in it is a guess. A thread
+  the worker starts gets a row in `app/stages.toml` (what it runs, how
+  long it lives), and tests/test_stage_rules.py runs each rule of §3 over
+  every row: a deferral, a stop, a stall said, a wait's bound.
 - **Deploying, configuring or measuring an ENCODER — on any card, any
   vendor — read invariant 12 and docs/notes/approved-encoders.md
   ("Bitwise reproducibility, by vendor") FIRST.** The vendor's
@@ -555,7 +558,9 @@ are the ones that have drifted; prefer to add a test when you touch them.
   hours (docs/notes/architecture-v2.md amendment 51): every such wait takes
   a timeout and falls back to
   doing the work in-process, because a worker that cannot finish also
-  cannot honour SIGTERM.
+  cannot honour SIGTERM. *Enforced: test (tests/test_stage_rules.py: every wait
+  written without a bound is named with what it is, and the nine on
+  another process are a count that only goes down).*
 - Caches, cursors and bookkeeping key on physical identity (a path), never
   on a name. Two objects can share a name and point at different files.
 - **A FILE'S CHANGE IS JUDGED BY ITS CONTENT, NEVER BY ITS SIZE AND TICK**
