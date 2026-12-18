@@ -100,24 +100,25 @@ def _mode_writes(con) -> list[dict[str, Any]]:
         return []
 
 
-def last_round(collections, *, limit: int = 40) -> list[dict[str, Any]]:
-    """The newest round's `sched` lines — written through the first
-    collection's manifest, the node having no event log of its own."""
+def last_round(collections=None, *, limit: int = 40) -> list[dict[str, Any]]:
+    """The newest round's `sched` lines, read from the node's own log
+    (`db.node_lines`), where the worker writes them (state/node.sqlite,
+    operator 2026-11-28, choice A).
+
+    Until 2026-12-18 they were read from the FIRST collection's manifest —
+    "the node having no event log of its own" — which no round has been
+    written to since 2026-11-28: `node show` gave the last round of that
+    day, or none. `collections` is no longer read."""
     from app import db
-    if not collections:
-        return []
-    first = sorted(collections, key=lambda c: c.name)[0]
     try:
-        with closing(db.connect(first)) as con:
-            rows = con.execute("SELECT ts, message FROM events WHERE stage='sched' ORDER BY id DESC LIMIT ?",
-                               (limit,)).fetchall()
-    except Exception:   # noqa: BLE001 — a manifest that cannot be read has no round to report
+        rows = db.node_lines("sched", limit=limit)
+    except Exception:   # noqa: BLE001 — a log that cannot be read has no round to report
         return []
     if not rows:
         return []
-    newest = rows[0]["ts"] or 0
-    lines = [{"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r["ts"] or 0)), "line": r["message"]}
-             for r in rows if (r["ts"] or 0) >= newest - ROUND_WINDOW_S]
+    newest = rows[0][0]
+    lines = [{"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)), "line": message}
+             for ts, _level, message in rows if ts >= newest - ROUND_WINDOW_S]
     return lines[::-1]
 
 

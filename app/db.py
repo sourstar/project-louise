@@ -8,6 +8,7 @@ single default collection when none is given.
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 from . import collections as collections_mod
 
@@ -494,16 +495,56 @@ def control(*, shared: bool = False) -> sqlite3.Connection:
     return con
 
 
-def read_only_control() -> sqlite3.Connection | None:
+def read_only_control(path: Path | None = None) -> sqlite3.Connection | None:
     """`control()` for the polling paths, as `read_only_connect` is for a
-    manifest: no DDL, no write lock; None before the file exists."""
+    manifest: no DDL, no write lock; None before the file exists. `path`:
+    the file as another thread resolved it (`node_lines`)."""
     from . import node_state
-    p = node_state.path()
+    p = node_state.path() if path is None else path
     if not p.exists():
         return None
     con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
+
+
+def node_lines(stage: str, *, since: float | None = None, until: float | None = None,
+               naming: str | None = None, limit: int | None = None,
+               path: Path | None = None) -> list[tuple[int, str, str]]:
+    """THE NODE'S LINES OF ONE STAGE, READ WHERE THEY ARE WRITTEN: the
+    `events` table of state/node.sqlite (`control`), newest first, as
+    (ts, level, message). [] before the file exists; nothing is made by
+    reading.
+
+    ONE READER, because the two that existed read the FIRST collection's
+    manifest, each agreeing with its own test and neither with the writer
+    (found 2026-12-18): `louise node show`'s last round read the `sched`
+    lines there, which the worker has written to the node's file since
+    2026-11-28; a question's trace read the `models` lines there, where
+    model_pins still wrote and model_load no longer did.
+
+    `since`, `until`: epoch seconds, both ends kept. `naming`: only lines
+    whose message contains it. `path`: the node's file as the asking thread
+    resolved it — a trace's sampler reads after its request has returned."""
+    con = read_only_control(path)
+    if con is None:
+        return []
+    where, args = ["stage = ?"], [stage]
+    if since is not None:
+        where.append("ts >= ?"); args.append(int(since))
+    if until is not None:
+        where.append("ts <= ?"); args.append(int(until))
+    if naming is not None:
+        where.append("instr(message, ?) > 0"); args.append(naming)
+    sql = f"SELECT ts, level, message FROM events WHERE {' AND '.join(where)} ORDER BY id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"; args.append(int(limit))
+    try:
+        return [(r[0] or 0, r[1], r[2]) for r in con.execute(sql, args)]
+    except sqlite3.OperationalError:     # a file made before its events table: no lines yet
+        return []
+    finally:
+        con.close()
 
 
 def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:

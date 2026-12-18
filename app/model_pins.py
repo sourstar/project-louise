@@ -135,14 +135,21 @@ RESTORE_REPORT_EVERY = 15
 
 def _publish(level: str, text: str) -> None:
     """The node's event log, as model_load's cold starts: stdout, and the
-    first collection's `events` table under stage `models` (db.NODE_STAGES)."""
+    `events` table of state/node.sqlite (`db.control`) under stage `models`
+    (db.NODE_STAGES), as every node line is since 2026-11-28 (operator,
+    choice A).
+
+    Until 2026-12-18 this one writer still wrote through the FIRST
+    collection's manifest — the pins, and through `node_event` the card's
+    lines (app/model_evict.py) and the resident set's (app/resident.py): a
+    line about the node took that collection's write lock, and a question's
+    trace (app/query_trace.py), which read the `models` lines from that
+    manifest, held these and none of model_load's own (a cold start and how
+    long it took, a parked model's return), written to the node's file. One
+    home, written here and read through `db.node_lines`."""
     from contextlib import closing
-    from . import collections as collections_mod, db
-    collections = collections_mod.load_all()
-    if not collections:
-        print(f"{time.strftime('%H:%M:%S')} [node {level}:models] {text}", flush=True)
-        return
-    with closing(db.connect(collections[0])) as con:
+    from . import db
+    with closing(db.control()) as con:
         db.log_event(con, level, "models", text)
 
 

@@ -124,7 +124,7 @@ def test_a_cold_model_says_what_stopped_it_and_counts_its_whole_load(traced, mon
     monkeypatch.setattr(query_trace, "_last_event_of",
                         lambda model, before, col: ["2026-12-10T15:20:00.000+00:00", "info", f"evicted {model}"])
     t = query_trace.start("search", "j3", "admin:augusto", "q")
-    t._events_of = object()                                  # the node has a collection to read events from
+    t._events_of = object()                                  # the node has a log to read events from
     monkeypatch.setattr(query_trace, "_gpus", lambda: _card(_proc(7, 3 * GIB, 0)))
     t._procs.append((0.0, []))
     with query_trace.current(t):

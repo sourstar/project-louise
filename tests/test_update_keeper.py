@@ -243,3 +243,64 @@ def test_a_sigkill_the_keeper_sent_still_holds_where_oom_kill_rose(keeper):
     root = _marker()
     update.note_child(root, "wikipedia", -9, {}, oom_kills=(2, 3), keeper_killed=True)
     assert update.MEMORY_HOLD in update.update_state.read(root, "wikipedia")
+
+
+# ---- the collection's own switches, where a pass starts AND while it runs ----
+
+def test_a_frozen_collection_is_not_updated_and_says_so_once(keeper, capsys):
+    """07 §7.3: a frozen collection keeps the version it holds; "only its
+    updates stop". The keeper read the freeze nowhere (2026-12-18)."""
+    node_state.set_frozen("wikipedia", True, by="the test")
+    assert beat(keeper) == [] and beat(keeper) == [] and keeper.ran == []
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "frozen" in ln]
+    assert len(said) == 1 and "node unfreeze wikipedia" in said[0]
+    node_state.set_frozen("wikipedia", False, by="the test")
+    assert [g["collection"] for g in beat(keeper)] == ["wikipedia"], "unfrozen: the pass goes on"
+
+
+def test_a_pause_a_stopped_worker_left_on_a_frozen_collection_is_given_back(keeper):
+    keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
+    node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
+    node_state.set_frozen("wikipedia", True, by="the test")
+    assert beat(keeper) == [] and keeper.ran == []
+    assert node_state.pause_of("wikipedia") is None, "frozen is run on the version it holds, not paused"
+
+
+@pytest.mark.parametrize("switch, says", [
+    ("freeze", "frozen"), ("pause", "paused by"), ("off", "turned acquisition off")])
+def test_a_switch_thrown_while_the_pass_runs_ends_it_at_its_unit(keeper, capsys, switch, says):
+    """The switches a pass read where it STARTS, or nowhere, are asked at
+    every poll: the same omission as the corpus fetch's, one fetcher on."""
+    seen: list[bool] = []
+
+    def child(name, *, stop, grace_s, **kw):
+        seen.append(stop())
+        if switch == "freeze":
+            node_state.set_frozen(name, True, by="the operator")
+        elif switch == "pause":
+            node_state.set_paused(name, True, by="the operator")
+        else:
+            worker._acquire_off_event(name).set()
+        seen.extend([stop(), stop()])
+        return 130, {"says": "stopped at its unit"}
+    try:
+        worker._update_beat(keeper.rechecked, run_child=child)
+    finally:
+        worker._acquire_off_event("wikipedia").clear()
+    assert seen == [False, True, True]
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "while its update pass runs" in ln]
+    assert len(said) == 1 and says in said[0], "said once, with what ended it"
+    if switch == "pause":
+        assert node_state.pause_of("wikipedia")["by"] == "the operator", "and the operator's pause is kept"
+
+
+def test_the_keepers_own_pause_ends_nothing(keeper):
+    keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
+    seen: list[bool] = []
+
+    def child(name, *, stop, grace_s, **kw):
+        assert worker.UPDATE_PAUSE_BY in node_state.pause_of(name)["by"]
+        seen.append(stop())
+        return 0, {"says": "exit 0"}
+    worker._update_beat(keeper.rechecked, run_child=child)
+    assert seen == [False]

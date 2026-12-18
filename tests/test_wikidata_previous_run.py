@@ -159,3 +159,36 @@ def test_the_walk_says_where_it_is(tmp_path):
     list(WikidataSource(languages=("en",)).discover(
         DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123", say=said.append)))
     assert any(str(m).startswith("wikidata-20261123-all.json.bz2: chunk file 1 of ") for m in said), said
+
+
+def _now_a_scholarly_article(line: bytes) -> bytes:
+    obj = json.loads(line)
+    obj.setdefault("claims", {})["P31"] = [{"mainsnak": {"snaktype": "value", "property": "P31", "datavalue": {
+        "type": "wikibase-entityid", "value": {"entity-type": "item", "id": "Q13442814"}}},
+        "type": "statement", "rank": "normal"}]
+    return json.dumps(obj).encode()
+
+
+def test_an_entity_the_next_run_prunes_is_withdrawn_naming_the_rule(tmp_path):
+    """Operator, 2026-12-18, choice B ("add a new pruned reason"): the 799
+    entities 20261012 held as records and 20261123 holds as scholarly
+    articles (D1 prunes them) are deleted with 09 §9.4's reason `pruned`,
+    the note naming the rule — not kept on the previous run's lines; the
+    records build reads the reason back from the manifest's error."""
+    from app.plugins.wikidata import source as wsource
+    corpus = tmp_path / "corpus"
+    lines = entity_lines()          # Q42, Q5, Q33010486 (pruned), P31, Q2711, Q3331
+    a_dump(corpus, "20261012", lines)
+    a_dump(corpus, "20261123", lines[:5] + [_now_a_scholarly_article(lines[5])])
+    src = WikidataSource(languages=("en",))
+    _scan(src, corpus, "20261012", tmp_path / "scratch-a")
+    (tmp_path / "s").mkdir()
+    refs = list(src.discover(DiscoverState(corpus_root=corpus, state_dir=tmp_path / "s", snapshot="20261123")))
+    gone = [r for r in refs if r.deleted]
+    assert [(r.native_id, r.extra["reason"], r.extra["pruned"]) for r in gone] == [
+        ("3331", "pruned", wsource.PRUNING_RULE)]
+    assert gone[0].error == ("pruned: wikidata's run 20261123 holds Q3331 under the pruning rule "
+                             "D1 (scholarly articles: Q13442814) (its run 20261012 held it as a record)")
+    assert "3331" not in [r.native_id for r in refs if not r.deleted]
+    assert src.tombstone_reason(gone[0].error) == "pruned"
+    assert src.tombstone_reason("withdrawn: wikidata's run 20261123 no longer holds Q2711 (...)") is None

@@ -20,6 +20,59 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
+  found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
+  leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go
+  too (`share/withdraw.py`). Two things the manifest says of those rows stayed. (1) `embed_version`:
+  discovery's retraction and `hold.identity` cleared `embed_done` alone, so a retired document kept
+  the version of rows it no longer held and, listed again by its origin, read as holding an older
+  version's vectors (the card's grey) until embedded. (2) `chunk_verification`, who made an imported
+  vector: left by all four paths, so an archive or a bundle stayed credited with vectors that were
+  gone — what `genesis recount` and carry's keep read. Now each path writes, after its delete: not
+  embedded, version 0 where the table holds no row (`embed_marks.mark_dropped`), the rows' provenance
+  removed, and `chunk_hashes` where every row went (06 §6.3). A declined document keeps its mark.
+  Tests: `tests/test_withdraw_leaves_nothing.py`, `tests/share/test_withdraw.py`. Nothing of what runs
+  when changes: two more short write transactions a withdrawal. NOT REPAIRED: rows already left on
+  the node. `louise dev superseded-repair` finds the versions; the provenance of rows that are gone
+  has no repair pass (its two readers are `genesis recount`, an operator's command, and a carry).
+- **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
+  measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
+  Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
+  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
+  by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
+  or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
+  2026-12-08: paused at 23:39, the pass ended 23:44 — the fix then kept the pause, not the promise).
+  The corpus fetch had this omission three times (seed-only's ten hours, the freeze, "do not fetch");
+  this is the same one, one fetcher further. Now a frozen collection gets no pass, said once, and the
+  three are asked at every poll of the child: the pass ends at its unit. Cost: 0.33 ms a second while a
+  pass runs (docs/notes/scheduling-log.md). Tests: `tests/test_update_keeper.py` (five fail without
+  it). STILL OPEN from the same measurement, each to be read against 07 before it is called a defect: a
+  deposit's source refresh reads neither a pause nor a freeze and has no stop in flight; the intake
+  from peers reads its switches once a beat; a past version fetched for a question reads neither the
+  freeze nor "do not fetch".
+
+- **THE NODE'S LINES ARE READ WHERE THEY ARE WRITTEN: ONE READER (architecture,
+  `models-lines-one-home`).** Since 2026-11-28 (operator, choice A) the node's lines live in
+  `state/node.sqlite`. Two readers still read the FIRST collection's manifest, each agreeing with its own
+  test and neither with the writer:
+  - `louise node show`'s last round read the `sched` lines there; the worker writes them to the node's
+    file (`_stats_publisher`). On the node (München, 2026-12-18, e03cf7c): `"last_round": []`.
+  - a question's trace (`query_trace._model_events`, `_last_event_of`) read the `models` lines there.
+    One writer was left writing there too — the pins' (`model_pins._publish`: the pins, and through
+    `node_event` the card's and the resident set's lines) — so the traces hold those. They lack what
+    `model_load.publish` writes to the node's file: a cold start with how long it took, and a parked
+    model's return. Counted by München over the trace files: 21 `cold start:` lines on 11-27, 10 and one
+    `parked:` on 11-28 (the last at 18:04:20Z), none on any day from 11-29 to 12-18.
+  MY FIRST READING WAS WRONG and München's count corrected it (22 trace files, 821 lines, 2026-11-27 to
+  12-18): I had written that the traces held the pins alone and no eviction. They hold the evictions and
+  the parks, every day; the commit message of 02e7db9 says otherwise and is not to be believed. Now:
+  the pins' writer writes `db.control()`, and `db.node_lines(stage, …)` is the one reader, used by the
+  trace and by `node show`. The System page's log already read both stores. The lines already in the
+  first collection's manifest stay and age out of its 5,000 rows. Not carried: a model stopped before
+  the deploy and asked after it has no `how` for that one cold start. Found by the layout work's walk
+  of a collection's folder (stage 2): a pin's line MADE the first collection's manifest under a test's
+  root, and its journal was the file no row claimed.
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and

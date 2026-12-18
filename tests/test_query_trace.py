@@ -142,19 +142,53 @@ def test_the_oldest_days_go_when_a_new_day_opens(tmp_path):
 
 
 def test_model_events_are_the_nodes_models_lines_in_the_window(isolated_config):
+    """Read from the node's own log, where they are written (state/node.sqlite,
+    operator 2026-11-28, choice A)."""
     from contextlib import closing
-    from app import collections as collections_mod, db
-    cols = collections_mod.load_all()
-    if not cols:
-        pytest.skip("no collection in the isolated config")
-    with closing(db.connect(cols[0])) as con:
+    from app import db
+    with closing(db.control()) as con:
         now = int(time.time())
         con.execute("INSERT INTO events(ts,level,stage,message) VALUES(?,?,?,?)", (now - 100, "info", "models", "old"))
         con.execute("INSERT INTO events(ts,level,stage,message) VALUES(?,?,?,?)", (now, "info", "models", "park: x"))
         con.execute("INSERT INTO events(ts,level,stage,message) VALUES(?,?,?,?)", (now, "info", "fts", "not a model"))
-        con.commit()
     got = query_trace._model_events(now - 5, now + 1)
     assert [m for _t, _l, m in got] == ["park: x"]
+
+
+def test_a_trace_holds_the_lines_of_both_writers_and_says_what_stopped_a_model(isolated_config, capsys):
+    """THE WRITERS AND THE READER MEET IN ONE FILE. Until 2026-12-18 the
+    pins' writer (the pins, the card's and the resident set's lines) wrote
+    the first collection's manifest and the trace read that manifest, while
+    model_load wrote the node's file: a trace since 2026-11-28 held no cold
+    start and no parked model's return."""
+    from app import model_load, model_pins
+    now = time.time()
+    model_load.publish(model_load.ColdStart(time=now, server="http://ai", model="qwen", caller="chat",
+                                            seconds=41.0, bound_s=600.0, outcome="loaded"))
+    model_pins._publish("info", "pin: bge-m3 held for worker embed gutenberg")
+    got = [m for _t, _l, m in query_trace._model_events(now - 5, now + 1)]
+    assert len(got) == 2 and "qwen" in got[0] and got[1].startswith("pin: bge-m3")
+    how = query_trace._last_event_of("qwen", now + 1)
+    assert how is not None and "qwen" in how[2]
+    assert query_trace._last_event_of("never-named", now + 1) is None
+    assert capsys.readouterr().out.count("[node info:models]") == 2
+
+
+def test_a_trace_reads_the_log_its_own_thread_saw_and_nothing_before_the_file_exists(isolated_config, tmp_path):
+    """The sampler writes after the request has returned (a test's root may
+    be undone by then): the path is the one resolved on the question's
+    thread. No file yet: no lines, and none is made by reading."""
+    from contextlib import closing
+    from app import db, node_state
+    absent = tmp_path / "elsewhere" / "node.sqlite"
+    assert query_trace._model_events(0, time.time() + 1, absent) == []
+    assert query_trace._last_event_of("qwen", time.time(), absent) is None
+    assert db.node_lines("models", path=absent) == []
+    assert not absent.exists() and not absent.parent.exists()
+    with closing(db.control()) as con:
+        db.log_event(con, "info", "models", "evicted qwen")
+    assert query_trace._node_log_path() == node_state.path()
+    assert [m for _t, _l, m in query_trace._model_events(0, time.time() + 1, node_state.path())] == ["evicted qwen"]
 
 
 def test_an_admins_answer_job_writes_its_words_and_the_search_it_reused(traced, monkeypatch):
