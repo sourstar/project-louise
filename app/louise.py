@@ -1743,9 +1743,16 @@ def _sister_new(a, say) -> int:
                          f"{her_sister_name}'s space carries its vectors (`dev carry`)")
     # what cuts the chunks, compared as the carry compares it (hold/carry.py
     # A1h/A1i): the chunker whole, the rule, the input form — a layer written
-    # before version 5 names no `input`, and its form is text
+    # before version 5 names no `input`, and its form is text — and what the
+    # rule reads beyond the record (`layers.rule_input`, 2026-12-18: an
+    # `archive:` rule over her own credits, which a new space does not carry;
+    # wikipedia-nemo cut the archive-read articles by CDC under her sister's
+    # rule and read an index cut VERBATIM)
+    from app import layers as layers_mod
+
     def cut(c) -> list:
-        return [(l.chunker.to_dict(), l.rule, l.form) for l in c.layers]
+        return [(l.chunker.to_dict(), l.rule, l.form, layers_mod.rule_input(c, l.rule))
+                for l in c.layers]
     if source.cleaning_version != her_sister.cleaning_version:
         raise CodexError(f"--sister-of {her_sister_name}: its cleaning is {her_sister.cleaning_version}, "
                          f"{source_name}'s space's {source.cleaning_version}: a sister keeps her sister's "
