@@ -1551,7 +1551,17 @@ def carry_calibration(root: Path, child: Codex, shard_dir_path: Path,
     """
     from . import calibration as cal, shard as shard_mod
 
-    src = next((s for s in sources if _same_reference(child, s)), None)
+    # A child that embeds FIGURES takes the member that holds her figure
+    # reference too (2026-12-18): `_same_reference` is the text reference, so
+    # a sister derived with `--space-from` took her own sister's member — the
+    # first of the same text — which held no `figure_vectors`, and nothing
+    # said so until a figure run was gated against it.
+    fig = getattr(child.space, "figures", None)
+    same = [s for s in sources if _same_reference(child, s)]
+    if fig is not None:
+        same.sort(key=lambda s: getattr(getattr(s.space, "figures", None), "calibration", None)
+                  != fig.calibration)                       # stable: hers first, then as given
+    src = same[0] if same else None
     if src is None:
         raise CodexError(
             f"{child.collection_id} names {_names_encoder(child)} "
@@ -1589,6 +1599,17 @@ def carry_calibration(root: Path, child: Codex, shard_dir_path: Path,
         # 2026-10-08): a text space's member, however equal its hashes, is
         # not one a pair child can be gated with
         cal.read_pairs(shard_dir_path / member, expect=child.space.calibration.set)
+    if fig is not None:
+        # the figure reference is the Codex's as the text one is (09 §9.12):
+        # a member without it, or with another, is refused HERE, in words
+        try:
+            cal.read_figure_vectors(shard_dir_path / member, expect=fig.calibration["vectors"])
+        except cal.CalibrationError as e:
+            raise CodexError(
+                f"{child.collection_id} embeds figures, and no source it derives from holds its "
+                f"figure reference ({e}). The figure set is embedded once, where the space is "
+                f"first made (`hold collection new`, 09 §9.12); a sister takes a space that has "
+                f"one with `--space-from`") from None
 
 
 def recalibrate(space: Space, modality: str, embed, embed_query=None,
