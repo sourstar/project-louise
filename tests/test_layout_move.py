@@ -454,6 +454,26 @@ def test_a_relative_import_of_the_name_alone_is_followed(tree):
     assert made.returncode == 0, made.stderr
 
 
+def test_prose_that_names_a_moved_name_says_where_it_is(tree):
+    """The documents fix the code's vocabulary, and a note says `web.card`
+    the way the code does. After the move it says `target.card` — in the
+    documents and in the rules at the root; a name that stayed, a path (the
+    modules' mover's) and another module's word are left."""
+    (tree / "docs" / "notes").mkdir(parents=True)
+    note = tree / "docs" / "notes" / "cards.md"
+    note.write_text("The card is `web.card` (pkg/web.py), cached by `web._helper`; `pkg.web.card` to an\n"
+                    "importer. `web.unrelated` reads the configuration, and `cobweb.card` is not ours.\n")
+    rules = tree / "CLAUDE.md"
+    rules.write_text("- the card comes from one function (`web.card`).\n")
+    got = _run(tree)
+    assert note.read_text() == (
+        "The card is `target.card` (pkg/web.py), cached by `target._helper`; `pkg.target.card` to an\n"
+        "importer. `web.unrelated` reads the configuration, and `cobweb.card` is not ours.\n")
+    assert rules.read_text() == "- the card comes from one function (`target.card`).\n"
+    assert {"docs/notes/cards.md", "CLAUDE.md"} <= set(got["rewritten"])
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+
+
 def test_a_dry_run_writes_nothing(tree):
     before = {p: p.read_text() for p in tree.rglob("*.py")}
     out = _run(tree, dry_run=True)

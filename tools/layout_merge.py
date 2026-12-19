@@ -109,16 +109,20 @@ def moved(repo: Path, commit: str, rows: Iterable[dict[str, Any]], tmp: Path,
     wt = tmp / commit[:16]
     git("worktree", "add", "--detach", "-q", str(wt), commit, cwd=repo)
     try:
-        said, unread = [], set()
+        said, unread, by_hand = [], set(), set()
         for row in rows:
             try:
                 made = layout_move.run(row, wt, also=also)
                 said.append(made["says"])
                 unread |= set(made.get("unread", []))
+                by_hand |= set(made.get("by_hand", []))
             except layout_move.Refused as e:
                 raise Refused(f"the move may not be made on {commit[:12]}: {e}. Settle that there (the "
                               f"manifest's `stay`, or the code), then merge") from None
         said += [f"not Python as it stands, left as it is: {f}" for f in sorted(unread)]
+        # a file the mover could not follow (a moved name through a fixture's value): as `main` has it,
+        # and SAID — it merges under the hand-made one of this branch, or is a hand's after the merge
+        said += [f"change it by hand: {m}" for m in sorted(by_hand)]
         git("add", "-A", cwd=wt)
         if not git("status", "--porcelain", cwd=wt)[1]:
             return commit, said

@@ -960,6 +960,16 @@ def files(root: Path, also: Iterable[str] = ALSO) -> list[Path]:
     return out
 
 
+#: where the prose is: the documents, and the rules at the root
+PROSE = ("docs",)
+PROSE_FILES = ("CLAUDE.md", "README.md")
+
+
+def prose(root: Path) -> list[Path]:
+    out = [p for d in PROSE if (root / d).is_dir() for p in sorted((root / d).rglob("*.md"))]
+    return out + [root / f for f in PROSE_FILES if (root / f).is_file()]
+
+
 def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: Iterable[str] = ALSO
         ) -> dict[str, Any]:
     """The move made (or, `dry_run`, said): {"moved": names, "replaced": names
@@ -1030,6 +1040,21 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
             if new != text:
                 texts[f] = new
                 out["rewritten"].append(f.relative_to(root).as_posix())
+    # PROSE that names a moved name through the source's word — a note on what holds the embedding
+    # back, a rule of CLAUDE.md that points at the function it is enforced by — says the target's: the documents fix the code's
+    # vocabulary (docs/README.md), and a reference left on the module a function was in sends the
+    # next reader to a file that no longer has it. Only `<word>.<name>` and `<dotted>.<name>`: a
+    # PATH in prose is a module's, and the modules' mover's to follow.
+    by_word = re.compile(rf"(?<![\w./]){re.escape(source.rpartition('.')[2])}\."
+                         rf"({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
+    by_dotted = re.compile(rf"\b{re.escape(source)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
+    for f in prose(root):
+        text = f.read_text(encoding="utf-8")
+        new = by_dotted.sub(lambda m: f"{target}.{m.group(1)}", text)
+        new = by_word.sub(lambda m: f"{target.rpartition('.')[2]}.{m.group(1)}", new)
+        if new != text:
+            texts[f] = new
+            out["rewritten"].append(f.relative_to(root).as_posix())
     changed = {f: text for f, text in texts.items()
                if not f.exists() or f.read_text(encoding="utf-8") != text}
     if not changed:
@@ -1052,8 +1077,8 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         try:
             if f.suffix == ".toml":
                 tomllib.loads(text)
-            elif f.suffix == ".sh":
-                continue                    # one path of one line changed: nothing of it to parse
+            elif f.suffix in (".sh", ".md"):
+                continue                    # a path of a line, a word of a sentence: nothing of it to parse
             else:
                 compile(text, str(f), "exec", dont_inherit=True)
         except SyntaxError as e:

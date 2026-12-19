@@ -85,6 +85,24 @@ def test_the_merge_through_the_mover_lands_mains_edit_in_the_moved_function(repo
     assert _git(repo, "worktree", "list").count("\n") == 0, "the throwaway worktrees are gone"
 
 
+def test_a_file_of_mains_the_mover_cannot_follow_is_merged_as_it_is_and_said(repo):
+    """main wrote a test that takes the module from a fixture's value and
+    calls a moved name through it. The mover leaves such a file and says so
+    (tools/layout_move.py `ByHand`); the merge must not stop on it, and must
+    not keep it to itself: the line is in what the merge says of main."""
+    _git(repo, "checkout", "-q", "main")
+    (repo / "tests" / "test_fixture.py").write_text(
+        "def events():\n    from pkg import web\n    return web, 'n'\n\n\n"
+        "def test_it():\n    web, name = events()\n    assert web.card(name)\n")
+    main = _commit(repo, "main reaches the card through a fixture")
+    _git(repo, "checkout", "-q", "layout")
+    got = mg.merge(repo, "main", rows=[ROW], also=ALSO)
+    assert got["conflicts"] == [] and got["theirs"] == main
+    said = [line for side in got["said"].values() for line in side]
+    assert any(line.startswith("change it by hand: tests/test_fixture.py") for line in said), said
+    assert "web.card(name)" in (repo / "tests" / "test_fixture.py").read_text(), "as main has it"
+
+
 def test_a_dry_run_changes_nothing(repo):
     head = _git(repo, "rev-parse", "HEAD")
     got = mg.merge(repo, "main", rows=[ROW], also=ALSO, dry_run=True)
