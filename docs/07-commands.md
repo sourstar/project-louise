@@ -1998,6 +1998,7 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
 | `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
 | `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
+| `louise user hides [--repair] [--json]` (*added 2026-12-19*, app/hide_lists.py): what each id of the users tab's hide lists is today — held; an id a held collection HAD, lost at a change of id before the lists followed one (its own folder proves it: `.replaced/<old hex>`, `pin-run.json`, `recreated-from.json`); or gone, a forgotten collection's. `--repair` re-points the lost ones to the id their collection has now, through the file's writer; nothing else is touched, and an id nothing held ever had is the operator's to tick again. Read-only without it; exit 1 while a list names an id nothing holds | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →

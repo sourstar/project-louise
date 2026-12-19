@@ -107,9 +107,19 @@ pinned run also re-keys platform.toml's `quarantine_in_use_before`, which it
 never looked at either.
 
 **Lists already left behind** by a change of id before this are not
-repaired by it: an id in a list that no held collection has hides nothing,
-and says so only to someone reading users.toml. The users tab shows the
-boxes unticked; ticking them again is the repair.
+repaired by the verbs: an id in a list that no held collection has hides
+nothing. On the node, 2026-12-19 (München's read-only check): three readers
+each hid seven such ids — the legal collections' of before the weights
+refit, and predecessors forgotten since.
+
+`louise user hides` reads the lists against what is held (app/hide_lists.py):
+
+| an id is | meaning | `--repair` |
+|---|---|---|
+| held | a collection held now has it: the hide works | — |
+| lost, was `<name>`'s | one held collection had it, by its own folder (`.replaced/<old hex>` of a refit or weights refit, `pin-run.json`, `recreated-from.json`; app/hold/past_ids.py) | re-pointed to the id it has now |
+| lost, ambiguous | more than one held collection had it | left, named |
+| gone | nothing held ever had it: a forgotten collection's | left: whether what replaced it under another name is hidden is the operator's to tick |
 
 Alternative not adopted: hide by local name in the tab as well (one keying,
 nothing to re-point at a change of id; a rename would re-point instead).
