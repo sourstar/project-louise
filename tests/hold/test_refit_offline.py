@@ -568,6 +568,34 @@ def test_a_users_file_that_does_not_read_refuses_in_the_plan(held_gb, capsys):
     _refused_untouched(root, capsys, "users.toml does not read", "hide lists name the old id is not known")
 
 
+def test_a_refit_that_forgets_what_names_the_id_outside_ends_in_words_and_a_rerun_finishes(held_gb, monkeypatch,
+                                                                                         capsys):
+    """THE POST-CONDITION OUTSIDE THE FOLDER (app/collection_refs.toml,
+    `change.outside_left`): a follower that does nothing — the refit's own
+    list as it was until 2026-12-19 — no longer ends in a refit that says
+    done. Every step is marked; the journal is kept; mended, a rerun ends."""
+    from app import auth, collection_refs as refs, users
+    root, old, _h, _e = held_gb
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    real = refs.follow
+    monkeypatch.setattr(refs, "follow", lambda ids, **kw: {})
+    assert _refit(root, *FIT) == 2
+    err = capsys.readouterr().err
+    assert "outside the collection's folder the old id is still named" in err
+    assert "users.toml (hide lists): bea" in err
+    m = json.loads((root / NAME / "state" / refit_mod.MARKER).read_text())
+    assert not m.get("done") and m["steps"]["attest"]["done"], "every step done, the journal kept"
+    monkeypatch.setattr(refs, "follow", real)
+    assert _refit(root, *FIT) == 2, "nothing follows it by itself: the step is marked"
+    capsys.readouterr()
+    users.follow({old.collection_id: col.resolve(root, NAME)[1].collection_id})   # `louise user hides --repair`
+    assert _refit(root, *FIT) == 0
+    assert not (root / NAME / "state" / refit_mod.MARKER).exists(), "filed: the refit is done"
+    users._cache = None
+    assert users.hidden_ids(auth.Viewer("bea", "user")) == {col.resolve(root, NAME)[1].collection_id}
+
+
 def test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun_finishes(held_gb, monkeypatch,
                                                                                          capsys):
     """It read at the plan; broken by the time the `platform` step re-points

@@ -247,6 +247,22 @@ def whole(root: Path, name: str, *, old_id: str, old_space: str | None = None,
     return out
 
 
+def outside_left(root: Path, ids) -> list[str]:
+    """THE POST-CONDITION OUTSIDE THE FOLDER of a change of id, in words: what
+    still names an old id of `ids` ({old: new}) from outside the collections'
+    folders — a collection file's `codex` line, the users tab's hide lists,
+    platform.toml's quarantine list: every row of app/collection_refs.toml
+    that names by id and says `follow` or `drop` (`collection_refs.left`).
+    [] after a change that is whole. A row that does not read is never
+    "nothing names it": it is said."""
+    from app import collection_refs as refs
+    try:
+        left = refs.left(ids, root=root)
+    except refs.Unreadable as e:
+        return [f"{e}: whether it still names the old id is not known"]
+    return [f"{refs.row(name).file} ({name}): {', '.join(got[:5])}" for name, got in left.items()]
+
+
 def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
     """Every change of `name` begun and not finished, in words, by its own
     journal — read only. A verb that changes what a collection is asks

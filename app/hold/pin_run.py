@@ -884,6 +884,11 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
     if left:
         raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
                          f"({marker} says where) — nothing else names an id this tool does not know")
+    # ... NOR OUTSIDE ITS FOLDER (app/collection_refs.toml; `change.outside_left`)
+    outside = change.outside_left(root, {old: new.collection_id})
+    if outside:
+        raise PinRefused(f"pin-run: {name}: outside its folder the old id is still named — {'; '.join(outside)}; "
+                         f"the pass stops here ({marker} says where). Mend what is named and run this again")
     step("done")
     log(f"[pin-run] {name}: done — {new.collection_id}, snapshot {sid} names run {run}. Before use: "
         f"`hold check {name} --checks roots,records,chunks,records-vs-origin,vectors-sample`")

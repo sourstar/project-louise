@@ -33,12 +33,18 @@
 #           file's `control` table, `tables` of another of its tables
 #           (`table` or `table.column`). `<name>` is a held collection's
 #           local name.
-#   naming, follower, at
-#           WHO READS IT, WHO WRITES IT AND WHERE IT IS, by name
-#           (`module:attr`), where the thing is owned by a layer ABOVE `hold`
-#           (the users tab is `ask`): the verbs call app/collection_refs.py
-#           `naming`, `follow` and `path_of`, which call these — `hold` never
-#           imports the owner (app/layout.toml).
+#   naming, naming_under
+#           WHO READS WHICH IDS IT NAMES, by name (`module:attr`): `f(ids)`,
+#           or `f(root, ids)` for a thing that lies under a root of
+#           collections. Every row that names by id and says `follow` or
+#           `drop` has one: app/collection_refs.py `left` asks them all after
+#           a change of id — THE POST-CONDITION OUTSIDE THE FOLDER, which the
+#           refit, the weights refit and the pinned run end on.
+#   follower, at
+#           WHO WRITES IT AND WHERE IT IS, by name, where the thing is owned
+#           by a layer ABOVE `hold` (the users tab is `ask`): the verbs call
+#           app/collection_refs.py `follow` and `path_of`, which call these —
+#           `hold` never imports the owner (app/layout.toml).
 #
 # ONE WORD FOR EACH VERB, each in its own table with `why`, and — for a word
 # that DOES something — `how` (the function that does it, `module:attr`) and
@@ -81,6 +87,7 @@ what = "this node's settings for the collection; holding it IS having the file (
 writer = "app/collection_file.py"
 by = ["name", "id"]
 files = ["collections/<name>.toml"]
+naming_under = "app.hold.deposit:files_naming"
 [ref.rename]
 does = "move"
 why = "the file is found by the collection's name"
@@ -167,6 +174,7 @@ what = "the ids whose copies were in use before the quarantine switch: reported,
 writer = "app/platform_config.py"
 by = ["id"]
 files = ["platform.toml"]
+naming = "app.platform_config:quarantine_naming"
 [ref.rename]
 does = "keep"
 why = "the list names ids, and a rename changes none"

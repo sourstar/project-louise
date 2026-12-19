@@ -591,6 +591,16 @@ def platform_path() -> Path:
     return _config_dir() / "platform.toml"
 
 
+def quarantine_naming(ids) -> list[str]:
+    """The ids of `ids` that `[node] quarantine_in_use_before` names — read
+    only; [] where there is no platform file. The list's reader for
+    app/collection_refs.toml: what a change of id asks before it re-keys the
+    list, and after (nothing names the old id)."""
+    if not platform_path().is_file():
+        return []
+    return [i for i in load().quarantine_in_use_before if i in ids]
+
+
 def toml_literal(value: Any) -> str:
     """A TOML value as written in the file: a string (JSON's escapes are
     TOML's basic string's), a list of strings, or a {str: str} inline table."""

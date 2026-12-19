@@ -112,6 +112,29 @@ def held_file(root: Path, name: str) -> Path:
     return Path(root) / f"{name}.toml"
 
 
+def files_naming(root: Path, ids) -> list[str]:
+    """The collections under `root` whose held file's `codex` line names an id
+    of `ids` — read only, by the line itself (`collection_file`'s own
+    pattern), so a file broken elsewhere still answers. The collection files'
+    reader for app/collection_refs.toml: after a change of id none names the
+    old one."""
+    from app import collection_file
+    root = Path(root)
+    out: list[str] = []
+    try:
+        names = sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith("."))
+    except OSError:
+        return out
+    for name in names:
+        path = held_file(root, name)
+        if not path.is_file():
+            continue
+        m = collection_file._CODEX_VALUE_RE.search(path.read_text(encoding="utf-8"))
+        if m and m.group(2)[1:-1] in ids:
+            out.append(name)
+    return out
+
+
 def _encoder_block(root: Path, name: str) -> dict[str, Any]:
     import tomllib
     p = held_file(root, name)

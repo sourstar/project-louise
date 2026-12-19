@@ -6,6 +6,7 @@ layer owns (app/collection_refs.toml; docs/notes/architecture-layout.md
     rows()                       the table
     row("hide lists")            one row
     naming(ids)                  {row: what of it names an old id} — read only
+    left(ids, root=…)            the post-condition: what STILL names an old id
     follow(ids, beside=False)    every followed row re-pointed old id -> new;
                                  {row: what changed}
     path_of("hide lists")        where the row's file is, by its owner's word
@@ -91,6 +92,7 @@ class Row:
     keys: tuple[str, ...] = ()
     tables: tuple[str, ...] = ()
     naming: str | None = None
+    naming_under: str | None = None
     follower: str | None = None
     at: str | None = None
     expires: str | None = None
@@ -113,7 +115,8 @@ def rows() -> tuple[Row, ...]:
                          test=tuple(r[v].get("test", ()))) for v in VERBS}
         out.append(Row(name=r["name"], where=r["where"], what=r["what"], writer=r["writer"],
                        by=tuple(r["by"]), words=words, files=tuple(r.get("files", ())),
-                       keys=tuple(r.get("keys", ())), tables=tuple(r.get("tables", ())), naming=r.get("naming"), follower=r.get("follower"),
+                       keys=tuple(r.get("keys", ())), tables=tuple(r.get("tables", ())), naming=r.get("naming"), naming_under=r.get("naming_under"),
+                       follower=r.get("follower"),
                        at=r.get("at"), expires=r.get("expires")))
     return tuple(out)
 
@@ -143,24 +146,46 @@ def _clean(ids: Mapping[str, str]) -> dict[str, str]:
     return {str(a): str(b) for a, b in dict(ids or {}).items() if a and b and a != b}
 
 
-def naming(ids: Mapping[str, str]) -> dict[str, list[str]]:
-    """{row: what of it names an old id of `ids`}, for every row an upper
-    layer owns (`naming`). Read only. `Unreadable` where one does not read:
-    whether it names the old id is then not known."""
+def naming(ids: Mapping[str, str], *, only: str | None = None, root: Path | str | None = None
+           ) -> dict[str, list[str]]:
+    """{row: what of it names an old id of `ids`}, for every row that says who
+    reads it (`naming`; `naming_under` for a thing that lies under a root of
+    collections, asked only where `root` is given) — or for the row `only`.
+    Read only. `Unreadable` where one does not read: whether it names the old
+    id is then not known."""
     ids = _clean(ids)
     out: dict[str, list[str]] = {}
     if not ids:
         return out
     for r in rows():
-        if not r.naming:
+        if only is not None and r.name != only:
             continue
         try:
-            got = list(resolve(r.naming)(ids))
+            if r.naming:
+                got = list(resolve(r.naming)(ids))
+            elif r.naming_under and root is not None:
+                got = list(resolve(r.naming_under)(Path(root), ids))
+            else:
+                continue
         except Exception as e:  # noqa: BLE001 — the owner's own refusal, said as the row's
             raise Unreadable(r.name, r.file, str(e)) from None
         if got:
             out[r.name] = got
     return out
+
+
+#: the words of `id_change` after which nothing of the row names the old id
+GONE_AFTER = frozenset({"follow", "drop"})
+
+
+def left(ids: Mapping[str, str], *, root: Path | str | None = None) -> dict[str, list[str]]:
+    """THE POST-CONDITION OUTSIDE THE FOLDER of a change of id: {row: what of
+    it still names an old id}, over the rows that name a collection by id and
+    whose word is `follow` or `drop`. Empty after a change that is whole —
+    app/hold/change.py `left` is the same question inside the folder.
+    `Unreadable` where a row does not read."""
+    return {name: got for name, got in naming(ids, root=root).items()
+            if "id" in row(name).by and row(name).word("id_change").does in GONE_AFTER}
 
 
 def follow(ids: Mapping[str, str], *, beside: bool = False) -> dict[str, list[str]]:

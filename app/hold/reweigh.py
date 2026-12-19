@@ -1245,6 +1245,8 @@ def run(root, was_path, now_path, *, key, now: str, label: str | None = None,
             m["platform"] = {"quarantine": rf._rekey_quarantine(m.get("quarantine"), log),
                              "hides": rf._follow_hides(ids, log, tag="refit-weights")}
             _save(root, m)
+        rf.outside_whole(root, m.get("ids") or {x["from"]: x["to"] for x in m["members"].values()},
+                         "refit-weights")
         m["done"] = True
         _save(root, m)
         for x in members:

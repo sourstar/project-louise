@@ -357,6 +357,34 @@ def test_what_names_the_id_from_outside_its_folder_follows_the_pin(data_dir, con
     assert "platform.toml quarantine_in_use_before" in moved and "users.toml hide lists of bea" in moved
 
 
+def test_a_pin_that_forgets_what_names_the_id_outside_ends_in_words_and_a_rerun_finishes(
+        data_dir, config_dir, isolated_config, tmp_path, monkeypatch, capsys):
+    """THE POST-CONDITION OUTSIDE THE FOLDER (`change.outside_left`): the pin
+    as it was until 2026-12-19 — the quarantine list not re-keyed — no longer
+    ends in "done"; it stops in words, its marker kept, and ends once the
+    list is mended."""
+    from app import platform_config
+    from app.hold import refit
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    platform_config.platform_path().parent.mkdir(parents=True, exist_ok=True)
+    platform_config.platform_path().write_text(
+        f'[node]\nquarantine = "report"\nquarantine_in_use_before = ["{bad.collection_id}"]\n', encoding="utf-8")
+    real = refit._rekey_quarantine
+    monkeypatch.setattr(refit, "_rekey_quarantine", lambda listed, log: False)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 2
+    err = capsys.readouterr().err
+    assert "outside its folder the old id is still named" in err
+    assert f"platform.toml (quarantine list): {bad.collection_id}" in err
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] != "done"
+    monkeypatch.setattr(refit, "_rekey_quarantine", real)
+    good = col.read(root, NAME)
+    platform_config.set_keys(platform_config.platform_path(), "node",
+                             {"quarantine_in_use_before": [good.collection_id]})
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] == "done"
+
+
 def test_a_users_file_that_does_not_read_refuses_the_pin(data_dir, config_dir, isolated_config, tmp_path,
                                                          monkeypatch, capsys):
     from app import users

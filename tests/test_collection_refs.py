@@ -76,20 +76,33 @@ def test_the_cells_nobody_decided_are_named_and_only_go_down():
     assert refs.undecided() == UNDECIDED
 
 
-#: THE CALLS UP THE LAYERS the table declares: `hold` reaches each through
-#: app/collection_refs.py and imports none of them (app/layout.toml).
-UPWARD = {
+#: THE CALLS BY NAME the table declares, each one. The three of `hide lists`
+#: go UP the layers (`ask`): `hold` reaches them through
+#: app/collection_refs.py and imports none (app/layout.toml).
+BY_NAME = {
+    ("collection file", "naming_under"): "app.hold.deposit:files_naming",
     ("hide lists", "naming"): "app.users:hides_naming",
     ("hide lists", "follower"): "app.users:follow",
     ("hide lists", "at"): "app.users:path",
+    ("quarantine list", "naming"): "app.platform_config:quarantine_naming",
 }
 
 
-def test_the_calls_up_the_layers_are_these_and_each_resolves():
-    got = {(r.name, k): getattr(r, k) for r in ROWS for k in ("naming", "follower", "at") if getattr(r, k)}
-    assert got == UPWARD
+def test_the_calls_by_name_are_these_and_each_resolves():
+    got = {(r.name, k): getattr(r, k) for r in ROWS for k in ("naming", "naming_under", "follower", "at")
+           if getattr(r, k)}
+    assert got == BY_NAME
     for ref in got.values():
         assert callable(refs.resolve(ref))
+
+
+def test_what_a_change_of_id_follows_or_drops_by_id_can_be_read_back():
+    """THE POST-CONDITION OUTSIDE THE FOLDER asks every such row what still
+    names the old id (`left`): a row with no reader is a thing a verb may
+    forget unseen."""
+    for r in ROWS:
+        if "id" in r.by and r.word("id_change").does in refs.GONE_AFTER:
+            assert r.naming or r.naming_under, f"{r.name}: `{r.word('id_change').does}`, and nobody reads it back"
 
 
 def test_a_row_followed_by_name_is_followed_by_every_verb_that_changes_an_id():
@@ -152,3 +165,44 @@ def test_no_file_is_nothing_to_follow_and_none_is_made(isolated_config):
     assert not users.path().exists()
     assert refs.naming({"sha256:a": "sha256:A"}) == {} and refs.follow({"sha256:a": "sha256:A"}) == {}
     assert not users.path().exists()
+
+
+# ---- the post-condition outside the folder --------------------------------------------------
+
+A, B, K, A2 = (f"sha256:{c * 64}" for c in "abc9")
+
+def test_left_is_what_still_names_an_old_id_in_each_row_that_follows_it(isolated_config, tmp_path):
+    from app import platform_config
+    root = tmp_path / "held"
+    for name, cid in (("a", A), ("b", B)):
+        (root / name).mkdir(parents=True)
+        (root / f"{name}.toml").write_text(f'title = "x"\n  codex = "{cid}"  # its id\n', encoding="utf-8")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[A])
+    platform_config.platform_path().write_text(f'[node]\nquarantine_in_use_before = ["{A}", "{K}"]\n',
+                                               encoding="utf-8")
+    ids = {A: A2}
+    assert refs.left(ids, root=root) == {"collection file": ["a"], refs.HIDE_LISTS: ["bea"],
+                                         "quarantine list": [A]}
+    assert refs.left(ids) == {refs.HIDE_LISTS: ["bea"], "quarantine list": [A]}, (
+        "no root: the things that lie under one are not asked")
+    assert refs.naming(ids, only=refs.HIDE_LISTS, root=root) == {refs.HIDE_LISTS: ["bea"]}
+    # each mended by its own writer: nothing is left
+    from app import collection_file
+    collection_file.recodex(root / "a.toml", A2)
+    refs.follow(ids)
+    platform_config.set_keys(platform_config.platform_path(), "node",
+                             {"quarantine_in_use_before": [A2, K]})
+    assert refs.left(ids, root=root) == {}
+    assert refs.left({"sha256:nobody": "sha256:N"}, root=root) == {}
+
+
+def test_a_row_that_does_not_read_is_said_never_passed(isolated_config, tmp_path):
+    from app.hold import change
+    users.add("bea")
+    users.path().write_text("[[user]\nname = ", encoding="utf-8")
+    users._cache = None
+    (said,) = change.outside_left(tmp_path, {"sha256:a": "sha256:A"})
+    assert "users.toml does not read" in said and "not known" in said
+    assert change.outside_left(tmp_path, {}) == []
+

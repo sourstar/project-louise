@@ -1146,7 +1146,7 @@ def _hides_of(ids: dict[str, str]) -> tuple[list[str], str | None]:
     it was hidden from."""
     from app import collection_refs as refs
     try:
-        return refs.naming(ids).get(refs.HIDE_LISTS, []), None
+        return refs.naming(ids, only=refs.HIDE_LISTS).get(refs.HIDE_LISTS, []), None
     except refs.Unreadable as e:
         return [], (f"{e}, so whether a reader's hide lists name the old id is not "
                     f"known; mend it first (`louise user list` reads it)")
@@ -1830,6 +1830,7 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
              hides=_follow_hides(m.get("ids") or {m["from"]: m["to"]}, log))
     if not steps.get("attest"):
         done("attest", **_attest(root, name, new, [p["path"] for p in m["parts"]], key, log))
+    outside_whole(root, m.get("ids") or {m["from"]: m["to"]}, "refit")
     m["done"] = True
     _save(root, name, m)
     _file_marker(root, name, m)
@@ -1837,6 +1838,22 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
         f"louise-rag`): the worker cuts, indexes and embeds the {len(changed)} document(s) and gates its run for "
         f"the new space, search of {name} withheld until it passes")
     return m
+
+
+def outside_whole(root: Path, ids: dict[str, str], tag: str) -> None:
+    """THE END OF A CHANGE OF ID, OUTSIDE THE FOLDER (`change.outside_left`;
+    app/collection_refs.toml): nothing outside the collections' folders names
+    an old id any more but what names it by design — or the verb ends in
+    words, its journal kept: every step is done, so running it again comes
+    straight back here once what is named is mended. The check the three
+    verbs' own lists did not have: the pinned run left the quarantine list,
+    and every one of them the users tab's hide lists (2026-12-19)."""
+    from . import change
+    said = change.outside_left(Path(root), ids)
+    if said:
+        raise CodexError(f"{tag}: every step is done, and outside the collection's folder the old id is still "
+                         f"named — {'; '.join(said)}. Nothing is undone. Mend what is named (`louise user hides "
+                         f"--repair` re-points the hide lists) and run this again: it ends here")
 
 
 def _file_marker(root: Path, name: str, m: dict) -> None:
