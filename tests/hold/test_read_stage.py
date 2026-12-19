@@ -653,11 +653,12 @@ def test_a_new_step_sister_s_file_reads_every_figure(stage, monkeypatch, tmp_pat
     nothing until a hand grew her."""
     import tomllib
     from app import louise
+    from app.hold import held_file
     from app.hold import recreate
     monkeypatch.setattr(louise.col, "name_of", lambda root, cid: NAME)
-    monkeypatch.setattr(louise, "_held_file", lambda root, name: tmp_path / f"{name}.toml")
+    monkeypatch.setattr(held_file, "_held_file", lambda root, name: tmp_path / f"{name}.toml")
     monkeypatch.setattr(recreate, "display_lines", lambda *a, **k: "")
-    path = louise._write_held_file(tmp_path, stage["codex"], None)
+    path = held_file._write_held_file(tmp_path, stage["codex"], None)
     with open(path, "rb") as f:
         assert tomllib.load(f)["slices"] == "all"
 

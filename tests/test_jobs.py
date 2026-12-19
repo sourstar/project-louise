@@ -187,7 +187,7 @@ def test_a_share_fetch_runs_in_every_mode_and_is_the_command(con, monkeypatch, t
     moves a few KB and embeds nothing, so it runs whatever the node's mode;
     the job calls the command's own function and writes the selection as
     the command does — one implementation (07 §7.4)."""
-    from app import louise
+    from app import node_create
     from app.share import fetch as fetch_mod
     from app import db
     for mode in db.WORKER_STATES:
@@ -200,11 +200,11 @@ def test_a_share_fetch_runs_in_every_mode_and_is_the_command(con, monkeypatch, t
         f.write_text('name = "pubmed"\n', encoding="utf-8")
         return {"name": "pubmed", "file": str(f), "shard": str(tmp_path), "from": "http://peer.test"}
     monkeypatch.setattr(fetch_mod, "fetch", fetch)
-    monkeypatch.setattr(louise, "_check_slices", lambda out, slices: seen.setdefault("checked", slices))
+    monkeypatch.setattr(node_create, "_check_slices", lambda out, slices: seen.setdefault("checked", slices))
     def selection(path, slices, kinds):
         seen["selection"] = (path, slices, kinds)
         return {"slices": list(slices) if slices != "all" else "all", "kinds": list(kinds)}
-    monkeypatch.setattr(louise, "_set_held_selection", selection)
+    monkeypatch.setattr(node_create, "_set_held_selection", selection)
     out = jobs._share_fetch({"collection_id": "sha256:" + "a" * 64, "name": "pubmed-here",
                              "slices": ["year=2024"], "kinds": ["records", "vectors"],
                              "encoder": "http://nas:30437", "api": "openai", "embed_model": "", "query_model": "",

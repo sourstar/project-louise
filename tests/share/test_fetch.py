@@ -284,9 +284,10 @@ def test_the_command_defers_on_a_peer_that_is_down_and_writes_nothing(node, fetc
 def test_the_command_writes_the_slices_and_kinds_asked_for_into_the_file(node, fetcher, monkeypatch, capsys):  # noqa: F811
     import tomllib
     from app import louise
+    from app.hold import held_file
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(fetcher, pubmed())
-    held = louise._write_held_file(fetcher, codex, None)
+    held = held_file._write_held_file(fetcher, codex, None)
     monkeypatch.setattr(fetch, "fetch", lambda root, ref, **kw: {"file": str(held), "name": "pubmed",
                                                                  "collection_id": ref})
     cid = codex.collection_id
@@ -355,10 +356,10 @@ def test_an_encoder_naming_no_model_is_refused_before_anything_is_pulled(node, f
 
 def test_the_held_file_of_a_fetch_carries_the_encoder_keys(node, fetcher):  # noqa: F811
     import tomllib
-    from app import louise
+    from app.hold import held_file
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(fetcher, pubmed())
-    held = louise._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
+    held = held_file._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
                                    api="vega", embed_model="vega-medcpt-article",
                                    query_model="vega-medcpt-query")
     with open(held, "rb") as f:
@@ -371,11 +372,12 @@ def test_a_slice_asked_for_is_named_as_the_snapshot_lists_it(node, fetcher, monk
     """`--slice la` fetched no part, silently (2026-10-12): a name the pulled
     snapshot does not list is refused, with its listed spelling."""
     from app import louise
+    from app.hold import held_file
     from app.hold import snapshot as sn
     from app.share import seeder
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(fetcher, pubmed())
-    held = louise._write_held_file(fetcher, codex, None)
+    held = held_file._write_held_file(fetcher, codex, None)
     monkeypatch.setattr(fetch, "fetch", lambda root, ref, **kw: {
         "file": str(held), "name": "pubmed", "collection_id": ref, "shard": str(tmp_path)})
     e = dict(root="r", records_root="r", records=1, chunks=1, chunks_root="c", tokens=1, bytes=1,
@@ -431,19 +433,19 @@ def test_the_held_file_carries_the_embed_mode_asked_for_and_p2p_needs_sharing(no
     2026-10-20): what this node's encoder spends is the taker's choice,
     `off` unless said; `p2p` publishes, so on a collection that is not
     shared it is written as `all`, which is how the worker runs it anyway."""
-    from app import louise
+    from app.hold import held_file
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(fetcher, pubmed())
-    held = louise._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
+    held = held_file._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
                                    embed_model="m", share=True, embed="p2p")
     assert 'embed = "p2p"' in held.read_text(encoding="utf-8")
     held.unlink()
-    held = louise._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
+    held = held_file._write_held_file(fetcher, codex, "http://localai:8080", source="shard",
                                    embed_model="m", share=False, embed="p2p")
     assert 'embed = "all"' in held.read_text(encoding="utf-8")
     held.unlink()
-    held = louise._write_held_file(fetcher, codex, "http://localai:8080", source="shard", embed_model="m")
+    held = held_file._write_held_file(fetcher, codex, "http://localai:8080", source="shard", embed_model="m")
     assert 'embed = "off"' in held.read_text(encoding="utf-8")
-    assert louise.check_embed_mode("lazy") == "on-demand" and louise.check_embed_mode(None) == "off"
+    assert held_file.check_embed_mode("lazy") == "on-demand" and held_file.check_embed_mode(None) == "off"
     with pytest.raises(Exception, match="embed is one of"):
-        louise.check_embed_mode("sometimes")
+        held_file.check_embed_mode("sometimes")

@@ -25,7 +25,7 @@ NOTE = ROOT / "docs" / "notes" / "new-collection.md"
 #: wrappers every route calls (their bodies ARE the primitive)
 COLLECTION_PRIMITIVES = {"create", "create_from_recipe", "derive", "continue_", "replace", "write"}
 LOUISE_PRIMITIVES = {"create_from", "create_deposit"}
-DEFINITIONS = {"app/louise.py:create_from", "app/louise.py:create_deposit"}
+DEFINITIONS = {"app/node_create.py:create_from", "app/node_create.py:create_deposit"}
 
 #: the framework's steps that make a Codex
 FRAMEWORK = {"app/louise.py:cmd_collection_new": "cases A and F, make",

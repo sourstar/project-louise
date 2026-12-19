@@ -28,6 +28,7 @@ import sys
 import pytest
 
 from app import collection_files as cf, louise, text_index
+from app.hold import held_file
 from app.hold import carry as carry_mod, change, collection as col, forget as forget_mod, \
     records as rec, recreate, rename as rename_mod, snapshot as sn
 from app.hold.codex import CodexError
@@ -123,7 +124,7 @@ def reader(held, tmp_path, corpus_dir, monkeypatch):
     w = col.create_from_recipe(root, "gutenberg", recipe(space={**OLD_SPACE, "tolerance": "0.998"}),
                                platform_image=PLATFORM, embed=fake_embed, embed_query=fake_query_embed,
                                name="w", key=KEY, now=NOW)
-    louise._write_held_file(root, w, URL, api="vega", embed_model="vega-m", share=True, embed="all")
+    held_file._write_held_file(root, w, URL, api="vega", embed_model="vega-m", share=True, embed="all")
     assert w.collection_id != old.collection_id
     rec.build(root, "w", corpus_dir=corpus_dir, records_per_shard=2, log=quiet)
     rec.write_validation(root, "w")

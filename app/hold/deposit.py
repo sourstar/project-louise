@@ -104,7 +104,7 @@ def is_deposit(codex: Codex) -> bool:
 def held_file(root: Path, name: str) -> Path:
     """Where `collections/<name>.toml` is for a collection under `root` —
     the node's CONFIG_DIR for the node's own root, beside it otherwise
-    (the rule `louise._write_held_file` follows)."""
+    (the rule `held_file._write_held_file` follows)."""
     from app import collections as collections_mod
     node_root = collections_mod.louise_root() / "collections"
     if Path(root).resolve() == node_root.resolve():

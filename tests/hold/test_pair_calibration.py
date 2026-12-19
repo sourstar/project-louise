@@ -310,20 +310,20 @@ def test_create_takes_the_pairs_from_their_file_or_from_the_space_it_copies(tmp_
                                                                              monkeypatch):
     """`hold collection create --calibration-set FILE`; and `--space-from` a
     pair space, whose member carries the set, embeds the very same pairs."""
-    from app import louise
+    from app import node_create
     from app.bundles import keys as node_keys
     root = tmp_path / "collections"
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
-    monkeypatch.setattr(louise, "_embed_for_recipe",
+    monkeypatch.setattr(node_create, "_embed_for_recipe",
                         lambda space, url, model=None, **kw: fake_query_embed if "query" in url else pair_embed)
     f = tmp_path / "pairs.jsonl"
     f.write_bytes(PAIR_BYTES)
     urls = {"encoder": "http://enc.invalid/upstream/article",
             "query_encoder": "http://enc.invalid/upstream/query"}
-    first, _ = louise.create_from(root, "gutenberg", pair_recipe(), platform_image=PLATFORM,
+    first, _ = node_create.create_from(root, "gutenberg", pair_recipe(), platform_image=PLATFORM,
                                   name="first", calibration_set=str(f), **urls)
     assert cal.items(first, member_path(root / "first" / "shard", first)) == PAIRS
-    second, _ = louise.create_from(root, "gutenberg", recipe(work={"tokens": 6_000_000}),
+    second, _ = node_create.create_from(root, "gutenberg", recipe(work={"tokens": 6_000_000}),
                                    platform_image=PLATFORM, name="second",
                                    space_from=first.collection_id, **urls)
     assert second.collection_id != first.collection_id

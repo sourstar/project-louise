@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from app import collections as collections_mod, jobs, louise
+from app.hold import held_file
 from app.hold import codex as cx, collection as col, deposit, forget as forget_mod
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
 
@@ -54,7 +55,7 @@ def test_forget_removes_a_curated_collection_whole(node):  # noqa: F811
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(node, pubmed())
     name = col.name_of(node, codex.collection_id)
-    louise._write_held_file(node, codex, ENCODER_URL)
+    held_file._write_held_file(node, codex, ENCODER_URL)
     held = deposit.held_file(node, name)
     assert held.exists() and (node / name / "shard" / "codex.json").exists()
     out = forget_mod.forget(node, name)

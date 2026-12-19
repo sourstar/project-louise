@@ -5,7 +5,8 @@ went unreranked, unsaid)."""
 import tomllib
 from types import SimpleNamespace
 
-from app import collections as collections_mod, louise
+from app import collections as collections_mod
+from app.hold import held_file
 from app.hold import collection as col
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
 from tests.hold.test_template import recipe
@@ -24,7 +25,7 @@ def test_a_new_collection_takes_the_reranker_of_its_plugins_held_collection(tmp_
         SimpleNamespace(name="pubmed", plugin="pubmed", reranker=None),
         SimpleNamespace(name="gutenberg", plugin="gutenberg", reranker=BGE)])
     codex = _made(tmp_path, "gutenberg2")
-    path = louise._write_held_file(tmp_path / "collections", codex, URL)
+    path = held_file._write_held_file(tmp_path / "collections", codex, URL)
     text = path.read_text()
     got = tomllib.loads(text)["reranker"]
     assert got == {"url": BGE.url, "api": "jina", "rerank_model": "louise-rerank-bge"}
@@ -35,5 +36,5 @@ def test_with_none_held_the_file_names_no_reranker(tmp_path, monkeypatch):
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         SimpleNamespace(name="pubmed", plugin="pubmed", reranker=BGE)])
     codex = _made(tmp_path, "gutenberg3")
-    path = louise._write_held_file(tmp_path / "collections", codex, URL)
+    path = held_file._write_held_file(tmp_path / "collections", codex, URL)
     assert "reranker" not in tomllib.loads(path.read_text())

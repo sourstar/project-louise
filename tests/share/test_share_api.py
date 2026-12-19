@@ -130,8 +130,8 @@ def test_the_beat_sends_this_nodes_digest_signed_to_every_recipient(node, monkey
         peers.record_digest(con, messages.digest_body(key=PEER_KEY, address="http://peer.test",
                                                       neighbours=[], benchmarks=[],
                                                       collections=[], now=now), now=now)
-    from app import louise
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    from app.hold import held_file
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     fake = FakeClient()
     out = gossip.beat(collections_mod.load_all(), now=now, client=fake, force=True)
     assert out["digest"] == {"sent": 1, "failed": 0, "recipients": ["http://peer.test"]}
@@ -235,10 +235,10 @@ def test_a_digest_announces_only_what_can_be_taken(node, monkeypatch):  # noqa: 
     announced. Held without a snapshot (wikipedia on the node: a Codex, no
     records build) or held and not shared, it is in no digest entry; shared
     with a snapshot, it is."""
-    from app import louise
+    from app.hold import held_file
     from app.share import seeder
     codex, name, d, snap = a_shard(node)
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     root = collections_mod.louise_root() / "collections"
 
     def ids():

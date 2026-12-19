@@ -422,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="the first file decides the precision; the others give the judges' agreement")
     a = p.parse_args(argv)
     if a.cmd == "sheet":
-        from app.louise import _default_root
+        from app.node_create import _default_root
         dirs = {Path(x).name: Path(x) for x in a.runs.split(",") if x.strip()}
         rows = sheet_on_node(dirs, a.n, a.out, a.root or _default_root(), a.collection, a.seed)
         print(f"{len(rows)} rows: {a.out / 'sheet.md'} (the key apart: {a.out / 'key.json'})")

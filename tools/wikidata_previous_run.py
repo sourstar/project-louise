@@ -186,10 +186,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{col.name} is a {col.plugin!r} collection, not wikidata")
     lock = None
     if a.apply:
-        from app import louise
+        from app import node_create
         from app.hold import lock as lock_mod
         try:
-            lock = lock_mod.take(lock_mod.state_dir(louise._default_root(), col.name), col.name,
+            lock = lock_mod.take(lock_mod.state_dir(node_create._default_root(), col.name), col.name,
                                  "tools.wikidata_previous_run")
         except lock_mod.Held as e:
             print(f"wikidata_previous_run: {e}", file=sys.stderr)

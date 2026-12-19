@@ -150,11 +150,11 @@ def test_the_recipe_carries_figures_and_keeps_the_shared_text_space():
     legi and eurlex hold (A1m: the space without its figures is admitted)."""
     import copy
 
-    from app import louise
+    from app import node_create
     from app.hold import collection as col
     from tests import test_eurlex_recipe as eu
 
-    recipe = copy.deepcopy(louise._recipe(str(eu.ROOT / "docs" / "notes" / "neuris-recipe.toml")))
+    recipe = copy.deepcopy(node_create._recipe(str(eu.ROOT / "docs" / "notes" / "neuris-recipe.toml")))
     assert eu.SHARED_BLOCK in (eu.ROOT / "docs" / "notes" / "neuris-recipe.toml").read_text(encoding="utf-8")
     recipe["space"]["encoder"]["engine"] = dict(eu.DUMMY_ENGINE)
     recipe["space"]["figures"]["engine"] = dict(eu.DUMMY_ENGINE, options={

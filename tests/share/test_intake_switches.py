@@ -225,10 +225,11 @@ def test_the_bundle_being_taken_in_is_at_work_for_its_collection(node, quiet, mo
 def test_a_collection_frozen_while_its_members_are_fetched_ends_at_its_unit_and_is_not_asked_again(node,  # noqa: F811
                                                                                                     monkeypatch):
     pytest.importorskip("libtorrent")
-    from app import collections as collections_mod, louise
+    from app import collections as collections_mod
+    from app import node_create
     from tests.share.test_seeder import a_shared_collection
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for name in ("_complete", "_next_try", "_tried_hints"):
         monkeypatch.setattr(transport, name, {})

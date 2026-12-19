@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from app import collection_file, collections as collections_mod, layers as layers_mod, louise
+from app.hold import held_file
 from app.hold import codex as cx, collection as col, refit as refit_mod, template as tpl
 from app.hold.codex import Chunker, Credit, Layer
 from app.plugins.wikipedia.source import ARCHIVE_ID as WIKI
@@ -96,7 +97,7 @@ def _held(data_dir, genesis):
     """At the node's root: the loader reads the Codex there (07 §7.8)."""
     root = data_dir / "collections"
     c = a_root(root, replaced(pubmed(), layers=TWO, credits=with_credits(_archive())))
-    return louise._write_held_file(root, c, "http://enc.invalid/upstream/medcpt", genesis_archive=genesis), c
+    return held_file._write_held_file(root, c, "http://enc.invalid/upstream/medcpt", genesis_archive=genesis), c
 
 
 def test_the_held_file_states_none_imported_and_loads_without_a_warning(isolated_config, data_dir, capsys):

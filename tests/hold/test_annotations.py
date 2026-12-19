@@ -645,6 +645,7 @@ def test_a_chunk_end_is_checked_against_the_text_this_peer_holds(tmp_path):
 
 def test_the_command_takes_several_targets_and_a_dry_run_counts_them(tmp_path, monkeypatch, capsys):
     from app import louise
+    from app import node_create
     from app.bundles import keys as node_keys
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
     text, entities, _ = two_targets(tmp_path)
@@ -663,7 +664,7 @@ def test_the_command_takes_several_targets_and_a_dry_run_counts_them(tmp_path, m
                                "--platform-image", PLATFORM]) == 0
     cid = capsys.readouterr().out.strip().splitlines()[-1]
     assert col.read(tmp_path, "graph").collection_id == cid
-    assert louise.annotation_targets("a,b", "2026-01,2026-02") == [("a", "2026-01"), ("b", "2026-02")]
+    assert node_create.annotation_targets("a,b", "2026-01,2026-02") == [("a", "2026-01"), ("b", "2026-02")]
     assert louise.main(base + ["--from-snapshot", "2026-07", "--name", "pq", "--container", "parquet",
                                "--platform-image", PLATFORM]) == 0
     capsys.readouterr()

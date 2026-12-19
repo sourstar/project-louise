@@ -117,9 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--model names the twin, or --export writes the sample for another machine")
 
     from app import embeddings, louise
+    from app import node_create
     from app.hold import check as chk, collection as col, records as rec
 
-    a.root = a.root or louise._default_root()
+    a.root = a.root or node_create._default_root()
     name, codex = col.resolve(a.root, a.collection)
     local = rec.local_collection(a.root, name, codex)
     snapshot = louise._latest_snapshot(a.root, name, None)

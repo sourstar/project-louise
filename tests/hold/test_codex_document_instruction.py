@@ -154,12 +154,12 @@ def test_a_collection_file_cannot_state_it():
 
 
 def test_create_embeds_the_reference_with_it(monkeypatch):
-    from app import louise
+    from app import node_create
     seen = []
     monkeypatch.setattr(embeddings, "embed_calibration",
                         lambda recipe, texts, **k: seen.append(recipe) or [[1.0]] * len(texts))
     space = dict(SPACE, document={"instruction": PASSAGE})
-    louise._embed_for_recipe(space, "http://e/upstream/m", "m")(["t"])
-    louise._embed_for_recipe(space, "http://e/upstream/m", "m", query=True)(["t"])
+    node_create._embed_for_recipe(space, "http://e/upstream/m", "m")(["t"])
+    node_create._embed_for_recipe(space, "http://e/upstream/m", "m", query=True)(["t"])
     assert [r.document_instruction for r in seen] == [PASSAGE, None], \
         "the document reference with it; the query side never"
