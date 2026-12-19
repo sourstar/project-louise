@@ -760,8 +760,10 @@ def _ids_of(folder: Path) -> dict[str, str]:
 def a_collection_s_folder_holds_what_the_table_says(request):
     """EVERY TEST THAT LEAVES A COLLECTION'S FOLDER BEHIND HAS IT WALKED
     (docs/notes/architecture-layout.md §5.1). A path no row of
-    app/collection_files.toml claims, and a file holding the collection's id
-    or its space's in a row that does not say so, fail the test at its end:
+    app/collection_files.toml claims, a file holding the collection's id or
+    its space's in a row that does not say so, and a link or a small file
+    naming a place outside the collection's own folder in a row that does not
+    say so (`elsewhere`) fail the test at its end:
     the table is what the whole-collection verbs will read, so a file it
     does not know is a file a verb forgets.
 
@@ -789,6 +791,12 @@ def a_collection_s_folder_holds_what_the_table_says(request):
         for rel, which in (cf.misnamed(folder, ids) if ids else ()):
             said.append(f"{at}/{rel}: holds the collection's {'id' if which == 'id' else 'space id'}, "
                         f"and its row's `names` does not say so")
+        for rel, place in cf.pointing(folder):
+            row = cf.row_for(rel)
+            if not row.elsewhere and not any(fnmatch(rel, pat) or fnmatch(rel.rstrip("/"), pat) for pat in own):
+                said.append(f"{at}/{rel}: names {place}, a place outside the collection's own folder, and "
+                            f"its row does not say so (`elsewhere`: a remake that forgets it leaves the "
+                            f"collection reading nothing)")
     if said:
         pytest.fail("app/collection_files.toml does not describe what this test left in a collection's "
                     "folder (a new file needs a row; a test's own file needs "

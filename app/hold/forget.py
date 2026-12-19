@@ -654,7 +654,14 @@ def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     and let go when it ends."""
     locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
     try:
-        return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire, with_corpus=with_corpus)
+        if dry_run:
+            return _forget(root, name, kinds=kinds, dry_run=True, retire=retire, with_corpus=with_corpus)
+        # THE END OF A REMAKE (app/hold/change.py): whoever read something of
+        # this one still reads it — handed over, or said — and what is kept of
+        # a forget by kind still holds what its marks say
+        from . import change
+        with change.holding(Path(root), f"forget {name}", start=[name], end=[name] if kinds else []):
+            return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
     finally:
         for lk in locks:
             lk.release()

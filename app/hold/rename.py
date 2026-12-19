@@ -316,6 +316,16 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     moves = plan(root, old, new)
     if dry_run:
         return {**moves, "caches": [[str(a), str(b)] for a, b in _cache_moves(moves)], "dry_run": True}
+    # THE END OF A REMAKE (app/hold/change.py): under its new name the
+    # collection reads what it read, and whoever read it still does
+    from . import change
+    with change.holding(root, f"rename {old} → {new}", start=[old], end=[new]):
+        return _rename(root, old, new, moves)
+
+
+def _rename(root: Path, old: str, new: str, moves: dict[str, Any]) -> dict[str, Any]:
+    from . import collection as col
+    from app import node_state
     base, dest = Path(moves["directory"][0]), Path(moves["directory"][1])
     # 0. the plan, where it survives the directory's own rename
     state = (dest if dest.exists() else base) / "state"

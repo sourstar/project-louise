@@ -1681,7 +1681,7 @@ def _sister_new(a, say) -> int:
 
     from app import node_state, run_check, vector_place
     from app import collections as collections_mod
-    from app.hold import carry as carry_mod, lock as lock_mod, recreate, workflow as wf
+    from app.hold import carry as carry_mod, change as change_mod, lock as lock_mod, recreate, workflow as wf
     root = Path(a.root)
     if getattr(a, "re_create", False):
         raise CodexError("--sister-of (case J) and --re-create (case F) are two cases")
@@ -1999,8 +1999,11 @@ def _sister_new(a, say) -> int:
                 need, free = recreate.room(root, her_sister_name, name, parts=recreate.RECUT_SISTER_PARTS)
                 if free < need:
                     raise CodexError(recreate.no_room(her_sister_name, name, need, free))
+                met = change_mod.known(root, her_sister_name)
                 out = carry_mod.carry(root, her_sister_name, name, copy=True, apply=True, sister=True,
                                       relayered=True, log=say)
+                change_mod.held_to(root, [name, her_sister_name], verb=f"carry {her_sister_name} → {name}",
+                                   known=met)
                 counts = recreate.counts(root, name)
                 if counts["documents"] != recreate.counts(root, her_sister_name)["documents"]:
                     raise recreate.CopyMismatch(f"carry: {name} holds {counts['documents']} documents and "
@@ -2055,6 +2058,7 @@ def _sister_new(a, say) -> int:
                 if free < need:
                     raise CodexError(recreate.no_room(her_sister_name, name, need, free))
                 parts = recreate.seed_parts(root, her_sister_name, name, now=_utc_now(), log=say)
+                met = change_mod.known(root, her_sister_name)
                 out = carry_mod.carry(root, her_sister_name, name, copy=True, apply=True, sister=True,
                                       index_groups=not by_path, log=say)
                 counts = recreate.counts(root, name)
@@ -2076,6 +2080,10 @@ def _sister_new(a, say) -> int:
                 if a_idx != b_idx:
                     raise recreate.CopyMismatch(f"carry: {name}'s text index is not {her_sister_name}'s "
                                                 f"({b_idx['sha256']} against {a_idx['sha256']})")
+                # THE END OF A REMAKE (app/hold/change.py): placed, she reads what
+                # her marks say; her sister still does
+                change_mod.held_to(root, [name, her_sister_name], verb=f"carry {her_sister_name} → {name}",
+                                   known=met)
                 run.record("carry", {"from": {"name": her_sister_name, "collection_id": her_sister.collection_id},
                                      "parts": parts, "origin": origin, "carried": out.get("done"),
                                      "reset": out.get("reset"), "counts": counts, "index": b_idx, "ack": ack})

@@ -70,7 +70,9 @@ ordered; today there are two.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterable
 
 from app import collection_files as cf
 
@@ -171,54 +173,100 @@ def _one(manifest: Path, sql: str, args: tuple = ()) -> bool | None:
         return None
 
 
-def claims(root: Path, name: str, *, every_group: bool = False) -> list[str]:
+#: the languages a manifest's documents are in, one seek each
+#: (`idx_documents_lang`, a loose scan: never the documents one by one)
+_LANGS = ("WITH RECURSIVE l(lang) AS (SELECT min(lang) FROM documents UNION ALL "
+          "SELECT (SELECT min(lang) FROM documents WHERE lang > l.lang) FROM l WHERE l.lang IS NOT NULL) "
+          "SELECT lang FROM l WHERE lang IS NOT NULL")
+_NO_LANG = "SELECT 1 FROM documents WHERE lang IS NULL LIMIT 1"
+#: is a document of that language marked indexed, with text? Its first
+#: documents only (`text_index.MARKED_PROBE`): bounded, so it can say less
+#: than there is and never more
+_MARKED_OF = ("SELECT 1 FROM (SELECT fts_done, chunks FROM documents WHERE lang IS ? LIMIT ?) "
+              "WHERE fts_done=1 AND chunks>0 LIMIT 1")
+
+
+def _marked_not_held(manifest: Path, held: set[str]) -> list[str]:
+    """The language groups the manifest marks indexed that are not in `held`:
+    a language is asked only where its group is missing, so a whole
+    collection costs one seek per language and no read of its documents. A
+    multilingual record claims no group for certain (`text_index._marked_groups`,
+    which reads every document and is hand-over's)."""
+    import sqlite3
+
+    from app import fts, text_index
+    if not manifest.is_file():
+        return []
+    out: set[str] = set()
+    try:
+        con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=30)
+        try:
+            langs: list = [r[0] for r in con.execute(_LANGS)]
+            if con.execute(_NO_LANG).fetchone() is not None:
+                langs.append(None)
+            for lang in langs:
+                group = fts.group_for(lang)
+                if (lang or "") == fts.MULTILINGUAL or group in held or group in out:
+                    continue
+                if con.execute(_MARKED_OF, (lang, text_index.MARKED_PROBE)).fetchone() is not None:
+                    out.add(group)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return sorted(out)
+
+
+def broken(root: Path, name: str, *, every_group: bool = False) -> dict[str, str]:
     """What `name`'s marks say that is not where the collection reads it, and
-    what it keeps or reads elsewhere that is not there — in words, read
-    only. Empty for a collection that is whole.
+    what it keeps or reads elsewhere that is not there — {kind: the words},
+    read only. Empty for a collection that is whole.
 
-      a link at a row's path that leads nowhere   (the table's `elsewhere`
-                                                   rows: `lance`, `origin`,
-                                                   `state/bundles`)
-      a text index read at a sister's, withheld   `text_index.withheld_at`
-        or gone
-      documents marked indexed, and no language   `text_index.marks_without_index`
-        group where the collection reads them
-      documents marked embedded, and no row in    `spaces.known_lance_rows`
-        its vector table
+      link:<path>   a link at a row's path that leads nowhere (the table's
+                    `elsewhere` rows: `lance`, `origin`, `state/bundles`)
+      text-index    a text index read at a sister's, withheld or gone
+                    (`text_index.withheld_at`)
+      text-marks    documents marked indexed, and no language group where
+                    the collection reads them (`text_index.marks_without_index`)
+      text-groups   with `every_group`: a language group the marks name that
+                    is not among those held (`_marked_not_held`)
+      vectors       documents marked embedded, and no row in its vector
+                    table (`spaces.known_lance_rows`)
 
-    Bounded: a directory listing, two index seeks, the table's row count.
-    `every_group` adds the groups the marks NAME against the groups held
-    (`text_index._marked_groups`: a scan of the documents — a pass's to ask,
-    never a search's or a boot's)."""
+    Bounded: a directory listing, index seeks, the table's row count. A KIND
+    is what a verb compares before and after (`held_to`): the words name the
+    collection, the kind does not."""
     from types import SimpleNamespace
 
     from app import spaces, text_index
-    root, out = Path(root), []
+    root, out = Path(root), {}
     folder = root / name
     for rel, row in cf.walk(folder):
         p = folder / rel.rstrip("/")
         if row is not None and p.is_symlink() and not p.exists():
-            out.append(f"{name}/{rel.rstrip('/')} is a link to {p.readlink()}, which is not there "
-                       f"({row.elsewhere_why or row.what})")
+            out[f"link:{rel.rstrip('/')}"] = (
+                f"{name}/{rel.rstrip('/')} is a link to {p.readlink()}, which is not there "
+                f"({row.elsewhere_why or row.what})")
     manifest = cf.at(folder, "state/manifest.sqlite")
     index = cf.at(folder, "index")
     c = SimpleNamespace(name=name, fts_dir=index, manifest_path=manifest)
+    text_index.invalidate()
     why = text_index.withheld_at(root, name)
     pl = text_index.placement(root, name) if why is None else None
     if pl is not None and not (root / pl["dir"]).is_dir():
         why = f"{pl['dir']}, the index it reads, is gone"
     if why:
-        out.append(f"{name}'s text index: {why}")
+        out["text-index"] = f"{name}'s text index: {why}"
     else:
         nothing = text_index.marks_without_index(c)
         if nothing:
-            out.append(nothing)
+            out["text-marks"] = nothing
         elif every_group:
             held = {g.name for g in text_index.group_dirs(text_index.base(index))}
-            missing = sorted(text_index._marked_groups(manifest) - held)
+            missing = _marked_not_held(manifest, held)
             if missing:
-                out.append(f"{name}'s manifest marks documents of {', '.join(missing)} indexed and the index "
-                           f"it reads holds no such language group")
+                out["text-groups"] = (f"{name}'s manifest marks documents of {', '.join(missing)} indexed and "
+                                      f"the index it reads holds no such language group")
     if _one(manifest, _ANY_EMBEDDED):
         lance = cf.at(folder, "lance")
         try:
@@ -226,22 +274,88 @@ def claims(root: Path, name: str, *, every_group: bool = False) -> list[str]:
         except Exception:   # noqa: BLE001 — a table that cannot be counted is not proven empty
             rows = None
         if rows == 0:
-            out.append(f"{name}'s manifest marks documents embedded and its vector table holds no row "
-                       f"({lance}{' → ' + str(lance.readlink()) if lance.is_symlink() else ''})")
+            out["vectors"] = (f"{name}'s manifest marks documents embedded and its vector table holds no row "
+                              f"({lance}{' → ' + str(lance.readlink()) if lance.is_symlink() else ''})")
     return out
 
 
-def held_to(root: Path, names, *, verb: str, every_group: bool = True) -> None:
-    """THE END OF A VERB that changes what a collection is: every collection
-    it touched, and every one that reads it, holds what its marks say
-    (`claims`), or the verb ends in words — never silently on a collection
-    that reads as whole and answers nothing. Nothing is undone: the verb's
-    own journal says where it is, and the words say what is missing."""
+def claims(root: Path, name: str, *, every_group: bool = False) -> list[str]:
+    """`broken`, its words only."""
+    return list(broken(root, name, every_group=every_group).values())
+
+
+def known(root: Path, *names: str) -> frozenset[str]:
+    """The kinds already broken before a verb starts, over the collections it
+    starts from: what the verb found, never what it did."""
+    out: set[str] = set()
+    for name in names:
+        if name and (Path(root) / name).exists():
+            out |= set(broken(Path(root), name, every_group=True))
+    return frozenset(out)
+
+
+def held_to(root: Path, names, *, verb: str, known: frozenset[str] | set[str] = frozenset()) -> None:
+    """THE END OF A VERB that remakes, swaps, renames or re-creates a
+    collection: every collection it made or touched, and every one that
+    reads it, holds what its marks say (`broken`) — or the verb ends in
+    words, never silently on a collection that reads as whole and answers
+    nothing (gutenberg-nemo, 2026-12-17: remade through `.next`, its
+    placement at her sister's index not carried; two days of an empty text
+    leg under 79,866 marks; operator, 2026-12-19: "ensure that the new
+    design covers it").
+
+    `known` is what was already broken where the verb started (`known()`,
+    asked BEFORE its first write): a verb answers for what it lost, not for
+    what it met. Nothing is undone: the verb's journal says where it is, and
+    the words say what is missing and of which collection."""
     from .codex import CodexError
     said: list[str] = []
-    for name in dict.fromkeys(names):
+    for name in dict.fromkeys(n for n in names if n):
         if (Path(root) / name).exists():
-            said += claims(Path(root), name, every_group=every_group)
+            said += [words for kind, words in broken(Path(root), name, every_group=True).items()
+                     if kind not in known]
     if said:
         raise CodexError(f"{verb}: done, and what a collection's marks say is not where it reads it — "
                          + "; ".join(said))
+
+
+def pointed_from(root: Path, name: str) -> list[str]:
+    """The other collections under `root` that keep or read something INSIDE
+    `name`'s folder: a link of theirs, or a small file, names a place under
+    it (`collection_files.pointing`: the table's `elsewhere` rows) — a
+    sister reading its text index, a re-creation reading its origin through
+    a link. Found from what is on disk, whichever file says it: a verb that
+    moves or removes `name` asks this, never a list of the files it knows."""
+    import os
+    root = Path(root)
+    here = os.path.realpath(root / name)
+    out: list[str] = []
+    try:
+        folders = sorted(d for d in root.iterdir() if d.is_dir() and d.name != name and not d.name.startswith("."))
+    except OSError:
+        return out
+    for d in folders:
+        for _rel, place in cf.pointing(d, root):
+            there = os.path.realpath(place if place.startswith("/") else root / place)
+            if there == here or there.startswith(here + os.sep):
+                out.append(d.name)
+                break
+    return out
+
+
+@contextmanager
+def holding(root: Path, verb: str, *, start: Iterable[str], end: Iterable[str]):
+    """A verb's body between its two questions: what was broken where it
+    STARTS (`start`: the names it reads from; and every collection that
+    points into one of them, each for itself), asked before its first
+    write; and `held_to` on what it ENDS with (`end`, and those same
+    others) once the body returns. A body that raises keeps its own error:
+    nothing is asked of a verb that did not finish."""
+    root = Path(root)
+    start, end = list(start), list(end)
+    met = known(root, *start, *end)
+    others = {o: known(root, o) for n in start for o in pointed_from(root, n) if o not in end}
+    yield
+    held_to(root, end, verb=verb, known=met)
+    for other, was in others.items():
+        held_to(root, [other], verb=verb, known=was)

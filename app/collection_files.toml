@@ -71,11 +71,13 @@
 #                      that remakes, swaps, renames or re-creates either
 #                      collection carries it, forms it again, or refuses.
 #           CHECKED ONE WAY, as `names` is: a link, or a small JSON file
-#           holding a path that exists outside the folder, must be in a row
-#           that says so (`pointing`, tests/conftest.py).
-#           READ BY app/hold/change.py `claims`: what a collection's marks
-#           say is where it reads it — the post-condition of every verb that
-#           changes what a collection is, and of every test that leaves one.
+#           holding a path that exists inside another collection's folder,
+#           must be in a row that says so (`pointing`, tests/conftest.py).
+#           Every `another` row is remade by tests/hold/test_reads_elsewhere.py.
+#           READ BY app/hold/change.py: `pointed_from` (who reads something
+#           of a collection, from the disk) and `broken` / `held_to` (what a
+#           collection's marks say is where it reads it — the end of every
+#           verb that remakes, swaps, renames or re-creates one).
 #
 # WHAT READS THIS FILE: the check, and `hold.change` (the `id_change`
 # column). The other verbs come onto it one at a time (stage 4): what a

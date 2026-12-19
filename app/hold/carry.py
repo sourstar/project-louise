@@ -56,10 +56,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import change
 from .codex import TOKEN_CUT, Codex, CodexError
 from .seed import latest_snapshot, refuse_unless_same_records, snapshot_ids
 
 MARKER = "carry.json"
+#: in the marker: the kinds already broken at the source when the carry began
+#: (app/hold/change.py `known`), so that its end answers for what it lost only
+BROKEN_BEFORE = "broken_before"
 MANIFEST = "manifest.sqlite"
 #: SQLite's companions of a database file, moved with it.
 _COMPANIONS = ("-wal", "-shm")
@@ -1230,10 +1234,18 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         _checkpoint(sp["manifest"])
         _remove_target_manifest(tp["manifest"], to_name)   # an empty target's own manifest goes
         tp["state"].mkdir(parents=True, exist_ok=True)
-        marker.write_text(json.dumps(claim, sort_keys=True), encoding="utf-8")
+        # what was already broken at the source, asked before the first byte
+        # moves and kept in the marker for a run that resumes (`change.held_to`,
+        # at the end: a carry answers for what it lost, not for what it met)
+        marker.write_text(json.dumps({**claim, BROKEN_BEFORE: sorted(change.known(Path(root), from_name))},
+                                     sort_keys=True), encoding="utf-8")
     elif not apply:
         log(f"[carry] {from_name} → {to_name}: begun earlier; --yes finishes it")
         return {**plan, "begun": True}
+    try:
+        met = frozenset(json.loads(marker.read_text(encoding="utf-8")).get(BROKEN_BEFORE) or ())
+    except (OSError, ValueError):
+        met = frozenset()
 
     done: dict[str, Any] = {}
     reader, joins = (False, None) if sister or relayered or rechunked else \
@@ -1375,7 +1387,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
                                                                       f"tree into {to_name}"), sort_keys=True))
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
-    final = {**claim, "done": True}
+    final = {**claim, "done": True, BROKEN_BEFORE: sorted(met)}
     if plan["run"]:
         final["run"] = plan["run"]
     if same and not shares:
@@ -1406,6 +1418,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
            f"use: the re-key (`dev carry {from_name} {to_name} --rechunked --yes`), the gate for "
            f"{to_name}'s space and `hold check {to_name} --checks vectors-sample` (A1k)" if rechunked else
            f"use: `hold check {to_name} --checks vectors-sample` (amendment A1)"))
+    if not sister:
+        # THE END OF A REMAKE (app/hold/change.py `held_to`): what the
+        # target's marks say is where it reads it. A sister's index is placed
+        # by her caller after this returns (`louise._form_text_index`), which
+        # asks the same there
+        change.held_to(Path(root), [to_name, *([from_name] if copy else [])],
+                       verb=f"carry {from_name} → {to_name}", known=met)
     return plan
 
 

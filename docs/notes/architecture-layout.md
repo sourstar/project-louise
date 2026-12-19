@@ -1177,6 +1177,91 @@ after it, one at a time.
   `cf.at(folder, "state/…")` itself for a join by hand. Both fixed
   (618b5ef); 310 places in 88 modules now.
 
+**2. What a collection reads elsewhere survives every remake** (operator,
+2026-12-19, relayed by München: "tell architecture to ensure that the new
+design covers it").
+
+- *What happened.* gutenberg-nemo READ gutenberg's text index
+  (`state/text-index.json`, since 11-28). On 12-17 it was remade through
+  `gutenberg-nemo.next` (case F: carry, swap). The carry took its own
+  `index/` — a catalogue and facets, no language group — and not the
+  note. The proof compared the two folders: byte for byte the same. The
+  manifest travelled with 79,866 documents marked indexed. For two days
+  its text leg found nothing and said nothing: `fts.existing_groups` of
+  an index with no group is empty, so the leg was skipped.
+- *The cause is one, and it is not the carry's.* **A mark is a claim
+  about a place.** `fts_done = 1` says "in the index this collection
+  reads"; `embed_done = 1` says "in its vector table". The marks travel
+  in the manifest. A verb that carries the manifest without what its
+  marks are about — or with a copy of the wrong folder — leaves a
+  collection that reads as whole. No list of verbs closes that: the next
+  verb is not on the list.
+- *The rule is on the result.* `hold.change.broken(root, name)`: a link
+  that leads nowhere, a text index read at a sister's that is withheld
+  or gone, marks over an index holding no group (or missing one the
+  marks name), marks over a vector table holding no row — by KIND, in
+  words. Bounded: a listing, index seeks, a row count; one seek per
+  language (`idx_documents_lang`), the documents never read one by one.
+  `hold.change.held_to` is the end of a verb: what it made holds what
+  its marks say, or the verb ends in words and records nothing. A verb
+  answers for what it LOST, not for what it met: the kinds broken before
+  its first write are asked first (`known`; the carry keeps them in its
+  marker, for a run that resumes).
+- *Who is held to it now.* The carry (case F, `dev carry`), a sister's
+  carry after her index is placed (case J), the rename — and so the
+  swap, which is one — and the forget, for whoever read something of the
+  forgotten. `hold.change.pointed_from(root, name)` finds those from the
+  disk, whichever file says it; the forget and the rename no longer need
+  to know which. The three in-place verbs (refit, weights refit, pinned
+  run) come onto it with the step.
+- *The proof reads what a search reads.* `recreate.prove_copy` compared
+  two folders. Where one of the two reads its groups at a sister's and
+  the other does not read them there, it now compares the index AS EACH
+  READS IT (`text_index.index_digest`, the sister carry's proof since
+  11-28). Alone, that refuses the copy of 12-17.
+- *"A file that says read X elsewhere", in general.* The files table has
+  a column, `elsewhere`: `placed` (the collection's own data, kept at
+  another path: `lance/`, `state/bundles/`) or `another` (ANOTHER
+  collection's data: `state/text-index.json`, `origin/` through a
+  link). Checked one way, as `names` is: the walk at the end of every
+  test (`collection_files.pointing`) fails a test that leaves a link or
+  a small file naming a place outside the folder in a row that does not
+  say so. Every `another` row must be in the matrix of
+  `tests/hold/test_reads_elsewhere.py` (20): a reader and its writer,
+  made by the real share, through case F end to end, the rename, the
+  forget, on both sides; an heir of an origin directory the same; and
+  for each verb a stand-in that loses the thing, which must end in
+  words. A new row without its tests fails.
+- *The search says it too* — on `main`, a branch of its own
+  (`text-leg-says-empty-index`, 958421d; München's carry fix is
+  ecbcd9c4, merged here). A collection whose marks are over an index
+  holding no group is said by the search (`legs_withheld`), by `hold
+  collection show` and by the boot, which names the sister holding the
+  same index. 1–3 ms on the node's manifests (München, read-only).
+- *Not done by this.* A re-created WRITER's reader is handed the groups
+  by the forget and its successor holds a copy: both whole, the share
+  not formed again (the boot names the twins; `hold collection new`
+  forms it for a sister only). A manifest's stored paths under another
+  collection's folder (`forget.read_through`) are in SQLite, which
+  `pointing` does not read.
+
+**3. Found beside it, not fixed here.**
+
+- A layers refit left this node's RAGE settings signed for the old
+  space; the worker set them aside at its next start. Fixed on `main`'s
+  side (`refit-settings-follow-space`, 296dbcf, waiting). On the node
+  nothing is in that state (München, 2026-12-19).
+- After a layers refit the gate's statements of the OLD space stay in
+  place (`state/calibration.json`, `state/calibration/<role>-<run>.json`,
+  the served copy), while its dry run says "set aside". Every reader
+  compares the space, so they are ignored, not wrong. The weights refit
+  sets them aside. One post-condition for the space, both refits held to
+  it: to do.
+- After a rename, and after a forget, `node.sqlite` keeps
+  `publish:<old name>`. A later collection of that name meets it, and
+  `dev pin-run` refuses it as published. It belongs to the table of what
+  refers to a collection from outside its folder: to do.
+
 **Next in this stage.** The step: plan, refusals, locks, set-aside,
 rewrite by the table, re-key what refers to it, checks, release, with one
 journal. Then rename, re-create's swap and a step-sister's replacement

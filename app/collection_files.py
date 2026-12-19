@@ -250,10 +250,11 @@ def _inside(path: Path, top: Path) -> bool:
 
 def pointing(folder: Path | str, root: Path | str | None = None) -> list[tuple[str, str]]:
     """(path, the place it names) for everything under `folder` that names a
-    place OUTSIDE it: a LINK at a row's path, and a small JSON file one of
-    whose strings is a path that exists — absolute, or from `root` (the
-    collections root: `<sister>/index`) — and lies outside the collection's
-    own folder. `shard`, the one link followed (07 §7.8), is not one.
+    place OUTSIDE it: a LINK at a row's path, wherever it leads, and a small
+    JSON file one of whose strings is a path that exists — absolute, or from
+    `root` (the collections root: `<sister>/index`) — inside ANOTHER
+    collection's folder under the same root. `shard`, the one link followed
+    (07 §7.8), is not one.
 
     CHECKED ONE WAY, as `names` is: a file found naming such a place must be
     in a row that says `elsewhere`. What a row that says so must do is
@@ -263,7 +264,7 @@ def pointing(folder: Path | str, root: Path | str | None = None) -> list[tuple[s
     import json
     folder = Path(folder)
     root = Path(root) if root is not None else folder.parent
-    here = Path(os.path.realpath(folder))
+    here, top = Path(os.path.realpath(folder)), Path(os.path.realpath(root))
     out: list[tuple[str, str]] = []
     for rel, row in walk(folder):
         if row is None:
@@ -285,18 +286,18 @@ def pointing(folder: Path | str, root: Path | str | None = None) -> list[tuple[s
         for text in _strings(body):
             if "/" not in text or len(text) > 4096 or "\n" in text or "://" in text:
                 continue
-            for cand in ((Path(text),) if text.startswith("/") else (root / text,)):
-                try:
-                    there = cand.exists()
-                except OSError:
-                    there = False
-                real = Path(os.path.realpath(cand)) if there else None
-                if real is not None and not _inside(real, here) and real != Path(os.path.realpath(root)):
-                    out.append((rel, text))
-                    break
-            else:
-                continue
-            break
+            cand = Path(text) if text.startswith("/") else root / text
+            try:
+                there = cand.exists()
+            except OSError:
+                there = False
+            # ANOTHER COLLECTION'S folder, under the same root: a place a
+            # remake of either moves or removes. Any other path that happens
+            # to exist (`/`, an engine's binary) is no data of a collection
+            real = Path(os.path.realpath(cand)) if there else None
+            if real is not None and real != top and _inside(real, top) and not _inside(real, here):
+                out.append((rel, text))
+                break
     return out
 
 
