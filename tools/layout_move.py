@@ -37,7 +37,10 @@ in its place where nothing else of the source is used through it, at the top
 of a file or inside the one function that made it (an import left unused is
 still an import to the layers check). And the two spellings
 the tables and the structural tests give a function, in a `.py` or a `.toml`
-there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`).
+there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`). And a
+shell script's line that looks for a moved name in the source's FILE — the
+deploy's check of the tree it stages, `grep -q "^def name(" "…/app/<source>.py"`
+— looks in the target's (`script_checks`).
 
 RE-RUNNABLE. Run on a tree where the move is done, it finds nothing to move.
 Run after a merge brought a moved definition back into the source (`main`
@@ -554,14 +557,28 @@ def _sibling_import(src: Module, target: Path, root: Path, alias: str) -> str:
     return f"from {'.'.join(dst_pkg)} import {base}{as_}"
 
 
-def orphans(p: Plan) -> frozenset[str]:
-    """What the TARGET binds and the source does not: the names an earlier run
-    moved. Whatever still says `<source>.name` for one of them — a test `main`
-    added since, a use a merge brought back into the source — is re-pointed
-    with the rest."""
+def orphans(p: Plan, roots: Iterable[str] = ()) -> frozenset[str]:
+    """What an earlier run moved: the closure of the row's roots in the TARGET,
+    less what the source binds. Whatever still says `<source>.name` for one of
+    them — a test `main` added since, a use a merge brought back into the
+    source — is re-pointed with the rest. A name the target was GIVEN since
+    is not one of them (the card's own `card` and `cards`, written there and
+    never the page's): the roots do not reach it, and `web.card` in the text
+    of another package's test is not this move's to rewrite — a run again
+    over the layout's branch rewrote the mover's own tests that way,
+    2026-12-19."""
     if not p.target_path.exists():
         return frozenset()
-    mine = {n for n, us in Module(p.target_path).defined().items() if any(u.kind != "import" for u in us)}
+    own = {n: us for n, us in Module(p.target_path).defined().items() if any(u.kind != "import" for u in us)}
+    mine: set[str] = set()
+    todo = [r for r in roots if r in own]
+    while todo:
+        n = todo.pop()
+        if n in mine:
+            continue
+        mine.add(n)
+        for u in own[n]:
+            todo += [d for d in (*u.defines, *sorted(u.uses)) if d in own and d not in mine]
     moved = {id(u) for u in p.moved}
     stays = {n for u in p.source.units if id(u) not in moved for n in u.defines}
     return frozenset(mine - stays)
@@ -807,6 +824,28 @@ def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[s
     return put
 
 
+def script_checks(text: str, source: str, target: str, names: Iterable[str]) -> str:
+    """A SHELL SCRIPT'S LINE that looks for a moved name in the source's file
+    looks in the target's: the deploy checks the tree it stages line by line
+    (`grep -q "^def name(" "$ROOT/src.new/app/web.py"`), and a check left on
+    the file a definition moved out of stops the deploy at its first stage
+    (tests/test_deploy_stage1_checks.py). The name is looked for BEFORE the
+    path, where a check has its pattern: a trailing comment that names a moved
+    function moves nothing."""
+    alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    if not alt:
+        return text
+    word = re.compile(rf"(?<![\w.])({alt})\b")
+    path = re.compile(rf"(?<![\w.-]){re.escape(source)}(?![\w.])")
+    out: list[str] = []
+    for line in text.splitlines(keepends=True):
+        at = path.search(line)
+        if at is not None and word.search(line, 0, at.start()):
+            line = line[:at.start()] + target + line[at.end():]
+        out.append(line)
+    return "".join(out)
+
+
 # ---- the check ------------------------------------------------------------------------------------
 
 def undefined(path: Path, text: str) -> list[str]:
@@ -849,7 +888,7 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     non-Python files that name a moved name, for a hand}. `Refused` where it
     may not be made, and where the result does not hold together."""
     p = plan(row, root)
-    names = p.names | orphans(p)
+    names = p.names | orphans(p, row["roots"])
     out: dict[str, Any] = {"says": p.says(), "moved": sorted(p.names), "replaced": [], "rewritten": [],
                            "tables": [], "statements": [p.source.path.relative_to(root).as_posix() + f":{u.node.lineno}"
                                                         for u in p.moved]}
@@ -881,6 +920,14 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
             if exact(text) != text:
                 texts[f] = exact(text)
                 out["rewritten"].append(f.relative_to(root).as_posix())
+    # a script's check of the source's file for a moved name: the target's file
+    for d in also:
+        for f in sorted((root / d).rglob("*.sh")):
+            text = f.read_text(encoding="utf-8")
+            new = script_checks(text, row["source"], row["target"], names)
+            if new != text:
+                texts[f] = new
+                out["rewritten"].append(f.relative_to(root).as_posix())
     changed = {f: text for f, text in texts.items()
                if not f.exists() or f.read_text(encoding="utf-8") != text}
     if not changed:
@@ -903,6 +950,8 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         try:
             if f.suffix == ".toml":
                 tomllib.loads(text)
+            elif f.suffix == ".sh":
+                continue                    # one path of one line changed: nothing of it to parse
             else:
                 compile(text, str(f), "exec", dont_inherit=True)
         except SyntaxError as e:

@@ -1599,6 +1599,17 @@ longer has to be last.
   (three annotations of `app/louise.py` name `Any`, never imported:
   harmless under deferred annotations) refused the move. All three fixed,
   each with its test (`tests/test_layout_move.py`, 17; the merge's, 7).
+- *What the whole suite found.* The deploy checks the tree it stages one
+  `grep -q` a line, and its check of `_profile_held` still looked in
+  `app/web.py`: a deploy of the layout would have stopped at its first
+  stage (`tests/test_deploy_stage1_checks.py`; the selections run until
+  then did not hold that test). The mover re-points such a line now — a
+  script's line that looks for a moved name in the source's FILE looks in
+  the target's. And a run again counted as moved every name the target
+  binds and the source does not, the card's own `card` among them, which
+  the page never had: it rewrote `web.card` in the toy package of the
+  mover's own tests. A run again counts what the row's roots reach in the
+  target, nothing the target was given since. Two tests more (19).
 
 **2. The card, whole, from one function.**
 

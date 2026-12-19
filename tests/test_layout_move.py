@@ -288,6 +288,21 @@ def test_what_named_a_moved_name_through_the_source_since_is_re_pointed_by_a_run
     assert "nothing to move —" in _run(tree)["says"]
 
 
+def test_what_the_target_was_given_since_is_not_a_moved_name(tree):
+    """After the move the target gains a function of its own, never the
+    source's (the card's `card`, written in app/collection_card.py). A run
+    again re-points what the roots reach, as before, and leaves alone a text
+    that says `web.<that name>`: it never meant the target's."""
+    _run(tree)
+    target = tree / "pkg" / "target.py"
+    target.write_text(target.read_text() + "\n\ndef whole(key):\n    return card(key)\n")
+    told = tree / "tests" / "test_told.py"
+    told.write_text('SAID = "a toy of another package: web.whole(1), and web.card(2)"\n')
+    again = _run(tree)
+    assert told.read_text() == 'SAID = "a toy of another package: web.whole(1), and target.card(2)"\n'
+    assert again["rewritten"] == ["tests/test_told.py"]
+
+
 def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_of_them(tree):
     """`pkg/web.py:name` (a call site, as the doors' tables and the structural
     tests list one) and `pkg.web:name` (a function to call, as the tables of
@@ -308,6 +323,36 @@ def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_
     listed.write_text('ASKED = {"pkg/web.py:card"}\n')
     again = _run(tree)
     assert again["rewritten"] == ["tests/test_listed.py"] and "target.py:card" in listed.read_text()
+
+
+def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
+    """The deploy checks the tree it stages, one `grep -q` a line, and a check
+    left on the file a definition moved out of stops it (the card's move left
+    `_profile_held` looked for in app/web.py, 2026-12-19). The line that looks
+    for a moved name in the source's file looks in the target's; a name that
+    stays, a moved name only in the line's comment, another file of that name
+    and a path alone are left as they were — and a run again finds it done."""
+    sh = tree / "pkg" / "deploy.sh"
+    lines = ['grep -q "^def card(" "$ROOT/src.new/pkg/web.py"   # the card',
+             'grep -q "^def page(" "$ROOT/src.new/pkg/web.py"   # what calls card',
+             '! grep -q "_helper = None" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "^def card(" "$ROOT/src.new/subpkg/web.py"',
+             'test -s "$ROOT/src.new/pkg/web.py"']
+    sh.write_text("\n".join(lines) + "\n")
+    got = _run(tree)
+    assert sh.read_text().splitlines() == [
+        'grep -q "^def card(" "$ROOT/src.new/pkg/target.py"   # the card',
+        lines[1],
+        '! grep -q "_helper = None" "$ROOT/src.new/pkg/target.py"',
+        lines[3], lines[4]]
+    assert "pkg/deploy.sh" in got["rewritten"]
+    for n, line in enumerate(sh.read_text().splitlines()[:2]):
+        check = line.replace('"$ROOT/src.new/', f'"{tree}/')
+        assert subprocess.run(["bash", "-c", check]).returncode == 0, line
+    assert _run(tree)["rewritten"] == []
+    # written since, by a merge: a run again re-points it
+    sh.write_text(lines[0] + "\n")
+    assert _run(tree)["rewritten"] == ["pkg/deploy.sh"] and "pkg/target.py" in sh.read_text()
 
 
 def test_a_dry_run_writes_nothing(tree):
