@@ -101,11 +101,15 @@ def test_the_busy_sampler_takes_amdsmis_figure(wsl, monkeypatch):
 
 
 def test_the_probe_imports_nothing_but_the_standard_library_and_app():
-    """LocalAI's image has Python and amdsmi, not Louise's dependencies."""
+    """LocalAI's image has Python and amdsmi, not Louise's dependencies.
+    Counted from what the probe's own imports ADD: an interpreter may load a
+    module of its distribution's before any of ours (Debian's
+    /usr/lib/python3.12/sitecustomize.py), which is not the probe's."""
     code = ("import sys; sys.modules['httpx'] = None\n"
+            "before = set(sys.modules)\n"
             "import app.gpu_probe, app.gpu_amdsmi, app.gpu_pmu\n"
             "std = sys.stdlib_module_names\n"
-            "bad = sorted({m.split('.')[0] for m, v in sys.modules.items() if v is not None}\n"
+            "bad = sorted({m.split('.')[0] for m, v in sys.modules.items() if v is not None and m not in before}\n"
             "             - set(std) - {'app'})\n"
             "print(','.join(b for b in bad if not b.startswith('_')))")
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
