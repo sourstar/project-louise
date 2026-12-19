@@ -797,9 +797,15 @@ def test_backfill_leaves_the_parts_another_peer_leads(tmp_path, monkeypatch):
     assert len(ids) >= 2
     _skipping(monkeypatch, {ids[0]})
     scope = _p2p(con)
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
-    assert picked == set(ids[1:]), "the peer's part is its to embed"
-    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, 100, c)} == set(ids[1:])
+    n = len(ids) - 1
+    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, n)]
+    assert set(picked) == set(ids[1:]), "this peer's parts first: a full round leaves the other's part"
+    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, n, c)} == set(ids[1:])
+    # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): a round this
+    # peer's parts cannot fill takes the other's part too, after its own
+    worker.reset_backfill_cursors()
+    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)]
+    assert set(picked) == set(ids) and picked[-1] == ids[0], "own parts first, then the rest"
 
 
 def test_all_local_embeds_every_part_whoever_leads_it(tmp_path, monkeypatch):
@@ -874,12 +880,17 @@ def test_the_skip_walk_reads_the_candidates_never_the_table(tmp_path, monkeypatc
                 read.append(len(rows))
                 return type("R", (), {"fetchall": lambda self_: rows})()
             return cur
-    assert worker._backfill_rows(Counting(), c, 5) == []
-    assert sum(read) == candidates, f"read {sum(read)} rows for {candidates} candidates"
+    got = worker._backfill_rows(Counting(), c, 5)
+    # the sweep read the candidates, never the table; then, this peer's order
+    # exhausted, NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): the
+    # head of the candidates, another peer's or not, one bounded page
+    assert sum(read[:-1]) == candidates, f"read {sum(read[:-1])} rows for {candidates} candidates"
+    assert len(got) == 5 and read[-1] == 5
     assert worker._lead_cursor[str(c.manifest_path)][2] is not None, "an empty sweep: idle"
     read.clear()
-    assert worker._backfill_rows(Counting(), c, 5) == [] and read == [], \
-        "inside the idle TTL an empty sweep is not repeated"
+    got = worker._backfill_rows(Counting(), c, 5)
+    assert len(got) == 5 and read == [5], \
+        "inside the idle TTL the sweep is not repeated; the card still gets work"
 
 
 def test_the_version_walk_leaves_another_peers_parts_too(tmp_path, monkeypatch):

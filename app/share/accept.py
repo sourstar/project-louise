@@ -122,7 +122,7 @@ DIGEST_RETRY_S = 15 * 60.0
 
 def newer_from_digests(root: Path, collections, node_con, *, client=None, key=None, own_key=None,
                        stop=None, now: float | None = None,
-                       log: Callable[[str], None] | None = None) -> dict[str, int]:
+                       log: Callable[[str], None] | None = None, stop_for=None) -> dict[str, int]:
     """A held collection whose live neighbour's digest lists a NEWER snapshot
     of it: that snapshot pulled from that neighbour with its chain, exactly
     as an announced one is (`newer_snapshots`); the members follow at the
@@ -138,6 +138,8 @@ def newer_from_digests(root: Path, collections, node_con, *, client=None, key=No
     for c in collections:
         if stop is not None and stop.is_set():
             break
+        if transport.switched_off(stop, stop_for, c.name):
+            continue                      # paused or frozen since the beat began (transport.stop_of)
         codex = getattr(c, "codex", None)
         if codex is None:
             continue
@@ -872,7 +874,7 @@ def listed_bundles(node_con, codex, con, *, now: float,
 
 def from_digests(collections, cons: dict, node_con, *, session_factory, root: Path, usable, stop=None,
                  now: float | None = None, log: Callable[[str], None] | None = None, key=None,
-                 own_key=None, force: bool = False) -> dict[str, int]:
+                 own_key=None, force: bool = False, stop_for=None) -> dict[str, int]:
     """Every bundle a neighbour's digest offers for a usable collection held
     here, taken in as its event would have had it taken. The digests are
     read when one arrived since the last read, or after `transport.BACKOFF_S`;
@@ -892,14 +894,17 @@ def from_digests(collections, cons: dict, node_con, *, session_factory, root: Pa
             continue
         if stop is not None and stop.is_set():
             break
+        if transport.switched_off(stop, stop_for, c.name):
+            continue                      # paused or frozen since the beat began (transport.stop_of)
+        mine = transport.stop_of(stop, stop_for, c.name)
         offered = listed_bundles(node_con, codex, cons[c.name], now=now,
                                  skip=withdraw_mod.withdrawn(root, c.name, codex),
                                  deprecated=deprecate_mod.deprecated(root, c.name, codex), nobody=_nobody_served,
                                  root=root, name=c.name)
         out["offered"] += len(offered)
         for payload, hints in offered:
-            if stop is not None and stop.is_set():
-                break
+            if mine is not None and mine.is_set():
+                break                                       # the process stops, or this collection was switched off
             bid = payload["bundle_id"]
             if _digest_backoff.get(bid, 0.0) > now:
                 out["deferred"] += 1
@@ -908,9 +913,15 @@ def from_digests(collections, cons: dict, node_con, *, session_factory, root: Pa
                 if h not in hints:
                     hints.append(h)
             try:
-                got = take(root, c.name, codex, payload, session=session_factory(), con=cons[c.name],
-                           node_con=node_con, hints=hints, stop=stop, log=log, now=now, key=key, own_key=own_key)
+                with transport.unit(stop, stop_for, c.name) as on:
+                    if not on:
+                        break                               # switched off since it was asked: nothing begun
+                    got = take(root, c.name, codex, payload, session=session_factory(), con=cons[c.name],
+                               node_con=node_con, hints=hints, stop=mine, log=log, now=now, key=key,
+                               own_key=own_key)
             except (transport.TransferAborted, transport.AcquireAborted):
+                if transport.switched_off(stop, stop_for, c.name):
+                    break                                   # this collection only: the others go on
                 return out
             except (transport.TransportError, CodexError, OSError, KeyError, ValueError) as e:
                 out["deferred"] += 1
@@ -945,7 +956,7 @@ def _current_snapshot_shards(root: Path, name: str):
 
 def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop=None,
          now: float | None = None, log: Callable[[str], None] | None = None, client=None,
-         key=None, own_key=None, frozen=frozenset()) -> dict[str, Any]:
+         key=None, own_key=None, frozen=frozenset(), stop_for=None) -> dict[str, Any]:
     """Every pending `codex`, `flag` and `snapshot` event, then every
     pending `bundle` event, acted on once: taken in for a collection held
     here and in use, left where it is not.
@@ -1004,13 +1015,24 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             # delete (drop_withdrawn, 2026-11-07); the local collection is
             # resolved there, as here, only when a row goes — it is the
             # invariant-9 gate, never asked of every collection every beat
-            got = withdraw_mod.drop_withdrawn(root, c.name, codex, cons[c.name], delete_chunks=_delete, log=log)
+            # ENTER, THEN ASK (app/at_work.py): a collection paused or retired
+            # since the beat began applies nothing more — its retirement set
+            # that and then waits for what is at work here. A FROZEN one
+            # still applies both (`transport.left`)
+            with transport.working(c.name):         # a pause waits for it (transport.wait_out)
+                if transport.left(stop_for, c.name):
+                    continue
+                got = withdraw_mod.drop_withdrawn(root, c.name, codex, cons[c.name], delete_chunks=_delete,
+                                                  log=log)
             if got["dropped"] or got["not_the_producer"]:
                 out.setdefault("withdrawn", {})[c.name] = got
             # a deprecated copy past its keep window, its current one held
             # here too, goes (operator, 2026-10-19; vectors untouched)
             from app.share import deprecate as deprecate_mod
-            gone = deprecate_mod.expire(root, c.name, codex, cons[c.name], now=now, log=log)
+            with transport.working(c.name):
+                if transport.left(stop_for, c.name):
+                    continue
+                gone = deprecate_mod.expire(root, c.name, codex, cons[c.name], now=now, log=log)
             if gone["expired"]:
                 out.setdefault("deprecated_expired", {})[c.name] = gone["expired"]
         except Exception as e:   # noqa: BLE001 — one collection, not the beat
@@ -1025,17 +1047,27 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             out["ignored"] += 1
             attest.mark_acted(node_con, ev["id"])
             continue
-        if c.name in frozen:
-            out["deferred"] += 1                    # frozen: left unacted for the unfreeze
+        if c.name in frozen or transport.switched_off(stop, stop_for, c.name):
+            # frozen: left unacted for the unfreeze. Paused or frozen SINCE
+            # the beat began (transport.stop_of): left unacted the same way
+            out["deferred"] += 1
             continue
         if not usable(c):
             out["deferred"] += 1                    # left unacted: the gate may clear
             continue
         hints = transport.hints_for(node_con, c.codex.collection_id, now=now)
         try:
-            got = take(root, c.name, c.codex, payload, session=session_factory(), con=cons[c.name],
-                       node_con=node_con, hints=hints, stop=stop, log=log, now=now, key=key, own_key=own_key)
+            with transport.unit(stop, stop_for, c.name) as on:
+                if not on:
+                    out["deferred"] += 1            # switched off since it was asked: left unacted
+                    continue
+                got = take(root, c.name, c.codex, payload, session=session_factory(), con=cons[c.name],
+                           node_con=node_con, hints=hints, stop=transport.stop_of(stop, stop_for, c.name),
+                           log=log, now=now, key=key, own_key=own_key)
         except (transport.TransferAborted, transport.AcquireAborted):
+            if transport.switched_off(stop, stop_for, c.name):
+                out["deferred"] += 1                # this collection only: left unacted, the others go on
+                continue
             break                                   # the next beat resumes from staging
         except (transport.TransportError, CodexError, OSError, KeyError, ValueError) as e:
             out["deferred"] += 1
@@ -1053,7 +1085,8 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
         try:
             got = from_digests([c for c in collections if c.name not in frozen], cons, node_con,
                                session_factory=session_factory, root=root,
-                               usable=usable, stop=stop, now=now, log=log, key=key, own_key=own_key)
+                               usable=usable, stop=stop, now=now, log=log, key=key, own_key=own_key,
+                               stop_for=stop_for)
             for k in ("accepted", "refused", "held"):
                 out[k] += got[k]
             if got["offered"]:

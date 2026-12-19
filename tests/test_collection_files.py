@@ -175,6 +175,8 @@ def test_every_cache_of_a_part_is_a_row():
 #: a collection's folder joined to one of its five by a literal:
 #: `d / "state" / …`, `"shard/codex.json"`
 _BY_HAND = re.compile(r'''/\s*["'](?:state|shard|index|lance|origin)["']|["'](?:state|shard)/[A-Za-z0-9_.\-/]+["']''')
+#: ... but a path handed to the table itself: `cf.at(folder, "state/x.json")`
+_THROUGH_THE_TABLE = re.compile(r'''\b(?:cf|collection_files)\.at\([^()]*(?:\([^()]*\)[^()]*)*\)''')
 #: 2026-12-18: 311 places in 88 modules (architecture-layout.md §3 counted 258
 #: with a looser pattern, and the same 89 modules)
 PLACES_BY_HAND, MODULES_BY_HAND = 311, 88
@@ -189,7 +191,7 @@ def test_the_places_that_join_a_collection_s_folder_by_hand_only_go_down():
     for py in sorted(APP.rglob("*.py")):
         if py.name == "collection_files.py":
             continue                       # its examples
-        n = len(_BY_HAND.findall(py.read_text(encoding="utf-8")))
+        n = len(_BY_HAND.findall(_THROUGH_THE_TABLE.sub("", py.read_text(encoding="utf-8"))))
         places, modules = places + n, modules + bool(n)
     assert places <= PLACES_BY_HAND and modules <= MODULES_BY_HAND, (
         f"{places} places in {modules} modules join a collection's folder by hand "

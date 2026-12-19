@@ -438,7 +438,7 @@ def test_a_translation_s_segments_carry_the_keep_and_its_warm_zero(monkeypatch):
     keep.reset()
     monkeypatch.setattr(config, "TRANSLATE_URL", SERVER)
     monkeypatch.setattr(config, "TRANSLATE_MODEL", "louise-translate-madlad")
-    monkeypatch.setattr(translate.httpx, "post", post)
+    monkeypatch.setattr(translate.httpc, "post", post)
     opted = {"in": False}
     monkeypatch.setattr(model_load, "context_on_demand", lambda url, model: opted["in"])
 

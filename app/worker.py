@@ -40,7 +40,7 @@ import httpx
 
 from . import (backend, catalog, chunking, collections as collections_mod, config, cpu_limit, db,
                discovery, embed_select, layers as layers_mod, parallel, embeddings,
-               encoder_timeouts, entities,
+               encoder_timeouts, entities, fetch_switches,
                fts, issues as issues_mod, lookahead, memory_yield, model_load, model_pins, origin_missing,
                resident,
                node_state,
@@ -1788,7 +1788,7 @@ _lead_cursor_lock = threading.Lock()
 _LEAD_PAGE = 512
 
 
-def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
+def _lead_walk(con, key: str, limit: int, keep, deadline: float, on_end=None) -> list:
     """The new walk when some candidates are another peer's (04 §4.5): ON
     THE SCOPE INDEX, by rowid from a cursor — the plain walk's prefix
     (in_scope, rdf_done, fts_done, embed_done=0) with `rowid>?`, so a sweep
@@ -1800,7 +1800,9 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
     again); a sweep that reaches the end having found work restarts at once
     from the top (documents below the cursor may have become candidates);
     one that found nothing waits `_BACKFILL_CURSOR_TTL_S` from its end. A
-    call stops at `deadline` and the sweep carries on at the next."""
+    call stops at `deadline` and the sweep carries on at the next. `on_end`
+    is told each time a sweep reaches the end of the candidates (the p2p job
+    batch drains the parts it found nothing in, `leading.sweep_ended`)."""
     sql = _BACKFILL_SQL.format(covered="")
     with _lead_cursor_lock:
         pos, found, idle = _lead_cursor.get(key, (-1, False, None))
@@ -1818,10 +1820,15 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
                 out.append(r)
                 if len(out) >= limit:
                     break
-        if out:
+        # a page with a few kept rows does not end the call: the round is
+        # filled to `limit` (operator, 2026-12-18: "no idle slowdowns"; one
+        # kept row in a page of 512 gave the card ONE document a round)
+        if out and (len(out) >= limit or not rows or time.monotonic() >= deadline):
             state = (int(out[0]["rid"]) - 1, True, None)
             break
         if not rows:                               # the end of the candidates
+            if on_end is not None:
+                on_end()
             if found and not restarted:
                 pos, found, restarted = -1, False, True
                 continue
@@ -1872,13 +1879,30 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                                (config.MAX_RETRIES, -1, limit)).fetchall()
         else:
             rows = _lead_walk(con, key, limit, keep,
-                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S)
+                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S,
+                              on_end=lambda: leading.sweep_ended(collection))
             if not rows:
                 # 04 §4.5 (2026-10-20): nothing left among the parts at this
                 # rank — the bounty list has no leader, so the next rank's
                 # parts are this peer's at the next round; never idle while
-                # open parts remain
-                leading.widen(collection)
+                # open parts remain; the batch drained here, the next one is
+                # walked at once (no `_BACKFILL_CURSOR_TTL_S` idle in between)
+                if leading.next_batch(collection):
+                    with _lead_cursor_lock:
+                        _lead_cursor.pop(key, None)
+            if len(rows) < limit:
+                # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18: "in
+                # p2p embedding there must be no idle slowdowns due to not
+                # having a job ready"; "The performance of local vs p2p
+                # embedding must be the same"): the round is filled from the
+                # head of the candidates, another peer's parts included — this
+                # peer's batch first, then what would otherwise leave the card
+                # waiting; a part embedded twice costs less than an idle card,
+                # and the first bundle accepted closes it
+                taken = {r["uid"] for r in rows}
+                head = con.execute(_BACKFILL_SQL.format(covered=""),
+                                   (config.MAX_RETRIES, -1, limit + len(taken))).fetchall()
+                rows = list(rows) + [r for r in head if r["uid"] not in taken][:limit - len(rows)]
         # THE VERSION WALK IS WINDOWED HERE TOO. Its prefix ends at
         # embed_done=1, which is EVERY embedded document, and `embed_version`
         # is then tested row by row — so with no archive this read the whole
@@ -1920,7 +1944,7 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                 con, ver_sql, start, end, (config.EMBED_VERSION, config.MAX_RETRIES), n, keep),
             limit - len(rows), deadline, coverage)
     if not rows and keep is not None:
-        leading.widen(collection)             # as above, the archive-bounded walk
+        leading.next_batch(collection)        # as above, the archive-bounded walk
     return rows
 
 
@@ -2935,6 +2959,75 @@ _own_pauses: dict[str, threading.Event] = {}
 def _own_pause_event(name: str) -> threading.Event:
     return _own_pauses.setdefault(name, threading.Event())
 
+
+
+def _switch_event(switch: str, name: str) -> threading.Event:
+    """A SWITCH OF app/fetch_switches.toml AS THE EVENT THIS PROCESS SETS FOR
+    IT, for collection `name`: the round loop reads the node's store once a
+    round and sets these (`_note_pause_from_state`, `_hold_locks`,
+    `_sync_frozen`, `_apply_acquire_change`), so a fetch in flight polls an
+    event and never the store. A switch with no event here is refused: one
+    added to the table must be given the event that carries it."""
+    if switch == fetch_switches.STOP:
+        return _stop
+    if switch == fetch_switches.PAUSE:
+        return _own_pause_event(name)
+    if switch == fetch_switches.GONE:
+        return _gone_event(name)
+    if switch == fetch_switches.MODE:
+        return _paused
+    if switch == fetch_switches.FREEZE:
+        return _frozen_event(name)
+    if switch == fetch_switches.ORIGIN_OFF:
+        return _acquire_off_event(name)
+    raise KeyError(f"no event carries the switch {switch!r} in this process")
+
+
+def _fetch_stop(fetcher: str, name: str, *more: threading.Event) -> "_AnyStop":
+    """THE STOP A FETCH OF COLLECTION `name` ENDS AT, COMPOSED FROM ITS ROW
+    (app/fetch_switches.toml `in_flight`, in the row's order — the first set
+    is the one `fired` names): the ONE place a fetch's stop is put together
+    (docs/notes/architecture-layout.md §5.8). Three were written by hand, and
+    each lacked a switch once — the mode (seed-only's ten hours, 2026-09-13),
+    the freeze and "do not fetch" (2026-11-26), the intake's own (2026-12-18).
+    `more`: an event that is no switch (the corpus fetch's "`[fetch]`
+    changed", which starts it again). Built at each asking: a collection
+    that runs again has fresh events (`_hold_locks`, `_gone.pop`)."""
+    events = {switch: _switch_event(switch, name) for switch in fetch_switches.in_flight(fetcher)}
+    stop = _AnyStop(*events.values(), *more)
+    stop.of = events
+    # the row's switches that say the collection is LEAVING, apart (the
+    # table's `leaves`): what a unit that begins something asks
+    leaving = [events[s] for s in fetch_switches.leaving() if s in events]
+    stop.leaves = _AnyStop(*leaving) if leaving else None
+    return stop
+
+
+def _intake_stop(name: str) -> "_AnyStop":
+    """THE STOP `name`'s INTAKE FROM PEERS ENDS AT (app/share/transport.py
+    `stop_of`): the process's, the collection's own pause, its retirement,
+    the node's mode fetching nothing and its freeze — the row of the
+    worker's own fetch without `acquire_enabled`, which is of the ORIGIN
+    alone (07 §7.8). Its `leaves` (`_fetch_stop`) is what tells a frozen
+    collection, which still applies its producers' withdrawals, from one
+    being paused or forgotten, which begins nothing
+    (app/share/transport.py `left`)."""
+    return _fetch_stop(fetch_switches.INTAKE, name)
+
+
+def _history_stop(name: str) -> "_AnyStop":
+    """THE STOP A READER'S HISTORY FETCH FOR `name` ENDS AT, between its
+    units (app/ask/history.py `fetch`): its row's — the process's, the
+    collection's own pause, its retirement and the node's mode fetching
+    nothing. Until 2026-12-18 it read the process's stop alone: a
+    collection paused, or forgotten, while a question's fetch ran had its
+    versions landed all the same — into a folder the forget had removed,
+    which the landing made again. NOT its freeze nor `acquire_enabled`:
+    whether a reader's question may fetch under either is a rule nobody
+    wrote (the row's `open` cells, asked of the operator)."""
+    return _fetch_stop(fetch_switches.HISTORY, name)
+
+
 _acquire_threads: dict[str, threading.Thread] = {}
 _acquire_done: dict[str, bool] = {}      # collection -> did it fetch anything
 #: collections whose corpus fetch the node's PAUSE stopped or refused — not
@@ -3123,12 +3216,12 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # `.part` kept and the offset committed; the unfreeze asks it again
         # ...AND SO IS ITS FILE TURNING ACQUISITION OFF (`_acquire_off_event`)
         # its own pause BEFORE the retirement it causes: `fired` names the first set
-        own_pause = _own_pause_event(collection.name)
         # ...AND ITS FILE'S `[fetch]` CHANGING (`_fetch_changed_event`): started
-        # again below, under the new values
-        stop = _AnyStop(_stop, own_pause, _gone_event(collection.name), _paused,
-                        _frozen_event(collection.name), _acquire_off_event(collection.name),
-                        _fetch_changed_event(collection.name))
+        # again below, under the new values. Composed from the fetcher's row
+        # (`_fetch_stop`), and the pause's event taken FROM the stop: the one
+        # it polls is the one `fired` is compared with
+        stop = _fetch_stop(fetch_switches.CORPUS, collection.name, _fetch_changed_event(collection.name))
+        own_pause = stop.of[fetch_switches.PAUSE]
         result = acquire_engine.run_acquisition(
             con, collection, spec, profile, stop=stop)
         fetched_any = bool(result.get("fetched"))
@@ -3498,8 +3591,7 @@ def _archive_worker(collection, reason: str) -> None:
         # STARTING one — so a shard already downloading ignored a pause.
         result = bundle_genesis_fetch.run_fetcher(
             con, collection,
-            stop=_AnyStop(_stop, _gone_event(collection.name), _paused, _frozen_event(collection.name),
-                          _acquire_off_event(collection.name)),
+            stop=_fetch_stop(fetch_switches.ARCHIVE, collection.name),
             log_state=state)
         if result.get("fetched"):
             db.log_event(con, "info", "genesis",
@@ -4458,7 +4550,7 @@ def _refresh_anchor(con, collection) -> bool:
     codex = getattr(collection, "codex", None)
     if codex is None or getattr(codex, "publication", "open") != "certified":
         return False
-    if not node_state.runs(node_state.worker_state(), node_state.FETCH):
+    if not fetch_switches.mode_fetches(node_state.worker_state()):
         return False
     from .hold import anchor as anchor_mod
     root = collections_mod.louise_root() / "collections"
@@ -5477,6 +5569,14 @@ class _AnyStop:
         #: threads; every writer stores an event that was genuinely set at
         #: the time, so the race is benign.
         self.fired: threading.Event | None = None
+        #: for a stop composed from a fetcher's row (`_fetch_stop`): the event
+        #: that stands for each switch of the row — so the fetch can tell
+        #: WHICH switch fired from the very events its stop polls
+        self.of: dict[str, threading.Event] = {}
+        #: the switches of the row that say the collection is LEAVING the
+        #: node's hands (app/fetch_switches.toml `leaves`: its pause, its
+        #: retirement), apart — without the freeze
+        self.leaves: "_AnyStop | None" = None
 
     def is_set(self) -> bool:
         for e in self._events:
@@ -5821,7 +5921,8 @@ def _history_server() -> None:
             active = [t for t in active if t.is_alive()]
             for rid, request in history_mod.take(n=history_mod.CONCURRENT - len(active)):
                 t = threading.Thread(target=history_mod.serve_one, args=(rid, request),
-                                     kwargs={"halt": _stop}, name=f"history-{rid}", daemon=True)
+                                     kwargs={"halt": _stop, "stop_for": _history_stop},
+                                     name=f"history-{rid}", daemon=True)
                 t.start()
                 active.append(t)
             if time.monotonic() - swept > 60:
@@ -6165,18 +6266,13 @@ def _run_step(con, collection, stage, row) -> bool:
                              f"{stage} deferred — not indexable, but its index entries could "
                              f"not be withdrawn yet ({type(w).__name__}: {w})", failed)
                 return False
-            # its vectors went with the withdraw, whole (`delete_book`): it is
-            # not embedded and holds no earlier version — embed_done 0, version
-            # 0, as `dev unindexable` writes (app/embed_marks.py, "NOT HELD"
-            # and "NOT DONE"); left 1 it read as embedded with nothing behind
-            # it. A declined document (-1) keeps what it was. The error keeps
-            # it out of every selection; readmission resets the marks anyway
-            con.execute(
-                "UPDATE documents SET error=?, updated_at=?, "
-                "embed_done=CASE WHEN embed_done=1 THEN 0 ELSE embed_done END, "
-                "embed_version=CASE WHEN embed_done IN (0, 1) THEN 0 ELSE embed_version END "
-                "WHERE uid=?",
-                (str(e)[:500], int(time.time()), failed))
+            # its vectors went with the withdraw, and with them what the
+            # manifest said of them: not embedded, no earlier version held, a
+            # declined document (-1) kept as it was — written by the one door
+            # (app/vector_removal.py), not here. The error keeps it out of
+            # every selection; readmission resets the marks anyway
+            con.execute("UPDATE documents SET error=?, updated_at=? WHERE uid=?",
+                        (str(e)[:500], int(time.time()), failed))
             db.log_event(con, "info", stage,
                          f"not indexable: {e}", failed)
             return True
@@ -8336,7 +8432,7 @@ def _note_pause_from_state(state: str) -> None:
     the comment at the call in `_stats_publisher`. Stopping late is the
     bug; resuming a round late is harmless, so this can only ever make the
     stop prompter, never make the node do work it was told not to."""
-    if not node_state.runs(state, node_state.FETCH):     # paused, seed-only
+    if not fetch_switches.mode_fetches(state):           # paused, seed-only
         _paused.set()
 
 
@@ -9227,7 +9323,10 @@ def run_forever():
                      kwargs={"log": lambda m: print(f"{time.strftime('%H:%M:%S')} [node info:share] {m}", flush=True),
                              # record shards promoted: a plain scan, at once (9f)
                              "on_promoted": lambda name: _request_discovery(name, "members promoted",
-                                                                            acquire=False)},
+                                                                            acquire=False),
+                             # a pause, a freeze or the mode thrown WHILE a beat runs ends
+                             # that collection's intake at its unit (2026-12-18)
+                             "stop_for": _intake_stop},
                      name="share-fetch", daemon=True).start()
     job_thread = threading.Thread(target=_job_runner, name="jobs", daemon=True)
     job_thread.start()
@@ -9300,7 +9399,7 @@ def run_forever():
             _say_profile()
             # WHAT A MODE RUNS is one table (app/node_state.py: MODE_RUNS;
             # operator, 2026-09-19), read here and by every other gate.
-            if not node_state.runs(state, node_state.FETCH):
+            if not fetch_switches.mode_fetches(state):
                 # paused, seed-only: nothing is fetched, parsed or indexed.
                 # What seed-only keeps alive — the seeder, on the stats
                 # beat — does not live in this loop, so the gating here is
@@ -9618,6 +9717,23 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     for thread in threads:
         if thread is not threading.current_thread():
             thread.join(timeout=max(0.0, deadline - time.time()))
+    # WHAT WRITES INTO IT FROM A THREAD THAT IS NOT ITS OWN (2026-12-18): the
+    # intake from peers, a reader's history fetch, its sources' refresh —
+    # one thread for every collection, so there is nothing of this
+    # collection's to join. Their stop is the events set above
+    # (`_intake_stop`, `_history_stop`) or the switch they ask before each
+    # unit, and the unit each is in is waited for here, before the lock goes
+    # (app/at_work.py: they register, THEN ask)
+    try:
+        from . import at_work
+        bound = max(0.0, deadline - time.time())
+        if not at_work.wait_out(name, bound):
+            print(f"[warn:worker] {name}: {', '.join(at_work.at(name)) or 'a unit'} is still in a unit after "
+                  f"the retirement's bound of {bound:.1f} s; it ends at that unit and takes no other",
+                  flush=True)
+    except Exception as e:   # noqa: BLE001 — the retirement goes on
+        print(f"[warn:worker] {name}: what is at work for it could not be waited for: "
+              f"{type(e).__name__}: {e}", flush=True)
     # its catalog writer too, held by path: the directory goes, and a
     # collection made again under this name would inherit a writer on
     # deleted files (`catalog.release_under`). Its text index's writers too,

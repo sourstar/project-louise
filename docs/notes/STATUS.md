@@ -20,6 +20,143 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **A COLLECTION THAT LEAVES — PAUSED, FORGOTTEN — IS WAITED FOR AND FETCHED NOTHING MORE, BY EVERY FETCHER
+  (architecture, `fetchers-heed-retirement`, on top of `fetchers-heed-switches`).** Found by filling in the
+  layout's table of which switch holds which fetch (docs/notes/architecture-layout.md §5.8, door 2): the
+  cells "retired while it ran" of two fetchers had never been measured. MEASURED here, on the code:
+  - *a deposit's sources*: a collection forgotten at the first source of a tick had its two sources still
+    due DOWNLOADED and then refused at the write ("no collection 'alice' is held"). Nothing landed; the
+    bytes moved. Now asked before each source (`sources.held`: no longer held);
+  - *history on request*: a collection forgotten after a question's versions were listed had the version
+    landed all the same, and `<root>/<name>/origin/history/…` STOOD AGAIN — the stray folder 2026-12-02's
+    forget found of the Met's fetch, through another fetcher. The request read the worker's stop alone;
+    its log line (`history._log`) and its registration (`discovery.register`) opened the collection's
+    manifest besides. Now the worker hands the request one stop per collection (`worker._history_stop`:
+    its pause, its retirement, the node's mode), asked before each version, the log and the registration.
+  ONE WAIT FOR ALL THREE. The morning's wait of a collection's retirement for the intake's unit
+  (`transport.wait_out`) is now a registry of its own, `app/at_work.py`, where the intake, a question's
+  fetch and a source's refresh each register their unit; `worker.retire_collection` waits for all of it
+  inside its bound and names what is still at work. And the order is fixed in one sentence there: ENTER,
+  THEN ASK. The retirement sets the stop and then waits; a unit that asked first and registered a moment
+  later began behind the wait's back — the morning's intake did exactly that (a check, then `working`),
+  a gap of microseconds I had left. Its fetching units now ask once at work (`transport.unit`), and its
+  two removal steps (a producer's withdrawal, a deprecated copy's expiry) are not begun for a collection
+  that is LEAVING (`transport.left`: the pause and the retirement) while a FROZEN one still applies them
+  (docs/notes/collection-freeze.md §1).
+  MY READING, stated as one: a pause or a retirement holds a question's fetch because the collection is
+  no longer the node's to write into, not because of any rule about readers. The freeze and
+  `acquire_enabled = false` are NOT read by a question's fetch, as before: that is the rule nobody wrote,
+  still the operator's (below).
+  NOT COUNTED on the node: whether either happened there. Both need a forget within a tick or within a
+  question's 90 s, of a deposit with due sources or of EUR-Lex with a history question in flight.
+- **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN
+  (architecture, `reader-routes-ask-the-terms`; found filling in the layout's fifth door, what a reader
+  is given).** Invariant 9 gates a collection's data "before it is USED — however it arrived". The search,
+  the reader, the catalogue and a plate asked; probed route by route as a guest, four siblings did not:
+  - `GET /api/ask/facets/{collection}` (and `ask facets`) gave the fields, their values and counts of a
+    collection whose terms nobody had acknowledged;
+  - `POST /api/ask/traverse` (and MCP's `louise_traverse`, the answer's tool) walked its edges;
+  - a plate asked the terms only of a collection the LOADER held (`by_name`): a copy on disk whose file
+    it refuses (no encoder, vectors not reachable — a peer copy's usual first state) was served unasked;
+  - `GET /v1/vector_stores/{id}`, `…/files` and `…/files/{file_id}` answered the store, its records' ids
+    and sizes for a store the module's own listing left out and its own search refused with 403 —
+    terms not acknowledged, quarantine, refused at start or no manifest yet (07 §7.4: a store is a
+    collection "a search may use").
+  Now the three routes that read the collections on disk ask `licensing.state_on_disk`: the Codex's
+  class and pinned terms and the acknowledgement the copy's own state records, judged by `state_for`
+  itself (one resolution, never a copy), MISSING where it cannot be read. Facets and a named walk are
+  refused with the plate's own sentence; an unnamed walk does not walk the collection, and its
+  `collections` (what was searched) does not name it. A curated store answers by its id only where
+  `query_service.withheld_reason` is silent, with the reason its search gives. NOT EXPOSED ON THE NODE
+  as far as architecture can tell: every collection held there is acknowledged, and it would take a
+  terms text that changed under an acknowledgement, or a taken copy not yet acknowledged, to show.
+  NOT DECIDED HERE, and counted in the layout's table: whether a copy in quarantine or refused at start
+  — which no search enters — may still be read at `/read`, listed by `/api/books`, faceted, walked or
+  give its plates (03 §3.6: "using it waits for the tests"). Tests: tests/test_reader_terms.py (10: the
+  judgement on disk is the loaded collection's own, a yellow copy by its own record and by no other
+  terms', unreadable is MISSING; facets by route and by command; the walk named, unnamed and asked to
+  resolve in it; a plate of a copy the loader refuses; a store by id for terms and for quarantine, with
+  the listing and the search), seven failing on the tree before.
+
+- **A READING MODEL'S ANSWER IS ITS USE (`reading-use-counted`, on `translate-pooled-client`).** A
+  `[translate] reading` model (operator, 2026-10-12: a model per source language) answered and nobody
+  counted it: `translate._touch` writes TRANSLATE_MODEL's row alone, so the keeper read a model
+  translating a reader's Latin as idle since its load and chose it first when room was wanted — the
+  describer's omission of 2026-12-15, in the one caller left. `translate_reading` now calls
+  `model_use.touch` where the answer came; a request that failed counts nothing, the warm counts nothing.
+  Not measured on the node: whether a reading model is configured there is asked of München. Found by the
+  layout work's table of model calls (door 3: `use`, one of six rules). Tests:
+  `tests/test_translate_model.py` (two new).
+
+- **THE TRANSLATOR SENDS THROUGH THE PROCESS'S CLIENT (architecture, `translate-pooled-client`).** Every
+  request of app/translate.py went out by `httpx.post`, which builds a whole client for one request and
+  throws it away — a TLS context that parses the CA bundle, for an endpoint that speaks plain HTTP on the
+  LAN. app/httpc.py was written against exactly that on 2026-09-22 (the encoders: 16 % of the worker's
+  CPU) and says "the wrong call inside a loop"; the translator never moved onto it, and its loop is a
+  question's translation, one segment a thread: the threads of a wave built their clients one behind the
+  other. Now all seven call sites are `httpc.post`, and the module names `httpx` nowhere.
+  MEASURED OFF THE NODE, the model's time MODELLED (`python -m tools.measure.client_per_request`, a
+  loopback server that answers after a set time; 4 cores, nothing else running): a client built alone
+  35 ms; 40 segments on 7 threads, each answered after 400 ms, 3,571 ms against 2,431 ms; 12 segments
+  1,475 ms against 815 ms; the process's CPU for 40 segments 6.5 s against 0.07 s. NOT MEASURED ON THE
+  NODE: its gain is the web log's `info:translate` lines and `tools/measure/translation_waits.py` over
+  the query traces, before and after — München's reading, owed. Found by filling in the layout work's
+  table of model calls (door 3: every call of a model server answers for the pooled client, among six
+  rules); the chat's client, built once an answer, is a cell of that table and not this change.
+  Tests: `tests/test_translate_t5.py` (two new: nine requests build no client; the module names no
+  `httpx`), `tests/test_measure_client_per_request.py`.
+
+- **THE SEEDER PUBLISHES AND ANNOUNCES ONLY WHAT THIS PEER GIVES (`seeder-announce-asks-the-share`, on
+  `pull-answers-ask-the-share`).** `share.seeder.sync` asked `wants_serving` (the file's share, the
+  space, the Codex's privacy, the copy's use) and not the terms: a collection shared in its file whose
+  terms this peer has not acknowledged had its torrents hashed and its key announced through the DHT —
+  one announce in the probe — while the digest named nothing of it, the live set withheld its torrents
+  and a pull answered nothing. A searcher was led to a peer that gives it nothing (04 §4.2). `sync` now
+  asks `refusal`, as the digest and the pull answers do; a collection served whose terms stop being
+  acknowledged (an acknowledgement is of a text, by its hash) is unpublished, its transfers under way
+  finishing. NOT EXPOSED ON THE NODE: its one shared collection is acknowledged. Tests:
+  `tests/share/test_pull_gate.py` (three new, failing before); tests/share, the seeding and the licence
+  gate's tests: 443 passed.
+
+- **A PULL IS ANSWERED ONLY FOR WHAT THIS PEER GIVES (`pull-answers-ask-the-share`).** A neighbour that
+  named a collection's id was given its Codex, its snapshot — the parts, their roots and every uid of its
+  delta — and the attestations held for it, where the collection's file says `share = false` and where
+  this peer never acknowledged its terms. Probe on main fd456d3: of codex, snapshot and attestations,
+  each answered in both cases (attestations where any are held). The digest names no such collection
+  (2026-12-11), the seeder serves none of it, a part patch is refused (2026-12-11): the three other pull
+  answers had been left on the Codex's own bar (`unserved`: not public, below half precision —
+  2026-12-06). 04 §4.3 says a public collection is served "unless the collection's TOML says `share =
+  false`", §4.2 that announcing what is not served is a lie; the operator, 2026-12-17: share = false
+  serves nothing. Now every pull answer asks `messages.withheld`, which is the Codex's bar and then
+  `seeder.refusal` — THE resolution of the digest and the seeder (share = true, the copy in use, the
+  terms acknowledged here) — and answers what a collection not held answers. A gate that cannot be read
+  withholds. Nothing changes for a collection the digest announces. No node of this code emits a `flag`
+  (its receiver pulls the flagger's attestations): a flagger that does not share the collection would
+  answer none.
+  Found by filling in the layout work's table of what a peer is given (door 4), which is not this change.
+  Tests: `tests/share/test_pull_gate.py` (14 new: three pulls × share off, terms not acknowledged, copy
+  not in use, no file naming it; an unreadable share; what the digest names is what a pull answers), all
+  failing on the tree before.
+
+- **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
+  `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
+  measurement, read against 07 §7.3 and the freeze note:
+  - *the intake from peers* read the mode, the pause and the freeze once a beat, and in flight only the
+    process's stop. A beat is as long as what it fetches (a first snapshot's members are hours; one beat
+    took 291 bundles in over an hour, Perugia, 2026-10-19): a collection paused or frozen meanwhile was filled to
+    the beat's end, and `node pause <c>` answered while a bundle was still being written, the intake
+    being one thread for every collection and none the retirement joins. Now each collection's intake
+    ends at its own stop, at its unit, and the retirement waits for that unit inside its bound;
+  - *a deposit's subscribed sources* read the node's mode alone: a paused or frozen deposit collection
+    was refreshed at every interval. Now read before each source.
+  MY READING, where the documents do not say it: under a freeze a source never fetched IS fetched (the
+  `source add` a person typed: "freeze governs what the node does on its own"); a refresh is not.
+  Written into docs/notes/collection-freeze.md §1 and 06 §6.7; the operator's to overrule.
+  NOT COUNTED on the node: whether either ever happened there. By the code both could.
+  STILL OPEN, a rule nobody wrote: history on request (`ask/history.serve`) obeys the mode and the pause
+  and reads neither the freeze nor `acquire_enabled = false` ("the node fetches nothing for this
+  collection from its origin"). A reader's question is not the operator's command; a question for the
+  operator, not a fix.
 - **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
   found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
   leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go

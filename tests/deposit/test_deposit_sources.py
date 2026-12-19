@@ -269,3 +269,147 @@ def test_a_node_not_running_everything_fetches_no_source(node, site, accepted, m
     assert sources.tick() == 0 and site.hits == []
     node_state.set_worker_state("running")
     assert sources.tick() == 1
+
+
+# ---- the collection's own switches (07 §7.3; 2026-12-18) -------------------
+
+def test_a_paused_collection_s_sources_wait_even_their_first_fetch_and_it_is_said_once(node, site,  # noqa: F811
+                                                                                       accepted, charged):
+    """`node pause <collection>` "runs nothing for it". Until 2026-12-18 the
+    tick read the node's mode alone: a paused deposit collection went on
+    being refreshed at every interval."""
+    from app import node_state
+    make(node, "alice")
+    sources.add("alice", f"{site.base}/page.html")
+    node_state.set_paused("alice", True, by="louise node pause alice (the operator)")
+    said: list[str] = []
+    assert sources.tick(log=said.append) == 0 and sources.tick(log=said.append) == 0
+    assert site.hits == [] and deposit.keys("alice") == []
+    assert said == ["[info:sources] alice: paused: its due sources wait for `louise node resume alice`"]
+    node_state.set_paused("alice", False)
+    assert sources.tick(log=said.append) == 1 and len(said) == 1
+    node_state.set_paused("alice", True)
+    sources.tick(now=__import__("time").time() + 3 * 3600, log=said.append)
+    assert len(said) == 2, "paused again: said again"
+
+
+def test_a_frozen_collection_is_not_refreshed_and_a_source_a_person_adds_is_still_fetched(node, site,  # noqa: F811
+                                                                                         accepted, charged):
+    """A frozen collection keeps the version it holds, and a refresh is how
+    a subscribed page's update arrives. The first fetch of a `source add`
+    is the person's own act, which a freeze does not stop (07 §7.3)."""
+    import time
+    from app import node_state
+    make(node, "alice")
+    page = f"{site.base}/page.html"
+    sources.add("alice", page, 60)
+    t0 = time.time()
+    assert sources.tick(now=t0) == 1
+    node_state.set_frozen("alice", True, by="louise node freeze alice (the operator)")
+    (site.root / "page.html").write_text("<p>Amatriciana, ora.</p>", encoding="utf-8")
+    said: list[str] = []
+    assert sources.tick(now=t0 + 61 * 60, log=said.append) == 0
+    assert "Carbonara" in deposit.show("alice", sources.source_key("alice", page))["content"]
+    assert said == ["[info:sources] alice: frozen: its sources are not refreshed until "
+                    "`louise node unfreeze alice`"]
+    sources.add("alice", f"{site.base}/a.html", 60)             # typed by a person, on a frozen collection
+    assert sources.tick(now=t0 + 62 * 60, log=said.append) == 1
+    assert len(deposit.keys("alice")) == 2
+    assert "Carbonara" in deposit.show("alice", sources.source_key("alice", page))["content"]
+    node_state.set_frozen("alice", False)
+    assert sources.tick(now=t0 + 63 * 60, log=said.append) == 1, "what the freeze held back"
+    assert "Amatriciana" in deposit.show("alice", sources.source_key("alice", page))["content"]
+
+
+@pytest.mark.parametrize("switch", ["pause", "freeze", "mode", "stop"])
+def test_a_switch_thrown_while_a_tick_runs_holds_the_sources_still_to_come(node, site, accepted,  # noqa: F811
+                                                                           charged, monkeypatch, switch):
+    """The unit is the source (07 §7.7): the one being fetched lands whole,
+    the next is not started. The switches were read once a tick, and the
+    worker's stop not at all between two sources."""
+    import time
+    from app import node_state
+    make(node, "alice")
+    for page in ("page.html", "a.html", "b.html"):
+        sources.add("alice", f"{site.base}/{page}", 60)
+    t0 = time.time()
+    assert sources.tick(now=t0) == 3
+    stop = threading.Event()
+    real, done = sources.refresh, []
+
+    def refresh(name, url, *, now=None):
+        got = real(name, url, now=now)
+        done.append(url)
+        if len(done) == 1:
+            {"pause": lambda: node_state.set_paused("alice", True),
+             "freeze": lambda: node_state.set_frozen("alice", True),
+             "mode": lambda: node_state.set_worker_state("acquire-only"),
+             "stop": stop.set}[switch]()
+        return got
+    monkeypatch.setattr(sources, "refresh", refresh)
+    assert sources.tick(now=t0 + 61 * 60, stop=stop, log=lambda m: None) == 1
+    assert len(done) == 1, "the two still to come were not started"
+
+
+def test_switches_that_cannot_be_read_fetch_nothing(node, site, accepted, charged, monkeypatch):  # noqa: F811
+    """A deferral: asked again at the next tick, never fetched on a guess."""
+    from app import node_state
+    make(node, "alice")
+    sources.add("alice", f"{site.base}/page.html")
+
+    def unreadable(*a, **k):
+        raise OSError("node.sqlite: disk I/O error")
+    readable = node_state.paused_collections
+    monkeypatch.setattr(node_state, "paused_collections", unreadable)
+    said: list[str] = []
+    assert sources.tick(log=said.append) == 0 and site.hits == []
+    assert "could not be read (OSError)" in said[0]
+    monkeypatch.setattr(node_state, "paused_collections", readable)
+    assert sources.tick(log=said.append) == 1
+
+
+def test_a_collection_forgotten_while_a_tick_runs_is_fetched_nothing_more(node, site, accepted,  # noqa: F811
+                                                                         charged, monkeypatch):
+    """Measured before the fix: the collection forgotten at its first source,
+    its two sources still due were DOWNLOADED and then refused at the write
+    ("no collection 'alice' is held") — bytes moved for a collection nobody
+    holds. Nothing landed then either, and nothing must be made again."""
+    import time
+    from app.hold import forget as forget_mod
+    make(node, "alice")
+    for page in ("page.html", "a.html", "b.html"):
+        sources.add("alice", f"{site.base}/{page}", 60)
+    t0 = time.time()
+    assert sources.tick(now=t0) == 3
+    real, done, said = sources.refresh, [], []
+
+    def refresh(name, url, *, now=None):
+        got = real(name, url, now=now)
+        done.append(url)
+        if len(done) == 1:
+            forget_mod.forget(node, "alice")
+        return got
+    monkeypatch.setattr(sources, "refresh", refresh)
+    before = len(charged)
+    assert sources.tick(now=t0 + 61 * 60, log=said.append) == 1
+    assert len(done) == 1 and len(charged) - before == 1, "the two still due moved no byte"
+    assert said == ["[info:sources] alice: no longer held here: nothing more is fetched for it"], said
+    assert not (node / "alice").exists()
+
+
+def test_a_source_being_refreshed_is_at_work_for_its_collection_and_its_switches_are_asked_then(node, site,  # noqa: F811
+                                                                                                accepted, charged,
+                                                                                                monkeypatch):
+    """ENTER, THEN ASK (app/at_work.py): a pause's retirement waits for the
+    source being fetched, and none begins behind the wait's back."""
+    from app import at_work
+    make(node, "alice")
+    sources.add("alice", f"{site.base}/page.html", 60)
+    seen, real_held, real_refresh = [], sources.held, sources.refresh
+    monkeypatch.setattr(sources, "held", lambda name, url: seen.append(("asked", at_work.at(name)))
+                        or real_held(name, url))
+    monkeypatch.setattr(sources, "refresh", lambda name, url, *, now=None:
+                        seen.append(("fetching", at_work.wait_out(name, 0.0))) or real_refresh(name, url, now=now))
+    assert sources.tick(log=lambda m: None) == 1
+    assert seen == [("asked", [sources.AT_WORK]), ("fetching", False)]
+    assert at_work.wait_out("alice", 0.0) is True

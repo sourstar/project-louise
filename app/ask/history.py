@@ -63,6 +63,10 @@ the next free connection to it; its bytes are served first by the budget
 same: the connection count, the cool-down. The node's mode is obeyed: no
 fetch where the mode runs no FETCH (paused, seed-only), and in acquire-only
 the unit lands but is registered by the next scan (PARSE does not run).
+A collection PAUSED or RETIRED while the request runs is fetched nothing
+more (`fetch`'s `stop_for`, 2026-12-18): each version is at work for its
+collection (app/at_work.py) before the collection's stop is asked, so the
+retirement waits for the one in flight and no other begins.
 Not below the free-space floor (app/disk_guard.py), and not without the
 collection's licence acknowledgement (invariant 9): refused, and said.
 
@@ -234,13 +238,18 @@ def wanted_versions(listed: list[str], held: set[str], as_of: int | None, histor
 
 def fetch(query: str, collections: Iterable, *, as_of: int | None = None, history: bool = False,
           store=None, query_lang: str | None = None, client=None, halt=None,
-          may_parse: bool = True) -> dict[str, Any]:
+          may_parse: bool = True, stop_for=None) -> dict[str, Any]:
     """THE WORKER'S: `{"facts": [...], "fetches": [...], "landed": {name:
     [unit, …]}}` for this question (the module docstring) — each version
     landed in the collection's origin. Nothing asked of the origin unless it
     names an EU act and asks for its past. `halt`: the worker's stop, asked
-    between requests."""
+    between requests. `stop_for(name)`: the collection's own stop (the
+    worker's `_history_stop`: its pause, its retirement, the node's mode),
+    asked before each version — once that version's unit is AT WORK for the
+    collection (`_off`), so a retirement waits for it and nothing begins
+    behind it."""
     import time
+    from app import at_work
     out: dict[str, Any] = {"facts": [], "fetches": [], "landed": {}}
     if not history and as_of is None:
         return out
@@ -260,6 +269,9 @@ def fetch(query: str, collections: Iterable, *, as_of: int | None = None, histor
     def over(entry: dict) -> bool:
         if halt is not None and halt.is_set():
             out["fetches"].append({**entry, "status": ERROR, "why": "the worker is stopping"})
+            return True
+        if _off(stop_for, entry["collection"]):
+            out["fetches"].append({**entry, "status": REFUSED, "why": _off_why(entry["collection"])})
             return True
         if left() <= 0:
             out["fetches"].append({**entry, "status": TIMEOUT,
@@ -306,34 +318,60 @@ def fetch(query: str, collections: Iterable, *, as_of: int | None = None, histor
                         out["fetches"].append({**entry, "status": LIMITED,
                                                "why": f"at most {LIMIT} fetches a question"})
                         continue
-                    if over(entry):
-                        continue
-                    short = _short_of_space(corpus)
-                    if short is not None:
-                        out["fetches"].append({**entry, "status": REFUSED, "why": short})
-                        continue
-                    budget -= 1
-                    dest = corpus / _rel(lang, version)
-                    stop = None
-                    bound = min(FETCH_TIMEOUT_S, left())
-                    try:
-                        with _bounded(bound) as stop, _cellar(stop, bound) as base:
-                            cellar.fetch_unit_from_tree(base, version, lang, dest, client=c)
-                    except Exception as e:   # noqa: BLE001 — said, never fatal
-                        status, why = _classify(e, bool(stop and stop.is_set()), bound)
-                        out["fetches"].append({**entry, "status": status, "why": why})
-                        continue
-                    out["landed"].setdefault(collection.name, []).append(str(dest))
-                    fact, unread = _fact(collection, want, dest, bound=max(0.0, left()), may_parse=may_parse)
-                    # NEVER SILENT: fetched and not read is said with why (2026-11-21, V5)
-                    out["fetches"].append({**entry, "status": FETCHED, "why": unread})
-                    if fact is not None:
-                        out["facts"].append(fact)
+                    # ENTER, THEN ASK (app/at_work.py): the version is at work
+                    # for its collection before the collection's stop is read
+                    with at_work.working(collection.name, AT_WORK):
+                        if over(entry):
+                            continue
+                        short = _short_of_space(corpus)
+                        if short is not None:
+                            out["fetches"].append({**entry, "status": REFUSED, "why": short})
+                            continue
+                        budget -= 1
+                        dest = corpus / _rel(lang, version)
+                        stop = None
+                        bound = min(FETCH_TIMEOUT_S, left())
+                        try:
+                            with _bounded(bound) as stop, _cellar(stop, bound) as base:
+                                cellar.fetch_unit_from_tree(base, version, lang, dest, client=c)
+                        except Exception as e:   # noqa: BLE001 — said, never fatal
+                            status, why = _classify(e, bool(stop and stop.is_set()), bound)
+                            out["fetches"].append({**entry, "status": status, "why": why})
+                            continue
+                        out["landed"].setdefault(collection.name, []).append(str(dest))
+                        fact, unread = _fact(collection, want, dest, bound=max(0.0, left()), may_parse=may_parse)
+                        # NEVER SILENT: fetched and not read is said with why (2026-11-21, V5)
+                        out["fetches"].append({**entry, "status": FETCHED, "why": unread})
+                        if fact is not None:
+                            out["facts"].append(fact)
     finally:
         if own:
             c.close()
-    _log(collections, out["fetches"])
+    # the collection's own log is written INTO it: not one that left meanwhile
+    _log(collections, out["fetches"], **({"stop_for": stop_for} if stop_for is not None else {}))
     return out
+
+
+#: what a question's fetch is, in the registry of what is at work for a collection
+AT_WORK = "a reader's history fetch"
+
+
+def _off(stop_for, name) -> bool:
+    """Collection `name` was paused or retired, or the node's mode stopped
+    fetching, since the request was taken — by the worker's word
+    (`worker._history_stop`). Without it (a caller that is not the worker,
+    a test) nothing is off."""
+    if stop_for is None or name is None:
+        return False
+    try:
+        return bool(stop_for(name).is_set())
+    except Exception:   # noqa: BLE001 — unasked: as before this was read
+        return False
+
+
+def _off_why(name) -> str:
+    return (f"{name} was paused or retired on this node, or the node's mode stopped fetching, while this "
+            f"question's fetch ran: nothing more is fetched for it")
 
 
 def eligible(collection) -> bool:
@@ -483,20 +521,26 @@ def ask(query: str, collections: Iterable, *, as_of: int | None = None, history:
     return out
 
 
-def serve(request: dict, *, halt=None, client=None, register=None) -> dict[str, Any]:
+def serve(request: dict, *, halt=None, client=None, register=None, stop_for=None) -> dict[str, Any]:
     """THE WORKER'S: one request answered — the node's mode and each
     collection's pause obeyed (the module docstring), the versions fetched
     and landed, exactly those units registered (`register(collection,
-    units)`; discovery.register by default) where the mode parses."""
-    from app import collections as collections_mod, node_state, refs
+    units)`; discovery.register by default) where the mode parses.
+    `stop_for`: `fetch`'s — a collection paused or retired while the request
+    ran is fetched nothing more, and its landed units are left to the next
+    scan."""
+    from app import at_work, collections as collections_mod, fetch_switches, node_state, refs
     names = list(request.get("collections") or [])
     entry = lambda name, status, why: {"collection": name, "act": None, "language": None,  # noqa: E731
                                        "version": None, "status": status, "why": why}
     mode = node_state.peek_worker_state()
-    if not node_state.runs(mode, node_state.FETCH):
+    if not fetch_switches.mode_fetches(mode):
         return {"facts": [], "fetches": [entry(n, REFUSED, f"the node is in {mode}: nothing is fetched")
                                          for n in names]}
-    paused = node_state.paused_collections()
+    # which switches hold a question's fetch is its row's (app/fetch_switches.toml)
+    at = fetch_switches.read(state=mode)
+    paused = {n for n in names
+              if fetch_switches.held(fetch_switches.HISTORY, n, at=at) == fetch_switches.PAUSE}
     by_name = {c.name: c for c in collections_mod.load_all()}
     fetches = [entry(n, REFUSED, f"{n} is paused on this node: nothing is fetched for it") for n in names
                if n in paused]
@@ -508,11 +552,17 @@ def serve(request: dict, *, halt=None, client=None, register=None) -> dict[str, 
         store = None
     got = fetch(str(request.get("query") or ""), serve_these, as_of=request.get("as_of"),
                 history=bool(request.get("history")), store=store, query_lang=request.get("query_lang"),
-                client=client, halt=halt, may_parse=node_state.runs(mode, node_state.PARSE))
+                client=client, halt=halt, may_parse=node_state.runs(mode, node_state.PARSE),
+                stop_for=stop_for)
     if node_state.runs(mode, node_state.PARSE):
         for name, units in got["landed"].items():
             try:
-                (register or _register)(by_name[name], [Path(u) for u in units])
+                with at_work.working(name, AT_WORK):     # enter, then ask (app/at_work.py)
+                    if _off(stop_for, name):
+                        fetches.append(entry(name, ERROR, f"fetched, registered by the next scan: "
+                                                          f"{_off_why(name)}"[:300]))
+                        continue
+                    (register or _register)(by_name[name], [Path(u) for u in units])
             except Exception as e:   # noqa: BLE001 — landed; the next scan registers it
                 fetches.append(entry(name, ERROR, f"fetched, registered by the next scan: "
                                                   f"{type(e).__name__}: {e}"[:300]))
@@ -530,10 +580,10 @@ def _register(collection, units: list[Path]) -> None:
         slice_scope.apply(con, collection)
 
 
-def serve_one(rid: str, request: dict, where: Path | None = None, *, halt=None) -> None:
+def serve_one(rid: str, request: dict, where: Path | None = None, *, halt=None, stop_for=None) -> None:
     """THE WORKER THREAD'S: serve, then answer — whatever happens, an answer."""
     try:
-        result = serve(request, halt=halt)
+        result = serve(request, halt=halt, **({"stop_for": stop_for} if stop_for is not None else {}))
     except Exception as e:   # noqa: BLE001 — the caller is told, never left waiting
         result = {"facts": [], "fetches": [{"collection": None, "act": None, "language": None,
                                             "version": None, "status": ERROR,
@@ -570,13 +620,15 @@ def _short_of_space(corpus: Path) -> str | None:
             f"{u['floor'] / disk_guard.GIB:.1f} GiB: nothing is fetched until space is freed")
 
 
-def _log(collections: Iterable, fetches: list[dict]) -> None:
+def _log(collections: Iterable, fetches: list[dict], *, stop_for=None) -> None:
     """Each fetch in its collection's event log (CLAUDE.md: every log line
-    names its collection); a log that cannot be written never fails the answer."""
+    names its collection); a log that cannot be written never fails the
+    answer. NOT INTO A COLLECTION THAT LEFT MEANWHILE (`_off`): opening the
+    manifest of a forgotten collection makes its `state/` again."""
     if not fetches:
         return
     from contextlib import closing
-    from app import db
+    from app import at_work, db
     by_name = {getattr(c, "name", None): c for c in collections}
     for f in fetches:
         c = by_name.get(f.get("collection"))
@@ -584,9 +636,12 @@ def _log(collections: Iterable, fetches: list[dict]) -> None:
             continue
         what = f"history on request: {f.get('version') or f.get('act')} ({f.get('language')}) {f['status']}"
         try:
-            with closing(db.connect(c)) as con:
-                db.log_event(con, "info" if f["status"] == FETCHED else "warn", "history",
-                             what + (f": {f['why']}" if f.get("why") else ""))
+            with at_work.working(c.name, AT_WORK):
+                if _off(stop_for, c.name):
+                    continue
+                with closing(db.connect(c)) as con:
+                    db.log_event(con, "info" if f["status"] == FETCHED else "warn", "history",
+                                 what + (f": {f['why']}" if f.get("why") else ""))
         except Exception:   # noqa: BLE001 — the answer says it; the log is the node's copy
             pass
 

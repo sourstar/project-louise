@@ -773,6 +773,353 @@ connection closed: named in the list of waits as work of this process's
 own threads, like twenty others — not a defect, and exactly what the list
 is for.
 
+### Stage 3 — the doors (§5.8), on `layout`
+
+**Door 1. A document's vectors are removed in one place:
+`app/vector_removal.py` (engines).** `remove(con, collection, uids=…,
+chunk_ids=…)`.
+
+- *What was there.* Rows were deleted from twelve places in five modules,
+  and the marks that must change with them were written in five ways: the
+  worker in a CASE of its own, `louise dev unindexable` unconditionally,
+  share's withdraw after its delete, carry and refit before theirs and
+  again after, and discovery's retraction and `hold.identity` only half
+  (`embed_done`, never the version).
+- *What changes with the rows* — the manifest says four things about a
+  document's vectors, and the door moves all four: `embed_done`,
+  `embed_version`, the rows' provenance (`chunk_verification`, which only
+  carry removed), and the text hashes where every row goes
+  (`chunk_hashes`, 06 §6.3).
+- *The order: the mark never says more than the table holds.* Invariant
+  2's "a stage marks done only after its durable commit", read for a
+  removal: (1) not embedded and the provenance gone, committed; (2) the
+  rows, under the vector write lock; (3) the table asked what is left —
+  version 0 where nothing is, and `embed_done = 0` written again, which is
+  what makes step 1 safe beside a running worker (a document it embedded
+  between 1 and 2 lost those rows in 2). Each step is repeatable; a
+  caller stopped anywhere calls again. Called with a write transaction
+  open it refuses and touches nothing.
+- *Through it now:* the not-indexable withdraw and its four callers (the
+  worker, `dev unindexable`, discovery's retraction, `hold.identity`),
+  share's withdraw of a faulty bundle, the erasure of a deposit. The worker's and the command's own copies of the marks are
+  gone.
+- *The test* (`tests/test_vector_removal.py`, 14): the order seen from a
+  second connection while the delete runs, a delete that fails, a worker
+  that embeds in between, a document whose rows span two windows; and who
+  may delete — every call of a method named `delete` in `app/` that is
+  not a web route (12, in `embeddings` and four named modules), and every
+  call of `embeddings`' three deleters from outside it (11 in six
+  modules: the door, two REPLACE sites, the deleter share hands the door,
+  and the debt).
+- *The debt, named and only going down:* `hold/carry.py` (five calls and
+  two filters of its own: reconcile, recut, drop-producer, drop-rows,
+  `vectors check --drop`) and `hold/refit.py` (one). Both already write
+  the three steps in this order; carry's first step also clears a declined
+  document's mark, which the door keeps. They move in stage 4, with the
+  verbs.
+- *Not a removal, and not through it:* a writer's delete-then-insert of
+  rows it is about to write (invariant 2); the store removed whole
+  (`forget --kinds vectors`, one function already); the queues of work.
+- *Found on `main` by building it, fixed there on a branch of its own*
+  (`withdraw-leaves-nothing`): a retired document kept the version of
+  rows it no longer held, and read as holding an older version's vectors
+  when its origin listed it again; an archive or a bundle stayed credited
+  with vectors that were gone. `layout` holds the door; `main` gets the
+  same result written into the three paths.
+
+**Door 2. Which switch holds which fetch is one table:
+`app/fetch_switches.toml`, read by `app/fetch_switches.py` (store).**
+
+- *What was there.* Six things say "not now" to a download — the process
+  stopping, the collection's pause, its retirement, the node's mode, its
+  freeze, `acquire_enabled = false` — and eight things on the node
+  download: the corpus fetch, the archive pass, the intake from peers, the
+  update by cadence, a question's history fetch, a deposit's sources (a
+  refresh, a first fetch) and a certified collection's anchor. Each of the
+  eight read the six in its own place: whether the mode fetches was asked
+  in six places, and three stops were put together by hand in the
+  worker. The same omission was made once per fetcher — a switch read
+  where a fetch STARTS and not while it RUNS (seed-only's ten hours,
+  09-13; the freeze and "do not fetch", 11-26; the update, the intake and
+  the sources, 12-18), or not read at all.
+- *The table.* Every fetcher answers for every switch twice, BEFORE it
+  starts and IN FLIGHT: 8 × 6 × 2 cells, less the two switches that only
+  end what runs (the stop, the retirement) before a start — 80 cells, each
+  stated exactly once: 58 heeded, 1 `through`, 9 `not`, 8 `reading`, 4
+  `open`. A cell is HEEDED (read through the door, or by the
+  function's own reader, whose spelling the row names) or not, with the
+  kind of reason as its first word: `through` another switch of the row,
+  `not` (a document or a measured fact says why), `reading`
+  (architecture's reading of a rule nobody wrote), `open` (nobody decided).
+- *The door.* `held(fetcher, name)` names the first thrown switch of the
+  fetcher's row, from one reading of the node's store per beat; switches
+  that cannot be read are never a yes. The worker's stop is composed from
+  the row in one function (`_fetch_stop`), in the row's order — the first
+  event set is the one named afterwards, and a pause stands before the
+  retirement it causes. Two switches are marked `leaves`: a unit that
+  BEGINS something for a collection (applying a withdrawal, registering
+  what landed) asks those two apart, so a frozen collection still applies
+  its producers' withdrawals and one being paused or forgotten begins
+  nothing.
+- *Through it now:* the corpus fetch, the archive pass, the intake and a
+  question's history fetch take their stop from their row; the intake's
+  beat, the history server and a deposit's sources ask `held`; whether the
+  mode fetches is asked in one place (one other reader is left, the
+  settle, which asks what the MODE runs and not the node). The update by
+  cadence and the anchor keep their own readers, named cell by cell.
+- *The test* (`tests/test_fetch_switches.py`, 170): every cell
+  answered once and none for a switch that does not exist; a heeded cell
+  read where its row says — the function asks with the fetcher's name, or
+  holds the spelling the row gives; the door against a real store, per
+  fetcher, phase and switch; no stop on a switch's event built outside
+  `_fetch_stop`; the mode's reader; and the cells nobody decided, pinned
+  by name, which only go down.
+- *What is not decided, counted:* 4 `open` — may a reader's question
+  fetch a past version into a FROZEN collection, or from an origin the
+  file turned OFF, before it starts and while it runs (`ask/history.serve`
+  reads neither; asked of the operator). 8 `reading`, the operator's to
+  overrule: a deposit's source never fetched is fetched once under a
+  freeze (the `source add` a person typed); the anchor is fetched under a
+  freeze (the certifier's word on the key, like a withdrawal), and its one
+  bounded fetch is not interrupted.
+- *Not in the table, each with a door of its own:* the licence
+  acknowledgement, the free-space floor, the cutoff hold, the bandwidth
+  budget. And a command a person types, which a freeze does not stop.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  Filling the cells meant measuring the ones nobody could answer.
+  `fetchers-heed-switches`: the intake from peers and a deposit's sources
+  went on under a pause or a freeze thrown while they ran. Then
+  `fetchers-heed-retirement`: a deposit collection forgotten at the first
+  source of a tick had its other due sources downloaded and refused at the
+  write (three pages fetched, two refused); a question's history fetch
+  landed its versions in a collection forgotten meanwhile and made its
+  folder again. Its fix is the second half of this door: what is at work
+  for a collection registers BEFORE it asks its stop, and the retirement
+  sets the stop and then waits for what is registered
+  (`app/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
+  wait for the operator's word; `layout` holds them with the door.
+
+**Door 3. Who calls a model server, and which rules its call keeps, is
+one table: `app/model_calls.toml`.**
+
+- *What was there.* Six rules stand between Louise and a model server,
+  each written after an incident and each one function already: the pooled
+  client, the server's gate (or the node's claim), the request's level,
+  the warm before the request, room made where the card refused, the real
+  use counted. Fourteen kinds of request are sent from ten modules, and
+  each caller put the six together by hand. The omissions came one caller
+  at a time: the reranker's tokenizer called before its warm (10-27), the
+  describer loaded with no room made (11-30), its use never counted
+  (12-15), a plain chat past all of them (12-05).
+- *The table.* A request that is the node's work answers for every rule:
+  14 rows × 6 = 84 cells — 60 kept (each where its row says, in the
+  spelling it gives), 8 `not`, 5 `reading`, 11 `open`. The
+  node's own requests to a model (a warm, a ping: 7 functions) count no
+  use. The runner's and the wrapper's management API (37 functions) is
+  listed, so that every call is somebody's.
+- *The net.* Every function of `app/` that names an HTTP client, in a
+  module the bandwidth invariant exempts as a model-server caller — 64 in
+  29 modules, found by that invariant's own detector — belongs to exactly
+  one row. A new call fails the test until someone has answered the six
+  rules for it. This is what "a model server called from one place" is
+  here: not one `send()`, which would be a rewrite of the node's hottest
+  paths for fourteen protocols and three kinds of refusal, but one place
+  where each call answers.
+- *The one rule the client keeps itself: the level.* 09 §9.12 says every
+  request to a model endpoint carries `Louise-Level`; seven kinds sent
+  none (the describer, the five of the voice path, the reranker's
+  tokenizer). The pooled client now puts on its caller's level where the
+  caller named none (`httpc._level`, httpx's own `event_hooks`), read at
+  the send in the caller's thread. Advisory, as the spec says: no answer
+  depends on it. The same hook is the standard alternative for `pool` and
+  `use`, written down in the table's head with what it would take.
+- *The test* (`tests/test_model_calls.py`, 165): the net; every
+  cell answered once; a kept rule found where its row says; a pooled row
+  sent by no client of its own; the node's own requests counting no use;
+  the level put on and a caller's own level left alone; and the undecided
+  cells pinned by name, which only go down.
+- *What is not decided, counted.* 11 `open`:
+  - **the voice path** (8 cells): a sentence spoken, a clip's voice
+    activity, its transcription, the speaker's vector and a voice drawn
+    are sent with a bound that holds the model's load ("on a model that
+    may have to load first", five times), where the operator's rule is
+    "timeouts shall not include cold start" and a cold model is loaded
+    by the request itself with no room made — the keeper preloads them
+    and a reading pins them, which is why it is rare. A clip's voice
+    activity and its transcription make no room when the card refuses
+    them, where a sentence spoken does. A voice drawn is counted as
+    nobody's use;
+  - **the chat's client** (2): built for each answer. 35 ms measured off
+    the node; once an answer, which `httpc` calls the right use, but also
+    on a question's short calls. Not moved here: 56 test stand-ins of
+    `httpx.Client` would move with it;
+  - **the translator's tokenizer** (1): its probe may be the request that
+    loads the model.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  `translate-pooled-client`: every request of the translator, each
+  segment of a question's translation on its thread, built a whole HTTP
+  client and threw it away — the cost the pooled client was written
+  against in September, which the translator never moved onto (measured
+  off the node, the model's time modelled, `tools/measure/
+  client_per_request.py`: a client alone 35 ms; 40 segments on 7 threads
+  at 400 ms an answer 3,571 ms against 2,431 ms; on the node, owed).
+  `reading-use-counted`: a reading model's answer was the model's use to
+  nobody, and the node has one configured for Latin and Greek. Both are
+  on `main` since (b90a8bb, 96661a0); `layout` holds them with the door,
+  which is why the table has 11 open cells and not 12.
+
+**Door 4. What this peer gives another, and what each way asks first, is
+one table: `app/peer_gives.toml`.**
+
+- *What was there.* "Does this peer give the collection?" is one
+  resolution already, `seeder.refusal` (the file's share, the space's
+  precision, the Codex's privacy, the copy's use, the terms acknowledged
+  here), written 2026-12-11 as "THE resolution". A collection leaves the
+  node in twelve ways — named in the digest, said in an event, seeded,
+  announced through the DHT, answered in a pull, read from the web's
+  `/.well-known/` — and each asked its own
+  part of it. The omissions came one way at a time: 12-06 (a pull served
+  any held collection), 12-11 (a part patch; the digest), 12-17 (the
+  corpus torrent).
+- *The table.* A way this peer's collection reaches another answers five
+  rules — `gives`, the member's narrowing, the freeze, the node's mode,
+  the UP budget: 10 rows × 5 = 50 cells — 23 kept, 9 `not`, 8 `reading`,
+  10 `open`. What is relayed or taken in (3 rows) is listed, so that every
+  send and every answer is somebody's.
+- *The net.* Every function of `app/` that makes a digest, an event or a
+  pull, announces or puts through the DHT, adds a torrent to the session,
+  sends to a neighbour, answers a route of the peer API or serves a
+  `/.well-known/` document — 20, found by their own calls — belongs to
+  exactly one row. (The certifier's anchor and pointer, 09 §9.11, are the
+  web's routes and a peer's reading: the walk missed them until door 5
+  listed every route.)
+- *Not one function.* A signed digest, two kinds of event, libtorrent's
+  session and its DHT, four HTTP answers: they share the question and
+  nothing else. The door is the question's one answer, asked at each; the
+  parts of it (`wants_serving`, `precision.shares`) are asked apart in six
+  places, pinned by name, a list that only goes down. The standard
+  alternative (a policy decision point: XACML, Open Policy Agent) is
+  written in the table's head with when it would pay.
+- *The test* (`tests/test_peer_gives.py`, 88): the net; the cells; a way
+  that asks whether this peer gives asks the one resolution; and THE WAYS
+  AGREE — for a collection shared, not shared, with its terms not
+  acknowledged, with its copy not in use, the digest names it, the seeder
+  publishes it, the DHT announces it and a pull answers it together or
+  not at all.
+- *What is not decided, counted.* 10 `open`:
+  - **the certifier's pointer over HTTPS** (2 cells): 09 §9.11 publishes
+    it "twice with the same bytes"; the DHT's put asks `seeder.refusal`
+    and stops for a collection with `share = false`, and the web's route
+    answers for any certified collection held, in any mode — while
+    docs/notes/collection-hide.md §4 says "to keep it from peers, untick
+    share". The anchor, beside it, keeps listing the collection's id (a
+    `reading`: what a certifier certified is said, as an attestation is);
+  - **a node whose mode does not seed** (4 cells): paused, it still sends
+    its digest naming the members its seeder stopped serving, still states
+    the benchmark that ranks it for parts, and still answers pulls, a part
+    patch included. 04 §4.5 calls serving the share AND a mode that seeds;
+  - **a bundle's event** (2): `serving` is resolved twice, by the worker
+    and by the command, and neither is the resolution (the command reads
+    the file's `share` itself and not the precision of 12-06); a `share
+    --kinds` without vectors is not asked;
+  - **the benchmark** (1): `leads` asks the share and the embed mode, not
+    the copy's use;
+  - **a frozen copy's patch** (1): not measured.
+  And one thing outside the table: a fetch gives pieces back to its swarm
+  while it runs, whatever the collection's `share`.
+- *Found on `main` by building it, fixed there on branches of their own.*
+  `pull-answers-ask-the-share`: a neighbour that named a collection's id
+  was given its Codex, its snapshot and its attestations where the file
+  says `share = false` and where the terms were never acknowledged — on
+  the node, 13 collections of 14. `seeder-announce-asks-the-share`: a
+  collection shared in its file with its terms not acknowledged had its
+  torrents hashed and its key announced through the DHT. Both are on
+  `main` since (450fbaf, 0a6f030); `layout` holds them with the door, and
+  the agreement test stands on them.
+
+**Door 5. What a reader is given of a collection, and what each way asks
+first, is one table: `app/reader_gives.toml`.**
+
+- *What was there.* "May this reader be given this collection?" is five
+  questions, four of them one function each: is it **hidden** from them
+  (`collections.hidden_from`, 07 §7.8), is it a deposit — **private**
+  (`collections.is_private`, 02 §2.9), are its **terms** acknowledged
+  (`licensing.state_for`, invariant 9), is the copy in use — **tested**
+  (`query_service.withheld_reason`, invariant 1 and 03 §3.6), is it
+  **red** (04 §4.4, 05 §5.3; no function). A reader reaches a collection
+  over HTTP in eighteen ways, through six resolvers with five subsets of
+  the five (`resolve_collections`; `load_public` with `_refuse_withheld`;
+  `resolve_seen` with `state_on_disk`; the stores' `_store`; LocalAGI's;
+  the claims' `_held` and `_withheld`). The omissions came one way at a
+  time: 09-13 (the reader page and the catalogue never asked the terms),
+  11-28 (the routes on disk never asked whether it was a deposit), 12-18
+  (below).
+- *The table.* 18 rows × 5 = 90 cells — 62 kept, 18 `not`, no `reading`,
+  10 `open`. What a search already gave and is given again (a kept
+  result, a PDF), the depositor's own routes, a reference source's fact
+  and the routes that give nothing of a collection (8 rows) are listed,
+  so that every route is somebody's.
+- *The net.* Every HTTP route the web mounts — 166 in five modules, and
+  the seven routers `app/api.py` includes, pinned — is behind the admin
+  gate (66), a peer's (2, door 4), or one of the 98 that belong to
+  exactly one row.
+- *The way there.* A cell names the function that keeps the rule, which
+  is seldom the route: each row says what its routes call (`asks`,
+  `each`) and the hops from there (`through`, a module's `alias`, a
+  router's `gate`), each held to the code, and the holder of a kept cell
+  must be one of them.
+- *Not one function — yet.* The door these converge on is
+  may(viewer, collection) → why not, and moving ninety-eight routes onto
+  it is stage 5's (thin surfaces); this table is what that move is
+  checked against. The standard alternative (a policy decision point, or
+  a framework's per-object permissions) is in the table's head with when
+  it would pay.
+- *The test* (`tests/test_reader_gives.py`, 258): the net; the cells; the
+  way there; the depositor's routes behind the deposit token or an admin;
+  the red class spelled in the seven functions it is, and a deposit told
+  in two; and THE ROUTES DO WHAT THE TABLE SAYS, both ways — thirteen
+  ways asked over HTTP as a guest, for a collection hidden, not
+  acknowledged, in quarantine: each gives it exactly where its cell is
+  not kept. A cell that claims too much fails, and so does an `open` one
+  somebody closed without moving it.
+- *What is not decided, counted.* 10 `open`:
+  - **a copy no search enters** (5 cells): in quarantine or refused at
+    start, it is left out of every search and every list of what a search
+    may use — and is still read at `/read`, listed by `/api/books`,
+    faceted, walked, and gives its plates, to whoever has its address.
+    03 §3.6 says "using it waits for the tests"; invariant 1 says "not
+    served, shared or searched". Architecture's lean: refuse through
+    `withheld_reason`, as the stores now do;
+  - **a red collection's text** (5): the machine search, a plate, a
+    store's file and a hit's picture give the origin's page in its place;
+    the Ask page, `/api/search`, chat, `/read`, the catalogue, a store's
+    search and LocalAGI's give the text. Nobody is exposed: no plugin
+    declares the class. 04 §4.4 names PubMed as red and its plugin says
+    yellow — a document and the code disagree, the operator's to settle
+    before the class is used.
+  And three things beside the table: `/api/stats` gives any reader the
+  last fifteen questions of every reader (07 §7.4 says so, and says of
+  the trace that nobody else's question is read); the routes on disk
+  answer a name nothing holds with the node's own path; `hidden` has two
+  spellings — `hidden_from` of a loaded collection, `closed_names_here`
+  of the Codexes on disk — which the test pins and stage 5 folds.
+- *Found on `main` by building it, fixed there on a branch of its own.*
+  `reader-routes-ask-the-terms` (6dc0e1a): facets, the graph walk and a
+  vector store asked by its id gave the fields, the edges, the records'
+  ids and sizes of a collection whose terms nobody had acknowledged — the
+  search, the reader page and the catalogue refused it — and a plate
+  asked the terms only of a collection the loader held. One judgement on
+  disk, `licensing.state_on_disk`, which is `state_for` itself. It waits
+  for the operator's word; `layout` holds it with the door, and the
+  behavioural test stands on it.
+
+**The whole suite on the stage 3 tree** (029c747: the five doors, with
+`main` 6dc0e1a and `fetchers-heed-retirement` 0871487 in it), 2026-12-19:
+**17,464 passed, 69 skipped, none failed, in 1 h 33 min 36 s**, one process
+on this container's four cores beside two selections. 764 tests more than
+the stage 2 tree's run, and the one test that failed there (the governor's
+loop reading the fake card's floor half written, 8e89916) is fixed.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

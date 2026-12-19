@@ -274,8 +274,8 @@ def test_a_frozen_collection_embeds_every_pending_document_itself_even_under_p2p
     monkeypatch.setattr(leading, "skip_test", lambda c, con, **k: (lambda row: True))   # all led elsewhere
     monkeypatch.setattr(leading, "widen", lambda c: None)
     monkeypatch.setattr(worker, "_lead_cursor", {})
-    assert worker._backfill_rows(con, collection, 10, mode="p2p") == [], \
-        "not frozen: every part is another peer's under p2p"
+    assert len(worker._backfill_rows(con, collection, 10, mode="p2p")) == 3, \
+        "not frozen, every part another peer's: still no idle card (operator, 2026-12-18)"
     freeze("alpha")
     rows = worker._backfill_rows(con, collection, 10, mode="p2p")
     assert len(rows) == 3, "frozen: every pending document is this node's to embed"
@@ -318,8 +318,25 @@ def test_every_fetch_stop_carries_the_freeze():
     freeze — the omission that let seed-only download for ten hours
     (2026-09-13) was a stop that did not carry the pause."""
     import inspect
-    for fn in (worker._acquire_worker, worker._archive_worker):
-        assert "_frozen_event(collection.name)" in inspect.getsource(fn), fn.__name__
+    import threading
+    from app import fetch_switches
+    for fn, fetcher in ((worker._acquire_worker, fetch_switches.CORPUS),
+                        (worker._archive_worker, fetch_switches.ARCHIVE)):
+        # its stop is composed from its row (stage 3, door 2), which heeds the freeze...
+        assert f"_fetch_stop(fetch_switches.{fetcher.upper()}, collection.name" in inspect.getsource(fn), fn.__name__
+        assert fetch_switches.FREEZE in fetch_switches.in_flight(fetcher)
+        # ...and the stop so composed fires on the collection's freeze
+        frozen = threading.Event()
+        with worker._frozen_lock:
+            worker._frozen_events["carries-the-freeze"] = frozen
+        try:
+            stop = worker._fetch_stop(fetcher, "carries-the-freeze")
+            assert not stop.is_set()
+            frozen.set()
+            assert stop.is_set() and stop.fired is frozen
+        finally:
+            with worker._frozen_lock:
+                worker._frozen_events.pop("carries-the-freeze", None)
 
 
 def test_the_main_loop_reads_the_freeze_each_round_and_catches_up():

@@ -128,6 +128,7 @@ def test_the_hot_path_reads_no_digest_within_the_rebuild_interval(monkeypatch, t
     map are read at most once a REBUILD_S."""
     from app.share import contribute, coverage as cov
     leading.reset_cache()
+    monkeypatch.setattr(leading, "BATCH_S", 0.0)          # the JOBS floor alone
     c = _codex()
     coll = SimpleNamespace(codex=c, name="gutenberg", manifest_path=tmp_path / "m.sqlite")
     reads = []
@@ -247,13 +248,17 @@ def test_the_stage_works_two_jobs_at_a_time_the_first_two_of_its_order():
     assert leading.build(c, SNAPSHOT, ranks={en1: 1, en2: 2}, me=ME, live=LIVE, order=[en1, en2], start=0) is None
 
 
-def test_widen_moves_the_window_down_the_order_and_a_changed_view_starts_again(monkeypatch, tmp_path):
-    """A round that finds nothing in its jobs (both embedded, their bundles
-    not yet accepted) admits the next JOBS of the order at once — no idle
-    round; a bundle accepted (a job done) or a digest rebuilds the view and
-    the window starts again at the head of the order."""
+def test_a_drained_batch_leaves_the_order_and_a_bundle_accepted_never_brings_it_back(monkeypatch, tmp_path):
+    """A round that finds nothing in its batch (its parts embedded here, their
+    bundles not yet accepted — a part stays open until then) drains them:
+    the next build admits the next parts of the order at once, and a view
+    rebuilt by a bundle accepted does NOT go back to the drained head (the
+    gutenberg-nemo starvation, 2026-12-18: the window reset to two parts
+    already embedded, the walk idle). The hour or a new snapshot clears the
+    drained set: every doubt embeds within the hour."""
     from app.share import contribute, coverage as cov
     leading.reset_cache()
+    monkeypatch.setattr(leading, "BATCH_S", 0.0)          # the JOBS floor alone
     c = _codex()
     coll = SimpleNamespace(codex=c, name="g", manifest_path=tmp_path / "m.sqlite")
     monkeypatch.setattr(cov, "live_peers", lambda *a, **k: LIVE)
@@ -271,22 +276,34 @@ def test_widen_moves_the_window_down_the_order_and_a_changed_view_starts_again(m
     f = leading.skip_test(coll, Con(), now=1000.0, **kw)
     assert f({"native_id": "100", "lang": "en"}) is False and f({"native_id": "600", "lang": "en"}) is False
     assert f({"native_id": "450", "lang": "fr"}) is True, "the third of the order waits"
-    assert leading.rank_limit_of(coll) == 0
-    assert leading.widen(coll) == 2 and leading.rank_limit_of(coll) == 2
+    assert leading.next_batch(coll) is True, "the batch drained: the view moves"
     f = leading.skip_test(coll, Con(), now=1001.0, **kw)
     assert f({"native_id": "100", "lang": "en"}) is True and f({"native_id": "450", "lang": "fr"}) is False
-    assert leading.widen(coll) == 2, "nothing beyond the window: no further"
-    assert leading.skip_test(coll, Con(), now=1002.0, **kw)({"native_id": "450", "lang": "fr"}) is False
-    # a bundle lands (the coverage changed): past REBUILD_S the view is rebuilt and
-    # the window starts again at the head of the order
+    # a bundle lands (the coverage changed): rebuilt, and the drained parts stay out
     fp["n"] = 1
-    f = leading.skip_test(coll, Con(), now=1002.0 + leading.REBUILD_S + 1, **kw)
-    assert leading.rank_limit_of(coll) == 0
+    f = leading.skip_test(coll, Con(), now=1001.0 + leading.REBUILD_S + 1, **kw)
+    assert f({"native_id": "100", "lang": "en"}) is True and f({"native_id": "450", "lang": "fr"}) is False
+    # the hour turns: the drained set is cleared, the head is asked again
+    fp["n"] = 2
+    f = leading.skip_test(coll, Con(), now=1000.0 + leading.WINDOW_TICK_S + 1, **kw)
     assert f({"native_id": "100", "lang": "en"}) is False and f({"native_id": "450", "lang": "fr"}) is True
-    # the view unchanged past REBUILD_S: the window stands where widen put it
-    assert leading.widen(coll) == 2
-    f = leading.skip_test(coll, Con(), now=1002.0 + 2 * (leading.REBUILD_S + 1), **kw)
-    assert leading.rank_limit_of(coll) == 2 and f({"native_id": "450", "lang": "fr"}) is False
+    leading.reset_cache()
+
+
+def test_the_batch_counts_real_tokens_the_collections_fill_not_the_bound(monkeypatch, tmp_path):
+    """A part's work is its bound (chunks × ctx) times the measured fill:
+    gutenberg-nemo's chunks average 745 tokens in a ctx of 8,191, so a batch
+    sized on the bound would be 11 times too small."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE documents (embed_done INT, chunks INT, tokens INT)")
+    con.executemany("INSERT INTO documents VALUES (1, ?, ?)", [(10, 7450)] * 5 + [(0, 0)])
+    leading.reset_cache()
+    codex = SimpleNamespace(space=SimpleNamespace(ctx=8191))
+    assert abs(leading._fill("k", con, codex, 0.0) - 745 / 8191) < 1e-9
+    con.execute("UPDATE documents SET tokens = 1")
+    assert abs(leading._fill("k", con, codex, 10.0) - 745 / 8191) < 1e-9, "read once a FILL_TTL_S"
+    assert leading._fill("k2", sqlite3.connect(":memory:"), codex, 0.0) == 1.0, "no sample: the bound"
     leading.reset_cache()
 
 
@@ -305,3 +322,51 @@ def test_a_producer_is_visibly_on_a_part_only_within_the_parts_time_at_its_rate(
     assert contribute.visibly_on(ranking, rows, tokens, me=ME, now=now) is None, "a producer not live is not on it"
     assert rendezvous.rank_of(ME, ranking) == 2 and rendezvous.rank_of(PEER, ranking) == 1
     assert rendezvous.rank_of("ed25519:" + "cc" * 32, ranking) is None
+
+
+def test_the_window_is_two_job_batches_and_a_swept_part_is_replaced_while_the_rest_embeds(monkeypatch, tmp_path):
+    """Operator, 2026-12-18: "Agree on 2 10 minutes job batches, then after
+    the first batch is done request another batch so that when one batch
+    ends you have more material to process while requesting a new batch".
+    The window admits parts of the order until their tokens reach BATCHES ×
+    BATCH_S at this peer's own benchmark, never fewer than JOBS. A sweep of
+    the walk that kept no row of an admitted part drains it: the next build
+    admits the next part of the order while the parts still holding work
+    stay — the card never waits for the whole window to empty."""
+    from app.share import contribute, coverage as cov
+    leading.reset_cache()
+    c = _codex()
+    coll = SimpleNamespace(codex=c, name="g", manifest_path=tmp_path / "m.sqlite")
+    snap = SimpleNamespace(snapshot_id="2026-09", shards=[
+        SimpleNamespace(slice="lang=en", n=i, first_id=str(i * 100), last_id=str(i * 100 + 99), tokens=1000)
+        for i in range(1, 11)])
+    sids = [_sid(c, "lang=en", i) for i in range(1, 11)]
+    monkeypatch.setattr(cov, "live_peers", lambda *a, **k: [rendezvous.Peer(ME, 1.0), rendezvous.Peer(PEER, 1.0)])
+    monkeypatch.setattr(cov, "own_benchmarks", lambda *a, **k: [])
+    monkeypatch.setattr(contribute, "work_order", lambda codex, snap, con, me, live, now: {s: 1 for s in sids})
+    monkeypatch.setattr(contribute, "job_order", lambda codex, snap, con, me, live, now: list(sids))
+    monkeypatch.setattr(leading, "BATCH_S", 2500.0)    # two batches of 2,500 tokens at 1 token/s: five parts
+    monkeypatch.setattr(leading, "BATCHES", 2)
+
+    class Con:
+        def execute(self, *a):
+            return SimpleNamespace(fetchone=lambda: (0, None))
+    kw = dict(root=tmp_path, own_key=ME, snapshot=snap, node_con=object())
+
+    def admitted(f):
+        return [i for i in range(1, 11) if not f({"native_id": str(i * 100 + 5), "lang": "en"})]
+    f = leading.skip_test(coll, Con(), now=1000.0, **kw)
+    assert admitted(f) == [1, 2, 3, 4, 5], "two batches admitted at once, not two parts"
+    assert leading.sweep_ended(coll) is False, "the first end only starts the sweep"
+    # a sweep: parts 1 and 2 are embedded here (no candidate kept), 3–5 still hold work
+    for i in (3, 4, 5):
+        assert f({"native_id": str(i * 100 + 7), "lang": "en"}) is False
+    assert leading.sweep_ended(coll) is True
+    f = leading.skip_test(coll, Con(), now=1001.0, **kw)
+    assert admitted(f) == [3, 4, 5, 6, 7], "the drained parts replaced, the rest kept"
+    # a tiny batch still admits the JOBS floor
+    monkeypatch.setattr(leading, "BATCH_S", 1.0)
+    leading.reset_cache()
+    f = leading.skip_test(coll, Con(), now=2000.0, **kw)
+    assert len(admitted(f)) == leading.JOBS
+    leading.reset_cache()

@@ -23,9 +23,11 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
+from app import at_work
 from app.acquire.spec import TransferAborted as AcquireAborted, TransportError
 from app.hold import collection as col, shard as shard_mod
 from app.share import holdings, members as mem, peers, seeder
@@ -536,31 +538,118 @@ def wants_fetching(collection) -> bool:
     return not deposit.is_deposit(codex)
 
 
+#: the collections the intake is writing into just now (a member being
+#: fetched, a bundle taken in, a withdrawal applied): units of app/at_work.py,
+#: the registry a reader's history fetch and a deposit's sources share
+INTAKE = "its intake from peers"
+_at_work = at_work._at_work
+
+
+@contextmanager
+def working(name: str) -> Iterator[None]:
+    """The intake writes into `name` for as long as this is held: a
+    collection's retirement waits for it (`wait_out`)."""
+    with at_work.working(name, INTAKE):
+        yield
+
+
+def wait_out(name: str, timeout: float) -> bool:
+    """True once nothing writes into `name` from outside its own threads;
+    False at the bound (app/at_work.py).
+
+    A COLLECTION'S PAUSE WAITS FOR ITS UNIT HERE TOO (07 §7.3: "until the
+    worker has let go of the collection's write lock, at the end of its
+    current unit"). The intake is one thread for every collection and none
+    of a collection's own, so the retirement joined nothing of it: the lock
+    was released, the pause answered, and a bundle was still being written
+    into the vectors a `hold` command then took for itself (the kind of
+    2026-10-20: twelve bundles taken into a paused, emptied collection).
+    Its stop ends it at the unit (`stop_of`); this is the wait for that."""
+    return at_work.wait_out(name, timeout)
+
+
+@contextmanager
+def unit(stop, stop_for, name: str) -> Iterator[bool]:
+    """A UNIT OF THE INTAKE THAT TAKES SOMETHING IN, for `name`: at work for
+    as long as this is held, and — asked once it IS at work — whether the
+    collection is still switched on. ENTER, THEN ASK (app/at_work.py): the
+    retirement sets the stop and then waits; a unit that asked first and
+    went to work after began behind the wait's back."""
+    with working(name):
+        yield not switched_off(stop, stop_for, name)
+
+
+def left(stop_for, name: str) -> bool:
+    """`name` is LEAVING the node's hands — paused on its own, or retired —
+    by the worker's word (`worker._intake_stop(name).leaves`). A FREEZE is
+    not this: a frozen collection still applies its producers' withdrawals
+    and its deprecated copies' expiry (docs/notes/collection-freeze.md §1),
+    which a collection being paused or forgotten must not begin."""
+    if stop_for is None:
+        return False
+    try:
+        leaves = getattr(stop_for(name), "leaves", None)
+        return leaves is not None and bool(leaves.is_set())
+    except Exception:   # noqa: BLE001 — unasked: as before this was read
+        return False
+
+
+def stop_of(stop, stop_for, name: str):
+    """THE STOP ONE COLLECTION'S INTAKE ENDS AT: the process's own, and —
+    where the worker gives them (`stop_for(name)`) — the node's mode and the
+    collection's own pause and freeze, THROWN WHILE A BEAT RUNS.
+
+    The beat reads the three once, at its start (below). A beat is as long
+    as what it fetches: the members of a first snapshot are hours, and the
+    bundles a digest offers are taken one after another. Until 2026-12-18
+    a collection paused or frozen meanwhile was filled to the end of the
+    beat: 07 §7.3 says of a freeze that "a fetch already running ends at
+    its unit", and of a pause that it runs nothing. The worker's own fetch
+    has ended so since 2026-11-26 (`worker._AnyStop`); this is the same
+    stop, handed to the intake."""
+    if stop_for is None:
+        return stop
+    try:
+        return stop_for(name)
+    except Exception:   # noqa: BLE001 — the switches unread: the process's stop still ends it
+        return stop
+
+
+def switched_off(stop, stop_for, name: str) -> bool:
+    """`name`'s intake is held by one of ITS switches, the process not
+    stopping: its work is left for the beat after the switch is lifted (a
+    deferral), and the beat goes on with the other collections."""
+    if stop_for is None or (stop is not None and stop.is_set()):
+        return False
+    mine = stop_of(stop, stop_for, name)
+    return mine is not None and mine.is_set()
+
+
 def beat(collections, cons: dict, node_con, *, worker_state: str, session_factory,
          root: Path | None = None, stop=None, now: float | None = None,
          log: Callable[[str], None] | None = None,
-         on_promoted: Callable[[str], None] | None = None) -> dict[str, Any]:
+         on_promoted: Callable[[str], None] | None = None, stop_for=None) -> dict[str, Any]:
     """One beat over every collection that wants members: skipped when the
     mode does not fetch, when the collection is in its backoff after a
-    beat nobody served, or when nothing is missing."""
-    from app import collections as collections_mod, db, licensing, node_state
+    beat nobody served, or when nothing is missing. `stop_for`: `stop_of`."""
+    from app import collections as collections_mod, db, fetch_switches, licensing
     now = time.time() if now is None else now
     out: dict[str, Any] = {}
-    if not node_state.runs(worker_state, node_state.FETCH):
+    if not fetch_switches.mode_fetches(worker_state):
         return out
     # a collection the operator paused takes nothing in — no member, no
     # bundle, no withdrawal or expiry: "runs nothing for it" (07 §7.8).
     # München, 2026-10-20: the paused, emptied gutenberg was refilled by
-    # twelve "taken again" bundles between the re-pin's carry and rename
+    # twelve "taken again" bundles between the re-pin's carry and rename.
+    # A FROZEN collection keeps the version it holds (07 §7.3 `node
+    # freeze`; docs/notes/collection-freeze.md): no member, no newer
+    # snapshot, no bundle is taken in — each a deferral, owed to the
+    # unfreeze, never an error. Both are the intake's ROW's
+    # (app/fetch_switches.toml), read in one opening of the node's store:
+    # unreadable, nothing is taken this beat
     try:
-        paused = node_state.paused_collections(node_con) if node_con is not None else node_state.paused_collections()
-        # A FROZEN collection keeps the version it holds (07 §7.3 `node
-        # freeze`; docs/notes/collection-freeze.md): no member, no newer
-        # snapshot, no bundle is taken in — each a deferral, owed to the
-        # unfreeze, never an error. Read with the pause: unreadable, nothing
-        # is taken this beat
-        frozen = node_state.frozen_collections(node_con) if node_con is not None \
-            else node_state.frozen_collections()
+        paused, frozen = fetch_switches.holding(
+            fetch_switches.INTAKE, fetch_switches.read(node_con, state=worker_state))
     except Exception:   # noqa: BLE001 — unreadable: nothing is taken this beat
         return out
     if paused:
@@ -575,6 +664,8 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
             _say_frozen(c, log)
             continue
         _frozen_said.discard(c.name)
+        if switched_off(stop, stop_for, c.name):
+            continue                      # paused or frozen since the beat began: nothing is asked for it
         if not wants_fetching(c):
             continue
         if _next_try.get(c.name, 0.0) > now:
@@ -621,11 +712,18 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
                                                          "offered": None if offered is None else len(offered)}))
         except Exception:   # noqa: BLE001 — the account is a courtesy
             pass
-        got = fetch_members(root, c.name, c.codex, slices=c.slices, kinds=c.kinds,
-                            ack_missing=ack_missing, session=session_factory(), con=con,
-                            hints=hints, stop=stop, log=log, now=now,
-                            patcher=_patcher(root, c, shard_dir, node_con, stop=stop, now=now, log=log),
-                            offered=offered)
+        mine = stop_of(stop, stop_for, c.name)
+        with unit(stop, stop_for, c.name) as on:
+            if not on:
+                continue                    # switched off since it was asked above: nothing begun
+            got = fetch_members(root, c.name, c.codex, slices=c.slices, kinds=c.kinds,
+                                ack_missing=ack_missing, session=session_factory(), con=con,
+                                hints=hints, stop=mine, log=log, now=now,
+                                patcher=_patcher(root, c, shard_dir, node_con, stop=mine, now=now, log=log),
+                                offered=offered)
+        if got.get("stopped") and switched_off(stop, stop_for, c.name) and log:
+            log(f"[{c.name}] share: paused, frozen or the node's mode changed while its members were "
+                f"being fetched: the fetch ended at its unit, staging kept; it resumes when lifted")
         nobody = any(nobody_served(e) for e in got["errors"]) or bool(
             got.get("deferred") and not got["promoted"] and not got["errors"] and not got["stopped"])
         if nobody:
@@ -647,7 +745,9 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
             # chunks over the parts that just landed, attested — a taken
             # copy otherwise sat in quarantine until someone typed `hold
             # check` (Perugia, gutenberg-book-editions, 2.5 h)
-            _attest_landed(root, c, snap, landed, log=log)
+            with working(c.name):
+                if not left(stop_for, c.name):      # paused or retired meanwhile: `hold check` attests it
+                    _attest_landed(root, c, snap, landed, log=log)
         if on_promoted is not None and landed:
             # 9f: a fetched collection reads its shards (app/plugins/shard.py),
             # and the shards that just landed wait for no six-hour interval
@@ -664,7 +764,7 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
         # its members follow at the next beat
         try:
             newer = accept.newer_from_digests(root, [c for c in collections if c.name not in frozen],
-                                              node_con, stop=stop, now=now, log=log)
+                                              node_con, stop=stop, now=now, log=log, stop_for=stop_for)
             if newer.get("pulled") or newer.get("failed"):
                 out["snapshots"] = newer
         except Exception as e:   # noqa: BLE001 — one beat, not the thread
@@ -688,7 +788,7 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
             vectored = [c for c in collections
                         if getattr(getattr(c, "codex", None), "annotates", None) is None]
             taken = accept.beat(vectored, cons, node_con, session_factory=session_factory,
-                                root=root, stop=stop, now=now, log=log, frozen=frozen)
+                                root=root, stop=stop, now=now, log=log, frozen=frozen, stop_for=stop_for)
             if any(taken.get(k) for k in ("accepted", "refused", "ignored", "held")):
                 out["bundles"] = taken
         except Exception as e:   # noqa: BLE001 — one beat, not the thread
@@ -741,9 +841,10 @@ def _attest_landed(root: Path, c, snap, landed: list, *, log: Callable[[str], No
 
 
 def loop(stop, *, beat_s: float = BEAT_S, log: Callable[[str], None] = print,
-         on_promoted: Callable[[str], None] | None = None) -> None:
+         on_promoted: Callable[[str], None] | None = None, stop_for=None) -> None:
     """The worker's fetch thread (07 §7.7: resumable per file, stoppable
-    between polls). Per-collection connections are this thread's own."""
+    between polls). Per-collection connections are this thread's own.
+    `stop_for(name)`: the stop one collection's intake ends at (`stop_of`)."""
     from app import collections as collections_mod, db, node_state
     from app.acquire import transport_torrent as tt
     cons: dict[str, Any] = {}
@@ -765,7 +866,8 @@ def loop(stop, *, beat_s: float = BEAT_S, log: Callable[[str], None] = print,
             if node_con is None:
                 node_con = node_state.connect()
             beat(collections, cons, node_con, worker_state=node_state.worker_state(node_con),
-                 session_factory=tt.get_session, stop=stop, log=log, on_promoted=on_promoted)
+                 session_factory=tt.get_session, stop=stop, log=log, on_promoted=on_promoted,
+                 stop_for=stop_for)
         except Exception as e:   # noqa: BLE001 — the thread outlives any one beat
             try:
                 log(f"[warn:share] fetch beat: {type(e).__name__}: {e}"[:400])

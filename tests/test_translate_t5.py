@@ -82,7 +82,7 @@ def _t5_server(monkeypatch, *, vocab=5000, lang_ids=None, calls=None, fail_after
             return _Resp({"choices": [{"text": "x" * 2000}]})
         return _Resp({"choices": [{"text": f" {code[2:-1]}|{seg.upper()} "}]})
 
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     mt.reset()
     return in_flight
 
@@ -114,14 +114,14 @@ def test_the_shape_is_read_off_the_server_and_cached(monkeypatch):
     assert mt.shape() == mt.SHAPE_BATCH
     mt.reset()
     # the python backend has no tokenizer route: the batch shape
-    monkeypatch.setattr(mt.httpx, "post", lambda url, json=None, timeout=None, headers=None: _Resp({"error": "unimplemented"}, 500))
+    monkeypatch.setattr(mt.httpc, "post", lambda url, json=None, timeout=None, headers=None: _Resp({"error": "unimplemented"}, 500))
     assert mt.shape() == mt.SHAPE_BATCH
     mt.reset()
     # a server that cannot be asked: the batch shape for this call, not cached
 
     def down(url, json=None, timeout=None, headers=None):
         raise httpx.ConnectError("refused")
-    monkeypatch.setattr(mt.httpx, "post", down)
+    monkeypatch.setattr(mt.httpc, "post", down)
     assert mt.shape() == mt.SHAPE_BATCH
     assert mt._shape_cache is None
 
@@ -143,7 +143,7 @@ def test_the_target_codes_are_the_models_own_tokens(monkeypatch):
 def test_each_segment_is_one_raw_prompt_sent_with_the_others(monkeypatch):
     calls = []
     in_flight = _t5_server(monkeypatch, calls=calls, concurrent=True)
-    served = mt.httpx.post
+    served = mt.httpc.post
 
     def late(url, json=None, **kw):
         # one segment reaches the server last, as under a loaded scheduler
@@ -151,7 +151,7 @@ def test_each_segment_is_one_raw_prompt_sent_with_the_others(monkeypatch):
         if json and json.get("prompt") == "<2de> short":
             time.sleep(0.1)
         return served(url, json=json, **kw)
-    monkeypatch.setattr(mt.httpx, "post", late)
+    monkeypatch.setattr(mt.httpc, "post", late)
     out = mt.translate([("The keeper lit the lamp. It burned.\n\nMorning came.", "fr"),
                         ("short", "de"), ("unknown target", "xx"), ("hello", "tl")])
     assert out[0] == "fr|THE KEEPER LIT THE LAMP. IT BURNED.\n\nfr|MORNING CAME."
@@ -230,7 +230,7 @@ def test_the_batch_shape_is_untouched(monkeypatch):
             return _Resp({"choices": [{"text": __import__("json").dumps({"languages": ["it", "fr"]})}]})
         return _Resp({"choices": [{"text": __import__("json").dumps(
             {"translations": [f"{it['to']}:{it['text']}" for it in asked["items"]]})}]})
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     mt.reset()
     assert mt.translate([("hello", "it")]) == ["it:hello"]
     assert mt.languages() == frozenset({"it", "fr"})
@@ -322,13 +322,13 @@ def test_an_expired_list_is_refreshed_behind_the_question(monkeypatch):
     assert mt.shape() == mt.SHAPE_T5 and set(CODES) <= mt.languages()
     first_scan = len([c for c in calls if c[0] == "detokenize"])
     gate = threading.Event()
-    real_post = mt.httpx.post
+    real_post = mt.httpc.post
 
     def slow(url, json=None, timeout=None, headers=None):
         if url.endswith("/v1/detokenize") or url.endswith("/v1/tokenize"):
             gate.wait(5)
         return real_post(url, json=json, timeout=timeout, headers=headers)
-    monkeypatch.setattr(mt.httpx, "post", slow)
+    monkeypatch.setattr(mt.httpc, "post", slow)
     old = time.monotonic() - 10_000
     with mt._lock:
         mt._shape_cache = (old, mt._shape_cache[1])
@@ -343,3 +343,62 @@ def test_an_expired_list_is_refreshed_behind_the_question(monkeypatch):
         time.sleep(0.02)
     assert mt._shape_cache[0] > old and mt._languages[0] > old, "refreshed behind it"
     assert len([c for c in calls if c[0] == "detokenize"]) > first_scan
+
+
+# ---- the process's client (2026-12-18) -----------------------------------------
+
+def test_a_question_s_segments_go_through_the_process_s_client_and_build_none(monkeypatch):
+    """Until 2026-12-18 every request of this module — each SEGMENT of a
+    question's translation, on its pool thread — went out by `httpx.post`,
+    which builds a whole Client for one request and throws it away: a TLS
+    context that parses the system CA bundle, for an endpoint that speaks
+    plain HTTP on the LAN. That is the cost app/httpc.py was written against
+    (the encoders', 2026-09-22: 16 % of the worker's CPU), and the
+    translator never moved onto it. Measured off the node, the model's time
+    modelled (tools/measure/client_per_request.py): 35 ms a client built
+    alone; 40 segments on 7 threads, each answered in 400 ms, 3,571 ms
+    against 2,431 ms through the pooled client — the seven threads of a
+    wave build their clients one behind the other."""
+    from app import httpc
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30286")
+    monkeypatch.setattr(config, "TRANSLATE_MODEL", "louise-translate-madlad-gguf")
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.url.path, request.headers.get("Louise-Level")))
+        if request.url.path == "/v1/tokenize":
+            return httpx.Response(200, json={"tokens": [1, 2, 3]})
+        code, _, seg = json.loads(request.content)["prompt"].partition(" ")
+        return httpx.Response(200, json={"choices": [{"text": f" {code[2:-1]}|{seg.upper()} "}]})
+
+    httpc.reset()
+    monkeypatch.setattr(httpc, "_client", httpx.Client(transport=httpx.MockTransport(handler)))
+    built = []
+    init = httpx.Client.__init__
+
+    def counting(self, *a, **kw):
+        built.append(1)
+        init(self, *a, **kw)
+    monkeypatch.setattr(httpx.Client, "__init__", counting)
+    out: list = []
+    try:
+        level = {"Louise-Level": "translate"}
+        out = [mt._t5_completion("it", f"segment {i}", 5.0, level) for i in range(8)]
+        out.append(mt._tokenize("a segment", 5.0))
+    except Exception as e:   # noqa: BLE001 — a request that left by another client: said below
+        out.append(e)
+    finally:
+        monkeypatch.undo()
+        httpc.reset()
+    assert built == [], f"{len(built)} HTTP clients were built for 9 requests: one process, one client"
+    assert out == [f"it|SEGMENT {i}" for i in range(8)] + [[1, 2, 3]]
+    assert sent == [("/v1/completions", "translate")] * 8 + [("/v1/tokenize", sent[-1][1])]
+
+
+def test_the_translator_names_no_http_client_of_its_own():
+    """Every request it makes is the pooled client's (`httpc.post`): the
+    module does not name `httpx` at all, so none can be built here again."""
+    import ast
+    tree = ast.parse(Path(mt.__file__).read_text(encoding="utf-8"))
+    named = sorted({n.lineno for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "httpx"})
+    assert named == [], f"app/translate.py names httpx at lines {named}"

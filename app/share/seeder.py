@@ -641,8 +641,9 @@ def refusal(collection, member_name: str | None = None) -> str | None:
     """Why this peer does not give `collection` — or, with `member_name`,
     that member of it — to another peer; None when it does. THE resolution
     the paths that hand a collection's content out ask: the digest (what is
-    announced, app/share/gossip.py) and the pull answer (a part patch,
-    app/share/messages.py), beside the worker's live seeding set
+    announced, app/share/gossip.py) and every pull answer (its Codex, a
+    snapshot, the attestations, a part patch: app/share/messages.py
+    `withheld`), beside the worker's live seeding set
     (app/acquire/seeding.py), so what is announced, seeded and answered
     cannot differ (04 §4.2: "announcing what you do not serve would be a
     lie"). In order: the share itself (`wants_serving`: share = true, half
@@ -745,9 +746,9 @@ def sync(collections, cons: dict, control_con, worker_state: str, *,
          session=None, port: int | None = None, peer_port: int | None = None,
          now: float | None = None, log: Callable[[str], None] | None = None) -> dict[str, Any]:
     """One beat of the worker's seeding thread, before app/acquire/seeding
-    ticks: publish the current snapshot of every collection that wants
-    serving and is not yet published at that snapshot; unpublish one that
-    stopped wanting it; announce the served keys when the mode seeds — the
+    ticks: publish the current snapshot of every collection this peer gives
+    (`refusal` is None) and is not yet published at that snapshot; unpublish
+    one it gives no longer; announce the served keys when the mode seeds — the
     collection and lineage keys with `port`, where the peer messages
     answer, and the swarm key with the swarm's (04 §4.2): three per
     snapshot, however many members it has. The annotations collections
@@ -766,10 +767,22 @@ def sync(collections, cons: dict, control_con, worker_state: str, *,
         if con is None:
             continue
         state_dir = root / c.name / "state"
-        if not wants_serving(c):
+        # `refusal`, not `wants_serving` alone (2026-12-18): a collection
+        # shared in its file whose terms this peer has not acknowledged was
+        # published here and its keys announced through the DHT, while the
+        # digest named nothing of it, the live set withheld its torrents
+        # (app/acquire/seeding.py) and a pull answered nothing — a searcher
+        # led to a peer that gives it nothing (04 §4.2: "announcing what you
+        # do not serve would be a lie"; §4.4)
+        try:
+            given = refusal(c) is None
+        except Exception:   # noqa: BLE001 — a gate that fails withholds, never serves
+            given = False
+        if not given:
             if served(con) and served(con).get("snapshot_id"):
-                # sharing switched off, or the copy left use: the transfers
-                # under way finish, nothing new starts (operator, 2026-11-01)
+                # sharing switched off, the copy left use, or its terms are no
+                # longer acknowledged here: the transfers under way finish,
+                # nothing new starts (operator, 2026-11-01)
                 unpublish(c, state_dir, con, log, graceful=True)
                 out["unpublished"].append(c.name)
             else:
