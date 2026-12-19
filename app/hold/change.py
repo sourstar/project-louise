@@ -262,7 +262,9 @@ def outside_left(root: Path, ids, *, word: str = "id_change") -> list[str]:
         left = refs.left(ids, root=root, verb=word)
     except refs.Unreadable as e:
         return [f"{e}: whether it still names the old id is not known"]
-    return [f"{refs.row(name).file} ({name}): {', '.join(got[:5])}" for name, got in left.items()]
+    return [f"{refs.row(name).file} ({name}): {', '.join(got[:5])}"
+            + (" — `louise user hides --repair` re-points them" if name == refs.HIDE_LISTS else "")
+            for name, got in left.items()]
 
 
 def outside_named(root: Path, name: str, word: str) -> list[str]:
@@ -282,7 +284,7 @@ def outside_named(root: Path, name: str, word: str) -> list[str]:
     return [f"{row} ({', '.join(got[:3])})" for row, got in left.items()]
 
 
-def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
+def under_way(root: Path, name: str, *, but: str | Iterable[str] | None = None) -> list[str]:
     """Every change of `name` begun and not finished, in words, by its own
     journal — read only. A verb that changes what a collection is asks
     before its first write and refuses on any: two changes at once are each
@@ -298,14 +300,16 @@ def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
     other: the two refits keep two journals (a refit of the layers ran over
     a weights refit left half done until this was asked), and the marker a
     refit leaves in the collections that ANNOTATE the one it changes is that
-    other collection's refit — nobody's to resume from here. An update under
+    other collection's refit — nobody's to resume from here, but that
+    refit's own, which asks of them with `but=("target",)`. An update under
     way is each verb's own rule (`state/update.json`: retired where it had
     done nothing, refused otherwise)."""
     from . import pin_run, refit, rename
     root = Path(root)
+    skip = {but} if isinstance(but, str) else set(but or ())
     marker = cf.at(root / name, f"state/{rename.MARKER}")
-    out: list[str] = [why for kind, why in refit.changes_under_way(marker.parent).items() if kind != but]
-    if but != "pin-run":
+    out: list[str] = [why for kind, why in refit.changes_under_way(marker.parent).items() if kind not in skip]
+    if "pin-run" not in skip:
         try:
             pin = pin_run.under_way(root, name)
         except Exception:   # noqa: BLE001 — a name that does not resolve has no pin under way
@@ -313,7 +317,7 @@ def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
         if pin is not None:
             out.append(f"a pinned run is under way (state/{pin_run.MARKER}: step {pin.get('step')!r}, to "
                        f"{str(pin.get('to'))[:23]}…): run `louise dev pin-run {name} --yes` again to finish it")
-    if but != "rename" and marker.is_file():
+    if "rename" not in skip and marker.is_file():
         out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
                    f"to finish it")
     return out

@@ -1506,6 +1506,10 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refuse(why)
     others_to, others_latest = {}, {}
     for o in others:
+        # it is re-targeted and given a new id of its own: a change of its own
+        # left half done there is the same unknown state
+        for busy in change.under_way(root, o):
+            refuse(f"{o}, which annotates {name}: {busy}")
         _, ocx = col.resolve(root, o)
         others_to[o] = _retargeted(ocx, old.collection_id, new.collection_id).collection_id
         osnap = _snapshot_of(root, o, ocx)
@@ -1789,19 +1793,64 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             lk.release()
 
 
+class _Journal:
+    """`state/refit.json` behind THE ONE STEP's four calls (app/hold/step.py):
+    its format is its own — a step done is `steps[<step>] = {"done": true,
+    …what it did}`. Written first by `run`, with the others' markers (the
+    first write); closed — `done`, then filed with what was set aside — by
+    the frame, once the collection is whole."""
+
+    def __init__(self, root: Path, name: str, m: dict) -> None:
+        self.root, self.name, self.m = root, name, m
+
+    def open(self) -> None:
+        _save(self.root, self.name, self.m)
+
+    def done(self, key: str) -> dict | None:
+        return self.m["steps"].get(key) or None
+
+    def mark(self, key: str, result: Any) -> None:
+        self.m["steps"][key] = {"done": True, **(result or {})}
+        _save(self.root, self.name, self.m)
+
+    def close(self) -> None:
+        self.m["done"] = True
+        _save(self.root, self.name, self.m)
+        _file_marker(self.root, self.name, self.m)
+
+
 def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: str, window: int,
            log) -> dict[str, Any]:
+    """The steps as A PLAN OF THE ONE STEP (app/hold/step.py): refused over
+    another change left half done on the collection or on one it re-targets
+    (its own journal, and the marker it left in each of those, are its to
+    resume); held at its end to what every remake is held to — what the
+    marks say is where each collection reads it — and to nothing outside the
+    folders naming an old id (`ids`). The id inside the folder is asked
+    where it is rewritten (`_sweep_apply`: `change.whole`, so a rerun does
+    the step again), not a second time at the end."""
+    from . import change, step
+    acts = _acts(root, name, old, new, m, key=key, now=now, window=window, log=log)
+    step.run(step.Plan(
+        verb="refit", said=f"refit {name}", root=root, start=(name, *m["others"]), end=(name, *m["others"]),
+        journal=_Journal(root, name, m), acts=tuple(step.Act(k, do) for k, do in acts),
+        ids=m.get("ids") or {m["from"]: m["to"]},       # a journal begun before 2026-12-19 names its own id
+        half_done=lambda n: change.under_way(root, n, but="refit" if n == name else ("target",))))
+    log(f"[refit] {name}: done — {new.collection_id[:23]}…; restart the node (`midclt call app.start "
+        f"louise-rag`): the worker cuts, indexes and embeds the {len(m['changed'])} document(s) and gates its "
+        f"run for the new space, search of {name} withheld until it passes")
+    return m
+
+
+def _acts(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: str, window: int, log):
+    """(step, what it does) in STEPS' order: each gives what the journal keeps of it."""
     from app import db, embeddings
     from . import collection as col, records as rec
-    steps, changed = m["steps"], m["changed"]
+    changed = m["changed"]
     shard = col.shard_dir_of(root, name)
     sa = shard / ASIDE / _folder(m)
 
-    def done(step: str, **info) -> None:
-        steps[step] = {"done": True, **info}
-        _save(root, name, m)
-
-    if not steps.get("reset"):
+    def reset(_d) -> dict:
         coll = rec._local_collection(root, name, old)
         _index_writers(coll, changed)
         con = db.connect(coll)
@@ -1815,18 +1864,21 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
         finally:
             con.close()
             _release_index_writers(coll)
-        done("reset", documents=len(changed))
         log(f"[refit] {name}: {len(changed)} document(s) reset: their vector rows and index entries gone, "
             f"their marks, error and retries cleared")
-    if not steps.get("codex"):
+        return {"documents": len(changed)}
+
+    def codex(_d) -> dict:
         _replace_codex(shard, old, new, sa)
         _aside(shard / "snapshots", sa / "snapshots")
-        done("codex")
         log(f"[refit] {name}: the new Codex written, {new.collection_id[:23]}…; the old one and its "
             f"snapshots set aside in {sa}")
-    if not steps.get("parts"):
-        done("parts", snapshot=_parts(root, name, new, m, sa, key=key, now=now, log=log))
-    if not steps.get("identity"):
+        return {}
+
+    def parts(_d) -> dict:
+        return {"snapshot": _parts(root, name, new, m, sa, key=key, now=now, log=log)}
+
+    def identity(_d) -> dict:
         got = rekey(root, name, old, new, key=key, now=now, rewritten=[(p["slice"], p["n"]) for p in m["parts"]],
                     latest=(m.get("latest") or {}).get("hash"), folder=_folder(m), log=log)
         if m.get("genesis_archive") is not None:
@@ -1835,27 +1887,27 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
             got["genesis_archive"] = collection_file.state_genesis(deposit.held_file(root, name),
                                                                    m["genesis_archive"])
             log(f"[refit] {name}: {got['genesis_archive']}")
-        done("identity", **got)
-    if not steps.get("others"):
+        return got
+
+    def others(_d) -> dict:
         moved = {}
         for other in m["others"]:
             moved[other] = rekey_annotations(root, other, old.collection_id, new.collection_id, key=key, now=now,
                                              latest=(m["others_latest"].get(other) or {}).get("hash"), log=log)
-        done("others", moved=moved)
-    if not steps.get("platform"):
+        return {"moved": moved}
+
+    def platform(_d) -> dict:
         # `ids`: a journal begun before 2026-12-19 names none — its own id then
-        done("platform", quarantine=_rekey_quarantine(m.get("quarantine"), log),
-             hides=_follow_hides(m.get("ids") or {m["from"]: m["to"]}, log))
-    if not steps.get("attest"):
-        done("attest", **_attest(root, name, new, [p["path"] for p in m["parts"]], key, log))
-    outside_whole(root, m.get("ids") or {m["from"]: m["to"]}, "refit")
-    m["done"] = True
-    _save(root, name, m)
-    _file_marker(root, name, m)
-    log(f"[refit] {name}: done — {new.collection_id[:23]}…; restart the node (`midclt call app.start "
-        f"louise-rag`): the worker cuts, indexes and embeds the {len(changed)} document(s) and gates its run for "
-        f"the new space, search of {name} withheld until it passes")
-    return m
+        return {"quarantine": _rekey_quarantine(m.get("quarantine"), log),
+                "hides": _follow_hides(m.get("ids") or {m["from"]: m["to"]}, log)}
+
+    def attest(_d) -> dict:
+        return _attest(root, name, new, [p["path"] for p in m["parts"]], key, log)
+
+    acts = (("reset", reset), ("codex", codex), ("parts", parts), ("identity", identity), ("others", others),
+            ("platform", platform), ("attest", attest))
+    assert tuple(k for k, _ in acts) == STEPS
+    return acts
 
 
 def outside_whole(root: Path, ids: dict[str, str], tag: str) -> None:

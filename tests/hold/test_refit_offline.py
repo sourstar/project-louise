@@ -593,7 +593,7 @@ def test_a_refit_that_forgets_what_names_the_id_outside_ends_in_words_and_a_reru
     monkeypatch.setattr(refs, "follow", lambda ids, **kw: {})
     assert _refit(root, *FIT) == 2
     err = capsys.readouterr().err
-    assert "outside the collection's folder the old id is still named" in err
+    assert "refit gb: every act is done, and outside the collections' folders the old id is still named" in err
     assert "users.toml (hide lists): bea" in err
     m = json.loads((root / NAME / "state" / refit_mod.MARKER).read_text())
     assert not m.get("done") and m["steps"]["attest"]["done"], "every step done, the journal kept"
