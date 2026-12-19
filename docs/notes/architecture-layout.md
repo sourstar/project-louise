@@ -1609,7 +1609,12 @@ longer has to be last.
   binds and the source does not, the card's own `card` among them, which
   the page never had: it rewrote `web.card` in the toy package of the
   mover's own tests. A run again counts what the row's roots reach in the
-  target, nothing the target was given since. Two tests more (19).
+  target, nothing the target was given since. Two tests more (19). And
+  `app/hold/held_file.py` read the node's root, as the command module it
+  came from may and the hold layer may not start to (§5.4,
+  `tests/test_loader_root.py`): the one function that did now asks
+  `deposit.held_file`, the same rule, already written in that layer — two
+  copies of it before, one now.
 
 **2. The card, whole, from one function.**
 

@@ -276,9 +276,10 @@ def _inherited_reranker(codex) -> str:
 
 def _held_file(root, name: str) -> Path:
     """Where `name`'s collection file is (07 §7.8): `<root>/<name>.toml`, or
-    the node's CONFIG_DIR for a collection in the node's own root."""
-    from app import collections as collections_mod
-    node_root = collections_mod.louise_root() / "collections"
-    return (collections_mod.config_toml_path(name)
-            if Path(root).resolve() == node_root.resolve()
-            else Path(root) / f"{name}.toml")
+    the node's CONFIG_DIR for a collection in the node's own root. ONE rule,
+    written once (`deposit.held_file`): this module came down from the
+    command tree, where reading the node's root was its business, and below
+    the node layer no module starts reading it (architecture-layout.md §5.4,
+    tests/test_loader_root.py)."""
+    from app.hold import deposit
+    return deposit.held_file(Path(root), name)
