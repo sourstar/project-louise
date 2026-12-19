@@ -426,6 +426,49 @@ class NoManifest(FileNotFoundError):
     wrong with it."""
 
 
+class FolderGone(NoManifest):
+    """A COLLECTION'S FOLDER IS MADE BY ITS MAKER, NEVER BY A CONNECTION
+    (07 §7.7). `connect` makes a missing manifest — and `state/`, `index/`
+    — INSIDE a collection's folder; where the folder itself is not there the
+    collection was forgotten or renamed, or is not made yet, and whoever
+    asks is a unit that outran it: a maintainer in the middle of its cycle,
+    a re-check, a fetch asked again. Raised then, with nothing made. Before,
+    `mkdir(parents=True)` made `<root>/<name>/state/` again with an empty
+    manifest in it: a folder by a name no file holds, which the next
+    `create` or `rename` to that name finds in its way (the run check's look
+    after a forget, 2026-12-18; the wake of a renamed annotations
+    collection, 2026-12-19). A deferral, as `NoManifest` is: nothing wrong
+    with the collection, nothing to write an error on."""
+
+
+def collection_folder(collection) -> Path | None:
+    """`<root>/<name>`, for a collection laid out as 07 §7.8 says — its
+    manifest at `<root>/<name>/state/…` — else None (a manifest somewhere
+    of its own: the folders above it are whoever's they are, and made as
+    they always were)."""
+    state = Path(collection.manifest_path).parent
+    return state.parent if state.name == "state" else None
+
+
+def _make_under(folder: Path, path: Path, name: str) -> None:
+    """`path` made with what lies between it and `folder` — one `mkdir` a
+    level, none with `parents`, so that a folder that goes meanwhile is
+    found gone by the system call itself and never made again."""
+    try:
+        rel = path.relative_to(folder)
+    except ValueError:                       # kept elsewhere (the fast drive): its own place
+        path.mkdir(parents=True, exist_ok=True)
+        return
+    at = folder
+    for part in rel.parts:
+        at = at / part
+        try:
+            at.mkdir(exist_ok=True)
+        except FileNotFoundError:
+            raise FolderGone(f"{name}: its folder {folder} is not there — forgotten, renamed, or not "
+                             f"made yet; a connection makes no collection's folder") from None
+
+
 #: whether `connect` MAKES a missing manifest in this process (below)
 _MAKES_MANIFESTS = True
 
@@ -558,8 +601,17 @@ def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:
         # before any directory is made: nothing of hers is this process's
         raise NoManifest(f"{collection.name}: no manifest yet — being made (a sister's make carries one "
                          f"in) or not yet held by the worker; nothing to read until it is")
-    collection.manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    collection.fts_dir.mkdir(parents=True, exist_ok=True)
+    folder = collection_folder(collection)
+    if folder is None:
+        collection.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        collection.fts_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        # its folder is its maker's to make (`FolderGone`): asked before anything is made
+        if not folder.is_dir():
+            raise FolderGone(f"{collection.name}: its folder {folder} is not there — forgotten, renamed, "
+                             f"or not made yet; a connection makes no collection's folder")
+        _make_under(folder, Path(collection.manifest_path).parent, collection.name)
+        _make_under(folder, Path(collection.fts_dir), collection.name)
     # a table in the build area that cannot be reached is refused, never
     # replaced by a new empty one (app/vector_place.py)
     from . import vector_place

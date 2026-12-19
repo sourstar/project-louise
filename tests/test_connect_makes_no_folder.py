@@ -1,0 +1,76 @@
+"""A COLLECTION'S FOLDER IS MADE BY ITS MAKER, NEVER BY A CONNECTION
+(07 §7.7; app/db.py `FolderGone`). `db.connect` makes a missing manifest,
+and `state/` and `index/`, inside a collection's folder. Where the folder
+itself is gone — forgotten, renamed — whoever connects is a unit that outran
+the collection, and before this it made `<root>/<name>/state/` again with an
+empty manifest in it: a folder by a name no file holds."""
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from app import collections as collections_mod
+from app import db
+
+
+def _collection(folder: Path):
+    return replace(collections_mod.default_collection(), name=folder.name,
+                   manifest_path=folder / "state" / "manifest.sqlite", fts_dir=folder / "index",
+                   lance_dir=folder / "lance" / "chunks.lance")
+
+
+def test_a_connection_makes_the_manifest_inside_a_collection_s_folder(tmp_path):
+    folder = tmp_path / "collections" / "toy"
+    folder.mkdir(parents=True)                      # its maker made it: a Codex lies there
+    con = db.connect(_collection(folder))
+    try:
+        con.execute("SELECT COUNT(*) FROM documents").fetchone()
+    finally:
+        con.close()
+    assert (folder / "state" / "manifest.sqlite").is_file() and (folder / "index").is_dir()
+
+
+def test_a_connection_does_not_make_a_collection_s_folder(tmp_path):
+    """Forgotten or renamed since the caller read the list: nothing is made,
+    and the refusal is a deferral — the manifest that is not there, not an
+    error of the collection."""
+    root = tmp_path / "collections"
+    root.mkdir()
+    with pytest.raises(db.FolderGone) as e:
+        db.connect(_collection(root / "toy"))
+    assert isinstance(e.value, db.NoManifest) and "toy" in str(e.value)
+    assert list(root.iterdir()) == [], "no folder by the name, no state/, no empty manifest"
+
+
+def test_a_folder_that_goes_while_it_is_being_filled_is_not_made_again(tmp_path):
+    """Between the look and the first `mkdir` a forget may end: each level
+    is made by one system call with no `parents`, so the folder is found
+    gone by the call itself."""
+    root = tmp_path / "collections"
+    root.mkdir()
+    with pytest.raises(db.FolderGone):
+        db._make_under(root / "toy", root / "toy" / "index" / "fts", "toy")
+    assert list(root.iterdir()) == []
+
+
+def test_a_manifest_laid_out_elsewhere_is_made_with_its_folders_as_before(tmp_path):
+    """Not 07 §7.8's layout (a manifest file of its own somewhere): the
+    folders above it are made as they always were."""
+    c = replace(collections_mod.default_collection(), name="flat",
+                manifest_path=tmp_path / "a" / "b" / "manifest.db", fts_dir=tmp_path / "a" / "fts",
+                lance_dir=tmp_path / "a" / "lance" / "chunks.lance")
+    assert db.collection_folder(c) is None
+    db.connect(c).close()
+    assert (tmp_path / "a" / "b" / "manifest.db").is_file()
+
+
+def test_what_is_kept_outside_the_folder_is_made_where_it_is(tmp_path):
+    """A text index kept on the fast drive is not under the collection's
+    folder: made with its parents, as before."""
+    folder = tmp_path / "collections" / "toy"
+    folder.mkdir(parents=True)
+    c = replace(_collection(folder), fts_dir=tmp_path / "fast" / "toy" / "index")
+    db.connect(c).close()
+    assert (tmp_path / "fast" / "toy" / "index").is_dir()
