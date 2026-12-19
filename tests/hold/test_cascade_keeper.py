@@ -517,6 +517,69 @@ def test_a_wakes_record_is_written_only_into_a_folder_that_is_there(node):
     assert woken(node)["state"] == "waiting"
 
 
+# ---- one writer per collection (07 §7.7): the wake is the node running it ---------------------
+
+def test_a_wake_runs_under_its_collections_write_lock(node):
+    """07 §7.7: "The node holds it for every collection it runs, for as long
+    as it runs it." A wake wrote an annotations collection for minutes under
+    no lock: a rename, a forget or an update by hand ran under it (the node,
+    2026-11-19: the stray `gutenberg-book-editions.next`)."""
+    from app.hold import lock as lock_mod
+    publish(node, "2026-09")
+    state = lock_mod.state_dir(node.root, NAME)
+    seen = []
+
+    def looked(root, name, method, deltas, stop=None):
+        seen.append(lock_mod.holder(lock_mod.state_dir(root, name)))
+        with pytest.raises(lock_mod.Held, match="annotations wake"):
+            lock_mod.take(lock_mod.state_dir(root, name), name, "hold collection rename", exit_code=2)
+        return am.derive_from_delta(root, name, method, deltas, stop=stop, log=node.lines.append)
+    (got,) = keep(node, run=looked)
+    assert got["against"] == {"pubmed": "2026-09"}
+    assert seen and seen[0] and "annotations wake" in seen[0]["what"], seen
+    assert lock_mod.holder(state) is None, "given back when the run ends"
+
+
+def test_a_wake_that_fails_gives_the_lock_back(node):
+    from app.hold import lock as lock_mod
+    publish(node, "2026-09")
+
+    def fails(*a, **k):
+        raise RuntimeError("no")
+    assert keep(node, run=fails) == []
+    assert woken(node)["state"] == "failed"
+    assert lock_mod.holder(lock_mod.state_dir(node.root, NAME)) is None
+
+
+def test_a_wake_waits_for_another_writer_and_says_so_once(node):
+    """A deferral, never a failure: nothing is written of a run not begun."""
+    from app.hold import lock as lock_mod
+    publish(node, "2026-09")
+    before = woken(node)
+    with lock_mod.take(lock_mod.state_dir(node.root, NAME), NAME, "hold annotations update"):
+        assert keep(node) == [] and keep(node) == [] and node.ran == []
+        assert woken(node) == before and node.failed == {}
+    said = [m for m in node.lines if "its wake waits" in m]
+    assert len(said) == 1 and "hold annotations update" in said[0], node.lines
+    (got,) = keep(node)
+    assert got["against"] == {"pubmed": "2026-09"} and woken(node)["tries"] == 1
+
+
+@pytest.mark.parametrize("words", [["update", NAME], ["derive", B]], ids=["update", "derive"])
+def test_an_update_or_a_derivation_by_hand_takes_the_lock_or_exits_3_naming_the_holder(node, capsys, words):
+    from app import louise
+    from app.hold import lock as lock_mod
+    with_b(node)
+    name = words[1]
+    state = lock_mod.state_dir(node.root, name)
+    with lock_mod.take(state, name, f"the node (annotations wake of {name})"):
+        assert louise.main(["hold", "annotations", *words, "--root", str(node.root)]) == 3
+        assert "held by the node (annotations wake" in capsys.readouterr().err
+        # a dry run writes nothing and takes nothing
+        assert louise.main(["hold", "annotations", *words, "--root", str(node.root), "--dry-run"]) != 3
+    assert lock_mod.holder(state) is None and louise._cli_locks == []
+
+
 # ---- a method collection, due or woken, runs once ---------------------------------------------
 
 def test_a_methods_due_and_a_wake_in_the_same_period_run_once(node):

@@ -89,6 +89,7 @@ _LOOPS: dict[str, tuple] = {}
 
 def reset() -> None:
     _MEMO.clear()
+    _HELD.clear()
     _PINS.clear()
     _LOOPS.clear()
 
@@ -413,8 +414,39 @@ def _one(root: Path, a: str, decl, *, now: datetime, failed: dict, log, run, sto
                failed=failed, log=log, run=run, stop=stop, settle=settle)
 
 
-def _go(root: Path, a: str, decl, w, method, wanted: dict, by: dict, period, base, srcs, *, crashes: int,
-        reason: str, due, failed: dict, log, run, stop, settle) -> Any:
+#: the writer a wake found holding its collection, by collection: said once
+_HELD: dict[str, str] = {}
+
+
+def _go(root: Path, a: str, *args, log, **kw) -> Any:
+    """THE WAKE RUNS UNDER ITS COLLECTION'S WRITE LOCK (07 §7.7, one writer
+    per collection: "The node holds it for every collection it runs, for as
+    long as it runs it"). A wake is the node running an annotations
+    collection — the rounds never do, so the worker holds no lock of one —
+    and it wrote for minutes under none: a rename, a forget or an update by
+    hand ran under it, each taking the lock nobody held (the node,
+    2026-11-19: the swap that renamed `gutenberg-book-editions.next` under
+    its wake). A try-lock, never a wait: another writer has it — a deferral,
+    nothing written, said once, tried again at the next pass."""
+    from . import lock as lock_mod
+    if not (root / a).is_dir():
+        return None             # left the node since the round read what is held: its lock would make its folder again
+    try:
+        held = lock_mod.take(lock_mod.state_dir(root, a), a, f"the node (annotations wake of {a})")
+    except lock_mod.Held as e:
+        if _HELD.get(a) != str(e):
+            _HELD[a] = str(e)
+            log(f"[annotations] {a}: its wake waits — {e}")
+        return None
+    _HELD.pop(a, None)
+    try:
+        return _run_held(root, a, *args, log=log, **kw)
+    finally:
+        held.release()
+
+
+def _run_held(root: Path, a: str, decl, w, method, wanted: dict, by: dict, period, base, srcs, *, crashes: int,
+              reason: str, due, failed: dict, log, run, stop, settle) -> Any:
     """The step: `woken.json` at `running` (durably, before the child), the
     child, then `done` or `failed` (after its durable commits)."""
     from . import annotation_methods as am
