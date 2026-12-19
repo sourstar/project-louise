@@ -75,6 +75,7 @@ import ast
 import builtins
 import io
 import re
+import subprocess
 import sys
 import tokenize
 import tomllib
@@ -662,8 +663,12 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
     dotted_word = re.compile(rf"\b{re.escape(source)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     # …or only through `setattr(web, "NAME", …)`: the module's word and the name quoted, apart
     quoted = re.compile(rf"""["']({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})["']""")
+    # …or through a RELATIVE import, which says the source's last word and the name bare and nothing
+    # else of either (`from ..node.worker import vector_store_contended` inside a function of
+    # app/bundles/genesis.py was read past, and the import failed when the function ran, 2026-12-19)
+    bare = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     if not (word.search(text) or dotted_word.search(text) or source in text
-            or (re.search(rf"\b{re.escape(src_base)}\b", text) and quoted.search(text))):
+            or (re.search(rf"\b{re.escape(src_base)}\b", text) and (quoted.search(text) or bare.search(text)))):
         return None
     tree = ast.parse(text, filename=str(path))
     lines = text.split("\n")
@@ -848,24 +853,57 @@ def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[s
     return put
 
 
-def script_checks(text: str, source: str, target: str, names: Iterable[str]) -> str:
+#: one check of a file's text in a script, as the deploy's stage-1 checks are written: `grep -q`, the
+#: pattern ONE quoted word that the shell expands nothing in, then the file in double quotes
+_GREP = re.compile(r"""grep -q(?P<flag>[EF]?) (?P<pat>"(?:[^"\\$`]|\\[^$`])*"|'[^']*') "(?P<file>[^"]*)\"""")
+
+
+def _has(check: re.Match[str], body: str) -> bool:
+    """Whether the check's own pattern is in `body` — ASKED OF GREP ITSELF: the
+    pattern is grep's (a basic expression, an extended one under -E), and
+    nothing here reads it another way than the deploy will."""
+    made = subprocess.run(["bash", "-c", f"grep -q{check['flag']} -- {check['pat']}"],
+                          input=body, text=True, capture_output=True)
+    return made.returncode == 0
+
+
+def script_checks(text: str, source: str, target: str, names: Iterable[str],
+                  now: tuple[str, str] | None = None) -> str:
     """A SHELL SCRIPT'S LINE that looks for a moved name in the source's file
     looks in the target's: the deploy checks the tree it stages line by line
     (`grep -q "^def name(" "$ROOT/src.new/app/web.py"`), and a check left on
     the file a definition moved out of stops the deploy at its first stage
     (tests/test_deploy_stage1_checks.py). The name is looked for BEFORE the
     path, where a check has its pattern: a trailing comment that names a moved
-    function moves nothing."""
+    function moves nothing.
+
+    AND A CHECK FOLLOWS ITS TEXT (`now`: the source's text and the target's,
+    as the move leaves them): most checks look for no name at all — a
+    comment's words, a call made inside a function that moved (five of the
+    seven on the worker's file, 2026-12-19). One whose pattern is no longer in
+    the source's file and is in the target's looks in the target's. A pattern
+    still in the source stays, whatever the target holds; one in neither is
+    left for tests/test_deploy_stage1_checks.py to name."""
     alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     if not alt:
         return text
     word = re.compile(rf"(?<![\w.])({alt})\b")
     path = re.compile(rf"(?<![\w.-]){re.escape(source)}(?![\w.])")
+
+    def by_text(check: re.Match[str]) -> str:
+        at = path.search(check["file"])
+        if now is None or at is None or at.end() != len(check["file"]) or _has(check, now[0]) \
+                or not _has(check, now[1]):
+            return check.group(0)
+        return check.group(0)[:check.start("file") - check.start() + at.start()] + target + '"'
+
     out: list[str] = []
     for line in text.splitlines(keepends=True):
         at = path.search(line)
         if at is not None and word.search(line, 0, at.start()):
             line = line[:at.start()] + target + line[at.end():]
+        elif at is not None:
+            line = _GREP.sub(by_text, line)
         out.append(line)
     return "".join(out)
 
@@ -987,7 +1025,8 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     for d in also:
         for f in sorted((root / d).rglob("*.sh")):
             text = f.read_text(encoding="utf-8")
-            new = script_checks(text, row["source"], row["target"], names)
+            new = script_checks(text, row["source"], row["target"], names,
+                                (texts[p.source.path], texts[p.target_path]))
             if new != text:
                 texts[f] = new
                 out["rewritten"].append(f.relative_to(root).as_posix())

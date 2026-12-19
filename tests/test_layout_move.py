@@ -402,6 +402,58 @@ def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
     assert _run(tree)["rewritten"] == ["pkg/deploy.sh"] and "pkg/target.py" in sh.read_text()
 
 
+def test_a_script_s_check_follows_its_text_where_it_looks_for_no_name(tree):
+    """Most of the deploy's checks look for words, not for a name: a comment's,
+    a call made inside a function (five of the seven on the worker's file,
+    2026-12-19 — the deploy would have stopped at its first stage). A check
+    whose pattern is no longer in the source's file and is in the target's
+    looks in the target's — asked of grep itself, as the deploy will ask. One
+    still in the source stays, one in neither is left for the deploy's own
+    test to name, and a pattern the shell would expand is not asked."""
+    sh = tree / "pkg" / "deploy.sh"
+    lines = ['grep -q "# what the card says" "$ROOT/src.new/pkg/web.py"   # a comment that went with it',
+             "grep -q 'setdefault(name, said)' \"$ROOT/src.new/pkg/web.py\"",
+             'grep -q "os.getcwd() and" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "in neither of the two" "$ROOT/src.new/pkg/web.py"',
+             'test -s "$ROOT/src.new/pkg/db.py" && grep -qE "said = .helper\\(name\\)" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "said = .helper(name)$" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "setdefault(name, said)" "$ROOT/src.new/pkg/web.py.bak"']
+    sh.write_text("\n".join(lines) + "\n")
+    got = _run(tree)
+    there = '"$ROOT/src.new/pkg/target.py"'
+    assert sh.read_text().splitlines() == [
+        f'grep -q "# what the card says" {there}   # a comment that went with it',
+        f"grep -q 'setdefault(name, said)' {there}",
+        lines[2], lines[3],
+        f'test -s "$ROOT/src.new/pkg/db.py" && grep -qE "said = .helper\\(name\\)" {there}',
+        lines[5], lines[6]]
+    assert "pkg/deploy.sh" in got["rewritten"]
+    for line in (sh.read_text().splitlines()[i] for i in (0, 1, 2, 4)):
+        check = line.replace('"$ROOT/src.new/', f'"{tree}/')
+        assert subprocess.run(["bash", "-c", check]).returncode == 0, line
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+    # written since, by a merge, for the file the function was in: a run again re-points it
+    sh.write_text(lines[1] + "\n")
+    assert _run(tree)["rewritten"] == ["pkg/deploy.sh"] and there in sh.read_text()
+
+
+def test_a_relative_import_of_the_name_alone_is_followed(tree):
+    """`from ..web import card` inside a function, and nothing else of the
+    page in the file: it says neither `web.card` nor `pkg.web`, and the
+    reading that decides whether a file is worth parsing passed it by —
+    app/bundles/genesis.py kept `from ..node.worker import
+    vector_store_contended` after the classifiers left the worker, and the
+    import failed when the function ran (2026-12-19)."""
+    lazy = tree / "pkg" / "sub" / "lazy.py"
+    lazy.write_text("def lazy():\n    from ..web import card\n    return card('z')\n")
+    got = _run(tree)
+    assert lazy.read_text() == "def lazy():\n    from ..target import card\n    return card('z')\n"
+    assert "pkg/sub/lazy.py" in got["rewritten"]
+    code = "from pkg.sub import lazy; print(lazy.lazy())"
+    made = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+
+
 def test_a_dry_run_writes_nothing(tree):
     before = {p: p.read_text() for p in tree.rglob("*.py")}
     out = _run(tree, dry_run=True)
