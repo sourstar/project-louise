@@ -129,6 +129,7 @@ def found(filters_):
     return {int(h["book_id"]) for h in out["hits"]}
 
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_a_search_is_restricted_to_a_range_open_at_either_end_and_negated(held):
     assert found(None) == set(DATES), "no filter: every record"
     assert found({"date": "2000..2005"}) == {2, 3, 4, 8}
@@ -143,6 +144,7 @@ def test_a_search_is_restricted_to_a_range_open_at_either_end_and_negated(held):
     assert found({"date": "1990..2000", "lang": "en"}) == {1, 2}, "a range intersects with another facet"
 
 
+@pytest.mark.own_files("fresh-index/", "fts/", "lancedb/")
 def test_numbers_are_compared_as_numbers_never_as_text(held):
     assert found({"extra.pages": "9..10"}) == {1, 2}, "as text, '100' sorts between '10' and '9'"
     assert found({"extra.pages": "10.."}) == {2, 3, 4}
@@ -161,6 +163,7 @@ def test_numbers_are_compared_as_numbers_never_as_text(held):
     assert got["bounds"] == ["1998", "2010"] and "this peer's" in got["note"], "read from the parts on request"
 
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_a_malformed_range_or_a_range_on_another_kind_is_refused_naming_what_is_accepted(held):
     for bad in ("2000", "2005..2000", "..", "2000..soon"):
         with pytest.raises(filters.FilterError, match=r"FROM\.\.TO") as e:
@@ -172,6 +175,7 @@ def test_a_malformed_range_or_a_range_on_another_kind_is_refused_naming_what_is_
         found({"lang": {"not": "..2005"}})
 
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_a_range_too_broad_for_the_legs_is_refused_not_cut(held, monkeypatch):
     monkeypatch.setattr(filters, "MAX_IDS", 2)
     with pytest.raises(filters.FilterError, match="'date' in 2000..2005 admits records, more than the 2"):
@@ -180,6 +184,7 @@ def test_a_range_too_broad_for_the_legs_is_refused_not_cut(held, monkeypatch):
         found({"date": {"not": "2000..2005"}})
 
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_the_cli_and_the_http_body_take_the_same_range(held, capsys):
     assert louise.main(["ask", "search", "whale", "--filter", "date=!2000..2005"]) == 0
     text = capsys.readouterr().out
@@ -197,6 +202,7 @@ def test_the_cli_and_the_http_body_take_the_same_range(held, capsys):
 
 # ---- the pass over the parts ------------------------------------------------------------------
 
+@pytest.mark.own_files("fts/", "lancedb/")
 def test_the_pass_reads_a_part_once_per_root_replaces_a_reissued_one_and_drops_a_gone_one(held, monkeypatch):
     _c, codex, con, d, snap = held
     idx = d.parent / "index"

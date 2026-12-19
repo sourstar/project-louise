@@ -228,22 +228,30 @@ def _models(servers: list[str] | None = None) -> dict[str, Any]:
     return out
 
 
-def _model_events(since: float, until: float, collection: Any = None) -> list[list]:
+def _node_log_path() -> Path | None:
+    """Where the node's own log is, as THIS thread's root says — asked on
+    the question's thread (`Trace.__init__`), because the sampler reads
+    after the request has returned."""
+    try:
+        from app import node_state
+        return node_state.path()
+    except Exception:   # noqa: BLE001 — a trace never takes its question down
+        return None
+
+
+def _model_events(since: float, until: float, path: Path | None = None) -> list[list]:
     """The node's `models` lines from `since` to `until` (seconds), as
-    [UTC ISO, level, message]: the events table of the first collection,
-    where model_load and model_pins write them (a table bounded at 5,000
-    rows, db.log_event)."""
+    [UTC ISO, level, message], oldest first: read from the node's own log
+    (`db.node_lines`; a table bounded at 5,000 rows, db.log_event), where
+    model_load, the pins, the card and the resident set write them.
+
+    Until 2026-12-18 they were read from the FIRST collection's manifest,
+    where the pins' writer still wrote (the pins, the card's and the
+    resident set's lines) and model_load no longer did: a trace since
+    2026-11-28 held no cold start and no parked model's return."""
     from app import db
-    if collection is None:
-        cols = _collections()
-        if not cols:
-            return []
-        collection = cols[0]
-    with closing(db.connect(collection)) as con:
-        rows = con.execute("SELECT ts, level, message FROM events WHERE stage = 'models' "
-                           "AND ts >= ? AND ts <= ? ORDER BY id",
-                           (int(since), int(until) + 1)).fetchall()
-    return [[_iso(r[0]), r[1], r[2]] for r in rows]
+    rows = db.node_lines("models", since=since, until=until + 1, path=path)
+    return [[_iso(ts), level, message] for ts, level, message in reversed(rows)]
 
 
 def _safe(fn, *args):
@@ -327,7 +335,7 @@ class Trace:
         # reason: the sampler reads the node after the request has returned
         cols = _collections()
         self._servers = _safe(_servers, cols)
-        self._events_of = cols[0] if cols else None
+        self._events_of = _node_log_path()
         self._cards: dict[str, Any] = {}
         #: the models this question asked (`model_asked`, `model_answered`),
         #: and every card's processes at each sample — kept for `models_used`,
@@ -624,15 +632,13 @@ def _state(use: dict, held: tuple[int, int] | None, rest: int | None = None) -> 
     return "paged" if host >= floor and host > card else "resident"
 
 
-def _last_event_of(model: str, before: float, collection: Any) -> list | None:
+def _last_event_of(model: str, before: float, path: Path | None = None) -> list | None:
     """The node's last `models` line naming `model` before `before` (epoch
-    seconds): what stopped it — the evictor, the reclaimer, a stop."""
+    seconds): what stopped it — the evictor, the reclaimer, a stop. Read
+    from the node's own log (`db.node_lines`)."""
     from app import db
-    with closing(db.connect(collection)) as con:
-        row = con.execute("SELECT ts, level, message FROM events WHERE stage = 'models' AND ts <= ? "
-                          "AND instr(message, ?) > 0 ORDER BY id DESC LIMIT 1",
-                          (int(before) + 1, model)).fetchone()
-    return [_iso(row[0]), row[1], row[2]] if row else None
+    rows = db.node_lines("models", until=before + 1, naming=model, limit=1, path=path)
+    return [_iso(rows[0][0]), rows[0][1], rows[0][2]] if rows else None
 
 
 #: THE ADMIN'S QUESTION THIS THREAD WORKS FOR (`current`): the models it asks

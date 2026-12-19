@@ -56,6 +56,12 @@ does with its file:
   manifest.sqlite `control` values      carry's reconcile and resign cursors — re-pointed
   state/attestations/<hex>/             check.write_attestations — removed: the checks run again
   state/origin-check.json               copy_state.note_origin_attempt — removed (step 6's, the defect)
+  state/ack.json                        `hold collection ack` — KEPT byte for byte: an acknowledgement
+                                        is of a TEXT (04 §4.4), which the pin does not change; its
+                                        `collection_id` records under which Codex the operator read
+                                        it (the refit's rule, refit.py `KEPT`). Until 2026-12-18 this
+                                        list said it named no id, and the sweep refused every
+                                        collection acknowledged by its own record
   state/origin-ack.json                 copy_state.record_origin_ack — removed: the operator's word on
                                         the Codex replaced, given again (if wanted) after the checks
   state/calibration.json,               embedder.statement (`embedder check --accept`, the gate) —
@@ -75,7 +81,7 @@ does with its file:
 Names no id (nothing to do): the record parts and figures containers, the
 calibration and slicing members, validation.json, LICENSE-TERMS, seals (none
 for a green origin), state/cpu-reference/ (the space's and the set's),
-gate-batching.json, ack.json, the scan cursors, the vector table and its
+gate-batching.json, the scan cursors, the vector table and its
 layout.json (outside shard/ and state/, keyed on the space).
 
 THE SWEEP reads every file of `shard/` and `state/` as a stream, whatever its
@@ -452,6 +458,10 @@ _ORIGIN_ACK = "origin-ack.json"
 _SCHEDULED = ("scheduled-check.json", "scheduled-check.started.json", "scheduled-check.stderr")
 #: what a handling starts with when the pin removes the file
 REMOVED = "removed"
+#: ... when the file stays as it is, the old id in it: the operator's
+#: acknowledgement of the terms text (`hold collection ack`, 04 §4.4)
+KEPT = "kept"
+_ACK = "ack.json"
 #: ... and when it signs a rage-settings file again
 RESIGNED = "signed again"
 
@@ -479,6 +489,9 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
                                 f"again, if wanted, after the checks",
         "state/calibration.json": f"{REMOVED}: a gate statement made under the old id — the gate runs again "
                                   f"before any embed resumes (a carry carries none)",
+        f"state/{_ACK}": f"{KEPT}: the operator's acknowledgement of the terms text, which the pin does not "
+                         f"change — an acknowledgement is of a text (04 §4.4), its id a record of the Codex "
+                         f"it was read under",
     }
     known.update({f"state/{f}": f"{REMOVED}: the scheduled check of the Codex replaced; the new snapshot is due"
                   for f in _SCHEDULED})
@@ -832,7 +845,8 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         body["signatures"] = signed
         step("signed")
     # 4. NOTHING NAMES THE OLD ONE
-    left = _sweep(root, name, old)
+    kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
+    left = [rel for rel in _sweep(root, name, old) if rel not in kept]
     if left:
         raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
                          f"({marker} says where) — nothing else names an id this tool does not know")

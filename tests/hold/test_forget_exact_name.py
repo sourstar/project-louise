@@ -23,6 +23,9 @@ from app import display_names as dn, louise
 from app.hold import collection as col, forget as forget_mod
 from app.hold.codex import CodexError
 
+#: files these tests write into a collection's folder themselves (app/collection_files.toml)
+pytestmark = pytest.mark.own_files("state/left.txt")
+
 
 @pytest.fixture
 def node(tmp_path, monkeypatch):

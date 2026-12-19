@@ -3873,6 +3873,42 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+#: the frozen collections the keeper has said it leaves alone: the line is
+#: said once a freeze, not once a beat
+_update_frozen_said: set[str] = set()
+
+
+def _update_frozen(name: str) -> bool:
+    """`name` is frozen (07 §7.3: "only its updates stop"), by the node's
+    store; one that cannot be read is answered by the set the round loop
+    last published — a freeze is never lifted by a read that failed."""
+    try:
+        return name in node_state.frozen_collections()
+    except Exception:   # noqa: BLE001 — the last set stands
+        return _is_frozen(name)
+
+
+def _update_switched_off(name: str) -> str | None:
+    """A SWITCH OF THE COLLECTION'S OWN THAT ENDS ITS UPDATE PASS IN FLIGHT,
+    in words, or None (2026-12-18). The keeper read the freeze nowhere, and
+    the operator's pause and the file's `acquire_enabled` only where a pass
+    STARTS — the omission the corpus fetch had three times (`_acquire_worker`:
+    seed-only's ten hours, the freeze, "do not fetch"), one fetcher further:
+    a collection frozen was updated by cadence, and one paused or turned off
+    while its pass ran was fetched and built to the pass's end. The keeper's
+    OWN pause is how its locked steps run, and ends nothing. Asked at every
+    poll of the child (1 s): two reads of the node's store, 0.33 ms together
+    (measured), and an event."""
+    if _update_frozen(name):
+        return "frozen (07 §7.3: only its updates stop)"
+    pause = node_state.pause_of(name)
+    if pause is not None and UPDATE_PAUSE_BY not in str(pause.get("by") or ""):
+        return f'paused by "{pause.get("by") or "unnamed"}" (it runs nothing for it)'
+    if _acquire_off_event(name).is_set():
+        return "its file turned acquisition off (`acquire_enabled = false` takes effect at once)"
+    return None
+
+
 def _pause_is_ours(name: str) -> bool:
     """Collection `name` is paused, and its latest pause is the keeper's."""
     pause = node_state.pause_of(name)
@@ -4034,7 +4070,16 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         ours = pause is not None and UPDATE_PAUSE_BY in str(pause.get("by") or "")
         if pause is not None and not ours:
             continue                        # the operator's pause: left alone
-        if nxt.step is None or not update_mod.step_allowed(nxt.step, node_state.worker_state()):
+        # FROZEN: NO UPDATE (operator, 2026-11-07: "no updated are fetched and
+        # it stays as it is"; 07 §7.3). A deferral, said once a freeze; the
+        # pass goes on where it stood when the collection is unfrozen
+        frozen = nxt.step is not None and _update_frozen(c.name)
+        if frozen and c.name not in _update_frozen_said:
+            _update_frozen_said.add(c.name)
+            log(f"{c.name}: frozen — its update ({nxt.why}) waits for `louise node unfreeze {c.name}`")
+        elif not frozen:
+            _update_frozen_said.discard(c.name)
+        if nxt.step is None or frozen or not update_mod.step_allowed(nxt.step, node_state.worker_state()):
             if ours:                        # a pause a stopped worker left: given back
                 node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
             continue
@@ -4067,9 +4112,17 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         admitted()
         log(f"{c.name}: update pass ({nxt.why}; {why}; {expected / 2 ** 30:.1f} GiB reserved for it)")
 
-        def stop(step: str = nxt.step) -> bool:
-            return (_stop.is_set() or not update_mod.window_open()[0]
-                    or not update_mod.step_allowed(step, node_state.worker_state()))
+        switched: list[str] = []
+
+        def stop(step: str = nxt.step, name: str = c.name) -> bool:
+            if (_stop.is_set() or not update_mod.window_open()[0]
+                    or not update_mod.step_allowed(step, node_state.worker_state())):
+                return True
+            why_off = _update_switched_off(name)
+            if why_off and not switched:
+                switched.append(why_off)
+                log(f"{name}: {why_off} while its update pass runs: the pass ends at its unit")
+            return bool(why_off)
         from . import oom_hold
         kills_before = oom_hold.oom_kills()
         try:

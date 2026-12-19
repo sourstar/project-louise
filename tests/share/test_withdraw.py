@@ -201,10 +201,19 @@ def test_a_withdrawn_bundle_s_documents_are_not_embedded_once_their_vectors_go(r
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(json.dumps(env.sign(env.ATTESTATION, body, OURS)).encode())
 
+    def credited() -> int:
+        return con.execute(f"SELECT COUNT(*) FROM chunk_verification WHERE chunk_id IN "
+                           f"({','.join('?' * len(chunks))})", chunks).fetchone()[0]
+    from app.bundles import ledger
+    ledger.mark_imported(con, [c for c in chunks if c.rsplit(":", 2)[0] == uids[1]], uids[1],
+                         OUR_KEY, bids[0])
+    assert credited() > 0
+
     got = withdraw.drop_withdrawn(root, "gutenberg", codex, con,
                                   delete_chunks=lambda ids: embeddings.delete_chunks(ids, collection=local))
     assert got["dropped"] == len(bids) and got["vectors"] == len(chunks)
     assert embeddings.vectors_by_chunk_id(chunks, collection=local) == {}
+    assert credited() == 0, "who made the rows goes with them: no bundle credited with vectors that are gone"
     marks = {r[0]: (int(r[1]), int(r[2] or 0))
              for r in con.execute("SELECT uid, embed_done, embed_version FROM documents")}
     assert marks[keeper] == (0, E), "a row left: not done, its version kept"

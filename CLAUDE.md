@@ -99,6 +99,18 @@ server address, a protocol, a model name or a Codex field is a defect.
   The table's debt only shrinks, and nothing is added to it without the
   operator. `python -m tools.layout` checks it (import-linter, in the test
   image; tests/test_layout.py).
+- **A NEW FILE IN A COLLECTION'S FOLDER, A NEW FIELD OF THE CODEX — ITS
+  ROW FIRST** (docs/notes/architecture-layout.md, "Stage 2"). A file or
+  folder written under `collections/<name>/` is a row of
+  `app/collection_files.toml` in the same commit (what it is, who owns it,
+  its kind, whether it states the collection's id or its space's): every
+  test's collection folders are walked against it, and a test's own stray
+  file is said with `@pytest.mark.own_files`. A field added to the Codex
+  goes under one of the eight aspects of `app/hold/aspects.py`, and a new
+  comparison of two Codexes asks `aspects.differing` for the aspect it
+  means instead of listing fields. Below the node layer a function takes
+  the root it works at; it does not call `louise_root()`
+  (tests/test_loader_root.py).
 - Read the existing code in app/ for conventions before writing new modules.
 
 ## Invariants (violating any of these is a blocking bug)

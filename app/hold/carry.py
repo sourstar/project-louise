@@ -126,6 +126,24 @@ def space_differences(a: Codex, b: Codex) -> list[str]:
     return [k for k in fa if fa[k] != fb[k]]
 
 
+def figures_side_lost(a: Codex, b: Codex) -> bool:
+    """A1m read the other way: `a` embeds its figures and `b` embeds them
+    with another projector or input rule, or not at all. `a`'s figure
+    vectors — the `figures` table beside its chunks (app/figure_vectors.py),
+    in the one `lance/` a carry moves whole — are then another function's in
+    `b`; a side ADDED leaves none behind, and is A1m's. The side's engine and
+    calibration are not the function (`Figures.in_space_id`), as the text's
+    are not (A1).
+
+    `space_differences` does not name the side: it lists the text function's
+    fields, and until 2026-12-18 only a re-creation asked this beside it
+    (hold/recreate.py), so `dev carry` by hand admitted a changed projector
+    and moved the rows it made."""
+    pf = getattr(getattr(a, "space", None), "figures", None)
+    nf = getattr(getattr(b, "space", None), "figures", None)
+    return pf is not None and (nf is None or pf.in_space_id() != nf.in_space_id())
+
+
 def layers_version_only(a: Codex, b: Codex) -> str | None:
     """A1k: None when `b`'s layers are `a`'s with only their chunkers'
     VERSION moved (the same number of layers, each the same chunker id,
@@ -1077,6 +1095,15 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"table cross into a space that differs only by ENGINE or by a declared input "
             f"form (02 §2.4, 03 §3.5); any other difference is another function, and its "
             f"vectors are embedded again, never carried")
+    if not (unembedded or sister or relayered or rechunked) and figures_side_lost(src, to):
+        # the table crosses here, its `figures` rows with it (lance/ moves whole)
+        raise CodexError(
+            f"carry: {from_name} embeds its figures and {to_name} embeds them "
+            + ("with another projector or input rule" if to.space.figures is not None else "not at all")
+            + f": {from_name}'s figure vectors, which lie in the table that would cross, are "
+            f"another function's there. A1m admits a figures side ADDED, never one changed or "
+            f"removed (02 §2.4, invariant 1); no carry drops them to be embedded again. Nothing "
+            f"is carried")
     if not rebuilt and not resliced and not unembedded and not relayered and not rechunked:
         a, b = latest_snapshot(root, from_name), latest_snapshot(root, to_name)
         if _part_entries(a) != _part_entries(b):

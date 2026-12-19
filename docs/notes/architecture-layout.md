@@ -302,6 +302,11 @@ next copy.
 - **The test.** A fixture collection is taken through the whole pipeline
   and its folder walked: a file no row claims fails. So does a verb that
   leaves a file its row says it moves.
+- *Amended 2026-12-18 (stage 2).* Not one fixture: EVERY test that leaves
+  a collection's folder behind has it walked, which is every state the
+  suite reaches. And the verbs' column is not in the table yet: it is
+  written when a verb reads it (stage 4), because a column nothing reads
+  is one more list that drifts. See "Stage 2" below.
 
 ### 5.2 Changing what a collection is
 
@@ -325,7 +330,10 @@ next copy.
   carry: the archive credits a layer rule reads.
 - **One place.** One function beside the Codex, returning the differing
   fields per named aspect: records, cut, space, engine, travel, credits,
-  description. A caller asks for an aspect.
+  description. A caller asks for an aspect. *Amended 2026-12-18 (stage
+  2): EIGHT aspects. `lineage` is the eighth — what the collection comes
+  from and refers to (22 fields: `continues`, `derived_from`, `step_of`,
+  `annotates`, `replaces` and the like), which fits none of the seven.*
 - **The test.** Every field of the Codex belongs to exactly one aspect. A
   field added without one fails.
 
@@ -337,7 +345,9 @@ next copy.
 - **One place.** The loader takes the root. The surfaces and the
   daemon's entry read the environment and pass it down.
 - **The test.** The number of modules below the node layer that read the
-  ambient root may only go down.
+  ambient root may only go down. *Counted 2026-12-18 (stage 2): 52
+  modules call it (the 53rd, `config`, defines it), 43 of them below the
+  node layer.*
 
 ### 5.5 What a collection's card says
 
@@ -630,6 +640,138 @@ right for a copy of a terabyte or an index build of an hour, and none of
 the nine has hung in the record. The bound they want is on progress. In
 the worker `pool_progress` already says a part in flight after a minute;
 an operator's pass has nothing that does.
+
+### Stage 2 — done on `layout`
+
+The three small places. No behaviour changes on `layout`. The tests found
+four defects in the code as it is on `main`; each is fixed on a branch of
+its own from `main`.
+
+**1. Comparing two Codexes (§5.3).** `app/hold/aspects.py`, in the format
+layer beside the Codex: its 129 fields, each under exactly one of eight
+aspects (engine 31, lineage 22, travel 21, records 20, space 14,
+description 11, credits 6, cut 4), and `differing(a, b)`, which returns
+the fields that differ by aspect. One reading across aspects is stated:
+the cut reads the credits through a layer's rule (#253).
+
+- *How it was checked.* A Codex with every field set, and every field
+  moved in turn: `space_id` moves for exactly the fields of the space, the
+  cut and the cleaning, `collection_id` for everything but the
+  description. Then each of the nine existing comparisons was asked the
+  same 129 questions, and what it hears written down as a table
+  (`tests/hold/test_aspects.py`, `HEARS`).
+- *The nine comparisons are held, not rewritten.* Each is a rule with its
+  own words, in messages and in tests, and one of them compares a derived
+  form of the Codex, not its fields. They stay; the test fails when one
+  stops hearing a field its row says it hears, and a function of two
+  Codexes that is in no row fails too (37 exist). The identity-change step
+  of stage 4 asks `aspects.differing` directly.
+- *Found:* **two defects**, branch `carry-figures-side`. A carry by hand
+  admitted a figures side changed or removed and moved the vector table
+  with its figures in it: the space comparison hears 11 of the space's
+  fields, and the two that say how figures are embedded are not among
+  them. And a sister that takes her space from another collection copied
+  the calibration member of the first source with the same TEXT
+  reference, which need not hold the figure vectors her Codex pins.
+  München read the node's 21 collections: three embed figures, all three
+  hold their reference, nothing to repair.
+
+**2. A collection's files (§5.1).** `app/collection_files.toml`, in the
+store: 85 rows, one per file or folder a collection's own folder may hold
+— its path, what it is, the module that owns it, its kind (the copy, the
+origin, this peer's state, the vectors, derived, a verb's marker, a lock,
+a log, set aside), whether it states the collection's id or its space's,
+and where a document names it. 07 §7.8's tree names eleven of them.
+
+Three nets hold it, because each misses what another catches:
+
+| Net | Sees | Found |
+|---|---|---|
+| Every test's collection folders are walked at the test's end (`tests/conftest.py`): a path no row claims, or a file holding the collection's id or its space's in a row that does not say so, fails the test | what the code writes when it runs: 10,319 collection folders left by two runs of the suite, walked in 3.5 s | the rows themselves, 74 beyond the eleven of 07 §7.8's tree; four rows whose file holds an id that a reading of the code had not seen (`ack.json`, the calibration member's signature, the RAGE settings, the seals) |
+| Every name app/ joins to a `state` or a `shard` folder is a row (`tests/test_collection_files.py`) | what the code names, run in a test or not | four more that no test leaves behind: an annotations build area, the plates of unpublished records, a freeze's delta buckets, the claim index beside the SHARD |
+| The lists two verbs already keep, the pinned run's and the refit's, are held to the table | what somebody once read from the code | **a defect**: the pinned run's inventory says `state/ack.json` names no id. It does, so `dev pin-run` refused every collection acknowledged by its own record. Branch `pin-run-ack-kept` |
+
+- *Not done, and why.* The table says what each thing IS. What each verb
+  DOES with it (keep, move, set aside, re-key, delete) is not a column
+  yet: nothing would read it, and the verbs' own lists stay where they are
+  until stage 4 puts them onto this one, one verb at a time.
+- *The node's own state folder has the same gap.* 07 §7.8 names two files
+  in `<LOUISE_ROOT>/state/`. The code names nineteen
+  (`THE_NODE_S_OWN` in the test). Outside this table, which is of a
+  collection's folder; a row for each when a verb needs one.
+- *Paths joined by hand: a count that only goes down (§6).* New code
+  names a file with `collection_files.at(folder, "state/x.json")`, which
+  refuses a path that has no row. The joins written before it are 311
+  places in 88 modules (§3 said 258 in 89, by a looser count of
+  literals); the test holds the two numbers and asks for them to be
+  lowered when they fall.
+- *For the landing.* `python -m app.collection_files <folder> …` is the
+  same walk, read-only: run over the node's collections before anything
+  else lands, it names what the node holds that no test ever made.
+
+**3. The loader takes the root (§5.4).** `collections._load_one` takes the
+`<LOUISE_ROOT>` it loads at; without one it reads the environment as
+before, so nothing changes for a caller. Loaded at a copy of the node, a
+collection is the copy's Codex with every path under the copy
+(`tests/test_loader_root.py`). The 43 modules below the node layer that
+still call `louise_root()` are listed by layer; none joins them, and one
+that stops is struck off.
+
+- *Not done.* `load_all` and what it calls (the lock, the one acquirer of
+  a folder, the vectors' place) still read the environment: giving them a
+  root is 43 modules of change, which is stage 5's (the surfaces pass it
+  down), not a small place.
+
+**What the whole suite said, and what that says about the gate.** The
+suite, serial, on the stage 0 tree: 16,248 passed, 69 skipped, **4
+failed, all four on `main` itself** since the sharing changes of
+2026-12-17 (two defects of the code, two tests left stating the rule of
+the day before). Branch `suite-green-1217`. München's deploy gate runs
+the tests chosen for each change (the operator's rule of 2026-12-01), so
+nothing ran these four. That is the gate working as decided; the cost is
+that a rule test in a file nobody listed can stay red on `main`.
+
+The suite again, on the stage 2 tree with the walk on: first 16,482
+passed, 69 skipped, 7 failed and 33 teardowns refused by the walk (tree
+0c91ddb); then, with what follows done, **16,682 passed, 69 skipped,
+nothing failed and no teardown refused, in 1 h 14 min** (tree 10b8cc9,
+which is stage 2 before `main` d3c2257 was merged into it). The merged
+tree's own run (54075f8): **16,700 passed, 69 skipped, 1 failed, in
+1 h 31 min** — `tests/test_gpu_governor.py`'s loop test, `int('')` in its
+poll: the test's card is a file in tmp, the holder rewrites it
+(truncate, then write) and the poll read it empty in between. A race in
+the test's own reader, the same on `main`, where it is fixed on a branch
+of its own (`governor-test-reads-whole`, d19cd44, taken here; that file
+ten of ten, three runs). The 33 teardowns were in 13 files,
+and they are of two kinds:
+
+- *Thirty tests in eleven files write files of their own* into a
+  collection's folder: a stray the verb under test must refuse
+  (`state/left.txt`, `state/mystery.json`), a layout the test makes up
+  (`fts/` and `lancedb/` at the folder's root). They say so now
+  (`@pytest.mark.own_files(...)`), and the walk passes over what they
+  name and nothing else.
+- *Two left `state/manifest.sqlite-journal`* in a collection that held
+  nothing. **A defect, and a second one behind it.** The node's lines
+  live in `state/node.sqlite` since 2026-11-28 (operator, choice A). One
+  writer was left on the FIRST collection's manifest (the pins', which
+  also carries the card's and the resident set's lines) and under a
+  test's root it made that manifest. Two readers were left there too: a
+  question's trace, which therefore held no cold start after 11-28 (21
+  on 11-27, 10 on 11-28, none on any later day: München's count of the
+  trace files), and `louise node show`'s last round, which reads `[]` on
+  the node. Each reader agreed with its own test, which wrote the lines
+  where the reader read. Branch `models-lines-one-home`: one reader,
+  `db.node_lines`. The journal has no row on purpose: on a quiet node it
+  is a finding.
+
+*What merging `main` d3c2257 brought, found by stage 1's rules and not by
+the tests chosen for the merge:* the scan's new writer thread waits on two
+futures with no bound (`discovery._Pipeline`). They are the batch's commit,
+which the scan's own thread did itself until then, and the writer's
+connection closed: named in the list of waits as work of this process's
+own threads, like twenty others — not a defect, and exactly what the list
+is for.
 
 ## Appendix. The table
 

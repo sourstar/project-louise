@@ -134,6 +134,8 @@ is on disk (07 §7.8), and the only code that opens it. The manifest, the \
 node database, the Lance table, the lexical index, the derived caches, the \
 three configuration tiers."""
 members = [
+    # what a collection's folder holds (app/collection_files.toml)
+    "collection_files",
     # the three tiers, and the node's own state
     "config", "platform_config", "node_profile", "node_state", "node_mode",
     "cpu_limit", "site_title", "display_names",
@@ -158,7 +160,7 @@ no network, no pool."""
 members = [
     "verify", "plugins.base", "bundles.format", "bundles.keys",
     # the format modules still under hold/
-    "hold.codex", "hold.default_space", "hold.bundle", "hold.envelope",
+    "hold.codex", "hold.aspects", "hold.default_space", "hold.bundle", "hold.envelope",
     "hold.vectors", "hold.figures", "hold.attribution", "hold.reliability",
     "hold.read_set", "hold.update_state", "hold.rage_settings",
     "hold.object_check", "hold.lock", "hold.tsl", "hold.xmldsig",

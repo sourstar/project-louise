@@ -5703,7 +5703,8 @@ def _share_not_served(collection) -> str | None:
     true` and the seeder serves nothing of it — why, from the same
     resolution the seeder asks (`share.seeder.wants_serving`, `refusal`).
     None where it is served, or not shared. Never breaks the page."""
-    if not getattr(collection, "share", False) or _share_refused(collection):
+    from .share import precision
+    if not precision.shares(collection) or _share_refused(collection):
         return None
     try:
         from . import copy_state
@@ -5715,8 +5716,11 @@ def _share_not_served(collection) -> str | None:
         if why:
             return f"not served: {why}"
         from .hold import collection as col
-        if seeder.current_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
-                                                    collection.name)) is None:
+        # the CACHED one, keyed on the file's identity: this runs for every
+        # card of the Library, and the uncached load hashes the snapshot
+        # again each time (~175 ms a collection, tests/test_ask_one_search.py)
+        if seeder.cached_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
+                                                   collection.name)) is None:
             return "not served yet: it holds no snapshot to serve"
     except Exception:  # noqa: BLE001 — a line, never the page
         return None

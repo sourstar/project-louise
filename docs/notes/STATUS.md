@@ -20,6 +20,59 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
+  found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
+  leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go
+  too (`share/withdraw.py`). Two things the manifest says of those rows stayed. (1) `embed_version`:
+  discovery's retraction and `hold.identity` cleared `embed_done` alone, so a retired document kept
+  the version of rows it no longer held and, listed again by its origin, read as holding an older
+  version's vectors (the card's grey) until embedded. (2) `chunk_verification`, who made an imported
+  vector: left by all four paths, so an archive or a bundle stayed credited with vectors that were
+  gone — what `genesis recount` and carry's keep read. Now each path writes, after its delete: not
+  embedded, version 0 where the table holds no row (`embed_marks.mark_dropped`), the rows' provenance
+  removed, and `chunk_hashes` where every row went (06 §6.3). A declined document keeps its mark.
+  Tests: `tests/test_withdraw_leaves_nothing.py`, `tests/share/test_withdraw.py`. Nothing of what runs
+  when changes: two more short write transactions a withdrawal. NOT REPAIRED: rows already left on
+  the node. `louise dev superseded-repair` finds the versions; the provenance of rows that are gone
+  has no repair pass (its two readers are `genesis recount`, an operator's command, and a carry).
+- **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
+  measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
+  Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
+  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
+  by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
+  or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
+  2026-12-08: paused at 23:39, the pass ended 23:44 — the fix then kept the pause, not the promise).
+  The corpus fetch had this omission three times (seed-only's ten hours, the freeze, "do not fetch");
+  this is the same one, one fetcher further. Now a frozen collection gets no pass, said once, and the
+  three are asked at every poll of the child: the pass ends at its unit. Cost: 0.33 ms a second while a
+  pass runs (docs/notes/scheduling-log.md). Tests: `tests/test_update_keeper.py` (five fail without
+  it). STILL OPEN from the same measurement, each to be read against 07 before it is called a defect: a
+  deposit's source refresh reads neither a pause nor a freeze and has no stop in flight; the intake
+  from peers reads its switches once a beat; a past version fetched for a question reads neither the
+  freeze nor "do not fetch".
+
+- **THE NODE'S LINES ARE READ WHERE THEY ARE WRITTEN: ONE READER (architecture,
+  `models-lines-one-home`).** Since 2026-11-28 (operator, choice A) the node's lines live in
+  `state/node.sqlite`. Two readers still read the FIRST collection's manifest, each agreeing with its own
+  test and neither with the writer:
+  - `louise node show`'s last round read the `sched` lines there; the worker writes them to the node's
+    file (`_stats_publisher`). On the node (München, 2026-12-18, e03cf7c): `"last_round": []`.
+  - a question's trace (`query_trace._model_events`, `_last_event_of`) read the `models` lines there.
+    One writer was left writing there too — the pins' (`model_pins._publish`: the pins, and through
+    `node_event` the card's and the resident set's lines) — so the traces hold those. They lack what
+    `model_load.publish` writes to the node's file: a cold start with how long it took, and a parked
+    model's return. Counted by München over the trace files: 21 `cold start:` lines on 11-27, 10 and one
+    `parked:` on 11-28 (the last at 18:04:20Z), none on any day from 11-29 to 12-18.
+  MY FIRST READING WAS WRONG and München's count corrected it (22 trace files, 821 lines, 2026-11-27 to
+  12-18): I had written that the traces held the pins alone and no eviction. They hold the evictions and
+  the parks, every day; the commit message of 02e7db9 says otherwise and is not to be believed. Now:
+  the pins' writer writes `db.control()`, and `db.node_lines(stage, …)` is the one reader, used by the
+  trace and by `node show`. The System page's log already read both stores. The lines already in the
+  first collection's manifest stay and age out of its 5,000 rows. Not carried: a model stopped before
+  the deploy and asked after it has no `how` for that one cold start. Found by the layout work's walk
+  of a collection's folder (stage 2): a pin's line MADE the first collection's manifest under a test's
+  root, and its journal was the file no row claimed.
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
   layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
@@ -37,6 +90,45 @@ measured (published figures disagree).
   and a reader's copy of its writer's index marks are bounded passes of the pipeline thread; a slice
   of a long document is not a commit of the stage.
 
+- **A CARRY NEVER CROSSES A FIGURES SIDE CHANGED OR REMOVED (architecture; branch
+  `carry-figures-side`; 02 §2.4 A1m amended 2026-12-18).** `dev carry` by hand admitted a target whose
+  space embeds its figures with another projector or input rule, or not at all, and moved the vector
+  store whole — the source's figure rows into a space that makes them otherwise (invariant 1). Only a
+  re-creation refused. Shown on the code before the fix (the carry went through), refused now before
+  anything moves; a side ADDED crosses as before. No held collection took that route. Not run on the
+  node. docs/notes/figure-embeddings.md, 2026-12-18.
+  THE SAME BRANCH, THE SAME CAUSE: a sister derived with `--space-from` a collection that embeds
+  figures took her OWN sister's calibration member — the first of the same text reference
+  (`_same_reference` does not hear the figures side) — which holds no `figure_vectors`, though her
+  Codex pins them; a figure run would have found it out, after her snapshots carried the member. Now
+  `carry_calibration` takes first the source that holds her figure reference and reads it back, as it
+  reads the text one, refusing in words where none holds it.
+- **MAIN HELD FOUR FAILING TESTS SINCE 2026-12-17, AND NO GATE SAID SO (branch
+  `suite-green-1217`).** The whole suite, run serially on main's tree for the layout work (16,321
+  tests, 74 min), ended `4 failed`; each fails alone on 76b09f1. All four come from the three
+  sharing changes of 2026-12-17 (7e2c7ac2, 84c76cc1, 63923bcc), each of which ran the files near it
+  (80, 159 and 358 tests) and not the suite. TWO WERE DEFECTS OF THE CODE: the Library's "not
+  served" line read the file's `share` raw instead of the resolution (`precision.shares`;
+  tests/share/test_precision.py holds every reader to it), and loaded the snapshot UNCACHED for
+  every card of the page (`seeder.current_snapshot`, ~175 ms a collection by München's reading of
+  2026-10-22, so about 3.7 s a Library page over 21 collections, inferred and not measured here;
+  now `cached_snapshot`, as tests/test_ask_one_search.py requires of web.py). TWO WERE TESTS LEFT
+  STATING THE RULE OF THE DAY BEFORE: an offline file refusing `share` (it takes it since "Boxed
+  collections can be seeded or not"), and the licence test of the seeding tick, whose two
+  collections no longer want serving since "share = false serves nothing" and so proved nothing
+  about the licence. The Archive card's file word is named in the rule test with its reason.
+  OPEN, for München: which gate let a red main be deployed — a change's own files are not the
+  suite.
+- **THE PINNED RUN REFUSED EVERY COLLECTION ACKNOWLEDGED BY ITS OWN RECORD (branch
+  `pin-run-ack-kept`).** `dev pin-run`'s own inventory of the files that name a collection's id
+  (app/hold/pin_run.py, "read from the code, 2026-11-17") listed `state/ack.json` under "names no
+  id". `hold collection ack` writes the id into it, so the sweep met a file it did not know and
+  refused, nothing written. Not met on the node: wikidata, the one collection pinned, is green and
+  has no such file. FOUND by walking 4,261 collections the test suite leaves behind for the files
+  that hold their own id (the layout's files table, architecture-layout.md §5.1): 88 hold it in
+  `ack.json`. Now KEPT byte for byte, as a refit keeps it (refit.py `KEPT`): an acknowledgement
+  is of a text (04 §4.4), which the pin does not change. THE LESSON is the layout note's own: a
+  list written from a reading of the code is right the day it is written.
 - **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
   `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
   after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,

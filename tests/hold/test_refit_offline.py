@@ -352,6 +352,7 @@ def test_an_update_under_way_refuses_in_the_plan(held_gb, capsys):
     _refused_untouched(root, capsys, "update of the old Codex is under way")
 
 
+@pytest.mark.own_files("state/mystery.json")
 def test_a_file_naming_the_old_id_the_refit_does_not_know_refuses_in_the_plan(held_gb, capsys):
     root, old, _h, _e = held_gb
     (root / NAME / "state" / "mystery.json").write_text(json.dumps({"id": old.collection_id}))

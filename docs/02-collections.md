@@ -860,6 +860,12 @@ share crosses with the table: a space with figures ADMITS the space it would
 be without them (and, with an instruction, without either, `admitted_spaces`),
 so its text bundles stay filed and offered and no peer fetches them again.
 gutenberg, EUR-Lex, the Met and the Louvre are the case.
+ADDED only, in every route (*amended 2026-12-18*): a side CHANGED (another
+projector or input rule) or REMOVED is never crossed, because the source's
+figure vectors lie in the table that crosses and would be another function's
+in the target. A re-creation refused it from the start; `dev carry` by hand
+did not, and refuses now (`carry.figures_side_lost`). The side's engine and
+calibration are not the function and may differ, as the text's may (A1).
 *Amendment A1k (RULE 1; proposed 2026-11-21, ADOPTED by architecture
 2026-11-23 under RULE 1, the operator told; docs/notes/legal-chunker-v4.md
 §4.3. When the shared legal space moves is the operator's decision, M1 of
