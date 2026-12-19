@@ -495,9 +495,10 @@ def main(argv: list[str] | None = None) -> int:
     lock = None
     if args.apply:
         from app import louise
+        from app import node_create
         from app.hold import lock as lock_mod
         try:
-            lock = lock_mod.take(lock_mod.state_dir(louise._default_root(), col.name), col.name,
+            lock = lock_mod.take(lock_mod.state_dir(node_create._default_root(), col.name), col.name,
                                  "tools.wikipedia_supersede")
         except lock_mod.Held as e:
             print(f"wikipedia_supersede: {e}", file=sys.stderr)
@@ -513,7 +514,8 @@ def main(argv: list[str] | None = None) -> int:
             out = degrade(con, col, plugin, apply=args.apply, stop=stop)
             if args.apply and (out["revived"] or out["superseded"]):
                 from app import louise
-                replan(louise._default_root(), col.name)
+                from app import node_create
+                replan(node_create._default_root(), col.name)
             if args.apply and args.scan and not out["interrupted"]:
                 from app import discovery
                 scan = discovery.sync_collection(con, col, stop=stop)

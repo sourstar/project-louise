@@ -216,23 +216,25 @@ def test_the_loader_reads_embed_select_and_refuses_smart_where_nothing_groups(tm
 
 def test_the_card_names_the_languages_held_not_hand_populated():
     from app import web
+    from app import collection_card
     from app.acquire.specs import ACQUIRE_REGISTRY
     assert ACQUIRE_REGISTRY["wikipedia"].profile_mode == "additive"
     held = SimpleNamespace(plugin="wikipedia", profile=None, slices=("lang=en", "lang=it"))
-    assert web._profile_label(held) == "en,it"
-    assert web._profile_held(held) == ["en", "it"]
+    assert collection_card._profile_label(held) == "en,it"
+    assert collection_card._profile_held(held) == ["en", "it"]
     # a file naming nothing (the node's `slices = []`) is still said as such
-    assert web._profile_label(SimpleNamespace(plugin="wikipedia", profile=None, slices=())) == \
+    assert collection_card._profile_label(SimpleNamespace(plugin="wikipedia", profile=None, slices=())) == \
         "(hand-populated)"
-    assert web._profile_label(SimpleNamespace(plugin="wikipedia", profile="en,de", slices=None)) == "en,de"
+    assert collection_card._profile_label(SimpleNamespace(plugin="wikipedia", profile="en,de", slices=None)) == "en,de"
 
 
 def test_the_card_offers_the_choice_only_where_the_plugin_groups():
     from app import web
+    from app import collection_card
     wiki = SimpleNamespace(plugin="wikipedia", embed_select=None)
-    assert web._embed_select_view(wiki) == {"policy": "smart", "stated": None}
-    assert web._embed_select_view(SimpleNamespace(plugin="wikipedia", embed_select="all"))["policy"] == "all"
-    assert web._embed_select_view(SimpleNamespace(plugin="gutenberg", embed_select=None)) is None
+    assert collection_card._embed_select_view(wiki) == {"policy": "smart", "stated": None}
+    assert collection_card._embed_select_view(SimpleNamespace(plugin="wikipedia", embed_select="all"))["policy"] == "all"
+    assert collection_card._embed_select_view(SimpleNamespace(plugin="gutenberg", embed_select=None)) is None
 
 
 def test_the_route_writes_the_file_and_refuses_another_value(monkeypatch):
@@ -251,28 +253,30 @@ def test_the_card_names_the_profile_a_running_pass_fetches():
     """The Louvre, 2026-12-12: `slices = []` while its `--profile full` pass
     ran read "(hand-populated)"; the pass's listing names the profile."""
     from app import web
+    from app import collection_card
     empty = SimpleNamespace(plugin="louvre", profile=None, slices=())
-    assert web._profile_label(empty, pass_profile="full", active=True) == "full (fetching)"
-    assert web._profile_label(empty, pass_profile="full", active=False) == "full (fetch not finished)"
-    assert web._profile_label(empty) == "(hand-populated)"
+    assert collection_card._profile_label(empty, pass_profile="full", active=True) == "full (fetching)"
+    assert collection_card._profile_label(empty, pass_profile="full", active=False) == "full (fetch not finished)"
+    assert collection_card._profile_label(empty) == "(hand-populated)"
     # the file's own profile wins once the pass has written it
     named = SimpleNamespace(plugin="louvre", profile="full", slices=None)
-    assert web._profile_label(named, pass_profile="demo", active=True) == "full"
+    assert collection_card._profile_label(named, pass_profile="demo", active=True) == "full"
 
 
 def test_a_step_sister_s_card_names_what_she_reads_never_hand_populated(monkeypatch):
     """The operator, 2026-12-14: "Why profile is still hand populated?" —
     a step-sister's corpus is written by her read stage."""
     from app import web
+    from app import collection_card
     from app.hold import codex as cx
     monkeypatch.setattr(cx, "is_step", lambda codex: codex == "step")
     sis = SimpleNamespace(plugin="step", profile=None, slices="all", codex="step")
-    assert web._profile_label(sis) == "every figure of her source"
-    assert web._profile_label(SimpleNamespace(plugin="step", profile=None, slices=(), codex="step")) \
+    assert collection_card._profile_label(sis) == "every figure of her source"
+    assert collection_card._profile_label(SimpleNamespace(plugin="step", profile=None, slices=(), codex="step")) \
         == "nothing yet: grow her to choose"
-    assert web._profile_label(SimpleNamespace(plugin="step", profile=None, slices=("view=on",),
+    assert collection_card._profile_label(SimpleNamespace(plugin="step", profile=None, slices=("view=on",),
                                               codex="step")) == "1 choice of her source's figures"
-    assert web._profile_label(SimpleNamespace(plugin="louvre", profile=None, slices=(), codex=None)) \
+    assert collection_card._profile_label(SimpleNamespace(plugin="louvre", profile=None, slices=(), codex=None)) \
         == "(hand-populated)"
 
 

@@ -14,6 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from app import collections as collections_mod, db, web
+from app import collection_card
 
 ARCHIVE = "upstash-wikipedia-2024-06"
 
@@ -37,7 +38,7 @@ def _collection(tmp_path, plugin: str):
 
 def test_wikipedias_pre_embeddings_get_pubmeds_sub_box(isolated_config, tmp_path):
     c = _collection(tmp_path, "wikipedia")
-    g = web._genesis_state(db.connect(c), c, None,
+    g = collection_card._genesis_state(db.connect(c), c, None,
                            fetched={"complete": False, "active": True})
     assert g["standalone"] is False, "wikipedia's card is not the archive"
     assert (g["fetched"], g["shard_total"]) == (2, 2), "every archive file is on disk"
@@ -47,7 +48,7 @@ def test_wikipedias_pre_embeddings_get_pubmeds_sub_box(isolated_config, tmp_path
 
 def test_wikivec_stays_stand_alone(isolated_config, tmp_path):
     c = _collection(tmp_path, "embedded")
-    g = web._genesis_state(db.connect(c), c, None,
+    g = collection_card._genesis_state(db.connect(c), c, None,
                            fetched={"complete": False, "active": True})
     assert g["standalone"] is True
     assert g["fetch_state"] == "active", "a stand-alone card reads its own fetch"

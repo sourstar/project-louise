@@ -131,12 +131,13 @@ def test_a_peer_resolves_the_collection_and_its_profile_picks_the_members(isolat
         assert len(everything.endpoints) == 3
 
         from app import web
-        offered = web._offered_by_torrent_collection(peer)
+        from app import collection_card
+        offered = collection_card._offered_by_torrent_collection(peer)
         assert [o["name"] for o in offered] == ["tr", "it", "en"]
-        assert web._grow_options(peer) == offered
+        assert collection_card._grow_options(peer) == offered
         # a plain-torrent peer keeps the origin's grow options
         plain = replace(peer, peer_source=str(members[0]["torrent_path"]))
-        assert web._offered_by_torrent_collection(plain) is None
+        assert collection_card._offered_by_torrent_collection(plain) is None
     finally:
         seeder.remove_torrent(handle)
         tt.shutdown_session()

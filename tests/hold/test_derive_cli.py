@@ -12,6 +12,8 @@ import tomllib
 import pytest
 
 from app import louise
+from app import node_create
+from app.hold import held_file
 from app.bundles import keys as node_keys
 from app.hold import calibration as cal, collection as col, shard as shard_mod
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
@@ -33,7 +35,7 @@ def node(tmp_path, monkeypatch):
     her_sister = col.create_from_recipe(root, "gutenberg", recipe(), platform_image=PLATFORM,
                                         embed=fake_embed, embed_query=fake_query_embed,
                                         name="her-sister", key=KEY, now=NOW)
-    louise._write_held_file(root, her_sister, HER_SISTER_URL)
+    held_file._write_held_file(root, her_sister, HER_SISTER_URL)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
     calls = []
 
@@ -46,7 +48,7 @@ def node(tmp_path, monkeypatch):
             return fn(texts)
         return embed
 
-    monkeypatch.setattr(louise, "_embed_for_recipe", embed_for)
+    monkeypatch.setattr(node_create, "_embed_for_recipe", embed_for)
     return root, her_sister, calls
 
 

@@ -64,36 +64,17 @@ from pathlib import Path
 
 from app.hold import codex as cx, collection as col, default_space, template as tpl
 from app.hold.codex import CodexError, Defect, Origin, Update, Work
-
-def _default_root() -> Path:
-    """`<LOUISE_ROOT>/collections` — the directory app/collections.py
-    resolves a Codex collection under. Resolved per call, never at import:
-    tests set LOUISE_ROOT after importing this module."""
-    from app import config as _config
-    return _config.louise_root() / "collections"
+from app.hold import held_file
+from app import node_create
 
 
 def _print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, sort_keys=True))
 
 
-def _json(path: str):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
 def _not_yet(flag: str, step: str) -> None:
     raise CodexError(f"{flag} is not built yet: it needs {step}. Give the whole "
                      f"space with --space or --space-from until it is.")
-
-
-def _recipe(path: str) -> dict:
-    """A recipe is TOML (07 §7.3). JSON is accepted for a file that is
-    already a whole Codex — what `create` took before the template existed,
-    and what a test fixture is easiest to write."""
-    p = Path(path)
-    if p.suffix == ".json":
-        return _json(path)
-    return tomllib.loads(p.read_text(encoding="utf-8"))
 
 
 def cmd_create(a) -> int:
@@ -117,7 +98,7 @@ def cmd_create(a) -> int:
                          "recipe (06 §6.6); only `create deposit` needs none")
     if a.plugin is None:
         # the pre-template form: the file IS a Codex
-        spec = _json(a.recipe)
+        spec = node_create._json(a.recipe)
         spec.setdefault("kind", cx.CODEX_KIND)
         if "version" not in spec:
             # 6 for a Codex carrying a backend engine, 5 for every other
@@ -125,11 +106,11 @@ def cmd_create(a) -> int:
             spec["version"] = (cx.written_version(cx.space_from_dict(spec["space"]),
                                                   cx.CODEX_VERSION)
                                if isinstance(spec.get("space"), dict) else cx.CODEX_VERSION)
-        keys = {"api": check_api(getattr(a, "api", None)),
+        keys = {"api": held_file.check_api(getattr(a, "api", None)),
                 "embed_model": getattr(a, "embed_model", None),
                 "query_model": getattr(a, "query_model", None)}
         if a.encoder:                      # refused before anything is created
-            model_keys(a.encoder, embed_model=keys["embed_model"],
+            held_file.model_keys(a.encoder, embed_model=keys["embed_model"],
                        query_model=keys["query_model"])
         # A DATED-DUMP CODEX NAMES ITS RUN (09 §9.17; München, 2026-11-17: the
         # parser-3 wikidata Codex, the live one with its parser and image
@@ -142,11 +123,11 @@ def cmd_create(a) -> int:
         codex = col.create(a.root, cx.from_dict(spec), name=a.name)
         for member, src in col.complete_members(a.root, codex):
             print(f"member: {member} — from {src}", file=sys.stderr)
-        print(f"held: {_write_held_file(a.root, codex, a.encoder, a.query_encoder, **keys)}",
+        print(f"held: {held_file._write_held_file(a.root, codex, a.encoder, a.query_encoder, **keys)}",
               file=sys.stderr)
         print(codex.collection_id)
         return 0
-    codex, held = create_from(a.root, a.plugin, _recipe(a.recipe),
+    codex, held = node_create.create_from(a.root, a.plugin, node_create._recipe(a.recipe),
                               platform_image=a.platform_image,
                               space_from=a.space_from, encoder=a.encoder,
                               query_encoder=a.query_encoder, name=a.name,
@@ -161,34 +142,6 @@ def cmd_create(a) -> int:
     return 0
 
 
-def _run_for(root, plugin: str, recipe_spec: dict | None, run: str | None, name: str | None,
-             say=None):
-    """`run` as given; else, where the recipe's origin names no files and the
-    plugin's origin publishes dated dumps, the run the system DETERMINES
-    (RULE 2; `origin_run.determine`: the corpus's complete run, a
-    re-creation's predecessor's, the origin's latest complete one), said on
-    stderr and to `say` (the Library's notice) in plain words — or refused
-    saying what is missing and what would supply it."""
-    from app.hold import origin_run
-    origin_run.UNDETERMINED.set(None)            # this create's own reason only
-    if run or (recipe_spec or {}).get("files"):
-        return run
-    from app.acquire.specs import ACQUIRE_REGISTRY
-    if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(plugin)):
-        return run
-    try:
-        found, why = origin_run.determine(Path(root) if root else _default_root(), plugin, name)
-    except origin_run.RunUndetermined as e:
-        # refused where the Codex is made (template.pin_dated_spec), in these words
-        origin_run.UNDETERMINED.set(str(e))
-        return run
-    line = f"run: {found} — {why}; its files written into origin.spec (09 §9.17)"
-    print(line, file=sys.stderr)
-    if say is not None:
-        say(line)
-    return found
-
-
 def _whole_codex_run(root, spec: dict, run: str | None, name: str | None) -> dict:
     """A whole Codex given as the recipe (`create --recipe codex.json`, no
     plugin), its run pinned for a plugin whose origin publishes dated dumps
@@ -199,87 +152,9 @@ def _whole_codex_run(root, spec: dict, run: str | None, name: str | None) -> dic
     plugin = spec.get("plugin")
     if not isinstance(origin, dict) or not isinstance(plugin, str):
         return spec
-    run = _run_for(root, plugin, origin.get("spec"), run, name)
+    run = node_create._run_for(root, plugin, origin.get("spec"), run, name)
     pinned = tpl.pin_dated_spec(plugin, origin.get("spec"), run)
     return spec if pinned is origin.get("spec") else {**spec, "origin": {**origin, "spec": pinned}}
-
-
-def create_deposit(root, name: str, *, platform_image: str | None = None,
-                   encoder: str | None = None, space_from: str | None = None,
-                   space: str | None = None, api: str | None = None,
-                   embed_model: str | None = None, query_model: str | None = None):
-    """`hold collection create deposit --name N` (07 §7.3; 02 §2.9) — for the
-    command line and for the LocalAGI route alike. Whatever the creator does
-    not name comes from `platform.toml`'s `[deposit]`; `--api`,
-    `--embed-model` and `--query-model` name what `[deposit]` would. Returns
-    the Codex and the collection file it wrote."""
-    from app import platform_config
-    from app.hold import deposit
-    from app.bundles import keys as node_keys
-
-    cfg = platform_config.load().deposit
-    if encoder and encoder != cfg.encoder:
-        # another endpoint than [deposit]'s: its api and models are not this
-        # one's to describe — the default api, and the model the URL names
-        base = ("openai", None, None)
-    else:
-        encoder = encoder or cfg.encoder
-        base = (cfg.api, cfg.embed_model, cfg.query_model)
-    api = check_api(api or base[0])
-    embed_model, query_model = embed_model or base[1], query_model or base[2]
-    if encoder and (embed_model or query_model):
-        # a key that is not the model its URL names: the file would say two things
-        model_keys(encoder, embed_model=embed_model, query_model=query_model)
-    # the models are settled BEFORE anything is created (07 §7.8, amended
-    # 2026-10-09): a URL that names none, with no keys, is refused here
-    models = (deposit.encoder_models(encoder, embed_model=embed_model, query_model=query_model)
-              if encoder else None)
-    space_from = space_from or cfg.by_name.get(name) or cfg.space_from
-    source = col.read(root, space_from) if space_from else None
-    block = None
-    if source is None and deposit.space_source(root, encoder,
-                                               models[0] if models else None) is None:
-        path = space or (str(cfg.space) if cfg.space else None)
-        block = _recipe(path) if path else None
-        if block is not None and "space" in block:
-            block = block["space"]
-        if block is None and encoder and models:
-            # RULE 2 (2026-10-25): the node determines the first deposit
-            # collection's space itself — a held Codex in the space whose
-            # weights the deposit encoder's stated run loads, copied whole
-            source = _space_of_served_model(root, encoder, api, models[0])
-    codex = deposit.create(
-        root, name, platform_image=preflight_create({}, platform_image),
-        encoder_url=encoder, embed_model=models[0] if models else None,
-        space_from=source, space=block,
-        embed=(_embed_for_recipe(block, encoder, models[0] if models else None, api=api)
-               if block is not None else None),
-        # the key signs the calibration member, which only the first
-        # deposit collection on an encoder writes; the others copy it
-        key=node_keys.load_signing_key() if block is not None else None,
-        now=_utc_now())
-    return codex, deposit.write_held_file(
-        root, codex, encoder, api=api,
-        embed_model=models[0] if models else None,
-        query_model=models[1] if models else None)
-
-
-def _space_of_served_model(root, encoder: str, api: str, model: str):
-    """A held text Codex whose space the model at `encoder` runs — the one
-    whose `space.encoder.weights` are the weights the model's stated run
-    loads (app/encoder_resolve.py: verified against the run id; a name never
-    decides) and whose space has no query encoder of its own, since a
-    deposit's encoder is symmetric (02 §2.9). The oldest by name, so the
-    choice is stable; None where the model states no run or no held space
-    is its."""
-    from app import encoder_resolve
-    weights = encoder_resolve.served_weights(encoder, api, model)
-    if not weights:
-        return None
-    found = sorted((n, c) for n, c in col._held(Path(root))
-                   if getattr(c, "space", None) is not None and c.modality == "text"
-                   and c.space.encoder.weights == weights and c.space.query.encoder is None)
-    return found[0][1] if found else None
 
 
 def cmd_create_step(a) -> int:
@@ -309,7 +184,7 @@ def cmd_create_step(a) -> int:
         raise CodexError("VEGA_URL is unset: the describer's run is read from VeGa, and without "
                          "it nothing pins what wrote her records")
     server = config.CHAT_URL.removesuffix("/v1")
-    root = a.root or _default_root()
+    root = a.root or node_create._default_root()
     given = getattr(a, "prompt_file", None)
     if getattr(a, "dry_run", False):
         # SAID BEFORE IT HAPPENS (München's review, 2026-12-08: a dry run on the
@@ -336,7 +211,7 @@ def cmd_create_step(a) -> int:
     # her encoder is her source's: the same space, the same [encoder]
     source = collections_mod.by_name(a.step_of)
     emb = collections_mod.recipe_for(source) if source is not None else None
-    held = _write_held_file(root, created, emb.url if emb else None, None,
+    held = held_file._write_held_file(root, created, emb.url if emb else None, None,
                             api=emb.api if emb else "openai",
                             embed_model=emb.model if emb else None,
                             query_model=getattr(emb, "query_model", None) if emb else None)
@@ -355,7 +230,7 @@ def cmd_collection_read(a) -> int:
     if not model or not config.VEGA_URL:
         raise CodexError("the describer is named by platform.toml [models] image_to_text, and its "
                          "load read from VeGa (VEGA_URL): both are needed")
-    root = Path(a.root or _default_root())
+    root = Path(a.root or node_create._default_root())
     server = config.CHAT_URL.removesuffix("/v1")
     if a.gate:
         body = read_run.gate(root, a.name, server=server, model=model, vega_url=config.VEGA_URL)
@@ -409,9 +284,9 @@ def cmd_create_annotations(a) -> int:
     codex, snap = ann.create(
         a.root, a.name, targets=targets, container=container, selects=selects,
         select_rules=ann.select_rules(getattr(a, "select", None) or ()),
-        claims=Path(a.claims), platform_image=preflight_create({}, a.platform_image),
+        claims=Path(a.claims), platform_image=node_create.preflight_create({}, a.platform_image),
         title=a.title, summary=a.summary, annotator=a.annotator, snapshot_id=a.snapshot,
-        key=key, now=_utc_now(), log=lambda m: print(m, file=sys.stderr),
+        key=key, now=node_create._utc_now(), log=lambda m: print(m, file=sys.stderr),
         repin=bool(getattr(a, "repin", False)))
     print(codex.collection_id)
     return 0
@@ -448,6 +323,9 @@ def cmd_annotations_derive(a) -> int:
             out["preview"] = shown
         _print(out)
         return 0
+    # ONE WRITER PER COLLECTION (07 §7.7): the worker's wake of this
+    # collection takes the same lock (app/hold/cascade_keeper.py `_go`)
+    _take_write_lock(a.root, name, "hold annotations derive")
     key = None
     try:
         from app.bundles import keys as node_keys
@@ -455,7 +333,7 @@ def cmd_annotations_derive(a) -> int:
     except Exception:   # noqa: BLE001 — no key: the snapshot is held unsigned (09 §9.4)
         print("no node key: the snapshot is written unsigned, and `signature` stays "
               "inconclusive until a key signs it", file=sys.stderr)
-    _print(am.derive(a.root, name, method, key=key, now=_utc_now(),
+    _print(am.derive(a.root, name, method, key=key, now=node_create._utc_now(),
                      log=lambda m: print(m, file=sys.stderr)))
     return 0
 
@@ -506,6 +384,10 @@ def cmd_annotations_update(a) -> int:
     claims = Path(a.claims) if a.claims else None
     key = None
     if not a.dry_run:
+        # ONE WRITER PER COLLECTION (07 §7.7): the worker's wake of this
+        # collection takes the same lock (app/hold/cascade_keeper.py `_go`)
+        from app.hold import collection as col
+        _take_write_lock(a.root, col.resolve(a.root, a.collection)[0], "hold annotations update")
         try:
             from app.bundles import keys as node_keys
             key = node_keys.load_signing_key()
@@ -516,7 +398,7 @@ def cmd_annotations_update(a) -> int:
     # since the claims' pin did not change are re-pinned from the claims' own
     # pins, the same bytes (app/hold/annotations_delta.py)
     got = ann.update(a.root, a.collection, claims=claims, against=against, snapshot_id=a.snapshot,
-                     key=key, now=_utc_now(), dry_run=a.dry_run, log=lambda m: print(m, file=sys.stderr),
+                     key=key, now=node_create._utc_now(), dry_run=a.dry_run, log=lambda m: print(m, file=sys.stderr),
                      since=None if getattr(a, "whole", False) else {})
     _print(got.to_dict())
     return 0
@@ -535,28 +417,11 @@ def annotation_selects(select, n_targets: int):
     return [None if s == "-" else ann.select_of(Path(s)) for s in select]
 
 
-def annotation_targets(annotates, from_snapshot) -> list[tuple[str, str]]:
-    """`--annotates C --from-snapshot S`, repeated once per target (02 §2.10,
-    amended 2026-10-20), as (collection, snapshot) pairs in the order given;
-    a comma-separated value is the API's spelling of the same list."""
-    def items(v) -> list[str]:
-        if v is None:
-            return []
-        parts = v if isinstance(v, (list, tuple)) else [v]
-        return [x.strip() for p in parts for x in str(p).split(",") if x.strip()]
-    refs, snaps = items(annotates), items(from_snapshot)
-    if len(refs) != len(snaps):
-        raise CodexError(f"create annotations names {len(refs)} collection(s) with --annotates and "
-                         f"{len(snaps)} snapshot(s) with --from-snapshot: one --from-snapshot per "
-                         f"--annotates, in the same order (02 §2.10)")
-    return list(zip(refs, snaps))
-
-
 def cmd_create_deposit(a) -> int:
     if not a.name:
         raise CodexError("create deposit takes --name: a deposit collection is "
                          "named by whoever creates it (07 §7.3)")
-    codex, held = create_deposit(a.root, a.name, platform_image=a.platform_image,
+    codex, held = node_create.create_deposit(a.root, a.name, platform_image=a.platform_image,
                                  encoder=a.encoder, space_from=a.space_from,
                                  space=a.space, api=getattr(a, "api", None),
                                  embed_model=getattr(a, "embed_model", None),
@@ -677,23 +542,6 @@ def cmd_deposit_show(a) -> int:
     return 0
 
 
-def preflight_create(recipe: dict, platform_image: str | None) -> str:
-    """The platform image `create` pins, or its refusal — made before any
-    work. The web asks it at once, with `NO_ENCODER`, before it queues the
-    create for the worker (app/jobs.py); `create_from` asks it again."""
-    stated = (recipe.get("toolchain") or {}).get("platform_image")
-    platform_image = (stated or platform_image
-                      or os.environ.get("LOUISE_PLATFORM_IMAGE") or None)
-    if not platform_image or platform_image == cx.digest(b""):
-        raise CodexError(
-            "no platform image to pin: 07 §7.3 makes `toolchain.platform_image` "
-            "the digest of the platform the command runs in unless the recipe "
-            "states it — the deploy sets it as LOUISE_PLATFORM_IMAGE, or give "
-            "--platform-image. The SHA-256 of empty bytes is a placeholder "
-            "that names no build, and a Codex is never edited")
-    return platform_image
-
-
 def _default_space(recipe: dict, *, say) -> bool:
     """THE DEFAULT ENCODER (02 §2.4, 06 §6.6, amended 2026-11-29;
     app/hold/default_space.py): give a case A or case F recipe that states
@@ -734,9 +582,9 @@ def _figures_engine(space: dict, encoder: str, api: str, model: str) -> bool:
     if not isinstance(fi, dict) or isinstance(fi.get("engine"), dict):
         return False
     from app import embeddings, run_check
-    side = embeddings.figures_side(_reference_recipe(space, encoder, model, api=api))
+    side = embeddings.figures_side(node_create._reference_recipe(space, encoder, model, api=api))
     stated = run_check.stated_run(side, probe_item=run_check.PROBE)
-    want = _figures_weights(space)
+    want = node_create._figures_weights(space)
     if stated.weights != want:
         raise CodexError(
             f"{encoder} ({side.model}) runs weights {str(stated.weights)[:23]}…, and the space's "
@@ -746,138 +594,6 @@ def _figures_engine(space: dict, encoder: str, api: str, model: str) -> bool:
             f"or measured")
     fi["engine"] = dict(stated.engine)
     return True
-
-
-def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None = None,
-                space_from: str | None = None, encoder: str | None = None,
-                query_encoder: str | None = None, name: str | None = None,
-                calibration_set: str | None = None, api: str | None = None,
-                embed_model: str | None = None, query_model: str | None = None,
-                calibration_from: str | None = None, embed: str = "off",
-                run: str | None = None, say=None):
-    """`hold collection create <plugin> --recipe FILE` — for the command
-    line and for its route alike (07 §7.4: the web interface is a client of
-    the same function, not a second implementation). Returns the Codex and
-    the collection file it wrote (07 §7.8).
-
-    `api`, `embed_model`, `query_model`: the rest of the file's `[encoder]`
-    (07 §7.8, amended 2026-10-09) — node-local, so flags beside `--encoder`
-    and never the recipe, whose `space` block is hashed into the Codex.
-    A model is required where its URL names none (`model_keys`).
-
-    `calibration_set`: the path of a PAIR space's set (09 §9.12, amended
-    2026-10-08). With `space_from` naming a pair space it is not needed: the
-    source's member carries the set, and the copy embeds the same pairs."""
-    pairs = Path(calibration_set).read_bytes() if calibration_set else None
-    # `toolchain.platform_image` is hashed into collection_id (09 §9.3), and
-    # it is "the digest of the platform the command runs in unless the
-    # recipe states it" (07 §7.3): the recipe's own value, else
-    # --platform-image, else the digest the deploy hands the container
-    # (LOUISE_PLATFORM_IMAGE — the image it started; a container cannot see
-    # its own image id). The flag used to default to digest(b""), the
-    # SHA-256 of nothing, and the live gutenberg Codex carries exactly that
-    # placeholder (found 2026-09-14), so no identity may name no build again.
-    platform_image = preflight_create(recipe, platform_image)
-    # THE RUN A DATED-DUMP CODEX NAMES (09 §9.17): `--run`, else a
-    # re-creation's predecessor's; the recipe's own `files` first
-    run = _run_for(root, plugin, (recipe.get("origin") or {}).get("spec"), run, name, say=say)
-    # A SLICING THE PLUGIN DERIVES AT CREATION (wikidata's family map,
-    # pack-format.md §2 amended 2026-10-24): the block goes into the Codex,
-    # the map into the SHARD. A recipe that states its own slicing keeps it
-    slicing_member = None
-    source_of = tpl.source_for(plugin)
-    if callable(getattr(source_of, "creation_slicing", None)) and "slicing" not in recipe:
-        recipe["slicing"], slicing_member = source_of.creation_slicing(name or plugin)
-    # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29; operator: "Nemotron is
-    # the default embedder now", choice A) is case A's: `new` measures its
-    # tolerance, which `create` never does — refused here in plain words
-    default_space.refuse_create(recipe, space_from=space_from)
-    if space_from:
-        source = col.read(root, space_from)
-        want = recipe.get("cleaning_version", 1)
-        if source.cleaning_version != want:
-            raise CodexError(
-                f"--space-from names a Codex whose cleaning_version is "
-                f"{source.cleaning_version} and this collection's is {want}. "
-                f"The flag exists so that two collections land in one space by "
-                f"construction (02 §2.7), and it copies no cleaner version the "
-                f"plugin could not run")
-        space = source.space.to_dict()
-        # The two computed fields do not travel: `create` re-embeds
-        # the set with this node's encoder and writes its OWN
-        # reference. Neither is inside `space_id` (02 §2.4), so the
-        # two collections still land in one space by construction —
-        # and a difference here is real news about the encoder build,
-        # which is why it is re-measured rather than copied.
-        drifted = (space.pop("envelope"), space["calibration"].pop("vectors"))
-        space["calibration"].pop("query_vectors", None)     # computed here too (09 §9.12)
-        if isinstance(space.get("figures"), dict):          # and the figure reference too
-            space["figures"]["calibration"].pop("vectors", None)
-        recipe["space"] = space
-        recipe["layers"] = [l.to_dict() for l in source.layers]
-        from app.hold import calibration as cal, shard as shard_mod
-        if pairs is None and cal.form(source) == "pair":
-            # a pair space's set is in its member (09 §9.12, amended
-            # 2026-10-08): the copy is embedded over the very same pairs
-            member = (col.shard_dir_of(Path(root), col.name_of(root, source.collection_id))
-                      / shard_mod.calibration_paths(source.space.calibration.set)[0])
-            if not member.is_file():
-                raise CodexError(
-                    f"--space-from {space_from} is a pair space, whose calibration set "
-                    f"travels in its member, and this copy holds no member at "
-                    f"{member.name}: pass the set's file, --calibration-set FILE")
-            pairs = cal.read_pairs(member, expect=source.space.calibration.set)
-
-    # The file's `api`, `embed_model` / `query_model` (07 §7.8, amended
-    # 2026-10-09), decided BEFORE anything is created: an endpoint that names
-    # no model, and no key naming it, is refused here, not after the Codex
-    # exists — and never answered with the space's label
-    api = check_api(api)
-    models = (model_keys(encoder, query_encoder, embed_model=embed_model,
-                         query_model=query_model)
-              if encoder else (None, None))
-    credits = tpl.expand_archives(recipe.get("archives") or ())
-    # The creator's key: 09 §9.12 makes the calibration member's `key`
-    # header required and §9.4 lists its signature among a snapshot's files
-    # without allowing null, so there is no unsigned collection. Loaded by
-    # PATH (invariant 8) and never printed.
-    from app.bundles import keys as node_keys
-    codex = col.create_from_recipe(root, plugin, recipe,
-                                   key=node_keys.load_signing_key(), now=_utc_now(),
-                                   platform_image=platform_image,
-                                   # `--name` reached this far and stopped here until 2026-10-07:
-                                   # the first certified collection came up as gutenberg-<12 hex>
-                                   name=name,
-                                   # each side asked on the file's wire with ITS model
-                                   embed=_embed_for_recipe(recipe["space"], encoder, models[0],
-                                                           api=api),
-                                   embed_query=(_embed_for_recipe(recipe["space"], query_encoder,
-                                                                  models[1], api=api, query=True)
-                                                if query_encoder else None),
-                                   # the figure set, by the figure load (Codex 16, 09 §9.12)
-                                   embed_figures=(_embed_figures_for_recipe(
-                                       recipe["space"], encoder, models[0], api=api)
-                                       if encoder else None),
-                                   space_version=source.version if space_from else None,
-                                   credits=credits, pairs=pairs, slicing_member=slicing_member,
-                                   # RULE 1: a held twin's document-side reference reused
-                                   calibration_from=(col.shard_dir_of(
-                                       Path(root), col.resolve(root, calibration_from)[0])
-                                       if calibration_from else None),
-                                   run=run)
-    if space_from and (codex.space.envelope,
-                       codex.space.calibration.vectors) != drifted:
-        print(f"warning: --space-from {space_from} recorded reference "
-              f"vectors {drifted[1]} and this node's encoder produced "
-              f"{codex.space.calibration.vectors}. Both collections are "
-              f"in space {codex.space_id} — calibration is not inside "
-              f"space_id — but the two builds are not the same build.",
-              file=sys.stderr)
-    # `embed`: what the file spends (07 §7.8) — off for the command; the
-    # node's default for the Library's create from its own recipe (RULE 2)
-    return codex, _write_held_file(root, codex, encoder, query_encoder, api=api,
-                                   embed_model=models[0], query_model=models[1],
-                                   embed=embed)
 
 
 def cmd_collection_new(a) -> int:
@@ -977,7 +693,7 @@ def cmd_collection_new(a) -> int:
     if not a.recipe:
         raise CodexError("--recipe FILE: the space and what the plugin does not default (only a "
                          "sister, `--sister-of`, is derived from her sister's Codex and takes none)")
-    recipe = _recipe(a.recipe)
+    recipe = node_create._recipe(a.recipe)
     re_create = bool(getattr(a, "re_create", False))
     space_from = getattr(a, "space_from", None)
     # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29), where the recipe
@@ -1018,8 +734,8 @@ def cmd_collection_new(a) -> int:
         _space_from_encoder(a, source[0])
     elif not a.encoder:
         raise CodexError("--encoder URL names the endpoint of the recipe's encoder")
-    api = check_api(a.api)
-    model = model_keys(a.encoder, embed_model=a.embed_model)[0]
+    api = held_file.check_api(a.api)
+    model = held_file.model_keys(a.encoder, embed_model=a.embed_model)[0]
     if defaulted:
         # the default's engine: the one the card's run of its weights states
         _default_engine(space, a.encoder, api, model)
@@ -1073,7 +789,7 @@ def cmd_collection_new(a) -> int:
         existing, dry_codex, changed = _recreate_check(a, run, recipe, pred, kept, interim,
                                                        defaulted=defaulted)
     else:
-        a.platform_image = preflight_create(recipe, a.platform_image)
+        a.platform_image = node_create.preflight_create(recipe, a.platform_image)
         try:
             existing = col.resolve(a.root, a.name)
         except CodexError:
@@ -1169,7 +885,7 @@ def cmd_collection_new(a) -> int:
         target = interim if re_create else a.name
         placed = vector_place.place_new(a.root, target)
         try:
-            codex, held = create_from(a.root, a.plugin, recipe, platform_image=a.platform_image,
+            codex, held = node_create.create_from(a.root, a.plugin, recipe, platform_image=a.platform_image,
                                       encoder=a.encoder, name=target, api=api,
                                       embed_model=a.embed_model)
         except BaseException:
@@ -1478,7 +1194,7 @@ def cmd_collection_refit(a) -> int:
         print("  steps       reset those documents, write the new Codex, rewrite their parts and the snapshot, "
               "replace the old id everywhere, re-key the others and platform.toml, attest; then restart the node")
         return 0
-    refit_mod.run(root, name, layers, key=key, now=_utc_now(), processes=a.processes,
+    refit_mod.run(root, name, layers, key=key, now=node_create._utc_now(), processes=a.processes,
                   affected_max=a.affected_max, log=log, make=make, genesis=genesis)
     return 0
 
@@ -1501,7 +1217,7 @@ def cmd_collection_refit_weights(a) -> int:
         key = None
     log = lambda m: print(m, flush=True)        # noqa: E731
     if not a.dry_run:
-        reweigh.run(root, a.was, a.weights, key=key, now=_utc_now(), label=a.label, log=log)
+        reweigh.run(root, a.was, a.weights, key=key, now=node_create._utc_now(), label=a.label, log=log)
         return 0
     pl = reweigh.plan(root, a.was, a.weights, key=key, label=a.label, dry=True, log=log)
     gib = lambda n: f"{n / (1 << 30):.2f} GiB"      # noqa: E731
@@ -1654,7 +1370,7 @@ def _encoder_of(root, name: str, fallback: dict) -> dict:
     """The [encoder] of a held collection's file, as `_write_held_file` takes
     it (her sister's endpoint serves her: the same encoder and run); the
     resolved flags where the file names none."""
-    path = _held_file(root, name)
+    path = held_file._held_file(root, name)
     enc = (tomllib.loads(path.read_text(encoding="utf-8")).get("encoder") or {}) if path.is_file() else {}
     if not enc.get("url"):
         return {k: v for k, v in fallback.items() if v}
@@ -1732,7 +1448,7 @@ def _sister_new(a, say) -> int:
         # sister who changes only her layers inherits her sister's member)
         new_layers = _layers_with(her_sister, layer_params)
         source_name = her_sister_name
-        source = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
+        source = col.derive(root, her_sister.collection_id, layers=new_layers, now=node_create._utc_now(),
                             name=a.name, plan_only=True)
         enc_codex = None
     elif truncate is not None:
@@ -1746,7 +1462,7 @@ def _sister_new(a, say) -> int:
         # stall the day its only writer stops
         new_layers = None
         source_name, enc_codex = her_sister_name, None
-        source = col.derive(root, her_sister.collection_id, truncate=truncate, now=_utc_now(),
+        source = col.derive(root, her_sister.collection_id, truncate=truncate, now=node_create._utc_now(),
                             name=a.name, plan_only=True)
     elif encoder_from:
         # A SISTER WHO CHANGES ONLY HER ENCODER SIDE (operator, 2026-11-27,
@@ -1760,7 +1476,7 @@ def _sister_new(a, say) -> int:
         # (docs/notes/sister-shared-index.md: she joins her sister's group)
         new_layers = None
         source_name, enc_codex = _encoder_from_source(a.root, encoder_from)
-        source = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=_utc_now(),
+        source = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=node_create._utc_now(),
                             name=a.name, plan_only=True)
         from app.hold import calibration as cal
         if source.space_id == enc_codex.space_id:
@@ -1802,8 +1518,8 @@ def _sister_new(a, say) -> int:
     # fresh record is read, never parsed; nothing fetched), cut by her layer
     recut = cut(her_sister) != cut(source)
     _space_from_encoder(a, source_name, flag)
-    api = check_api(a.api)
-    model = model_keys(a.encoder, embed_model=a.embed_model)[0]
+    api = held_file.check_api(a.api)
+    model = held_file.model_keys(a.encoder, embed_model=a.embed_model)[0]
     from app.rage import reference as rage_reference
     a.cpu_model = a.cpu_model or rage_reference.twin(model)      # RULE 2, as `new`
     inputs = {"plugin": a.plugin, "name": a.name, "sister_of": her_sister.collection_id,
@@ -1924,19 +1640,19 @@ def _sister_new(a, say) -> int:
         placed = vector_place.place_new(root, a.name)
         try:
             if layer_params:
-                sister = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
+                sister = col.derive(root, her_sister.collection_id, layers=new_layers, now=node_create._utc_now(),
                                     name=a.name)
             elif truncate is not None:
                 # her member is written and signed here (09 §9.12): the
                 # creator's key, by PATH (invariant 8), never printed
                 from app.bundles import keys as node_keys
                 sister = col.derive(root, her_sister.collection_id, truncate=truncate,
-                                    key=node_keys.load_signing_key(), now=_utc_now(), name=a.name)
+                                    key=node_keys.load_signing_key(), now=node_create._utc_now(), name=a.name)
             elif encoder_from:
-                sister = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=_utc_now(),
+                sister = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=node_create._utc_now(),
                                     name=a.name)
             else:
-                sister = col.derive(root, her_sister.collection_id, space_from=source, now=_utc_now(),
+                sister = col.derive(root, her_sister.collection_id, space_from=source, now=node_create._utc_now(),
                                     name=a.name)
         except BaseException:
             vector_place.unplace_new(root, a.name)
@@ -1948,7 +1664,7 @@ def _sister_new(a, say) -> int:
         # imported into her (02 §2.7, amended 2026-12-18)
         genesis = col.imported_archive(sister, her_sister, space_from=None if (
             layer_params or truncate is not None or encoder_from) else source)
-        held = _write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
+        held = held_file._write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
                                 genesis_archive=genesis,
                                 **(_encoder_of(root, her_sister_name, {
                                     "encoder": a.encoder, "api": api, "embed_model": model})
@@ -2071,7 +1787,7 @@ def _sister_new(a, say) -> int:
                                            parts=recreate.SISTER_PARTS)
                 if free < need:
                     raise CodexError(recreate.no_room(her_sister_name, name, need, free))
-                parts = recreate.seed_parts(root, her_sister_name, name, now=_utc_now(), log=say)
+                parts = recreate.seed_parts(root, her_sister_name, name, now=node_create._utc_now(), log=say)
                 met = change_mod.known(root, her_sister_name)
                 out = carry_mod.carry(root, her_sister_name, name, copy=True, apply=True, sister=True,
                                       index_groups=not by_path, log=say)
@@ -2309,7 +2025,7 @@ def _space_from_make(a, run, recipe: dict, source, existing, *, api: str, say) -
     else:
         placed = vector_place.place_new(a.root, a.name)
         try:
-            codex, held = create_from(a.root, a.plugin, recipe, platform_image=a.platform_image,
+            codex, held = node_create.create_from(a.root, a.plugin, recipe, platform_image=a.platform_image,
                                       encoder=a.encoder, name=a.name, api=api, embed_model=a.embed_model,
                                       space_from=source_name, calibration_from=source_name)
         except BaseException:
@@ -2462,7 +2178,7 @@ def _new_dry_run(a, run, recipe: dict, pred, dry, changed: list[str], existing, 
             out(f"  to carry    {num(src['documents'])} documents, {num(src['vectors'])} vector rows; "
                 f"{recreate.human(sum(sizes.values()))} to copy ("
                 + ", ".join(f"{rel} {recreate.human(n)}" for rel, n in sizes.items())
-                + f"); counted from {a.name} at {_utc_now()} in {took:.2f} s")
+                + f"); counted from {a.name} at {node_create._utc_now()} in {took:.2f} s")
             if len(fs) == 1:
                 out(f"  room        {recreate.human(need)} needed, {recreate.human(free)} free where {target} "
                     f"is made: " + ("enough" if free >= need else "SHORT, the carry refuses"))
@@ -2592,7 +2308,7 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str, *, defaulted
     from app.hold import recreate
     was = (kept or {}).get("predecessor") or {}
     stated = (recipe.get("toolchain") or {}).get("platform_image")
-    a.platform_image = preflight_create(recipe, stated or a.platform_image or (
+    a.platform_image = node_create.preflight_create(recipe, stated or a.platform_image or (
         pred.toolchain.platform_image if pred is not None else was.get("platform_image")))
     dry_recipe = copy.deepcopy(recipe)
     # the tolerance is outside space_id (02 §2.4) and not measured yet: the
@@ -2747,7 +2463,7 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
         # ack (invariant 9; München, 2026-12-16: louvre.next refused at 6/9
         # with louvre's own ack of the very terms not yet carried)
         ack = recreate.carry_ack(root, a.name, name, codex)
-        parts = recreate.seed_parts(root, a.name, name, now=_utc_now(), log=say)
+        parts = recreate.seed_parts(root, a.name, name, now=node_create._utc_now(), log=say)
         origin = recreate.share_origin(root, a.name, name)
         local = rec.local_collection(root, a.name, pred)
         calibrated = set(((measured or {}).get("reference") or {}).get("runs") or ())
@@ -3078,471 +2794,19 @@ def _encoder_key_args(p) -> None:
                         "--query-encoder URL names none; default: --embed-model's")
 
 
-def check_api(api: str | None) -> str:
-    """An `[encoder]`'s wire format, as `--api` gives it (07 §7.8): one set
-    for every encoder block (app/hold/calibrate.py's)."""
-    from app.hold.calibrate import APIS
-    api = api or "openai"
-    if api not in APIS:
-        raise CodexError(f"--api is one of {', '.join(APIS)} (07 §7.8), got {api!r}")
-    return api
-
-
-def model_keys(encoder: str, query_encoder: str | None = None, *,
-               embed_model: str | None = None,
-               query_model: str | None = None) -> tuple[str, str]:
-    """(`embed_model`, `query_model`) for a file `create` or `share fetch`
-    writes (07 §7.8, amended 2026-10-09): the model each side is given
-    (`--embed-model`, `--query-model`), else the model its model-container
-    URL names (`…/upstream/<model>`). Settled BEFORE anything is created.
-
-    A URL that names no model (LocalAI's one address for every model,
-    api = "vega") with no key is REFUSED — never answered with the space's
-    encoder label: the label is a description, not a model any server is
-    asked for, and a file naming it can neither embed nor search. A key that
-    differs from the model its URL names is refused too: the file would say
-    two things, and the collection would be refused at load. The query side
-    of a symmetric encoder is the document side's model unless named."""
-    from app import collections as collections_mod
-
-    def side(url: str, given: str | None, flag: str, key_flag: str) -> str:
-        named = collections_mod.model_named_by(url)
-        if given and named and given != named:
-            raise CodexError(
-                f"{key_flag} {given} and {flag} {url} names {named!r}: on the model "
-                f"container the URL says which model, and the key must agree (07 §7.8)")
-        model = given or named
-        if not model:
-            raise CodexError(
-                f"{flag} {url} names no model (…/upstream/<model>): name it with "
-                f"{key_flag} — the collection file's `{key_flag[2:].replace('-', '_')}` is "
-                f"the model the server is asked for, and the space's label is no "
-                f"model's name (07 §7.8, amended 2026-10-09). Nothing was created")
-        return model
-
-    embed = side(encoder, embed_model, "--encoder", "--embed-model")
-    if query_encoder:
-        return embed, side(query_encoder, query_model, "--query-encoder", "--query-model")
-    # symmetric: one URL; a query key, where given, must agree with it too
-    return embed, (side(encoder, query_model, "--encoder", "--query-model")
-                   if query_model else embed)
-
-
-#: 07 §7.8's embed modes as the FILE spells them (`on-demand`, not the
-#: runtime's `lazy`; app/collections.py canonicalises on read)
-HELD_EMBED_MODES = ("off", "on-demand", "all", "p2p")
-
-
-def check_embed_mode(embed: str | None) -> str:
-    """`--embed MODE` / the Library's choice, as the collection file writes
-    it; absent is `off` — nothing spent until the operator says."""
-    mode = (embed or "off").strip()
-    if mode == "lazy":
-        mode = "on-demand"
-    if mode not in HELD_EMBED_MODES:
-        raise CodexError(f"embed is one of {', '.join(HELD_EMBED_MODES)} (07 §7.8), got {embed!r}")
-    return mode
-
-
-def _write_held_file(root, codex, encoder: str | None = None,
-                     query_encoder: str | None = None, *, source: str | None = None,
-                     api: str = "openai", embed_model: str | None = None,
-                     query_model: str | None = None, share: bool = False,
-                     embed: str = "off", selection: str | None = None,
-                     genesis_archive: str | None = None) -> Path:
-    """07 §7.8: `hold collection create` writes `collections/<name>.toml`,
-    and the file existing is the collection being held.
-
-    It says what a new collection holds before anything is fetched: no
-    slice yet (`records fetch` records the ones it takes, 07 §7.3), the
-    default kinds, nothing spent on embedding, nothing shared unless
-    `share` says so — `share fetch` says so for a public collection, since
-    sharing is automatic after a completed fetch (04 §4.3; until 2026-10-19
-    it wrote `share = false`, and a peer's bundles and records were offered
-    to nobody) — and the
-    encoder it was created with, in `[encoder]`: a collection names its
-    own, and a file that names none is refused (no default encoder,
-    operator 2026-09-18).
-
-    Where: `<root>/<name>.toml`, the spec's path. On a node whose files
-    live in CONFIG_DIR rather than under LOUISE_ROOT (the reference node:
-    /config beside /data), a create in the node's own root writes where the
-    node reads, `collections.config_toml_path(name)`.
-
-    A name holds one collection for its life: a file already naming this
-    Codex is left alone, and one naming another is refused.
-
-    `embed` (07 §7.8; `share fetch --embed`, the Library's take, 2026-10-20):
-    what this node's encoder spends on the collection — `off` unless said.
-    `p2p` publishes, so it needs sharing: asked for on a collection that is
-    not shared, it is written as `all`, which is how the worker would run it
-    anyway (07 §7.8: "a file … p2p with share = false runs as all").
-
-    `genesis_archive`: stated only where the Codex's default is not what
-    this node imports (`col.imported_archive`): `""` for a sister in a new
-    space whose archive credit her layers read and whose vectors are her
-    sister's space's (02 §2.7, amended 2026-12-18).
-    """
-    embed = check_embed_mode(embed)
-    if embed == "p2p" and not share:
-        embed = "all"
-    path = _held_file(root, col.name_of(root, codex.collection_id))
-    if path.exists():
-        with open(path, "rb") as f:
-            held = str(tomllib.load(f).get("codex") or "")
-        if held.removeprefix("sha256:") == codex.collection_id.removeprefix("sha256:"):
-            return path
-        raise CodexError(
-            f"{path} holds {held or 'no codex'} and this is "
-            f"{codex.collection_id}: a name holds one collection for its "
-            f"life, and another collection is another name (07 §7.8)")
-    if encoder and not query_encoder and not query_model:
-        query_encoder, query_model = _inherited_query_side(codex)
-    if encoder:
-        api = check_api(api)
-        embed_model, query_model = model_keys(encoder, query_encoder,
-                                              embed_model=embed_model,
-                                              query_model=query_model)
-    q = json.dumps                 # a TOML basic string, quotes and backslashes escaped
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".toml.tmp")
-    from app.hold import recreate
-    # a re-creation's interim name: hidden from the readers its predecessor is
-    # hidden from by the users tab (07 §7.4), BEFORE its file exists
-    recreate.follow_hides(root, col.name_of(root, codex.collection_id), codex.collection_id,
-                          lambda m: print(f"note: {m}", file=sys.stderr))
-    tmp.write_text(f'codex = "{codex.collection_id}"\n'
-                   # a re-creation's interim name: the predecessor's title, and its
-                   # `hidden = true` (07 §7.8)
-                   + recreate.display_lines(root, col.name_of(root, codex.collection_id),
-                                            lambda m: print(f"note: {m}", file=sys.stderr))
-                   # a case-J sister's: her sister's selection (`_sister_selection`)
-                   + (selection if selection is not None
-                      # a step-sister reads EVERY figure of her source (RULE 2;
-                      # the operator, 2026-12-13: "the step-sisters still are
-                      # not showing all the elements"): `[]` read nothing until
-                      # a hand grew her, and nobody did
-                      else 'slices = "all"\n' if cx.is_step(codex)
-                      else "slices = []\n")
-                   # an annotations collection has relations and no vectors (02 §2.10)
-                   + ('kinds = ["records", "relations"]\n' if cx.is_annotations(codex)
-                      else 'kinds = ["records", "vectors"]\n')
-                   + f'embed = "{embed}"\n'
-                   + f"share = {'true' if share else 'false'}\n"
-                   + (f"genesis_archive = {q(genesis_archive)}\n" if genesis_archive is not None else "")
-                   # 07 §7.8 `source`: a fetched collection reads its documents
-                   # from the shards it holds (app/plugins/shard.py)
-                   + (f'source = "{source}"\n' if source else "")
-                   + (f'\n[encoder]\nurl = {q(encoder)}\napi = {q(api)}\n'
-                      # a bi-encoder's query side, where the collection has one
-                      + (f'query_url = {q(query_encoder)}\n' if query_encoder else "")
-                      + f'embed_model = {q(embed_model)}\nquery_model = {q(query_model)}\n'
-                      + _inherited_driving(codex, encoder, embed_model)
-                      if encoder else "")
-                   + _inherited_reranker(codex),
-                   encoding="utf-8")
-    tmp.replace(path)
-    return path
-
-
 #: the [encoder] keys that say HOW the node drives an encoder, not what it
 #: computes: none is in the space (collections.EmbedRecipe)
 DRIVING = ("batch", "concurrency", "device")
 
 
-def _inherited_driving(codex, url: str | None, embed_model: str | None) -> str:
-    """HOW A NEW COLLECTION DRIVES ITS ENCODER (operator, 2026-11-10: "What you
-    are building for normattiva-nemo must be reusable for the other legal
-    collections in the pipeline"; RULE 2): the `batch`, `concurrency` and
-    `device` its [encoder] states, carried from a collection held here that
-    the same encoder already serves — one in the SAME SPACE first (neuris,
-    eurlex and normattiva-nemo in legi's), else one naming the same model at
-    the same endpoint (a new space on wikidata's Nemotron run) — the first by
-    name. Only the keys that file states (`EmbedRecipe.stated`, `device`);
-    none where nothing held is served by it.
-
-    Never in the space, and never trusted: the gate measures the run at the
-    file's batching before a batched answer is written (`hold.runs`,
-    `run_check.contributing`), so a carried batching the engine cannot keep
-    is refused there, not written. normattiva-nemo, 2026-11-10: batch 16 /
-    concurrency 4 set by hand gated exact (5,940 tokens/s against 3,948 at
-    batch 1); and her file had no `device`, so the Library said CPU."""
-    if cx.is_annotations(codex) or not url:
-        return ""
-    try:
-        from app import collections as collections_mod
-        held = sorted((c for c in collections_mod.load_all() if getattr(c, "embed", None) is not None),
-                      key=lambda c: c.name)
-    except Exception:   # noqa: BLE001 — nothing held to read: nothing carried
-        return ""
-    url = url.rstrip("/")
-    same_space = [c for c in held if getattr(getattr(c, "codex", None), "space_id", None) == codex.space_id]
-    same_model = [c for c in held if c.embed.url.rstrip("/") == url and c.embed.model == embed_model]
-    for source, why in ((same_space, "the same space"), (same_model, "the same model at the same endpoint")):
-        for c in source:
-            lines = _driving_lines(c.embed)
-            if lines:
-                return "\n".join([f"# batch, concurrency, device carried from {c.name} ({why}, held here)"]
-                                 + lines) + "\n"
-    return ""
-
-
-def _inherited_query_side(codex) -> tuple[str | None, str | None]:
-    """THE QUESTION SIDE A NEW COLLECTION TAKES where the command names none:
-    a collection held here in the SAME SPACE that has its own (`query_url`,
-    `query_model`) — the space fixes the query encoder's weights, so the
-    endpoint serving that collection's questions serves these. Never from
-    another space: its query side may be another model. München,
-    2026-11-10: pubmed's re-created file lost its [encoder] node keys; a
-    bi-encoder's lost query side would embed questions with the document
-    model."""
-    try:
-        from app import collections as collections_mod
-        held = sorted((c for c in collections_mod.load_all()
-                       if getattr(c, "embed", None) is not None and c.embed.query_url
-                       and getattr(getattr(c, "codex", None), "space_id", None) == codex.space_id),
-                      key=lambda c: c.name)
-    except Exception:   # noqa: BLE001 — nothing held to read: nothing carried
-        return None, None
-    if not held:
-        return None, None
-    print(f"note: the question side carried from {held[0].name} (the same space, held here): "
-          f"{held[0].embed.query_model}", file=sys.stderr)
-    return held[0].embed.query_url, held[0].embed.query_model
-
-
-def _driving_lines(embed) -> list[str]:
-    out = [f"{k} = {int(getattr(embed, k))}" for k in ("batch", "concurrency") if k in embed.stated]
-    if getattr(embed, "device", None) in ("gpu", "cpu"):
-        out.append(f'device = "{embed.device}"')
-    return out
-
-
-def _inherited_reranker(codex) -> str:
-    """THE RERANKER A NEW COLLECTION TAKES (RULE 2: what the system can
-    determine, it determines): the `[reranker]` of a collection of the same
-    plugin already held here, the first by name; none for an annotations
-    collection, or where none is held. München, 2026-11-10: pubmed9 and
-    wikipedia-v8 were created with no `[reranker]`, renamed over pubmed and
-    wikipedia, and their searches kept the fused order unreranked and unsaid
-    (05 §5.6) — 5 of 6 collections, found by the search line's verdict."""
-    if cx.is_annotations(codex):
-        return ""
-    try:
-        from app import collection_file, collections as collections_mod
-        same = sorted((c for c in collections_mod.load_all()
-                       if getattr(c, "plugin", None) == codex.plugin
-                       and getattr(c, "reranker", None) is not None), key=lambda c: c.name)
-    except Exception:   # noqa: BLE001 — nothing held to read: no reranker, said at search
-        return ""
-    if not same:
-        return ""
-    lines = collection_file._reranker_lines(same[0].reranker)
-    return "\n".join([f"\n# [reranker] carried from {same[0].name} (the same plugin, held here)"]
-                     + [ln for ln in lines if ln]) + "\n"
-
-
-def _utc_now() -> str:
-    """09 §9.1's time: RFC 3339 in UTC to the second.
-
-    THE ONE PLACE the clock is read. Nothing under `app/hold/` reads it —
-    every signed body takes its `time` from a caller — so that a test can
-    pin what was signed, and so that two objects signed in one command
-    cannot disagree about when it ran.
-    """
-    import datetime
-    return datetime.datetime.now(datetime.timezone.utc).replace(
-        microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-NO_ENCODER = (
-    "name the encoder: --encoder URL. There is no default encoder "
-    "(operator, 2026-09-18), and the new collection's file names the one "
-    "it was created with. `hold collection create` embeds the "
-    "512-text calibration set with the encoder the recipe names "
-    "and writes the reference vectors' hash into the Codex "
-    "(06 §6.6); there is no offline path that produces a valid "
-    "Codex, because a placeholder there is a collection no peer "
-    "can ever join")
-
-
-def _figures_weights(space: dict) -> str:
-    """The figure load's weights digest from a RECIPE's space (09 §9.3; as
-    `codex.figures_load_weights` from a Codex's): the text weights and the
-    projector, the two files the load reads."""
-    return cx.digest(cx.canonical_json({"${WEIGHTS}": (space.get("encoder") or {}).get("weights"),
-                                        cx.FIGURES_PROJECTOR: (space.get("figures") or {}).get("projector")}))
-
-
-def _expected_run(space: dict, query: bool, figures: bool = False) -> tuple[str | None, str | None]:
-    """(`engine_id`, weights) the recipe says its reference is computed with
-    — the query side's where it has its own encoder; a query encoder that
-    names no engine runs on the document side's (09 §9.3). `engine_id` is
-    None for a space that names an image, not an engine. `figures`: the
-    figure reference's, `space.figures.engine` and the figure load's weights."""
-    if figures:
-        raw = (space.get("figures") or {}).get("engine")
-        engine_id = (cx.engine_from_dict(tpl._engine_from_recipe(raw, "space.figures.engine"),
-                                         "space.figures.engine").engine_id
-                     if isinstance(raw, dict) else None)
-        return engine_id, _figures_weights(space)
-    enc = space.get("encoder") or {}
-    q = (space.get("query") or {}).get("encoder") if query else None
-    side = q if isinstance(q, dict) else enc
-    raw = side.get("engine") or enc.get("engine")
-    engine_id = None
-    if isinstance(raw, dict):
-        engine_id = cx.engine_from_dict(tpl._engine_from_recipe(raw, "space.encoder.engine"),
-                                        "space.encoder.engine").engine_id
-    return engine_id, side.get("weights")
-
-
-def check_reference_runs(space: dict, recipe, runs: set, *, query: bool = False,
-                         figures: bool = False) -> None:
-    """G5 (docs/notes/v5-migration.md): the runs that embedded a new
-    reference ARE the engine and the weights the recipe writes into the Codex,
-    or nothing is created. A reference computed by another engine than the
-    one the Codex names is a Codex whose `space.encoder.engine` is false — the
-    one field written so anyone can reproduce those vectors (02 §2.4)."""
-    from app import run_check
-    want_engine, want_weights = _expected_run(space, query, figures)
-    what = "figure set" if figures else "calibration set"
-    if not runs or None in runs:
-        raise CodexError(f"the encoder at {recipe.url} stated no run for the {what} "
-                         f"(no receipt names one): nothing ties the reference to the engine "
-                         f"the recipe names. Nothing was created")
-    for run_id in sorted(runs):
-        try:
-            stated = run_check.describe_run(recipe, run_id)
-        except CodexError:
-            raise
-        except Exception as e:                          # noqa: BLE001
-            raise CodexError(f"the run {run_id[:23]}… that embedded the {what} "
-                             f"could not be described: {e}. Nothing was created") from e
-        got_engine = cx.engine_from_dict(stated.engine, "engine").engine_id
-        bad = []
-        if want_engine is not None and got_engine != want_engine:
-            bad.append(f"engine {got_engine[:23]}… (the recipe's is {want_engine[:23]}…)")
-        if want_weights and stated.weights != want_weights:
-            bad.append(f"weights {stated.weights[:23]}… (the recipe's are {want_weights[:23]}…)")
-        if bad:
-            raise CodexError(
-                f"the run {run_id[:23]}… that embedded the {what} has "
-                f"{' and '.join(bad)}. The Codex names the engine and the weights its "
-                f"reference was computed with (02 §2.4, 09 §9.3): write the recipe from "
-                f"`louise hold embedder run`, or point --encoder at the run it names. "
-                f"Nothing was created")
-
-
-def _embed_for_recipe(space: dict, url: str | None, model: str | None = None, *,
-                      api: str = "openai", query: bool = False):
-    """The encoder `create` embeds the calibration set with (06 §6.6).
-
-    There is no Codex yet — the two hashes this produces are Codex
-    fields — so the endpoint is resolved from the RECIPE's space block.
-    The endpoint is `--encoder URL`, the one the new file will name. It
-    was EMBED_URL; there is no default encoder now (operator, 2026-09-18).
-
-    An unreachable encoder here is not `GateDeferred`: there is no
-    collection to defer a check on. It is a plain refusal to create.
-    """
-    from app import embeddings
-
-    recipe = _reference_recipe(space, url, model, api=api, query=query)
-    # G5: an endpoint that states its runs — VeGa's receipts — is held to
-    # the engine and weights the recipe names, checked before the Codex exists
-    vouched = api == embeddings.VEGA
-
-    def embed(texts):
-        runs: set = set()
-        try:
-            # the calibration set is no collection's chunks: text, by design
-            out = (embeddings.embed_calibration(recipe, texts, runs=runs) if vouched
-                   else embeddings.embed_calibration(recipe, texts))
-        except Exception as e:                      # noqa: BLE001
-            raise CodexError(
-                f"the encoder at {url} could not embed the calibration "
-                f"set: {e}. Nothing was created") from e
-        if vouched:
-            check_reference_runs(space, recipe, runs, query=query)
-        return out
-
-    return embed
-
-
-def _embed_figures_for_recipe(space: dict, url: str | None, model: str | None = None, *,
-                              api: str = "openai"):
-    """The FIGURE run `create` embeds the figure set with (09 §9.12, Codex 16),
-    or None for a space that embeds no figures. The document side's recipe
-    asked as its figures side (`embeddings.figures_side`: the figure load,
-    `<model>-figures`, one figure a request), each prepared figure a
-    `vega.tag.Image`; a VeGa endpoint's runs held to `space.figures.engine`
-    and the figure load's weights (text file and projector) before the Codex
-    exists, as the text reference's are (G5). Without it a recipe with
-    `[space.figures]` could not be created at all (2026-12-13)."""
-    if not isinstance(space.get("figures"), dict):
-        return None
-    from app import embeddings
-    from app.vega import tag as vtag
-
-    side = embeddings.figures_side(_reference_recipe(space, url, model, api=api))
-    vouched = api == embeddings.VEGA
-
-    def embed_figures(prepared):
-        runs: set = set()
-        try:
-            out = embeddings.embed_figures([vtag.Image(text="", png=p.encoded) for p in prepared],
-                                           recipe=side, runs=runs)
-        except Exception as e:                      # noqa: BLE001
-            raise CodexError(f"the figure load {side.model} at {url} could not embed the figure "
-                             f"set: {e}. Nothing was created") from e
-        if vouched:
-            check_reference_runs(space, side, runs, figures=True)
-        return out
-
-    return embed_figures
-
-
-def _reference_recipe(space: dict, url: str | None, model: str | None = None, *,
-                      api: str = "openai", query: bool = False):
-    """The recipe a new reference is embedded with, from the RECIPE's space
-    block (there is no Codex yet)."""
-    from app import collections as collections_mod
-
-    if not url:
-        raise CodexError(NO_ENCODER)
-    # `model`: the side's model as the file will name it (`model_keys`); a
-    # caller that gives none asks with the URL's, and never with the space's
-    # label, which names no model (amended 2026-10-09). `api`: the wire the
-    # new file will name
-    model = model or collections_mod.model_named_by(url)
-    if not model:
-        raise CodexError(f"the encoder at {url} names no model (…/upstream/<model>) and "
-                         f"none was given: name it (--embed-model, 07 §7.8). Nothing "
-                         f"was created")
-    # THE CUT IS THE SPACE'S (09 §9.3, Codex version 8): the reference vectors
-    # are made through the cut the recipe declares, or they name other inputs
-    recipe = collections_mod.EmbedRecipe(
-        url=url, api=api, model=model,
-        dtype=space["dtype"], ctx=space["ctx"], dim=space["dim"],
-        cut=space.get("cut") or "characters",
-        # THE DOCUMENT INSTRUCTION IS THE SPACE'S (09 §9.3, Codex version 11):
-        # the document reference is made with it, as every document is
-        # embedded; the query side's own instruction is prefixed by
-        # calibration.build_query_member, never here
-        document_instruction=(None if query
-                              else ((space.get("document") or {}).get("instruction") or None)))
-    return recipe
-
-
 def cmd_derive(a) -> int:
     her_sister = col.read(a.root, a.codex_id, exact=True)
     space_from = col.read(a.root, a.space_from, exact=True) if a.space_from else None
-    space = cx.space_from_dict(_json(a.space)) if a.space else None
-    layers = (tuple(cx.layer_from_dict(l, i) for i, l in enumerate(_json(a.layers)))
+    space = cx.space_from_dict(node_create._json(a.space)) if a.space else None
+    layers = (tuple(cx.layer_from_dict(l, i) for i, l in enumerate(node_create._json(a.layers)))
               if a.layers else None)
-    update = Update(**_json(a.update)) if a.update else None
-    work = Work(**_json(a.work)) if a.work else None
+    update = Update(**node_create._json(a.update)) if a.update else None
+    work = Work(**node_create._json(a.work)) if a.work else None
     pairs = Path(a.calibration_set).read_bytes() if getattr(a, "calibration_set", None) else None
 
     # Her encoder, as `create`'s (G4, docs/notes/v5-migration.md): a sister in
@@ -3552,8 +2816,8 @@ def cmd_derive(a) -> int:
     # anything is written, as `create` settles it (07 §7.8).
     encoder = getattr(a, "encoder", None)
     query_encoder = getattr(a, "query_encoder", None)
-    api = check_api(getattr(a, "api", None))
-    models = (model_keys(encoder, query_encoder, embed_model=getattr(a, "embed_model", None),
+    api = held_file.check_api(getattr(a, "api", None))
+    models = (held_file.model_keys(encoder, query_encoder, embed_model=getattr(a, "embed_model", None),
                          query_model=getattr(a, "query_model", None))
               if encoder else (None, None))
     block = (space or (space_from.space if space_from else her_sister.space)).to_dict()
@@ -3564,34 +2828,24 @@ def cmd_derive(a) -> int:
     sister = col.derive(a.root, a.codex_id, space=space, space_from=space_from,
                         layers=layers, update=update, work=work,
                         credits=tpl.expand_archives(a.archives) if a.archives else None,
-                        embed=_embed_for_recipe(block, encoder, models[0], api=api)
+                        embed=node_create._embed_for_recipe(block, encoder, models[0], api=api)
                         if encoder else None,
-                        embed_query=_embed_for_recipe(block, query_encoder, models[1],
+                        embed_query=node_create._embed_for_recipe(block, query_encoder, models[1],
                                                       api=api, query=True)
                         if query_encoder else None,
-                        key=key, now=_utc_now(), pairs=pairs,
+                        key=key, now=node_create._utc_now(), pairs=pairs,
                         name=getattr(a, "name", None))
     _acceptance(her_sister, sister)
     genesis = col.imported_archive(sister, her_sister, declared=a.archives or (), space_from=space_from)
     if encoder:
-        held = _write_held_file(a.root, sister, encoder, query_encoder, api=api,
+        held = held_file._write_held_file(a.root, sister, encoder, query_encoder, api=api,
                                 embed_model=models[0], query_model=models[1], genesis_archive=genesis)
     else:
-        held = _write_held_file(a.root, sister, genesis_archive=genesis,
+        held = held_file._write_held_file(a.root, sister, genesis_archive=genesis,
                                 **_inherited_encoder(a.root, sister, her_sister, space_from))
     print(f"held: {held}", file=sys.stderr)
     print(sister.collection_id)
     return 0
-
-
-def _held_file(root, name: str) -> Path:
-    """Where `name`'s collection file is (07 §7.8): `<root>/<name>.toml`, or
-    the node's CONFIG_DIR for a collection in the node's own root."""
-    from app import collections as collections_mod
-    node_root = collections_mod.louise_root() / "collections"
-    return (collections_mod.config_toml_path(name)
-            if Path(root).resolve() == node_root.resolve()
-            else Path(root) / f"{name}.toml")
 
 
 def _inherited_encoder(root, sister: cx.Codex, her_sister: cx.Codex,
@@ -3611,7 +2865,7 @@ def _inherited_encoder(root, sister: cx.Codex, her_sister: cx.Codex,
     for source in (her_sister, space_from):
         if source is None or not serves(source):
             continue
-        path = _held_file(root, col.name_of(root, source.collection_id))
+        path = held_file._held_file(root, col.name_of(root, source.collection_id))
         if not path.is_file():
             continue
         enc = tomllib.loads(path.read_text(encoding="utf-8")).get("encoder") or {}
@@ -3650,7 +2904,7 @@ def _acceptance(her_sister: cx.Codex, sister: cx.Codex) -> None:
 
 
 def cmd_continue(a) -> int:
-    origin = Origin(**_json(a.origin)) if a.origin else None
+    origin = Origin(**node_create._json(a.origin)) if a.origin else None
     slicing = member = None
     if getattr(a, "reslice", False):
         # the slicing the plugin gives a collection created NOW (wikidata: the
@@ -3670,12 +2924,12 @@ def cmd_continue(a) -> int:
 
 
 def cmd_replace(a) -> int:
-    df = _json(a.defect)
+    df = node_create._json(a.defect)
     defect = Defect(df["check"], df["toolchain"], tuple(df["witnesses"]),
                     df["expected"], df["observed"], df["rationale"])
     c = col.replace(a.root, a.codex_id, defect=defect,
                     platform_image=a.platform_image,
-                    space=cx.space_from_dict(_json(a.space)) if a.space else None)
+                    space=cx.space_from_dict(node_create._json(a.space)) if a.space else None)
     print(c.collection_id)
     return 0
 
@@ -3769,7 +3023,7 @@ def cmd_collection_forget(a) -> int:
         # another form of the name would choose; a name with nothing left
         # under it is refused when it names another collection, and "gone"
         # otherwise
-        name = forget_mod.unheld_name(Path(a.root) if a.root else _default_root(), a.collection, e)
+        name = forget_mod.unheld_name(Path(a.root) if a.root else node_create._default_root(), a.collection, e)
     kinds = tuple(k for k in (a.kinds or "").split(",") if k)
     if not a.dry_run and not a.yes:
         if sys.stdin.isatty():
@@ -3803,7 +3057,7 @@ def cmd_collection_unshare(a) -> int:
     from app import text_index
     from app.hold import lock as lock_mod
     name = col.name_of(a.root, a.collection, exact=True)
-    root = Path(a.root) if a.root else _default_root()
+    root = Path(a.root) if a.root else node_create._default_root()
     try:
         _take_write_lock(a.root, name, "hold collection unshare")
     except lock_mod.Held as e:
@@ -3821,7 +3075,7 @@ def cmd_collection_rename(a) -> int:
     running node, `node pause <collection>` first. Exit 2 while it is held."""
     from app.hold import rename as rename_mod
     name = col.name_of(a.root, a.collection, exact=True)
-    root = Path(a.root) if a.root else _default_root()
+    root = Path(a.root) if a.root else node_create._default_root()
     if not a.dry_run:
         _take_write_lock(a.root, name, "hold collection rename", exit_code=2)
     _print(rename_mod.rename(root, name, a.new_name, dry_run=a.dry_run))
@@ -3900,7 +3154,7 @@ def cmd_collection_state(a) -> int:
     Exit 2 refused, nothing written."""
     from app import collection_lock, collections as collections_mod, node_state, shelf, vector_place
     from app.hold import lock as lock_mod, records as rec
-    root = Path(a.root) if a.root else _default_root()
+    root = Path(a.root) if a.root else node_create._default_root()
     name = col.name_of(a.root, a.collection, exact=True)
     apply = bool(getattr(a, "apply", False))
     offline = a.state in collections_mod.OFFLINE_STATES
@@ -4105,7 +3359,7 @@ def _take_write_lock(root, name: str, what: str, *, exit_code: int = 3):
     naming the holder — 2 for the four whose later retry is not the answer
     (07 §7.7). Held until the command ends: `main` releases. A paused
     collection the worker still holds is waited for (`_take_lock`)."""
-    root = Path(root) if root else _default_root()
+    root = Path(root) if root else node_create._default_root()
     lock = _take_lock(root, name, what, exit_code=exit_code)
     _cli_locks.append(lock)
     return lock
@@ -4117,7 +3371,7 @@ def _take_figures_lease(root, name: str):
     whole-collection writer or another figures pass does (exit 3, naming
     it). Held until the command ends: `main` releases."""
     from app.hold import lock as lock_mod
-    root = Path(root) if root else _default_root()
+    root = Path(root) if root else node_create._default_root()
     lock = lock_mod.take(lock_mod.state_dir(root, name), name, "hold figures embed",
                          file=lock_mod.FIGURES_LOCK)
     _cli_locks.append(lock)
@@ -4307,7 +3561,7 @@ def _pause_applied(name: str, names: set[str], wait_s: float) -> int:
     import time as _time
     from app import node_state
     from app.hold import lock as lock_mod
-    state = lock_mod.state_dir(_default_root(), name)
+    state = lock_mod.state_dir(node_create._default_root(), name)
     t0 = _time.monotonic()
     who = lock_mod.holder(state)
     if who is not None and who.get("what") == lock_mod.WORKER:
@@ -5303,7 +4557,7 @@ def cmd_dev_pin_run(a) -> int:
         key = node_keys.load_signing_key()
     except Exception as e:                              # noqa: BLE001 — an unsigned peer still works
         say(f"note: unsigned — {e}")
-    _print({"pin_run": pin_run.apply(a.root, name, run=a.run, key=key, now=_utc_now(), log=say)})
+    _print({"pin_run": pin_run.apply(a.root, name, run=a.run, key=key, now=node_create._utc_now(), log=say)})
     return 0
 
 
@@ -5322,7 +4576,7 @@ def cmd_embedder_run(a) -> int:
     if a.query and a.pair:
         raise CodexError("--query and --pair: a query is one text in every space; a text "
                          "pair is a document's form (09 §9.3)")
-    recipe = collections_mod.EmbedRecipe(url=a.encoder, api=check_api(a.api), model=model,
+    recipe = collections_mod.EmbedRecipe(url=a.encoder, api=held_file.check_api(a.api), model=model,
                                          dtype="f32", ctx=8192, query_model=model)
     try:
         stated = run_check.stated_run(recipe, query=a.query,
@@ -5779,57 +5033,6 @@ def cmd_share(a) -> int:
     return 0
 
 
-def _check_slices(out: dict, slices) -> None:
-    """A SLICE BY ITS NAME, as the snapshot just pulled lists it (07 §7.8):
-    `--slice la` matched no member and fetched no part (2026-10-12). Shared
-    by `share fetch` and the Library's take (app/jobs.py)."""
-    if slices == "all":
-        return
-    from app.share import seeder as seeder_mod
-    snap = seeder_mod.current_snapshot(Path(out["shard"])) if out.get("shard") else None
-    known = sorted({s.slice for s in snap.shards}) if snap is not None else None
-    bad = [v for v in slices if known is not None and v not in known]
-    if bad:
-        hint = [k for k in known if any(k.endswith("=" + b) for b in bad)]
-        raise CodexError(f"--slice names {bad}, which snapshot {snap.snapshot_id} does not "
-                         f"list; a slice is named as it is listed, e.g. {hint or known[:3]}")
-
-
-def _set_held_selection(path, slices, kinds) -> dict:
-    """07 §7.8: the file's `slices` and `kinds` — what `share fetch` was asked
-    for, joined with what the file already said (`"all"` wins); the worker
-    fetches what the SHARD lacks of it. Returns what the file says now."""
-    import json
-    import re
-    path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    with open(path, "rb") as f:
-        raw = tomllib.load(f)
-    had_slices = raw.get("slices")
-    if slices == "all" or had_slices == "all":
-        now_slices = "all"
-    else:
-        now_slices = list(had_slices or [])
-        now_slices += [s for s in slices if s not in now_slices]
-    now_kinds = list(raw.get("kinds") or ["records", "vectors"])
-    now_kinds += [k for k in (kinds or ()) if k not in now_kinds]
-
-    def put(key, value_text):
-        nonlocal text
-        line = f"{key} = {value_text}"
-        if re.search(rf"^{key}\s*=", text, flags=re.M):
-            text = re.sub(rf"^{key}\s*=.*$", line, text, count=1, flags=re.M)
-        else:
-            head, sep, tail = text.partition("\n[")
-            text = head.rstrip("\n") + "\n" + line + "\n" + (sep + tail if sep else "")
-    put("slices", '"all"' if now_slices == "all" else "[" + ", ".join(json.dumps(s) for s in now_slices) + "]")
-    put("kinds", "[" + ", ".join(json.dumps(k) for k in now_kinds) + "]")
-    tmp = path.with_suffix(".toml.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-    return {"slices": now_slices, "kinds": now_kinds}
-
-
 def cmd_share_fetch(a) -> int:
     """`share fetch <collection>` (07 §7.3; 04 §4.2, §4.3): the peers that
     hold it found, its Codex chain and snapshot chain pulled and verified,
@@ -5853,18 +5056,18 @@ def cmd_share_fetch(a) -> int:
         session = _tt.get_session()
     slices = "all" if a.slice is None else tuple(a.slice)
     kinds = tuple(k for k in (a.kinds or "records").split(",") if k)
-    encoder_keys = {"api": check_api(getattr(a, "api", None)),
+    encoder_keys = {"api": held_file.check_api(getattr(a, "api", None)),
                     "embed_model": getattr(a, "embed_model", None),
                     "query_model": getattr(a, "query_model", None)}
     if a.encoder:          # refused before anything is pulled (07 §7.8, amended 2026-10-09)
-        model_keys(a.encoder, embed_model=encoder_keys["embed_model"],
+        held_file.model_keys(a.encoder, embed_model=encoder_keys["embed_model"],
                    query_model=encoder_keys["query_model"])
     out = fetch_mod.fetch(a.root, ref, snapshot_id=a.snapshot, from_address=getattr(a, "from_", None),
                           encoder=a.encoder, encoder_keys=encoder_keys, name=a.name, session=session,
-                          embed=check_embed_mode(getattr(a, "embed", None)),
+                          embed=held_file.check_embed_mode(getattr(a, "embed", None)),
                           log=lambda m: print(m, file=sys.stderr))
-    _check_slices(out, slices)
-    out["selection"] = _set_held_selection(out["file"], slices, kinds)
+    node_create._check_slices(out, slices)
+    out["selection"] = node_create._set_held_selection(out["file"], slices, kinds)
     if a.here:
         if not locked:
             _take_write_lock(a.root, out["name"], "share fetch --here")
@@ -5984,7 +5187,7 @@ def _serves_here(root, name: str, node_con) -> bool:
     minutes on each (2026-10-19)."""
     from app import node_state
     try:
-        with open(_held_file(root, name), "rb") as f:
+        with open(held_file._held_file(root, name), "rb") as f:
             share = bool(tomllib.load(f).get("share", False))
     except (OSError, ValueError, CodexError):
         share = False
@@ -6334,7 +5537,7 @@ def cmd_show(a) -> int:
     # read gate, and each figure recorded as a fault, named
     if cx.is_step(codex):
         from app.hold import read_run
-        out["read"] = read_run.status(Path(a.root or _default_root()), name)
+        out["read"] = read_run.status(Path(a.root or node_create._default_root()), name)
     # the historical reader (app/reading.py; RULE 2): its tables, or that none
     # is synced and what supplies them — for a collection whose plugin dates
     # its records (gutenberg), absent otherwise
@@ -6342,8 +5545,43 @@ def cmd_show(a) -> int:
     line = reading.status([getattr(codex, "plugin", None) or _plugin_of(codex)])
     if line:
         out["historical_reading"] = line
+    # 07 §7.3 `--card` (2026-12-19; docs/notes/architecture-layout.md §5.5):
+    # the collection's card, whole, from the function the Library's page
+    # renders — read only, with what this reading could not count
+    if getattr(a, "card", False):
+        out["card"] = _card(a.root, name, codex)
     _print(out)
     return 0
+
+
+def _card(root, name: str, codex) -> dict:
+    """`hold collection show --card`: app/collection_card.py's card of the
+    collection this node runs under that name — the one the page shows — or
+    an annotations collection's own; `{"says": …}` for a tree that is not
+    this node's (a card is the node's reading of its own collection: its
+    mode, its settings, its encoder) and for a card that cannot be read.
+    Never fails the show."""
+    import sqlite3
+    from app import collection_card, collections as collections_mod, db
+    from app.hold import records as rec
+    here = Path(root or node_create._default_root())
+    manifest = rec._paths(root, name)[1] / "manifest.sqlite"
+    try:
+        if cx.is_annotations(codex):
+            if here.resolve() == (collections_mod.louise_root() / "collections").resolve():
+                for held in collections_mod.load_annotations():
+                    if held.name == name:
+                        return collection_card.annotations_card(held, collections_mod.load_all())
+        else:
+            held = collections_mod.by_name(name)
+            if held is not None and Path(held.manifest_path).resolve() == manifest.resolve():
+                return collection_card.card(held, live=False)
+    except (db.NoManifest, sqlite3.DatabaseError, OSError) as e:
+        return {"says": f"its card cannot be read ({type(e).__name__}: {e})"}
+    except Exception as e:   # noqa: BLE001 — no node here, a file that does not load: said, never raised
+        return {"says": f"no card: this node's collections cannot be read here ({type(e).__name__}: {e})"}
+    return {"says": f"no card: {name} under {here} is not a collection this node runs — a card is the "
+                    f"node's reading of its own collection (its mode, its settings, its encoder)"}
 
 
 def _plugin_of(codex) -> str | None:
@@ -6737,7 +5975,7 @@ def cmd_snapshot_create(a) -> int:
     except Exception as e:                              # noqa: BLE001
         print(f"note: unsigned — {e}", file=sys.stderr)
         return 0
-    doc = sn.sign_snapshot(a.root, name, snap, key, now=_utc_now())
+    doc = sn.sign_snapshot(a.root, name, snap, key, now=node_create._utc_now())
     print(f"  signed by   {len(doc['signatures'])} key(s)")
     if seeding:
         _attest_seeded(a.root, name, ref_codex, snap, source=source, verified=verified, key=key)
@@ -6829,7 +6067,7 @@ def cmd_vectors_export(a) -> int:
     from app.share import coverage as cov
     with _closing(_db.connect(local)) as mcon:
         cov.record_exported(mcon, codex, out, producer=env_key_text(load_signing_key()),
-                            now=_utc_now())
+                            now=node_create._utc_now())
     for b in out["bundles"]:
         print(f"{b['bundle_id']}")
         print(f"  {b['path']}  —  {b['chunks']} chunks over {b['uids']} records")
@@ -6872,7 +6110,7 @@ def _ack_origin_unchecked(a, name, codex) -> int:
             print("not acknowledged; nothing was written. `louise hold collection "
                   f"forget {name}` rejects the copy", file=sys.stderr)
             return 2
-    out = copy_state.record_origin_ack(a.root, name, codex, now=_utc_now())
+    out = copy_state.record_origin_ack(a.root, name, codex, now=node_create._utc_now())
     print(f"acknowledged  origin unchecked  {out}")
     return 0
 
@@ -6894,7 +6132,7 @@ def _ack_web_sources(a) -> int:
     from app import licensing
     if not a.yes:
         print(licensing.WEB_DISCLAIMER.read_text(encoding="utf-8"))
-    ack = licensing.accept_web_sources(_utc_now())
+    ack = licensing.accept_web_sources(node_create._utc_now())
     print(f"accepted: {ack['terms_sha256']} at {ack['time']}", file=sys.stderr)
     return 0
 
@@ -6970,7 +6208,7 @@ def cmd_collection_ack(a) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(cx.canonical_json({
         "kind": "louise-ack", "version": 1,
-        "terms_sha256": want, "time": _utc_now(),
+        "terms_sha256": want, "time": node_create._utc_now(),
         "collection_id": codex.collection_id,
     }))
     print(f"acknowledged  {want}")
@@ -7235,7 +6473,7 @@ def cmd_vectors_import(a) -> int:
     from app import db as _db
     from app.share import coverage as cov
     with _closing(_db.connect(local)) as mcon:
-        cov.record_from_report(mcon, codex, report, header, source=cov.FETCHED, now=_utc_now())
+        cov.record_from_report(mcon, codex, report, header, source=cov.FETCHED, now=node_create._utc_now())
     for cid, why in out["unplaceable"]:
         print(f"  unplaceable {cid}: {why}", file=sys.stderr)
     print(f"  seed        {seed.hex()}")
@@ -7404,7 +6642,7 @@ def cmd_vectors_move(a) -> int:
     from app import node_state, vector_place
     from app.hold import collection as col, records as rec
 
-    root = Path(a.root) if a.root else _default_root()
+    root = Path(a.root) if a.root else node_create._default_root()
     name, codex = col.resolve(root, a.collection, exact=True)
     if not a.apply:
         out = vector_place.plan(root, name, a.to)
@@ -7941,7 +7179,7 @@ def run_check(a):
         origin_unit=_origin_unit_from(codex, name, origin_dir, run=run),
         weigh_unit=_weigh_from(codex, origin_dir),
         origin_bytes=(int(a.origin_mib) << 20) if getattr(a, "origin_mib", None) else None,
-        against=_json(a.against) if getattr(a, "against", None) else None,
+        against=node_create._json(a.against) if getattr(a, "against", None) else None,
         only_shards=([s for s in a.shards.split(",") if s] if getattr(a, "shards", None) else None),
         live=getattr(a, "live", None),
         vectors_for=lambda ids: embeddings.vectors_by_chunk_id(
@@ -8015,7 +7253,7 @@ class _Attester:
                          (outcome,))
         self.written.update(chk.write_attestations(
             self.root, name_now, one, self.codex, self.snapshot, self._key,
-            platform_image=self._image, now=_utc_now()))
+            platform_image=self._image, now=node_create._utc_now()))
 
 
 def _kept_checks(a, name: str, codex, snapshot):
@@ -8078,7 +7316,7 @@ def cmd_check(a) -> int:
     tried = report.outcome("records-vs-origin")
     if tried is not None and tried.result == chk.INCONCLUSIVE:
         from app import copy_state
-        copy_state.note_origin_attempt(a.root, name, codex, why=tried.why, now=_utc_now())
+        copy_state.note_origin_attempt(a.root, name, codex, why=tried.why, now=node_create._utc_now())
     elif tried is not None:
         # a verdict: the note of an earlier attempt that could not run is gone
         from app import copy_state
@@ -8643,7 +7881,7 @@ def _named_collection(root, arg: str) -> str | None:
     """The held collection `arg` names, or None where it names an embedder."""
     from app.hold import collection as col
     try:
-        return col.resolve(Path(root) if root else _default_root(), arg)[0]
+        return col.resolve(Path(root) if root else node_create._default_root(), arg)[0]
     except Exception:       # noqa: BLE001 — an embedder's model name
         return None
 
@@ -8682,7 +7920,7 @@ def _embedder_members(root, arg: str, *, only: bool = False):
     is held on it."""
     from app.hold import collection as col
     from app.hold import runs as hold_runs
-    root = Path(root) if root else _default_root()
+    root = Path(root) if root else node_create._default_root()
     try:
         name, codex = col.resolve(root, arg)
     except Exception:       # noqa: BLE001 — not a collection: an embedder's name
@@ -9393,7 +8631,7 @@ def cmd_rage_settings_record(a) -> int:
               file=sys.stderr)
         return 2
     try:
-        now = _utc_now()
+        now = node_create._utc_now()
         entry = es.entry(cards[0], engine_id=es.engine_id_of(stated.engine),
                          batch=a.batch, concurrency=a.concurrency, busy=a.busy,
                          chunks_per_s=a.chunks_per_s, window_s=a.window_s, time=now)
@@ -9462,7 +8700,7 @@ def _write_statement(a, run, codex):
 
     name, _ = col.resolve(a.root, a.collection)
     key = node_keys.load_signing_key()
-    now = _utc_now()
+    now = node_create._utc_now()
     stmt = emb.statement(run, codex, key, now=now)
     out = a.root / name / "state" / "calibration.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -10339,6 +9577,9 @@ def build_parser() -> argparse.ArgumentParser:
         # 07 §7.3 names `--json` on every show; this one prints 09 §9.3's object
         # in any case, so the flag is accepted and changes nothing (2026-10-06)
         p.add_argument("--json", action="store_true")
+        p.add_argument("--card", action="store_true",
+                       help="also the collection's card, whole, as the Library's page renders it "
+                            "(read only: what it could not count is said)")
 
     p = verbs.add_parser("show", help="a Codex and the ids derived from it")
     args_show(p); p.set_defaults(fn=cmd_show)
@@ -11592,7 +10833,7 @@ def main(argv=None) -> int:
 
     a = build_parser().parse_args(argv)
     if getattr(a, "root", None) is None and hasattr(a, "root"):
-        a.root = _default_root()
+        a.root = node_create._default_root()
     root = getattr(a, "root", None)
     if root is not None and not Path(root).is_dir():
         # A missing root must not be reported as "no Codex collections

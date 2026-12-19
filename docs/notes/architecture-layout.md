@@ -523,7 +523,9 @@ verbs of stage 4, a ZFS snapshot first, the order of the merges).
 exists first; the large mechanical moves (helpers out of `louise.py`,
 the flat modules into packages, `worker.py`'s stages) last and by
 re-runnable script, just before the landing, because every one of them
-conflicts with whatever `main` changed meanwhile.
+conflicts with whatever `main` changed meanwhile. *Since stage 5
+(2026-12-19)* a move no longer has to wait for that: the script exists,
+and so does the merge of `main` across a move (below, stage 5, 1).
 
 ### Stage 0 — done on `layout`
 
@@ -1566,6 +1568,132 @@ it.
 collection reads elsewhere (2), the space (3), what names it from outside
 (5) and the one step (6). Left open, for the operator: the 9 undecided
 `id_change` rows of 1, the 21 undecided cells of 5, and 4's findings.
+
+### Stage 5 — the surfaces made thin (§5.5), on `layout`
+
+**1. The mover, and merging `main` across a move.** §10 put the large moves
+"last and by re-runnable script … because every one of them conflicts with
+whatever `main` changed meanwhile". Both halves are built, so a move no
+longer has to be last.
+
+- *The mover* (`tools/layout_move.py`, rows in `tools/layout_moves.toml`):
+  the roots a row names and everything of the source's top level they use
+  go to the target, the imports are carried, and every use is re-pointed
+  under `app`, `tests`, `tools`, `deploy` — `web.name`, `setattr(web,
+  "name", …)`, `from … import name`, the dotted strings, the two spellings
+  the tables give a function. It refuses a name of the row's `stay` list
+  and a move that leaves a name unbound, and it is re-runnable. Python's
+  `ast` and positional edits; the standard (rope's `MoveGlobal`, a LibCST
+  codemod) is a development dependency, written down in the module.
+- *The merge* (`tools/layout_merge.py`): the mover run on the merge base
+  and on `main` in throwaway worktrees, then git's own three-way merge of
+  the three moved trees. Measured on the real tree with a branch that
+  edited the card where it used to be: git's plain merge conflicts in
+  `app/web.py`; the helper, 17 s, no conflict, the edit lands in the moved
+  module. `--remade` re-makes a move whose row changed.
+- *What it found in itself, on the second move.* A file that names a moved
+  name ONLY to patch it (`monkeypatch.setattr(louise, "name", …)`) was
+  passed over — six tests failed on an AttributeError; an import of the
+  source that nothing uses any more stayed inside its function, where the
+  layers check still counts it; and a name the source already left unbound
+  (three annotations of `app/louise.py` name `Any`, never imported:
+  harmless under deferred annotations) refused the move. All three fixed,
+  each with its test (`tests/test_layout_move.py`, 17; the merge's, 7).
+- *What the whole suite found.* The deploy checks the tree it stages one
+  `grep -q` a line, and its check of `_profile_held` still looked in
+  `app/web.py`: a deploy of the layout would have stopped at its first
+  stage (`tests/test_deploy_stage1_checks.py`; the selections run until
+  then did not hold that test). The mover re-points such a line now — a
+  script's line that looks for a moved name in the source's FILE looks in
+  the target's. And a run again counted as moved every name the target
+  binds and the source does not, the card's own `card` among them, which
+  the page never had: it rewrote `web.card` in the toy package of the
+  mover's own tests. A run again counts what the row's roots reach in the
+  target, nothing the target was given since. Two tests more (19). And
+  `app/hold/held_file.py` read the node's root, as the command module it
+  came from may and the hold layer may not start to (§5.4,
+  `tests/test_loader_root.py`): the one function that did now asks
+  `deposit.held_file`, the same rule, already written in that layer — two
+  copies of it before, one now.
+
+**2. The card, whole, from one function.**
+
+- *The move.* `app/web.py` → `app/collection_card.py` (node layer), by the
+  mover: 127 names, 2,165 lines; the page 6,807 → 4,467 lines. The first
+  run (126 names, 39 other files re-pointed) is the script's output on its
+  parent commit, tree for tree; the 127th name (`_worker_stats`) came by
+  re-making the move whole (`--remade`), not by appending to it.
+- *The function.* `collection_card.card(collection)` returns the whole
+  card; `cards` gives a page's, naming the ones that cannot be read;
+  `annotations_card` an annotations collection's. The Library's two pages
+  call them and nothing else in `app/` assembles a card.
+- *The command.* `hold collection show --card` prints it under `card`
+  (07 §7.3 "One card", 09 §9.3), which makes it `GET
+  /api/hold/collection/show?card=true`. A COMMAND'S CARD ONLY READS: the
+  page's process keeps the counts (the scan behind the request, the stored
+  row, the rate samples, the best speeds); a command that did the same
+  would write a manifest from outside the worker and the page, and
+  `db.connect` would run the schema script on a collection it was asked to
+  show. So `card(…, live=False)` opens every manifest read-only, begins no
+  count, keeps nothing, and `not_counted` says what it could not count and
+  what counts it (the documents where no count is stored yet; the p2p
+  line, which takes minutes on a large collection).
+- *The test* (`tests/test_collection_card.py`, 12): the command prints the
+  card the page renders, key for key; a command's card opens no manifest
+  for writing, begins no thread and changes no file or control row; the
+  pages call the one function. §5.5's own — "the page and the API may not
+  query" — as a list that only goes down: 7 functions of `app/web.py` and
+  7 of `app/api.py` still run SQL, none of it the card.
+- *One exception to §8, for the operator's word at the landing.* §8 says
+  the layout changes no command; §5.5 says the command prints the card.
+  The flag is the smallest reading of the second.
+
+  | | Pros | Cons |
+  |---|---|---|
+  | `show --card` (built) | `show` without the flag is as fast and as it was; the card is one flag and one route away | one flag and one key more to keep in 07 and 09 |
+  | the card always in `show` | nothing to ask for | every `show` counts the card's aggregates in a cold process; the cost on the large collections is not measured (no node access) |
+  | no command prints it | §8 kept to the letter | §5.5's "the command prints it, the API returns it" not done; the card stays a thing only the page can say |
+
+- *Not measured.* What `show --card` costs on the node's large
+  collections: a cold process counts the fetch ledger and the card's
+  aggregates itself. To be timed on the node before the landing (January).
+
+**3. The command module's helpers.** `app/louise.py` has 291 top-level
+functions, counted by what a move of each would carry: 136 commands
+(5,064 lines), 106 helpers free of the surface (2,032 lines) and 49 bound
+to it (3,736: they take the parsed arguments, print, or exit — the parser
+alone is 1,623).
+
+- *Moved, by two rows.* What the layers below reached UP for: the file
+  that holds a collection (`_write_held_file`, `model_keys`, the checks of
+  its words → `app/hold/held_file.py`, 10 names, 249 lines) and creating a
+  collection as a command or a job runs it (`create_from`,
+  `create_deposit`, the selection → `app/node_create.py`, node layer, 19
+  names, 500 lines). `jobs → louise` and `share.fetch → louise` are off
+  the debt list: 144 upward imports → 142. The command module 11,745 →
+  10,941 lines. The clock and the collections root are read in
+  `node_create`, above `app/hold/`, as before: nothing under it reads
+  either.
+- *`_sister_new` is not a helper.* §7 named it first; measured, its
+  closure is 59 names and 1,828 lines and reaches two commands, the
+  printing and the CLI's locks: it is a command's body (448 lines) that
+  takes the parsed arguments. Moving it is a split by hand — the workflow
+  into `app/hold/workflow.py`'s steps with explicit parameters, the
+  arguments and the printing left behind — not a row. Left for the
+  landing's last weeks, with the 47 other bound helpers, each the same
+  kind of split.
+- *Left, mechanical.* The other 77 free helpers (about 1,280 lines): a
+  row each group, once each has its owner. `share.accept → louise`
+  (`run_check`) stays on the debt list until that one is split.
+
+**4. What the stage found on `main`.** A wake of the annotations cascade
+re-made the folder of a collection renamed under it and ran outside the
+write lock every other writer takes (07 §7.7). Fixed from `main`, each on
+its branch, waiting for the operator's word: `wake-writes-no-folder`
+(5012fe9d) and `annotations-writers-take-the-lock` (f37be8af), merged
+here. The class — a runner that writes a collection's folder and names
+nothing that excludes a verb — is stage 6's first item: a column of
+`app/stages.toml` for the 37 runners, held to the code.
 
 ## Appendix. The table
 

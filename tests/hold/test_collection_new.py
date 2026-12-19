@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import louise, run_check
+from app import node_create
 from app.hold import calibrate as calib
 from app.hold import collection as col
 from app.hold import workflow as wf
@@ -73,7 +74,7 @@ def steps(monkeypatch, tmp_path):
         seen["created"] = (plugin, recipe, kw)
         (root / "wd" / "state").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(collection_id="sha256:" + "cc" * 32), root / "wd.toml"
-    monkeypatch.setattr(louise, "create_from", create_from)
+    monkeypatch.setattr(node_create, "create_from", create_from)
     monkeypatch.setattr(col, "name_of", lambda root, ref: "wd")
 
     def cpu_reference(a):
@@ -355,7 +356,7 @@ def test_a_create_that_fails_takes_its_lance_root_placement_back(tmp_path, steps
 
     def refused(*a, **k):
         raise CodexError("refused by create")
-    monkeypatch.setattr(louise, "create_from", refused)
+    monkeypatch.setattr(node_create, "create_from", refused)
     assert _new_at(root, _recipe(tmp_path)) == 2
     assert not (root / "wd").exists() and not (lr / "wd").exists()
 
@@ -371,7 +372,7 @@ def test_a_create_that_fails_takes_its_placement_back(tmp_path, steps, monkeypat
 
     def refused(*a, **k):
         raise CodexError("refused by create")
-    monkeypatch.setattr(louise, "create_from", refused)
+    monkeypatch.setattr(node_create, "create_from", refused)
     assert _new_at(root, _recipe(tmp_path)) == 2
     assert not (root / "wd").exists() and not (build / "lance" / "wd").exists()
 
@@ -381,7 +382,7 @@ def test_a_create_that_fails_takes_its_placement_back(tmp_path, steps, monkeypat
 def test_the_new_collection_is_paused_from_before_her_file_until_her_gate(tmp_path, steps, monkeypatch):
     from app import node_state
     seen = []
-    made = louise.create_from
+    made = node_create.create_from
 
     def create(root, plugin, recipe, **kw):
         seen.append(("create", "wd" in node_state.paused_collections()))
@@ -390,7 +391,7 @@ def test_the_new_collection_is_paused_from_before_her_file_until_her_gate(tmp_pa
     def gate(a):
         seen.append(("gate", "wd" in node_state.paused_collections()))
         return 0
-    monkeypatch.setattr(louise, "create_from", create)
+    monkeypatch.setattr(node_create, "create_from", create)
     monkeypatch.setattr(louise, "cmd_embedder_check", gate)
     assert _new(tmp_path, _recipe(tmp_path)) == 0
     assert seen == [("create", True), ("gate", True)], "no round of the worker can take her writer"

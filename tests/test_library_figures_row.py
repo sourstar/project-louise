@@ -6,6 +6,7 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 from app import web
+from app import collection_card
 from app.hold import figure_embed as fe
 
 
@@ -63,13 +64,13 @@ def test_the_view_is_none_where_the_records_carry_no_figures_and_live_with_a_sid
     from app.ask import results as ask_results
     monkeypatch.setattr(ask_results, "_root", lambda: tmp_path)
     monkeypatch.setattr(fv, "count", lambda c: 40)
-    assert web._figures_view(SimpleNamespace(name="wiki", codex=_codex())) is None
-    assert web._figures_view(SimpleNamespace(name="old")) is None
+    assert collection_card._figures_view(SimpleNamespace(name="wiki", codex=_codex())) is None
+    assert collection_card._figures_view(SimpleNamespace(name="old")) is None
     met = SimpleNamespace(name="met", codex=_codex(figures=object(), line=3))
-    v = web._figures_view(met)
+    v = collection_card._figures_view(met)
     assert (v["done"], v["target"], v["side"], v["why"]) == (40, None, True, None)
     fe.write_progress(tmp_path, "met", target=100, faulted=2, at=9.0)
-    v = web._figures_view(met)
+    v = collection_card._figures_view(met)
     assert (v["done"], v["target"], v["faulted"], v["counted_at"]) == (40, 100, 2, 9.0)
 
 
@@ -82,15 +83,15 @@ def test_every_collection_whose_records_carry_figures_has_the_row(tmp_path, monk
     monkeypatch.setattr(ask_results, "_root", lambda: tmp_path)
     nemo = default_space.SPACE["encoder"]["weights"]
     eurlex = SimpleNamespace(name="eurlex", codex=_codex(line=3, weights=nemo))
-    v = web._figures_view(eurlex)
+    v = collection_card._figures_view(eurlex)
     assert v["side"] is False and v["done"] == 0 and v["held"] is None
     assert "re-creation adds it" in v["why"]
     fe.write_held(tmp_path, "eurlex", plates=5421, snapshot_id="2026-12", at=7.0)
-    assert web._figures_view(eurlex)["held"] == 5421
-    html = _render(_card(figures=web._figures_view(eurlex)))
+    assert collection_card._figures_view(eurlex)["held"] == 5421
+    html = _render(_card(figures=collection_card._figures_view(eurlex)))
     assert "data-figures" in html and "5,421" in html.replace(".", ",") and "re-creation adds it" in html
     gutenberg = SimpleNamespace(name="gutenberg", codex=_codex(line=2))
-    v = web._figures_view(gutenberg)
+    v = collection_card._figures_view(gutenberg)
     assert "no image side" in v["why"] and default_space.NAME in v["why"]
     html = _render(_card(figures=v))
     assert "0 / not counted yet" in html and "counted by the next snapshot" in html

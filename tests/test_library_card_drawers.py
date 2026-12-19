@@ -22,6 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import collections as collections_mod, config, db, node_state, spaces, web
+from app import collection_card
 from app.api import app
 
 
@@ -241,7 +242,7 @@ def test_each_warning_names_the_effect_and_the_cards_numbers(client):
 
 
 def test_the_reprocess_warning_quotes_the_time_at_the_measured_rate(isolated_config):
-    shelf = web._collection_shelf(collections_mod.default_collection(), {}, "running")
+    shelf = collection_card._collection_shelf(collections_mod.default_collection(), {}, "running")
     shelf.update(fts_done=30_000, stage_rates={**shelf["stage_rates"], "fts": 10_000})
     html = web.TEMPLATES.env.get_template("library.html").render(
         request=None, active="library", shelves=[shelf], counts_age=0, plugins=[],
@@ -255,7 +256,7 @@ def test_a_copy_taken_from_peers_defaults_its_removal_to_forget(isolated_config)
     """The shelf carries `source`, so the dialog's default matches the
     route's: a SHARD copy is forgotten, one built here retired. Without it
     every card called itself "built here from a corpus"."""
-    shelf = web._collection_shelf(collections_mod.default_collection(), {}, "running")
+    shelf = collection_card._collection_shelf(collections_mod.default_collection(), {}, "running")
     assert shelf["source"] == "origin"
     shelf["source"] = "shard"
     html = web.TEMPLATES.env.get_template("library.html").render(

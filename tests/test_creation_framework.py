@@ -21,11 +21,15 @@ from app.hold import workflow as wf
 ROOT = Path(__file__).resolve().parents[1]
 NOTE = ROOT / "docs" / "notes" / "new-collection.md"
 
-#: what makes a Codex: app/hold/collection.py's own, and louise's two
-#: wrappers every route calls (their bodies ARE the primitive)
+#: what makes a Codex: app/hold/collection.py's own, and the two wrappers
+#: every route calls (their bodies ARE the primitive; in the command module
+#: until the layout's stage 5, hence the name)
 COLLECTION_PRIMITIVES = {"create", "create_from_recipe", "derive", "continue_", "replace", "write"}
 LOUISE_PRIMITIVES = {"create_from", "create_deposit"}
-DEFINITIONS = {"app/louise.py:create_from", "app/louise.py:create_deposit"}
+#: where the two wrappers are since the layout's stage 5 (app/node_create.py),
+#: by the word a caller imports that module under
+WRAPPERS_MODULES = {"node_create"}
+DEFINITIONS = {"app/node_create.py:create_from", "app/node_create.py:create_deposit"}
 
 #: the framework's steps that make a Codex
 FRAMEWORK = {"app/louise.py:cmd_collection_new": "cases A and F, make",
@@ -56,9 +60,9 @@ def _calls(node: ast.AST, fn: str | None, rel: str, aliases: set[str], found: se
             fu = c.func
             if isinstance(fu, ast.Attribute) and isinstance(fu.value, ast.Name) and (
                     (fu.value.id in aliases and fu.attr in COLLECTION_PRIMITIVES)
-                    or (fu.value.id == "louise" and fu.attr in LOUISE_PRIMITIVES)):
+                    or (fu.value.id in WRAPPERS_MODULES and fu.attr in LOUISE_PRIMITIVES)):
                 found.add(f"{rel}:{f}")
-            if isinstance(fu, ast.Name) and fu.id in LOUISE_PRIMITIVES and rel == "app/louise.py":
+            if isinstance(fu, ast.Name) and fu.id in LOUISE_PRIMITIVES and rel == "app/node_create.py":
                 found.add(f"{rel}:{f}")
         _calls(c, f, rel, aliases, found)
 

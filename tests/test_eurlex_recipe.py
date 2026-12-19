@@ -1,4 +1,4 @@
-"""docs/notes/eurlex-recipe.toml through the real loader (`louise._recipe`,
+"""docs/notes/eurlex-recipe.toml through the real loader (`node_create._recipe`,
 what `hold collection new --recipe` reads) and the real template
 (`collection.dry_codex`: every refusal `create` would make, before a card is
 called): a version-11 Codex of the shared legal space, its engine block the
@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from app import louise
+from app import node_create
 from app.hold import codex as cx
 from app.hold import collection as col
 
@@ -56,7 +56,7 @@ DUMMY_ENGINE = {"name": "localai/llama-cpp", "build": "0" * 12, "image": "sha256
 
 
 def _with_engine() -> dict:
-    recipe = copy.deepcopy(louise._recipe(str(RECIPE)))
+    recipe = copy.deepcopy(node_create._recipe(str(RECIPE)))
     recipe["space"]["encoder"]["engine"] = dict(DUMMY_ENGINE)
     # as `new` does for its dry Codex (app/louise.py): the tolerance is
     # outside space_id (02 §2.4) and measured by `new`, never typed

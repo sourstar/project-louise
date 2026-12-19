@@ -102,12 +102,25 @@ def woken_path(root, name: str) -> Path:
     return Path(root) / name / "state" / WOKEN
 
 
-def write_woken(root, name: str, doc: Mapping[str, Any]) -> None:
+def write_woken(root, name: str, doc: Mapping[str, Any]) -> bool:
     """`woken.json` whole and atomically (fsync, rename): written at every
     change of state, before a run's durable commits and after them
-    (invariant 2)."""
+    (invariant 2).
+
+    ONLY INTO A FOLDER THAT IS THERE; False, and nothing written, where the
+    collection's is not. A wake runs for minutes and holds no lock, so a
+    rename or a forget can take its collection from under it; the keeper's
+    last word then went to `<root>/<the name that left>/state/`, which
+    `write_text_atomic` made again — a folder nothing holds, whose record the
+    next collection made under the name would read as its own (the node,
+    2026-11-19: `gutenberg-book-editions.next`, 774 B, a wake that failed on
+    "no collection" while the re-creation's swap renamed it; found
+    2026-12-19)."""
     from .update_state import write_text_atomic
+    if not (Path(root) / name).is_dir():
+        return False
     write_text_atomic(woken_path(root, name), json.dumps(dict(doc), sort_keys=True, indent=1) + "\n")
+    return True
 
 
 def annotators(root, collection_id: str) -> list[str]:

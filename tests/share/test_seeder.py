@@ -12,6 +12,7 @@ import pytest
 lt = pytest.importorskip("libtorrent")
 
 from app import collections as collections_mod, copy_state, db, licensing, louise  # noqa: E402
+from app.hold import held_file
 from app.acquire import seeding, transport_torrent as tt  # noqa: E402
 from app.hold import collection as col, shard as shard_mod, snapshot as sn  # noqa: E402
 from app.share import members as mem, seeder  # noqa: E402
@@ -43,7 +44,7 @@ def a_shared_collection(node, monkeypatch):  # noqa: F811
                        previous=None, shards=shards, delta=sn.Delta((), (), ()), files={})
     (d / "snapshots").mkdir(exist_ok=True)
     (d / "snapshots" / "2026-08.json").write_bytes(snap.canonical())
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     assert louise.main(["share", "collection", name, "--root", str(node)]) == 0
     c = collections_mod.by_name(name)
     assert c is not None and c.share is True

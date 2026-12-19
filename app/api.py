@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
+from . import collection_card
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
 from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
@@ -314,7 +315,7 @@ def status():
     # SQL, a full scan on every request (56 s on pubmed). The shape is as it
     # was; `errors` is blocked plus unindexable (status `api_counts`).
     from . import status as status_mod
-    counts, _age = web.document_counts_now(_collection())
+    counts, _age = collection_card.document_counts_now(_collection())
     queue = con.execute("SELECT COUNT(*) c FROM embed_queue").fetchone()["c"]
     return {
         "worker_state": node_state.worker_state(),
@@ -383,7 +384,7 @@ def _langs_of(collection) -> list:
             hit = _stats_langs.get(key)
             return hit[1] if hit is not None else count()
     # a GROUP BY over every document: counted at most a tenth of the time,
-    # as the Library's counts are (web._COUNTS_MAX_DUTY)
+    # as the Library's counts are (collection_card._COUNTS_MAX_DUTY)
     if time.time() - hit[0] >= max(_STATS_LANGS_TTL_S, (_stats_langs_took.get(key) or 0.0) / 0.1):
         with _stats_langs_lock:
             run = key not in _stats_langs_running
@@ -499,7 +500,9 @@ def hold_collection_create(body: HoldCreateBody):
     are answered here, at once; the rest is the job's, read at
     `GET /api/jobs/<id>` (app/jobs.py)."""
     import tomllib
-    from . import jobs, louise
+    from . import jobs
+    from . import node_create
+    from app.hold import held_file
     from .hold.codex import CodexError
     if body.plugin not in collections_mod.PLUGIN_REGISTRY:
         raise HTTPException(409, f"unknown plugin: {body.plugin!r}")
@@ -521,7 +524,7 @@ def hold_collection_create(body: HoldCreateBody):
     api, embed_model, query_model = body.api, body.embed_model, body.query_model
     decided = ""
     try:
-        louise.preflight_create(recipe, body.platform_image)
+        node_create.preflight_create(recipe, body.platform_image)
         # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29) is `new`'s, which
         # measures its tolerance: refused at once, naming it, nothing queued
         from .hold import default_space
@@ -534,7 +537,7 @@ def hold_collection_create(body: HoldCreateBody):
             space = recipe.get("space")
             if body.space_from:
                 from .hold import collection as col
-                space = col.read(louise._default_root(), body.space_from).space
+                space = col.read(node_create._default_root(), body.space_from).space
             from . import encoder_resolve
             if not encoder_resolve.space_weights(space)[0]:
                 raise CodexError("the recipe names no space.encoder.weights, and a collection's "
@@ -555,13 +558,13 @@ def hold_collection_create(body: HoldCreateBody):
         # the file's api and model keys (07 §7.8, amended 2026-10-09), refused
         # at once: an endpoint naming no model, with no key naming it, is a
         # refusal that needs no work — and never answered with the label
-        louise.check_api(api)
-        louise.model_keys(encoder, query_encoder, embed_model=embed_model,
+        held_file.check_api(api)
+        held_file.model_keys(encoder, query_encoder, embed_model=embed_model,
                           query_model=query_model)
         slices = body.slices if body.slices is not None else ("all" if from_node else [])
         if isinstance(slices, str) and slices != "all":
             raise CodexError('slices is "all" or a list of slice names')
-        embed = louise.check_embed_mode(body.embed or ("on-demand" if from_node else "off"))
+        embed = held_file.check_embed_mode(body.embed or ("on-demand" if from_node else "off"))
     except CodexError as e:
         raise HTTPException(409, str(e)) from None
     cli = (f"louise hold collection create {body.plugin} --recipe "
@@ -613,7 +616,8 @@ async def hold_collection_create_annotations(
     the first snapshot (app/jobs.py); the uploaded file waits under the
     node's state until the job has read it."""
     import secrets
-    from . import jobs, louise
+    from . import jobs
+    from . import node_create
     from .hold import annotations as ann
     from .hold.codex import CodexError
     name, annotates, from_snapshot = name.strip(), annotates.strip(), from_snapshot.strip()
@@ -638,7 +642,7 @@ async def hold_collection_create_annotations(
     if not data.strip():
         raise HTTPException(409, "the claims file is the request body, and it is empty (09 §9.5: one "
                                  "JSON claim per line)")
-    root = louise._default_root()
+    root = node_create._default_root()
     try:
         # several targets: comma-separated, one snapshot per target (02 §2.10, 2026-10-20);
         # none named: decided from the claims (RULE 2)
@@ -647,7 +651,7 @@ async def hold_collection_create_annotations(
         annotates = ",".join(t for t, _ in targets)
         from_snapshot = ",".join(s for _, s in targets)
         if not dry_run:
-            louise.preflight_create({}, platform_image or None)
+            node_create.preflight_create({}, platform_image or None)
             from .hold import collection as hold_col
             hold_col.check_name(name)
             if collections_mod.config_toml_path(name).exists() or hold_col.dir_of(root, name).exists():
@@ -690,7 +694,8 @@ async def hold_annotations_update(name: str, request: Request, dry_run: bool = F
     queues nothing. Otherwise the update is QUEUED for the worker, 202,
     which holds the key that signs the next snapshot (app/jobs.py)."""
     import secrets
-    from . import jobs, louise
+    from . import jobs
+    from . import node_create
     from .hold import annotations as ann
     from .hold.codex import CodexError
     parts, received = [], 0
@@ -701,7 +706,7 @@ async def hold_annotations_update(name: str, request: Request, dry_run: bool = F
         parts.append(chunk)
     data = b"".join(parts)
     claims = data if data.strip() else None
-    root = louise._default_root()
+    root = node_create._default_root()
     try:
         preview = await run_in_threadpool(ann.update, root, name, claims=claims, dry_run=True, log=lambda m: None)
     except (ann.AnnotationsError, CodexError, ValueError, FileNotFoundError) as e:
@@ -900,7 +905,8 @@ def share_fetch(body: ShareFetchBody):
     model keys do not read (07 §7.8). Otherwise QUEUED for the worker (202),
     which holds the node key the pulls are signed with (app/jobs.py), and
     `GET /api/jobs/<id>` follows it."""
-    from . import jobs, louise
+    from . import jobs
+    from app.hold import held_file
     from .hold.codex import CodexError
     from .share import offer
     cid = body.collection_id.strip()
@@ -945,10 +951,10 @@ def share_fetch(body: ShareFetchBody):
         else:
             missing = s["missing"] or "the node could not decide the encoder"
     try:
-        louise.check_api(api or None)
+        held_file.check_api(api or None)
         if encoder:
-            louise.model_keys(encoder, embed_model=embed_model or None, query_model=query_model or None)
-        embed = louise.check_embed_mode(body.embed.strip() or ("p2p" if encoder else "off"))
+            held_file.model_keys(encoder, embed_model=embed_model or None, query_model=query_model or None)
+        embed = held_file.check_embed_mode(body.embed.strip() or ("p2p" if encoder else "off"))
     except CodexError as e:
         raise HTTPException(409, str(e)) from None
     args = {"collection_id": cid, "name": name, "slices": slices, "kinds": kinds,
@@ -1060,7 +1066,7 @@ def discover():
     finally:
         # /api/status reads the card's cached counts (one status, 2026-11-07):
         # an action that changes them drops them, as the Library's actions do
-        web.invalidate_counts(collection)
+        collection_card.invalidate_counts(collection)
 
 class ResetBody(BaseModel):
     stage: str  # rdf | fts | embed | errors
@@ -1074,7 +1080,7 @@ def reset(body: ResetBody):
     except ValueError as e:
         raise HTTPException(400, str(e))
     db.log_event(con, "info", "control", f"reset {body.stage} ({len(body.book_ids) or 'all'})")
-    web.invalidate_counts(_collection())
+    collection_card.invalidate_counts(_collection())
     return {"ok": True}
 
 # ---------------- books ----------------
@@ -1124,7 +1130,7 @@ def reindex(book_id: int):
         "UPDATE documents SET rdf_done=0,fts_done=0,embed_done=0,error=NULL,retries=0 "
         "WHERE uid=?", (uid,))
     db.log_event(con, "info", "control", "manual reindex", uid)
-    web.invalidate_counts(_collection())
+    collection_card.invalidate_counts(_collection())
     return {"ok": True}
 
 #: (collection, book_id) -> "running" | error string: a job is its collection's,

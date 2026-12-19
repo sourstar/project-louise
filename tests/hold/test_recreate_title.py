@@ -14,7 +14,8 @@ import json
 import pytest
 import tomllib
 
-from app import collection_file, louise
+from app import collection_file
+from app.hold import held_file as held_file_mod
 from app.hold import annotations as ann
 from app.hold import annotations_export, recreate
 from app.hold import forget as forget_mod
@@ -81,7 +82,7 @@ def test_a_plain_create_under_the_interim_name_takes_the_title_and_nothing_else(
     root, _d, _c = node
     collection_file.set_values("wikipedia", {"title": "Wikipedia (all eleven)"})
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
-    path = louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    path = held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     got = _file(root, "wikipedia.next")
     assert path == held_file(root, "wikipedia.next") and got["title"] == "Wikipedia (all eleven)"
     assert got["share"] is False and got["embed"] == "off" and got["slices"] == []
@@ -120,7 +121,7 @@ def test_a_plain_create_under_the_interim_name_is_hidden_as_its_predecessor_is(n
     users.set_profile("bea", hide_collections=[pred])
     collection_file.set_values("wikipedia", {"hidden": "true"})
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
-    louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     assert _file(root, "wikipedia.next")["hidden"] is True
     users._cache = None
     assert users.hidden_ids(bea) == {pred, nxt.collection_id}
@@ -161,6 +162,6 @@ def test_a_users_file_that_does_not_read_refuses_the_create_of_an_interim(node):
     users._cache = None
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
     with pytest.raises(CodexError, match="users.toml does not read"):
-        louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+        held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     assert not held_file(root, "wikipedia.next").exists(), "refused before its file is written"
     assert recreate.follow_hides(root, "wikipedia-sister", "sha256:" + "ab" * 32) == []

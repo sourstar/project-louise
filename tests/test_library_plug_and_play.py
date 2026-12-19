@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import api, collections as collections_mod, embeddings, encoder_resolve, jobs, louise, run_check
+from app import node_create
 from app.hold import embedder as emb
 from tests.hold.conftest import Q_WEIGHTS, WEIGHTS
 from tests.hold.test_template import recipe
@@ -238,7 +239,7 @@ def test_annotations_take_a_name_and_a_claims_file_and_the_node_finds_the_target
     with closing(jobs.connect()) as con:
         done = jobs.run_next(con, "paused")
     assert done.state == "done", done.error
-    shown = col.show(louise._default_root(), "pubmed-same-work")
+    shown = col.show(node_create._default_root(), "pubmed-same-work")
     assert shown["annotates"]["target"] == "pubmed"
     (held,) = collections_mod.load_annotations()
     assert held.codex.descriptive.title.startswith("Annotations on"), "the title derived"
@@ -256,7 +257,7 @@ def test_claims_about_a_source_this_node_does_not_hold_say_so(client):
 def test_two_held_collections_that_could_be_the_target_are_not_guessed_between(client):
     from tests.hold.test_annotations import a_target
     snapshot, claims = _target_and_claims(client)
-    a_target(louise._default_root(), name="pubmed-too", cleaning_version=2)
+    a_target(node_create._default_root(), name="pubmed-too", cleaning_version=2)
     r = client.post(ANN_ROUTE, params={"name": "x", "dry_run": "true"}, content=claims)
     assert r.status_code == 409
     detail = r.json()["detail"]

@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config, db, spaces, stats, web
+from app import collection_card
 from app.api import app
 
 
@@ -137,13 +138,13 @@ def test_etas_are_coarse_and_absent_when_unknown():
     """An ETA from a rolling sample is accurate to a factor, not a minute —
     and an unknowable one is NOTHING on the card, never a placeholder
     (the Stats page is gone; the Library bars carry these)."""
-    assert web._human_eta(None) is None
-    assert web._human_eta(0) is None
-    assert web._human_eta(45) == "~45s"
-    assert web._human_eta(600) == "~10min"
-    assert web._human_eta(3600 * 5) == "~5h"
-    assert web._human_eta(3600 * 24 * 10) == "~10d"
-    assert web._human_eta(3600 * 24 * 900).endswith("y")
+    assert collection_card._human_eta(None) is None
+    assert collection_card._human_eta(0) is None
+    assert collection_card._human_eta(45) == "~45s"
+    assert collection_card._human_eta(600) == "~10min"
+    assert collection_card._human_eta(3600 * 5) == "~5h"
+    assert collection_card._human_eta(3600 * 24 * 10) == "~10d"
+    assert collection_card._human_eta(3600 * 24 * 900).endswith("y")
 
 
 def test_number_grouping_uses_dots():
@@ -187,9 +188,9 @@ def test_unindexed_documents_are_reported_as_uncounted_not_as_zero(
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks) VALUES"
                 "('g:2','g','2','/x',1,1,1,0,40)")         # counted: 40 chunks
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     assert counts["chunks_pending"] == 40
     assert counts["docs_unindexed"] == 1
 
@@ -204,9 +205,9 @@ def test_blocked_documents_are_named_rather_than_silently_dropped(
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks,error) VALUES"
                 "('g:3','g','3','/x',1,1,1,0,99,'embed: FileNotFoundError')")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     assert counts["chunks_pending"] == 0, "blocked work is not pending work"
     assert counts["blocked"] == 1, "but it must still be visible"
 
@@ -227,14 +228,14 @@ def test_counts_are_cached_per_manifest_not_per_name(isolated_config, tmp_path):
         name="same", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "b.db",
         fts_dir=tmp_path / "fb", lance_dir=tmp_path / "lb")
-    assert web._counts_key(a) != web._counts_key(b)
+    assert collection_card._counts_key(a) != collection_card._counts_key(b)
 
     db.connect(a).execute("INSERT INTO documents(uid,source,native_id,path,"
                           "in_scope) VALUES('x','g','1','/p',1)")
     db.connect(b)
-    web.invalidate_counts()
-    assert web._document_counts(a)[0]["total"] == 1
-    assert web._document_counts(b)[0]["total"] == 0, "must not reuse a's entry"
+    collection_card.invalidate_counts()
+    assert collection_card._document_counts(a)[0]["total"] == 1
+    assert collection_card._document_counts(b)[0]["total"] == 0, "must not reuse a's entry"
 
 
 def test_a_cached_value_is_served_without_rescanning(isolated_config, monkeypatch):
@@ -242,16 +243,16 @@ def test_a_cached_value_is_served_without_rescanning(isolated_config, monkeypatc
     every page load."""
     from app import collections as collections_mod
     col = collections_mod.default_collection()
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
     calls = []
-    real = web._document_counts_query
-    monkeypatch.setattr(web, "_document_counts_query",
+    real = collection_card._document_counts_query
+    monkeypatch.setattr(collection_card, "_document_counts_query",
                         lambda c: (calls.append(c.name), real(c))[1])
 
-    web._document_counts(col)
-    web._document_counts(col)
-    web._document_counts(col)
+    collection_card._document_counts(col)
+    collection_card._document_counts(col)
+    collection_card._document_counts(col)
     assert len(calls) == 1, "cold once, cached thereafter"
 
 
@@ -263,17 +264,17 @@ def test_a_reset_invalidates_the_cache(client, isolated_config):
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,error,retries) VALUES('g:9','g','9','/x',1,1,'rdf: boom',9)")
-    web.invalidate_counts()
-    assert web._document_counts(col)[0]["blocked"] == 1
+    collection_card.invalidate_counts()
+    assert collection_card._document_counts(col)[0]["blocked"] == 1
 
     r = client.post(f"/admin/library/{col.name}/reset", json={"stage": "errors"})
     assert r.status_code == 200 and r.json()["background"], \
         "the full clear runs in the background: on pubmed it reads 40M rows"
     import time
     deadline = time.monotonic() + 10
-    while web._document_counts(col)[0]["blocked"] and time.monotonic() < deadline:
+    while collection_card._document_counts(col)[0]["blocked"] and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert web._document_counts(col)[0]["blocked"] == 0, "cache must not hide the reset"
+    assert collection_card._document_counts(col)[0]["blocked"] == 0, "cache must not hide the reset"
 
 
 def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
@@ -355,19 +356,19 @@ def test_documents_inside_the_encoder_are_not_reported_as_waiting(
         con.execute("INSERT INTO documents(uid,source,native_id,path,lang,in_scope,"
                     "rdf_done,fts_done,embed_done,chunks) "
                     f"VALUES('g:{i}','g','{i}','/x','en',1,1,1,0,200)")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    shelf = web._collection_shelf(col, {})
+    shelf = collection_card._collection_shelf(col, {})
     assert shelf["embed_ready"] == 17
     assert shelf["embed_in_flight"] == 0
     assert shelf["embed_waiting"] == 17
 
-    shelf = web._collection_shelf(col, {col.name: {"in_flight": 4}})
+    shelf = collection_card._collection_shelf(col, {col.name: {"in_flight": 4}})
     assert shelf["embed_in_flight"] == 4
     assert shelf["embed_waiting"] == 13, "in-flight documents are not waiting"
 
     # and it can never claim more are encoding than are pending
-    shelf = web._collection_shelf(col, {col.name: {"in_flight": 999}})
+    shelf = collection_card._collection_shelf(col, {col.name: {"in_flight": 999}})
     assert shelf["embed_in_flight"] == 17
     assert shelf["embed_waiting"] == 0
 

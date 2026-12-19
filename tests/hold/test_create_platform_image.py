@@ -12,6 +12,7 @@ with the placeholder, `create` refuses.
 import pytest
 
 from app import louise
+from app.hold import held_file
 from app.hold import codex as cx
 
 IMG = "sha256:" + "ab" * 32
@@ -66,7 +67,7 @@ def test_a_real_digest_from_the_recipe_the_flag_or_the_deploy_is_what_gets_pinne
         return SimpleNamespace(collection_id="sha256:" + "cd" * 32)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda: None)
     monkeypatch.setattr(col, "create_from_recipe", fake_create)
-    monkeypatch.setattr(louise, "_write_held_file",
+    monkeypatch.setattr(held_file, "_write_held_file",
                         lambda root, codex, encoder=None, query_encoder=None, **kw: root)
 
     extra, recipe = (), '[space]\ndim = 8\ndtype = "f16"\nctx = 512\n'

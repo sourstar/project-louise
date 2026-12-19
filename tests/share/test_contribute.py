@@ -340,8 +340,9 @@ def test_a_bundle_is_announced_only_where_it_is_served(ready):
 
 def test_the_command_announces_where_the_file_shares_and_the_mode_seeds(ready, monkeypatch):
     from app import louise, node_state
+    from app.hold import held_file
     root, snapshot, codex, kw = ready
-    held = louise._held_file(root, "gutenberg")
+    held = held_file._held_file(root, "gutenberg")
     text = held.read_text(encoding="utf-8") if held.is_file() else f'codex = "{codex.collection_id}"\n'
     with peers.connect() as node_con:
         monkeypatch.setattr(node_state, "worker_state", lambda con=None: "acquire-only")

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app import louise
+from app import node_create
 from app.hold import codex as cx, collection as col
 
 RECIPE = Path(__file__).resolve().parent.parent / "docs" / "notes" / "legi-recipe.toml"
@@ -56,7 +56,7 @@ DUMMY_ENGINE = {"name": "localai/llama-cpp", "build": "3f8af15a", "image": "sha2
 
 
 def _recipe() -> dict:
-    r = louise._recipe(str(RECIPE))
+    r = node_create._recipe(str(RECIPE))
     r["space"]["encoder"]["engine"] = dict(DUMMY_ENGINE)
     r["space"]["tolerance"] = "0.999"          # what `new` writes after measuring it
     return r

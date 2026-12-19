@@ -87,13 +87,13 @@ def test_a_token_codex_sends_its_inputs_whole_with_the_window():
 def test_create_makes_the_reference_through_the_recipes_cut(monkeypatch):
     """`hold collection create` embeds the calibration set through the cut the
     recipe declares, or the reference vectors would name other inputs."""
-    from app import louise
+    from app import node_create
     seen = []
     monkeypatch.setattr(embeddings, "embed_calibration",
                         lambda recipe, texts, **kw: seen.append(recipe.cut) or [[0.0]])
-    monkeypatch.setattr(louise, "check_reference_runs", lambda *a, **k: None)
+    monkeypatch.setattr(node_create, "check_reference_runs", lambda *a, **k: None)
     for space, want in ((_token_recipe()["space"], "tokens"), (recipe()["space"], "characters")):
-        louise._embed_for_recipe(space, "http://localai:30286", "m", api="vega")(["a"])
+        node_create._embed_for_recipe(space, "http://localai:30286", "m", api="vega")(["a"])
         assert seen[-1] == want
 
 

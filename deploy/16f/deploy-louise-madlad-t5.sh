@@ -232,7 +232,7 @@ grep -q '^WHOLE_KINDS = ("terms", "validation", "slicing", "select", "calibratio
 grep -q '^SHOWN_ONLY = ("origin",)' "$ROOT/src.new/app/copy_state.py"   # #154 (28b265f): records-vs-origin is optional and gates nothing (operator 2026-11-01)
 grep -q '^TABLE_KEYS: dict\[str, str\] = {}' "$ROOT/src.new/app/pack/slicing.py"   # #155 (b7d54a7): per-value vector tables, INERT while no key is declared; grow fix (bb0a391)
 grep -q "^def settle_stopped(collection, state_dir: Path, con, log=None) -> bool:" "$ROOT/src.new/app/share/seeder.py"   # #156 (0333c15): the SHARE box's graceful stop
-grep -q "^def _profile_held(collection" "$ROOT/src.new/app/web.py"   # #156: held languages checked in grow
+grep -q "^def _profile_held(collection" "$ROOT/src.new/app/collection_card.py"   # #156: held languages checked in grow
 grep -q "^def held(recipe, \*, holder: str" "$ROOT/src.new/app/encoder_use.py"   # #157 (103c22a): embedder commands hold the encoder lease for their whole run
 grep -q '^def _exactness(raw: dict, where: str) -> str:' "$ROOT/src.new/app/collections.py"   # #160 (55840ac): a collection's exactness; its default is "exact" again since #244 (marker below)
 grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of); 14 since 2026-12-08 (reliability); 15 since 2026-12-11 (license.origin_only); 16 since 2026-12-15 (space.figures)

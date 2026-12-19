@@ -3345,7 +3345,7 @@ def report(out: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--collection", default="gutenberg")
-    # the CLI's own root (`louise._default_root`: <LOUISE_ROOT>/collections), never a
+    # the CLI's own root (`node_create._default_root`: <LOUISE_ROOT>/collections), never a
     # path of our own: on the node it is /data/collections (München, 2026-12-01)
     p.add_argument("--root", type=Path, default=None)
     p.add_argument("--out", type=Path, required=True)
@@ -3409,7 +3409,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
-    from app.louise import _default_root
+    from app.node_create import _default_root
     root = a.root or _default_root()
     if a.rescore is not None:
         doc = rescore(a.rescore, _checker(root))

@@ -350,14 +350,15 @@ def test_the_met_described_golden_reads_as_the_cli_shows_it(monkeypatch):
 def test_the_webs_start_warms_every_entry_so_no_ask_pays_its_interval(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from app import web
-    monkeypatch.setattr(web, "_document_counts", lambda c: ({}, 0.0))
+    from app import collection_card
+    monkeypatch.setattr(collection_card, "_document_counts", lambda c: ({}, 0.0))
     monkeypatch.setattr(rel, "_SHOWN", {})
     e = _entry(units=[[3, 1, 0]] * 5 + [[2, 2, 0]] * 5)
     her = SimpleNamespace(name="met-described", plugin="step", acquire_enabled=False,
                           manifest_path=tmp_path / "h", codex=SimpleNamespace(reliability=(e,)))
     plain = SimpleNamespace(name="met", plugin="met", acquire_enabled=False, manifest_path=tmp_path / "m",
                             codex=SimpleNamespace())
-    assert web.prewarm_counts([her, plain]) == {"met-described": ["counts", "accuracy"], "met": ["counts"]}
+    assert collection_card.prewarm_counts([her, plain]) == {"met-described": ["counts", "accuracy"], "met": ["counts"]}
     assert list(rel._SHOWN) == [rel.seed_of(e)]
     monkeypatch.setattr(rel, "interval", lambda e: pytest.fail("the ask computed the interval again"))
     monkeypatch.setattr(rel, "keys_of", lambda m: (e["method"],))

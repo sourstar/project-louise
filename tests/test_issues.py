@@ -479,6 +479,7 @@ def test_collection_show_counts_them(held_gutenberg):
 
 def test_node_health_and_the_library_card_flag_them(tmp_path, isolated_config, corpus_dir):
     from app import health, web
+    from app import collection_card
     from tests.pack.test_cutoff import undate
     undate(corpus_dir)
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
@@ -489,7 +490,7 @@ def test_node_health_and_the_library_card_flag_them(tmp_path, isolated_config, c
     assert "origin inconsistencies: cutoff-undated 3 — `louise hold issues list g`" in text
     assert not [b for b in blocking if "issue" in b], "flagged, never blocking"
     con = db.connect(c)
-    assert web._issue_counts(con) == {"cutoff-undated": 3}
+    assert collection_card._issue_counts(con) == {"cutoff-undated": 3}
 
 
 def test_an_old_manifest_gains_the_table_on_open_and_a_reader_never_creates_it(tmp_path):

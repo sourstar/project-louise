@@ -22,6 +22,8 @@ import numpy as np
 import pytest
 
 from app import db, embeddings, louise, run_check
+from app import node_create
+from app.hold import held_file
 from app.hold import calibrate as calib, carry as carry_mod, codex as cx, collection as col, \
     forget as forget_mod, land, records as rec, recreate, snapshot as sn, workflow as wf
 from app.pack import records as pack_records
@@ -61,7 +63,7 @@ def held(isolated_config, tmp_path, corpus_dir, monkeypatch):
     root = tmp_path / "collections"
     old = col.create_from_recipe(root, "gutenberg", recipe(space=dict(OLD_SPACE)), platform_image=PLATFORM,
                                  embed=fake_embed, embed_query=fake_query_embed, name="old", key=KEY, now=NOW)
-    louise._write_held_file(root, old, URL, api="vega", embed_model="vega-m", share=True, embed="all")
+    held_file._write_held_file(root, old, URL, api="vega", embed_model="vega-m", share=True, embed="all")
     rec.build(root, "old", corpus_dir=corpus_dir, records_per_shard=2, log=quiet)
     rec.write_validation(root, "old")
     snap = sn.create(root, "old", snapshot_id="2026-08", log=quiet)
@@ -117,11 +119,11 @@ def steps(held, monkeypatch):
                     embed_model=None, **_kw):
         seen["order"].append("create")
         codex = col.create_from_recipe(root_, plugin, recipe_,
-                                       platform_image=louise.preflight_create(recipe_, platform_image),
+                                       platform_image=node_create.preflight_create(recipe_, platform_image),
                                        embed=fake_embed, embed_query=fake_query_embed, name=name, key=KEY,
                                        now=NOW)
-        return codex, louise._write_held_file(root_, codex, encoder, api=api, embed_model=embed_model)
-    monkeypatch.setattr(louise, "create_from", create_from)
+        return codex, held_file._write_held_file(root_, codex, encoder, api=api, embed_model=embed_model)
+    monkeypatch.setattr(node_create, "create_from", create_from)
 
     @contextmanager
     def sample_embed(root_, name, codex):
@@ -327,14 +329,14 @@ def test_the_new_one_s_manifest_held_open_refuses_the_carry_before_a_part_is_see
     seeded and the sample re-encoded. Refused now right after the carry's
     locks: nothing seeded, nothing sampled; once let go, the rerun carries."""
     root, _old, chunks = held
-    made = louise.create_from
+    made = node_create.create_from
     stray: list = []
 
     def create_from(root_, plugin, recipe_, **kw):
         out = made(root_, plugin, recipe_, **kw)
         stray.append(db.connect(rec._local_collection(root_, "old.next", out[0])))   # kept open
         return out
-    monkeypatch.setattr(louise, "create_from", create_from)
+    monkeypatch.setattr(node_create, "create_from", create_from)
     seeded: list = []
     real_seed = recreate.seed_parts
     monkeypatch.setattr(recreate, "seed_parts", lambda *a, **k: seeded.append(a) or real_seed(*a, **k))

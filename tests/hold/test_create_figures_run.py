@@ -9,6 +9,7 @@ import copy
 import pytest
 
 from app import embeddings, louise, run_check
+from app import node_create
 from app.bundles import keys as node_keys
 from app.hold import codex as cx
 from app.hold.codex import CodexError
@@ -50,7 +51,7 @@ def _create(tmp_path, monkeypatch, text_run, figure_run):
     monkeypatch.setattr(embeddings, "embed_figures", embed_figures)
     monkeypatch.setattr(run_check, "describe_run", lambda recipe, rid, **kw: runs.get(rid))
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
-    return seen, lambda: louise.create_from(tmp_path, "gutenberg", _recipe(), platform_image=PLATFORM,
+    return seen, lambda: node_create.create_from(tmp_path, "gutenberg", _recipe(), platform_image=PLATFORM,
                                             encoder=URL, api="vega", embed_model="vega-m",
                                             name="figured")
 
@@ -79,7 +80,7 @@ def test_a_figure_reference_from_another_run_is_refused_before_anything_is_writt
 
 def test_a_space_without_figures_asks_no_figure_load():
     from tests.hold.test_template import SPACE
-    assert louise._embed_figures_for_recipe(dict(SPACE), URL, "vega-m", api="vega") is None
+    assert node_create._embed_figures_for_recipe(dict(SPACE), URL, "vega-m", api="vega") is None
 
 
 def test_new_reads_the_figure_engine_from_the_figure_load(monkeypatch):

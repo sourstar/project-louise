@@ -116,7 +116,7 @@ def main(argv: list[str]) -> int:
     from app.pack import records
     from app.plugins.step import source as step_source
     from app.hold import figures as figs_mod
-    from app.louise import _default_root
+    from app.node_create import _default_root
     root = Path(a.root or _default_root())
     her = collections_mod.by_name(a.name)
     if her is None:

@@ -94,11 +94,11 @@ def test_plain_create_refuses_the_default_naming_the_workflow_that_measures_it()
 
 
 def test_the_command_refuses_it_before_anything_is_asked_or_written(tmp_path, monkeypatch):
-    from app import louise
+    from app import node_create
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", "sha256:" + "9a" * 32)
-    monkeypatch.setattr(louise, "_embed_for_recipe", lambda *a, **k: pytest.fail("nothing is embedded"))
+    monkeypatch.setattr(node_create, "_embed_for_recipe", lambda *a, **k: pytest.fail("nothing is embedded"))
     with pytest.raises(CodexError, match="default encoder, Nemotron"):
-        louise.create_from(tmp_path, "gutenberg", {"descriptive": {}}, encoder="http://enc:1/upstream/m")
+        node_create.create_from(tmp_path, "gutenberg", {"descriptive": {}}, encoder="http://enc:1/upstream/m")
     assert not any(tmp_path.iterdir()), "nothing written"
 
 

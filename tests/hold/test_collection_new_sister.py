@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import louise, run_check, spaces
+from app.hold import held_file
 from app.hold import collection as col
 from app.hold.codex import CodexError
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed
@@ -463,7 +464,7 @@ def test_an_encoder_sister_has_her_sister_s_index_identity_and_slices(pair, card
     if path.is_file():
         text = path.read_text(encoding="utf-8")
     else:
-        louise._write_held_file(root, old, "http://localai:8080", api="vega", embed_model="vega-old")
+        held_file._write_held_file(root, old, "http://localai:8080", api="vega", embed_model="vega-old")
         text = path.read_text(encoding="utf-8")
     path.write_text(text.replace("slices = []", 'slices = "all"\nacquire_enabled = true'),
                     encoding="utf-8")
@@ -666,7 +667,7 @@ def test_a_sister_of_a_file_spelling_profile_holds_that_profile_and_acquires_not
     _ready_nemo(root, old, card)
     path = deposit.held_file(root, "old")
     if not path.is_file():
-        louise._write_held_file(root, old, "http://localai:8080", api="vega", embed_model="vega-old")
+        held_file._write_held_file(root, old, "http://localai:8080", api="vega", embed_model="vega-old")
     path.write_text(path.read_text(encoding="utf-8").replace("slices = []", 'profile = "full"'), encoding="utf-8")
     assert _new_enc(root) == 0
     with open(deposit.held_file(root, "sis"), "rb") as f:

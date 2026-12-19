@@ -51,7 +51,7 @@ class ModelRow:
         """What the card lists (operator, 2026-12-18: "Nemo 3.5.1 model is
         listed in the card as vega-nemotron-3-embed-1b"): the weights' name
         where a Codex states it, the served name otherwise — the served name
-        stays in the tooltip, as the Library's tag does (web._embedder_tag)."""
+        stays in the tooltip, as the Library's tag does (collection_card._embedder_tag)."""
         return self.name or self.model
 
 

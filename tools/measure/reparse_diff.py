@@ -47,6 +47,7 @@ def diff(held: dict, got: dict) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     from app import louise
+    from app import node_create
     from app.ask import figures
     from app.hold import collection as col, seed
     from app.pack import records as pack_records
@@ -57,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from-check", type=Path, help="a records-check JSON: its records-vs-origin `failed` uids")
     ap.add_argument("--root", type=Path, default=None)
     a = ap.parse_args(argv)
-    root = Path(a.root or louise._default_root())
+    root = Path(a.root or node_create._default_root())
     name, codex = col.resolve(root, a.collection)
     uids = list(a.uids)
     if a.from_check:

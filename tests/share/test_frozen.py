@@ -201,9 +201,10 @@ def test_the_publisher_bundles_only_the_parts_still_current_upstream(ready):  # 
 # ---- nothing is taken in --------------------------------------------------------------------
 
 def test_a_frozen_collection_takes_no_member_no_newer_snapshot_and_no_bundle(node, monkeypatch):  # noqa: F811
-    from app import collections as collections_mod, louise
+    from app import collections as collections_mod
+    from app import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for name in ("_complete", "_next_try", "_tried_hints"):
         monkeypatch.setattr(transport, name, {})

@@ -608,7 +608,13 @@ the embed selection resolve it: `embed_slices`, the held slices embedded
 (every held one where the file names none; `"all"` where the held slices
 cannot be listed), `embed_slices_not_held`, what the file names that is not
 held, and `embed_select`, `"all"` or `"smart"` — all null, `[]` for the
-list, for a copy no collection file of this node names.
+list, for a copy no collection file of this node names. *Amended
+2026-12-19*: with `--card` it also carries `card`, the collection's card
+as the Library's page renders it (07 §7.3 "One card") — the object
+`app/collection_card.py` `card` returns, with `not_counted: [string…]`,
+or `{says: string}` where this node runs no collection at that place. It
+is a reading for display, printed and stored nowhere; its keys are the
+page's and are not fixed here.
 
 **Worked example.** The PubMed collection's Codex, abbreviated to the
 fields that carry its choices (every other field is present in the file):

@@ -53,7 +53,8 @@ def test_the_worker_s_samples_are_read_from_the_node_s_file(isolated_config):
     finally:
         ro.close()
     from app import web
-    assert web._worker_stats() == {"gutenberg": {"in_flight": 2}}
+    from app import collection_card
+    assert collection_card._worker_stats() == {"gutenberg": {"in_flight": 2}}
 
 
 def test_a_model_pin_s_line_is_written_to_the_node_s_file_and_opens_no_manifest(isolated_config, monkeypatch):

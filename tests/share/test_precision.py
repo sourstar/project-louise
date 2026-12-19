@@ -190,7 +190,7 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
     the file's word or a change of it — named here, each with its reason."""
     allowed = {
         ("app/worker.py", "shared_moved"),          # the file's word moved: re-resolve the mode
-        ("app/web.py", '"share": bool(getattr(collection, "share", False))'),  # the card's file word
+        ("app/collection_card.py", '"share": bool(getattr(collection, "share", False))'),  # the card's file word
         # the Archive card's seed box: the file's word of an OFFLINE collection,
         # which still seeds as it says (07 §7.8; the operator, 2026-12-17)
         ("app/archive.py", '"share": bool(getattr(c, "share", False))'),
@@ -252,6 +252,6 @@ def test_only_the_p2p_paths_ask_local_export_import_and_shelving_stay_open():
                     if re.search(r"\bprecision(_mod)?\b", py.read_text(encoding="utf-8"))
                     and "from .share import precision" in py.read_text(encoding="utf-8")
                     or "from app.share import precision" in py.read_text(encoding="utf-8"))
-    assert askers == ["app/collection_file.py", "app/collections.py", "app/share/accept.py",
-                      "app/share/fetch.py", "app/share/gossip.py", "app/share/messages.py",
-                      "app/share/seeder.py", "app/web.py", "app/worker.py"]
+    assert askers == ["app/collection_card.py", "app/collection_file.py", "app/collections.py",
+                      "app/share/accept.py", "app/share/fetch.py", "app/share/gossip.py",
+                      "app/share/messages.py", "app/share/seeder.py", "app/worker.py"]

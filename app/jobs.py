@@ -361,23 +361,24 @@ def _share_fetch(args: dict[str, Any]) -> dict[str, Any]:
     queued it from the offer: the same function the command calls, then the
     selection written into the collection's file exactly as the command
     writes it — one implementation, two callers (07 §7.4)."""
-    from . import louise
+    from . import node_create
+    from app.hold import held_file
     from .share import fetch as fetch_mod
-    root = louise._default_root()
+    root = node_create._default_root()
     root.mkdir(parents=True, exist_ok=True)
     encoder = args.get("encoder") or None
-    keys = {"api": louise.check_api(args.get("api") or None),
+    keys = {"api": held_file.check_api(args.get("api") or None),
             "embed_model": args.get("embed_model") or None,
             "query_model": args.get("query_model") or None}
-    embed = louise.check_embed_mode(args.get("embed") or None)
+    embed = held_file.check_embed_mode(args.get("embed") or None)
     out = fetch_mod.fetch(root, args["collection_id"], snapshot_id=args.get("snapshot") or None,
                           encoder=encoder, encoder_keys=keys, name=args.get("name") or None,
                           embed=embed, log=lambda m: None)
     slices = args.get("slices") or "all"
     slices = "all" if slices == "all" else tuple(str(s) for s in slices)
     kinds = tuple(str(k) for k in (args.get("kinds") or ("records",)))
-    louise._check_slices(out, slices)
-    out["selection"] = louise._set_held_selection(out["file"], slices, kinds)
+    node_create._check_slices(out, slices)
+    out["selection"] = node_create._set_held_selection(out["file"], slices, kinds)
     out["note"] = ("the worker fetches the members the file asks for at its next beat; "
                    "`hold collection show` lists the holdings")
     out["cli"] = (f"louise share fetch {args['collection_id']}"
@@ -394,11 +395,11 @@ def _deposit(args: dict[str, Any]) -> dict[str, Any]:
     the route is a client of the command, not a second implementation).
     An upload's bytes wait in the collection's `state/incoming/`, written
     there by the web, and go whatever the outcome."""
-    from . import louise
+    from . import node_create
     from .hold import deposit
     op, name = args["op"], args["collection"]
     if op == "create":
-        codex, _held = louise.create_deposit(louise._default_root(), name)
+        codex, _held = node_create.create_deposit(node_create._default_root(), name)
         return {"collection_id": codex.collection_id}
     if op == "add":
         staged = Path(args["staged"])
@@ -419,7 +420,7 @@ def _deposit(args: dict[str, Any]) -> dict[str, Any]:
         # collection's threads before a byte under its directory goes
         from . import worker
         from .hold import forget as forget_mod
-        return forget_mod.forget(louise._default_root(), name,
+        return forget_mod.forget(node_create._default_root(), name,
                                  kinds=tuple(args.get("kinds") or ()),
                                  retire=worker.retire_collection,
                                  with_corpus=bool(args.get("with_corpus")))
@@ -498,16 +499,16 @@ def _create(args: dict[str, Any]) -> dict[str, Any]:
     encoder call is made at the level of a person waiting, as it was from
     the web (docs/notes/scheduling.md §12)."""
     import tomllib
-    from . import louise
+    from . import node_create
     from .rage import dispatch
     from .rage.dispatch import Level
     recipe = args["recipe"]
     recipe = tomllib.loads(recipe) if isinstance(recipe, str) else dict(recipe)
-    root = louise._default_root()
+    root = node_create._default_root()
     root.mkdir(parents=True, exist_ok=True)
     notices: list[str] = []
     with dispatch.working_as(Level.QUERY):
-        codex, held = louise.create_from(root, args["plugin"], recipe, say=notices.append,
+        codex, held = node_create.create_from(root, args["plugin"], recipe, say=notices.append,
                                          platform_image=args.get("platform_image"),
                                          space_from=args.get("space_from"),
                                          encoder=args.get("encoder"),
@@ -527,7 +528,7 @@ def _create(args: dict[str, Any]) -> dict[str, Any]:
     # own recipe (RULE 2, 2026-10-25) — written as `share fetch` writes a take
     slices = args.get("slices") or []
     if slices:
-        out["selection"] = louise._set_held_selection(
+        out["selection"] = node_create._set_held_selection(
             held, "all" if slices == "all" else tuple(str(s) for s in slices), ())
     return out
 
@@ -538,7 +539,7 @@ def _create_annotations(args: dict[str, Any]) -> dict[str, Any]:
     the node's state and removed here once read — kept as the collection's
     own origin by `create`. The first snapshot is signed with the node key
     when there is one (09 §9.4)."""
-    from . import louise
+    from . import node_create
     from .hold import annotations as ann
     claims_path = Path(args["claims_path"])
     if not claims_path.is_file():
@@ -549,15 +550,15 @@ def _create_annotations(args: dict[str, Any]) -> dict[str, Any]:
         key = node_keys.load_signing_key()
     except Exception:   # noqa: BLE001 — no key: the snapshot is written unsigned (09 §9.4)
         key = None
-    root = louise._default_root()
+    root = node_create._default_root()
     root.mkdir(parents=True, exist_ok=True)
     codex, snap = ann.create(
-        root, args["name"], targets=louise.annotation_targets(args["annotates"], args["from_snapshot"]),
+        root, args["name"], targets=node_create.annotation_targets(args["annotates"], args["from_snapshot"]),
         container=args.get("container") or "jsonl",
-        claims=claims_path, platform_image=louise.preflight_create({}, args.get("platform_image")),
+        claims=claims_path, platform_image=node_create.preflight_create({}, args.get("platform_image")),
         title=args.get("title") or None, summary=args.get("summary") or None,
         annotator=args.get("annotator") or None, snapshot_id=args.get("snapshot") or None,
-        key=key, now=louise._utc_now(), log=_job_line)
+        key=key, now=node_create._utc_now(), log=_job_line)
     try:
         claims_path.unlink()
     except OSError:
@@ -582,7 +583,7 @@ def _update_annotations(args: dict[str, Any]) -> dict[str, Any]:
     the claims file the page uploaded (removed here once read), or none —
     the claims held, re-checked against the targets' newest snapshots. The
     next snapshot is signed with the node key when there is one (09 §9.4)."""
-    from . import louise
+    from . import node_create
     from .hold import annotations as ann
     claims_path = Path(args["claims_path"]) if args.get("claims_path") else None
     if claims_path is not None and not claims_path.is_file():
@@ -596,7 +597,7 @@ def _update_annotations(args: dict[str, Any]) -> dict[str, Any]:
         key = None
     # from the delta: the records unchanged since the claims' pin are re-pinned
     # from their own pins, the same bytes (app/hold/annotations_delta.py)
-    got = ann.update(louise._default_root(), args["name"], claims=claims, key=key, now=louise._utc_now(),
+    got = ann.update(node_create._default_root(), args["name"], claims=claims, key=key, now=node_create._utc_now(),
                      log=_job_line, since={})
     if claims_path is not None:
         try:

@@ -89,12 +89,13 @@ def test_a_size_too_long_to_count_says_at_least(tmp_path):
 
 def test_the_cli_and_the_worker_pass_the_flag(monkeypatch, tmp_path):
     from app import jobs, louise, worker
+    from app import node_create
     seen = []
     monkeypatch.setattr(forget_mod, "forget", lambda root, name, **kw: seen.append(kw) or {"collection": name})
     a = louise.build_parser().parse_args(["hold", "collection", "forget", "met", "--dry-run", "--with-corpus"])
     assert a.with_corpus is True
     assert louise.build_parser().parse_args(["hold", "collection", "forget", "met", "--dry-run"]).with_corpus is False
-    monkeypatch.setattr(louise, "_default_root", lambda: tmp_path)
+    monkeypatch.setattr(node_create, "_default_root", lambda: tmp_path)
     monkeypatch.setattr(worker, "retire_collection", lambda name: None)
     jobs._deposit({"op": "forget", "collection": "met", "kinds": [], "with_corpus": True})
     jobs._deposit({"op": "forget", "collection": "met", "kinds": []})

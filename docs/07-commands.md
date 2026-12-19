@@ -333,8 +333,10 @@ louise hold
                                                                        diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
-              show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
+              show <collection> [--card]                               Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
                                                                        — and its stages as `node show` counts them, with what holds each (`status`, one status, added 2026-11-07)
+                                                                       `--card` (added 2026-12-19): also the collection's whole card (`card`), as the Library's page renders it — one
+                                                                       function gives both (§7.3 "One card"); read only: no count begun, nothing kept, what it did not count is said
   annotations claims <collection> --out FILE                    the claims the latest snapshot holds, one per line, each pinned as its record holds it — a claims
                                                                        file `create annotations` reads: a re-created target's annotations collection is created from it
                                                                        against the new target, every end read there and every pin checked (amended 2026-11-17); where
@@ -1480,6 +1482,25 @@ reader needs at the command line:
   (§7.7), exit 0.
   `pause` and `resume` are runtime overrides: they live in the state
   database and survive a restart until `resume` (§7.8).
+- **One card: the Library's page, `hold collection show --card`,
+  `GET /api/hold/collection/show?card=true`.** *Added 2026-12-19
+  (docs/notes/architecture-layout.md §5.5).* What a collection's card says
+  beyond its stages — the fetch, the archive, the queue, the pictures and
+  the descriptions, its encoder and gates, what holds it, what it shares —
+  is assembled once, in `app/collection_card.py` (`card`), and every
+  surface gives that function's result: the page renders it, the command
+  prints it under `card`, and the command's route returns it. The page's
+  process keeps the counts (it scans behind the request, stores the count
+  in the manifest and samples the rates); A COMMAND'S CARD ONLY READS — it
+  opens the manifest read-only, begins no count, keeps no sample — so its
+  counts are the stored ones with their age (`counts_age`), and
+  `not_counted` says in plain words what it could not count and what
+  counts it. An annotations collection's card is its own (no stage, no
+  encoder); a tree that is not this node's (`--root` elsewhere) has no
+  card and the command says so: a card is the node's reading of its own
+  collection. The pages and the API may not query: the functions of
+  `app/web.py` and `app/api.py` that still run SQL are a list that only
+  goes down (`tests/test_collection_card.py`).
 - **One status: `node show`, `node health`, `hold collection show`, the
   Library's card, `/api/status`.** *Added 2026-11-07 (operator: "The
   interface with which a model status is queried must me common, as the
@@ -1799,10 +1820,10 @@ move into their packages as the last stage of that note.
 The check is import-linter's `layers` contract, generated from the table
 (`python -m tools.layout`, `tests/test_layout.py`). A new module with no
 row fails it, and so does a new import that points upward. The imports
-that broke the rule on the day it was written — 144 upward, and 15
-between `share` and `ask` — are listed in the table as a DEBT THAT ONLY
-SHRINKS: an entry whose import is gone must be deleted (the check fails
-on it), and none is added without the operator.
+that break the rule — 142 upward, and 15 between `share` and `ask`; 144
+upward on the day it was written, 2026-12-18 — are listed in the table as
+a DEBT THAT ONLY SHRINKS: an entry whose import is gone must be deleted
+(the check fails on it), and none is added without the operator.
 
 `hold.records.build(collection, snapshot)` is what `louise hold records
 build` calls and nothing else; `share.contribute(collection)` builds the
@@ -2705,7 +2726,17 @@ writes, so it takes its own lease, `state/figures.lock`, and not
 so a writer of the whole collection (`forget`, `rename`, `snapshot
 create`, a carry, the shelf mover, the update pass) and a figures pass
 exclude each other — 3, naming the other, even for the four — and two
-figures passes never run at once. A reader never blocks a
+figures passes never run at once. AN ANNOTATIONS COLLECTION'S WRITERS
+TAKE THE LOCK TOO (amended 2026-12-19): the rounds never run one, so the
+node holds no lock of it between wakes; the cascade's wake takes it for
+its run and gives it back, and `hold annotations update` and `derive`
+take it as every writing command does (their dry runs take nothing). A
+command that finds a wake holding it exits 3 naming "the node
+(annotations wake of <name>)" — 2 for the four; a wake that finds a
+command holding it waits for its next pass, nothing written, said once.
+Before, neither took it: a rename, a forget or an update by hand ran
+under a wake (the node, 2026-11-19: a folder made again under a name its
+collection had left). A reader never blocks a
 writer or is blocked by one: the state database runs in write-ahead
 mode, and a writer that reads first begins immediately, never deferred.
 Two nodes on one machine are two roots (§7.8) and share nothing.

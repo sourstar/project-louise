@@ -41,6 +41,10 @@ members = [
     "lookahead", "sizing", "stage_progress", "origin_missing",
     # the node at a glance
     "health", "node_show",
+    # what a collection's card says, whole (§5.5): one function, every surface
+    "collection_card",
+    # creating a collection on this node, as a command or a job of the worker runs it
+    "node_create",
     # first boot, and the development watchdog
     "node_init", "working_state", "dev_processes",
 ]
@@ -337,10 +341,8 @@ upward = [
     "ask.chat -> ask.mcp",
     # share -> surfaces: 2
     "share.accept -> louise",
-    "share.fetch -> louise",
     # node -> surfaces: 2
     "jobs -> api_commands",
-    "jobs -> louise",
 ]
 sideways = [
     # ask -> share: 14
