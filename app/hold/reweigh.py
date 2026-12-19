@@ -1080,6 +1080,11 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
                            f"not of the family (its Codex does not read, or names it otherwise)")
     others_to: dict[str, str] = {}
     for o, targets in others.items():
+        # re-keyed, with a new id of its own: a change of its own left half
+        # done there is the same unknown state
+        from . import change
+        for busy in change.under_way(root, o):
+            refuse(f"{o}, which annotates {', '.join(targets)}: {busy}")
         c = held[o]
         for t in targets:
             m = next(x for x in members if x.name == t)

@@ -1737,3 +1737,57 @@ def test_the_met_re_keys_her_own_index_on_her_author_and_another_author_is_refus
     args[3] = "another-described"
     assert louise.main(args) == 2
     assert "another author: her descriptions' prompt differ" in capsys.readouterr().err
+
+
+def test_under_a_refit_stopped_half_way_neither_collection_is_renamed_or_forgotten(held_gb, capsys, monkeypatch):
+    """The journal names the annotations collection it re-targets BY NAME,
+    and that one carries the refit's marker. Measured 2026-12-19: renamed, or
+    forgotten, between the stopped refit and its rerun, it left the rerun
+    ending rc 2 — "No such file … gb-editions/shard/codex.json" — for good:
+    the target's journal never ended, the renamed one was refused at every
+    boot, the forgotten one came back as a folder holding one `state/lock`.
+    A rename and a forget asked nothing (`change.under_way`,
+    `change.stranded`, by the one step); refused, the rerun ends the refit."""
+    from app.hold import forget as fg, rename as rn
+    from app.hold.codex import CodexError
+    root, old, _h, _e = held_gb
+    restore = _killing(monkeypatch, refit_mod, "_drop_index_entries")
+    with pytest.raises(_Kill):
+        _refit(root, *FIT)
+    restore()
+    tree = _tree(root)
+    target_s = "the refit of the collection it annotates is under way"
+    with pytest.raises(CodexError, match=f"rename gb-editions.*: {target_s}.*nothing was changed"):
+        rn.rename(root, "gb-editions", "gb-ed2")
+    with pytest.raises(CodexError, match=f"forget gb-editions: .*{target_s}.*Nothing was (removed|changed)"):
+        fg.forget(root, "gb-editions", with_corpus=True)
+    with pytest.raises(CodexError, match=f"rename {NAME}.*: a refit is under way.*nothing was changed"):
+        rn.rename(root, NAME, "gb2")
+    with pytest.raises(CodexError, match=f"forget {NAME}: .*a refit is under way.*it re-targets gb-editions"):
+        fg.forget(root, NAME, with_corpus=True)
+    assert _tree(root) == tree, "four refusals, nothing written"
+    capsys.readouterr()
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.collection_id != old.collection_id
+    from app.hold import change
+    assert [change.under_way(root, n) for n in (NAME, "gb-editions")] == [[], []]
+    assert rn.rename(root, "gb-editions", "gb-ed2")["done"]["directory"] == "moved", "whole: renamed as ever"
+
+
+@pytest.mark.parametrize("journal, body, says", [
+    ("pin-run.json", {"step": "codex", "from": "sha256:" + "ab" * 32, "to": "sha256:" + "cd" * 32},
+     "a pinned run is under way"),
+    ("rename.json", {"from": "before", "to": "gb-editions"}, "a rename is under way"),
+    ("refit.json", {"to": "sha256:" + "ab" * 32, "steps": {}}, "a refit is under way"),
+    ("refit-family.json", {"now": "sha256:" + "ab" * 32}, "a weights refit is under way"),
+    ("refit-target.json", {}, "the refit of the collection it annotates is under way"),
+])
+def test_a_change_left_half_done_on_the_collection_it_re_targets_refuses_the_refit(held_gb, capsys, journal,
+                                                                                   body, says):
+    """The refit gives the annotations collection a new id of its own: a
+    change of ITS own left half done is the same unknown state as one of the
+    target's, and nothing asked it (`change.under_way`, whole)."""
+    root, _old, _h, _e = held_gb
+    (root / "gb-editions" / "state" / journal).write_text(json.dumps(body), encoding="utf-8")
+    _refused_untouched(root, capsys, f"gb-editions, which annotates {NAME}: {says}")

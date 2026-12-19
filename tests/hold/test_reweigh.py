@@ -662,3 +662,35 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
     assert _refit_weights(nemo) == 2
     assert why in capsys.readouterr().err
     assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+
+
+def test_a_change_left_half_done_on_an_annotations_collection_it_re_keys_refuses_the_weights_refit(nemo, capsys):
+    """The weights refit re-keys the annotations collections naming a member
+    and gives each a new id of its own: a change of ITS own left half done
+    refuses in the plan, the dry run too (`change.under_way`,
+    whole); with none, it is re-keyed as ever."""
+    from app.hold import annotations as ann, pin_run
+    from tests.hold.test_annotations import a_claim, claims_file
+    root, old = nemo["root"], nemo["old"]
+    con = sqlite3.connect(root / NAME / "state" / "manifest.sqlite")
+    uids = [r[0] for r in con.execute("SELECT uid FROM documents ORDER BY uid LIMIT 2")]
+    con.close()
+    ed, _ = ann.create(root, "gb-editions", target_ref=NAME, from_snapshot="2026-09",
+                       claims=claims_file(a_claim(uids[0], uids[1], subject_lang="en")), platform_image=PLATFORM,
+                       snapshot_id="2026-09", key=KEY, now=NOW, nonce="0f" * 16, log=lambda m: None)
+    journal = root / "gb-editions" / "state" / pin_run.MARKER
+    journal.write_text(json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": ed.collection_id}),
+                       encoding="utf-8")
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    why = f"gb-editions, which annotates {NAME}: a pinned run is under way"
+    assert _refit_weights(nemo, "--dry-run") == 2
+    assert why in capsys.readouterr().out
+    assert _refit_weights(nemo) == 2
+    assert why in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+    journal.unlink()
+    assert _refit_weights(nemo) == 0
+    _, new = col.resolve(root, NAME)
+    _, ed_now = col.resolve(root, "gb-editions")
+    assert new.collection_id != old.collection_id and ed_now.collection_id != ed.collection_id
+    assert [t.collection_id for t in cx.targets_of(ed_now)] == [new.collection_id]

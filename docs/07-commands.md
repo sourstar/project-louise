@@ -919,7 +919,12 @@ reader needs at the command line:
   the origin's resolved path, app/derived.py, and a moved origin rebuilt
   wikidata's pack from the dump); `--dry-run` lists them. It takes the collection's
   lock, so a running node pauses the collection first (§7.7); an
-  interrupted rename is finished by running it again.
+  interrupted rename is finished by running it again. *Amended
+  2026-12-20:* it is refused, the dry run too, while a refit of the
+  layers or of the weights, the refit of the collection it annotates or
+  a pinned run is left half done on it: a refit's journal names the
+  annotations collections it re-targets by name, and one renamed under
+  it left the refit unable to end.
 - **`forget`.** Removes the copy, or with `--kinds` only those members,
   and the local state that goes with them; the Codex, this peer's
   attestations and anything another peer holds are untouched (01,
@@ -933,6 +938,13 @@ reader needs at the command line:
   named the directory alone). A never-share
   collection's deposits are erased first (02 §2.9). `--kinds` takes
   `vectors` today. Nothing is announced yet, so nothing is withdrawn.
+  *Amended 2026-12-20:* a forget is the way out of a change of that
+  collection alone left half done (its own refit with nothing to
+  re-target, its own pinned run), and is refused where that change names
+  another collection or another name — the refit of the collection it
+  annotates, its own refit re-targeting others, a weights refit, a
+  rename: finish it first. With `--kinds` the collection stays held and
+  any change left half done refuses.
   *Amended 2026-11-07:* `--kinds vectors` renames the vector store aside
   under the vector write lock, removes it, and then marks every document
   not embedded (`embed_done = 0`, `embed_version = 0`; the declined keep
