@@ -26,7 +26,7 @@ def tree(tmp_path):
         "app/a.py": "A = 1\n",
         "app/b.py": "B = 1\n",
         "app/store/config.py": "X = 1\nY = 2\n\ndef f():\n    return 0\n",
-        "app/ask/reader.py": "from . import config\n\ndef g():\n    return config.X\n",
+        "app/ask/reader.py": "from ..store import config\n\ndef g():\n    return config.X\n",
         "app/pkg/__init__.py": "from .inner import thing\n",
         "app/pkg/inner.py": "thing = 1\n",
         "app/pkg/other.py": "",
@@ -47,12 +47,12 @@ def tree(tmp_path):
         "tests/test_page.py": "def test_p(client):\n    client.get('/admin/page')\n",
         "tests/test_page_post.py": "def test_p(client):\n    client.post('/admin/page/rename')\n",
         "tests/test_note.py": "NOTE = 'docs/notes/my-note.md'\n",
-        "tests/test_reader.py": "from app import reader\n",
+        "tests/test_reader.py": "from app.ask import reader\n",
         "tests/test_engine.py": "from app.pkg import engine\n",
         "tests/test_lazy_sib.py": "import app.pkg.lazy\n",
         "tests/test_top.py": "from app import top\n",
-        "tests/test_names_y.py": "from app import config\nassert config.Y\n",
-        "tests/test_config_only.py": "from app import config\n",
+        "tests/test_names_y.py": "from app.store import config\nassert config.Y\n",
+        "tests/test_config_only.py": "from app.store import config\n",
         "tests/test_invariant_guard.py": "",
         "tests/sub/conftest.py": "",
         "tests/sub/test_in_sub.py": "",
@@ -161,9 +161,43 @@ def test_a_subpackage_module_that_imports_the_change_at_module_level_is_one_hop(
 
 def test_the_top_level_package_takes_no_hop(tree):
     """The top-level app/ is the application: a hop there reaches most of it
-    (+86 to +236 files through app.surfaces.web and app.surfaces.api, measured)."""
+    (+86 to +236 files through the pages' module and the API's, measured)."""
     sel = rt.select(["app/a.py"], tree)
     assert "tests/test_top.py" not in sel.tests
+
+
+def test_a_module_that_was_top_level_takes_no_hop_in_its_layers_package(tree):
+    """Stage 6c put the top-level modules in their layers' packages. The hop
+    is still not taken from one of them, nor through one, so the move changed
+    no selection: app/_moved.py says which they are."""
+    _write(tree, {
+        "app/_moved.py": 'MOVED: dict[str, str] = {\n    "wire": "pkg.wire",\n    "late": "pkg.late",\n}\n',
+        "app/pkg/late.py": "from . import other\n",
+        "tests/test_late.py": "from app.pkg import late\n",
+    })
+    rt._moved.cache_clear()
+    assert rt._moved(tree) == {"app.pkg.wire", "app.pkg.late"}
+    assert "tests/test_engine.py" not in rt.select(["app/pkg/wire.py"], tree).tests, "from one that was top-level"
+    assert "tests/test_late.py" not in rt.select(["app/pkg/other.py"], tree).tests, "through one that was top-level"
+    (tree / "app" / "_moved.py").unlink()
+    rt._moved.cache_clear()
+    assert "tests/test_engine.py" in rt.select(["app/pkg/wire.py"], tree).tests
+    assert "tests/test_late.py" in rt.select(["app/pkg/other.py"], tree).tests
+
+
+def test_the_real_tree_keeps_the_selection_it_had_before_the_move():
+    """On the tree itself: the modules the move took are known, none of them
+    hops, a module that was in a package before still does — among the ones
+    that were there with it — and the routes are read where the surfaces are."""
+    rt._moved.cache_clear()
+    was_top = rt._moved(rt.ROOT)
+    assert {"app.store.db", "app.surfaces.web", "app.node.worker", "app.hold.archive"} <= was_top
+    assert "app.hold.runs" not in was_top and "app.share.seeder" not in was_top
+    assert rt._siblings_importing("app/store/db.py", "app.store.db", rt.ROOT) == []
+    beside = rt._siblings_importing("app/hold/runs.py", "app.hold.runs", rt.ROOT)
+    assert beside and not set(beside) & was_top
+    routes = {path for path, _ in rt._handlers(rt.ROOT)}
+    assert "/admin/system/gpu" in routes or any(r.endswith("/system/gpu") for r in routes), sorted(routes)[:20]
 
 
 def test_the_hard_link_scan_is_a_guard_for_any_python_change(tmp_path):

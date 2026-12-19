@@ -149,7 +149,7 @@ def test_a_pool_child_starts_a_copier_and_reads_the_origin(caches, tmp_path, mon
     assert derived.staged(o) == o, "the child reads the origin, never copies"
     assert outs[0] not in (subprocess.DEVNULL, None) and kw_is_file(outs[0])
     assert derived.staged(o) == o
-    assert len(started) == 1 and started[0][-3:] == ["app.store.derived", "stage", str(o)][-3:], started
+    assert len(started) == 1 and started[0][-4:] == ["-m", "app.derived", "stage", str(o)], started
     copy = derived.place(derived.ORIGIN_COPY, o) / o.name
     assert derived.copier_log(copy).exists(), "its lines go to a file beside the copy"
     assert not (derived.place(derived.ORIGIN_COPY, o) / o.name).exists()

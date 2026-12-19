@@ -19,7 +19,11 @@ when:
      transport_https through app.acquire.engine, and the direct rule left
      them out; measured: +45 files for transport_https, +1 for hold.runs,
      +20 for share.seeder — and +86 to +236 in the top-level app/ through
-     app.surfaces.web and app.surfaces.api, where the hop is not taken). A HUB (`HUBS`:
+     the pages' module and the API's, where the hop is not taken; since stage 6c those
+     modules are in their layers' packages, and the hop is still not taken
+     from one of them or through one: `_moved`, read off app/_moved.py, so
+     the move changed no selection — 323 files for db, 117 for web and 42
+     for hold.runs before it and after). A HUB (`HUBS`:
      app/store/config.py, imported by 209 of 924 test files) counts by the NAMES
      the change touched, read off the diff's lines against the file's syntax
      tree: a test is picked when it names one, or imports a module that reads
@@ -290,10 +294,11 @@ def _template_names(changed_template: str, root: Path) -> set[str]:
 
 @functools.lru_cache(maxsize=4)
 def _handlers(root: Path) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Every route of app/*.py with the string constants its handler holds:
-    (path, constants). Read from the decorators (`@app.get("/admin/system/gpu")`)."""
+    """Every route under app/ with the string constants its handler holds:
+    (path, constants). Read from the decorators (`@app.get("/admin/system/gpu")`).
+    The whole tree: the surfaces are a package since stage 6c."""
     out = []
-    for py in sorted((root / "app").glob("*.py")):
+    for py in sorted((root / "app").rglob("*.py")):
         try:
             tree = ast.parse(py.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
@@ -334,13 +339,38 @@ def _route_pattern(route: str) -> re.Pattern[str]:
 
 # ---- the rule ---------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=4)
+def _moved(root: Path) -> frozenset[str]:
+    """The modules that were directly under app/ before stage 6c, by the name
+    they have now (`app.store.db`): the values of app/_moved.py's `MOVED`,
+    read as text — this tool imports nothing of the tree it reads. No such
+    file (a tree before the move, a test's toy tree): none."""
+    path = root / "app" / "_moved.py"
+    if not path.exists():
+        return frozenset()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+        if isinstance(target, ast.Name) and target.id == "MOVED" and isinstance(node.value, ast.Dict):
+            return frozenset("app." + v.value for v in node.value.values
+                             if isinstance(v, ast.Constant) and isinstance(v.value, str))
+    return frozenset()
+
+
 def _siblings_importing(path: str, module: str, root: Path) -> list[str]:
     """The modules beside `path` in its subpackage that import `module` at
-    module level (a function's lazy import is not followed a hop)."""
+    module level (a function's lazy import is not followed a hop). Never from
+    a module that was top-level before stage 6c, nor through one (`_moved`):
+    the hop was measured too wide there, and a layer's package is the same
+    modules under another name."""
+    was_top = _moved(root)
+    if module in was_top:
+        return []
     out = []
     for py in sorted((root / path).parent.glob("*.py")):
         rel = str(py.relative_to(root))
         other = module_of(rel)
+        if other in was_top:
+            continue
         if rel != path and other and _loads(imports_of(py, other, module_level=True), module):
             out.append(other)
     return out

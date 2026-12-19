@@ -137,8 +137,9 @@ def test_what_the_table_says_nothing_runs_is_named_by_no_code():
     assert kept, "the rows kept as the record of what is not run"
     assert {n: sql_cost.users(n) for n in kept if sql_cost.users(n)} == {}
     # and the helper sees a user where there is one
-    assert sql_cost.users("node.worker:_RDF_PENDING") == ["worker"]
-    assert "louise" in sql_cost.users("node.worker:_RESIDUAL_SQL") or sql_cost.users("node.worker:_RESIDUAL_SQL") == ["worker"]
+    assert sql_cost.users("node.worker:_RDF_PENDING") == ["node.worker"]
+    assert "surfaces.louise" in sql_cost.users("node.worker:_RESIDUAL_SQL") \
+        or sql_cost.users("node.worker:_RESIDUAL_SQL") == ["node.worker"]
 
 
 # ── the debts ──────────────────────────────────────────────────────────────

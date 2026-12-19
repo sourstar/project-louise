@@ -41,10 +41,12 @@ RUNNERS: list[dict] = TABLE["runner"]
 UNITS: list[dict] = TABLE["unit"]
 
 MAIN = "main loop"
+#: the module that starts the node's threads, as tools/stages.py names a module: under app/
+WORKER = "node.worker"
 
 
 def _worker_threads() -> dict[str, stages.Start]:
-    return {s.name: s for s in stages.starts() if s.module == "worker" and s.kind == "thread"}
+    return {s.name: s for s in stages.starts() if s.module == WORKER and s.kind == "thread"}
 
 
 # ---- the table is the code ----------------------------------------------------
@@ -159,7 +161,7 @@ NOT_NOTED = 3
 
 def _stage_names() -> set[str]:
     """`STAGES = {"rdf": stage_rdf, ...}` of app/node/worker.py, read from the file."""
-    for node in stages.tree_of("worker").body:
+    for node in stages.tree_of(WORKER).body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "STAGES":
             return {k.value for k in node.value.keys}
     raise AssertionError("app/node/worker.py has no STAGES")
@@ -381,7 +383,7 @@ def test_the_cores_of_the_machine_are_read_through_config_available_cpus():
         for n in ast.walk(stages.tree_of(module)):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "cpu_count":
                 asking[module] += 1
-    assert dict(asking) == {"config": 1}, \
+    assert dict(asking) == {"store.config": 1}, \
         "os.cpu_count() counts the host's cores, not the ones this process may use: config.available_cpus()"
 
 
@@ -457,8 +459,8 @@ def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(
             assert re.search(rf"\b{re.escape(more)}\b", source) and ".join(" in source, \
                 f"{spec} does not wait for the thread it reads from {more}"
             started = _worker_threads()[runner["name"]]
-            assert more in (ast.get_source_segment(stages.source_of("worker"),
-                                                   stages.function(f"worker:{started.within.split('.')[0]}")) or ""), \
+            assert more in (ast.get_source_segment(stages.source_of(WORKER),
+                                                   stages.function(f"{WORKER}:{started.within.split('.')[0]}")) or ""), \
                 f"{runner['name']} is not kept in {more} where it is started ({started.within})"
             continue
         elif kind == "child":

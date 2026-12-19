@@ -204,9 +204,9 @@ def test_the_pages_render_the_one_functions_result():
 #: card — and the list ONLY GOES DOWN: a function that stops querying is
 #: taken off, and a new query goes behind a reader in the layer that owns it.
 QUERIES = {
-    "web.py": {"_recent_events_all", "_recent_events", "collection_embed_mode", "collection_resume",
+    "surfaces/web.py": {"_recent_events_all", "_recent_events", "collection_embed_mode", "collection_resume",
                "collection_unfreeze", "collection_share", "collection_bundle_export"},
-    "api.py": {"stats", "status", "_langs_of", "events", "books", "book_detail", "reindex"},
+    "surfaces/api.py": {"stats", "status", "_langs_of", "events", "books", "book_detail", "reindex"},
 }
 SQL = ("execute", "executemany", "executescript")
 

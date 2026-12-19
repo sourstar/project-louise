@@ -250,8 +250,9 @@ def test_only_the_p2p_paths_ask_local_export_import_and_shelving_stay_open():
     root = Path(__file__).resolve().parents[2]
     askers = sorted(py.relative_to(root).as_posix() for py in (root / "app").rglob("*.py")
                     if re.search(r"\bprecision(_mod)?\b", py.read_text(encoding="utf-8"))
-                    and "from .share import precision" in py.read_text(encoding="utf-8")
+                    and "from ..share import precision" in py.read_text(encoding="utf-8")
                     or "from app.share import precision" in py.read_text(encoding="utf-8"))
-    assert askers == ["app/node/collection_card.py", "app/engines/collection_file.py", "app/engines/collections.py",
+    assert askers == ["app/engines/collection_file.py", "app/engines/collections.py",
+                      "app/node/collection_card.py", "app/node/worker.py",
                       "app/share/accept.py", "app/share/fetch.py", "app/share/gossip.py",
-                      "app/share/messages.py", "app/share/seeder.py", "app/node/worker.py"]
+                      "app/share/messages.py", "app/share/seeder.py"]

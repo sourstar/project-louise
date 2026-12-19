@@ -237,7 +237,7 @@ def test_the_detector_sees_calls_not_comments_and_not_exception_classes():
     assert network_io("def f():\n    import httpx\n    with httpx.Client() as c:\n        c.get('u')\n") \
         == {"httpx.Client"}
     assert network_io("from . import httpc\nhttpc.post('u')\n", "app.engines.embeddings") == {"app.engines.httpc.post"}
-    assert network_io("from .. import httpc\nhttpc.get('u')\n", "app.vega.client") == {"app.engines.httpc.get"}
+    assert network_io("from ..engines import httpc\nhttpc.get('u')\n", "app.vega.client") == {"app.engines.httpc.get"}
     assert network_io("import subprocess\nsubprocess.run(['git', 'clone', u])\n") == {"subprocess git"}
     assert network_io("import subprocess\nsubprocess.run(['cp', '-a', a, b])\n") == set()
     assert network_io("x = ['rsync', '-a']\n") == set(), "no subprocess, no rsync run"

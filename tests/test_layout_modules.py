@@ -278,3 +278,30 @@ def test_a_name_that_never_moved_is_still_no_module(tree):
     _moved(tree)
     r = _python(tree, "-c", "import app.nothing_here")
     assert r.returncode != 0 and "No module named 'app.nothing_here'" in r.stderr
+
+
+# ── the real tree ──────────────────────────────────────────────────────────
+#: said before the move and no part of it: a dead script that imports two
+#: modules the tree has not held for months (a finding for the operator)
+KNOWN_BEFORE = ["tests/capture_golden.py:45: `app` has no `pg_text`",
+                "tests/capture_golden.py:45: `app` has no `rdf`"]
+
+
+def test_nothing_in_the_tree_says_an_old_name_and_every_import_of_app_resolves():
+    assert lm.left(REPO) == KNOWN_BEFORE
+
+
+def test_every_module_of_the_table_is_where_the_table_says_and_nowhere_else():
+    for old, new in lm.table(REPO).items():
+        assert (REPO / "app" / (new.replace(".", "/") + ".py")).is_file(), new
+        assert not (REPO / "app" / f"{old}.py").exists(), old
+    assert lm.planned(REPO) == {}, "a module directly under app/ with a row in the layout: run tools.layout_modules"
+
+
+def test_the_files_about_an_unmoved_tree_still_say_it():
+    """The movers and this file describe a tree before the move — their toy
+    trees, their examples. The move that ran over the real tree left them as
+    they were (`SAYS_OLD`), or the toy tests above would be testing nothing."""
+    assert set(lm.SAYS_OLD) <= set(lm.KEEP)
+    assert '"app/db.py"' in (REPO / "tests" / "test_layout_modules.py").read_text(encoding="utf-8")
+    assert "app/db.py" in (REPO / "tools" / "layout_modules.py").read_text(encoding="utf-8")
