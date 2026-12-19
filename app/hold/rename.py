@@ -72,6 +72,22 @@ def _origin_shared(root: Path, name: str, target: Path) -> list[str]:
     return out
 
 
+def cut_short_from(root: Path, name: str) -> str | None:
+    """The name a rename CUT SHORT was moving the folder now at `name` from,
+    by the plan still lying in it — or None. A collection is found by its
+    folder, so once the folder has moved a caller that looks it up finds it
+    under the new name with the rest of the rename not done: the manifest's
+    paths, the pause, the collection file. Whoever began that rename finishes
+    it: `rename(root, <this>, name)`."""
+    from app import collection_files as cf
+    marker = cf.at(Path(root) / name, f"state/{MARKER}")
+    try:
+        m = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return m.get("from") if isinstance(m, dict) and m.get("to") == name and m.get("from") != name else None
+
+
 def plan(root: Path, old: str, new: str) -> dict[str, Any]:
     """What a rename of `old` to `new` would move, refused before anything
     moves when the new name is taken or not a name."""

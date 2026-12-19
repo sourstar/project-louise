@@ -81,11 +81,13 @@ def test_another_change_left_half_done_refuses_every_verb_but_its_own(node, jour
     _tmp, root, _cfg, _codex = node
     (root / "old" / "state" / journal).write_text(json.dumps(body))
     ran: list[str] = []
-    own = {"refit.json": "refit", "refit-family.json": "refit-weights", "pin-run.json": "pin-run",
-           "rename.json": "rename"}.get(journal)        # the target's marker is nobody's own here
+    # the target's marker is nobody's own here; a re-creation's swap renames,
+    # and a rename it began is its own to finish
+    own = {"refit.json": ("refit",), "refit-family.json": ("refit-weights",), "pin-run.json": ("pin-run",),
+           "rename.json": ("rename", "swap")}.get(journal, ())
     for verb in ("rename", "forget", "refit", "refit-weights", "pin-run", "swap", "replace"):
         plan = a_plan(root, verb=verb, said=f"{verb} old", acts=(step.Act("a", lambda d: ran.append("a")),))
-        if verb == own:
+        if verb in own:
             assert step.refusal(plan) is None, f"{verb}: its own journal is its to resume"
             continue
         why = step.refusal(plan)
@@ -227,3 +229,44 @@ def test_a_rename_that_ends_in_words_keeps_its_plan_and_a_rerun_ends_it_without_
     assert walks == ["walk"], "not walked again"
     assert not plan.exists() and change.under_way(root, "new") == []
     assert (cfg / "collections" / "new.toml").is_file()
+
+
+# ---- the forget, on it ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("journal, body, says", [
+    ("refit-target.json", {}, "the refit of the collection it annotates is under way"),
+    ("refit-family.json", {"now": OTHER}, "a weights refit is under way"),
+    ("refit.json", {"to": OTHER, "steps": {}, "others": ["notes"]}, "a refit is under way.*it re-targets notes"),
+    ("rename.json", {"from": "x", "to": "old"}, "a rename is under way"),
+])
+def test_a_forget_refuses_where_it_would_strand_another_collection(node, journal, body, says):  # noqa: F811
+    """A refit's journal names the annotations collections it re-targets BY
+    NAME, and each of them carries its marker: one forgotten between a stopped
+    refit and its rerun left the rerun without a collection (rc 2, "No such
+    file … shard/codex.json", measured on main 2026-12-19) and a target whose
+    refit never ends; the target forgotten left them refused at every boot.
+    The dry run says the same, and nothing is removed."""
+    _tmp, root, cfg, _codex = node
+    from app.hold import forget as fg
+    (root / "old" / "state" / journal).write_text(json.dumps(body))
+    for dry in (True, False):
+        with pytest.raises(CodexError, match=f"forget old: old: {says}.*finish it first. Nothing was changed"):
+            fg.forget(root, "old", dry_run=dry, with_corpus=True)
+    assert (root / "old" / "state" / journal).is_file() and (cfg / "collections" / "old.toml").is_file()
+
+
+@pytest.mark.parametrize("journal, body", [
+    ("refit.json", {"to": OTHER, "steps": {}, "others": []}),
+    ("pin-run.json", {"step": "codex", "from": OTHER, "to": OTHER}),
+])
+def test_a_forget_is_the_way_out_of_a_change_of_that_collection_alone(node, journal, body):  # noqa: F811
+    """What is half done goes with the folder: no other collection waits on
+    it. By KIND the collection stays, and it is two changes at once."""
+    _tmp, root, cfg, _codex = node
+    from app.hold import forget as fg
+    (root / "old" / "state" / journal).write_text(json.dumps(body))
+    with pytest.raises(CodexError, match="forget old: old: .*Two changes at once.*nothing was changed"):
+        fg.forget(root, "old", kinds=("vectors",))
+    out = fg.forget(root, "old", with_corpus=True)
+    assert out["collection"] == "old" and not (root / "old").exists()
+    assert not (cfg / "collections" / "old.toml").exists()

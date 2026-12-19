@@ -17,6 +17,11 @@ each order had a hole another had closed:
     afterwards whether the collection is whole: one that ended in words
     had nothing left to say it was not finished, and the next verb ran
     over it;
+  - a forget asked nothing: the same annotations collection FORGOTTEN
+    under its target's stopped refit ends the rerun the same way, for good;
+  - a re-creation's swap finds its collection by folder: its rename cut
+    once the folder had moved, the rerun found it "already" under the name
+    and said done over a manifest whose paths were the interim's;
   - what is asked at the end was each verb's own list (`change.held_to`,
     `change.left`, `change.outside_left`, `change.outside_named`): a verb
     written tomorrow asks what its author remembers.
@@ -70,7 +75,8 @@ from typing import Any, Protocol
 from .codex import CodexError
 
 #: whose journal is a verb's own to resume: `change.under_way`'s `but`
-OWN = {"rename": "rename", "refit": "refit", "refit-weights": "refit-weights", "pin-run": "pin-run"}
+OWN = {"rename": "rename", "refit": "refit", "refit-weights": "refit-weights", "pin-run": "pin-run",
+       "swap": "rename"}            # a re-creation's swap renames: a rename it began is its to finish
 
 
 class Journal(Protocol):
@@ -124,6 +130,13 @@ class Plan:
     #: the ids and spaces a collection no longer has; {old id: new id} for outside
     was: tuple[Was, ...] = ()
     ids: Mapping[str, str] = field(default_factory=dict)
+    #: the row words `ids` are read back by: "id_change" (in place), or
+    #: "successor" (a swap: what named the predecessor's id names it no more)
+    ids_word: str = "id_change"
+    #: the verb's own, NARROWER question of a change left half done, of one
+    #: name: a forget is the way out of a change of that collection alone
+    #: (`change.stranded`). None: every other change refuses (`under_way`)
+    half_done: Callable[[str], list[str]] | None = None
     #: the exception a refusal and an unmet post-condition are raised as
     error: type[CodexError] = CodexError
 
@@ -133,7 +146,13 @@ def refusal(plan: Plan) -> str | None:
     from . import change
     root = Path(plan.root)
     for name in dict.fromkeys((*plan.start, *plan.end)):
-        if (root / name).is_dir():
+        if not (root / name).is_dir():
+            continue
+        if plan.half_done is not None:
+            for busy in plan.half_done(name):
+                return (f"{plan.said}: {name}: {busy}. That change names another collection, or another name: "
+                        f"finish it first. Nothing was changed")
+        else:
             for busy in change.under_way(root, name, but=OWN.get(plan.verb)):
                 return (f"{plan.said}: {name}: {busy}. Two changes at once are each other's unknown state: "
                         f"nothing was changed")
@@ -168,7 +187,7 @@ def unmet(plan: Plan) -> list[str]:
                             f"{what}{old[:23]}…")
     if plan.ids:
         said += [f"outside the collections' folders the old id is still named — {words}"
-                 for words in change.outside_left(root, dict(plan.ids))]
+                 for words in change.outside_left(root, dict(plan.ids), word=plan.ids_word)]
     return said
 
 

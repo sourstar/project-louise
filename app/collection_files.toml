@@ -867,7 +867,9 @@ id_change_why = "a refit's own journal: the old and the new id"
 
 [[file]]
 path = "state/rename.json"
-what = "a rename's plan, written before the first move and removed after the last: what a rerun finishes"
+what = "a rename's plan, written before the first move and removed once the renamed collection is whole: what a rerun finishes"
 writer = "hold.rename"
 kind = "journal"
 names = []
+elsewhere = "placed"
+elsewhere_why = "the plan names what it moves by path — the collection's own folders under the shared roots, its collection file: its own things, under both names. While it lies there every other verb refuses (hold/change.py `under_way`)"

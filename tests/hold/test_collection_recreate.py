@@ -970,3 +970,76 @@ def test_a_copy_that_does_not_read_what_its_predecessor_read_is_refused_by_the_p
     assert recreate.tree_digest(root / "old" / "index") == recreate.tree_digest(root / "old.next" / "index"), \
         "the folders are the same: it is what they READ that differs"
     assert "carry" not in json.loads(wf.progress_path("old").read_text())["steps"]
+
+
+class _Kill(Exception):
+    """The process dies here."""
+
+
+def test_a_swap_whose_rename_was_cut_after_the_folder_moved_finishes_the_rename(held, steps, tmp_path, monkeypatch,
+                                                                                capsys):
+    """The swap finds the re-created collection BY ITS ID, which is by its
+    folder: once the rename has moved the folder, a rerun finds it under the
+    name already and renamed nothing — the rename's plan stayed, with what
+    comes after the folder in it: the manifest's paths (every document's,
+    still under the interim's name: a 44 min walk on wikipedia, the window
+    this is cut in), the pause, the collection file. The swap said done over
+    a collection whose documents point at a folder that is gone. The plan
+    left there is the swap's own to finish."""
+    import sqlite3
+
+    from app.hold import rename as rename_mod
+    root, _old, chunks = held
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    forget_mod.forget(root, "old")
+    real = rename_mod._rewrite_paths
+
+    def dies(*a, **k):
+        raise _Kill()
+    monkeypatch.setattr(rename_mod, "_rewrite_paths", dies)
+    with pytest.raises(_Kill):
+        _new(root, recipe_path)
+    monkeypatch.setattr(rename_mod, "_rewrite_paths", real)
+    plan = root / "old" / "state" / rename_mod.MARKER
+    assert plan.is_file() and not (root / "old.next").exists(), "cut after the folder moved: its plan is there"
+    capsys.readouterr()
+    assert _new(root, recipe_path) == 0
+    assert not plan.exists(), "the rename is finished by the swap that began it"
+    assert not (root / "old.next.toml").exists() and (root / "old.toml").is_file()
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    try:
+        paths = [r[0] for r in con.execute("SELECT path FROM documents")]
+    finally:
+        con.close()
+    assert paths and not [p for p in paths if "old.next" in p], "no document points under the interim's name"
+    assert recreate.counts(root, "old")["vectors"] == chunks
+
+
+def test_a_swap_that_leaves_the_predecessor_s_id_named_outside_ends_in_words_and_resumes(held, steps, tmp_path,
+                                                                                         monkeypatch, capsys):
+    """THE ONE STEP's post-condition for a successor (app/hold/step.py;
+    app/collection_refs.toml, the rows that say `carry`): what named the
+    predecessor's id from outside the folders names it no more. A swap whose
+    hide lists were not followed — here the follower doing nothing — said
+    done, and the reader's list named an id nothing holds beside the new one.
+    It ends in words, the step not done, and the rerun mends and ends it."""
+    from app import auth, users
+    root, old, _chunks = held
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    forget_mod.forget(root, "old")
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        m.setattr(recreate, "hides_after_swap", lambda *a, **k: None)
+        assert _new(root, recipe_path) == 2
+    err = capsys.readouterr().err
+    assert "swap: old.next takes the name old: every act is done, and outside the collections' folders the old " \
+           "id is still named" in err and "users.toml" in err, err
+    assert not (json.loads(wf.progress_path("old").read_text())["steps"].get("swap") or {}).get("result", {}).get(
+        "done"), "not done: the run resumes at the swap"
+    assert _new(root, recipe_path) == 0
+    users._cache = None
+    assert users.hidden_ids(auth.Viewer("bea", "user")) == {col.read(root, "old").collection_id}

@@ -257,16 +257,16 @@ def test_a_writer_read_by_a_sister_is_not_renamed_from_under_her(reader):
 
 
 def test_a_rename_that_drops_what_the_collection_read_ends_in_words(reader, monkeypatch):
-    """Whichever step drops it: here the rename's own body, stood in for by
-    one that forgets the note on its way."""
+    """Whichever act drops it: here the rename's walk of the manifest's
+    paths, stood in for by one that forgets the note on its way."""
     root, _old, _chunks = reader
-    real = rename_mod._rename
+    real = rename_mod._rewrite_paths
 
-    def lossy(root_, old, new, moves):
-        out = real(root_, old, new, moves)
-        text_index.placement_file(root_, new).unlink()
+    def lossy(*a, **k):
+        out = real(*a, **k)
+        text_index.placement_file(root, "older").unlink()
         return out
-    monkeypatch.setattr(rename_mod, "_rename", lossy)
+    monkeypatch.setattr(rename_mod, "_rewrite_paths", lossy)
     with pytest.raises(CodexError, match="older's manifest marks documents indexed and its own index holds"):
         rename_mod.rename(root, "old", "older")
 

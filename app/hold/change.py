@@ -247,17 +247,19 @@ def whole(root: Path, name: str, *, old_id: str, old_space: str | None = None,
     return out
 
 
-def outside_left(root: Path, ids) -> list[str]:
+def outside_left(root: Path, ids, *, word: str = "id_change") -> list[str]:
     """THE POST-CONDITION OUTSIDE THE FOLDER of a change of id, in words: what
     still names an old id of `ids` ({old: new}) from outside the collections'
     folders — a collection file's `codex` line, the users tab's hide lists,
     platform.toml's quarantine list: every row of app/collection_refs.toml
     that names by id and says `follow` or `drop` (`collection_refs.left`).
     [] after a change that is whole. A row that does not read is never
-    "nothing names it": it is said."""
+    "nothing names it": it is said. `word` "successor": the same question
+    after a re-creation's swap, of the predecessor's id, over the rows that
+    say `carry`."""
     from app import collection_refs as refs
     try:
-        left = refs.left(ids, root=root)
+        left = refs.left(ids, root=root, verb=word)
     except refs.Unreadable as e:
         return [f"{e}: whether it still names the old id is not known"]
     return [f"{refs.row(name).file} ({name}): {', '.join(got[:5])}" for name, got in left.items()]
@@ -312,6 +314,41 @@ def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
             out.append(f"a pinned run is under way (state/{pin_run.MARKER}: step {pin.get('step')!r}, to "
                        f"{str(pin.get('to'))[:23]}…): run `louise dev pin-run {name} --yes` again to finish it")
     if but != "rename" and marker.is_file():
+        out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
+                   f"to finish it")
+    return out
+
+
+def stranded(root: Path, name: str) -> list[str]:
+    """The changes under way that FORGETTING `name` whole would leave nobody
+    able to finish, in words — read only. A forget is the way out of a change
+    that involves this collection alone (its own refit with nothing to
+    re-target, its own pinned run): what is half done goes with the folder.
+    It is no way out of one whose journal names ANOTHER collection, or lies
+    under another name:
+
+      the marker of its target's refit   the rerun re-targets it BY NAME
+                                         (measured 2026-12-19: rc 2, "No such
+                                         file … shard/codex.json", for good)
+      its own refit, re-targeting others each of them is refused at boot until
+                                         a rerun nobody can make ends it
+      a weights refit                    its journal lists the family by name
+      a rename                           half of it is under the other name
+
+    A forget BY KIND leaves the collection held: it asks `under_way`, whole."""
+    from . import refit, rename
+    root = Path(root)
+    marker = cf.at(root / name, f"state/{rename.MARKER}")
+    ways = refit.changes_under_way(marker.parent)
+    out = [why for kind, why in ways.items() if kind in ("target", "refit-weights")]
+    if "refit" in ways:
+        try:
+            others = sorted((refit.read_marker(root, name) or {}).get("others") or ())
+        except Exception:   # noqa: BLE001 — a journal that does not read names nobody we can clear
+            others = ["?"]
+        if others:
+            out.append(f"{ways['refit']} — it re-targets {', '.join(others)}, refused at every boot until it ends")
+    if marker.is_file():
         out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
                    f"to finish it")
     return out

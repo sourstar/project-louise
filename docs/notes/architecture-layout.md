@@ -1460,19 +1460,49 @@ on it.
   | the annotations collection is forgotten, corpus too | the forget runs; the rerun ends rc 2 the same way and leaves a folder holding one `state/lock`; the target's journal never ends |
   | a layers refit, with a weights refit left half done | runs, rc 0, the id changes |
   | a layers refit, with its target's refit under way | runs, rc 0, the id changes |
+  | a re-creation's swap, its rename cut after the folder moved | the rerun says done, rc 0: the rename's plan left, the manifest's paths and the collection file still under the interim's name |
 
-- *Counts.* tests/hold/test_step.py: 15 tests (the frame on a toy plan,
-  the rename's three changes). The verbs' own files, 18 of them: 864
-  passed. Hand joins 307 in 88 modules (310): the rename names its plan
-  and its manifest by the table. The layout holds, 144 and 15 as before.
+  All five are fixed on main's side in `changes-refuse-each-other`
+  (3129471, with the two refits asking the same of every annotations
+  collection they re-key).
+- *The forget on it*, as ONE act for now: `_forget` keeps its refusals
+  and its order inside. Its question of a change left half done is
+  narrower than every other verb's (`change.stranded`, the plan's
+  `half_done`): a forget is the way out of a change of that collection
+  alone — its own refit with nothing to re-target, its own pinned run —
+  and refuses only one that names another collection or another name
+  (the marker of its target's refit, its own refit re-targeting others,
+  a weights refit, a rename). By kind the collection stays held, and any
+  change left half done refuses.
+- *The re-creation's swap on it* (`louise._recreate_swap`, which is also
+  how a step-sister's `.next` replaces her): the name, the predecessor's
+  collection file, the hiding — three acts; its journal is the run's own
+  record of the step. Two things change. The swap found its collection
+  by folder, so after a rename cut once the folder had moved it found it
+  "already" under the name and renamed nothing: `rename.cut_short_from`
+  reads the plan left there and the swap finishes the rename it began
+  (`OWN["swap"] = "rename"`). And it ends on the outside read-back for a
+  successor — the rows of `collection_refs.toml` that name by id and say
+  `carry` (the collection file, the hide lists) name the predecessor's
+  id no more — where a swap whose hide lists were not followed said
+  done.
+- *The net caught the kept plan.* A rename that ends in words now leaves
+  `state/rename.json`, which names the collection file and the folders
+  under the shared roots by path: its row says so (`elsewhere =
+  "placed"`), found by the walk at the end of a test.
 
-**Next in this stage.** The other verbs onto the frame, one at a time:
-the forget (its question narrower — a forget is the way out of a change
-that involves that collection alone, and refuses only where it would
-strand ANOTHER one), re-creation's swap, a step-sister's replacement,
-then the three that change an id in place, each keeping its journal
-behind the four calls. Then every kind of plan on the same fixture
-against the same post-conditions.
+- *Counts.* tests/hold/test_step.py: 21 tests (the frame on a toy plan,
+  the rename's and the forget's changes); two more for the swap in
+  tests/hold/test_collection_recreate.py. The verbs' own files, 34 of
+  them: 1220 passed. Hand joins 307 in 88 modules (310): the rename
+  names its plan and its manifest by the table. The layout holds, 144
+  and 15 as before.
+
+**Next in this stage.** The three verbs that change an id in place — the
+refit of the layers, of the weights, the pinned run — onto the frame,
+each keeping its journal behind the four calls and handing over its id
+post-conditions (`Was`, `ids`). Then every kind of plan on the same
+fixture against the same post-conditions.
 
 ## Appendix. The table
 

@@ -2888,8 +2888,17 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         raise CodexError(f"swap: {a.name} holds {held.collection_id[:23]}…, neither the predecessor nor "
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
-    release = bool(kept.get("release_pause"))
-    if name != a.name:
+    said = {"kept": kept, "release": bool(kept.get("release_pause")), "mode": None}
+    # A RENAME OF THIS SWAP CUT SHORT AFTER THE FOLDER MOVED: the collection
+    # is found by its folder, so it answers to the name already — with the
+    # manifest's paths, the pause and the collection file still to move
+    # (`rename.cut_short_from`). Until 2026-12-20 the swap renamed nothing
+    # then and said done over documents pointing at a folder that was gone
+    interim = name if name != a.name else rename_mod.cut_short_from(root, a.name)
+
+    def takes_the_name(_done) -> str:
+        if not interim:
+            return "already"
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
         except lock_mod.Held as e:
@@ -2897,23 +2906,48 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         try:
             # the rename carries the pause under its own `by`: whether it is
             # case F's own is read BEFORE, and kept for a resumed swap
-            release = release or _paused_until_swap(name)
-            if release:
-                kept = {**kept, "release_pause": True}
-                run.record("swap", {**kept, "done": False})
-            rename_mod.rename(root, name, a.name)
+            said["release"] = said["release"] or _paused_until_swap(interim)
+            if said["release"]:
+                said["kept"] = {**said["kept"], "release_pause": True}
+                run.record("swap", {**said["kept"], "done": False})
+            rename_mod.rename(root, interim, a.name)
         finally:
             lk.release()
-    mode = None
-    if text:
-        body, mode = recreate.carried_file(text, codex.collection_id)
+        return "renamed"
+
+    def takes_the_file(_done) -> bool:
+        if not text:
+            return False
+        body, said["mode"] = recreate.carried_file(text, codex.collection_id)
         path = deposit.held_file(root, a.name)
         tmp = path.with_suffix(".toml.swap")
         tmp.write_text(body, encoding="utf-8")
         os.replace(tmp, path)
-    # the users tab's hide lists named both ids since the make: the forgotten
-    # predecessor's goes (and a hide set on it since follows, 07 §7.4)
-    recreate.hides_after_swap(was.get("collection_id"), codex.collection_id, say)
+        return True
+
+    def takes_the_hiding(_done) -> bool:
+        # the users tab's hide lists named both ids since the make: the forgotten
+        # predecessor's goes (and a hide set on it since follows, 07 §7.4)
+        recreate.hides_after_swap(was.get("collection_id"), codex.collection_id, say)
+        return True
+
+    # THE ONE STEP (app/hold/step.py): refused over a change of either name
+    # left half done — the rename it began is its own to finish — and held at
+    # its end to what every remake is held to; what named the predecessor's
+    # id from outside the folders and is carried (the collection file, the
+    # hide lists: app/collection_refs.toml, `successor`) names it no more.
+    # Its journal is the run's own record of the step: not done until
+    # `run.record` below says so, so a swap that ends in words resumes here
+    from app.hold import step
+    pred_id = was.get("collection_id")
+    step.run(step.Plan(
+        verb="swap", said=f"swap: {name} takes the name {a.name}", root=root,
+        start=(name,), end=(a.name,), gone=(interim,) if interim else (), word="rename",
+        acts=(step.Act("name", takes_the_name), step.Act("file", takes_the_file),
+              step.Act("hiding", takes_the_hiding)),
+        ids={pred_id: codex.collection_id} if pred_id and pred_id != codex.collection_id else {},
+        ids_word="successor"))
+    kept, release, mode = said["kept"], said["release"], said["mode"]
     moved = _recreate_take_over(root, a.name, codex, say)
     if moved.get("interrupted"):
         return 130

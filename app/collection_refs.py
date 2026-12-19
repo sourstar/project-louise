@@ -178,18 +178,23 @@ def naming(ids: Mapping[str, str], *, only: str | None = None, root: Path | str 
     return out
 
 
-#: the words of `id_change` after which nothing of the row names the old id
+#: the words after which nothing of the row names the old id: of `id_change`
+#: (in place), and of `successor` (after the swap, the predecessor's)
 GONE_AFTER = frozenset({"follow", "drop"})
+GONE_AFTER_BY: dict[str, frozenset[str]] = {"id_change": GONE_AFTER, "successor": frozenset({"carry"})}
 
 
-def left(ids: Mapping[str, str], *, root: Path | str | None = None) -> dict[str, list[str]]:
+def left(ids: Mapping[str, str], *, root: Path | str | None = None, verb: str = "id_change"
+         ) -> dict[str, list[str]]:
     """THE POST-CONDITION OUTSIDE THE FOLDER of a change of id: {row: what of
     it still names an old id}, over the rows that name a collection by id and
     whose word is `follow` or `drop`. Empty after a change that is whole —
     app/hold/change.py `left` is the same question inside the folder.
-    `Unreadable` where a row does not read."""
+    `verb` "successor": after a re-creation's swap, of the predecessor's id,
+    over the rows that say `carry` — carried to the successor, so naming the
+    predecessor no more. `Unreadable` where a row does not read."""
     return {name: got for name, got in naming(ids, root=root).items()
-            if "id" in row(name).by and row(name).word("id_change").does in GONE_AFTER}
+            if "id" in row(name).by and row(name).word(verb).does in GONE_AFTER_BY[verb]}
 
 
 #: the words after which nothing of a row names the collection's NAME, or its

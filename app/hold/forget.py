@@ -648,23 +648,41 @@ def unheld_name(root: Path, ref: str, refusal: Exception) -> str:
 
 def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
            retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
-    """`_forget`, holding the write lock of every collection its origin
-    hand-over moves things under (finding H of the second read): taken
-    before anything is removed — one held refuses (exit 3), nothing done —
-    and let go when it ends."""
-    locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
+    """`_forget`, as a plan of THE ONE STEP (app/hold/step.py): refused where
+    it would strand another collection, held to what every remake is held to
+    at its end, and — whole — holding the write lock of every collection its
+    origin hand-over moves things under (finding H of the second read):
+    taken before anything is removed — one held refuses (exit 3), nothing
+    done — and let go when it ends.
+
+    ONE ACT, for now: `_forget` keeps its own refusals and its own order
+    inside it (a forget cut short is finished by running it again: each of
+    its steps finds itself done), so it has no journal to open."""
+    from . import change, step
+    root = Path(root)
+    whole = not kinds
+
+    def act(_done: dict[str, Any]) -> dict[str, Any]:
+        return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
+
+    # THE END OF A REMAKE (app/hold/change.py): whoever read something of this
+    # one still reads it — handed over, or said — and what is kept of a forget
+    # by kind still holds what its marks say; what named it from outside its
+    # folder is gone with it, or aside (app/collection_refs.toml: the rows
+    # that say `drop`, `aside`, `hand`)
+    plan = step.Plan(
+        verb="forget", said=f"forget {name}", root=root, start=(name,), end=() if whole else (name,),
+        gone=(name,) if whole else (), word="forget", acts=(step.Act("forget", act),),
+        # a forget is the way out of a change of this collection alone — never
+        # of one that names another (`change.stranded`); by kind, the
+        # collection stays and every change left half done refuses
+        half_done=(lambda n: change.stranded(root, n)) if whole else None)
+    step.refuse(plan)
+    if dry_run:
+        return _forget(root, name, kinds=kinds, dry_run=True, retire=retire, with_corpus=with_corpus)
+    locks = _take_heir_locks(root, name) if whole else []
     try:
-        if dry_run:
-            return _forget(root, name, kinds=kinds, dry_run=True, retire=retire, with_corpus=with_corpus)
-        # THE END OF A REMAKE (app/hold/change.py): whoever read something of
-        # this one still reads it — handed over, or said — and what is kept of
-        # a forget by kind still holds what its marks say
-        from . import change
-        # ... and what named it from outside its folder is gone with it, or
-        # aside (app/collection_refs.toml: the rows that say `drop`, `aside`)
-        with change.holding(Path(root), f"forget {name}", start=[name], end=[name] if kinds else [],
-                            gone=[] if kinds else [name], word="forget"):
-            return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
+        return step.run(plan, asked=True)["forget"]
     finally:
         for lk in locks:
             lk.release()
