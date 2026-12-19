@@ -448,6 +448,9 @@ def cmd_annotations_derive(a) -> int:
             out["preview"] = shown
         _print(out)
         return 0
+    # ONE WRITER PER COLLECTION (07 §7.7): the worker's wake of this
+    # collection takes the same lock (app/hold/cascade_keeper.py `_go`)
+    _take_write_lock(a.root, name, "hold annotations derive")
     key = None
     try:
         from app.bundles import keys as node_keys
@@ -506,6 +509,10 @@ def cmd_annotations_update(a) -> int:
     claims = Path(a.claims) if a.claims else None
     key = None
     if not a.dry_run:
+        # ONE WRITER PER COLLECTION (07 §7.7): the worker's wake of this
+        # collection takes the same lock (app/hold/cascade_keeper.py `_go`)
+        from app.hold import collection as col
+        _take_write_lock(a.root, col.resolve(a.root, a.collection)[0], "hold annotations update")
         try:
             from app.bundles import keys as node_keys
             key = node_keys.load_signing_key()

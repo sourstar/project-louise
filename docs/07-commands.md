@@ -2673,7 +2673,17 @@ writes, so it takes its own lease, `state/figures.lock`, and not
 so a writer of the whole collection (`forget`, `rename`, `snapshot
 create`, a carry, the shelf mover, the update pass) and a figures pass
 exclude each other — 3, naming the other, even for the four — and two
-figures passes never run at once. A reader never blocks a
+figures passes never run at once. AN ANNOTATIONS COLLECTION'S WRITERS
+TAKE THE LOCK TOO (amended 2026-12-19): the rounds never run one, so the
+node holds no lock of it between wakes; the cascade's wake takes it for
+its run and gives it back, and `hold annotations update` and `derive`
+take it as every writing command does (their dry runs take nothing). A
+command that finds a wake holding it exits 3 naming "the node
+(annotations wake of <name>)" — 2 for the four; a wake that finds a
+command holding it waits for its next pass, nothing written, said once.
+Before, neither took it: a rename, a forget or an update by hand ran
+under a wake (the node, 2026-11-19: a folder made again under a name its
+collection had left). A reader never blocks a
 writer or is blocked by one: the state database runs in write-ahead
 mode, and a writer that reads first begins immediately, never deferred.
 Two nodes on one machine are two roots (§7.8) and share nothing.
