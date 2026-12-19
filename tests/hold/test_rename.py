@@ -87,6 +87,36 @@ def test_an_origin_another_collection_links_stays_where_it_is(node):
     assert (tmp / "corpora" / "old" / "akn").is_dir() and not (tmp / "corpora" / "new").exists()
 
 
+def test_a_rename_from_under_a_collection_reading_its_corpus_through_it_is_refused(node):
+    """A carry's or a re-creation's successor stores, in its own manifest,
+    paths under its predecessor's directory (it reads the corpus through the
+    predecessor's link). The rename rewrites the renamed collection's stored
+    paths and nobody else's: the reader's would name nothing. Refused as the
+    forget refuses, with the same repair; once the reader's paths are its
+    own, the rename goes."""
+    import dataclasses
+    tmp, root, cfg, codex = node
+    re = dataclasses.replace(codex, cleaning_version=codex.cleaning_version + 1)    # another id, the same plugin
+    col.create(root, re, name="re")
+    (cfg / "collections" / "re.toml").write_text(f'codex = "{re.collection_id}"\n', encoding="utf-8")
+    state = root / "re" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(state / "manifest.sqlite")
+    con.execute("CREATE TABLE documents (uid TEXT, path TEXT)")
+    con.execute("INSERT INTO documents VALUES ('a:1', ?)", (f"{root}/old/origin/akn/M/codici.zip::x.xml",))
+    con.commit()
+    for dry in (True, False):
+        with pytest.raises(CodexError, match=r"re still read their corpus through.*Nothing was changed.*"
+                                             r"dev carry old re --share-origin --yes"):
+            rn.rename(root, "old", "new", dry_run=dry)
+    assert (root / "old").is_dir() and not (root / "new").exists()
+    assert (cfg / "collections" / "old.toml").is_file() and not (root / "old" / "state" / rn.MARKER).exists()
+    con.execute("UPDATE documents SET path=?", (f"{root}/re/origin/akn/M/codici.zip::x.xml",))
+    con.commit(); con.close()
+    rn.rename(root, "old", "new")
+    assert (root / "new").is_dir() and not (root / "old").exists()
+
+
 def test_a_taken_name_or_a_bad_one_moves_nothing(node):
     tmp, root, cfg, codex = node
     (cfg / "collections" / "taken.toml").write_text("x", encoding="utf-8")
@@ -274,6 +304,231 @@ def test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name(node):
     out = forget_mod.forget(root, "old")
     assert out["released"] == ["pause", "freeze"]
     assert "old" not in node_state.paused_collections() and "old" not in node_state.frozen_collections()
+
+
+def _owed_its_way_back(root, name: str) -> None:
+    """What the worker's mover keeps by a collection's name, as it writes it
+    (app/shelf_mover.py): owed its way back online, and its last word."""
+    from app import shelf_mover
+    bp = shelf_mover._back(root, name)
+    bp.parent.mkdir(parents=True, exist_ok=True)
+    bp.write_text('{"began": "2026-12-19T06:00:00Z", "state": "ready"}', encoding="utf-8")
+    shelf_mover._say(root, name, "its vector table waits for room on the fast drive", lambda _line: None)
+    shelf_mover._errors[name] = 1.0
+
+
+def test_a_forget_ends_what_the_shelf_s_mover_keeps_by_its_name(node):
+    """`state/shelf/<name>.back` says a collection is owed its way back
+    online: while it stands the collection is kept — not searched, nothing
+    fetched or processed for it (`collections.kept`). A forget left it and
+    the mover's last word, and a collection made later under the name read
+    "coming back online" and showed the old one's word until the mover's
+    next beat; the old one's error held its move back for an hour."""
+    from app import collections, shelf_mover
+    from app.hold import forget as forget_mod
+    _tmp, root, _cfg, codex = node
+    _owed_its_way_back(root, "old")
+    assert collections.coming_back("old") and shelf_mover.said(root, "old")
+    out = forget_mod.forget(root, "old")
+    col.create(root, codex, name="old")
+    assert not collections.coming_back("old"), "the one made later under the name was never coming back"
+    assert shelf_mover.said(root, "old") is None, "nor was anything said of it"
+    assert "old" not in shelf_mover._errors and "old" not in shelf_mover._last
+    assert not list((root.parent / "state" / "shelf").glob("old.*"))
+    assert out["released"] == ["shelf"]
+
+
+def test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name(node):
+    """A forget cut once the folder went finds nothing to remove on its
+    rerun; the pause, the freeze and the mover's word kept by the name were
+    still to end, and the rerun said "gone" and left them."""
+    from app import collections
+    from app.hold import forget as forget_mod
+    _tmp, root, cfg, _codex = node
+    node_state.set_paused("old", True, by="louise node pause old")
+    _owed_its_way_back(root, "old")
+    import shutil
+    shutil.rmtree(root / "old")                       # the cut: the folder and the file gone,
+    (cfg / "collections" / "old.toml").unlink()       # the by-name rows not ended
+    out = forget_mod.forget(root, "old")
+    assert "old" not in node_state.paused_collections() and not collections.coming_back("old")
+    assert out["gone"] is True and out["released"] == ["pause", "shelf"]
+    assert forget_mod.forget(root, "old") == {"collection": "old", "gone": True, "removed": []}
+
+
+def test_a_forget_of_the_name_a_cut_rename_moved_away_is_refused(node, monkeypatch):
+    """A rename cut after its folder moved has the collection half under
+    each name: the folder under the new one, its file (moved last), its
+    pause and the mover's word under the old. A forget of the OLD name
+    removed the file the rename had still to move — the rename run again
+    moved none, and the folder under the new name was held by nothing — and
+    ended the pause it had still to carry (measured 2026-12-19). It
+    refuses, and the rename run again is whole."""
+    from app import collections
+    from app.hold import forget as forget_mod
+
+    class Cut(Exception):
+        pass
+
+    def cut(*_a, **_k):
+        raise Cut()
+    _tmp, root, cfg, _codex = node
+    node_state.set_paused("old", True, by="louise node pause old")
+    _owed_its_way_back(root, "old")
+    with monkeypatch.context() as m:
+        m.setattr(node_state, "set_paused", cut)        # cut where the pause would move
+        with pytest.raises(Cut):
+            rn.rename(root, "old", "new")
+    assert (root / "new").is_dir() and not (root / "old").exists() and rn.moved_away(root, "old") == "new"
+    assert (cfg / "collections" / "old.toml").is_file(), "the file is moved last"
+    for dry in (True, False):
+        with pytest.raises(CodexError, match="forget old: .*a rename to new is under way.*finish it"):
+            forget_mod.forget(root, "old", dry_run=dry)
+    assert (cfg / "collections" / "old.toml").is_file() and "old" in node_state.paused_collections()
+    rn.rename(root, "old", "new")
+    assert (cfg / "collections" / "new.toml").is_file() and rn.moved_away(root, "old") is None
+    assert "new" in node_state.paused_collections() and collections.coming_back("new")
+    from app import shelf_mover
+    shelf_mover.forget(root, "new")
+
+
+def test_what_the_shelf_s_mover_keeps_follows_the_rename(node):
+    """A rename refuses over a BEGUN move of the folder; with the folder
+    back and the vector table still owed its place it runs — and left the
+    mover's record under the old name: the renamed collection read online
+    with its table not in place, and the old name's record waited for a
+    collection made later under it."""
+    from app import collections, shelf_mover
+    _tmp, root, _cfg, _codex = node
+    _owed_its_way_back(root, "old")
+    out = rn.rename(root, "old", "new")
+    shelf = root.parent / "state" / "shelf"
+    assert collections.coming_back("new") and not collections.coming_back("old")
+    assert sorted(out["done"]["shelf"]) == [str(shelf / "new.back"), str(shelf / "new.said")]
+    assert shelf_mover.said(root, "new")["says"] == "its vector table waits for room on the fast drive"
+    assert shelf_mover.said(root, "old") is None and not list(shelf.glob("old.*"))
+    assert shelf_mover._errors.pop("new") == 1.0 and "old" not in shelf_mover._errors
+    assert shelf_mover._last.pop("new") and "old" not in shelf_mover._last
+    assert rn.rename(root, "new", "newer")["done"]["shelf"] == [str(shelf / "newer.back"), str(shelf / "newer.said")]
+    shelf_mover.forget(root, "newer")
+
+
+def test_a_rename_of_a_collection_the_mover_keeps_nothing_of_moves_none(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["shelf"] == []
+
+
+def _published(name: str, value: str = '{"snapshot": "2026-08", "bundled": 3}') -> None:
+    """The publisher's record of a pass, as the worker writes it (`publish:<name>`)."""
+    from contextlib import closing
+
+    from app import db
+    with closing(node_state.connect()) as c:
+        db.set_control(c, f"{node_state.PUBLISHED_KEY}{name}", value)
+
+
+def test_the_publisher_s_record_follows_the_rename(node):
+    """`publish:<name>` in node.sqlite is the publisher's last pass of the
+    collection, kept BY NAME; `dev pin-run` asks it by name to refuse a
+    collection this node published, and `node show` lists them. Left under
+    the old name, the renamed collection read as never published."""
+    from app import node_show
+    from app.hold import pin_run
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["publisher"] is True
+    assert pin_run._publisher_ran("new") == '{"snapshot": "2026-08", "bundled": 3}'
+    assert pin_run._publisher_ran("old") is None
+    assert node_state.publisher_record("old") is None
+    assert rn.rename(root, "new", "newer")["done"]["publisher"] is True
+    assert pin_run._publisher_ran("newer") and pin_run._publisher_ran("new") is None
+    from contextlib import closing
+    with closing(node_state.connect()) as c:
+        assert set(node_show._publish(c)) == {"newer"}
+
+
+def test_a_rename_of_a_collection_never_published_moves_no_record(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["publisher"] is False
+    assert node_state.publisher_record("new") is None
+
+
+def test_a_forget_ends_the_publisher_s_record_kept_by_its_name(node):
+    """A collection made later under the name was never published: until
+    now `dev pin-run` refused it on its predecessor's record, and `node
+    show` listed the pass of a collection that was gone."""
+    from app.hold import forget as forget_mod, pin_run
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    out = forget_mod.forget(root, "old")
+    assert out["released"] == ["publisher"]
+    assert pin_run._publisher_ran("old") is None
+
+
+def _trial_of(root, name):
+    """The collection as the fetch engine sees it: its manifest's path is
+    its key in the node store (`fetch_settings.trial_key`)."""
+    from types import SimpleNamespace
+
+    from app.acquire import fetch_settings as fs
+    return SimpleNamespace(name=name, manifest_path=root / name / "state" / "manifest.sqlite",
+                           fetch=fs.FetchSettings(connections=3, requests_per_second=12.5, trial=True))
+
+
+def test_a_fetch_trial_a_refusal_ended_stays_ended_under_the_new_name(node):
+    """The trial's outcome is kept in node.sqlite by the manifest's PATH,
+    which a rename changes: under its new name the collection knew no
+    outcome, so the tried rate was applied again and the origin refused it
+    once more (operator, 2026-12-04: "After the first refusal report and
+    revert to the working logic")."""
+    from app.acquire import fetch_settings as fs
+    _tmp, root, _cfg, _codex = node
+    assert fs.TRIAL_KEY == node_state.FETCH_TRIAL_KEY
+    old = _trial_of(root, "old")
+    fs.trial_started(old, old.fetch, now=1000)
+    assert fs.end_trial(old, "origin.example", 403, now=1600)["ran_s"] == 600
+    assert fs.applied(old).requests_per_second is None, "ended: the working logic"
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["fetch_trial"] is True
+    new = _trial_of(root, "new")
+    assert fs.trial_state(new)["ended"] == 1600 and fs.trial_state(new)["status"] == 403
+    after = fs.applied(new)
+    assert after.requests_per_second is None and after.connections is None and not after.trial, (
+        "the rate the origin refused is not tried again under the new name")
+    assert fs.trial_state(old) is None, "nothing is left for a collection made later under the old name"
+    assert rn.rename(root, "new", "newer")["done"]["fetch_trial"] is True
+    assert fs.trial_state(_trial_of(root, "newer"))["ended"] == 1600
+
+
+def test_a_rename_of_a_collection_that_ran_no_trial_moves_none(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["fetch_trial"] is False
+
+
+def test_a_re_creation_s_successor_renamed_onto_the_name_keeps_the_outcome_kept_there(node):
+    """Case F's swap: the predecessor is forgotten, its successor renamed
+    onto its name, carrying its `[fetch]`. The forget keeps the outcome
+    under the name (the node's record that the origin refused that rate),
+    and the rename does not write a successor's own over it nor leave one
+    behind: the rate the origin refused is not tried again."""
+    from app.acquire import fetch_settings as fs
+    from app.hold import forget as forget_mod
+    import shutil
+    tmp, root, cfg, codex = node
+    old = _trial_of(root, "old")
+    fs.trial_started(old, old.fetch, now=1000)
+    fs.end_trial(old, "origin.example", 429, now=1100)
+    forget_mod.forget(root, "old")
+    assert fs.trial_state(old)["ended"] == 1100, "the forget keeps it: the name's `[fetch]` outlives the swap"
+    shutil.rmtree(tmp / "corpora" / "old")          # the corpus the forget kept: the successor has its own here
+    col.create(root, codex, name="old.next")
+    (cfg / "collections" / "old.next.toml").write_text(f'codex = "{codex.collection_id}"\n', encoding="utf-8")
+    nxt = _trial_of(root, "old.next")
+    fs.trial_started(nxt, nxt.fetch, now=2000)                    # a pass of its own, not refused
+    rn.rename(root, "old.next", "old")
+    assert fs.trial_state(old)["ended"] == 1100 and fs.applied(old).requests_per_second is None
+    assert fs.trial_state(nxt) is None
 
 
 def _paths(db):

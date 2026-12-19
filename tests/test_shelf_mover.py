@@ -267,6 +267,21 @@ def test_an_error_is_said_and_not_asked_again_within_the_hour(shelvable, monkeyp
     assert _beat(n) == [] and len(tries) == 1, "not in a loop"
 
 
+def test_the_back_off_ends_with_the_word_a_forget_took(shelvable, monkeypatch):  # noqa: F811
+    """The back-off is this process's, by name; a forget run from the
+    command line takes the word (`shelf_mover.forget`) and cannot reach it:
+    a collection made later under the name waited the old one's hour."""
+    n = shelvable
+    _state("c", "shelved")
+    tries = []
+    monkeypatch.setattr(shelf_mover, "converge", lambda *a, **k: tries.append(1) or (_ for _ in ()).throw(
+        vector_place.MoveMismatch("the copy still differs")))
+    assert _beat(n)[0]["error"] and _beat(n) == [] and len(tries) == 1
+    shelf_mover._said_path(n.root, "c").unlink()      # as the other process's forget leaves it
+    assert _beat(n)[0]["error"] and len(tries) == 2, "asked again: the hour was the old one's"
+    assert _beat(n) == [] and len(tries) == 2, "and its own error backs off as before"
+
+
 def test_the_worker_starts_and_joins_the_mover():
     import inspect
     from app import worker

@@ -227,6 +227,41 @@ def test_after_the_operators_forget_the_swap_takes_the_name_and_the_file(held, s
         {made.collection_id, old.collection_id}
 
 
+def test_a_re_creation_of_a_hidden_collection_is_hidden_from_its_make_to_after_the_swap(held, steps, tmp_path,
+                                                                                       capsys):
+    """HIDDEN IS WHAT A READER MAY SEE, AND A RE-CREATION IS THE SAME
+    COLLECTION TO ITS READERS (found 2026-12-19). The interim was created
+    with a file of its own — no `hidden = true` (07 §7.8), and an id the
+    users tab's lists (07 §7.4, by id) did not name — so the re-creation of a
+    hidden collection was shown to every reader from its make, and by the
+    users tab still after the swap. It is hidden from the file it is created
+    with, the lists name both ids while both are held, and its own alone
+    after the swap."""
+    import tomllib
+
+    from app import auth, collections as collections_mod, users
+    root, old, _chunks = held
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    text = (root / "old.toml").read_text(encoding="utf-8")
+    (root / "old.toml").write_text(text.replace("\n", "\nhidden = true\n", 1), encoding="utf-8")
+    assert tomllib.loads((root / "old.toml").read_text())["hidden"] is True, "after its codex line"
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    made = col.read(root, "old.next")
+    assert tomllib.loads((root / "old.next.toml").read_text())["hidden"] is True, "by its file, from the create"
+    users._cache = None
+    assert users.hidden_ids(bea) == {old.collection_id, made.collection_id}, "by the tab: both, while both are held"
+    assert "old.next: hidden from bea as the collection it re-creates is" in capsys.readouterr().err
+    forget_mod.forget(root, "old")
+    assert _new(root, recipe_path) == 0
+    users._cache = None
+    assert users.hidden_ids(bea) == {made.collection_id}, "the forgotten id is gone from the lists"
+    assert tomllib.loads((root / "old.toml").read_text())["hidden"] is True
+    assert collections_mod.hidden_from(bea, SimpleNamespace(codex=col.read(root, "old"), hidden=False))
+
+
 def test_a_stop_after_the_carry_resumes_without_carrying_again(held, steps, tmp_path):
     root, _old, _n = held
     steps["cpu_rc"] = 1
@@ -858,6 +893,50 @@ def test_a_fetch_that_outlives_the_wait_defers_the_swap(held, steps, tmp_path, m
     assert (root / "old.toml").is_file(), "nothing deleted"
     monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: None)
     assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the swap"
+
+
+class _Kill(Exception):
+    """The process dies here."""
+
+
+def test_a_swap_whose_rename_was_cut_after_the_folder_moved_finishes_the_rename(held, steps, tmp_path, monkeypatch,
+                                                                                capsys):
+    """The swap finds the re-created collection BY ITS ID, which is by its
+    folder: once the rename has moved the folder, a rerun finds it under the
+    name already and renamed nothing — the rename's plan stayed, with what
+    comes after the folder in it: the manifest's paths (every document's,
+    still under the interim's name: a 44 min walk on wikipedia, the window
+    this is cut in), the pause, the collection file. The swap said done over
+    a collection whose documents point at a folder that is gone. The plan
+    left there is the swap's own to finish."""
+    import sqlite3
+
+    from app.hold import rename as rename_mod
+    root, _old, chunks = held
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    forget_mod.forget(root, "old")
+    real = rename_mod._rewrite_paths
+
+    def dies(*a, **k):
+        raise _Kill()
+    monkeypatch.setattr(rename_mod, "_rewrite_paths", dies)
+    with pytest.raises(_Kill):
+        _new(root, recipe_path)
+    monkeypatch.setattr(rename_mod, "_rewrite_paths", real)
+    plan = root / "old" / "state" / rename_mod.MARKER
+    assert plan.is_file() and not (root / "old.next").exists(), "cut after the folder moved: its plan is there"
+    capsys.readouterr()
+    assert _new(root, recipe_path) == 0
+    assert not plan.exists(), "the rename is finished by the swap that began it"
+    assert not (root / "old.next.toml").exists() and (root / "old.toml").is_file()
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    try:
+        paths = [r[0] for r in con.execute("SELECT path FROM documents")]
+    finally:
+        con.close()
+    assert paths and not [p for p in paths if "old.next" in p], "no document points under the interim's name"
+    assert recreate.counts(root, "old")["vectors"] == chunks
 
 
 # ---- a predecessor that READS a sister's text index (app/text_index.py) -------------------

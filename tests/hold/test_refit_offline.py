@@ -333,6 +333,65 @@ def _refused_untouched(root, capsys, *needles, code=2):
     assert refit_mod.read_marker(root, NAME) is None
 
 
+def test_this_node_s_rage_settings_follow_the_refit_to_the_new_space(held_gb):
+    """09 §9.19: a settings file names "the collection and space the settings
+    were measured for; a file naming others is set aside". A window is in
+    the space, so a refit of the layers gives a new space with the new id.
+    Until 2026-12-19 the refit signed this node's file again for the new id
+    and left the OLD space in it: every reader set it aside ("for another
+    collection or space"), and the card's measured batch and concurrency
+    stopped applying, with the plan saying "its entries kept"."""
+    from app.hold import rage_settings
+    root, old, _h, _e = held_gb
+    shard = col.shard_dir_of(root, NAME)
+    before, refused = rage_settings.read_all(shard, collection_id=old.collection_id, space_id=old.space_id)
+    assert len(before) == 1 and not refused
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.space_id != old.space_id, "the window is in the space"
+    after, refused = rage_settings.read_all(shard, collection_id=new.collection_id, space_id=new.space_id)
+    assert refused == [] and len(after) == 1, refused
+    assert after[0]["entries"] == before[0]["entries"] and after[0]["time"] == before[0]["time"], (
+        "its entries and its time as they were")
+
+
+def test_the_old_space_s_gate_statements_are_set_aside_as_the_dry_run_says(held_gb):
+    """A gate statement names its space and its run, never the collection's
+    id (app/hold/runs.py): the sweep for the old id passed over it. The dry
+    run of a node that enforces quarantine says "the calibration statements
+    are the old space's, set aside" (`refit.effects`); after the run they
+    lay where they were, under a collection of another space — ignored by
+    every reader, and not what the dry run said."""
+    from app.hold import refit
+    root, old, _h, _e = held_gb
+    state = root / NAME / "state"
+    stated = {"space_id": old.space_id, "run_id": "sha256:" + "5a" * 32, "verdict": "exact"}
+    (state / "calibration").mkdir(parents=True, exist_ok=True)
+    (state / "calibration" / "document-5a5a.json").write_text(json.dumps(stated), encoding="utf-8")
+    (state / "calibration.json").write_text(json.dumps({"space_id": old.space_id, "tolerance": "0.999"}),
+                                            encoding="utf-8")
+    served = state / "share" / "2026-09" / "calibration-x" / "calibration" / "x.sig.json"
+    served.parent.mkdir(parents=True)
+    served.write_text(json.dumps({"space_id": old.space_id}), encoding="utf-8")
+    other = state / "calibration" / "document-0b0b.json"           # another space's: not this refit's
+    other.write_text(json.dumps({"space_id": "sha256:" + "0b" * 32}), encoding="utf-8")
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.space_id != old.space_id
+    oh = old.space_id.split(":", 1)[1].encode()
+    still = sorted(p.relative_to(root / NAME).as_posix() for p in state.rglob("*")
+                   if p.is_file() and f"/{refit.ASIDE}/" not in p.as_posix() and p.suffix == ".json"
+                   and oh in p.read_bytes())
+    assert still == [], f"still naming the old space in place: {still}"
+    aside = state / refit.ASIDE
+    kept = sorted(p.relative_to(aside).as_posix().split("/", 1)[1] for p in aside.rglob("*")
+                  if p.is_file() and oh in p.read_bytes() and p.name in (
+                      "document-5a5a.json", "calibration.json", "x.sig.json"))
+    assert kept == ["state/calibration.json", "state/calibration/document-5a5a.json",
+                    "state/share/2026-09/calibration-x/calibration/x.sig.json"], kept
+    assert other.is_file(), "a statement of another space is not this refit's to move"
+
+
 def test_a_peers_rage_settings_refuse_in_the_plan(held_gb, capsys):
     from nacl.signing import SigningKey
     from app.hold import rage_settings
@@ -375,6 +434,17 @@ def test_another_change_left_half_done_refuses_in_the_plan_and_one_finished_does
     (state / rename.MARKER).write_text(json.dumps({"from": "gb-before", "to": NAME}))
     _refused_untouched(root, capsys, "a rename is under way")
     (state / rename.MARKER).unlink()
+    # THE OTHER REFIT'S JOURNAL IS NOT THIS ONE'S (`refit.changes_under_way`):
+    # until 2026-12-19 `under_way(but="refit")` passed over all three refit
+    # journals, and this refit ran — rc 0, a new id — over a weights refit
+    # left half done and over the refit of the collection this one annotates
+    family, target = state / refit_mod.FAMILY_MARKER, state / refit_mod.TARGET_MARKER
+    family.write_text(json.dumps({"now": "sha256:" + "ab" * 32}))
+    _refused_untouched(root, capsys, "a weights refit is under way", "refit-weights` again")
+    family.unlink()
+    target.write_text("{}")
+    _refused_untouched(root, capsys, "the refit of the collection it annotates is under way")
+    target.unlink()
     assert _refit(root, *FIT) == 0
     _, new = col.resolve(root, NAME)
     assert new.collection_id != old.collection_id
@@ -412,6 +482,77 @@ def test_a_claim_on_a_chunk_of_the_book_cut_otherwise_refuses_in_the_plan(held_g
                                                     "subject": {"uid": dense, "chunk_id": f"{dense}:0",
                                                                 "text_hash": "x"}})
     _refused_untouched(root, capsys, "point at chunks of " + dense)
+
+
+def test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through_the_refit(held_gb, capsys):
+    """The users tab hides by collection id (07 §7.4), and the refit gives
+    the collection — and the annotations collection naming it — a new one.
+    Until 2026-12-19 the refit re-keyed platform.toml's list and never looked
+    at users.toml: the lists went on naming ids nothing held, and a
+    collection hidden from a reader was shown to them at the restart."""
+    import os
+    import types
+
+    from app import auth, collections as collections_mod, users
+    root, old, _h, ed = held_gb
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    users.set_guest(hide_collections=[old.collection_id], hide_annotations=[ed.collection_id])
+    assert collections_mod.hidden_from(bea, types.SimpleNamespace(codex=old, hidden=False))
+    before = users.path().read_bytes()
+    assert _refit(root, *FIT, extra=("--dry-run",)) == 0
+    out = capsys.readouterr().out
+    assert "users.toml: the hide lists of [guest], bea name the new ids" in out, "said by the dry run"
+    assert f"users.toml: {os.path.realpath(users.path())}" in out, "and its dataset named with the others"
+    assert users.path().read_bytes() == before, "a dry run writes nothing"
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    _, new_ed = col.resolve(root, "gb-editions")
+    users._cache = None
+    assert users.hidden_ids(bea) == {new.collection_id}
+    assert users.hidden_ids(auth.GUEST) == {new.collection_id, new_ed.collection_id}
+    for viewer in (bea, auth.GUEST):
+        assert collections_mod.hidden_from(viewer, types.SimpleNamespace(codex=new, hidden=False)), viewer
+    (filed,) = (root / NAME / "state" / refit_mod.ASIDE).glob(f"*/{refit_mod.MARKER}")
+    assert json.loads(filed.read_text())["steps"]["platform"]["hides"] == ["[guest]", "bea"], "and journaled"
+
+
+def test_a_users_file_that_does_not_read_refuses_in_the_plan(held_gb, capsys):
+    """Whether a reader's hides name the old id is then not known."""
+    from app import users
+    root, _old, _h, _e = held_gb
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    _refused_untouched(root, capsys, "users.toml does not read", "hide lists name the old id is not known")
+
+
+def test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun_finishes(held_gb, monkeypatch,
+                                                                                         capsys):
+    """It read at the plan; broken by the time the `platform` step re-points
+    it, the refit stops in words with the step unmarked, and a rerun — the
+    file mended — follows the hides and finishes."""
+    from app import auth, users
+    root, old, _h, _e = held_gb
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    good = users.path().read_bytes()
+    real = refit_mod._rekey_quarantine
+
+    def breaking(listed, log):
+        users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+        return real(listed, log)
+    monkeypatch.setattr(refit_mod, "_rekey_quarantine", breaking)
+    assert _refit(root, *FIT) == 2
+    assert "users.toml does not read" in capsys.readouterr().err
+    assert "platform" not in json.loads((root / NAME / "state" / refit_mod.MARKER).read_text())["steps"]
+    monkeypatch.setattr(refit_mod, "_rekey_quarantine", real)
+    users.path().write_bytes(good)
+    users._cache = None
+    assert _refit(root, *FIT) == 0
+    users._cache = None
+    assert users.hidden_ids(auth.Viewer("bea", "user")) == {col.resolve(root, NAME)[1].collection_id}
 
 
 def test_a_platform_file_its_writer_cannot_rewrite_refuses_in_the_plan(held_gb, capsys):
@@ -1517,3 +1658,56 @@ def test_the_met_re_keys_her_own_index_on_her_author_and_another_author_is_refus
     args[3] = "another-described"
     assert louise.main(args) == 2
     assert "another author: her descriptions' prompt differ" in capsys.readouterr().err
+
+
+def test_under_a_refit_stopped_half_way_neither_collection_is_renamed_or_forgotten(held_gb, capsys, monkeypatch):
+    """The journal names the annotations collection it re-targets BY NAME,
+    and that one carries the refit's marker. Measured 2026-12-19: renamed, or
+    forgotten, between the stopped refit and its rerun, it left the rerun
+    ending rc 2 — "No such file … gb-editions/shard/codex.json" — for good:
+    the target's journal never ended, the renamed one was refused at every
+    boot, the forgotten one came back as a folder holding one `state/lock`.
+    A rename and a forget asked nothing (`refit.other_change_under_way`,
+    `refit.stranded`); refused, the rerun ends the refit."""
+    from app.hold import forget as fg, rename as rn
+    from app.hold.codex import CodexError
+    root, old, _h, _e = held_gb
+    restore = _killing(monkeypatch, refit_mod, "_drop_index_entries")
+    with pytest.raises(_Kill):
+        _refit(root, *FIT)
+    restore()
+    tree = _tree(root)
+    target_s = "the refit of the collection it annotates is under way"
+    with pytest.raises(CodexError, match=f"rename gb-editions: {target_s}.*nothing was changed"):
+        rn.rename(root, "gb-editions", "gb-ed2")
+    with pytest.raises(CodexError, match=f"forget gb-editions: {target_s}.*Nothing was removed"):
+        fg.forget(root, "gb-editions", with_corpus=True)
+    with pytest.raises(CodexError, match=f"rename {NAME}: a refit is under way.*nothing was changed"):
+        rn.rename(root, NAME, "gb2")
+    with pytest.raises(CodexError, match=f"forget {NAME}: a refit is under way.*it re-targets gb-editions"):
+        fg.forget(root, NAME, with_corpus=True)
+    assert _tree(root) == tree, "four refusals, nothing written"
+    capsys.readouterr()
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.collection_id != old.collection_id
+    assert [refit_mod.other_change_under_way(root, n) for n in (NAME, "gb-editions")] == [[], []]
+    assert rn.rename(root, "gb-editions", "gb-ed2")["done"]["directory"] == "moved", "whole: renamed as ever"
+
+
+@pytest.mark.parametrize("journal, body, says", [
+    ("pin-run.json", {"step": "codex", "from": "sha256:" + "ab" * 32, "to": "sha256:" + "cd" * 32},
+     "a pinned run is under way"),
+    ("rename.json", {"from": "before", "to": "gb-editions"}, "a rename is under way"),
+    ("refit.json", {"to": "sha256:" + "ab" * 32, "steps": {}}, "a refit is under way"),
+    ("refit-family.json", {"now": "sha256:" + "ab" * 32}, "a weights refit is under way"),
+    ("refit-target.json", {}, "the refit of the collection it annotates is under way"),
+])
+def test_a_change_left_half_done_on_the_collection_it_re_targets_refuses_the_refit(held_gb, capsys, journal,
+                                                                                   body, says):
+    """The refit gives the annotations collection a new id of its own: a
+    change of ITS own left half done is the same unknown state as one of the
+    target's, and nothing asked it (`refit.other_change_under_way`, whole)."""
+    root, _old, _h, _e = held_gb
+    (root / "gb-editions" / "state" / journal).write_text(json.dumps(body), encoding="utf-8")
+    _refused_untouched(root, capsys, f"gb-editions, which annotates {NAME}: {says}")

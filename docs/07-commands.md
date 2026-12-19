@@ -199,7 +199,8 @@ louise hold
                  coverage rows deleted, this node's attestations of the latest snapshot signed again (others set
                  aside), RAGE settings, carry records, the published marker and the publisher's row — and in every
                  annotations collection naming it, re-keyed in its turn with its cascade record; platform.toml's
-                 quarantine_in_use_before re-keyed through its writer. At restart search is withheld until the
+                 quarantine_in_use_before re-keyed through its writer, and users.toml's hide lists the same
+                 (2026-12-19: what the users tab hides stays hidden). At restart search is withheld until the
                  gate passes for the new space where quarantine enforces (where it reports, search goes on and
                  `show` reads quarantine until then). Resumable by its marker. No rollback in code: the dry run names
                  every dataset it writes by its real path and the host's source and mount point holding it
@@ -821,7 +822,9 @@ louise dev                                                             operator 
                                                                        `publish:<name>` row, coverage rows, a published attestation, a certifier's pointer or anchor,
                                                                        a chain fetched from a peer, a held Codex naming the id; and whatever of these cannot be read
                                                                        (a locked node database, a Codex file, a missing manifest): a doubt refuses. The plan with
-                                                                       --dry-run or without --yes (a pin under way is said so); resumable (`state/pin-run.json`)
+                                                                       --dry-run or without --yes (a pin under way is said so); resumable (`state/pin-run.json`).
+                                                                       Outside its folder (2026-12-19): platform.toml's quarantine_in_use_before and users.toml's
+                                                                       hide lists follow the id, each through its writer
   eurlex-dump <collection> [--dump <dir>] [--languages <codes>] [--carry-from <dir>]
                                                                        every EUR-Lex unit the Data Dump gives, built from it alone into a parser-4 collection's corpus:
                                                                        the MTD tree scoped to each language and the items of the form Cellar would choose; no Cellar
@@ -916,7 +919,16 @@ reader needs at the command line:
   the origin's resolved path, app/derived.py, and a moved origin rebuilt
   wikidata's pack from the dump); `--dry-run` lists them. It takes the collection's
   lock, so a running node pauses the collection first (§7.7); an
-  interrupted rename is finished by running it again.
+  interrupted rename is finished by running it again. *Amended
+  2026-12-19:* it is refused, the dry run too, while a refit of the
+  layers or of the weights, the refit of the collection it annotates or
+  a pinned run is left half done on it: a refit's journal names the
+  annotations collections it re-targets by name, and one renamed under
+  it left the refit unable to end. *Amended 2026-12-19:* what the
+  shelf's mover keeps by the name follows it too — the record that the
+  collection is owed its way back online and the mover's last word
+  (`state/shelf/<name>.back`, `.said`); a begun move of the folder still
+  refuses the rename.
 - **`forget`.** Removes the copy, or with `--kinds` only those members,
   and the local state that goes with them; the Codex, this peer's
   attestations and anything another peer holds are untouched (01,
@@ -930,6 +942,23 @@ reader needs at the command line:
   named the directory alone). A never-share
   collection's deposits are erased first (02 §2.9). `--kinds` takes
   `vectors` today. Nothing is announced yet, so nothing is withdrawn.
+  *Amended 2026-12-19:* a forget is the way out of a change of that
+  collection alone left half done (its own refit with nothing to
+  re-target, its own pinned run), and is refused where that change names
+  another collection or another name — the refit of the collection it
+  annotates, its own refit re-targeting others, a weights refit, a
+  rename: finish it first. With `--kinds` the collection stays held and
+  any change left half done refuses.
+  *Amended 2026-12-19:* what the node keeps by the name ends with the
+  collection — its pause, its freeze, the publisher's record, a begun
+  move's record and what the shelf's mover keeps (owed its way back
+  online, its last word: left behind, a collection made later under the
+  name read "coming back online" and was not searched or processed until
+  the mover's next beat) — and a forget run again on a collection
+  already gone ends what a cut one left of them. A forget of the name a
+  rename cut short moved the folder away from is refused, the dry run
+  too: half of the collection is under each name, and the rename run
+  again finishes it.
   *Amended 2026-11-07:* `--kinds vectors` renames the vector store aside
   under the vector write lock, removes it, and then marks every document
   not embedded (`embed_done = 0`, `embed_version = 0`; the declined keep
@@ -1995,6 +2024,7 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
 | `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
 | `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
+| `louise user hides [--repair] [--json]` (*added 2026-12-19*, app/hide_lists.py): what each id of the users tab's hide lists is today — held; an id a held collection HAD, lost at a change of id before the lists followed one (its own folder proves it: `.replaced/<old hex>`, `pin-run.json`, `recreated-from.json`); or gone, a forgotten collection's. `--repair` re-points the lost ones to the id their collection has now, through the file's writer; nothing else is touched, and an id nothing held ever had is the operator's to tick again. Read-only without it; exit 1 while a list names an id nothing holds | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →
@@ -2031,7 +2061,12 @@ if there is no voice, the read aloud feature is disabled (not shown)";
 "I don't want to keep track of synthetic vs cloned"). `GET /admin/users`,
 one reader at a time; its first entry is the readers with no account. Per
 account in `users.toml`: `first_name`, `last_name`, `hide_collections`
-and `hide_annotations` (collection ids, so a rename keeps them) and
+and `hide_annotations` (collection ids, so a rename keeps them; A CHANGE OF
+ID CARRIES THEM, *amended 2026-12-19*: a refit, a weights refit and a
+pinned run re-point the lists to the new id through their writer, and a
+re-creation's successor is listed beside its predecessor from its create
+and alone after the swap — `users.follow`; a users file that does not read
+refuses each of them before anything is written) and
 `voices` (the voices enabled); `[guest]` holds the same three lists for
 readers with no account. `PATCH /admin/api/users/{name}` and
 `PATCH /admin/api/guest` write them. A collection or annotations
@@ -3046,7 +3081,9 @@ hidden = true                                  # optional (2026-11-28, operator:
                                                # guest) as if it did not exist: not listed, searched or read, its claims (an
                                                # annotations collection's) never attached, shown or walked; named, it is unknown.
                                                # Absent = false. The Library's hide box, `--set hidden=…`
-                                               # (collections.hidden_from, docs/notes/collection-hide.md)
+                                               # (collections.hidden_from, docs/notes/collection-hide.md).
+                                               # A re-creation's interim (`<name>.next`) is created with its
+                                               # predecessor's `hidden = true` (2026-12-19, recreate.predecessor_display)
 state = "ready"                                # optional (2026-11-29, operator; docs/notes/collection-states.md): ONLINE — `ready`
                                                # (its vector table on the fastest disk) or `lazy` (on a slower, bigger one, its
                                                # indexes too) — or OFFLINE — `shelved` (a whole copy on the archive root) or
