@@ -29,7 +29,7 @@ def _scan_dated_counts(monkeypatch):
     now, is tested in tests/test_live_counts.py."""
     monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 
-CSS = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+CSS = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
 
 
 # ---- 1. the gaps -----------------------------------------------------------------

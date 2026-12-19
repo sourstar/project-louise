@@ -514,7 +514,7 @@ def test_the_name_does_not_outlive_its_spoken_question():
     any question that is not the one it was heard for."""
     from pathlib import Path
     from app.surfaces import web
-    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     forget = js[js.index("function forgetSpeakerUnlessHeard()"):js.index("function chosenVoice()")]
     assert "q.value.trim() === heardFor) { heardFor = null; return; }" in forget, "spent by its own question"
     assert "heardSpeaker = null; heardFor = null; window.louiseSpeaker = null;" in forget
@@ -522,7 +522,7 @@ def test_the_name_does_not_outlive_its_spoken_question():
     assert "if (on) forgetSpeakerUnlessHeard();" in hook, "every question the page asks passes here"
     act = js[js.index("function hfAct(h, d)"):js.index("async function hfLock(h)")]
     assert "dictated = t; heardFor = t;" in act and "heardFor = dictated;" in act,         "only a hands-free question sets the text the name was heard for"
-    page = (Path(web.__file__).parent / "templates" / "ask.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "ask.html").read_text(encoding="utf-8")
     running = page[page.index("async function running(fn){"):page.index("function go(){")]
     assert "louiseVoice.question(true)" in running, "typed, dictated and picked questions all run through it"
 

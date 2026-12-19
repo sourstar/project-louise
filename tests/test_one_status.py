@@ -315,7 +315,7 @@ def test_the_dense_bar_shows_the_earlier_version_grey(node):
     # the lexical bar: the same, for text that changed
     assert 'data-superseded-bar="fts" data-superseded="4" title="4 earlier versions:' in html
     from pathlib import Path
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     assert css.count("--superseded:") == 4, "a token in every theme, the light one included"
 
 

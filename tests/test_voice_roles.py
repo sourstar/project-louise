@@ -530,7 +530,7 @@ def test_a_guest_is_read_to_only_in_the_voices_the_guests_entry_enables(node, co
 def test_every_reader_route_says_who_is_asking():
     """A route that forgot to say would read a recorded voice to anyone (the
     library default is the admin's, for the node's own callers)."""
-    root = Path(api.__file__).parent
+    root = Path(api.__file__).parents[1]
     watched = {"synthesize_timed", "synthesize", "voices", "offered", "choose"}
     missing = []
     for name in ("api.py", "web.py"):
@@ -548,7 +548,7 @@ def test_no_recorded_voice_is_named_in_the_repository():
     """Which voices are recorded is the node's word, in its own platform.toml
     (2026-11-16): the code, the docs and the tests name none."""
     import subprocess
-    root = Path(api.__file__).resolve().parents[1]
+    root = Path(api.__file__).resolve().parents[2]
     out = subprocess.run(["git", "grep", "-n", "-i", "-I", "-E", "voice-profiles/1c834741|tools/voices/"],
                          cwd=root, capture_output=True, text=True, check=False)
     hits = [line for line in out.stdout.splitlines() if not line.startswith("tests/test_voice_roles.py:")]

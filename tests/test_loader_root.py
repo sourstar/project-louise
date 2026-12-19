@@ -22,7 +22,7 @@ from app.hold import codex as cx
 from tests.conftest import codex_collection
 from tools import layout as lt
 
-APP = Path(collections_mod.__file__).parent
+APP = Path(collections_mod.__file__).parents[1]
 
 
 def _under(path, root: Path) -> bool:

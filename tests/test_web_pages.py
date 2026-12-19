@@ -236,7 +236,7 @@ def test_the_name_is_centred_above_the_menu_and_no_search_button_is_lit(client):
     assert nav.index('<div class="brand">Project Louise</div>') < nav.index('<div class="menu">') \
         < nav.index('href="/ask"')
     assert 'class="primary"' not in html[html.index('id="q"'):html.index('id="results"')]
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text()
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text()
     assert "nav{display:flex;flex-direction:column;align-items:center" in css
 
 
@@ -250,14 +250,14 @@ def test_four_themes_each_reader_chooses_and_each_defines_every_colour(client):
     assert html.index("localStorage.getItem('louise-theme')") < html.index("<body>"), "set before drawing"
     themes = re.findall(r'<option value="([a-z]*)">', html[html.index('id="theme"'):html.index("</select>")])
     assert themes == ["", "kelsch", "gres", "colmar"]
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text()
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text()
     base = set(re.findall(r"--([a-z0-9]+):", css[css.index(":root{"):css.index("}", css.index(":root{"))])) - {"mono"}
     for t in themes[1:]:
         block = css[css.index(f':root[data-theme="{t}"]{{'):]
         block = block[:block.index("}")]
         assert set(re.findall(r"--([a-z0-9]+):", block)) == base, t
         assert "color-scheme:" in block
-    pages = [css] + [p.read_text() for p in (Path(web.__file__).parent / "templates").rglob("*.html")]
+    pages = [css] + [p.read_text() for p in (Path(web.__file__).parents[1] / "templates").rglob("*.html")]
     for literal in ("#233240", "#b9c8d2", "#9fb0bc"):
         assert sum(t.count(literal) for t in pages) == (1 if literal != "#9fb0bc" else 0), literal
 

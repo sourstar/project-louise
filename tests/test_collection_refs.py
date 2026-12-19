@@ -18,7 +18,7 @@ import pytest
 from app.store import collection_refs as refs
 from app.ask import users
 
-ROOT = Path(refs.__file__).parent.parent
+ROOT = Path(refs.__file__).parents[1].parent
 ROWS = refs.rows()
 CELLS = [(r, v) for r in ROWS for v in refs.VERBS]
 

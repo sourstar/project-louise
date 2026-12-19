@@ -245,6 +245,6 @@ def test_the_pdf_says_which_sources_the_answer_did_not_read():
 
 def test_the_page_marks_and_sends_what_the_answer_read():
     from pathlib import Path
-    page = (Path(api.__file__).parent / "templates" / "ask.html").read_text()
+    page = (Path(api.__file__).parents[1] / "templates" / "ask.html").read_text()
     assert "es.addEventListener('read'" in page and "read:readCount" in page
     assert "read:readOf(i)" in page and "not read by the answer" in page

@@ -878,5 +878,5 @@ def test_every_hit_of_a_genred_collection_is_tagged_and_others_are_not(monkeypat
 def test_every_genred_plugin_exists():
     from pathlib import Path
     from app.ask import retrieval
-    plugins = {p.name for p in (Path(retrieval.__file__).parent / "plugins").iterdir() if p.is_dir()}
+    plugins = {p.name for p in (Path(retrieval.__file__).parents[1] / "plugins").iterdir() if p.is_dir()}
     assert set(retrieval.SOURCE_GENRE) <= plugins

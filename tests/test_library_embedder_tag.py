@@ -179,7 +179,7 @@ def test_the_template_draws_the_tag_from_the_shelf():
     from pathlib import Path
     # the card's top is its own fragment since 2026-11-16 (library.html and
     # user_library.html both include it)
-    library = (Path(web.__file__).parent / "templates" / "_fragments"
+    library = (Path(web.__file__).parents[1] / "templates" / "_fragments"
                / "collection_card_top.html").read_text(encoding="utf-8")
     assert "{% if c.embedder %}" in library and "c.embedder.served" in library
 

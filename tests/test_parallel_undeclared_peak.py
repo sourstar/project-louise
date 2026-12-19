@@ -117,7 +117,7 @@ def test_every_process_pool_in_the_app_names_its_children():
     and each child a pool's initializer does not reach names itself first."""
     import ast
     from pathlib import Path
-    root = Path(parallel.__file__).parent
+    root = Path(parallel.__file__).parents[1]
     bare = []
     for f in sorted(root.rglob("*.py")):
         tree = ast.parse(f.read_text(encoding="utf-8"))

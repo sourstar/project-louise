@@ -66,7 +66,8 @@ FILES = {
     "app/hold/check.py": "from .. import config\nfrom ..db import connect  # noqa: F401\n",
     "app/ask/__init__.py": "",
     "app/layout.toml": LAYOUT,
-    "app/table.toml": 'runs = "worker:main"\ncalls = "app.db:connect"\nfile = "app/db.py:connect: the call"\n',
+    "app/table.toml": ('runs = "worker:main"\ncalls = "app.db:connect"\nfile = "app/db.py:connect: the call"\n'
+                       '[a]\nwriter = "db"\nkind = "config"\n[b]\nwriter = "hold.codex"\n'),
     "tests/test_x.py": ("import app.config\nfrom pathlib import Path\n\nfrom app import db, hold, worker\n"
                         "from app.db import connect\n\nROOT = Path(__file__).parent.parent\nAPP = ROOT / 'app'\n\n\n"
                         "def test_it(monkeypatch):\n"
@@ -188,10 +189,12 @@ def test_prose_and_scripts_follow_the_file_and_keep_the_command(tree):
         'grep -q "^def connect(" "$SRC/app/store/db.py"\ndocker exec w python -m app.worker\n')
 
 
-def test_the_tables_follow_in_their_three_spellings(tree):
+def test_the_tables_follow_in_their_three_spellings_and_a_key_that_names_a_module(tree, monkeypatch):
+    monkeypatch.setattr(lm, "MODULE_KEYS", {"app/table.toml": ("writer",)})
     _moved(tree)
     assert (tree / "app/table.toml").read_text() == (
-        'runs = "node.worker:main"\ncalls = "app.store.db:connect"\nfile = "app/store/db.py:connect: the call"\n')
+        'runs = "node.worker:main"\ncalls = "app.store.db:connect"\nfile = "app/store/db.py:connect: the call"\n'
+        '[a]\nwriter = "store.db"\nkind = "config"\n[b]\nwriter = "hold.codex"\n'), "`kind` holds a word, not a module"
 
 
 def test_the_layout_table_names_each_module_where_it_is_and_the_packages_made(tree):

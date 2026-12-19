@@ -72,13 +72,13 @@ def test_chunks_cuts_the_trees_records_by_the_fixed_layer(tmp_path):
     root, _commits = _landed(tmp_path)
     qfile = tmp_path / "q.jsonl"
     qfile.write_text(json.dumps({"id": 1, "question": "connect?", "kind": "how",
-                                 "relevant": [["app/store/db.py", "connect"]]}) + "\n")
+                                 "relevant": [["app/db.py", "connect"]]}) + "\n")
     got = ab.chunks(tmp_path / "out", root, None, 512, questions=qfile)
     assert got["questions"] == 1 and got["records"] == 17 and got["chunks"] >= 15   # a binary and an empty file cut none
     lines = (tmp_path / "out" / "chunks.jsonl").read_text().splitlines()
-    assert any(json.loads(x)["uid"] == tree.uid("app/store/db.py", "connect") for x in lines)
+    assert any(json.loads(x)["uid"] == tree.uid("app/db.py", "connect") for x in lines)
     bad = tmp_path / "bad.jsonl"
     bad.write_text(json.dumps({"id": 1, "question": "x", "kind": "how",
-                               "relevant": [["app/store/db.py", "gone"]]}) + "\n")
+                               "relevant": [["app/db.py", "gone"]]}) + "\n")
     with pytest.raises(SystemExit, match="gone"):
         ab.chunks(tmp_path / "out2", root, None, 512, questions=bad)

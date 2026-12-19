@@ -19,7 +19,7 @@ import pytest
 
 from app.store import collection_files as cf
 
-APP = Path(cf.__file__).parent
+APP = Path(cf.__file__).parents[1]
 ROOT = APP.parent
 ROWS = cf.rows()
 

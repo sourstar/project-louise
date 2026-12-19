@@ -24,7 +24,7 @@ def test_it_changes_when_a_static_file_changes(tmp_path, monkeypatch):
     before = web._asset_version()
     assert web._asset_version() == before, "not stable for unchanged files"
 
-    static = Path(web.__file__).parent / "static"
+    static = Path(web.__file__).parents[1] / "static"
     css = static / "admin.css"
     original = css.stat()
     # past the NEWEST file: another static file just edited (voice.js) is
@@ -39,7 +39,7 @@ def test_it_changes_when_a_static_file_changes(tmp_path, monkeypatch):
 
 
 def test_the_base_template_carries_it_on_both_assets():
-    base = (Path(web.__file__).parent / "templates" / "base.html").read_text(
+    base = (Path(web.__file__).parents[1] / "templates" / "base.html").read_text(
         encoding="utf-8")
     assert 'href="/static/admin.css?v={{ asset_v }}"' in base
     assert 'src="/static/vendor/htmx.min.js?v={{ asset_v }}"' in base
@@ -60,12 +60,12 @@ def test_the_global_is_available_to_templates():
 def test_the_licence_class_has_its_own_colour_rule():
     """What the cache was hiding: the badge's border carries the
     acknowledgement and the class word carries the licence's own colour."""
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(
         encoding="utf-8")
     for cls in ("green", "yellow", "red", "unknown"):
         assert f".badge .lic-{cls}" in css, f"no colour rule for {cls}"
     # the card's top is its own fragment since 2026-11-16
-    library = (Path(web.__file__).parent / "templates" / "_fragments"
+    library = (Path(web.__file__).parents[1] / "templates" / "_fragments"
                / "collection_card_top.html").read_text(encoding="utf-8")
     assert 'class="lic-{{ c.license.class }}"' in library
 
@@ -77,7 +77,7 @@ def test_a_badge_wraps_instead_of_overflowing():
     space id was bare hex, 09 §9.3's carries a `sha256:` prefix — 71
     characters on one unbreakable line.
     """
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(
         encoding="utf-8")
     badge = css[css.index(".badge{"):]
     badge = badge[:badge.index("}")]

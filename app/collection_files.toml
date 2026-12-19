@@ -227,7 +227,7 @@ id_change_why = "a discarded snapshot, kept under the id it had"
 [[file]]
 path = "index/"
 what = "the text index of the parts held, the catalogue and the facet values"
-writer = "text_index"
+writer = "hold.text_index"
 kind = "derived"
 names = ["id", "space"]
 id_change = "unknown"
@@ -237,7 +237,7 @@ spec = "07 §7.8, 05 §5.7"
 [[file]]
 path = "lance/"
 what = "the vector tables search reads: the chunks' and, where the space embeds them, the figures'"
-writer = "embeddings"
+writer = "engines.embeddings"
 kind = "vectors"
 names = ["space"]
 space_change = "keep"
@@ -249,7 +249,7 @@ elsewhere_why = "a link into the build area or the vector root while the table i
 [[file]]
 path = "origin/"
 what = "the origin files the records are parsed from"
-writer = "collections"
+writer = "engines.collections"
 kind = "origin"
 names = []
 spec = "07 §7.8, 06 §6.2"
@@ -261,7 +261,7 @@ elsewhere_why = "a link under ORIGINS_ROOT, or to the origin directory of the co
 [[file]]
 path = "state/manifest.sqlite"
 what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues (app/store/db.py is the only code that opens it)"
-writer = "collections"
+writer = "engines.collections"
 kind = "state"
 names = ["id", "space"]
 id_change = "rekey"
@@ -300,7 +300,7 @@ names = []
 [[file]]
 path = "state/ack.json"
 what = "the licence acknowledgement: when, the sha256 of the terms (invariant 9), and under which Codex it was read: a record of a TEXT, kept byte for byte through a change of id (04 §4.4)"
-writer = "licensing"
+writer = "engines.licensing"
 kind = "state"
 names = ["id"]
 id_change = "keep"
@@ -310,7 +310,7 @@ spec = "07 §7.8, 04 §4.4"
 [[file]]
 path = "state/origin-ack.json"
 what = "the operator's word that the origin check is acknowledged unchecked"
-writer = "copy_state"
+writer = "hold.copy_state"
 kind = "state"
 names = ["id"]
 id_change = "retire"
@@ -320,7 +320,7 @@ spec = "03 §3.6"
 [[file]]
 path = "state/origin-check.json"
 what = "the note of an origin check that could not run"
-writer = "copy_state"
+writer = "hold.copy_state"
 kind = "state"
 names = ["id"]
 id_change = "retire"
@@ -339,7 +339,7 @@ spec = "07 §7.8, 09 §9.8"
 [[file]]
 path = "state/calibration.json"
 what = "what the creation measured on its encoder: the statement of the run it calibrated with"
-writer = "louise"
+writer = "surfaces.louise"
 kind = "state"
 names = ["id", "space"]
 id_change = "retire"
@@ -402,7 +402,7 @@ names = []
 [[file]]
 path = "state/<plugin>_scan_cursor.json"
 what = "how far the scan of the origin's files went"
-writer = "discovery"
+writer = "engines.discovery"
 kind = "derived"
 names = []
 spec = "07 §7.8"
@@ -460,21 +460,21 @@ id_change_why = "an update of the Codex replaced that had done nothing (step `du
 [[file]]
 path = "state/update.mem.log"
 what = "the memory an update's child used, for the worker's cap"
-writer = "worker"
+writer = "node.worker"
 kind = "log"
 names = []
 
 [[file]]
 path = "state/oom-holds.log"
 what = "the memory kills that hold this collection's passes until their cause is known"
-writer = "scheduled_checks"
+writer = "node.scheduled_checks"
 kind = "log"
 names = []
 
 [[file]]
 path = "state/scheduled-check.json"
 what = "the last scheduled check: when, which snapshot, what it found"
-writer = "scheduled_checks"
+writer = "node.scheduled_checks"
 kind = "state"
 names = ["id"]
 id_change = "retire"
@@ -483,7 +483,7 @@ id_change_why = "the check of the Codex replaced; the new snapshot is due"
 [[file]]
 path = "state/scheduled-check.started.json"
 what = "a scheduled check under way"
-writer = "scheduled_checks"
+writer = "node.scheduled_checks"
 kind = "journal"
 names = ["id"]
 id_change = "retire"
@@ -492,7 +492,7 @@ id_change_why = "as the check's record"
 [[file]]
 path = "state/scheduled-check.stderr"
 what = "what the last scheduled check's process said"
-writer = "scheduled_checks"
+writer = "node.scheduled_checks"
 kind = "log"
 names = ["id"]
 id_change = "retire"
@@ -501,7 +501,7 @@ id_change_why = "as the check's record"
 [[file]]
 path = "state/text-index.json"
 what = "whose text index this collection reads: its own, or a sister's by her path"
-writer = "text_index"
+writer = "hold.text_index"
 kind = "state"
 names = ["id"]
 id_change = "unknown"
@@ -621,21 +621,21 @@ id_change_why = "the pinned run's own journal: the old and the new id"
 [[file]]
 path = "state/vectors-move.json"
 what = "a move of the vector tables between roots: where from, where to, the step reached"
-writer = "vector_place"
+writer = "store.vector_place"
 kind = "journal"
 names = []
 
 [[file]]
 path = "state/vectors-move.journal"
 what = "the same move's journal of what was copied"
-writer = "vector_place"
+writer = "store.vector_place"
 kind = "journal"
 names = []
 
 [[file]]
 path = "state/source-hashes.sqlite"
 what = "the working database of a vectors import: each source row's hash"
-writer = "vector_sources"
+writer = "hold.vector_sources"
 kind = "derived"
 names = []
 
@@ -665,7 +665,7 @@ id_change_why = "the folder as it was before a move: nothing decides it, so a ch
 [[file]]
 path = "state/bundle-export-job<n>-<x>/"
 what = "the working folder of one bundle export job"
-writer = "jobs"
+writer = "node.jobs"
 kind = "aside"
 names = ["id", "space"]
 id_change = "unknown"
@@ -788,7 +788,7 @@ names = []
 [[file]]
 path = "state/gutenberg-editions-books/"
 what = "per part, the books an editions method groups"
-writer = "gutenberg_editions"
+writer = "hold.gutenberg_editions"
 kind = "derived"
 names = []
 

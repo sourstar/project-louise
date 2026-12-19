@@ -32,8 +32,9 @@ WHAT IS RE-POINTED, in every `.py` under app, tests, tools and deploy:
     meant app/ and becomes `.parents[1]`, `.parents[1]` becomes
     `.parents[2]` — only in a file whose import of `db` this run re-points,
     so a run again changes nothing.
-In the tables (`.toml` under app and tools): `app.db:name`, `app/db.py` and
-the bare `db:name` two of them use. In prose and scripts (docs, CLAUDE.md,
+In the tables (`.toml` under app and tools): `app.db:name`, `app/db.py`, the
+bare `db:name` two of them use, and the value of a key that names a module
+(`MODULE_KEYS`: the files table's `writer = "db"`). In prose and scripts (docs, CLAUDE.md,
 `.md`, `.sh`, `.yaml`, the Dockerfile): the FILE's path only.
 
 WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.api:app` are what
@@ -73,14 +74,19 @@ ALSO = ("app", "tests", "tools", "deploy")
 #: where prose names a module's file
 PROSE = ("docs",)
 ROOT_FILES = ("CLAUDE.md", "README.md", "Dockerfile", "docker-compose.yaml", "pytest.ini")
-TEXT = {".md", ".toml", ".sh", ".yaml", ".yml", ".txt", ".ini", ".cfg"}
+#: `.jsonl`: a judged set that names the code's files (tools/measure/code_questions/louise.jsonl, held
+#: to the tree by tests/tools/test_code_encoder_ab.py)
+TEXT = {".md", ".toml", ".sh", ".yaml", ".yml", ".txt", ".ini", ".cfg", ".jsonl"}
 #: files that say an old name ON PURPOSE: the two movers' own words and the
 #: toy tree of this one's test are about a tree where nothing has moved yet
 #: (the first run on the real tree rewrote them: the toy began half moved)
 SAYS_OLD = ("tools/layout_modules.py", "tools/layout_move.py", "tests/test_layout_modules.py")
 #: files whose STRINGS are about another tree — a toy repository a test builds, whose `app/db.py` is
 #: not ours: the imports follow, the strings and comments stay
-STRINGS_STAY = ("tests/test_git_plugin.py",)
+STRINGS_STAY = ("tests/test_git_plugin.py", "tests/tools/test_code_encoder_ab.py")
+#: a table's keys whose VALUE is a module of app/, bare (`writer = "text_index"`); every other key of
+#: a table holds words, and some of them are spelled like a module (`kind = "derived"`, `name = "jobs"`)
+MODULE_KEYS = {"app/collection_files.toml": ("writer",)}
 #: never rewritten: the definitions' manifest stays in the coordinates of a
 #: tree where nothing moved (tools/layout_move.py resolves it), the table, and
 #: what says an old name on purpose
@@ -488,6 +494,9 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
             new = rewrite_layout(text, names)
         else:
             new = names.text(text, dotted=_is_table(rel), bare=_is_table(rel))
+            for key in MODULE_KEYS.get(rel, ()):
+                new = re.sub(rf'^({key}\s*=\s*")([\w.]+)(")', lambda m: m.group(1) + names.moved.get(
+                    m.group(2), m.group(2)) + m.group(3), new, flags=re.M)
         if new != text:
             texts[f] = new
             out["rewritten"].append(rel)

@@ -115,7 +115,7 @@ def test_without_a_figures_side_zero_of_the_images_held_and_why_in_the_tooltip()
 
 
 def test_the_title_never_wraps_and_the_split_bar_keeps_the_bar_height():
-    css = Path(web.__file__).resolve().parent.joinpath("static", "admin.css").read_text(encoding="utf-8")
+    css = Path(web.__file__).resolve().parents[1].joinpath("static", "admin.css").read_text(encoding="utf-8")
     assert ".stage .lbl>span:first-child{white-space:nowrap;flex-shrink:0}" in css
     assert ".spine{height:14px;" in css, "one height for every bar, split or not"
     assert ".spine.split{flex-direction:column" in css

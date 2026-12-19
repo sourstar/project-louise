@@ -559,12 +559,12 @@ def test_the_share_box_is_on_every_servable_collection_and_reads_share():
     line (label.check)."""
     from pathlib import Path
     from types import SimpleNamespace
-    page = (Path(web.__file__).parent / "templates" / "library.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "library.html").read_text(encoding="utf-8")
     card = page[page.index("{% if c.shareable %}"):]
     card = card[:card.index("{% endif %}")]
     assert '<label class="check"' in card and ">share</label>" in card and "c.p2p" not in card
     assert "> shared</label>" not in page
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     assert "label.check{display:inline-flex;align-items:center" in css
     assert collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="public")))
     assert not collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="private")))

@@ -158,10 +158,10 @@ def test_the_gpu_panel_keeps_its_badges_and_readings_and_folds_the_lists():
                            governor={"state": "absent"})
     assert in_sight(body, "VRAM 18/32 GiB") and behind(body, "<th>model</th><th>used by</th>")
     assert _where(body, "models · 5 loaded") == ["summary"]
-    source = (Path(web.__file__).parent / "templates" / "_fragments" / "gpu.html").read_text(encoding="utf-8")
+    source = (Path(web.__file__).parents[1] / "templates" / "_fragments" / "gpu.html").read_text(encoding="utf-8")
     drawers = re.findall(r"<details[^>]*>", source)
     assert drawers and all(re.search(r'\sid="[^"]+"', d) and "data-keep-open" in d for d in drawers), drawers
-    page = (Path(web.__file__).parent / "templates" / "system.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "system.html").read_text(encoding="utf-8")
     assert "htmx:beforeSwap" in page and "htmx:afterSwap" in page, "the drawers are reopened after a swap"
 
 
@@ -194,13 +194,13 @@ def test_every_drawer_is_closed_and_has_a_line_to_open_it(client, path):
 
 
 def test_the_drawers_look_like_the_ask_tabs_settings():
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     settings = re.search(r"details\.settings>summary\{([^}]*)\}", css).group(1)
     more = re.search(r"details\.more>summary\{([^}]*)\}", css).group(1)
     assert more == settings, "one look: the Settings line's"
     block = css[css.index("details.more{"):]
     block = block[:block.index("\n\n")] if "\n\n" in block else block
     assert "#" not in block, "colours from the theme's tokens only, so every theme, light or dark"
-    templates = Path(web.__file__).parent / "templates"
+    templates = Path(web.__file__).parents[1] / "templates"
     for name in ("library.html", "system.html", "connect.html"):
         assert '<details class="more">' in (templates / name).read_text(encoding="utf-8"), name

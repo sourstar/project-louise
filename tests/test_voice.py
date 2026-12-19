@@ -394,7 +394,7 @@ def test_every_field_the_page_reports_is_one_the_node_keeps():
     drops is a report that silently says less than it was built to."""
     from pathlib import Path
     from app.surfaces import web
-    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     block = js[js.index("function micInfo(r)"):js.index("function report(")]
     sent = set(re.findall(r"(\w+):", block.split("return {", 1)[1]))
     sent |= {"stop", "vad", "chars"}            # added where the clip is written down
@@ -477,7 +477,7 @@ def test_a_reading_that_played_nothing_says_so(isolated_config, monkeypatch):
 def test_the_page_sends_a_readings_times_once_when_it_ends():
     from pathlib import Path
     from app.surfaces import web
-    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     block = js[js.index("function reportReading(r)"):js.index("function stopReading()")]
     assert "r.reported" in block and "'/ask/voice/timeline'" in block and "keepalive: true" in block
     stop = js[js.index("function stopReading()"):js.index("function play(r, url)")]
@@ -520,7 +520,7 @@ def test_the_speech_route_says_how_long_the_node_had_the_request(isolated_config
 def test_the_microphone_turns_red_at_its_first_sound_not_when_it_is_opened():
     from pathlib import Path
     from app.surfaces import web
-    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     start = js[js.index("async function start()"):js.index("function wake(r, how)")]
     assert "micState('rec'" not in start, "opening the microphone no longer shows it recording"
     assert ("micState('wake', 'the microphone is connecting (a car or a headset takes a few seconds) — "
@@ -538,7 +538,7 @@ def test_the_microphone_turns_red_at_its_first_sound_not_when_it_is_opened():
     wake = js[js.index("function wake(r, how)"):js.index("function release(r)")]
     assert "if (r.shown) return;" in wake and "micState('rec'" in wake and "r.wake_ms" in wake
     assert "clearTimeout(r.waking)" in js[js.index("function release(r)"):js.index("async function stop()")]
-    html = (Path(web.__file__).parent / "templates" / "ask.html").read_text(encoding="utf-8")
+    html = (Path(web.__file__).parents[1] / "templates" / "ask.html").read_text(encoding="utf-8")
     assert "#mic.waking{" in html
 
 
