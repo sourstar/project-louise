@@ -533,7 +533,7 @@ def test_every_reader_route_says_who_is_asking():
     root = Path(api.__file__).parents[1]
     watched = {"synthesize_timed", "synthesize", "voices", "offered", "choose"}
     missing = []
-    for name in ("api.py", "web.py"):
+    for name in ("surfaces/api.py", "surfaces/web.py"):
         tree = ast.parse((root / name).read_text(encoding="utf-8"))
         for call in ast.walk(tree):
             if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)

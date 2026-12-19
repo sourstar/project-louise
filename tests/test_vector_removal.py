@@ -220,10 +220,10 @@ def _sources():
 #: module. `embeddings` is the table's writer. The others are named, each with
 #: what its delete is:
 LANCE_DELETES = {
-    "embeddings.py": 7,           # the writer: its upserts' delete-then-insert, and the deleters
+    "engines/embeddings.py": 7,   # the writer: its upserts' delete-then-insert, and the deleters
     "bundles/importer.py": 1,     # REPLACE: a bundle's document, deleted then written (invariant 2)
     "bundles/genesis.py": 1,      # REPLACE: an archive's batch, deleted then written
-    "figure_vectors.py": 1,       # the figures' own table (app/store/figure_vectors.py), not the chunks'
+    "store/figure_vectors.py": 1,  # the figures' own table (app/store/figure_vectors.py), not the chunks'
     "hold/carry.py": 2,           # DEBT: `drop-producer`'s own two filters, its three steps written out
 }
 _LANCE_DELETE = re.compile(r"^(?!\s*@).*\.delete\(", re.M)
@@ -231,7 +231,7 @@ _LANCE_DELETE = re.compile(r"^(?!\s*@).*\.delete\(", re.M)
 #: `embeddings.delete_book`, `delete_books`, `delete_chunks` called from
 #: outside `embeddings`, by module:
 DELETER_CALLS = {
-    "vector_removal.py": 2,       # THE DOOR
+    "engines/vector_removal.py": 2,  # THE DOOR
     "hold/truncate.py": 1,        # REPLACE: a window stopped before its cursor goes again from nothing
     "hold/rechunk.py": 1,         # REPLACE: the same
     "share/accept.py": 1,         # the deleter handed to the door by share's withdraw (`delete=`)
@@ -258,7 +258,7 @@ def test_lance_s_delete_is_called_by_the_table_s_writer_and_the_named_few():
 
 def test_the_deleters_are_called_by_the_door_and_the_named_few():
     found = _counted(_DELETER)
-    found.pop("embeddings.py", None)
+    found.pop("engines/embeddings.py", None)
     assert set(found) <= set(DELETER_CALLS), \
         f"a new caller deletes a document's vectors without the door: " \
         f"{sorted(set(found) - set(DELETER_CALLS))} — call vector_removal.remove (the rows, the marks and " \

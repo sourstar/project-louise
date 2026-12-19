@@ -37,7 +37,7 @@ def _seconds(v: str) -> float:
 def test_the_deadline_lands_inside_every_workers_grace(path):
     services = yaml.safe_load((ROOT / path).read_text())["services"]
     workers = {n: s for n, s in services.items()
-               if "app.node.worker_guard" in " ".join(map(str, s.get("command") or []))}
+               if "-m app.worker_guard" in " ".join(map(str, s.get("command") or []))}
     assert workers, f"no worker service in {path}"
     for name, svc in workers.items():
         grace = _seconds(svc.get("stop_grace_period", "10s"))

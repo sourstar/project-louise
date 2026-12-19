@@ -63,7 +63,9 @@ def test_nothing_in_search_or_the_worker_groups_wikipedia_by_itself():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     users = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
-                   if "wiki_versions" in p.read_text(encoding="utf-8") and p.name != "wiki_versions.py")
+                   if "wiki_versions" in p.read_text(encoding="utf-8")
+                   # itself, and the table of where each module went (app/_moved.py), which names them all
+                   and p.name not in ("wiki_versions.py", "_moved.py"))
     assert users == ["hold/annotation_methods.py"], users
 
 

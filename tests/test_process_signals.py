@@ -22,6 +22,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from app._moved import MOVED
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -156,7 +158,11 @@ def test_every_image_we_build_answers_sigterm_as_pid_1():
         if argv[1] == "-m":
             # `python -m <package>`: the module of the repository,
             # its __main__ when it is a package
-            module = ROOT.joinpath(*argv[2].split("."))
+            # — and a command keeps the name its module had directly under app/
+            # (`python -m app.web_main`, app/__init__.py): the file is where the move's table says
+            package, _, last = argv[2].partition(".")
+            dotted = f"{package}.{MOVED.get(last, last)}" if package == "app" else argv[2]
+            module = ROOT.joinpath(*dotted.split("."))
             script = module / "__main__.py" if module.is_dir() else module.with_suffix(".py")
         else:
             script = dockerfile.parent / Path(argv[1]).name
