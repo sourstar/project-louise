@@ -201,3 +201,71 @@ def test_work_into_a_collection_that_left_makes_nothing(node, tmp_path):
         with at_work.writing(tmp_path, "gone", "an export"):
             raise AssertionError("wrote into a collection that is not there")
     assert list(tmp_path.iterdir()) == [] and at_work.at("gone") == []
+
+
+# ---- the jobs of the worker's job thread (app/jobs.py `_door`) ---------------
+
+@pytest.fixture
+def held_root(tmp_path, monkeypatch):
+    from app import louise
+    root = tmp_path / "collections"
+    (root / "d").mkdir(parents=True)
+    monkeypatch.setattr(louise, "_default_root", lambda: root)
+    return root
+
+
+def test_a_deposit_job_writes_under_the_node_s_lock_or_its_own(node, held_root, monkeypatch):
+    """The commands these jobs are the Library's form of take the write lock
+    (07 §7.7); the jobs took none and wrote beside a command that held it."""
+    from app import jobs
+    from app.hold import deposit
+    state = lock_mod.state_dir(held_root, "d")
+    seen = []
+    monkeypatch.setattr(deposit, "erase", lambda name, key: seen.append(
+        (at_work.at(name), (lock_mod.holder(state) or {}).get("what"))) or 0)
+    node["d"] = _Lock()                                  # the node runs it: registered, its lock the node's
+    assert jobs._deposit({"op": "erase", "collection": "d", "key": "k"}) == {"remaining": 0}
+    del node["d"]                                        # paused: the job takes the lock for its time
+    jobs._deposit({"op": "erase", "collection": "d", "key": "k"})
+    assert seen == [(["a deposit's erasure (the Library's)"], None),
+                    (["a deposit's erasure (the Library's)"], "a deposit's erasure (the Library's)")]
+    assert at_work.at("d") == [] and lock_mod.holder(state) is None, "let go when the job ends"
+    with lock_mod.take(state, "d", "hold collection rename"):
+        with pytest.raises(lock_mod.Held, match="hold collection rename"):
+            jobs._deposit({"op": "erase", "collection": "d", "key": "k"})
+    with pytest.raises(at_work.Left, match="its folder is not there"):
+        jobs._deposit({"op": "erase", "collection": "gone", "key": "k"})
+    assert len(seen) == 2 and not (held_root / "gone").exists()
+
+
+def test_an_annotations_update_job_takes_the_collection_s_lock_as_the_command_does(node, held_root, monkeypatch):
+    from app import jobs
+    from app.hold import annotations as ann
+    from app.hold import collection as col
+    state = lock_mod.state_dir(held_root, "d")
+    monkeypatch.setattr(col, "resolve", lambda root, ref: ("d", None))
+    seen = []
+
+    class _Got:
+        def to_dict(self):
+            return {}
+    monkeypatch.setattr(ann, "update", lambda root, name, **k: seen.append(
+        (lock_mod.holder(state) or {}).get("what")) or _Got())
+    jobs._update_annotations({"name": "d"})
+    assert seen == ["an annotations update (the Library's)"]
+    with lock_mod.take(state, "d", "hold annotations update"):
+        with pytest.raises(lock_mod.Held, match="hold annotations update"):
+            jobs._update_annotations({"name": "d"})
+    assert len(seen) == 1
+
+
+def test_an_export_job_is_registered_before_it_asks_for_the_collection(node, monkeypatch):
+    """A reader, as the command: no lock. Registered, so a pause or a forget
+    waits for it within its bound; the collection asked for after."""
+    from app import collections as collections_mod, jobs
+    asked = []
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: asked.append(at_work.at(n)) or None)
+    monkeypatch.setattr(collections_mod, "locked_by_name", lambda n: None)
+    with pytest.raises(LookupError):
+        jobs._export(7, {"collection": "d", "uids": []})
+    assert asked == [["a bundle export (the Library's)"]] and at_work.at("d") == []

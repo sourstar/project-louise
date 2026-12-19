@@ -74,3 +74,31 @@ def test_what_is_kept_outside_the_folder_is_made_where_it_is(tmp_path):
     c = replace(_collection(folder), fts_dir=tmp_path / "fast" / "toy" / "index")
     db.connect(c).close()
     assert (tmp_path / "fast" / "toy" / "index").is_dir()
+
+
+# ---- the same rule for what the update keeper writes (2026-12-19) -----------
+
+def test_an_update_marker_is_written_into_the_folder_and_never_makes_it(tmp_path):
+    """The marker's writer makes its parents: a note written after a forget —
+    the keeper's, of a pass that ended — left `<name>/state/update.json`
+    under a name no longer held, for the next collection of that name."""
+    from app.hold import update_state
+    root = tmp_path / "collections"
+    (root / "held").mkdir(parents=True)
+    update_state.write(root, "held", {"step": "fetch"})
+    assert update_state.read(root, "held")["step"] == "fetch"
+    with pytest.raises(FileNotFoundError, match="its folder .* is not there"):
+        update_state.write(root, "gone", {"step": "fetch"})
+    assert not (root / "gone").exists()
+
+
+def test_the_keeper_s_memory_record_never_makes_a_forgotten_collection_s_folder(tmp_path):
+    from types import SimpleNamespace
+    from app import worker
+    root = tmp_path / "collections"
+    (root / "held").mkdir(parents=True)
+    tracked = SimpleNamespace(expected=2 ** 30)
+    worker._ChildMemory(root, "held", tracked, lambda m: None)
+    assert (root / "held" / "state" / worker.CHILD_MEM_LOG).is_file()
+    worker._ChildMemory(root, "gone", tracked, lambda m: None)
+    assert not (root / "gone").exists()

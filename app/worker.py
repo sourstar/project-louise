@@ -4016,7 +4016,9 @@ class _ChildMemory:
         # child had none, its samples began at 03:58Z from the guard's hold
         self.mem_log = Path(root) / name / "state" / CHILD_MEM_LOG
         try:
-            self.mem_log.parent.mkdir(parents=True, exist_ok=True)
+            # one level, never the collection's folder: forgotten since the
+            # beat read its list, its record is not written (2026-12-19)
+            self.mem_log.parent.mkdir(exist_ok=True)
             if self.mem_log.is_file() and self.mem_log.stat().st_size > CHILD_MEM_LOG_MAX:
                 os.replace(self.mem_log, self.mem_log.with_name(self.mem_log.name + ".1"))
             with open(self.mem_log, "a", encoding="utf-8") as f:

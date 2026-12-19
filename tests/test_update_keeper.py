@@ -127,6 +127,7 @@ def test_by_day_a_pause_the_keeper_left_is_given_back_while_no_pass_runs(keeper,
 
 def _marker(step="snapshot"):
     root = collections_mod.louise_root() / "collections"
+    (root / "wikipedia").mkdir(parents=True, exist_ok=True)     # held: a marker never makes the folder
     update.update_state.write(root, "wikipedia", {"step": step, "period": "2026-11", "run": "20261201"})
     return root
 
