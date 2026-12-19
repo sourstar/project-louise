@@ -137,8 +137,8 @@ def test_what_the_table_says_nothing_runs_is_named_by_no_code():
     assert kept, "the rows kept as the record of what is not run"
     assert {n: sql_cost.users(n) for n in kept if sql_cost.users(n)} == {}
     # and the helper sees a user where there is one
-    assert sql_cost.users("worker:_RDF_PENDING") == ["worker"]
-    assert "louise" in sql_cost.users("worker:_RESIDUAL_SQL") or sql_cost.users("worker:_RESIDUAL_SQL") == ["worker"]
+    assert sql_cost.users("node.worker:_RDF_PENDING") == ["worker"]
+    assert "louise" in sql_cost.users("node.worker:_RESIDUAL_SQL") or sql_cost.users("node.worker:_RESIDUAL_SQL") == ["worker"]
 
 
 # ── the debts ──────────────────────────────────────────────────────────────
@@ -208,14 +208,14 @@ def test_the_nodes_harness_times_every_statement_a_round_reads_with():
     of the table it does not already time — the ones that read: a statement
     that writes is never run against a node's manifest from a report."""
     import tools.sched_report as sr
-    added = sr._table_rows([("rdf selection", BY_NAME["worker:_RDF_PENDING"] and sql_cost.text_of(
-        BY_NAME["worker:_RDF_PENDING"]), ())])
+    added = sr._table_rows([("rdf selection", BY_NAME["node.worker:_RDF_PENDING"] and sql_cost.text_of(
+        BY_NAME["node.worker:_RDF_PENDING"]), ())])
     labels = {label.split(" ")[0] for label, *_ in added}
     reads = {q.sql for q in ROWS if q.runs == "round"
              and sql_cost.text_of(q).lstrip().upper().startswith("SELECT")}
-    assert labels == reads - {"worker:_RDF_PENDING"}, "all of them, but the one already timed"
+    assert labels == reads - {"node.worker:_RDF_PENDING"}, "all of them, but the one already timed"
     assert all(sql.lstrip().upper().startswith("SELECT") for _, sql, *_ in added)
-    assert {"worker:_RESIDUAL_SQL", "worker:_FTS_NEXT", "worker:_QUEUE_ELIGIBLE", "text_index:_R_WALK",
-            "catalog:_WINDOW_SQL", "embed_select:_LENGTH_PENDING"} <= labels
+    assert {"node.worker:_RESIDUAL_SQL", "node.worker:_FTS_NEXT", "node.worker:_QUEUE_ELIGIBLE", "hold.text_index:_R_WALK",
+            "store.catalog:_WINDOW_SQL", "engines.embed_select:_LENGTH_PENDING"} <= labels
     allowed = {label.split(" ")[0]: words for label, _, _, words in added}
-    assert allowed["worker:_QUEUE_ELIGIBLE"] == ("TEMP B-TREE",)
+    assert allowed["node.worker:_QUEUE_ELIGIBLE"] == ("TEMP B-TREE",)

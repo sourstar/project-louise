@@ -170,6 +170,20 @@ def test_a_folder_reached_from_a_moved_modules_file_is_still_that_folder(tree):
     assert (tree / "tests/test_x.py").read_text() == text
 
 
+def test_a_function_keyed_as_the_tables_key_it_follows_in_the_tests_that_do(tree, monkeypatch):
+    """`"db:connect"` in a test of the tables; in any other file the same
+    shape is a leg's name or a layer's rule (`"fts:en"`), and stays."""
+    (tree / "tests/test_keys.py").write_text('KEYS = {"db:connect": 1, "worker:Loop.run:result": 2, "db:x-y": 3}\n')
+    (tree / "tests/test_legs.py").write_text('LEG = "db:connect"\n')
+    monkeypatch.setattr(lm, "BARE_STRINGS", ("tests/test_keys.py",))
+    _moved(tree)
+    assert (tree / "tests/test_keys.py").read_text() == (
+        'KEYS = {"store.db:connect": 1, "node.worker:Loop.run:result": 2, "db:x-y": 3}\n')
+    assert (tree / "tests/test_legs.py").read_text() == 'LEG = "db:connect"\n'
+    lm.run(tree, moved=dict(MOVED))
+    assert '"store.db:connect"' in (tree / "tests/test_keys.py").read_text()
+
+
 def test_a_file_whose_strings_are_about_another_tree_keeps_them(tree, monkeypatch):
     """tests/test_git_plugin.py builds a toy repository with an `app/db.py`
     of its own: its imports follow, its strings and comments do not."""

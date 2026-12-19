@@ -222,16 +222,16 @@ WAITS: dict[str, tuple[int, str]] = {
     "acquire.cellar:TreeUnits._prepare_bulk.run_listing:result": (1, "done"),
     "acquire.range_origin:RangeOrigin.many_with.many.routed.settle:result": (1, "threads"),
     "acquire.transport_https:_fetch_segmented:result": (1, "threads"),
-    "api_commands:run:communicate": (1, "killed"),
+    "surfaces.api_commands:run:communicate": (1, "killed"),
     "ask.preview:_render:wait": (2, "killed"),
-    "cancel:while_connected:result": (1, "done"),
+    "ask.cancel:while_connected:result": (1, "done"),
     # the scan's writer thread (main d3c2257, 2026-12-18): the batch's commit,
     # which the scan's own thread did itself until then, and its connection closed
-    "discovery:_Pipeline._settle:result": (1, "threads"),
-    "discovery:_Pipeline.finish:result": (1, "threads"),
-    "embed_select:_items:result": (1, "threads"),
-    "embeddings:_send_texts:result": (1, "threads"),
-    "file_copy:_cp:run": (1, "OPEN"),
+    "engines.discovery:_Pipeline._settle:result": (1, "threads"),
+    "engines.discovery:_Pipeline.finish:result": (1, "threads"),
+    "engines.embed_select:_items:result": (1, "threads"),
+    "engines.embeddings:_send_texts:result": (1, "threads"),
+    "format.file_copy:_cp:run": (1, "OPEN"),
     "hold.carry:_copy_tree:run": (1, "OPEN"),
     "hold.check:_weighed.settled:result": (1, "threads"),
     "hold.figure_embed:build.take:result": (1, "threads"),
@@ -242,19 +242,19 @@ WAITS: dict[str, tuple[int, str]] = {
     "hold.seed:_copy_parts:result": (1, "threads"),
     "hold.sources:_metered_clone:wait": (1, "killed"),
     "hold.truncate:derive_vectors:result": (1, "threads"),
-    "lance_child:_call:result": (1, "OPEN"),
-    "lance_child:create_index:result": (1, "OPEN"),
-    "language_plan:plan:result": (1, "ours"),
-    "louise:cmd_node_start:wait": (1, "killed"),
-    "model_load:_publish_forever:get": (1, "daemon"),
+    "store.lance_child:_call:result": (1, "OPEN"),
+    "store.lance_child:create_index:result": (1, "OPEN"),
+    "ask.language_plan:plan:result": (1, "ours"),
+    "surfaces.louise:cmd_node_start:wait": (1, "killed"),
+    "engines.model_load:_publish_forever:get": (1, "daemon"),
     "pack.build:_held_index.parts_from:result": (1, "threads"),
     "pack.build:writer_answer:result": (1, "OPEN"),
     "pack.build:_spool_in_threads:result": (1, "threads"),
     "pack.build:_pack_slices.commit_written:result": (1, "threads"),
-    "parallel:each_part:result": (1, "OPEN"),
-    "parallel:each_part_unordered:wait": (1, "OPEN"),
-    "parallel:each_part_unordered:result": (1, "done"),
-    "parallel:compute_pages:result": (1, "done"),
+    "engines.parallel:each_part:result": (1, "OPEN"),
+    "engines.parallel:each_part_unordered:wait": (1, "OPEN"),
+    "engines.parallel:each_part_unordered:result": (1, "done"),
+    "engines.parallel:compute_pages:result": (1, "done"),
     "plugins.cursor:_scrubber:get": (1, "daemon"),
     "plugins.cursor:scrub_join:join": (1, "tests"),
     "plugins.cursor:Progress.resume_at:result": (1, "threads"),
@@ -264,23 +264,23 @@ WAITS: dict[str, tuple[int, str]] = {
     "plugins.wikidata.pack:_build_parallel.answered:result": (1, "done"),
     "plugins.wikidata.pack:_build_parallel.answer_of:result": (1, "done"),
     "plugins.wikidata.pack:_build_parallel.raise_failed:result": (1, "done"),
-    "question_kind:_remember:result": (1, "done"),
+    "ask.question_kind:_remember:result": (1, "done"),
     "rage.h2_threads:LockedH2.get_next_available_stream_id:acquire": (1, "lock"),
     "refs.wikisource_readings:count_stream:result": (2, "OPEN"),
-    "retrieval:_search_one_collection:join": (1, "threads"),
-    "retrieval:_RerankQueues.result:result": (2, "threads"),
-    "retrieval:federated_search:as_completed": (1, "threads"),
-    "retrieval:federated_search:result": (1, "done"),
-    "scheduled_checks:run_one:wait": (2, "killed"),
+    "ask.retrieval:_search_one_collection:join": (1, "threads"),
+    "ask.retrieval:_RerankQueues.result:result": (2, "threads"),
+    "ask.retrieval:federated_search:as_completed": (1, "threads"),
+    "ask.retrieval:federated_search:result": (1, "done"),
+    "node.scheduled_checks:run_one:wait": (2, "killed"),
     "transfer.pool:run_pool:wait": (1, "threads"),
     "transfer.pool:run_pool:result": (1, "done"),
-    "vector_place:_copy:result": (1, "threads"),
-    "worker:_leave_at_stop_deadline:wait": (1, "stop"),
-    "worker:_embed_parallel.collect_write:result": (1, "threads"),
-    "worker:_embed_parallel:wait": (1, "threads"),
-    "worker:_embed_parallel:result": (1, "done"),
-    "worker_guard:_loop:wait": (1, "life"),
-    "working_state:run:wait": (1, "life"),
+    "store.vector_place:_copy:result": (1, "threads"),
+    "node.worker:_leave_at_stop_deadline:wait": (1, "stop"),
+    "node.worker:_embed_parallel.collect_write:result": (1, "threads"),
+    "node.worker:_embed_parallel:wait": (1, "threads"),
+    "node.worker:_embed_parallel:result": (1, "done"),
+    "node.worker_guard:_loop:wait": (1, "life"),
+    "node.working_state:run:wait": (1, "life"),
 }
 
 #: the waits on another process with no bound. A number that only goes down.
@@ -408,7 +408,7 @@ KINDS = {*DOOR_CALLS, "joined", "child", "maker", "none", "open"}
 #: the kinds under which a runner may write a collection's folder
 WRITES_UNDER = {"holder", "joined", "unit", "working", "writing", "lock", "child", "maker"}
 #: what opens a collection for writing: a runner that reaches one of these says under what
-OPENS = {"db:connect", "hold.lock:take"}
+OPENS = {"store.db:connect", "hold.lock:take"}
 
 #: THE DEBT, WHICH ONLY GOES DOWN: the runners that write a collection's
 #: folder with nothing that keeps a verb clear of them
@@ -489,7 +489,7 @@ def test_a_runner_that_names_nothing_to_write_under_opens_no_collection(runner):
         assert connects and all(any(k.arg == "make" and isinstance(k.value, ast.Constant) and k.value.value is False
                                     for k in c.keywords) for c in connects), \
             f"{runner['name']} reads: every connection it opens is `db.connect(…, make=False)`"
-        opened -= {"db:connect"}
+        opened -= {"store.db:connect"}
     assert not opened, f"{runner['name']} says it writes nothing under a collection's folder and reaches " \
                        f"{sorted(opened)} (from {[reached[o] for o in sorted(opened)]})"
 
@@ -504,13 +504,13 @@ def test_the_reach_follows_a_call_through_a_module_s_name_and_through_self():
     """The reading the rules above stand on, held to three chains of the
     code as it is: through an imported module's name, through a function
     imported by name, through `self`."""
-    worker = stages.reach("worker:_stats_publisher", depth=4)
-    assert worker.get("share.seeder:sync") == "worker:_stats_publisher"
-    assert "share.seeder:_door" in worker and "at_work:may_write" in worker
+    worker = stages.reach("node.worker:_stats_publisher", depth=4)
+    assert worker.get("share.seeder:sync") == "node.worker:_stats_publisher"
+    assert "share.seeder:_door" in worker and "store.at_work:may_write" in worker
     assert "hold.model_pass:run_turn" in stages.reach("hold.model_pass:Pass.run", depth=2)
-    assert "scheduled_checks:run_one" in stages.reach("scheduled_checks:loop", depth=4), "handed to a call by name"
-    assert "hold.update:run_child" in stages.reach("worker:_update_keeper", depth=4), "named without being called"
-    assert not OPENS & set(stages.reach("worker:_watch_stop_request", depth=4))
+    assert "node.scheduled_checks:run_one" in stages.reach("node.scheduled_checks:loop", depth=4), "handed to a call by name"
+    assert "hold.update:run_child" in stages.reach("node.worker:_update_keeper", depth=4), "named without being called"
+    assert not OPENS & set(stages.reach("node.worker:_watch_stop_request", depth=4))
 
 
 def test_the_net_tells_a_husk_from_a_collection_made_again(tmp_path):

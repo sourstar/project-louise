@@ -84,6 +84,9 @@ SAYS_OLD = ("tools/layout_modules.py", "tools/layout_move.py", "tests/test_layou
 #: files whose STRINGS are about another tree — a toy repository a test builds, whose `app/db.py` is
 #: not ours: the imports follow, the strings and comments stay
 STRINGS_STAY = ("tests/test_git_plugin.py", "tests/tools/test_code_encoder_ab.py")
+#: tests that key a function as the tables do, `"db:connect"`, a whole string: re-pointed there and
+#: nowhere else — `"fts:en"` is a leg and `"archive:arc"` a layer's rule in forty other files
+BARE_STRINGS = ("tests/test_stage_rules.py", "tests/test_manifest_queries.py", "tests/hold/test_aspects.py")
 #: a table's keys whose VALUE is a module of app/, bare (`writer = "text_index"`); every other key of
 #: a table holds words, and some of them are spelled like a module (`kind = "derived"`, `name = "jobs"`)
 MODULE_KEYS = {"app/collection_files.toml": ("writer",)}
@@ -156,6 +159,8 @@ class Names:
         self.bare = re.compile(rf"(?<![\w./-])({keys}):(?=[A-Za-z_])")
         #: `"db.py"`, a whole string
         self.file = re.compile(rf"^([rRuU]?)(['\"])({keys})\.py\2$")
+        #: `"db:connect"`, `"db:Conn.execute:result"`, a whole string
+        self.keyed = re.compile(rf"^([rRuU]?)(['\"])({keys})(:[A-Za-z_][\w.]*(?::[\w.]+)*)\2$")
 
     def new_path(self, old: str) -> str:
         return self.moved[old].replace(".", "/")
@@ -203,11 +208,12 @@ def _wrapped(head: str, names: list[str], indent: str) -> str:
 # ---- a Python file ----------------------------------------------------------------------------------
 
 def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: str | None = None,
-               strings: bool = True) -> str:
+               strings: bool = True, keyed: bool = False) -> str:
     """`text` with every old name re-pointed. `old_pkg`: the package the file
     was in (None outside app/: its relative imports are not app's); `new_pkg`:
     the one it is in after this run. `strings` False: its imports only — the
-    strings and comments are about another tree (`STRINGS_STAY`)."""
+    strings and comments are about another tree (`STRINGS_STAY`). `keyed`:
+    a whole string `"db:connect"` is the tables' spelling (`BARE_STRINGS`)."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     src = text[len(bom):]
     moved = names.moved
@@ -363,6 +369,9 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
         if s in joined or any(a <= s < b for a, b in statements) or not strings:
             continue
         new = names.text(src[s:e])
+        k = names.keyed.match(new) if keyed else None
+        if k:
+            new = f"{k.group(1)}{k.group(2)}{names.moved[k.group(3)]}{k.group(4)}{k.group(2)}"
         if new != src[s:e]:
             edits.append((s, e, new))
 
@@ -472,7 +481,8 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
             dest = root / "app" / (going[f.stem].replace(".", "/") + ".py")
             new_pkg = "app." + going[f.stem].rpartition(".")[0]
         try:
-            new = rewrite_py(text, names, old_pkg=old_pkg, new_pkg=new_pkg, strings=rel not in STRINGS_STAY)
+            new = rewrite_py(text, names, old_pkg=old_pkg, new_pkg=new_pkg, strings=rel not in STRINGS_STAY,
+                             keyed=rel in BARE_STRINGS)
         except SyntaxError:
             out["unread"].append(rel)       # a fixture that is not Python on purpose, or a merge's markers
             if dest == f:
