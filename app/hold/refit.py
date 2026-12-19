@@ -913,7 +913,7 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
             pin_run._resignable(root / name / rel, key)
         except CodexError as e:
             raise _refused(f"{name}/{rel}: {str(e).removeprefix('pin-run: ')}") from None
-        return RESIGNED, "this node's RAGE settings, its entries kept, signed for the new id"
+        return RESIGNED, "this node's RAGE settings, its entries kept, signed for the new id and its space"
     word, _why = change.word(rel)
     if rel == f"state/{WOKEN}":
         return REKEYED, ("the cascade's record of the snapshots it ran against, keyed on the new id: the refit's "
@@ -1804,16 +1804,21 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
             manifest, old, new, keep_coverage=keep_coverage)
     out["control"] = pin_run._repoint_manifest(manifest, old.collection_id, new.collection_id)
     out["resigned"] = _resign_attestations(root, name, old, new, key, rewritten, latest)
-    _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key)
+    spaces = ((old.space_id, new.space_id)
+              if getattr(old, "space", None) is not None and getattr(new, "space", None) is not None else None)
+    _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key, spaces=spaces)
     _forget_publisher(name)
     log(f"[refit] {name}: the old id replaced everywhere ({out})")
     return out
 
 
-def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key) -> None:
+def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
+              spaces: tuple[str, str] | None = None) -> None:
     """Every file of `name` naming `old_id` done as `disposition` said at the
     plan — re-keyed to `new_id`, signed again, or set aside under `ta` (a
-    directory of `WHOLE` at once) — then held to none left."""
+    directory of `WHOLE` at once) — then held to none left. `spaces`: (the
+    old space, the new one) of `name`'s own change, for what is signed for
+    both (`pin_run._resign_rage`)."""
     from . import pin_run
     from .cascade import WOKEN, write_woken
     oh = _hex(old_id)
@@ -1835,7 +1840,7 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key)
         elif what == REKEYED:
             pin_run._repoint_json(p, old_id, new_id)
         elif what == RESIGNED:
-            pin_run._resign_rage(p, old_id, new_id, key)
+            pin_run._resign_rage(p, old_id, new_id, key, space=spaces)
         elif what == SET_ASIDE:
             _aside(p, ta / rel)
         else:

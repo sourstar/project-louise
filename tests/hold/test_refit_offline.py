@@ -333,6 +333,28 @@ def _refused_untouched(root, capsys, *needles, code=2):
     assert refit_mod.read_marker(root, NAME) is None
 
 
+def test_this_node_s_rage_settings_follow_the_refit_to_the_new_space(held_gb):
+    """09 §9.19: a settings file names "the collection and space the settings
+    were measured for; a file naming others is set aside". A window is in
+    the space, so a refit of the layers gives a new space with the new id.
+    Until 2026-12-19 the refit signed this node's file again for the new id
+    and left the OLD space in it: every reader set it aside ("for another
+    collection or space"), and the card's measured batch and concurrency
+    stopped applying, with the plan saying "its entries kept"."""
+    from app.hold import rage_settings
+    root, old, _h, _e = held_gb
+    shard = col.shard_dir_of(root, NAME)
+    before, refused = rage_settings.read_all(shard, collection_id=old.collection_id, space_id=old.space_id)
+    assert len(before) == 1 and not refused
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.space_id != old.space_id, "the window is in the space"
+    after, refused = rage_settings.read_all(shard, collection_id=new.collection_id, space_id=new.space_id)
+    assert refused == [] and len(after) == 1, refused
+    assert after[0]["entries"] == before[0]["entries"] and after[0]["time"] == before[0]["time"], (
+        "its entries and its time as they were")
+
+
 def test_a_peers_rage_settings_refuse_in_the_plan(held_gb, capsys):
     from nacl.signing import SigningKey
     from app.hold import rage_settings
