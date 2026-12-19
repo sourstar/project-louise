@@ -10,7 +10,7 @@ to f16 at every product before the f16 GEMM. On an Arc Pro B70 that
 costs a 1B reranker at Q8_0 about 6.3 ms per forward pass over the same
 model at F16, at every length.
 
-llama.cpp patch 1053 sends such products, behind GGML_SYCL_Q8_0_DNN=1,
+llama.cpp patch 1056 sends such products, behind GGML_SYCL_Q8_0_DNN=1,
 to oneDNN's matmul with the s8 weights and their f16 scales per 32
 along K (weights decompression), in oneDNN's deterministic mode:
 - the weights are read in place from the reordered layout; a weight is
@@ -35,15 +35,15 @@ tokens: 11.6 / 24.3 / 46.2 / 63.8 ms through oneDNN's s8 weights,
 
 Assisted-by: Claude Code
 ---
- .../1053-sycl-q8_0-onednn-s8-weights.patch    | 426 ++++++++++++++++++
+ .../1056-sycl-q8_0-onednn-s8-weights.patch    | 426 ++++++++++++++++++
  1 file changed, 426 insertions(+)
- create mode 100644 backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
+ create mode 100644 backend/cpp/llama-cpp/patches/1056-sycl-q8_0-onednn-s8-weights.patch
 
-diff --git a/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch b/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
+diff --git a/backend/cpp/llama-cpp/patches/1056-sycl-q8_0-onednn-s8-weights.patch b/backend/cpp/llama-cpp/patches/1056-sycl-q8_0-onednn-s8-weights.patch
 new file mode 100644
 index 0000000..dc60e8b
 --- /dev/null
-+++ b/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
++++ b/backend/cpp/llama-cpp/patches/1056-sycl-q8_0-onednn-s8-weights.patch
 @@ -0,0 +1,426 @@
 +ggml-sycl: Q8_0 past the 8-bit kernels - oneDNN's matmul on the s8 weights
 +

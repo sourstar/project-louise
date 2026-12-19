@@ -913,7 +913,9 @@ def from_digests(collections, cons: dict, node_con, *, session_factory, root: Pa
                 if h not in hints:
                     hints.append(h)
             try:
-                with transport.working(c.name):
+                with transport.unit(stop, stop_for, c.name) as on:
+                    if not on:
+                        break                               # switched off since it was asked: nothing begun
                     got = take(root, c.name, codex, payload, session=session_factory(), con=cons[c.name],
                                node_con=node_con, hints=hints, stop=mine, log=log, now=now, key=key,
                                own_key=own_key)
@@ -1013,7 +1015,13 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             # delete (drop_withdrawn, 2026-11-07); the local collection is
             # resolved there, as here, only when a row goes — it is the
             # invariant-9 gate, never asked of every collection every beat
+            # ENTER, THEN ASK (app/at_work.py): a collection paused or retired
+            # since the beat began applies nothing more — its retirement set
+            # that and then waits for what is at work here. A FROZEN one
+            # still applies both (`transport.left`)
             with transport.working(c.name):         # a pause waits for it (transport.wait_out)
+                if transport.left(stop_for, c.name):
+                    continue
                 got = withdraw_mod.drop_withdrawn(root, c.name, codex, cons[c.name], delete_chunks=_delete,
                                                   log=log)
             if got["dropped"] or got["not_the_producer"]:
@@ -1022,6 +1030,8 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             # here too, goes (operator, 2026-10-19; vectors untouched)
             from app.share import deprecate as deprecate_mod
             with transport.working(c.name):
+                if transport.left(stop_for, c.name):
+                    continue
                 gone = deprecate_mod.expire(root, c.name, codex, cons[c.name], now=now, log=log)
             if gone["expired"]:
                 out.setdefault("deprecated_expired", {})[c.name] = gone["expired"]
@@ -1047,7 +1057,10 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             continue
         hints = transport.hints_for(node_con, c.codex.collection_id, now=now)
         try:
-            with transport.working(c.name):
+            with transport.unit(stop, stop_for, c.name) as on:
+                if not on:
+                    out["deferred"] += 1            # switched off since it was asked: left unacted
+                    continue
                 got = take(root, c.name, c.codex, payload, session=session_factory(), con=cons[c.name],
                            node_con=node_con, hints=hints, stop=transport.stop_of(stop, stop_for, c.name),
                            log=log, now=now, key=key, own_key=own_key)

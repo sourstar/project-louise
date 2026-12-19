@@ -13,7 +13,6 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-import httpx
 
 #: the fetch's bound: the panel reloads every 5 s and must never hold a
 #: worker thread of the web on a probe that is gone
@@ -279,6 +278,9 @@ def gib_of(used: int | None, total: int | None) -> str:
 def _get_json(url: str) -> dict:
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on."""
+    # imported here: the probe imports this module on LocalAI's image, which
+    # has no httpx (app/gpu_amdsmi.py, the Docker Desktop stack's gpu-probe)
+    import httpx
     response = httpx.get(url, timeout=TIMEOUT_S)
     response.raise_for_status()
     return response.json()
@@ -375,6 +377,17 @@ def panel(url: str) -> dict:
         return {"state": "unreachable", "url": url,   # state, never the page's
                 "error": f"{type(e).__name__}: {e}"}
     return {"state": "ok", "url": url, "devices": snapshot.devices, "notes": snapshot.notes}
+
+
+def governor_shown(devices) -> dict | None:
+    """The System tab's governor block, or None where the host has no clock a
+    governor could hold: every card read through amdsmi is a WSL2 host's
+    (app/gpu_amdsmi.py), whose clock Windows and its driver own — "not
+    running" there would report a fault where nothing can run."""
+    state = governor()
+    if state["state"] == "absent" and devices and all(d.driver == "amdsmi" for d in devices):
+        return None
+    return state
 
 
 def governor() -> dict:

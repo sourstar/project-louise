@@ -372,11 +372,22 @@ def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp
     collection = _collection(tmp_path, plugin="fake")
     called: list[str] = []
     monkeypatch.setattr(worker, "_acquire_retried", lambda c, why: called.append(why))
+    monkeypatch.setitem(worker._locks, collection.name, object())     # the node runs it
     worker._ask_again_fetch(collection)
     assert called == [], "nothing owed in the manifest: no listing started for nothing"
     con = db.connect(collection)
     ask_again.request(con, by="test")
     con.close()
+    # the node let it go since the round that started this thread (a pause, a
+    # command holding its lock): nothing is opened, its manifest keeps the
+    # request for its next pass (app/at_work.py `unit`)
+    held = worker._locks.pop(collection.name)
+    monkeypatch.setattr(worker.db, "connect", lambda c: (_ for _ in ()).throw(AssertionError("opened")))
+    worker._ask_again_fetch(collection)
+    assert called == []
+    monkeypatch.undo()
+    monkeypatch.setattr(worker, "_acquire_retried", lambda c, why: called.append(why))
+    monkeypatch.setitem(worker._locks, collection.name, held)
     worker._ask_again_fetch(collection)
     assert called == [worker.ASK_AGAIN_REASON]
 

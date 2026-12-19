@@ -122,17 +122,32 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
     reference passes its own, scaled to the space's window
     (`cpu_reference.request_timeout`)."""
     def normalised(texts: list[str], seen: set) -> list[list[float]]:
-        out: list[list[float]] = []
-        for i in range(0, len(texts), SLICE):
+        bound = _request_timeout(timeout)       # read here: the lanes' threads have no look
+
+        def one_slice(i: int) -> list[list[float]]:
             _stopping(stop, name)
             part = texts[i:i + SLICE]
             if collection is not None and not query:
-                out += embeddings.embed_chunks(collection, part, recipe=recipe, runs=seen,
-                                               timeout=_request_timeout(timeout))
-            else:
-                out += embeddings.embed_calibration(recipe, part, query=query, runs=seen,
-                                                    asked=asked, timeout=_request_timeout(timeout))
-        return out
+                return embeddings.embed_chunks(collection, part, recipe=recipe, runs=seen,
+                                               timeout=bound)
+            return embeddings.embed_calibration(recipe, part, query=query, runs=seen,
+                                                asked=asked, timeout=bound)
+
+        starts = range(0, len(texts), SLICE)
+        # THE SLICES GO ON THIS PEER'S LANES (operator, 2026-12-19: "a benchmark at
+        # 50% GPU usage makes no sense"). One after another, the card waited on
+        # the client between two requests (the tag, the HTTP round trip, VeGa's
+        # receipt), and the whole set's tokens/s — the benchmark a job batch and
+        # the rendezvous are sized on — was the card part idle: Perugia's gate said
+        # 6,508 while its worker, two documents in flight, embedded ~11,000 at
+        # GFX 100 % most of the time. As many slices in flight as the worker keeps
+        # documents (`recipe.concurrency`), in order; the contribute pass already
+        # proves those answers are the one-at-a-time bytes.
+        lanes = max(1, min(int(getattr(recipe, "concurrency", 1) or 1), len(starts)))
+        if lanes == 1:
+            return [v for i in starts for v in one_slice(i)]
+        with ThreadPoolExecutor(max_workers=lanes) as ex:
+            return [v for part in ex.map(one_slice, starts) for v in part]
 
     def one(texts: list[str], seen: set) -> list[list[float]]:
         out: list[list[float]] = []
@@ -1547,7 +1562,8 @@ def recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
 
 
 def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
-                   log: Callable[[str], None] | None = None) -> dict[str, str]:
+                   log: Callable[[str], None] | None = None,
+                   because: str = "the collection is paused") -> dict[str, str]:
     """A PAUSED COLLECTION IS STILL SEARCHED (`node pause <collection>` stops
     its work, never its readers): its kept statements are re-checked for
     search, READ ONLY — the run each side's encoder answers from, re-checked
@@ -1563,7 +1579,11 @@ def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
     run is heard (`paused_verdict_due`; München's review of 2893d3dd: a
     verdict asked every beat re-embedded a failing statement's sample for
     nothing). A DEFERRAL is raised (GateDeferred, the encoder away) and
-    asked again at the next beat."""
+    asked again at the next beat.
+
+    The same look serves a collection a `hold` command holds (`because`
+    says which in the line): the worker stood aside for its lock, and a
+    settle would write under it (worker `_settle_runs_for_search`)."""
     name, codex = collection.name, collection.codex
     recipe = collections_mod.recipe_for(collection)
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
@@ -1575,8 +1595,8 @@ def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
         body = runs_mod.statements_for_space(_root(), name, codex, role, signer=signer()).get(run_id)
         if body is None or not runs_mod.passing(body, codex):
             if log is not None:
-                log(f"{role} run {run_id[:23]}…: no passing statement kept; the collection is "
-                    f"paused, so it is not gated: its vector leg waits until it runs again")
+                log(f"{role} run {run_id[:23]}…: no passing statement kept; {because}, "
+                    f"so it is not gated: its vector leg waits until it runs again")
             continue
         recheck(_root(), name, codex, recipe, run_id, role=role, stop=stop, log=log, read_only=True)
     return verdict

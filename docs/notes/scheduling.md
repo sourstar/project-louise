@@ -483,6 +483,20 @@ sizes it is sent, the largest included. Where an index must not be chosen,
 take its columns out of selection with SQLite's unary plus (`+col=?`; #257:
 0.30 ms per 500). And deploy one change at a time, with its AFTER profile
 taken at once: that is what caught this one within the hour.
+*Two siblings it left, found 2026-12-19* (checklist item 4, six weeks late):
+`worker._RESIDUAL_SQL` — a local archive's residuals, commented "by primary
+key … never a walk", 500 uids a statement — and `louise dev reindex`'s two
+statements, 900 uids each, had the same shape and the same plan: the first
+read every document waiting for embedding, the others every document in
+scope and extracted, the update among them under the manifest's write lock.
+Neither was in `sched_report --queries`, and no test planned either at its
+size. Found by COUNTING THE INSTRUCTIONS SQLite ran for each named statement
+on manifests that differ only in how much waits (`sqlite3`'s progress
+handler: the same count on a busy machine as on a quiet one, where a timing
+is neither): 322,044 for 500 uids beside 30,003 waiting documents, four
+times that beside four times as many; 28,016 with the plus, whatever waits.
+→ A cost test asks how the count GROWS, at the size sent; a plan that reads
+"USING INDEX" is not the answer to it.
 
 **21. The fallback of a bounded wait was the unbounded thing.** On
 2026-11-24 the worker stopped for 21 minutes (15:50–16:11Z): no log line,

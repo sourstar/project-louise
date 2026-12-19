@@ -699,11 +699,17 @@ def card_drivers() -> list[tuple[str, str, Path]]:
 def busy_sampler() -> gpu_busy.BusySampler:
     """The probe's sampler over the host's /proc (PROC at call time, so the
     tests' fake one is used): each card's figure from its driver (xe's perf
-    PMU under the probe's CAP_PERFMON, amdgpu's sysfs), fdinfo for who."""
-    from . import gpu_pmu
+    PMU under the probe's CAP_PERFMON, amdgpu's sysfs), fdinfo for who. A
+    WSL2 host has no DRM card: amdsmi's (app/gpu_amdsmi.py) instead."""
+    from . import gpu_amdsmi, gpu_pmu
+
+    def devices():
+        if not cards() and gpu_amdsmi.enabled():
+            return gpu_amdsmi.sources()
+        return gpu_pmu.sources(card_drivers())
     return gpu_busy.BusySampler(lambda: gpu_busy.drm_files(
         PROC, holder, select=to_read, refused=lambda names, read: len(refused_unread(names, read))), card_pdevs,
-                                devices=lambda: gpu_pmu.sources(card_drivers()))
+                                devices=devices)
 
 
 # --------------------------------------------------------------------------
@@ -736,7 +742,29 @@ def card_power(pdev: str, hwmon) -> float | None:
     return None if elapsed <= 0 else (energy - prev[1]) / elapsed / 1e6
 
 
+def amdsmi_snapshot() -> GpuSnapshot | None:
+    """A WSL2 host's cards (no DRM, app/gpu_amdsmi.py): memory and name, no
+    processes — under WSL amdsmi names none. None where it is not one."""
+    from . import gpu_amdsmi
+    if cards() or not gpu_amdsmi.enabled():
+        return None
+    devices = []
+    for i, c in enumerate(gpu_amdsmi.cards()):
+        vendor, name = pci_name(c.vendor_id, c.device_id)
+        devices.append(GpuDevice(card=f"dxg{i}", pdev=c.pdev, driver="amdsmi",
+                                 vendor_id=c.vendor_id, device_id=c.device_id,
+                                 vendor=vendor, name=c.name or name,
+                                 vram_total=c.vram_total, vram_used=c.vram_used,
+                                 integrated=None))
+    return GpuSnapshot(devices=tuple(devices), notes=(
+        "WSL2: read through amdsmi — the card's memory and busy share, not who "
+        "holds it; the busy share includes the host's desktop on that card",))
+
+
 def snapshot() -> GpuSnapshot:
+    wsl = amdsmi_snapshot()
+    if wsl is not None:
+        return wsl
     notes: list[str] = []
     found = []
     for card in cards():

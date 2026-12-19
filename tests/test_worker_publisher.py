@@ -170,3 +170,51 @@ def test_the_beat_gives_its_pass_the_mode_and_the_pause(monkeypatch):
     assert not still()
     state["paused"], state["mode"] = set(), "seed-only"
     assert not still()
+
+
+def test_a_pass_is_a_unit_the_retirement_waits_for_and_ends_at_its_next_ask(monkeypatch):
+    """The beat asked "does the worker hold its lock?" once, before a pass
+    that lasts up to its budget, and the retirement — a pause, a forget —
+    waited for nothing of the publisher's thread: the lock went while the
+    pass bundled into the collection. The pass is a unit (app/at_work.py):
+    registered, THEN asked; its stop reads that the node let the collection
+    go; and the retirement waits it out."""
+    import threading
+    from types import SimpleNamespace
+    from app import at_work, node_state
+    inside, leave, seen = threading.Event(), threading.Event(), {}
+
+    def a_pass(c, codex, con, *, stop, log):
+        seen["at"] = at_work.at(c.name)
+        seen["still"] = stop.still
+        inside.set()
+        leave.wait(10)
+        seen["still_after"] = stop.still()
+        return {}
+    monkeypatch.setattr(worker, "_publish_pass", a_pass)
+    c = SimpleNamespace(name="pubmed", codex=SimpleNamespace(privacy="public"), share=True)
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [c])
+    monkeypatch.setattr(worker.db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+
+    class Held:
+        def release(self) -> None:
+            seen["released_while_in"] = not leave.is_set()
+    monkeypatch.setattr(worker, "_locks", {"pubmed": Held()})
+    monkeypatch.setattr(node_state, "worker_state", lambda *a: "running")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
+    monkeypatch.setattr(node_state, "connect", lambda: (_ for _ in ()).throw(OSError("telemetry")))
+    beat = threading.Thread(target=worker._publisher_beat, daemon=True)
+    beat.start()
+    assert inside.wait(10) and seen["at"] == ["its publish pass"] and seen["still"]()
+    retiring = threading.Thread(target=worker.retire_collection, args=("pubmed", 10.0), daemon=True)
+    retiring.start()
+    time.sleep(0.3)
+    assert retiring.is_alive(), "the lock went while the pass was in the collection"
+    assert not seen["still"](), "the pass is told at its next ask: the node let the collection go"
+    leave.set()
+    retiring.join(10)
+    beat.join(10)
+    assert not retiring.is_alive() and seen["released_while_in"] is False and seen["still_after"] is False
+    # and a beat that finds the collection let go opens nothing
+    monkeypatch.setattr(worker.db, "connect", lambda c: (_ for _ in ()).throw(AssertionError("opened")))
+    assert worker._publisher_beat() == {}

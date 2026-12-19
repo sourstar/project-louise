@@ -108,6 +108,25 @@ def test_a_command_holding_its_lock_defers_the_move_and_says_so(shelvable):  # n
     assert shelf_mover.said(n.root, "c") is None, "the word goes once it is done"
 
 
+def test_a_folder_forgotten_between_the_look_and_the_take_is_not_made_again_nor_spoken_of(shelvable, monkeypatch):  # noqa: F811
+    """The mover looked for the folder, then took its lock — and the take
+    made `<root>/<name>/state/` again where a forget ended in between
+    (2026-12-19). A lock makes no folder now (`lock.Gone`), and no word is
+    left under a name no longer held."""
+    import shutil
+    n = shelvable
+    _state("c", "shelved")
+    real = lock_mod.take
+
+    def forgotten_first(state, name, what, **k):
+        shutil.rmtree(n.base)                       # the forget ends here
+        return real(state, name, what, **k)
+    monkeypatch.setattr(lock_mod, "take", forgotten_first)
+    out = shelf_mover.converge(n.root, "c", "shelved", stop=threading.Event(), log=lambda m: None)
+    assert out == {"collection": "c", "nothing": "forgotten meanwhile"}
+    assert not n.base.exists() and shelf_mover.said(n.root, "c") is None
+
+
 def test_no_room_on_the_archive_root_is_asked_before_anything_is_taken(shelvable, monkeypatch):  # noqa: F811
     n = shelvable
     _state("c", "shelved")

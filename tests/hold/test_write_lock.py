@@ -22,6 +22,7 @@ from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa:
 
 def test_a_second_taker_is_refused_and_told_who_holds_it(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     held = lock_mod.take(state, "c", "hold records build")
     assert held.held and lock_mod.lock_path(state).exists()
     with pytest.raises(lock_mod.Held) as e:
@@ -38,6 +39,7 @@ def test_a_second_taker_is_refused_and_told_who_holds_it(tmp_path):
 
 def test_the_four_exit_2_and_say_what_releases_the_node(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with lock_mod.take(state, "c", "the node (worker)"):
         with pytest.raises(lock_mod.Held) as e:
             lock_mod.take(state, "c", "hold collection forget", exit_code=2)
@@ -48,6 +50,7 @@ def test_a_holder_that_dies_leaves_no_stale_lock(tmp_path):
     """The kernel drops a flock with its holder's descriptor: a crashed
     command cannot leave a collection locked, only its last words."""
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     crashed = lock_mod.take(state, "c", "hold records build")
     crashed._f.close()                      # the process died mid-write
     with lock_mod.take(state, "c", "hold vectors build") as taken:
@@ -56,6 +59,7 @@ def test_a_holder_that_dies_leaves_no_stale_lock(tmp_path):
 
 def test_a_wait_for_the_worker_ends_with_its_pause_and_never_waits_for_another_writer(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with lock_mod.take(state, "c", lock_mod.WORKER):
         t0 = time.monotonic()
         who = lock_mod.wait_while_held(state, 30, still=lambda: False)
@@ -374,3 +378,32 @@ def test_show_takes_no_lock(node, capsys):  # noqa: F811
         assert louise.main(["hold", "collection", "show", "alice", "--root", str(node)]) == 0
     out = capsys.readouterr().out
     assert json.loads(out)["collection_id"].startswith("sha256:")
+
+
+def test_a_lock_never_makes_a_collection_s_folder(tmp_path):
+    """`_take` made its parents: a taker that lost the race with a forget
+    left `<root>/<name>/state/lock` under a name no longer held — the
+    worker's round, the shelf's mover, a wake, each patched by a look before
+    the take, which is the race itself (2026-12-19). `Gone` is a `Held`:
+    every taker already answers "not now" to it."""
+    root = tmp_path / "collections"
+    root.mkdir()
+    for file in (lock_mod.LOCK, lock_mod.FIGURES_LOCK):
+        with pytest.raises(lock_mod.Gone, match="has no folder") as e:
+            lock_mod.take(lock_mod.state_dir(root, "gone"), "gone", "the node (shelf mover)", file=file)
+        assert isinstance(e.value, lock_mod.Held) and e.value.holder == {}
+    assert list(root.iterdir()) == []
+    (root / "held").mkdir()
+    with lock_mod.take(lock_mod.state_dir(root, "held"), "held", "hold records build"):
+        assert (root / "held" / "state" / "lock").is_file()
+    # the node's own lock is not a collection's: its `state/` is made
+    lock_mod.take_worker(tmp_path / "node" / "collections", "the node (worker)").release()
+    assert (tmp_path / "node" / "state" / lock_mod.WORKER_LOCK).is_file()
+    # ...and a taker that waits for a paused collection's worker does not wait
+    # for one that is gone: its pause may still be recorded (a forget ends the
+    # pause last), and nobody holds what is not there
+    began = time.monotonic()
+    with pytest.raises(lock_mod.Gone):
+        lock_mod.take_waiting(lock_mod.state_dir(root, "gone"), "gone", "hold collection forget",
+                              wait_s=30.0, still=lambda: True, exit_code=2)
+    assert time.monotonic() - began < 5.0 and sorted(p.name for p in root.iterdir()) == ["held"]

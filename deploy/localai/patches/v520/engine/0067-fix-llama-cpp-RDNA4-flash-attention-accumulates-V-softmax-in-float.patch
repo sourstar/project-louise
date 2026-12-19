@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 14:10:00 +0100
+Subject: [PATCH] fix(llama-cpp): RDNA4 flash attention accumulates V*softmax
+ in float
+
+Carried as llama.cpp patch 1062 (patches/1062-rdna4-vkq-f32.patch).
+On RDNA4 (WMMA128) the MMA flash-attention kernel's default tiles multiplied
+V by the softmax into a half2 accumulator (v_wmma_f16_16x16x16_f16, scrambled
+half2 C), so the running sum was rounded to half at every KV block although the
+graph asks F32 precision. The error grew with the sequence length: Nemotron
+3.5.1 Embed 1B on an RX 9060 XT (ROCm 10.4, FA on) gave its own bytes on every
+load and context but fell below cosine 0.999995 to the space reference for 54
+of 57 texts of 2-4k tokens and all 34 of 4-8k (worst 0.99975), against none of
+309 under 256. The VKQ product now takes the KQ product's tiles (16x8 half2 A
+and B, 16x16 float C: v_wmma_f32_16x16x16_f16), the pattern CDNA and RDNA3's
+float head sizes already use; the accumulator array holds DVp/J float tiles.
+The rescale and the combine already handle a float C on AMD.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/patches/1062-rdna4-vkq-f32.patch | 35 +
+ 1 file changed, 35 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1062-rdna4-vkq-f32.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1062-rdna4-vkq-f32.patch b/backend/cpp/llama-cpp/patches/1062-rdna4-vkq-f32.patch
+new file mode 100644
+index 0000000..1062000
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1062-rdna4-vkq-f32.patch
+@@ -0,0 +1,35 @@
++diff --git a/ggml/src/ggml-cuda/fattn-mma-f16.cuh b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
++index 2cc3381..b378d35 100644
++--- a/ggml/src/ggml-cuda/fattn-mma-f16.cuh
+++++ b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
++@@ -1098,13 +1098,18 @@ template<int ncols> struct mma_tile_sizes<72, ncols> {
++     using T_C_VKQ = tile<16, 16, float, DATA_LAYOUT_I_MAJOR>;          // column-major
++ };
++ #else
+++// Louise 1062: on RDNA4 the V*softmax product accumulates in FLOAT (v_wmma_f32_16x16x16_f16, the KQ
+++// product's tiles), as on CDNA and on RDNA3's float head sizes. The half2 accumulator
+++// (v_wmma_f16_16x16x16_f16 into a scrambled half2 C) rounded the running sum to half at every KV block,
+++// so the error grew with the sequence length: Nemotron 3.5.1 Embed 1B on an RX 9060 XT fell below
+++// cosine 0.999995 to the reference for every text above ~2k tokens (worst 0.99975 at 4-8k).
++ template<int DKQ, int ncols> struct mma_tile_sizes {
++     using T_A_KQ  = tile<16,  8, half2, DATA_LAYOUT_I_MAJOR>;           // row-major
++     using T_B_KQ  = tile<16,  8, half2, DATA_LAYOUT_I_MAJOR>;           // column-major
++     using T_C_KQ  = tile<16, 16, float, DATA_LAYOUT_I_MAJOR>;           // column-major
++-    using T_A_VKQ = tile<32,  8, half2, DATA_LAYOUT_I_MAJOR>;           // row-major
+++    using T_A_VKQ = tile<16,  8, half2, DATA_LAYOUT_I_MAJOR>;           // row-major
++     using T_B_VKQ = tile<16,  8, half2, DATA_LAYOUT_I_MAJOR>;           // column-major
++-    using T_C_VKQ = tile<16, 16, half2, DATA_LAYOUT_I_MAJOR_SCRAMBLED>; // column-major
+++    using T_C_VKQ = tile<16, 16, float, DATA_LAYOUT_I_MAJOR>;           // column-major
++ };
++ template<int ncols> struct mma_tile_sizes<80, ncols> {
++     using T_A_KQ  = tile<16,  8, half2>; // row-major
++@@ -1244,7 +1249,8 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
++ #elif defined(AMD_MFMA_AVAILABLE)
++     T_C_VKQ VKQ_C[                                      DVp/T_C_VKQ::J];
++ #elif defined(AMD_WMMA_AVAILABLE)
++-    T_C_VKQ VKQ_C[                                      DVp/(2*T_C_VKQ::J)];
+++    // Louise 1062: a float C holds one value per J column, a half2 C two.
+++    T_C_VKQ VKQ_C[std::is_same_v<decltype(T_C_VKQ::x), float[T_C_VKQ::ne]> ? DVp/T_C_VKQ::J : DVp/(2*T_C_VKQ::J)];
++ #else // Volta
++     T_C_VKQ VKQ_C[                                      DVp/(2*T_C_VKQ::J)];
++ #endif // defined(TURING_MMA_AVAILABLE)
+-- 
+2.55.0.windows.5
+

@@ -53,6 +53,7 @@ import threading
 import time
 from collections.abc import Callable, Hashable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -339,7 +340,14 @@ class Pass:
     def __init__(self, *, question: Callable[[], bool], stop: Callable[[], bool],
                  say: Callable[[str, str | None], None], sched: Any = None,
                  resolve: Callable[[Producer], str] | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 door: Callable[[str], Any] | None = None,
+                 runs: Callable[[str], bool] | None = None) -> None:
+        #: `door(name)`: a context yielding whether the node runs collection
+        #: `name` now, its turn registered for the time of it; `runs(name)`:
+        #: the same question, asked between the units of a turn. None: a pass
+        #: with no node around it (a test, a command) runs every producer
+        self.door, self.runs = door, runs
         if sched is None:
             from app import sched as sched_mod
             sched = sched_mod.scheduler()
@@ -356,6 +364,13 @@ class Pass:
         self._backoff: dict[str, float] = {}
         #: the last turn of each flow, for the worker's log and the report
         self.last: dict[str, TurnResult] = {}
+
+    def _stop_of(self, name: str) -> Callable[[], bool]:
+        """A turn's stop: the worker's, or its collection let go (`runs`) — the
+        asks in flight are cancelled and their units put back (`run_turn`)."""
+        if self.runs is None:
+            return self.stop
+        return lambda: bool(self.stop()) or not self.runs(name)
 
     def offer(self, producers: Iterable[Producer]) -> None:
         """The producers the node holds now (the worker's round; no I/O)."""
@@ -407,32 +422,42 @@ class Pass:
             if self.clock() < self._not_before.get(p.name, 0.0):
                 turn.release(idle=True)
                 continue
-            try:
-                why = p.blocked()
-            except Exception as e:                       # noqa: BLE001 — a blocked flow, said
-                why = f"could not tell whether it may run: {type(e).__name__}: {e}"
-            if why:
-                self.say(p.name, why)
-                turn.release(idle=True)
-                continue
-            try:
-                r = run_turn(p, may_continue=turn.may_continue, spent=turn.spent, stop=self.stop,
-                             question=self.question, clock=self.clock)
-            except Exception as e:                       # noqa: BLE001 — a producer's fault defers its flow
-                r = TurnResult(deferred=f"{type(e).__name__}: {e}")
-            self.last[p.name] = r
-            if r.deferred:
-                b = min(self._backoff.get(p.name, DEFER_BACKOFF_S / 2) * 2, DEFER_BACKOFF_MAX_S)
-                self._backoff[p.name] = b
-                self._not_before[p.name] = self.clock() + b
-                self.say(p.name, f"deferred: {r.deferred} (asked again in {b:.0f} s)")
-            elif r.asked:
-                self._backoff.pop(p.name, None)
-                self.say(p.name, None)
-            elif r.idle:
-                self.say(p.name, r.idle)
-            turn.release(idle=bool(r.idle or r.deferred))
-            did = did or bool(r.asked or r.cheap)
+            # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`, the
+            # worker's `door`): registered, THEN asked. The round offered this
+            # producer while the node ran its collection; a pause or a command's
+            # lock since left the pass only at the next offer, and the
+            # retirement waited for nothing of this thread — a reading landed
+            # after the lock went (2026-12-19)
+            with (self.door(p.name) if self.door is not None else nullcontext(True)) as mine:
+                if not mine:
+                    turn.release(idle=True)
+                    continue
+                try:
+                    why = p.blocked()
+                except Exception as e:                       # noqa: BLE001 — a blocked flow, said
+                    why = f"could not tell whether it may run: {type(e).__name__}: {e}"
+                if why:
+                    self.say(p.name, why)
+                    turn.release(idle=True)
+                    continue
+                try:
+                    r = run_turn(p, may_continue=turn.may_continue, spent=turn.spent, stop=self._stop_of(p.name),
+                                 question=self.question, clock=self.clock)
+                except Exception as e:                       # noqa: BLE001 — a producer's fault defers its flow
+                    r = TurnResult(deferred=f"{type(e).__name__}: {e}")
+                self.last[p.name] = r
+                if r.deferred:
+                    b = min(self._backoff.get(p.name, DEFER_BACKOFF_S / 2) * 2, DEFER_BACKOFF_MAX_S)
+                    self._backoff[p.name] = b
+                    self._not_before[p.name] = self.clock() + b
+                    self.say(p.name, f"deferred: {r.deferred} (asked again in {b:.0f} s)")
+                elif r.asked:
+                    self._backoff.pop(p.name, None)
+                    self.say(p.name, None)
+                elif r.idle:
+                    self.say(p.name, r.idle)
+                turn.release(idle=bool(r.idle or r.deferred))
+                did = did or bool(r.asked or r.cheap)
         return did
 
     def run(self, *, sleep: Callable[[float], Any] | None = None) -> None:
