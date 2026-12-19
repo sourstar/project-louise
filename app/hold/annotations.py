@@ -1006,9 +1006,10 @@ def write_held_file(root: Path, codex: Codex, name: str, log=None) -> Path:
     relations, nothing embedded (there is nothing to embed), not shared
     until the operator says so. No `[encoder]`: an annotations collection
     has no space (02 §2.10). Under a re-creation's interim name, the
-    predecessor's display keys (its `title`; recreate.predecessor_display)."""
+    predecessor's display keys (its `title`, and its `hidden = true`;
+    recreate.predecessor_display)."""
     from .deposit import held_file
-    from .recreate import display_lines
+    from .recreate import display_lines, follow_hides
     path = held_file(root, name)
     if path.exists():
         import tomllib
@@ -1020,6 +1021,9 @@ def write_held_file(root: Path, codex: Codex, name: str, log=None) -> Path:
                                f"for its life (07 §7.8)")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
+    # hidden from the readers its predecessor is hidden from by the users tab
+    # (`hide_annotations`, 07 §7.4), before its file exists
+    follow_hides(root, name, codex.collection_id, log)
     tmp.write_text(f'codex = "{codex.collection_id}"\n'
                    + display_lines(root, name, log)
                    + 'slices = "all"\n'

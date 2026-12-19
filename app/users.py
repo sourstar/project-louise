@@ -425,6 +425,79 @@ def hidden_ids(viewer) -> frozenset[str]:
     return frozenset() if got is None else frozenset((*got.hide_collections, *got.hide_annotations))
 
 
+#: the two lists of collection ids a reader's entry holds (07 §7.4, the users tab)
+HIDES = ("hide_collections", "hide_annotations")
+#: how `hides_naming` and `follow` name the entry of the readers with no account
+GUEST_ENTRY = "[guest]"
+
+
+def _followed(listed: tuple[str, ...], ids, beside: bool) -> tuple[str, ...]:
+    out: list[str] = []
+    for x in listed:
+        out += ([x, ids[x]] if beside else [ids[x]]) if x in ids else [x]
+    return tuple(dict.fromkeys(out))
+
+
+def _following(users_: list[User], guest: Guest, ids, beside: bool) -> dict[str, dict[str, tuple[str, ...]]]:
+    """entry -> its hide lists as they become, for the entries that change."""
+    out = {}
+    for entry, row in [*((u.name, u) for u in users_), (GUEST_ENTRY, guest)]:
+        new = {k: _followed(getattr(row, k), ids, beside) for k in HIDES}
+        if any(new[k] != getattr(row, k) for k in HIDES):
+            out[entry] = new
+    return out
+
+
+def hides_naming(ids) -> list[str]:
+    """The entries — an account's name, `[guest]` for the readers with no
+    account — whose hide lists name a collection id of `ids`. Read only. A
+    file that does not read raises (`UserError`): whether it names one is not
+    known, and a verb about to change an id refuses on it."""
+    users_, guest = _load_all()
+    return sorted(entry for entry, row in [*((u.name, u) for u in users_), (GUEST_ENTRY, guest)]
+                  if any(x in ids for k in HIDES for x in getattr(row, k)))
+
+
+def follow(ids, *, beside: bool = False) -> list[str]:
+    """A READER'S HIDES FOLLOW THE COLLECTION THROUGH A CHANGE OF ITS ID
+    (2026-12-19). The users tab hides by collection id (07 §7.4: "so a rename
+    keeps them"), and an id changes under a collection that stays the same to
+    its readers: a layers refit, a weights refit and a pinned run change it in
+    place, a re-creation makes its successor under another. Until this, none of
+    them looked here, and a collection hidden from a reader was shown to them
+    again by the first of those — the lists went on naming an id nothing held.
+
+    `ids`: old id -> new id. Every list naming an old id names the new one AT
+    ITS PLACE, or BESIDE it (`beside`: a re-creation's successor, made while
+    its predecessor is still held — both are hidden until the swap, which
+    leaves the successor's alone). Written through the file's one writer
+    (`_editing`: its lock, a sibling renamed whole), and not at all where no
+    list changes. Repeatable. Returns the entries changed.
+
+    STANDARD NOT ADOPTED, written down: hiding by LOCAL NAME, as the collection
+    file's own `hidden = true` does (it survives every one of these, and a
+    rename moves the file) — it would need no writer here, and costs the tab's
+    "a rename keeps them" unless the rename re-points the lists instead. It
+    pays if a third list of ids appears."""
+    ids = {str(a): str(b) for a, b in dict(ids).items() if a and b and a != b}
+    if not ids or not path().is_file():
+        return []
+    if not _following(*_load_all(), ids, beside):
+        return []
+    token = _GUEST_EDIT.set(True)
+    try:
+        with _editing() as (users_, guest):
+            changes = _following(users_, guest[0], ids, beside)
+            for i, u in enumerate(users_):
+                if u.name in changes:
+                    users_[i] = replace(u, **changes[u.name])
+            if GUEST_ENTRY in changes:
+                guest[0] = replace(guest[0], **changes[GUEST_ENTRY])
+    finally:
+        _GUEST_EDIT.reset(token)
+    return sorted(changes)
+
+
 def default_voice() -> str | None:
     """THE NODE'S DEFAULT VOICE (`[speech] tts_voice`), enabled for every
     reader whatever their row lists (operator, 2026-12-08: "Make HAL the

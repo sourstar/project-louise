@@ -396,16 +396,75 @@ def withheld(collection) -> str | None:
     return withheld_at(root, collection.name) if root is not None else None
 
 
+#: how many marked documents `_ANY_MARKED` reads at most
+MARKED_PROBE = 1_000
+#: is a document of the collection marked indexed WITH CHUNKS? (a document
+#: that cut nothing is marked too, and is in no index: a collection of those
+#: alone holds no group, rightly.) One seek of `idx_documents_scope` (its
+#: first three columns) and at most MARKED_PROBE rows, whatever the
+#: manifest's size
+_ANY_MARKED = ("SELECT 1 FROM (SELECT chunks FROM documents WHERE in_scope=1 AND rdf_done=1 AND fts_done=1 "
+               "LIMIT ?) WHERE chunks>0 LIMIT 1")
+
+
+def marks_without_index(collection) -> str | None:
+    """Why her text leg would answer NOTHING IN SILENCE, or None: her
+    manifest marks documents indexed and the directory her language groups
+    are read from — her own, or the one her placement names — holds not one.
+
+    A MARK IS A CLAIM ABOUT A PLACE: `fts_done=1` says "in the index this
+    collection reads". The marks travel in the manifest; the index is found
+    through `state/text-index.json`. A remake that carries the first without
+    the second (gutenberg-nemo, 2026-12-17: remade through `.next`, a carry
+    from a predecessor that READ her sister's index — her own `index/` held
+    the catalogue and the facets alone, and no placement was written) leaves
+    79,866 documents marked and nothing to search; the search walks the
+    groups that EXIST (`fts.existing_groups`), so it asked none and said
+    nothing, and the index stage, finding every document marked, did
+    nothing either. `fts.get_index` refuses a group somebody NAMES; nobody
+    names a group where there is none.
+
+    Cheap enough for every search: a directory listing, and — only where it
+    lists no group — one index seek and a bounded read (`_ANY_MARKED`). A
+    group missing BESIDE others is not seen here: which groups the marks
+    name is a scan of the documents (`_marked_groups`), a pass's to make,
+    never a search's."""
+    fts_dir = getattr(collection, "fts_dir", None)
+    manifest = getattr(collection, "manifest_path", None)
+    if fts_dir is None or manifest is None:
+        return None
+    at = base(fts_dir)
+    if group_dirs(at) or not Path(manifest).is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=30)
+        try:
+            marked = con.execute(_ANY_MARKED, (MARKED_PROBE,)).fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None                    # a manifest that cannot be read says nothing here: its own refusal
+    if not marked:
+        return None
+    name = getattr(collection, "name", "?")
+    where = "its own index holds" if at == Path(fts_dir) else f"{at.parent.name}/{at.name}, the index it reads, holds"
+    return (f"{name}'s manifest marks documents indexed and {where} no language group — the marks were "
+            f"carried without the index they are of, or without the note of the sister's index it read "
+            f"(state/{PLACEMENT}): nothing is searched by text until the share is formed again or its "
+            f"documents are indexed again")
+
+
 def unread(collection) -> str | None:
     """Why her text leg answers nothing, in words, or None: withheld (the
-    check's reason), or the folder she reads gone — never a silent empty
-    leg (the read of eef52262, 4)."""
+    check's reason), the folder she reads gone, or her marks saying indexed
+    over an index that holds no group (`marks_without_index`) — never a
+    silent empty leg (the read of eef52262, 4)."""
     why = withheld(collection)
     root = _root_of(collection)
     pl = placement(root, collection.name) if root is not None and why is None else None
     if pl is not None and not (root / pl["dir"]).is_dir():
         why = f"{pl['dir']}, the index she reads, is gone: `louise hold collection unshare {collection.name}`"
-    return why
+    return why or marks_without_index(collection)
 
 
 def role(collection) -> Role:
@@ -908,12 +967,24 @@ def _marked_groups(manifest: Path) -> set[str]:
     return {fts.group_for(lang) for lang in langs if (lang or "") != fts.MULTILINGUAL}
 
 
+def same_index_held(c, collections: list) -> list[str]:
+    """The other held collections whose index identity is `c`'s and whose
+    index holds language groups: the sisters whose index `c` could read."""
+    mine = identity(c)
+    if mine is None:
+        return []
+    return sorted(o.name for o in collections
+                  if o.name != c.name and identity(o) == mine and group_dirs(base(o.fts_dir)))
+
+
 def settle(root: Path, collections: list, *, log: Callable[[str], None] = print) -> dict[str, Any]:
     """The worker's boot: NOTHING AUTOMATIC — each placement only CHECKED.
     Her identity still her sister's and her sister held: served. Otherwise
     WITHHELD, the reason written into her placement for every process to
     read (`withheld`) and said; nothing is moved, copied or reset. A group
-    folder an earlier version made is refused in words, never migrated."""
+    folder an earlier version made is refused in words, never migrated. A
+    collection with NO placement whose marks say indexed over an index that
+    holds no group is said too (`marks_without_index`; in `withheld`)."""
     root = Path(root)
     report: dict[str, Any] = {"served": [], "withheld": []}
     earlier = root / EARLIER
@@ -924,6 +995,21 @@ def settle(root: Path, collections: list, *, log: Callable[[str], None] = print)
     by_name = {c.name: c for c in collections}
     for c in collections:
         if placement(root, c.name) is None:
+            # HER OWN INDEX, and her marks say indexed over not one group
+            # (`marks_without_index`): said at every boot, with the held
+            # collection of the same index identity where there is one —
+            # nothing is moved, copied or reset here either
+            try:
+                why = marks_without_index(c)
+                if why:
+                    twins = same_index_held(c, collections)
+                    why += (f"; {', '.join(twins)} hold(s) the same text index (the same index identity)"
+                            if twins else "")
+            except Exception as e:   # noqa: BLE001 — that collection's, said; never the boot's
+                why = f"its index could not be checked against its marks ({type(e).__name__}: {e})"
+            if why:
+                report["withheld"].append((c.name, why))
+                log(f"text index: {c.name}'s text leg answers nothing: {why}")
             continue
         try:
             # HER LOCK while her placement is read and written: a concurrent
@@ -1001,7 +1087,7 @@ def _why(root: Path, c, pl: dict, by_name: dict) -> str | None:
     return None
 
 
-def index_digest(root: Path, name: str) -> dict[str, Any]:
+def index_digest(root: Path, name: str, *, exclude: Iterable[str] = ()) -> dict[str, Any]:
     """`{files, bytes, sha256}` of a collection's text index AS IT IS READ:
     its own `<name>/index` with its language groups taken from where its
     placement says they are — `recreate.tree_digest`'s lines over that view,
@@ -1016,6 +1102,7 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
     groups_at = base(own)
     group_names = {g.name for g in group_dirs(groups_at)}
     files: list[tuple[str, Path]] = []
+    skip = {str(x) for x in exclude}       # relative paths left out on purpose, as `tree_digest`'s
     roots = [(own, lambda rel: rel.split("/", 1)[0] not in group_names)]
     roots.append((groups_at, lambda rel: rel.split("/", 1)[0] in group_names))
     seen: set[str] = set()
@@ -1027,7 +1114,7 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
             for nm in sorted(names):
                 p = Path(b) / nm
                 rel = p.relative_to(top).as_posix()
-                if (not keep(rel) or rel in seen or nm.endswith(LOCK_SUFFIX) or p.is_symlink()
+                if (not keep(rel) or rel in seen or rel in skip or nm.endswith(LOCK_SUFFIX) or p.is_symlink()
                         or not p.is_file()):
                     continue
                 seen.add(rel)
@@ -1048,6 +1135,11 @@ def describe(root: Path, name: str) -> dict[str, Any]:
     pl = placement(root, name)
     rs = readers(root, name)
     if pl is None:
+        from types import SimpleNamespace
+        nothing = marks_without_index(SimpleNamespace(name=name, fts_dir=Path(root) / name / "index",
+                                                      manifest_path=_manifest(Path(root), name)))
+        if nothing:
+            return {"shared": None, "readers": rs, "withheld": nothing, "says": f"NOTHING TO SEARCH: {nothing}"}
         return {"shared": None, "readers": rs,
                 "says": (f"its own, read by {', '.join(rs)}" if rs else
                          "its own (no sister with the same text index on this node)")}

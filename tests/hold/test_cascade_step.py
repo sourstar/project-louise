@@ -33,6 +33,7 @@ def test_a_published_source_snapshot_wakes_her_and_a_whole_pass_settles_it(monke
     monkeypatch.setattr(col, "shard_dir_of", lambda root, name: tmp_path / name / "shard")
     monkeypatch.setattr(cascade, "listing", lambda shard: SimpleNamespace(newest="2026-12"))
     monkeypatch.setattr(cascade, "published", lambda shard, sid: True)
+    (tmp_path / "met-described").mkdir()         # held: her folder is there (`cascade.write_woken`)
     said = []
     cascade_keeper._one_step(tmp_path, "met-described", decl, log=said.append)
     w = cascade.woken(tmp_path, "met-described")

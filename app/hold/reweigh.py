@@ -1097,13 +1097,22 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
                            f"not of the family (its Codex does not read, or names it otherwise)")
     others_to: dict[str, str] = {}
     for o, targets in others.items():
+        # re-keyed, with a new id of its own: a change of its own left half
+        # done there is the same unknown state
+        for busy in rf.other_change_under_way(root, o):
+            refuse(f"{o}, which annotates {', '.join(targets)}: {busy}")
         c = held[o]
         for t in targets:
             m = next(x for x in members if x.name == t)
             c = rf._retargeted(c, m.old.collection_id, m.new.collection_id)
         others_to[o] = c.collection_id
-    listed = rf._quarantine_listed({**swap, **{held[o].collection_id: others_to[o] for o in others}})
+    moved = {**swap, **{held[o].collection_id: others_to[o] for o in others}}
+    listed = rf._quarantine_listed(moved)
     why = rf._quarantine_refusal(listed)
+    if why:
+        refuse(why)
+    # the users tab's hide lists name collection ids (07 §7.4): they follow
+    hides, why = rf._hides_of(moved)
     if why:
         refuse(why)
     per: dict[str, Any] = {}
@@ -1114,10 +1123,8 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
                     rf._recodex_refusal(root, m.name, m.new.collection_id)):
             if why:
                 refuse(why.removesuffix("; nothing was written"))
-        mk = rf.read_marker(root, m.name)
-        if mk is not None and not mk.get("done"):
-            refuse(f"{m.name}: a refit is under way (state/{rf.MARKER}): finish it first")
-        for busy in rf.other_change_under_way(root, m.name):     # a pinned run, a rename: left half done
+        # a refit of the layers, a pinned run, a rename, its target's refit: left half done
+        for busy in rf.other_change_under_way(root, m.name, but="refit-weights"):
             refuse(f"{m.name}: {busy}")
         for why in calibration_refusal(shard, m, proof.was, proof.now, me):
             refuse(why)
@@ -1153,7 +1160,8 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
         }
     return {"proof": proof, "was": proof.was, "now": proof.now, "label": label,
             "order": [m.name for m in members], "members": per, "others": others, "others_to": others_to,
-            "quarantine": listed, "refusals": refusals, "codexes": {m.name: m.new for m in members}}
+            "quarantine": listed, "ids": moved, "hides": hides, "refusals": refusals,
+            "codexes": {m.name: m.new for m in members}}
 
 
 # ---- the run -----------------------------------------------------------------------------
@@ -1234,7 +1242,7 @@ def run(root, was_path, now_path, *, key, now: str, label: str | None = None,
         if m is None:
             m = {"kind": KIND, "was": p["was"], "now": p["now"], "label": label, "order": p["order"],
                  "others": p["others"], "others_to": p["others_to"], "quarantine": p["quarantine"],
-                 "hashes": {}, "done": False,
+                 "ids": p["ids"], "hashes": {}, "done": False,
                  "members": {n: {"from": x["from"], "to": x["to"], "aside": x["aside"], "latest": x["latest"],
                                  "steps": {}} for n, x in p["members"].items()}}
             # THE FIRST WRITE: every member and every other refused at boot from here
@@ -1250,7 +1258,10 @@ def run(root, was_path, now_path, *, key, now: str, label: str | None = None,
         for x in members:
             _member_steps(root, x, m, key=key, now=now, log=log)
         if not m.get("platform"):
-            m["platform"] = {"quarantine": rf._rekey_quarantine(m.get("quarantine"), log)}
+            # `ids`: a journal begun before 2026-12-19 names none — its members' own then
+            ids = m.get("ids") or {x["from"]: x["to"] for x in m["members"].values()}
+            m["platform"] = {"quarantine": rf._rekey_quarantine(m.get("quarantine"), log),
+                             "hides": rf._follow_hides(ids, log, tag="refit-weights")}
             _save(root, m)
         m["done"] = True
         _save(root, m)

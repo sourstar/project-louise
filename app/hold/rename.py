@@ -25,7 +25,9 @@ holds it, so a rename recomputes nothing. What carries it, and moves:
 5. the held file `collections/<old>.toml` → `<new>.toml`, LAST: until then
    the node holds the collection under its old name;
 6. a per-collection pause (`node pause <old>`) moves with it, so a paused
-   collection stays paused under its new name;
+   collection stays paused under its new name — and what the shelf's mover
+   keeps by the name (`state/shelf/<old>.back`, `.said`: owed its way back
+   online, its last word), so one still coming back stays so (2026-12-19);
 7. the fast drive's derived caches (app/derived.py) keyed on a folder under
    anything that moved — wikidata's pack under its dump, pubmed's under its
    containers, a part cache under the SHARD tree — renamed to the new
@@ -66,6 +68,36 @@ def _origin_shared(root: Path, name: str, target: Path) -> list[str]:
         if t is not None and Path(os.path.normpath(t)) == Path(os.path.normpath(target)):
             out.append(d.name)
     return out
+
+
+def cut_short_from(root: Path, name: str) -> str | None:
+    """The name a rename CUT SHORT was moving the folder now at `name` from,
+    by the plan still lying in it — or None. A collection is found by its
+    folder, so once the folder has moved a caller that looks it up finds it
+    under the new name with the rest of the rename not done: the manifest's
+    paths, the pause, the collection file. Whoever began that rename finishes
+    it: `rename(root, <this>, name)`."""
+    marker = Path(root) / name / "state" / MARKER
+    try:
+        m = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return m.get("from") if isinstance(m, dict) and m.get("to") == name and m.get("from") != name else None
+
+
+def moved_away(root: Path, name: str) -> str | None:
+    """The name a rename CUT SHORT moved `name`'s folder to — the folder now
+    there says so (`cut_short_from`) — or None. Until that rename is run
+    again the collection is half under each name: its folder under the new
+    one, its collection file (moved last), its pause and what else is kept
+    by the name still under the old."""
+    try:
+        for d in sorted(Path(root).iterdir()):
+            if d.name != name and d.is_dir() and cut_short_from(root, d.name) == name:
+                return d.name
+    except OSError:
+        pass
+    return None
 
 
 def plan(root: Path, old: str, new: str) -> dict[str, Any]:
@@ -298,6 +330,17 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     from app import node_state
     root = Path(root)
     if (root / old).is_dir():
+        # ANOTHER CHANGE LEFT HALF DONE (`refit.other_change_under_way`): a
+        # refit's journal names the annotations collections it re-targets BY
+        # NAME, and a pinned run's lies in the folder. Renamed between a
+        # stopped refit and its rerun (measured 2026-12-19), the annotations
+        # collection left the rerun ending rc 2 ("No such file …
+        # shard/codex.json") and was itself refused at every boot, for a
+        # refit nobody could finish. Its own plan is its to resume
+        from . import refit
+        for busy in refit.other_change_under_way(root, old, but="rename"):
+            raise CodexError(f"rename {old}: {busy}. Two changes at once are each other's unknown state: "
+                             f"nothing was changed")
         # what another collection reads where it lies, by a path under this
         # directory, is not moved from under it (never a hard link:
         # operator, 2026-11-27): its text index, its origin directory
@@ -313,6 +356,20 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
             raise CodexError(f"rename {old}: {', '.join(heirs)} reads its origin directory where it "
                              f"lies (a re-creation's link); forget {old} first — its forget hands the "
                              f"directory over — or rename them after; nothing was changed")
+        # ANOTHER COLLECTION'S MANIFEST STORES PATHS UNDER THIS DIRECTORY (a
+        # carry's, a re-creation's successor: it reads its corpus through this
+        # collection's own link). Step 3 rewrites THIS collection's stored
+        # paths and nobody else's, so the rename would leave theirs naming
+        # nothing. The forget refuses for the same reason, with the same
+        # repair (`forget.read_through`, 2026-11-15); the rename never asked.
+        from .forget import read_through
+        through = read_through(root, old)
+        if through:
+            raise CodexError(
+                f"rename {old}: " + ", ".join(sorted(through)) + f" still read their corpus through "
+                f"{root / old}/ (their manifests store paths under it); renaming it would leave those "
+                f"paths naming nothing. Nothing was changed. First, for each: "
+                + "; ".join(f"`louise dev carry {old} {r} --share-origin --yes`" for r in sorted(through)))
     moves = plan(root, old, new)
     if dry_run:
         return {**moves, "caches": [[str(a), str(b)] for a, b in _cache_moves(moves)], "dry_run": True}
@@ -354,6 +411,20 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
         node_state.set_frozen(new, True, by=f"rename {old} -> {new}")
         node_state.set_frozen(old, False, by=f"rename {old} -> {new}")
     done["frozen"] = frozen
+    # 4a'. what the worker's mover keeps by the name (app/shelf_mover.py): a
+    # collection owed its way back online stays owed it under its new name
+    from app import shelf_mover
+    done["shelf"] = shelf_mover.renamed(root, old, new)
+    # 4a2. the publisher's record of its last pass (`publish:<name>` in
+    # node.sqlite): the collection's, under its new name. `dev pin-run` asks
+    # it BY NAME to refuse a collection this node published — left behind,
+    # the renamed one read as never published
+    done["publisher"] = node_state.move_publisher_record(old, new)
+    # 4a3. a fetch trial's outcome, keyed on the manifest's PATH
+    # (`fetch_trial:<path>`): under the new path, or a trial a refusal ended
+    # is tried again on the origin
+    done["fetch_trial"] = node_state.move_fetch_trial(base / "state" / "manifest.sqlite",
+                                                      dest / "state" / "manifest.sqlite")
     # 4b. the derived caches keyed on what moved
     # (a cache already at both keys is left: nothing moved over another, and
     # a cache is re-creatable, so it never stops the rename half-way)
