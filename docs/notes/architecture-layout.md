@@ -2221,10 +2221,27 @@ hours before it found — two things of mine, both said to the operator:
   without two changes the operator holds back (the listing windows, the
   describer's slots: 19 files); München's deploy tree is `layout` with
   the same two taken out. The files did not move, so the change applies —
-  and the layout's tables name what is in them. The whole suite is run
-  again ON that tree, with the image's compiled parts built as the image
-  builds them, before the word "confirmed" goes to München; its numbers
-  are in the commit after this one.
+  and the layout's tables name what is in them. The whole suite was run
+  again ON that tree (München's candidate 1ecaa80; its recipe gives the
+  same tree here), with the image's compiled parts built as the image
+  builds them: 18,210 passed, 42 skipped, 2 failed. One is the child's
+  20 s timeout under load, 12 passed alone. The other is the layout's:
+  `WAITS`, the list of every wait written without a bound, exact both
+  ways, named three waits of the two held-back changes — "named in WAITS
+  and no longer written". A list that is exact cannot be true of two
+  trees: the live line has its own, one commit on München's candidate
+  (`layout-live-line` 150e4cb4, three lines of tests/test_stage_rules.py,
+  no code), which goes back when the two changes are released. Every
+  other table holds on the live line as it is. On that exact tree: 1,623
+  passed of the layout's, the tables', the movers' and the held-back
+  files' tests, the command with nothing installed, the three container
+  commands, and the deploy scripts' 200 source checks, none failing.
+  "Confirmed" went to München for that tree and no other, 20:40 UTC.
+- *What this says about the rule lists.* A list pinned both ways is the
+  right check on `main` and a recipe's trap on a line that leaves changes
+  out: whoever builds such a line runs the rule tests on it, and the
+  hunk belongs to the change held back. Written here so the next
+  held-back change does not find it again.
 - *What the suite cannot see, looked at for the first time:* the node's
   three container commands start by the names the node says and stop as
   07 §7.7 says (`python -m app.worker_guard` and under it `python -m
