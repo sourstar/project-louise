@@ -253,6 +253,6 @@ def test_only_the_p2p_paths_ask_local_export_import_and_shelving_stay_open():
                     and "from ..share import precision" in py.read_text(encoding="utf-8")
                     or "from app.share import precision" in py.read_text(encoding="utf-8"))
     assert askers == ["app/engines/collection_file.py", "app/engines/collections.py",
-                      "app/node/collection_card.py", "app/node/worker.py",
+                      "app/node/collection_card.py", "app/node/worker_publish.py",
                       "app/share/accept.py", "app/share/fetch.py", "app/share/gossip.py",
                       "app/share/messages.py", "app/share/seeder.py"]

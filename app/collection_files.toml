@@ -460,7 +460,7 @@ id_change_why = "an update of the Codex replaced that had done nothing (step `du
 [[file]]
 path = "state/update.mem.log"
 what = "the memory an update's child used, for the worker's cap"
-writer = "node.worker"
+writer = "node.worker_maintain"
 kind = "log"
 names = []
 

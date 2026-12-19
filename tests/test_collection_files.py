@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from app.store import collection_files as cf
+from tools import stages
 
 APP = Path(cf.__file__).parents[1]
 ROOT = APP.parent
@@ -189,17 +190,36 @@ def test_the_places_that_join_a_collection_s_folder_by_hand_only_go_down():
     refuses a path with no row. The joins written before it are a debt: the
     two numbers are lowered as the verbs come onto the table (stage 4) and
     never raised."""
-    places, modules = 0, 0
+    places, modules = 0, set()
     for py in sorted(APP.rglob("*.py")):
         if py.name == "collection_files.py":
             continue                       # its examples
         n = len(_BY_HAND.findall(_THROUGH_THE_TABLE.sub("", py.read_text(encoding="utf-8"))))
-        places, modules = places + n, modules + bool(n)
-    assert places <= PLACES_BY_HAND and modules <= MODULES_BY_HAND, (
-        f"{places} places in {modules} modules join a collection's folder by hand "
+        places += n
+        if n:
+            modules.add(_one_worker(py))
+    assert places <= PLACES_BY_HAND and len(modules) <= MODULES_BY_HAND, (
+        f"{places} places in {len(modules)} modules join a collection's folder by hand "
         f"({PLACES_BY_HAND} in {MODULES_BY_HAND} allowed): name the file with collection_files.at()")
-    assert (places, modules) == (PLACES_BY_HAND, MODULES_BY_HAND), (
-        f"fewer now ({places} in {modules}): lower PLACES_BY_HAND and MODULES_BY_HAND to hold the gain")
+    assert (places, len(modules)) == (PLACES_BY_HAND, MODULES_BY_HAND), (
+        f"fewer now ({places} in {len(modules)}): lower PLACES_BY_HAND and MODULES_BY_HAND to hold the gain")
+
+
+def _one_worker(py: Path) -> str:
+    """The worker's module was divided into its parts by script (stage 6c,
+    2026-12-19), and its six joins lie in two of them: the worker is counted
+    as the one module it was, or a move that changed no join would have
+    raised a number that only goes down."""
+    dotted = ".".join(py.relative_to(APP).with_suffix("").parts)
+    return stages.WORKER if dotted in stages.worker_modules() else dotted
+
+
+def test_the_worker_s_parts_are_one_module_of_that_count():
+    parts = stages.worker_modules()
+    assert len(parts) > 10 and stages.WORKER in parts
+    assert {_one_worker(APP / (m.replace(".", "/") + ".py")) for m in parts} == {stages.WORKER}
+    assert _one_worker(APP / "node" / "worker_guard.py") == "node.worker_guard"
+    assert _one_worker(APP / "hold" / "step.py") == "hold.step"
 
 
 def test_new_code_names_a_file_through_the_table(tmp_path):
