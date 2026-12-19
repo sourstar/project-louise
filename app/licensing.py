@@ -184,13 +184,12 @@ def state_on_disk(root, name: str, codex) -> str:
     values, counts and edges of a collection whose terms nobody had
     acknowledged, and a peer copy the loader refused gave its plates."""
     from types import SimpleNamespace
-    from . import collections as collections_mod
+    from . import collection_files as cf, collections as collections_mod
     try:
-        home = Path(root) / name
-        ack = collections_mod._codex_ack(codex, home / "state")
+        manifest = cf.at(Path(root) / name, "state/manifest.sqlite")      # named through the files table
+        ack = collections_mod._codex_ack(codex, manifest.parent)
         return state_for(SimpleNamespace(name=name, codex=codex, license_ack=ack,
-                                         plugin=getattr(codex, "plugin", None),
-                                         manifest_path=home / "state" / "manifest.sqlite"))
+                                         plugin=getattr(codex, "plugin", None), manifest_path=manifest))
     except Exception:   # noqa: BLE001 — what cannot be judged is not used
         return MISSING
 
