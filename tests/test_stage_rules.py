@@ -15,6 +15,7 @@ app/ where the rule is about every wait and every thread. They read the files
   a runner learns of the stop in its loop      here
   a stage that makes no progress is said       here (and tests/test_stage_progress.py)
   no wait without a bound                      here
+  what keeps a verb clear of a runner          here (and the net in tests/conftest.py)
   the cores are counted in one place           here
 
 WHAT THESE DO NOT TEST, and nothing static can: that a pass over a corpus
@@ -382,3 +383,147 @@ def test_the_cores_of_the_machine_are_read_through_config_available_cpus():
                 asking[module] += 1
     assert dict(asking) == {"config": 1}, \
         "os.cpu_count() counts the host's cores, not the ones this process may use: config.available_cpus()"
+
+
+# ---- what keeps a verb clear of a runner (stage 6a; 07 §7.7) -------------------
+#
+# A rename, a forget, a carry holds the collection's write lock. The lock
+# means something only for a writer that asks it: on 2026-12-19 about ten
+# threads of the worker wrote a collection's folder and asked nothing — the
+# maintainers, the publisher, the settling of runs, the jobs, the claim
+# index, the seeder — each found by an incident or by reading, one at a
+# time. The column `clear` of a runner's row names what keeps a verb clear
+# of it, and these hold each word to the code.
+
+#: the call a kind's function makes, as written in the code
+DOOR_CALLS = {
+    "holder": {"lock_mod.take", "at_work.took"},
+    "unit": {"at_work.unit"},
+    "working": {"at_work.working"},
+    "writing": {"at_work.writing", "at_work.may_write", "_door"},
+    "lock": {"lock_mod.take", "lock_mod.take_waiting"},
+    "follows": {"db.keep_open", "db.stale"},
+}
+KINDS = {*DOOR_CALLS, "joined", "child", "maker", "none", "open"}
+#: the kinds under which a runner may write a collection's folder
+WRITES_UNDER = {"holder", "joined", "unit", "working", "writing", "lock", "child", "maker"}
+#: what opens a collection for writing: a runner that reaches one of these says under what
+OPENS = {"db:connect", "hold.lock:take"}
+
+#: THE DEBT, WHICH ONLY GOES DOWN: the runners that write a collection's
+#: folder with nothing that keeps a verb clear of them
+OPEN_TODAY = 0
+
+
+def _clear(runner: dict) -> list[tuple[str, str, str]]:
+    out = []
+    for entry in runner["clear"]:
+        kind, _, rest = entry.partition(" ")
+        spec, _, more = rest.partition(" ")
+        out.append((kind, spec, more))
+    return out
+
+
+@pytest.mark.parametrize("runner", RUNNERS, ids=lambda r: r["name"])
+def test_a_runner_says_what_it_writes_and_what_keeps_a_verb_clear_of_it(runner):
+    assert runner.get("writes", "").strip(), "what it writes under a collection's folder, or \"nothing …\""
+    entries = _clear(runner)
+    assert entries, "what keeps a verb clear of it"
+    for kind, spec, _ in entries:
+        assert kind in KINDS, f"{kind!r} is not a kind app/stages.toml names"
+        assert (spec == "") == (kind in ("none", "open")), f"{kind} {spec!r}: a function, but for none and open"
+    kinds = {k for k, _, _ in entries}
+    if "none" in kinds:
+        assert kinds == {"none"} and runner["writes"].startswith("nothing"), "none stands alone"
+    if runner["writes"].startswith("nothing"):
+        assert not kinds & WRITES_UNDER, "it writes nothing, and names what it writes under"
+    else:
+        assert kinds & (WRITES_UNDER | {"open"}), "it writes, under nothing named"
+
+
+@pytest.mark.parametrize("runner", RUNNERS, ids=lambda r: r["name"])
+def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(runner):
+    reached = None
+    for kind, spec, more in _clear(runner):
+        if kind in ("none", "open"):
+            continue
+        fn = stages.function(spec)                      # it exists
+        written = stages.dotted_calls(fn)
+        if kind in DOOR_CALLS:
+            assert written & DOOR_CALLS[kind], \
+                f"{spec} is named as {runner['name']}'s {kind} and calls none of {sorted(DOOR_CALLS[kind])}"
+        elif kind == "joined":
+            source = ast.get_source_segment(stages.source_of(spec.partition(":")[0]), fn) or ""
+            assert re.search(rf"\b{re.escape(more)}\b", source) and ".join(" in source, \
+                f"{spec} does not wait for the thread it reads from {more}"
+            started = _worker_threads()[runner["name"]]
+            assert more in (ast.get_source_segment(stages.source_of("worker"),
+                                                   stages.function(f"worker:{started.within.split('.')[0]}")) or ""), \
+                f"{runner['name']} is not kept in {more} where it is started ({started.within})"
+            continue
+        elif kind == "child":
+            assert any(c.rsplit(".", 1)[-1] == "Popen" for c in written), f"{spec} starts no child process"
+        if more == "handed":
+            # the door is given to the runner where it is made: the runner calls what it was given
+            own = stages.reach(runner["runs"], depth=3)
+            assert any("self.door" in stages.dotted_calls(stages._defs(k.partition(":")[0])[k.partition(":")[2]])
+                       for k in own), f"{runner['name']} is handed a door by {spec} and calls none"
+            continue
+        if reached is None:
+            reached = stages.reach(runner["runs"], depth=6)
+        assert spec in reached, f"{spec} is not reached from {runner['runs']} (a static reading: " \
+                                f"name the function that is)"
+
+
+@pytest.mark.parametrize("runner", [r for r in RUNNERS if not {k for k, _, _ in _clear(r)} & WRITES_UNDER],
+                         ids=lambda r: r["name"])
+def test_a_runner_that_names_nothing_to_write_under_opens_no_collection(runner):
+    """`none`, and a reader that only `follows`: its code reaches no opening
+    of a manifest for writing and takes no lock — or, a reader, it opens one
+    and makes none (`db.connect(make=False)`)."""
+    reached = stages.reach(runner["runs"], depth=4)
+    opened = OPENS & set(reached)
+    if {k for k, _, _ in _clear(runner)} == {"follows"}:
+        fn = stages.function(runner["runs"])
+        connects = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and stages.dotted(n.func) == "db.connect"]
+        assert connects and all(any(k.arg == "make" and isinstance(k.value, ast.Constant) and k.value.value is False
+                                    for k in c.keywords) for c in connects), \
+            f"{runner['name']} reads: every connection it opens is `db.connect(…, make=False)`"
+        opened -= {"db:connect"}
+    assert not opened, f"{runner['name']} says it writes nothing under a collection's folder and reaches " \
+                       f"{sorted(opened)} (from {[reached[o] for o in sorted(opened)]})"
+
+
+def test_the_runners_nothing_keeps_a_verb_clear_of_only_go_down():
+    open_now = [r["name"] for r in RUNNERS if any(k == "open" for k, _, _ in _clear(r))]
+    assert len(open_now) <= OPEN_TODAY, f"a runner was added to the debt: {open_now}"
+    assert len(open_now) == OPEN_TODAY, f"the debt went down to {len(open_now)}: lower OPEN_TODAY"
+
+
+def test_the_reach_follows_a_call_through_a_module_s_name_and_through_self():
+    """The reading the rules above stand on, held to three chains of the
+    code as it is: through an imported module's name, through a function
+    imported by name, through `self`."""
+    worker = stages.reach("worker:_stats_publisher", depth=4)
+    assert worker.get("share.seeder:sync") == "worker:_stats_publisher"
+    assert "share.seeder:_door" in worker and "at_work:may_write" in worker
+    assert "hold.model_pass:run_turn" in stages.reach("hold.model_pass:Pass.run", depth=2)
+    assert "scheduled_checks:run_one" in stages.reach("scheduled_checks:loop", depth=4), "handed to a call by name"
+    assert "hold.update:run_child" in stages.reach("worker:_update_keeper", depth=4), "named without being called"
+    assert not OPENS & set(stages.reach("worker:_watch_stop_request", depth=4))
+
+
+def test_the_net_tells_a_husk_from_a_collection_made_again(tmp_path):
+    """tests/conftest.py `husks_left`: of the folders a forget or a rename
+    took away, one that is there again with a `state/` and no Codex is what
+    a writer left behind the verb; one a maker made again is not; one that
+    stayed gone is not."""
+    from tests.conftest import husks_left
+    root = tmp_path / "collections"
+    (root / "husk" / "state" / "share").mkdir(parents=True)
+    (root / "husk" / "state" / "lock").write_text("{}")
+    (root / "made-again" / "shard").mkdir(parents=True)
+    (root / "made-again" / "shard" / "codex.json").write_text("{}")
+    (root / "made-again" / "state").mkdir()
+    assert husks_left([root / "husk", root / "made-again", root / "gone", root / "husk"]) == {
+        str(root / "husk"): ["state/lock"]}

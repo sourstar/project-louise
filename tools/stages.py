@@ -244,6 +244,123 @@ def calls(fn: ast.AST) -> set[str]:
     return out
 
 
+# ---- what a runner's code reaches (stage 6a: tests/test_stage_rules.py) --------
+#
+# A static approximation, on purpose: a function is reached where it is
+# called by a plain name, through an imported module's name or through
+# `self`, where a module's function is named without being called
+# (`run = run or update.run_child`), and where it is handed to a call by its
+# name (`partial(run_one, …)`, `Thread(target=f)`). A call through a table
+# of functions or a callback handed in from elsewhere is not followed. It
+# is used two ways: a DOOR a row names must be reached (a miss fails the
+# test, and the row then names the hop that is reached), and a row that says
+# it writes nothing must reach no opening of a manifest. What is not followed
+# is not vouched for: the row's other half is the net in tests/conftest.py,
+# which looks at what a test left on disk.
+
+def dotted(node: ast.AST) -> str:
+    """`a.b.c` as written, "" for anything that is not a dotted name."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = dotted(node.value)
+        return f"{base}.{node.attr}" if base else ""
+    return ""
+
+
+def dotted_calls(fn: ast.AST) -> set[str]:
+    """Every call of a function's body as written: `at_work.unit`, `_door`."""
+    return {d for n in ast.walk(fn) if isinstance(n, ast.Call) and (d := dotted(n.func))}
+
+
+@lru_cache(maxsize=None)
+def _defs(module: str, package_dir: Path = APP) -> dict[str, ast.AST]:
+    """Every function of a module by its bare name — a method too; the first of a name wins."""
+    out: dict[str, ast.AST] = {}
+    for node in ast.walk(tree_of(module, package_dir)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.setdefault(node.name, node)
+    return out
+
+
+def _is_module(module: str, package_dir: Path) -> bool:
+    base = package_dir.joinpath(*module.split("."))
+    return base.with_suffix(".py").exists() or (base / "__init__.py").exists()
+
+
+@lru_cache(maxsize=None)
+def _aliases(module: str, package_dir: Path = APP) -> dict[str, tuple[str, str]]:
+    """What each imported name of a module stands for, wherever the import is
+    written (top of the file or inside a function): name -> (module under
+    app/, "") for a module, (module, function) for a function of one."""
+    package = module.split(".")[:-1]
+    out: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(tree_of(module, package_dir)):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.startswith("app.") and a.asname:
+                    out[a.asname] = (a.name[4:], "")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[:len(package) - (node.level - 1)] + (node.module.split(".") if node.module else [])
+            elif node.module == "app" or (node.module or "").startswith("app."):
+                base = node.module.split(".")[1:]
+            else:
+                continue
+            for a in node.names:
+                as_module = ".".join([*base, a.name])
+                if _is_module(as_module, package_dir):
+                    out[a.asname or a.name] = (as_module, "")
+                elif base and _is_module(".".join(base), package_dir):
+                    out[a.asname or a.name] = (".".join(base), a.name)
+    return out
+
+
+def reach(spec: str, depth: int = 4, package_dir: Path = APP) -> dict[str, str]:
+    """The functions of app/ a runner's function reaches within `depth` calls,
+    each with the one it was reached from: {"share.seeder:sync": "worker:_stats_publisher"}."""
+    module, _, qual = spec.partition(":")
+    start = (module, qual.split(".")[-1])
+    out: dict[str, str] = {}
+    todo = [(start, 0, "")]
+    while todo:
+        (mod, name), d, via = todo.pop()
+        key = f"{mod}:{name}"
+        if key in out:
+            continue
+        fn = function(spec, package_dir) if (mod, name) == start else _defs(mod, package_dir).get(name)
+        if fn is None:
+            continue
+        out[key] = via
+        if d >= depth:
+            continue
+        aliases, here = _aliases(mod, package_dir), _defs(mod, package_dir)
+        # every call, and every `module.function` named without being called
+        # (a bare name is followed only where it is called: a local variable
+        # often has a function's name)
+        named = dotted_calls(fn) | {text for n in ast.walk(fn) if isinstance(n, ast.Attribute)
+                                    for text in (dotted(n),) if text.count(".") == 1}
+        # ...and a function handed to a call by its name: `partial(run_one, …)`, `Thread(target=f)`
+        local = {a.arg for a in ast.walk(fn) if isinstance(a, ast.arg)} | {
+            n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        named |= {v.id for n in ast.walk(fn) if isinstance(n, ast.Call)
+                  for v in [*n.args, *(k.value for k in n.keywords)]
+                  if isinstance(v, ast.Name) and v.id not in local}
+        for name_ in named:
+            head, _, rest = name_.partition(".")
+            if not rest:
+                if head in here:
+                    todo.append(((mod, head), d + 1, key))
+                elif head in aliases and aliases[head][1]:
+                    todo.append((aliases[head], d + 1, key))
+            elif "." not in rest:
+                if head == "self" and rest in here:
+                    todo.append(((mod, rest), d + 1, key))
+                elif head in aliases and not aliases[head][1]:
+                    todo.append(((aliases[head][0], rest), d + 1, key))
+    return out
+
+
 def stop_in_loop(fn: ast.FunctionDef) -> str:
     """How the loops of a runner learn of a stop:
 
