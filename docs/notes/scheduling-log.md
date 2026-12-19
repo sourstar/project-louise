@@ -4517,3 +4517,49 @@ head of the candidates, another peer's parts included, after this peer's own.
 Spec amendment named: 04 §4.5's "left to it" now reads "left to it unless
 this peer would otherwise wait" (operator, 2026-12-18). **After**: to
 measure with the GPU busy share and chunks/h.
+
+## 2026-12-18 — a question's history fetch and a deposit's sources end at their collection's retirement, and are waited for (fetchers-heed-retirement)
+
+**What changed.** No stage, batch, pool or order. Two more of the node's
+own fetchers END for a collection that leaves, and the retirement waits for
+three instead of one:
+- HISTORY ON REQUEST (`ask/history.fetch`, `serve`, `_log`). It read the
+  worker's stop alone. The worker now hands each request one stop per
+  collection (`worker._history_stop`: the process's, the node's mode, the
+  collection's own pause, its retirement — not its freeze, not
+  `acquire_enabled`, which stay a rule nobody wrote), asked before each
+  version, before the log line and before the registration.
+- A DEPOSIT'S SOURCES (`hold/sources.held`): before each source, whether the
+  collection is still held (`collections.by_name`).
+- THE RETIREMENT'S WAIT (`worker.retire_collection`) is for everything
+  registered in `app/at_work.py` — the intake's unit, a question's version,
+  a source's refresh — once, inside its own 60 s, and it names what is still
+  at work. Each registers its unit BEFORE it asks its stop.
+- THE INTAKE's fetching units ask once at work (`transport.unit`); its
+  withdrawal and expiry steps are not begun for a collection paused or
+  retired meanwhile (`transport.left`), and still are for a frozen one.
+
+**Cost, measured** (this container): a unit registered and released 1.44 µs,
+the retirement's wait 0.51 µs with nothing at work, `at_work.at` 0.46 µs.
+A question's version costs one registration and five events more. A due
+source costs one `collections.by_name` more — the call its own write
+(`deposit._collection`) already makes once: 7.8 µs here with no collection
+held, NOT MEASURED on the node's list. THE ONE WAIT THAT IS NEW: a
+collection paused while one of its sources is being refreshed holds the
+round loop until that source ends, inside the retirement's 60 s as its own
+threads always did — before, nothing waited and the refresh landed after
+the pause had answered.
+
+**Scenario owed with the AFTER.** A deposit with due sources, or EUR-Lex
+with a history question in flight, and a pause or a forget of it.
+
+**AFTER owed** (München, at the first such pause or forget): no
+`[warn:sources] <c>: <url>: DepositError: no collection … is held` after a
+forget, and `[info:sources] <c>: no longer held here` once instead; a
+question's answer naming `refused … was paused or retired on this node` for
+the versions not fetched; no `<root>/<c>/` standing after a forget; `node
+pause <c>` answering as fast as before unless a source's refresh or a
+version is in flight, then within that unit (a version: 20 s at most), and
+`[warn:worker] <c>: … is still in a unit after the retirement's bound`
+only for a source's refresh longer than the bound (a clone).
+

@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import json
 import shutil
-import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from app import at_work
 from app.acquire.spec import TransferAborted as AcquireAborted, TransportError
 from app.hold import collection as col, shard as shard_mod
 from app.share import holdings, members as mem, peers, seeder
@@ -539,31 +539,23 @@ def wants_fetching(collection) -> bool:
 
 
 #: the collections the intake is writing into just now (a member being
-#: fetched, a bundle taken in, a withdrawal applied), counted: `working`
-_at_work: dict[str, int] = {}
-_at_work_cv = threading.Condition()
+#: fetched, a bundle taken in, a withdrawal applied): units of app/at_work.py,
+#: the registry a reader's history fetch and a deposit's sources share
+INTAKE = "its intake from peers"
+_at_work = at_work._at_work
 
 
 @contextmanager
 def working(name: str) -> Iterator[None]:
     """The intake writes into `name` for as long as this is held: a
     collection's retirement waits for it (`wait_out`)."""
-    with _at_work_cv:
-        _at_work[name] = _at_work.get(name, 0) + 1
-    try:
+    with at_work.working(name, INTAKE):
         yield
-    finally:
-        with _at_work_cv:
-            left = _at_work.get(name, 1) - 1
-            if left > 0:
-                _at_work[name] = left
-            else:
-                _at_work.pop(name, None)
-            _at_work_cv.notify_all()
 
 
 def wait_out(name: str, timeout: float) -> bool:
-    """True once the intake writes nothing into `name`; False at the bound.
+    """True once nothing writes into `name` from outside its own threads;
+    False at the bound (app/at_work.py).
 
     A COLLECTION'S PAUSE WAITS FOR ITS UNIT HERE TOO (07 §7.3: "until the
     worker has let go of the collection's write lock, at the end of its
@@ -573,8 +565,33 @@ def wait_out(name: str, timeout: float) -> bool:
     into the vectors a `hold` command then took for itself (the kind of
     2026-10-20: twelve bundles taken into a paused, emptied collection).
     Its stop ends it at the unit (`stop_of`); this is the wait for that."""
-    with _at_work_cv:
-        return _at_work_cv.wait_for(lambda: name not in _at_work, timeout=max(0.0, timeout))
+    return at_work.wait_out(name, timeout)
+
+
+@contextmanager
+def unit(stop, stop_for, name: str) -> Iterator[bool]:
+    """A UNIT OF THE INTAKE THAT TAKES SOMETHING IN, for `name`: at work for
+    as long as this is held, and — asked once it IS at work — whether the
+    collection is still switched on. ENTER, THEN ASK (app/at_work.py): the
+    retirement sets the stop and then waits; a unit that asked first and
+    went to work after began behind the wait's back."""
+    with working(name):
+        yield not switched_off(stop, stop_for, name)
+
+
+def left(stop_for, name: str) -> bool:
+    """`name` is LEAVING the node's hands — paused on its own, or retired —
+    by the worker's word (`worker._intake_stop(name).leaves`). A FREEZE is
+    not this: a frozen collection still applies its producers' withdrawals
+    and its deprecated copies' expiry (docs/notes/collection-freeze.md §1),
+    which a collection being paused or forgotten must not begin."""
+    if stop_for is None:
+        return False
+    try:
+        leaves = getattr(stop_for(name), "leaves", None)
+        return leaves is not None and bool(leaves.is_set())
+    except Exception:   # noqa: BLE001 — unasked: as before this was read
+        return False
 
 
 def stop_of(stop, stop_for, name: str):
@@ -696,7 +713,9 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
         except Exception:   # noqa: BLE001 — the account is a courtesy
             pass
         mine = stop_of(stop, stop_for, c.name)
-        with working(c.name):
+        with unit(stop, stop_for, c.name) as on:
+            if not on:
+                continue                    # switched off since it was asked above: nothing begun
             got = fetch_members(root, c.name, c.codex, slices=c.slices, kinds=c.kinds,
                                 ack_missing=ack_missing, session=session_factory(), con=con,
                                 hints=hints, stop=mine, log=log, now=now,
@@ -727,7 +746,8 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
             # copy otherwise sat in quarantine until someone typed `hold
             # check` (Perugia, gutenberg-book-editions, 2.5 h)
             with working(c.name):
-                _attest_landed(root, c, snap, landed, log=log)
+                if not left(stop_for, c.name):      # paused or retired meanwhile: `hold check` attests it
+                    _attest_landed(root, c, snap, landed, log=log)
         if on_promoted is not None and landed:
             # 9f: a fetched collection reads its shards (app/plugins/shard.py),
             # and the shards that just landed wait for no six-hour interval
