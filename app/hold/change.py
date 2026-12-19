@@ -35,8 +35,22 @@ say — whether an acknowledgement's terms are still the Codex's, whose key
 signed a settings file, which attestation is signed again — stays in the
 verb, and may only REFUSE where the table says to act, never act otherwise.
 
+THE SPACE IS AN IDENTITY TOO. A change of the layers or of the weights gives
+another SPACE, and a file may name the space and no id: a gate statement,
+the measured tolerance, the seeder's served copy of the calibration set
+name their space and their run (app/hold/runs.py states no collection). A
+sweep for the old id never sees them — gutenberg, refit on 2026-11-27, kept
+its old space's statements in place until München read them on 2026-12-19,
+while the dry run said "set aside". So the same question is asked of the
+space: `space_word(rel)` — the row's `space_change` where it says one, the
+id's word otherwise (a change of space is a change of id) — and
+`left_space(...)`, the post-condition a verb that changes the space ends on
+beside `left`.
+
 Not a new mechanism: the sweep is the pinned run's (`pin_run._sweep`, which
-the refit already ended on); this names what it may leave.
+the refit already ended on) read as the weights refit read it — every file
+ONCE, by threads, for every identity asked (`naming`); this names what it
+may leave.
 
 A MARK IS A CLAIM ABOUT A PLACE (`claims`; the operator, 2026-12-19, after
 gutenberg-nemo: "every path that remakes, swaps, renames or recreates a
@@ -77,6 +91,29 @@ from typing import Iterable
 from app import collection_files as cf
 
 REWRITE, REKEY, RESIGN, KEEP, RETIRE, REFUSE, PAST, UNKNOWN = cf.ID_CHANGES
+#: the sweep's readers, and the piece each reads at a time (a snapshot can be
+#: a gigabyte; a match across two pieces is found by the tail kept)
+READERS = 8
+PIECE = 8 << 20
+
+
+def _unreadable():
+    from .codex import CodexError
+
+    class Unreadable(CodexError):
+        """A file of the sweep could not be read: (its path, why). A verb
+        that has its own words for it catches this; otherwise it is a
+        refusal in words, as every `CodexError` — nothing is concluded on a
+        doubt."""
+
+        def __init__(self, path: Path, why: str):
+            super().__init__(f"{path} could not be read ({why}), so whether it names an old identity is "
+                             f"not known")
+            self.path, self.why = path, why
+    return Unreadable
+
+
+Unreadable = _unreadable()
 
 
 def word(rel: str) -> tuple[str | None, str]:
@@ -96,19 +133,117 @@ def by_design(rel: str) -> bool:
     return word(rel)[0] == PAST
 
 
+def space_word(rel: str) -> tuple[str | None, str]:
+    """(what a change of the SPACE does with the file at `rel`, why): the
+    row's `space_change` where it says one, else — on a row that names the
+    space — the id's word: the space is inside the Codex, so a change of
+    space is a change of id and what is true of the old id alone is true of
+    the old space alone. (None, "") for a path no row claims, or whose row
+    names no space."""
+    row = cf.row_for(rel)
+    if row is None or "space" not in row.names:
+        return None, ""
+    if row.space_change is not None:
+        return row.space_change, row.space_change_why or row.what
+    return row.id_change, row.id_change_why or row.what
+
+
+def naming(root: Path, name: str, olds: Iterable[str], *, subs: tuple[str, ...] = ("shard", "state"),
+           with_skipped: bool = False):
+    """THE SWEEP: {identity: the files of `name`'s `shard/` and `state/` (or
+    `subs`) naming it, paths from its folder}, for every identity of `olds`
+    — an id or a space — each file read ONCE, by threads, for all of them
+    (CLAUDE.md, "multi-threading is a must": a refit read the collection
+    three times in one thread, and once more per identity). What no writer
+    puts an identity in as text is not read (`pin_run._not_swept`: record
+    parts, binary members, databases), nor the pinned run's own journal.
+    With `with_skipped`, also {kind: how many} of the files not read. A file
+    that cannot be read raises `Unreadable`: whether it names an identity is
+    not known, and "could not tell" is never "nothing names it"."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import pin_run
+    olds = list(dict.fromkeys(olds))
+    hexes = {o: o.split(":", 1)[-1].encode() for o in olds}
+    keep = max((len(h) for h in hexes.values()), default=1) - 1
+    base = Path(root) / name
+    paths: list[Path] = []
+    skipped: dict[str, int] = {}
+    for sub in subs:
+        d = base / sub
+        if not d.is_dir():
+            continue
+        for p in d.rglob("*"):
+            if p.is_dir() or p.name == pin_run.MARKER:
+                continue
+            kind = pin_run._not_swept(str(p.relative_to(base)))
+            if kind is not None:
+                skipped[kind] = skipped.get(kind, 0) + 1
+                continue
+            paths.append(p)
+
+    def names(p: Path) -> set[str]:
+        found: set[str] = set()
+        tail = b""
+        try:
+            with open(p, "rb") as f:
+                for piece in iter(lambda: f.read(PIECE), b""):
+                    window = tail + piece
+                    found |= {o for o, h in hexes.items() if h in window}
+                    if len(found) == len(hexes):
+                        break
+                    tail = window[-keep:] if keep else b""    # of the window: a piece may be shorter
+        except OSError as e:
+            raise Unreadable(p, f"{type(e).__name__}: {e}") from None
+        return found
+    out: dict[str, list[str]] = {o: [] for o in olds}
+    if hexes and paths:
+        with ThreadPoolExecutor(max_workers=READERS, thread_name_prefix="change-sweep") as ex:
+            for p, found in zip(paths, ex.map(names, paths)):
+                for o in found:
+                    out[o].append(str(p.relative_to(base)))
+    out = {o: sorted(v) for o, v in out.items()}
+    return (out, dict(sorted(skipped.items()))) if with_skipped else out
+
+
+def _may_stay(rel: str, of_word, kept: set[str]) -> bool:
+    return by_design(rel) or (rel in kept and of_word(rel)[0] == KEEP)
+
+
 def left(root: Path, name: str, old_id: str, *, kept: tuple[str, ...] | set[str] = ()) -> list[str]:
     """THE POST-CONDITION of a change of id: the files of `name`'s `shard/`
     and `state/` that still name `old_id`, less what names it by design
     (`past`) and less `kept` — the `keep` rows the verb established it may
     keep (an acknowledgement of the terms the new Codex pins too). Empty
     after a change that is whole."""
-    from . import pin_run
     kept = set(kept)
-    out = []
-    for rel in pin_run._sweep(Path(root), name, old_id):
-        if by_design(rel) or (rel in kept and word(rel)[0] == KEEP):
-            continue
-        out.append(rel)
+    return [rel for rel in naming(Path(root), name, [old_id])[old_id] if not _may_stay(rel, word, kept)]
+
+
+def left_space(root: Path, name: str, old_space: str, *, kept: tuple[str, ...] | set[str] = ()) -> list[str]:
+    """THE POST-CONDITION of a change of SPACE, beside `left`: the files of
+    `name`'s `shard/` and `state/` that still name `old_space`, less what
+    names it by design (`past`), less what a change of space keeps by the
+    table (`space_word` says `keep`: the signed calibration statement, which
+    names the space it was first made for) and less `kept` rows the verb
+    established. Empty after a change that is whole."""
+    kept = set(kept)
+    return [rel for rel in naming(Path(root), name, [old_space])[old_space]
+            if not (_may_stay(rel, space_word, kept) or space_word(rel)[0] == KEEP)]
+
+
+def whole(root: Path, name: str, *, old_id: str, old_space: str | None = None,
+          kept: tuple[str, ...] | set[str] = ()) -> dict[str, list[str]]:
+    """`left` and `left_space` in ONE read of the collection: {the old id:
+    what still names it, the old space: what still names it}, each as its own
+    post-condition says. A verb that changed both ends here."""
+    kept = set(kept)
+    olds = [old_id] + ([old_space] if old_space and old_space != old_id else [])
+    hits = naming(Path(root), name, olds)
+    out = {old_id: [rel for rel in hits[old_id] if not _may_stay(rel, word, kept)]}
+    if len(olds) == 2:
+        out[old_space] = [rel for rel in hits[old_space]
+                          if not (_may_stay(rel, space_word, kept) or space_word(rel)[0] == KEEP)]
     return out
 
 

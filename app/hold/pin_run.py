@@ -717,31 +717,16 @@ def _sweep(root: Path, name: str, old: str, *, with_skipped: bool = False):
     """Every file of the collection's `shard/` and `state/` naming `old`
     (paths from its folder), whatever its size; a file that cannot be read
     refuses. With `with_skipped`, also {kind: how many} of the files not read
-    (`_NOT_SWEPT`)."""
-    hexid = old.split(":", 1)[-1].encode()
-    out: list[str] = []
-    skipped: dict[str, int] = {}
-    base = root / name
-    for sub in ("shard", "state"):
-        d = base / sub
-        if not d.is_dir():
-            continue
-        for p in d.rglob("*"):
-            if p.is_dir() or p.name == MARKER:
-                continue
-            rel = str(p.relative_to(base))
-            kind = _not_swept(rel)
-            if kind is not None:
-                skipped[kind] = skipped.get(kind, 0) + 1
-                continue
-            try:
-                if _names(p, hexid):
-                    out.append(rel)
-            except OSError as e:
-                raise PinRefused(f"pin-run: {p} could not be read ({type(e).__name__}: {e}), so whether it "
-                                 f"names {old} is not known; nothing written") from None
-    out.sort()
-    return (out, dict(sorted(skipped.items()))) if with_skipped else out
+    (`_NOT_SWEPT`). THE SWEEP IS `change.naming`'s since stage 4 (one read,
+    by threads, for every identity asked); this is its one-identity form and
+    the pinned run's own words for a file that cannot be read."""
+    from . import change
+    try:
+        hits, skipped = change.naming(root, name, [old], with_skipped=True)
+    except change.Unreadable as e:
+        raise PinRefused(f"pin-run: {e.path} could not be read ({e.why}), so whether it "
+                         f"names {old} is not known; nothing written") from None
+    return (hits[old], skipped) if with_skipped else hits[old]
 
 
 def apply(root, ref: str, *, run: str | None = None, key=None, now: str,

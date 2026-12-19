@@ -1249,18 +1249,62 @@ design covers it").
   collection's folder (`forget.read_through`) are in SQLite, which
   `pointing` does not read.
 
-**3. Found beside it, not fixed here.**
+**3. The space is an identity too** (`hold.change`: `naming`,
+`space_word`, `left_space`, `whole`).
+
+- *What it was.* A refit of the layers or of the weights gives another
+  SPACE, and some files name the space and no id: a gate statement, the
+  measured tolerance, the seeder's served copy of the calibration set
+  (`app/hold/runs.py` states no collection). The layers refit found its
+  work by sweeping for the old id, so it never met them. gutenberg, refit
+  on 2026-11-27, kept its old space's statements in place — München read
+  the node on 12-19: e06a27ef… against its f8e9751a…, and no other of the
+  19 folders — while the dry run said "set aside". Every reader compares
+  the space, so they were ignored, never wrong. The weights refit had a
+  step of its own for it.
+- *One sweep.* `change.naming(root, name, [ids and spaces])`: every file
+  of `shard/` and `state/` read ONCE, by eight threads, for every identity
+  asked. It is the weights refit's sweep, moved where every verb reads
+  it; the pinned run's and the weights refit's are now its callers, each
+  with its own words for a file that cannot be read. A layers refit read
+  the collection three times in one thread, and would have read it once
+  more per identity; it now reads it three times for both (a test counts).
+  The tail kept between two pieces is the window's, not the piece's: a
+  piece shorter than an identity no longer loses a match (never met at
+  8 MB a piece; found by the test that reads 7 bytes at a time).
+- *One word.* A row that names the id and the space answers once: a space
+  is inside the Codex, so a change of space is a change of id. The two
+  rows that name the space and no id say their own (`space_change`):
+  `shard/calibration/` and `lance/`, both `keep` — the signed statement
+  names the space it was first made for, as a carry leaves it, and the
+  vector table is the space's by the manifest's pin.
+- *One post-condition.* `left_space`, beside `left`; `whole` asks both in
+  one read. The layers refit plans for the space in the same table as
+  for the id — the dry run names each file with what is done with it — and
+  ends on `whole`; a file naming only the old space that no row knows
+  refuses in the plan, as one naming the old id does. The weights refit
+  keeps its own step (it re-keys its bundles in place first, and sets
+  aside a named member's space and the old weights too) and ends it on
+  `left_space`.
+- *Tests.* `tests/hold/test_change.py` (+6, 95): the column, the sweep
+  (one read a file, a match across pieces, a file that cannot be read),
+  the post-condition, the refit's answer for every row that names a space.
+  `tests/hold/test_refit_offline.py` (+3): the dry run's line, the
+  refusal, the count of reads.
+
+**4. Found beside it, not fixed here.**
 
 - A layers refit left this node's RAGE settings signed for the old
   space; the worker set them aside at its next start. Fixed on `main`'s
   side (`refit-settings-follow-space`, 296dbcf, waiting). On the node
   nothing is in that state (München, 2026-12-19).
-- After a layers refit the gate's statements of the OLD space stay in
-  place (`state/calibration.json`, `state/calibration/<role>-<run>.json`,
-  the served copy), while its dry run says "set aside". Every reader
-  compares the space, so they are ignored, not wrong. The weights refit
-  sets them aside. One post-condition for the space, both refits held to
-  it: to do.
+- After a layers refit the gate's statements of the OLD space stayed in
+  place (3, above). Fixed on `main`'s side
+  (`refit-sets-old-space-aside`, ec1d3e4, waiting): the three places such
+  files lie are read for the old space and what names it is set aside.
+  `layout` has the table's answer in its place. gutenberg's own are
+  still where they were: moving them is a write on the node, the
+  operator's word.
 - After a rename, and after a forget, `node.sqlite` kept
   `publish:<old name>`: a renamed collection read as never published
   (`dev pin-run` no longer refused it), a later collection of the old

@@ -215,6 +215,137 @@ def test_nothing_names_the_old_id_after_but_what_names_it_by_design(tmp_path):
     assert change.left(root, "c", OLD) == []
 
 
+# ---- the space is an identity too ---------------------------------------------------------------
+
+SPACE = "sha256:" + "5c" * 32
+SPACE_ROWS = [r for r in cf.rows() if "space" in r.names]
+
+
+def test_a_row_naming_the_space_answers_for_a_change_of_space_once():
+    """A row that names the id and the space answers with the id's word (a
+    change of space is a change of id); a row that names the space alone has
+    no other answer and says it; `space_change` is written only where it is
+    not the id's word."""
+    assert len(SPACE_ROWS) >= 20
+    for r in cf.rows():
+        if r.space_change is not None:
+            assert "space" in r.names, f"{r.path}: space_change on a row that names no space"
+            assert r.space_change in cf.ID_CHANGES, f"{r.path}: {r.space_change!r}"
+            assert r.space_change != r.id_change, f"{r.path}: the id's word, said twice"
+            assert r.space_change_why and len(r.space_change_why) >= 20, f"{r.path}: why, in words"
+        if "space" in r.names:
+            assert r.space_change is not None or r.id_change is not None, (
+                f"{r.path} names the space and no id and does not say what a change of space does with it")
+            word, why = change.space_word(_sample(r.path))
+            assert word == (r.space_change or r.id_change) and why, r.path
+    assert sorted(r.path for r in SPACE_ROWS if r.space_change) == ["lance/", "shard/calibration/"], (
+        "the rows that name the space and no id; a new one says its word with it")
+    assert change.space_word("state/published/2026-11.json") == (None, ""), "a row that names no space"
+    assert change.space_word("state/nobody-wrote-this.json") == (None, "")
+
+
+def _spaced(tmp_path):
+    c = tmp_path / "made" / "c"
+    both = json.dumps({"id": OLD, "space_id": SPACE})
+    for rel, body in (
+            ("shard/codex.json", json.dumps({"id": "sha256:" + "cd" * 32})),
+            ("shard/calibration/x.sig.json", json.dumps({"space_id": SPACE})),      # keep: made for that space
+            ("state/calibration/document-5a.json", json.dumps({"space_id": SPACE})),   # retire
+            ("state/calibration.json", json.dumps({"space_id": SPACE})),            # retire
+            (f"state/.replaced/{HEX}/state/calibration.json", both),               # past
+            ("state/refit.json", both),                                            # past
+            ("state/carry.json", json.dumps({"id": OLD})),                         # the id alone
+            ("shard/records/part.jsonl.zst", SPACE),                               # not read
+            ("state/manifest.sqlite", both)):                                      # not read
+        p = c / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+    return c.parent
+
+
+def test_the_sweep_reads_each_file_once_for_every_identity_asked(tmp_path, monkeypatch):
+    root = _spaced(tmp_path)
+    opened: list[str] = []
+    real = open
+
+    def counting(path, mode="r", *a, **k):
+        if "b" in mode and str(path).startswith(str(root)):
+            opened.append(str(path))
+        return real(path, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", counting)
+    hits, skipped = change.naming(root, "c", [OLD, SPACE], with_skipped=True)
+    monkeypatch.undo()
+    assert hits[OLD] == [f"state/.replaced/{HEX}/state/calibration.json", "state/carry.json", "state/refit.json"]
+    assert hits[SPACE] == ["shard/calibration/x.sig.json", f"state/.replaced/{HEX}/state/calibration.json",
+                           "state/calibration.json", "state/calibration/document-5a.json", "state/refit.json"]
+    assert len(opened) == len(set(opened)) == 7, "one read a file, whatever the number of identities"
+    assert skipped == {"SQLite databases (the manifest's control and coverage read apart)": 1,
+                       "record parts and figures containers": 1}
+    assert change.naming(root, "c", []) == {} and change.naming(root, "absent", [OLD]) == {OLD: []}
+
+
+def test_a_match_across_two_pieces_is_found_for_each_identity(tmp_path, monkeypatch):
+    root = _spaced(tmp_path)
+    monkeypatch.setattr(change, "PIECE", 7)          # every identity straddles pieces
+    hits = change.naming(root, "c", [OLD, SPACE])
+    assert "state/refit.json" in hits[OLD] and "state/refit.json" in hits[SPACE]
+    assert hits[SPACE].count("state/calibration.json") == 1
+
+
+def test_a_file_that_cannot_be_read_is_never_nothing_names_it(tmp_path, monkeypatch):
+    from app.hold.codex import CodexError
+    root = _spaced(tmp_path)
+    real = open
+
+    def failing(path, mode="r", *a, **k):
+        if str(path).endswith("state/calibration.json") and "b" in mode:
+            raise PermissionError(13, "denied")
+        return real(path, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", failing)
+    with pytest.raises(change.Unreadable) as e:
+        change.naming(root, "c", [SPACE])
+    assert isinstance(e.value, CodexError) and "could not be read" in str(e.value) \
+        and "is not known" in str(e.value) and e.value.path.name == "calibration.json"
+    with pytest.raises(pin_run.PinRefused, match="could not be read"):
+        pin_run._sweep(root, "c", SPACE)             # the pinned run says it in its own words
+
+
+def test_nothing_names_the_old_space_after_but_what_names_it_by_design_or_was_made_for_it(tmp_path):
+    root = _spaced(tmp_path)
+    assert change.left_space(root, "c", SPACE) == ["state/calibration.json", "state/calibration/document-5a.json"], (
+        "the signed calibration statement names the space it was made for, the journal and what was set aside "
+        "name it by design; a gate statement of the old space is a change not whole")
+    assert change.whole(root, "c", old_id=OLD, old_space=SPACE) == {
+        OLD: ["state/carry.json"], SPACE: ["state/calibration.json", "state/calibration/document-5a.json"]}
+    assert change.whole(root, "c", old_id=OLD) == {OLD: ["state/carry.json"]}, "a change that keeps the space"
+    for rel in ("state/calibration.json", "state/calibration/document-5a.json", "state/carry.json"):
+        (root / "c" / rel).unlink()
+    assert change.left_space(root, "c", SPACE) == []
+    assert change.whole(root, "c", old_id=OLD, old_space=SPACE) == {OLD: [], SPACE: []}
+
+
+def test_the_refit_answers_for_the_space_as_the_table_says_or_refuses():
+    """`refit.space_disposition` on every row that names the space: a `keep`
+    row kept, a `retire` row set aside, a directory set aside whole as for
+    the id, anything else refused in words — never acted on otherwise."""
+    for r in SPACE_ROWS:
+        rel = _sample(r.path)
+        if rel.split("/")[0] not in ("shard", "state"):
+            continue                                 # never swept: the vector table, the text index
+        word = change.space_word(rel)[0]
+        try:
+            what, said = refit.space_disposition(rel, SPACE)
+        except refit.RefitRefused as e:
+            assert word not in (change.KEEP, change.RETIRE) and refit._whole_of(rel) is None, (r.path, str(e))
+            assert "names the old space" in str(e) and "does not know what to do with it" in str(e)
+            continue
+        if refit._whole_of(rel):
+            assert what == refit.SET_ASIDE
+        else:
+            assert (word, what) in ((change.KEEP, refit.KEPT), (change.RETIRE, refit.SET_ASIDE)), (r.path, what)
+        assert said
+
+
 # ---- two changes at once -----------------------------------------------------------------------
 
 def test_a_change_begun_and_not_finished_is_said_to_every_other_verb(tmp_path):

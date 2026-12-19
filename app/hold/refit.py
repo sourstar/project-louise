@@ -1312,6 +1312,20 @@ def affected_bound(documents: int, given: int | None) -> int:
     return int(given) if given is not None else max(AFFECTED_FLOOR, int(documents * AFFECTED_SHARE))
 
 
+def _spaces_of(old: Codex, new: Codex) -> tuple[str, str] | None:
+    """(the old space, the new one) of a collection that has one, else None."""
+    if getattr(old, "space", None) is None or getattr(new, "space", None) is None:
+        return None
+    return old.space_id, new.space_id
+
+
+def _old_space(old: Codex, new: Codex) -> str | None:
+    """The space the change LEAVES: the old one where the new Codex's is
+    another, else None (a change that keeps the space sweeps for no space)."""
+    spaces = _spaces_of(old, new)
+    return spaces[0] if spaces is not None and spaces[0] != spaces[1] else None
+
+
 def _snapshot_of(root: Path, name: str, codex: Codex):
     from . import seed
     try:
@@ -1321,14 +1335,51 @@ def _snapshot_of(root: Path, name: str, codex: Codex):
     return snap if snap.collection_id == codex.collection_id else None
 
 
+def _naming(root: Path, name: str, olds: list[str]) -> dict[str, list[str]]:
+    """`change.naming` (the one sweep, every file read once for all of
+    `olds`) with the refit's words for a file that cannot be read."""
+    from . import change
+    try:
+        return change.naming(root, name, olds)
+    except change.Unreadable as e:
+        raise _refused(f"{e.path} could not be read ({e.why}), so whether it names an old identity is not "
+                       f"known") from None
+
+
+def space_disposition(rel: str, old_space: str) -> tuple[str, str]:
+    """What the refit does with the file `rel` naming the OLD SPACE and no
+    old id — a gate statement, the measured tolerance, the seeder's served
+    copy of the calibration set: as the table says a change of space does
+    (`change.space_word`). Refused (`RefitRefused`) for a file it does not
+    know. Decided in `plan`; `_dispatch` acts on the same answer."""
+    from . import change
+    whole = _whole_of(rel)
+    if whole:
+        return SET_ASIDE, WHOLE[whole]
+    word, why = change.space_word(rel)
+    if word == change.KEEP:
+        return KEPT, f"names the space it was made for, by design: {why}"
+    if word == change.RETIRE:
+        return SET_ASIDE, "the old space's checks, gate or served copy: made again for the new one"
+    raise _refused(f"{rel} names the old space ({old_space[:23]}…) and no old id, and the refit does not know "
+                   f"what to do with it"
+                   + (" (no row of app/collection_files.toml says it names a space)" if word is None else
+                      f" (the table says {word}: {why})"))
+
+
 def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None, dropped: set[str],
-                 refuse) -> dict[str, list[str]]:
-    """Every file of `name` naming `old_id` with what is done with it."""
-    from . import envelope as env, pin_run
+                 refuse, old_space: str | None = None) -> dict[str, list[str]]:
+    """Every file of `name` naming `old_id` with what is done with it — and,
+    with `old_space` (the collection's own change of space), every file
+    naming THAT and no old id (`space_disposition`), found in the same read.
+    A file re-pointed to the new id, or kept, that names the old space too
+    is refused: nothing re-points a space."""
+    from . import envelope as env
     me = env.key_text(key.verify_key) if key is not None else None
     oh = _hex(old_id)
     out: dict[str, list[str]] = {}
-    for rel in pin_run._sweep(root, name, old_id):
+    hits = _naming(root, name, [old_id] + ([old_space] if old_space else []))
+    for rel in hits[old_id]:
         if _skipped(rel, oh):
             continue
         try:
@@ -1340,6 +1391,18 @@ def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None,
             refuse(str(e).removeprefix("refit: ").removesuffix("; nothing was written"))
             continue
         out[rel] = [what, said]
+    for rel in hits.get(old_space, ()) if old_space else ():
+        if _skipped(rel, _hex(old_space)):
+            continue
+        if rel in out:
+            if out[rel][0] in (REKEYED, KEPT) and not _whole_of(rel):
+                refuse(f"{name}/{rel} is {out[rel][0]} for the new id and names the old space too "
+                       f"({old_space[:23]}…), which nothing re-points")
+            continue
+        try:
+            out[rel] = list(space_disposition(rel, old_space))
+        except RefitRefused as e:
+            refuse(f"{name}/" + str(e).removeprefix("refit: ").removesuffix("; nothing was written"))
     return out
 
 
@@ -1460,7 +1523,7 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     parts = parts_holding(col.shard_dir_of(root, name), snap, uids)
     dropped = {f"{old.collection_id}/{p['slice']}/{int(p['n']):05d}" for p in parts}
     sweep = {name: _sweep_table(root, name, old.collection_id, key=key, latest=(latest or {}).get("hash"),
-                                dropped=dropped, refuse=refuse)}
+                                dropped=dropped, refuse=refuse, old_space=_old_space(old, new))}
     for o in others:
         own = col.resolve(root, o)[1].collection_id
         table = _sweep_table(root, o, old.collection_id, key=key, latest=None, dropped=set(), refuse=refuse)
@@ -1777,14 +1840,22 @@ def _parts(root: Path, name: str, new: Codex, m: dict, sa: Path, *, key, now, lo
 
 
 def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewritten: list,
-          latest: str | None, folder: str, log, keep_coverage: bool = False) -> dict[str, Any]:
+          latest: str | None, folder: str, log, keep_coverage: bool = False,
+          space_left: bool = True) -> dict[str, Any]:
     """Every file under `name` naming the old id done as `disposition` says
     (decided at the plan): the collection file's `codex` line, the
     manifest's pin and cursors, this node's own attestations over the latest
     snapshot signed again, RAGE settings signed again, carry records and
     the cascade's record re-pointed; what only the old id's checks, gate,
     fetch, publication or bundles wrote set aside under state/.replaced/<old
-    id>/. Held to empty after."""
+    id>/ — and, where the SPACE changed, what names the old space and no id
+    (a gate statement, the measured tolerance, the served copy of the
+    calibration set), as the table says. Held to empty after, for the id
+    and for the space (`change.whole`). `space_left=False`: the caller
+    answers for the space itself, later — the weights refit's `spaces` step,
+    which re-keyed its bundles in place first and has more to set aside (a
+    named member's space, the old weights); it ends on `change.left_space`
+    there, and this step neither acts on the space nor is held to it."""
     from app import collection_file
     from . import carry as carry_mod, deposit, pin_run
     base = root / name
@@ -1804,30 +1875,49 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
             manifest, old, new, keep_coverage=keep_coverage)
     out["control"] = pin_run._repoint_manifest(manifest, old.collection_id, new.collection_id)
     out["resigned"] = _resign_attestations(root, name, old, new, key, rewritten, latest)
-    spaces = ((old.space_id, new.space_id)
-              if getattr(old, "space", None) is not None and getattr(new, "space", None) is not None else None)
-    _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key, spaces=spaces)
+    spaces = _spaces_of(old, new)
+    aside = _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key, spaces=spaces,
+                      space_left=space_left)
+    if aside:
+        out["old_space_set_aside"] = aside
     _forget_publisher(name)
     log(f"[refit] {name}: the old id replaced everywhere ({out})")
     return out
 
 
 def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
-              spaces: tuple[str, str] | None = None) -> None:
+              spaces: tuple[str, str] | None = None, space_left: bool = True) -> list[str]:
     """Every file of `name` naming `old_id` done as `disposition` said at the
     plan — re-keyed to `new_id`, signed again, or set aside under `ta` (a
     directory of `WHOLE` at once) — then held to none left. `spaces`: (the
     old space, the new one) of `name`'s own change, for what is signed for
-    both (`pin_run._resign_rage`)."""
-    from . import pin_run
+    both (`pin_run._resign_rage`) and, where they differ and `space_left`,
+    for WHAT NAMES THE OLD SPACE AND NO ID: set aside or kept as the table
+    says (`space_disposition`), found in the same read, and held to none
+    left beside the id (`change.whole`). Gives what was set aside for the
+    space, paths from the folder.
+
+    A gate statement names its space and its run and no collection, so the
+    sweep for the old id passed over it: gutenberg kept its old space's from
+    its refit of 2026-11-27 until München read them on 12-19, while the dry
+    run said "set aside" (`effects`). Every reader compares the space, so
+    they were ignored, never wrong. On `main` the three places such files
+    lie are read again for the old space (`refit-sets-old-space-aside`); here
+    the answer is the table's and the question is `change`'s, for whatever
+    file names a space."""
+    from . import change, pin_run
     from .cascade import WOKEN, write_woken
     oh = _hex(old_id)
     base = root / name
+    old_space = spaces[0] if space_left and spaces is not None and spaces[0] != spaces[1] else None
+    hits = _naming(root, name, [old_id] + ([old_space] if old_space else []))
     wholes: set[str] = set()
-    for rel in pin_run._sweep(root, name, old_id):
+    seen: set[str] = set()
+    for rel in hits[old_id]:
         if _skipped(rel, oh) or rel.startswith(f"state/attestations/{oh}/"):
             continue                                   # the old id's attestations: their folder, below
         p = base / rel
+        seen.add(rel)
         what, _said = disposition(root, name, rel, old_id, key=key)
         whole = _whole_of(rel)
         if whole:
@@ -1845,14 +1935,33 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
             _aside(p, ta / rel)
         else:
             raise CodexError(f"refit: {rel} names {old_id[:23]}… after its step ({what})")
+    aside: list[str] = []
+    for rel in hits.get(old_space, ()) if old_space else ():
+        if rel in seen or _skipped(rel, _hex(old_space)) or rel.startswith(f"state/attestations/{oh}/"):
+            continue                                   # done for the id, above
+        try:
+            what, _said = space_disposition(rel, old_space)
+        except RefitRefused:
+            raise CodexError(f"refit: {name}/{rel} names the old space ({old_space[:23]}…) and was not "
+                             f"there at the plan (something wrote it since); nothing more was written"
+                             ) from None
+        whole = _whole_of(rel)
+        if whole:
+            wholes.add(whole)
+        elif what == SET_ASIDE:
+            _aside(base / rel, ta / rel)
+            aside.append(rel)
     for whole in sorted(wholes):
         _aside(base / whole, ta / whole)
     if (base / "state" / "attestations" / oh).exists():
         _aside(base / "state" / "attestations" / oh, ta / "state" / "attestations" / oh)
-    from . import change
-    left = change.left(root, name, old_id, kept={ACK} if _ack_kept(root, name) is None else ())
-    if left:
-        raise CodexError(f"refit: {', '.join(left[:5])} still name {old_id[:23]}…")
+    left = change.whole(root, name, old_id=old_id, old_space=old_space,
+                        kept={ACK} if _ack_kept(root, name) is None else ())
+    for old, still in left.items():
+        if still:
+            raise CodexError(f"refit: {', '.join(still[:5])} still name{'s' if len(still) == 1 else ''} "
+                             f"{'the old space ' if old == old_space else ''}{old[:23]}…")
+    return aside
 
 
 def _forget_publisher(name: str) -> None:

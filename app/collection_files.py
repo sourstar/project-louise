@@ -68,6 +68,10 @@ class Row:
     #: it (`ID_CHANGES`), and why — read by app/hold/change.py
     id_change: str | None = None
     id_change_why: str | None = None
+    #: on a row that names the space, where a change of the SPACE does
+    #: otherwise than the id's word says (`ID_CHANGES`), and why
+    space_change: str | None = None
+    space_change_why: str | None = None
     elsewhere: str | None = None
     elsewhere_why: str | None = None
 
@@ -93,7 +97,8 @@ def rows() -> tuple[Row, ...]:
     data = tomllib.loads(TABLE.read_text(encoding="utf-8"))
     return tuple(Row(path=r["path"], what=r["what"], writer=r["writer"], kind=r["kind"],
                      names=tuple(r["names"]), spec=r.get("spec"), id_change=r.get("id_change"),
-                     id_change_why=r.get("id_change_why"), elsewhere=r.get("elsewhere"),
+                     id_change_why=r.get("id_change_why"), space_change=r.get("space_change"),
+                     space_change_why=r.get("space_change_why"), elsewhere=r.get("elsewhere"),
                      elsewhere_why=r.get("elsewhere_why")) for r in data["file"])
 
 

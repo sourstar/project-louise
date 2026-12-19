@@ -954,6 +954,14 @@ def set_aside_spaces(root: Path, x: Member, was: str, ids, *, key, ta: Path) -> 
     if left:
         raise CodexError(f"refit-weights: {', '.join(r for r, _n in left[:5])} still name an old space or the "
                          f"old weights")
+    # THE SPACE'S POST-CONDITION, the one both refits end on (app/hold/change.py `left_space`): nothing of
+    # the member's `shard/` or `state/` names its own old space but what names it by design
+    from . import change
+    for old_space, _new in x.spaces:
+        still = change.left_space(root, x.name, old_space)
+        if still:
+            raise CodexError(f"refit-weights: {', '.join(still[:5])} still name{'s' if len(still) == 1 else ''} "
+                             f"the old space {old_space[:23]}…")
     return moved
 
 
@@ -962,39 +970,14 @@ def sweep(root: Path, name: str, needles: list[str], *, subs: tuple[str, ...] = 
     """`pin_run._sweep` for several ids at once: every file of the
     collection's `shard/` and `state/` (or `subs`) read ONCE, by threads,
     for all of them (four ids a member, and a snapshot can be a gigabyte).
-    A file that cannot be read refuses."""
-    from . import pin_run
-    hexes = {n: n.split(":", 1)[-1].encode() for n in needles}
-    keep = max(len(h) for h in hexes.values()) - 1
-    base = Path(root) / name
-    paths = []
-    for sub in subs:
-        d = base / sub
-        if d.is_dir():
-            paths += [p for p in d.rglob("*") if not p.is_dir() and p.name != pin_run.MARKER
-                      and pin_run._not_swept(str(p.relative_to(base))) is None]
-
-    def names(p: Path) -> set[str]:
-        found: set[str] = set()
-        tail = b""
-        try:
-            with open(p, "rb") as f:
-                for piece in iter(lambda: f.read(PIECE), b""):
-                    window = tail + piece
-                    found |= {n for n, h in hexes.items() if h in window}
-                    if len(found) == len(hexes):
-                        break
-                    tail = piece[-keep:]
-        except OSError as e:
-            raise _refused(f"{p} could not be read ({type(e).__name__}: {e}), so whether it names an old id "
-                           f"is not known") from None
-        return found
-    out: dict[str, list[str]] = {n: [] for n in needles}
-    with ThreadPoolExecutor(max_workers=READERS, thread_name_prefix="reweigh-sweep") as ex:
-        for p, found in zip(paths, ex.map(names, paths)):
-            for n in found:
-                out[n].append(str(p.relative_to(base)))
-    return {n: sorted(v) for n, v in out.items()}
+    A file that cannot be read refuses. Since stage 4 the sweep itself is
+    `change.naming` — this one, moved where every verb reads it."""
+    from . import change
+    try:
+        return change.naming(Path(root), name, needles, subs=subs)
+    except change.Unreadable as e:
+        raise _refused(f"{e.path} could not be read ({e.why}), so whether it names an old id "
+                       f"is not known") from None
 
 
 def _table(root: Path, name: str, hits: dict[str, list[str]], ids: list[str], *, key, latest: str | None,
@@ -1299,8 +1282,10 @@ def _member_steps(root: Path, x: Member, m: dict, *, key, now: str, log) -> None
         done("bundles", **rekey_bundles(root, x.name, x, m["was"], m["now"], key=key, folder=folder, log=log))
     if not steps.get("identity"):
         _repoint_update(root, x)
+        # `space_left=False`: the space is ended on in the `spaces` step below, which sets aside more
+        # (a named member's space, the old weights) and is held to `change.left_space` there
         got = rf.rekey(root, x.name, x.old, x.new, key=key, now=now, rewritten=[], latest=mm.get("latest"),
-                       folder=folder, log=log, keep_coverage=True)
+                       folder=folder, log=log, keep_coverage=True, space_left=False)
         from . import pin_run
         manifest = root / x.name / "state" / "manifest.sqlite"
         for o, n in x.names:

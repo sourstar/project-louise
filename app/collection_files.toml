@@ -59,6 +59,18 @@
 #                      naming the id; the rows are counted and only go down.
 #           READ BY app/hold/change.py, the one answer both verbs ask.
 #
+#   space_change   on a row that names the SPACE: what a change of the space
+#           in place does with it (a refit of the layers or of the weights),
+#           in the same words — WRITTEN ONLY WHERE IT IS NOT THE ID'S WORD. A
+#           space is inside the Codex, so a change of space is a change of
+#           id, and a row that names both answers once (`id_change`). A row
+#           that names the space and no id has no other answer, and says it
+#           here, with `space_change_why`. Why the space is asked apart: a
+#           gate statement names its space and its run and no collection,
+#           so the sweep for the old id never met it (gutenberg kept its old
+#           space's statements from 2026-11-27 to 12-19).
+#           READ BY app/hold/change.py: `space_word`, `left_space`.
+#
 #   elsewhere   on a row whose thing may LIE, or NAME A PLACE, OUTSIDE the
 #           collection's folder (stage 4; the operator, 2026-12-19, after
 #           gutenberg-nemo was remade without the note of the sister's index
@@ -79,8 +91,8 @@
 #           collection's marks say is where it reads it — the end of every
 #           verb that remakes, swaps, renames or re-creates one).
 #
-# WHAT READS THIS FILE: the check, and `hold.change` (the `id_change`
-# column). The other verbs come onto it one at a time (stage 4): what a
+# WHAT READS THIS FILE: the check, and `hold.change` (the `id_change`,
+# `space_change` and `elsewhere` columns). The other verbs come onto it one at a time (stage 4): what a
 # rename, a forget, a carry or the shelf mover does with a row is added here
 # when the verb reads it, never before: a column nothing reads is one more
 # list that drifts.
@@ -139,6 +151,8 @@ what = "the calibration member and its signature, named by the calibration set"
 writer = "hold.shard"
 kind = "copy"
 names = ["space"]
+space_change = "keep"
+space_change_why = "the signed statement names the space it was first made for: two collections on one encoder share one calibration (03 §3.3) and a carry keeps it byte for byte; what binds it to the Codex is the member the Codex pins. Where the WEIGHTS it states change, the weights refit signs it again"
 spec = "09 §9.12"
 
 [[file]]
@@ -226,6 +240,8 @@ what = "the vector tables search reads: the chunks' and, where the space embeds 
 writer = "embeddings"
 kind = "vectors"
 names = ["space"]
+space_change = "keep"
+space_change_why = "the table states no space: it is the space's by the manifest's pin. A refit keeps the vectors it proved are the new space's too (the windows that fit cut byte for byte, or the same tensors under other weights' bytes) and re-pins; the documents cut otherwise are reset first"
 spec = "07 §7.8, 09 §9.6"
 elsewhere = "placed"
 elsewhere_why = "a link into the build area or the vector root while the table is there (app/vector_place.py); the table is this collection's wherever it lies"
