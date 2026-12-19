@@ -2,7 +2,7 @@
 gives another, and what each way asks first — app/peer_gives.toml.
 
 "Does this peer give the collection?" is one resolution, `seeder.refusal`,
-and a collection leaves the node in ten ways. Each asked its own part of
+and a collection leaves the node in twelve ways. Each asked its own part of
 it, and the omission was made once per way (the pull answer, 2026-12-06; the
 part patch and the digest, 2026-12-11; the corpus torrent, 2026-12-17; the
 other pull answers and the seeder's announce, 2026-12-18). Here:
@@ -51,6 +51,8 @@ MAKES = {
 #: where a send to a neighbour is `_post(`
 SENDS_IN = "app/share/gossip.py"
 PEER_API = "app/share/api.py"
+#: where the web serves the certifier's `/.well-known/` documents
+WELL_KNOWN_IN = "app/api.py"
 
 
 # ---- reading the code ---------------------------------------------------------
@@ -104,6 +106,13 @@ def _found() -> set[str]:
                 if path == PEER_API and any("router.post" in (ast.get_source_segment(source, d) or "")
                                             for d in getattr(node, "decorator_list", [])):
                     out.add(f"{path}:{name}")
+    # the certifier's documents, which a PEER reads from the web's own routes
+    # (09 §9.11) — outside app/share, and missed by this walk until door 5's
+    source = _tree(WELL_KNOWN_IN)[0]
+    for name, node in _owners(WELL_KNOWN_IN).items():
+        if any("/.well-known/" in (ast.get_source_segment(source, d) or "")
+               for d in getattr(node, "decorator_list", [])):
+            out.add(f"{WELL_KNOWN_IN}:{name}")
     return out
 
 
@@ -298,7 +307,9 @@ def test_the_cells_nobody_decided_are_counted_and_only_go_down():
         "digest-benchmarks.gives", "digest-benchmarks.mode",
         "bundle-event.gives", "bundle-event.member",
         "pull.mode",
-        "pull-patch.frozen", "pull-patch.mode"])
+        "pull-patch.frozen", "pull-patch.mode",
+        "pointer-https.gives", "pointer-https.mode"])
     assert sorted(kinds["reading"]) == sorted([
         "attestation-event.gives", "attestation-event.mode",
-        "dht.budget", "pull.frozen"])
+        "dht.budget", "pull.frozen",
+        "anchor.gives", "anchor.budget", "pointer-https.frozen", "pointer-https.budget"])

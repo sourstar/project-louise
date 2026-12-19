@@ -958,9 +958,9 @@ one table: `app/model_calls.toml`.**
   client_per_request.py`: a client alone 35 ms; 40 segments on 7 threads
   at 400 ms an answer 3,571 ms against 2,431 ms; on the node, owed).
   `reading-use-counted`: a reading model's answer was the model's use to
-  nobody, and the node has one configured for Latin and Greek. Both wait
-  for the operator's word; `layout` holds them with the door, which is
-  why the table has 11 open cells and not 12.
+  nobody, and the node has one configured for Latin and Greek. Both are
+  on `main` since (b90a8bb, 96661a0); `layout` holds them with the door,
+  which is why the table has 11 open cells and not 12.
 
 **Door 4. What this peer gives another, and what each way asks first, is
 one table: `app/peer_gives.toml`.**
@@ -969,20 +969,24 @@ one table: `app/peer_gives.toml`.**
   resolution already, `seeder.refusal` (the file's share, the space's
   precision, the Codex's privacy, the copy's use, the terms acknowledged
   here), written 2026-12-11 as "THE resolution". A collection leaves the
-  node in ten ways — named in the digest, said in an event, seeded,
-  announced through the DHT, answered in a pull — and each asked its own
+  node in twelve ways — named in the digest, said in an event, seeded,
+  announced through the DHT, answered in a pull, read from the web's
+  `/.well-known/` — and each asked its own
   part of it. The omissions came one way at a time: 12-06 (a pull served
   any held collection), 12-11 (a part patch; the digest), 12-17 (the
   corpus torrent).
 - *The table.* A way this peer's collection reaches another answers five
   rules — `gives`, the member's narrowing, the freeze, the node's mode,
-  the UP budget: 8 rows × 5 = 40 cells — 23 kept, 5 `not`, 4 `reading`,
-  8 `open`. What is relayed or taken in (3 rows) is listed, so that every
+  the UP budget: 10 rows × 5 = 50 cells — 23 kept, 9 `not`, 8 `reading`,
+  10 `open`. What is relayed or taken in (3 rows) is listed, so that every
   send and every answer is somebody's.
 - *The net.* Every function of `app/` that makes a digest, an event or a
   pull, announces or puts through the DHT, adds a torrent to the session,
-  sends to a neighbour or answers a route of the peer API — 18, found by
-  their own calls — belongs to exactly one row.
+  sends to a neighbour, answers a route of the peer API or serves a
+  `/.well-known/` document — 20, found by their own calls — belongs to
+  exactly one row. (The certifier's anchor and pointer, 09 §9.11, are the
+  web's routes and a peer's reading: the walk missed them until door 5
+  listed every route.)
 - *Not one function.* A signed digest, two kinds of event, libtorrent's
   session and its DHT, four HTTP answers: they share the question and
   nothing else. The door is the question's one answer, asked at each; the
@@ -990,13 +994,20 @@ one table: `app/peer_gives.toml`.**
   places, pinned by name, a list that only goes down. The standard
   alternative (a policy decision point: XACML, Open Policy Agent) is
   written in the table's head with when it would pay.
-- *The test* (`tests/test_peer_gives.py`, 78): the net; the cells; a way
+- *The test* (`tests/test_peer_gives.py`, 88): the net; the cells; a way
   that asks whether this peer gives asks the one resolution; and THE WAYS
   AGREE — for a collection shared, not shared, with its terms not
   acknowledged, with its copy not in use, the digest names it, the seeder
   publishes it, the DHT announces it and a pull answers it together or
   not at all.
-- *What is not decided, counted.* 8 `open`:
+- *What is not decided, counted.* 10 `open`:
+  - **the certifier's pointer over HTTPS** (2 cells): 09 §9.11 publishes
+    it "twice with the same bytes"; the DHT's put asks `seeder.refusal`
+    and stops for a collection with `share = false`, and the web's route
+    answers for any certified collection held, in any mode — while
+    docs/notes/collection-hide.md §4 says "to keep it from peers, untick
+    share". The anchor, beside it, keeps listing the collection's id (a
+    `reading`: what a certifier certified is said, as an attestation is);
   - **a node whose mode does not seed** (4 cells): paused, it still sends
     its digest naming the members its seeder stopped serving, still states
     the benchmark that ranks it for parts, and still answers pulls, a part
@@ -1016,9 +1027,85 @@ one table: `app/peer_gives.toml`.**
   says `share = false` and where the terms were never acknowledged — on
   the node, 13 collections of 14. `seeder-announce-asks-the-share`: a
   collection shared in its file with its terms not acknowledged had its
-  torrents hashed and its key announced through the DHT. Both wait for
-  the operator's word; `layout` holds them with the door, and the
-  agreement test stands on them.
+  torrents hashed and its key announced through the DHT. Both are on
+  `main` since (450fbaf, 0a6f030); `layout` holds them with the door, and
+  the agreement test stands on them.
+
+**Door 5. What a reader is given of a collection, and what each way asks
+first, is one table: `app/reader_gives.toml`.**
+
+- *What was there.* "May this reader be given this collection?" is five
+  questions, four of them one function each: is it **hidden** from them
+  (`collections.hidden_from`, 07 §7.8), is it a deposit — **private**
+  (`collections.is_private`, 02 §2.9), are its **terms** acknowledged
+  (`licensing.state_for`, invariant 9), is the copy in use — **tested**
+  (`query_service.withheld_reason`, invariant 1 and 03 §3.6), is it
+  **red** (04 §4.4, 05 §5.3; no function). A reader reaches a collection
+  over HTTP in eighteen ways, through six resolvers with five subsets of
+  the five (`resolve_collections`; `load_public` with `_refuse_withheld`;
+  `resolve_seen` with `state_on_disk`; the stores' `_store`; LocalAGI's;
+  the claims' `_held` and `_withheld`). The omissions came one way at a
+  time: 09-13 (the reader page and the catalogue never asked the terms),
+  11-28 (the routes on disk never asked whether it was a deposit), 12-18
+  (below).
+- *The table.* 18 rows × 5 = 90 cells — 62 kept, 18 `not`, no `reading`,
+  10 `open`. What a search already gave and is given again (a kept
+  result, a PDF), the depositor's own routes, a reference source's fact
+  and the routes that give nothing of a collection (8 rows) are listed,
+  so that every route is somebody's.
+- *The net.* Every HTTP route the web mounts — 166 in five modules, and
+  the seven routers `app/api.py` includes, pinned — is behind the admin
+  gate (66), a peer's (2, door 4), or one of the 98 that belong to
+  exactly one row.
+- *The way there.* A cell names the function that keeps the rule, which
+  is seldom the route: each row says what its routes call (`asks`,
+  `each`) and the hops from there (`through`, a module's `alias`, a
+  router's `gate`), each held to the code, and the holder of a kept cell
+  must be one of them.
+- *Not one function — yet.* The door these converge on is
+  may(viewer, collection) → why not, and moving ninety-eight routes onto
+  it is stage 5's (thin surfaces); this table is what that move is
+  checked against. The standard alternative (a policy decision point, or
+  a framework's per-object permissions) is in the table's head with when
+  it would pay.
+- *The test* (`tests/test_reader_gives.py`, 258): the net; the cells; the
+  way there; the depositor's routes behind the deposit token or an admin;
+  the red class spelled in the seven functions it is, and a deposit told
+  in two; and THE ROUTES DO WHAT THE TABLE SAYS, both ways — thirteen
+  ways asked over HTTP as a guest, for a collection hidden, not
+  acknowledged, in quarantine: each gives it exactly where its cell is
+  not kept. A cell that claims too much fails, and so does an `open` one
+  somebody closed without moving it.
+- *What is not decided, counted.* 10 `open`:
+  - **a copy no search enters** (5 cells): in quarantine or refused at
+    start, it is left out of every search and every list of what a search
+    may use — and is still read at `/read`, listed by `/api/books`,
+    faceted, walked, and gives its plates, to whoever has its address.
+    03 §3.6 says "using it waits for the tests"; invariant 1 says "not
+    served, shared or searched". Architecture's lean: refuse through
+    `withheld_reason`, as the stores now do;
+  - **a red collection's text** (5): the machine search, a plate, a
+    store's file and a hit's picture give the origin's page in its place;
+    the Ask page, `/api/search`, chat, `/read`, the catalogue, a store's
+    search and LocalAGI's give the text. Nobody is exposed: no plugin
+    declares the class. 04 §4.4 names PubMed as red and its plugin says
+    yellow — a document and the code disagree, the operator's to settle
+    before the class is used.
+  And three things beside the table: `/api/stats` gives any reader the
+  last fifteen questions of every reader (07 §7.4 says so, and says of
+  the trace that nobody else's question is read); the routes on disk
+  answer a name nothing holds with the node's own path; `hidden` has two
+  spellings — `hidden_from` of a loaded collection, `closed_names_here`
+  of the Codexes on disk — which the test pins and stage 5 folds.
+- *Found on `main` by building it, fixed there on a branch of its own.*
+  `reader-routes-ask-the-terms` (6dc0e1a): facets, the graph walk and a
+  vector store asked by its id gave the fields, the edges, the records'
+  ids and sizes of a collection whose terms nobody had acknowledged — the
+  search, the reader page and the catalogue refused it — and a plate
+  asked the terms only of a collection the loader held. One judgement on
+  disk, `licensing.state_on_disk`, which is `state_for` itself. It waits
+  for the operator's word; `layout` holds it with the door, and the
+  behavioural test stands on it.
 
 ## Appendix. The table
 

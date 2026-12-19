@@ -2,7 +2,7 @@
 # (stage 3, door 4; docs/notes/architecture-layout.md §5.8: "serving bytes
 # to a peer (the share rule)").
 #
-# WHY A TABLE. A collection leaves this node for a peer in ten ways — named
+# WHY A TABLE. A collection leaves this node for a peer in twelve ways — named
 # in its digest, said in an event, seeded as torrents, announced through
 # the DHT, answered in a pull — and "does this peer give it?" is one
 # resolution, `seeder.refusal`. Each way asked its own part of it, and the
@@ -18,8 +18,8 @@
 # WHO READS IT. tests/test_peer_gives.py, which holds every cell to the
 # code it names and holds the net: every function of app/ that makes a
 # digest or an event, announces or puts through the DHT, adds a torrent to
-# the session, sends to a neighbour or answers a route of the peer API
-# belongs to exactly one row.
+# the session, sends to a neighbour, answers a route of the peer API or
+# serves a `/.well-known/` document belongs to exactly one row.
 #
 # NOT ONE FUNCTION, and the standard alternative. The ways are a signed
 # digest, two kinds of event, libtorrent's session, its DHT and four HTTP
@@ -202,6 +202,34 @@ budget = "app/share/api.py:_pull: answered.pace"
 [way.unheeded]
 frozen = "open: a frozen copy's part that is no longer current upstream is neither offered nor seeded (04 §4.3, 2026-11-07); whether its patch is still answered was not measured"
 mode = "open: as the other pulls — and a patch is the part's own lines, which the paused seeder no longer serves"
+
+# ---- what the certifier publishes over HTTPS ---------------------------------------
+# Found filling in door 5 (what a READER is given): two open routes of the web
+# that a PEER reads, outside app/share, which the net did not walk.
+
+[[way]]
+name = "anchor"
+kind = "gives"
+what = "the certifier's anchor document, `/.well-known/louise-certifier.json`: this node's key and the ids of the certified collections it stands behind (09 §9.11, 03 §3.7)"
+at = ["app/api.py:certifier_anchor"]
+[way.unheeded]
+gives = "reading: the anchor says what this key CERTIFIES, not what this node serves: a collection not shared, locked or in quarantine stays listed, since a peer whose anchor stops listing it judges it a mismatch and shows it as open (09 §9.11) — a `share = false` withdraws the bytes, not the certification; docs/notes/collection-hide.md §4 says to untick share to keep a collection from peers, and its id stays here"
+member = "not: it names collections, and gives no member's bytes"
+frozen = "not: a freeze stops this copy's updates, not what the key stands behind"
+mode = "not: no collection's bytes are in it; an anchor that does not answer is kept as its last state and shown stale (09 §9.11)"
+budget = "reading: a few hundred bytes answered by the web unpaced, as a page is; the pulls beside it pace (`answered.pace`)"
+
+[[way]]
+name = "pointer-https"
+kind = "gives"
+what = "the certifier's signed pointer to its current certified snapshot, `/.well-known/louise-pointer/<id>.json`: the HTTPS half of 09 §9.11's \"published twice with the same bytes\" (the DHT's is the `dht` row)"
+at = ["app/api.py:certifier_pointer"]
+[way.unheeded]
+gives = "open: the DHT's put asks `seeder.refusal` (the `dht` row) and this route answers for any certified collection held, locked ones included: with `share = false` the pointer leaves the DHT and stays here — the same bytes, published under two rules"
+member = "not: a pointer names a snapshot, no member"
+frozen = "reading: as a pull of a frozen copy: it answers the pointer it holds"
+mode = "open: answered by the web in any mode of the node, as the pulls are; the DHT's put stops with the seeding"
+budget = "reading: a few hundred bytes, as the anchor"
 
 # ---- listed, so that every send and every answer is somebody's --------------------
 
