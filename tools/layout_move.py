@@ -669,7 +669,7 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
     bare = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     if not (word.search(text) or dotted_word.search(text) or source in text
             or (re.search(rf"\b{re.escape(src_base)}\b", text) and (quoted.search(text) or bare.search(text)))):
-        return None
+        return _mended(text, names, src_base, dst_base)
     tree = ast.parse(text, filename=str(path))
     lines = text.split("\n")
     here = path.resolve().relative_to(root.resolve()).with_suffix("").parts[:-1]
@@ -714,7 +714,7 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
                 new.insert(0, f"{indent}from {'.' * n.level}{n.module or ''} import {fmt(stay)}")
             from_edits.append((n.lineno, n.end_lineno or n.lineno, new))
     if not edits and not from_edits and not word.search(text) and not dotted_word.search(text):
-        return None
+        return _mended(text, names, src_base, dst_base)
     # the import of the target: beside each import of the source that a rewritten use relies on,
     # or in its place where nothing else of the source is used through it
     left = [(n.id, n.lineno) for n in ast.walk(tree)
@@ -798,11 +798,11 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
         i += 1
     text = "\n".join(out)
     # 4. the same words in comments and strings (a dotted patch target, a pattern a test greps for)
-    return _in_comments_and_strings(text, word, dotted_word, src_base, dst_base, source, target)
+    return _in_comments_and_strings(text, word, dotted_word, src_base, dst_base, source, target, names)
 
 
 def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.Pattern[str], src_base: str,
-                             dst_base: str, source: str, target: str) -> str:
+                             dst_base: str, source: str, target: str, names: Iterable[str] = ()) -> str:
     lines = text.split("\n")
     edits: list[tuple[int, int, int, str]] = []
     try:
@@ -828,6 +828,60 @@ def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.P
                     edits.append((ln, a, b, part))
     for ln, a, b, new in sorted(edits, reverse=True):
         lines[ln - 1] = lines[ln - 1][:a] + new + lines[ln - 1][b:]
+    return _code_strings("\n".join(lines), names, src_base, dst_base)
+
+
+def _mended(text: str, names: Iterable[str], src_base: str, dst_base: str) -> str | None:
+    """Nothing of the source to re-point in this file — but a string that is
+    code may still import the source for what it now reaches through the
+    target (`_code_strings`, asked of the text as it is). None where not."""
+    if not re.search(rf"\b{re.escape(src_base)}\b", text):
+        return None
+    mended = _code_strings(text, names, src_base, dst_base)
+    return mended if mended != text else None
+
+
+def _code_strings(text: str, names: Iterable[str], src_base: str, dst_base: str) -> str:
+    """A STRING THAT IS CODE — a script a test writes and runs in a process of
+    its own — imports the source by a line of ITS OWN, which no rewrite of the
+    file's imports reaches: its words became `<target>.name` and the script
+    still said `from app import <source>` (a NameError in the child,
+    2026-12-19: tests/test_index_maintainer_priority.py). A string that names a
+    moved name through the target, imports the source on a line and the target
+    on none has the target added to that line. Asked of the text as it IS, not
+    of what this run changed: a run again mends a string an earlier mover left."""
+    names = sorted(names, key=len, reverse=True)
+    moved = re.compile(rf"(?<![\w.]){re.escape(dst_base)}\.({'|'.join(map(re.escape, names))})\b")
+    if not names or not moved.search(text):
+        return text
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, IndentationError):
+        return text
+    start, end = getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -1)
+    spans: list[tuple[int, int]] = []           # (first line, last line) of each string, an f-string whole
+    opened: list[int] = []
+    for tok in toks:
+        if tok.type == start:
+            opened.append(tok.start[0])
+        elif tok.type == end and opened:
+            first = opened.pop()
+            if not opened:
+                spans.append((first, tok.end[0]))
+        elif tok.type == tokenize.STRING and not opened and tok.end[0] > tok.start[0]:
+            spans.append((tok.start[0], tok.end[0]))
+    lines = text.split("\n")
+    line_import = re.compile(rf"^\s*from\s+[\w.]+\s+import\s+([\w ,]*\b{re.escape(src_base)}\b[\w ,]*?)\s*$")
+    for first, last in spans:
+        body = lines[first - 1:last]
+        if not any(moved.search(line) for line in body) \
+                or any(re.search(rf"\bimport\b.*\b{re.escape(dst_base)}\b", line) for line in body):
+            continue
+        for ln, line in enumerate(body, first):
+            m = line_import.match(line)
+            if m and " as " not in m.group(1):
+                lines[ln - 1] = line[:m.end(1)] + f", {dst_base}" + line[m.end(1):]
+                break
     return "\n".join(lines)
 
 
@@ -960,13 +1014,14 @@ def files(root: Path, also: Iterable[str] = ALSO) -> list[Path]:
     return out
 
 
-#: where the prose is: the documents, and the rules at the root
-PROSE = ("docs",)
+#: where the prose is: the documents, the rules at the root, and the pages' templates, whose
+#: comments say which function gives a value (the page's module and a function of it)
+PROSE = (("docs", "*.md"), ("app", "*.html"))
 PROSE_FILES = ("CLAUDE.md", "README.md")
 
 
 def prose(root: Path) -> list[Path]:
-    out = [p for d in PROSE if (root / d).is_dir() for p in sorted((root / d).rglob("*.md"))]
+    out = [p for d, glob in PROSE if (root / d).is_dir() for p in sorted((root / d).rglob(glob))]
     return out + [root / f for f in PROSE_FILES if (root / f).is_file()]
 
 
@@ -1077,7 +1132,7 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         try:
             if f.suffix == ".toml":
                 tomllib.loads(text)
-            elif f.suffix in (".sh", ".md"):
+            elif f.suffix in (".sh", ".md", ".html"):
                 continue                    # a path of a line, a word of a sentence: nothing of it to parse
             else:
                 compile(text, str(f), "exec", dont_inherit=True)

@@ -6,6 +6,7 @@ what it answered, and a run after a merge replaces in place."""
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 import textwrap
@@ -472,6 +473,74 @@ def test_prose_that_names_a_moved_name_says_where_it_is(tree):
     assert rules.read_text() == "- the card comes from one function (`target.card`).\n"
     assert {"docs/notes/cards.md", "CLAUDE.md"} <= set(got["rewritten"])
     assert _run(tree)["rewritten"] == [], "a run again finds it done"
+
+
+CHILD = '''\
+import subprocess, sys, textwrap
+
+
+def script(path, arg):
+    path.write_text(textwrap.dedent(f"""
+        import json
+        from pkg import web
+        print(json.dumps({arg!r}), web.card({arg!r}), web.unrelated())
+    """))
+    return subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
+
+
+PLAIN = """
+from pkg import web
+print(web._helper("p"))
+"""
+NOT_CODE = "the card is web.card, cached"
+ITS_OWN = """
+from pkg import web, target
+print(target.card("q"), web.card("q"))
+"""
+'''
+
+
+def test_a_string_that_is_code_imports_what_its_words_now_name(tree):
+    """A test writes a script and runs it in a process of its own. The words
+    in the string follow the move like any string's; the script's own import
+    is a line of the STRING, which no rewrite of the file's imports reaches —
+    the child said `target.card` and had imported only `web` (a NameError in
+    a thread of the child, and a test that failed on what it never reached:
+    tests/test_index_maintainer_priority.py, 2026-12-19). In an f-string the
+    import and the word lie in two pieces of it; in a plain one, in one."""
+    (tree / "tests" / "test_child.py").write_text(CHILD)
+    _run(tree)
+    text = (tree / "tests" / "test_child.py").read_text()
+    assert ("        from pkg import web, target\n"
+            "        print(json.dumps({arg!r}), target.card({arg!r}), web.unrelated())") in text
+    assert 'PLAIN = """\nfrom pkg import web, target\nprint(target._helper("p"))\n"""' in text
+    assert 'NOT_CODE = "the card is target.card, cached"' in text
+    assert 'from pkg import web, target\nprint(target.card("q"), target.card("q"))' in text, "one import, not two"
+    # and the child runs: what the string says is what the package answers
+    probe = ("import pathlib, sys; sys.path.insert(0, 'tests'); import test_child; "
+             "got = test_child.script(pathlib.Path('child.py'), 'x'); print(got.returncode, got.stdout, got.stderr)")
+    got = subprocess.run([sys.executable, "-c", probe], cwd=tree, capture_output=True, text=True,
+                         env=dict(os.environ, PYTHONPATH=str(tree)))
+    assert got.returncode == 0 and got.stdout.startswith('0 "x" '), (got.stdout, got.stderr)
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+    # a string an earlier mover left half done — its words moved, its import not — is mended by a run again
+    (tree / "tests" / "test_child.py").write_text(text.replace("from pkg import web, target\nprint(target._helper", "from pkg import web\nprint(target._helper"))
+    assert _run(tree)["rewritten"] == ["tests/test_child.py"]
+    assert (tree / "tests" / "test_child.py").read_text() == text
+
+
+def test_a_template_s_comment_is_prose(tree, monkeypatch):
+    """A page's template says in a comment which function gives a value
+    (its module, a dot, a function); it follows like a note's sentence, and what is not
+    the module's word is left."""
+    monkeypatch.setattr(lm, "PROSE", (("docs", "*.md"), ("pkg", "*.html")))
+    page = tree / "pkg" / "templates" / "card.html"
+    page.parent.mkdir()
+    page.write_text("{# the card's words (web.card), cached by web._helper; cobweb.card is another's #}\n<p>{{ card }}</p>\n")
+    got = _run(tree)
+    assert page.read_text() == ("{# the card's words (target.card), cached by target._helper; cobweb.card is another's #}\n"
+                                "<p>{{ card }}</p>\n")
+    assert "pkg/templates/card.html" in got["rewritten"]
 
 
 def test_a_dry_run_writes_nothing(tree):
