@@ -4608,3 +4608,37 @@ restart; `[info:worker] <c>: not opened at the start: …` for a collection
 being made, and the node up; `[warn:worker] <c>: … is still in a unit after
 the retirement's bound` only for an index build or a publish longer than
 60 s; round times unchanged (`louise dev schedule-report`).
+## 2026-12-19 — a list of keys keeps its key: the archive residuals and `dev reindex` (key-lists-keep-their-key)
+
+**What changed.** No stage, batch, pool or order; three statements return
+the rows they returned. `worker._RESIDUAL_SQL` (the documents inside a LOCAL
+archive's range that its reads could not cover, asked 500 uids a statement by
+the embed selection of a collection that has such residuals) and `louise dev
+reindex`'s count and update (900 uids each) take the scope's columns out of
+index selection with a unary plus, as #257 did for the fts lookup (pitfall
+20): from about 50 uids up, with no `sqlite_stat1`, they were planned on
+idx_documents_scope and read every document waiting for embedding (the
+first) or every document in scope and extracted (the others).
+
+**BEFORE, measured** (this container, SQLite 3.45.1, beside a running test
+suite, a synthetic manifest of 1,000,000 documents through fts and waiting
+for embedding, warm): the residuals' statement 171.8 ms per 500 uids;
+`dev reindex` 168.8 ms the count and 174.1 ms the update per 900. By
+instructions: 322,044 per 500 uids beside 30,003 waiting documents, and in
+proportion to them. NOT MEASURED on the node: which collections hold
+residuals now (`genesis.residual_uids`), how many documents wait behind them,
+and what the statement costs cold on the pool — pitfall 20's own figure for
+this plan there was 11.8 s per 500 uids on wikipedia.
+
+**AFTER, here:** 2.2 ms per 500 uids; 0.6 ms and 2.5 ms per 900; 28,016
+instructions per 500 uids whatever waits.
+
+**Scenario owed with the AFTER on the node.** A collection embedding from a
+local archive with residuals (wikipedia-nemo's kind), its embed producer at
+work, others idle or not — said with the numbers.
+
+**AFTER owed** (München): `python -m tools.sched_report --queries <that
+collection>` — the new row "local-archive residuals (500 uids)" under its
+100 ms flag; the embed producer's share of selection in `louise dev
+schedule-report` before and after, if the collection has residuals at all.
+If none does, the change is a cost that was waiting, not one being paid.

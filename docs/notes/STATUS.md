@@ -50,6 +50,18 @@ measured (published figures disagree).
   NOT COUNTED on the node: how often a kept connection outlived its file. It needs a manifest replaced
   under a paused collection with the worker up — every carry into a `.next` and every swap since October.
   The whole suite on it: the failures were fixtures that stood for a maker without making the folder.
+- **A LIST OF KEYS KEEPS ITS KEY: THE ARCHIVE RESIDUALS AND `dev reindex` (architecture,
+  `key-lists-keep-their-key`).** Pitfall 20 of docs/notes/scheduling.md (2026-11-03: from about 50 uids
+  up SQLite prefers the scope index's equalities to the primary key; 11.8 s per 500 uids on wikipedia)
+  was fixed for the fts lookup and left in two siblings of the same shape: the embed selection's lookup
+  of a local archive's residuals, commented "by primary key … never a walk", read every document waiting
+  for embedding; `louise dev reindex` read every extracted document for each 900 uids of its list, its
+  update under the manifest's write lock. Found by the layout's cost test (stage 6b: the instructions
+  SQLite ran for each named statement, counted on manifests that differ only in how much waits), not on
+  the node. A unary plus on the scope's columns; the rows are the same. Here, on a million waiting
+  documents: 171.8 ms → 2.2 ms per 500 uids, 174.1 ms → 2.5 ms per 900.
+  NOT COUNTED on the node: whether any collection holds residuals now. If none does, this was a cost
+  waiting for the next local archive, not one being paid.
 
 ### 2026-12-18
 

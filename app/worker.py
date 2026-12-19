@@ -1957,10 +1957,20 @@ def _window_page(con, sql: str, start: int, end: int, params: tuple, n: int, kee
 
 
 #: a LOCAL archive's residuals, by primary key: bounded by the residual set
-#: (a straddler per shard boundary, the odd unloadable text), never a walk
+#: (a straddler per shard boundary, the odd unloadable text), never a walk.
+#: THE SCOPE'S COLUMNS CARRY A UNARY PLUS, as the windowed walks' do (pitfall
+#: 20; this is its sibling, found 2026-12-19 by counting instructions): with
+#: no `sqlite_stat1`, from about 50 uids up SQLite prefers
+#: idx_documents_scope's four equalities to the primary key, and reads EVERY
+#: document waiting for embedding to find the residuals among them — for the
+#: 500 uids this sends, 322,044 instructions beside 30,003 waiting documents
+#: and four times that beside four times as many; 28,016 with the plus,
+#: whatever waits, the rows the same.
 _RESIDUAL_SQL = ("SELECT rowid AS rid, * FROM documents WHERE uid IN ({marks}) "
-                 "AND in_scope=1 AND rdf_done=1 AND fts_done=1 AND embed_done=0 "
+                 "AND +in_scope=1 AND +rdf_done=1 AND +fts_done=1 AND +embed_done=0 "
                  "AND error IS NULL AND retries<?")
+#: the uids of one statement
+_RESIDUAL_PART = 500
 
 
 def _residual_rows(con, collection, limit: int, seen: set) -> list:
@@ -1970,8 +1980,8 @@ def _residual_rows(con, collection, limit: int, seen: set) -> list:
     uids = [u for u in bundle_genesis.residual_uids(collection) if u not in seen]
     out: list = []
     stale: list[str] = []
-    for i in range(0, len(uids), 500):
-        part = uids[i:i + 500]
+    for i in range(0, len(uids), _RESIDUAL_PART):
+        part = uids[i:i + _RESIDUAL_PART]
         got = con.execute(_RESIDUAL_SQL.format(marks=",".join("?" * len(part))),
                           (*part, config.MAX_RETRIES)).fetchall()
         eligible = {r["uid"] for r in got}
