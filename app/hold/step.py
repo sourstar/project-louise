@@ -51,8 +51,17 @@ THE STEP. A verb hands `run` a PLAN, and `run` does, in this one order:
   6. THE JOURNAL closed — by `run`, never by the verb.
 
 A plan is data and a few functions of the verb's own module: this module
-knows no verb. tests/hold/test_step.py runs every kind of plan on the same
-fixture against the same post-conditions.
+knows no verb. The two refits rewrite an id by a sweep of the folder and
+ask `change.whole` THERE, in the act that rewrites (`refit._dispatch`
+under `refit.rekey`, `reweigh.set_aside_spaces`): a rerun then re-does
+the step, where asked here it would come back to a check with nothing
+left to run. They hand `ids` and no `Was`; the pinned run, which has no
+such act, hands both.
+
+tests/hold/test_step.py holds the frame to its order on a toy plan.
+tests/hold/test_step_verbs.py runs every kind of plan to its end and asks
+the post-conditions again FROM OUTSIDE the frame, from what was held
+before and after — so a verb is held to them whatever it handed.
 
 THE STANDARD ALTERNATIVE (CLAUDE.md, "do not reinvent the wheel"). This is
 a saga: a sequence of local steps with a durable log, resumed forward

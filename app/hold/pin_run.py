@@ -748,6 +748,30 @@ def _sweep(root: Path, name: str, old: str, *, with_skipped: bool = False):
     return (hits[old], skipped) if with_skipped else hits[old]
 
 
+class _Journal:
+    """`state/pin-run.json` behind THE ONE STEP's four calls (app/hold/step.py):
+    its format is its own — `step` is the last one done, of STEPS. Written
+    first by `apply`; closed (`step: "done"`, the file kept: it says which
+    run the collection was pinned to) by the frame, once nothing names the
+    old id."""
+
+    def __init__(self, marker: Path, body: dict) -> None:
+        self.marker, self.body = marker, body
+
+    def open(self) -> None:
+        _write_json(self.marker, self.body)
+
+    def done(self, key: str) -> bool | None:
+        return True if STEPS.index(self.body["step"]) >= STEPS.index(key) else None
+
+    def mark(self, key: str, result: Any) -> None:
+        self.body["step"] = key
+        _write_json(self.marker, self.body)
+
+    def close(self) -> None:
+        self.mark("done", None)
+
+
 def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
           log: Callable[[str], None] = print) -> dict[str, Any]:
     """`plan`, then each step (module docstring). The caller holds the
@@ -786,31 +810,30 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
     sig_p = shard_dir / shard_mod.snapshot_sig_path(sid)
     pinned = shard_dir / "snapshots" / f"{sid}.json.pinned"
 
-    def step(s: str) -> None:
-        body["step"] = s
-        _write_json(marker, body)
-
     new = corrected(old_codex, run) if old_codex is not None else held
     if new.collection_id != body["to"]:
         raise PinRefused(f"pin-run: the corrected Codex is {new.collection_id}, {marker} names {body['to']}")
+
     # 2. THE SNAPSHOT AGAIN, beside the old one until the swap
-    if STEPS.index(body["step"]) < STEPS.index("snapshot"):
+    def snapshot(_d) -> bool:
         h = splice(snap_p, pinned, old_id=old, new_id=new.collection_id, run=run)
         _held_to(root, name, new, pinned, run, body["from_snapshot"])
         body["to_snapshot"] = h
-        step("snapshot")
         log(f"[pin-run] {name}: snapshot {sid} written again for the new Codex, run {run} ({h[:23]}…)")
+        return True
+
     # 3a. THE CODEX AND THE FILE: from here the name holds the new collection
-    if STEPS.index(body["step"]) < STEPS.index("codex"):
+    def codex(_d) -> bool:
         cp = shard_dir / col.CODEX_FILE
         tmp = cp.with_name(cp.name + ".tmp")
         tmp.write_bytes(new.canonical())
         os.replace(tmp, cp)
         _repoint_file(name, old, new.collection_id)
-        step("codex")
         log(f"[pin-run] {name}: codex.json and collections/{name}.toml name {new.collection_id}")
+        return True
+
     # 3b. EVERYTHING THAT NAMED THE OLD ONE
-    if STEPS.index(body["step"]) < STEPS.index("state"):
+    def state_(_d) -> bool:
         if pinned.is_file():
             os.replace(pinned, snap_p)
         sig_p.unlink(missing_ok=True)
@@ -862,11 +885,12 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
             elif action.startswith(RESIGNED) and f.is_file() and _resign_rage(f, old, new.collection_id, key):
                 moved.append(f"{rel} signed again")
         body["moved"], body["attestations_removed"] = moved, gone
-        step("state")
         log(f"[pin-run] {name}: re-pointed {', '.join(moved) or 'nothing'}; {gone} attestation(s) of the "
             f"old id removed (they attest a Codex no longer held)")
+        return True
+
     # 3c. SIGNED, and its published marker beside it (sign_snapshot writes it)
-    if STEPS.index(body["step"]) < STEPS.index("signed"):
+    def signed_(_d) -> bool:
         mine = sn.load(snap_p)
         signed = 0
         if key is not None:
@@ -876,20 +900,20 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         else:
             log(f"[pin-run] {name}: no node key — snapshot {sid} unsigned")
         body["signatures"] = signed
-        step("signed")
-    # 4. NOTHING NAMES THE OLD ONE
-    from . import change
+        return True
+
+    # 4. NOTHING NAMES THE OLD ONE, in its folder (`change.whole`: THE
+    # post-condition, app/hold/change.py) nor outside it (app/collection_refs.toml;
+    # `change.outside_left`) — asked by THE ONE STEP (app/hold/step.py) with
+    # what every remake is held to, the journal kept where one does not hold
+    from . import step
     kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
-    left = change.left(root, name, old, kept=kept)        # THE post-condition (app/hold/change.py)
-    if left:
-        raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
-                         f"({marker} says where) — nothing else names an id this tool does not know")
-    # ... NOR OUTSIDE ITS FOLDER (app/collection_refs.toml; `change.outside_left`)
-    outside = change.outside_left(root, {old: new.collection_id})
-    if outside:
-        raise PinRefused(f"pin-run: {name}: outside its folder the old id is still named — {'; '.join(outside)}; "
-                         f"the pass stops here ({marker} says where). Mend what is named and run this again")
-    step("done")
+    step.run(step.Plan(
+        verb="pin-run", said=f"pin-run: {name}", root=root, start=(name,), end=(name,),
+        journal=_Journal(marker, body),
+        acts=(step.Act("snapshot", snapshot), step.Act("codex", codex), step.Act("state", state_),
+              step.Act("signed", signed_)),
+        was=(step.Was(name, old, kept=lambda: kept),), ids={old: new.collection_id}, error=PinRefused))
     log(f"[pin-run] {name}: done — {new.collection_id}, snapshot {sid} names run {run}. Before use: "
         f"`hold check {name} --checks roots,records,chunks,records-vs-origin,vectors-sample`")
     return body

@@ -1827,7 +1827,7 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
     resume); held at its end to what every remake is held to — what the
     marks say is where each collection reads it — and to nothing outside the
     folders naming an old id (`ids`). The id inside the folder is asked
-    where it is rewritten (`_sweep_apply`: `change.whole`, so a rerun does
+    where it is rewritten (`_dispatch`: `change.whole`, so a rerun does
     the step again), not a second time at the end."""
     from . import change, step
     acts = _acts(root, name, old, new, m, key=key, now=now, window=window, log=log)
@@ -1908,22 +1908,6 @@ def _acts(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: s
             ("platform", platform), ("attest", attest))
     assert tuple(k for k, _ in acts) == STEPS
     return acts
-
-
-def outside_whole(root: Path, ids: dict[str, str], tag: str) -> None:
-    """THE END OF A CHANGE OF ID, OUTSIDE THE FOLDER (`change.outside_left`;
-    app/collection_refs.toml): nothing outside the collections' folders names
-    an old id any more but what names it by design — or the verb ends in
-    words, its journal kept: every step is done, so running it again comes
-    straight back here once what is named is mended. The check the three
-    verbs' own lists did not have: the pinned run left the quarantine list,
-    and every one of them the users tab's hide lists (2026-12-19)."""
-    from . import change
-    said = change.outside_left(Path(root), ids)
-    if said:
-        raise CodexError(f"{tag}: every step is done, and outside the collection's folder the old id is still "
-                         f"named — {'; '.join(said)}. Nothing is undone. Mend what is named (`louise user hides "
-                         f"--repair` re-points the hide lists) and run this again: it ends here")
 
 
 def _file_marker(root: Path, name: str, m: dict) -> None:

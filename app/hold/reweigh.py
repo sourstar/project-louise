@@ -1243,24 +1243,29 @@ def run(root, was_path, now_path, *, key, now: str, label: str | None = None,
             for line in p["proof"].lines():
                 log(f"[refit-weights] proof: {line}")
         members = _members_of(root, m, label)
-        for x in members:
-            _member_steps(root, x, m, key=key, now=now, log=log)
-        if not m.get("platform"):
-            # `ids`: a journal begun before 2026-12-19 names none — its members' own then
-            ids = m.get("ids") or {x["from"]: x["to"] for x in m["members"].values()}
-            m["platform"] = {"quarantine": rf._rekey_quarantine(m.get("quarantine"), log),
-                             "hides": rf._follow_hides(ids, log, tag="refit-weights")}
-            _save(root, m)
-        rf.outside_whole(root, m.get("ids") or {x["from"]: x["to"] for x in m["members"].values()},
-                         "refit-weights")
-        m["done"] = True
-        _save(root, m)
-        for x in members:
-            folder = m["members"][x.name]["aside"]
-            state = root / x.name / "state"
-            rf._aside(state / MARKER, state / rf.ASIDE / folder / MARKER)
-            rf._aside(state / JOURNAL, state / rf.ASIDE / folder / JOURNAL)
-            m["members"][x.name]["filed"] = True
+        # `ids`: a journal begun before 2026-12-19 names none — its members' own then
+        ids = m.get("ids") or {x["from"]: x["to"] for x in m["members"].values()}
+
+        def platform(_d) -> dict:
+            return {"quarantine": rf._rekey_quarantine(m.get("quarantine"), log),
+                    "hides": rf._follow_hides(ids, log, tag="refit-weights")}
+
+        # THE ONE STEP (app/hold/step.py): each member's steps in the family's
+        # order, then the node's lists; refused over another change left half
+        # done on a member or on a collection it re-keys (its own journal, and
+        # the marker it left in each of those, are its to resume); held at its
+        # end to what every remake is held to, and to nothing outside the
+        # folders naming an old id. The id and the space inside each folder
+        # are asked where they are rewritten (`rf.rekey`, `set_aside_spaces`)
+        from . import change, step
+        names = (*m["order"], *sorted(m["others"]))
+        acts = [step.Act(f"{x.name}:{k}", do) for x in members
+                for k, do in _member_acts(root, x, m, key=key, now=now, log=log)]
+        step.run(step.Plan(
+            verb="refit-weights", said="refit-weights", root=root, start=names, end=names,
+            journal=_Journal(root, m, members), acts=(*acts, step.Act("platform", platform)), ids=ids,
+            half_done=lambda n: change.under_way(root, n, but="refit-weights" if n in m["order"]
+                                                 else ("target",))))
         log(f"[refit-weights] done: {len(members)} collection(s) on {m['now'][:23]}…; point the model files at "
             f"the new weights, run `louise hold embedder cpu-reference <collection>` once per collection, then "
             f"start the node: the worker gates the run for each new space")
@@ -1270,34 +1275,77 @@ def run(root, was_path, now_path, *, key, now: str, label: str | None = None,
             lk.release()
 
 
-def _member_steps(root: Path, x: Member, m: dict, *, key, now: str, log) -> None:
+class _Journal:
+    """The family's journal — one body, a copy in every member's
+    `state/refit-family.json` — behind THE ONE STEP's four calls
+    (app/hold/step.py). Its format is its own: a member's step done is
+    `members[<name>].steps[<step>] = {"done": true, …}`, the node's lists
+    `platform`. Closed — `done`, then filed with what each member set aside
+    — by the frame, once every collection is whole."""
+
+    def __init__(self, root: Path, m: dict, members: list[Member]) -> None:
+        self.root, self.m, self.members = root, m, members
+
+    def open(self) -> None:
+        _save(self.root, self.m)
+
+    def done(self, key: str) -> dict | None:
+        if key == "platform":
+            return self.m.get("platform") or None
+        name, step_ = key.rsplit(":", 1)
+        return self.m["members"][name]["steps"].get(step_) or None
+
+    def mark(self, key: str, result: Any) -> None:
+        if key == "platform":
+            self.m["platform"] = dict(result)
+        else:
+            name, step_ = key.rsplit(":", 1)
+            self.m["members"][name]["steps"][step_] = {"done": True, **(result or {})}
+        _save(self.root, self.m)
+
+    def close(self) -> None:
+        self.m["done"] = True
+        _save(self.root, self.m)
+        for x in self.members:
+            folder = self.m["members"][x.name]["aside"]
+            state = self.root / x.name / "state"
+            rf._aside(state / MARKER, state / rf.ASIDE / folder / MARKER)
+            rf._aside(state / JOURNAL, state / rf.ASIDE / folder / JOURNAL)
+            self.m["members"][x.name]["filed"] = True
+
+
+def _member_acts(root: Path, x: Member, m: dict, *, key, now: str, log):
+    """(step, what it does) for one member, in STEPS' order: each gives what
+    the journal keeps of it."""
     from . import collection as col
     mm = m["members"][x.name]
-    steps = mm["steps"]
     shard = col.shard_dir_of(root, x.name)
     folder = mm["aside"]
     sa = shard / rf.ASIDE / folder
     ta = root / x.name / "state" / rf.ASIDE / folder
 
-    def done(step: str, **info) -> None:
-        steps[step] = {"done": True, **info}
-        _save(root, m)
-    if not steps.get("codex"):
+    def codex(_d) -> dict:
         rf._replace_codex(shard, x.old, x.new, sa)
-        done("codex")
         log(f"[refit-weights] {x.name}: the new Codex written, {x.new.collection_id[:23]}… (space "
             f"{x.new.space_id[:23]}…); the old one kept in {sa}")
-    if not steps.get("calibration"):
-        done("calibration", files=rewrite_calibration(shard, sa, x, m["was"], m["now"], key, now))
-    if not steps.get("seals"):
-        done("seals", files=rewrite_seals(shard, sa, x.old.collection_id, x.new.collection_id))
-    if not steps.get("snapshots"):
-        done("snapshots", **rewrite_snapshots(root, x.name, shard, sa, x, m["hashes"], key=key, now=now, log=log))
-    if not steps.get("rage"):
-        done("rage", files=resign_rage(shard, x, key))
-    if not steps.get("bundles"):
-        done("bundles", **rekey_bundles(root, x.name, x, m["was"], m["now"], key=key, folder=folder, log=log))
-    if not steps.get("identity"):
+        return {}
+
+    def calibration(_d) -> dict:
+        return {"files": rewrite_calibration(shard, sa, x, m["was"], m["now"], key, now)}
+
+    def seals(_d) -> dict:
+        return {"files": rewrite_seals(shard, sa, x.old.collection_id, x.new.collection_id)}
+
+    def snapshots(_d) -> dict:
+        return rewrite_snapshots(root, x.name, shard, sa, x, m["hashes"], key=key, now=now, log=log)
+
+    def rage(_d) -> dict:
+        return {"files": resign_rage(shard, x, key)}
+
+    def bundles(_d) -> dict:
+        return rekey_bundles(root, x.name, x, m["was"], m["now"], key=key, folder=folder, log=log)
+
+    def identity(_d) -> dict:
         _repoint_update(root, x)
         # `space_left=False`: the space is ended on in the `spaces` step below, which sets aside more
         # (a named member's space, the old weights) and is held to `change.left_space` there
@@ -1308,16 +1356,25 @@ def _member_steps(root: Path, x: Member, m: dict, *, key, now: str, log) -> None
         for o, n in x.names:
             got.setdefault("names", {})[o] = pin_run._repoint_manifest(manifest, o, n)
             rf._dispatch(root, x.name, o, n, ta, key=key)
-        done("identity", **{k: v for k, v in got.items() if k != "file"})
-    if not steps.get("spaces"):
+        return {k: v for k, v in got.items() if k != "file"}
+
+    def spaces(_d) -> dict:
         ids = {e["from"] for e in m["members"].values()}
-        done("spaces", files=set_aside_spaces(root, x, m["was"], ids, key=key, ta=ta))
-    if not steps.get("others"):
+        return {"files": set_aside_spaces(root, x, m["was"], ids, key=key, ta=ta)}
+
+    def others(_d) -> dict:
         moved = {}
         for o, targets in sorted(m["others"].items()):
             if x.name in targets:
                 moved[o] = rf.rekey_annotations(root, o, x.old.collection_id, x.new.collection_id, key=key,
                                                 now=now, latest=None, log=log)
-        done("others", moved=sorted(moved))
-    if not steps.get("reference"):
-        done("reference", files=seed_references(x))
+        return {"moved": sorted(moved)}
+
+    def reference(_d) -> dict:
+        return {"files": seed_references(x)}
+
+    acts = (("codex", codex), ("calibration", calibration), ("seals", seals), ("snapshots", snapshots),
+            ("rage", rage), ("bundles", bundles), ("identity", identity), ("spaces", spaces), ("others", others),
+            ("reference", reference))
+    assert tuple(k for k, _ in acts) == STEPS
+    return acts

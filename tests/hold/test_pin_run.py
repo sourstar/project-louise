@@ -374,7 +374,7 @@ def test_a_pin_that_forgets_what_names_the_id_outside_ends_in_words_and_a_rerun_
     monkeypatch.setattr(refit, "_rekey_quarantine", lambda listed, log: False)
     assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 2
     err = capsys.readouterr().err
-    assert "outside its folder the old id is still named" in err
+    assert "every act is done, and outside the collections' folders the old id is still named" in err
     assert f"platform.toml (quarantine list): {bad.collection_id}" in err
     assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] != "done"
     monkeypatch.setattr(refit, "_rekey_quarantine", real)

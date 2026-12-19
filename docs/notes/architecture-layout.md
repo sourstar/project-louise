@@ -1416,8 +1416,8 @@ design covers it").
   a 2026-10 source, in gutenberg-book-editions) — a row of
   `collection_files.toml` to check against a change of the SOURCE's id.
 
-**6. The step** (`app/hold/step.py`), begun: the frame, and the rename
-on it.
+**6. The step** (`app/hold/step.py`): the frame, and the six verbs on
+it.
 
 - *What it was.* Each verb refuses, writes down what it is about to do,
   does it, and asks whether the collection is whole — in an order of its
@@ -1491,18 +1491,56 @@ on it.
   under the shared roots by path: its row says so (`elsewhere =
   "placed"`), found by the walk at the end of a test.
 
-- *Counts.* tests/hold/test_step.py: 21 tests (the frame on a toy plan,
-  the rename's and the forget's changes); two more for the swap in
-  tests/hold/test_collection_recreate.py. The verbs' own files, 34 of
-  them: 1220 passed. Hand joins 307 in 88 modules (310): the rename
-  names its plan and its manifest by the table. The layout holds, 144
-  and 15 as before.
+- *The three verbs that change an id in place on it.* Each keeps its
+  journal's format behind the four calls: the layers refit's
+  `state/refit.json` (seven acts), the weights refit's family journal
+  (ten acts for each member in the family's order, then the node's
+  lists), the pinned run's `state/pin-run.json` (four acts). The frame
+  gives them what they did not have: the refusal over EVERY collection of
+  the plan — a refit asks the annotations collections it re-targets too,
+  the marker it left in each of them its own to resume — and the read
+  back of what a remake is held to. The two refits rewrite an id by a
+  sweep of the folder and ask whether anything still names it THERE, in
+  the act that rewrites: a rerun re-does the step, where asked by the
+  frame it would come back to a check with nothing left to run. They
+  hand `ids` (outside the folders) and no `Was`; the pinned run, which
+  has no such act, hands both. `refit.outside_whole` is gone: the frame
+  asks it.
+- *Main's side merged in* (3129471 into 544dcde): the refusals it wrote
+  into each verb are the frame's here, and its tests pass on both
+  wordings.
+- *The test of §5.2* (tests/hold/test_step_verbs.py). Not one fixture:
+  the verbs' preconditions exclude each other — a pinned run refuses a
+  collection anything was published from, a refit asks for one with its
+  snapshots, a weights refit for a family on real weight files — so each
+  verb runs to its end on the fixture its own tests use. The
+  post-conditions are one function, asked FROM OUTSIDE the frame, from
+  what was held before and after and no verb's own list: the plan ended
+  in `step.run`; no collection reads as a change under way; nothing its
+  marks say is missing; after a change in place no file of ANY collection
+  still held names the id or the space one of them had, but for the rows
+  that keep one by design; nothing outside names a name that is gone or
+  an id that changed. A verb is held to them whatever it handed the
+  frame. A seventh verb put on the frame, or one that goes around it to
+  `change.holding`, fails a test until it has its row.
+- *Not on the frame, and why.* The carry (`hold.carry`) fills a NEW
+  collection from another: a step of a creation, journalled by the run
+  that makes it (`workflow.Run`). It keeps its own two calls
+  (`change.known`, `change.held_to`). A sister's and a step-sister's
+  CREATION likewise; a step-sister's replacement is the swap.
 
-**Next in this stage.** The three verbs that change an id in place — the
-refit of the layers, of the weights, the pinned run — onto the frame,
-each keeping its journal behind the four calls and handing over its id
-post-conditions (`Was`, `ids`). Then every kind of plan on the same
-fixture against the same post-conditions.
+- *Counts.* tests/hold/test_step.py: 21 tests (the frame on a toy plan,
+  the rename's and the forget's changes); tests/hold/test_step_verbs.py:
+  7 (the six verbs, and that they are the six); two more for the swap in
+  tests/hold/test_collection_recreate.py. The verbs' own files, 36 of
+  them: 1240 passed in 281 s, before those 7. Hand joins 307 in 88
+  modules (310): the rename names its plan and its manifest by the
+  table. The layout holds, 144 and 15 as before.
+
+**Stage 4 is whole.** What a change of id does with each file (1), what a
+collection reads elsewhere (2), the space (3), what names it from outside
+(5) and the one step (6). Left open, for the operator: the 9 undecided
+`id_change` rows of 1, the 21 undecided cells of 5, and 4's findings.
 
 ## Appendix. The table
 
