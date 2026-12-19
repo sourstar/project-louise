@@ -11,6 +11,7 @@ by name. Then the verbs that are on it, each on the same collection.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -229,6 +230,25 @@ def test_a_rename_that_ends_in_words_keeps_its_plan_and_a_rerun_ends_it_without_
     assert walks == ["walk"], "not walked again"
     assert not plan.exists() and change.under_way(root, "new") == []
     assert (cfg / "collections" / "new.toml").is_file()
+
+
+def test_a_name_a_cut_rename_moved_away_starts_no_verb_but_that_rename(node):  # noqa: F811
+    """A rename cut after its folder moved has the collection half under
+    each name. `refusal` asked what is half done of the folder AT a name,
+    and the old name has none: every verb passed (a forget of it removed the
+    file the rename had still to move, measured on main 2026-12-19). The
+    rename run again is the one plan that may start from it."""
+    _tmp, root, _cfg, _codex = node
+    os.rename(root / "old", root / "new")
+    (root / "new" / "state" / "rename.json").write_text(json.dumps({"from": "old", "to": "new"}))
+    ran: list[str] = []
+    plan = a_plan(root, end=(), acts=(step.Act("a", lambda d: ran.append("a")),))
+    said = "toy old: old: a rename to new is under way .*run `louise hold collection rename old new` again"
+    with pytest.raises(CodexError, match=said):
+        step.run(plan)
+    assert ran == []
+    assert step.refusal(a_plan(root, verb="rename", said="rename old → other", end=("other",))), "another rename too"
+    assert step.refusal(a_plan(root, verb="rename", said="rename old → new", end=("new",))) is None, "its own rerun"
 
 
 # ---- the forget, on it ---------------------------------------------------------------------

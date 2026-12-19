@@ -1551,6 +1551,16 @@ it.
   by two rows (a begun move: refuse, drop; the mover's word: move, drop),
   which the two verbs' post-condition now asks. The fourth error was a
   test's own file, marked.
+- *What the post-condition found in that fix.* Its test of a forget
+  after a rename cut short ended, here, in the step's words: "outside
+  the collection's folder something still names what it was called".
+  Read back on `main`: a forget of the OLD name of a cut rename removed
+  the collection file the rename had still to move — the rename run
+  again moved none, and the folder under the new name was held by
+  nothing, its pause gone (measured). `main` refuses it now (d271a618,
+  `rename.moved_away`); here the refusal is the frame's, for every verb:
+  a name whose folder a cut rename moved away starts no plan but that
+  rename's own (`step.refusal`).
 
 **Stage 4 is whole.** What a change of id does with each file (1), what a
 collection reads elsewhere (2), the space (3), what names it from outside

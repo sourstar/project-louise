@@ -955,8 +955,10 @@ reader needs at the command line:
   online, its last word: left behind, a collection made later under the
   name read "coming back online" and was not searched or processed until
   the mover's next beat) — and a forget run again on a collection
-  already gone ends what a cut one left of them, unless a rename cut
-  short is carrying them to another name.
+  already gone ends what a cut one left of them. A forget of the name a
+  rename cut short moved the folder away from is refused, the dry run
+  too: half of the collection is under each name, and the rename run
+  again finishes it.
   *Amended 2026-11-07:* `--kinds vectors` renames the vector store aside
   under the vector write lock, removes it, and then marks every document
   not embedded (`embed_done = 0`, `embed_version = 0`; the declined keep

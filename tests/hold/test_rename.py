@@ -356,23 +356,40 @@ def test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name(node):
     assert forget_mod.forget(root, "old") == {"collection": "old", "gone": True, "removed": []}
 
 
-def test_a_forget_of_a_name_a_cut_rename_moved_away_leaves_what_the_rename_carries(node):
-    """A rename cut after its folder moved still has the pause and the
-    mover's word to carry (its plan lies in the folder, `cut_short_from`):
-    a forget of the OLD name finds it gone, and ends nothing of them."""
-    import json
-
-    from app import shelf_mover
+def test_a_forget_of_the_name_a_cut_rename_moved_away_is_refused(node, monkeypatch):
+    """A rename cut after its folder moved has the collection half under
+    each name: the folder under the new one, its file (moved last), its
+    pause and the mover's word under the old. A forget of the OLD name
+    removed the file the rename had still to move — the rename run again
+    moved none, and the folder under the new name was held by nothing — and
+    ended the pause it had still to carry (measured 2026-12-19). It
+    refuses, and the rename run again is whole."""
+    from app import collections
     from app.hold import forget as forget_mod
+
+    class Cut(Exception):
+        pass
+
+    def cut(*_a, **_k):
+        raise Cut()
     _tmp, root, cfg, _codex = node
     node_state.set_paused("old", True, by="louise node pause old")
     _owed_its_way_back(root, "old")
-    os.rename(root / "old", root / "new")
-    (cfg / "collections" / "old.toml").rename(cfg / "collections" / "new.toml")
-    (root / "new" / "state" / rn.MARKER).write_text(json.dumps({"from": "old", "to": "new"}), encoding="utf-8")
-    out = forget_mod.forget(root, "old")
-    assert out["gone"] is True and "released" not in out
-    assert "old" in node_state.paused_collections() and shelf_mover._back(root, "old").is_file()
+    with monkeypatch.context() as m:
+        m.setattr(node_state, "set_paused", cut)        # cut where the pause would move
+        with pytest.raises(Cut):
+            rn.rename(root, "old", "new")
+    assert (root / "new").is_dir() and not (root / "old").exists() and rn.moved_away(root, "old") == "new"
+    assert (cfg / "collections" / "old.toml").is_file(), "the file is moved last"
+    for dry in (True, False):
+        with pytest.raises(CodexError, match="forget old: .*a rename to new is under way.*finish it"):
+            forget_mod.forget(root, "old", dry_run=dry)
+    assert (cfg / "collections" / "old.toml").is_file() and "old" in node_state.paused_collections()
+    rn.rename(root, "old", "new")
+    assert (cfg / "collections" / "new.toml").is_file() and rn.moved_away(root, "old") is None
+    assert "new" in node_state.paused_collections() and collections.coming_back("new")
+    from app import shelf_mover
+    shelf_mover.forget(root, "new")
 
 
 def test_what_the_shelf_s_mover_keeps_follows_the_rename(node):

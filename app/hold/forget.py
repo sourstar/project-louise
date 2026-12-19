@@ -783,17 +783,6 @@ def _end_by_name(root: Path, name: str) -> list[str]:
     return _release_name(name) + (["shelf"] if said else [])
 
 
-def _renamed_away(root: Path, name: str) -> bool:
-    """Is a rename CUT SHORT carrying what `name` kept to another name — its
-    plan lying in the folder it moved (`rename.cut_short_from`)? Then what is
-    kept by `name` is that rename's to carry, not a forget's to end."""
-    from . import rename
-    try:
-        return any(d.is_dir() and rename.cut_short_from(root, d.name) == name for d in Path(root).iterdir())
-    except OSError:
-        return False
-
-
 def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
     """Remove the copy at `<root>/<name>` and its held file — or, with
@@ -816,7 +805,7 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         aside = set_aside_run(name)
         # a forget cut short once the folder went finds nothing to remove on
         # its rerun, and what the node keeps by the name still to end
-        released = [] if _renamed_away(root, name) else _end_by_name(root, name)
+        released = _end_by_name(root, name)
         return {"collection": name, "gone": True, "removed": [],
                 **({"run_set_aside": str(aside)} if aside else {}),
                 **({"released": released} if released else {})}

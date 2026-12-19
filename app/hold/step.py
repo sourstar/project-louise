@@ -156,6 +156,17 @@ def refusal(plan: Plan) -> str | None:
     root = Path(plan.root)
     for name in dict.fromkeys((*plan.start, *plan.end)):
         if not (root / name).is_dir():
+            # A RENAME CUT SHORT moved its folder: half of the collection is
+            # under each name — the folder under the new one; its file (moved
+            # last), its pause and what else is kept by the name under this
+            # one. Only that rename, run again, may start from this name
+            # (measured 2026-12-19: a forget of it removed the file the
+            # rename had still to move, and the folder was held by nothing)
+            from . import rename
+            to = rename.moved_away(root, name)
+            if to and to not in plan.end:
+                return (f"{plan.said}: {name}: a rename to {to} is under way (state/{rename.MARKER} in {to}): "
+                        f"run `louise hold collection rename {name} {to}` again to finish it. Nothing was changed")
             continue
         if plan.half_done is not None:
             for busy in plan.half_done(name):
