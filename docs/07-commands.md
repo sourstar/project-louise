@@ -333,8 +333,10 @@ louise hold
                                                                        diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
-              show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
+              show <collection> [--card]                               Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
                                                                        — and its stages as `node show` counts them, with what holds each (`status`, one status, added 2026-11-07)
+                                                                       `--card` (added 2026-12-19): also the collection's whole card (`card`), as the Library's page renders it — one
+                                                                       function gives both (§7.3 "One card"); read only: no count begun, nothing kept, what it did not count is said
   annotations claims <collection> --out FILE                    the claims the latest snapshot holds, one per line, each pinned as its record holds it — a claims
                                                                        file `create annotations` reads: a re-created target's annotations collection is created from it
                                                                        against the new target, every end read there and every pin checked (amended 2026-11-17); where
@@ -1480,6 +1482,25 @@ reader needs at the command line:
   (§7.7), exit 0.
   `pause` and `resume` are runtime overrides: they live in the state
   database and survive a restart until `resume` (§7.8).
+- **One card: the Library's page, `hold collection show --card`,
+  `GET /api/hold/collection/show?card=true`.** *Added 2026-12-19
+  (docs/notes/architecture-layout.md §5.5).* What a collection's card says
+  beyond its stages — the fetch, the archive, the queue, the pictures and
+  the descriptions, its encoder and gates, what holds it, what it shares —
+  is assembled once, in `app/collection_card.py` (`card`), and every
+  surface gives that function's result: the page renders it, the command
+  prints it under `card`, and the command's route returns it. The page's
+  process keeps the counts (it scans behind the request, stores the count
+  in the manifest and samples the rates); A COMMAND'S CARD ONLY READS — it
+  opens the manifest read-only, begins no count, keeps no sample — so its
+  counts are the stored ones with their age (`counts_age`), and
+  `not_counted` says in plain words what it could not count and what
+  counts it. An annotations collection's card is its own (no stage, no
+  encoder); a tree that is not this node's (`--root` elsewhere) has no
+  card and the command says so: a card is the node's reading of its own
+  collection. The pages and the API may not query: the functions of
+  `app/web.py` and `app/api.py` that still run SQL are a list that only
+  goes down (`tests/test_collection_card.py`).
 - **One status: `node show`, `node health`, `hold collection show`, the
   Library's card, `/api/status`.** *Added 2026-11-07 (operator: "The
   interface with which a model status is queried must me common, as the

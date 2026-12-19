@@ -2694,20 +2694,19 @@ def _refuse_withheld(collection, use: str) -> None:
 @admin_router.get("/library", response_class=HTMLResponse)
 def library_page(request: Request):
     collections = collections_mod.load_all()
-    measured = collection_card._worker_stats()
     # PASSED IN, not re-read per collection: it is one node-wide state (in
     # state/node.sqlite, app/node_state.py), and the shelf needs it to tell
     # "waiting for the index" (true only while the worker runs) from
     # "waiting for the operator".
     worker_state = node_state.worker_state()
-    shelves, broken = collection_card._shelves(collections, measured, worker_state)
+    shelves, broken = collection_card.cards(collections, worker_state=worker_state)
     # 02 §2.10: the annotations collections this node holds — held, checked
     # and shared like any collection, never ingested, embedded or ranked, so
     # `load_all` leaves them out and the shelf's stages do not apply. Shown
     # on their own cards: a collection the Ask tab attaches claims from
     # must be visible where the operator looks for collections (2026-10-19).
     held_annotations, left_out = collections_mod.annotations_and_refusals()
-    annotations = [collection_card._annotations_shelf(a, collections) for a in held_annotations]
+    annotations = [collection_card.annotations_card(a, collections) for a in held_annotations]
     # THE REFERENCE SOURCES, the third kind (operator, 2026-11-30: "List them
     # as well"; docs/notes/library-references.md): read only, from the registry
     # and ref_meta alone, the same rows as GET /api/refs
@@ -2779,9 +2778,8 @@ def user_library_page(request: Request):
     the admin card's top — the same shelf (`_collection_shelf`) and the same
     fragment, down to the dense bar, no ETA, no control. Gated like Ask
     (auth.READER_PATHS)."""
-    measured = collection_card._worker_stats()
     worker_state = node_state.worker_state()
-    shelves, _broken = collection_card._shelves(collections_mod.load_public(), measured, worker_state)
+    shelves, _broken = collection_card.cards(collections_mod.load_public(), worker_state=worker_state)
     return TEMPLATES.TemplateResponse(request, "user_library.html", {
         "active": "library", "shelves": shelves, "worker_state": worker_state,
         "readonly": True})

@@ -63,7 +63,7 @@ def _kept_speeds() -> dict[str, list]:
 
 
 def _keep_speeds(speeds: dict[str, float], now: float) -> None:
-    if not speeds:
+    if not speeds or _reading_only.get():
         return
     kept = _kept_speeds()
     kept.update({k: [float(v), float(now)] for k, v in speeds.items()})
@@ -171,6 +171,8 @@ def _sample_write(con, key: str, payload: str) -> None:
     gutenberg fetch pass beside pubmed fts). Try briefly, skip on
     contention: the next page load samples again, and a skipped sample
     only delays a rate display, never corrupts one."""
+    if _reading_only.get():             # a command's card samples nothing
+        return
     try:
         con.execute("PRAGMA busy_timeout=200")
         db.set_control(con, key, payload)
@@ -716,6 +718,8 @@ def _aggregate(collection, name: str, query, con):
             if _agg_epoch == epoch:
                 _agg_cache[key] = (time.time(), value)
         return value
+    if _reading_only.get():             # a command's card: the last value, no refresh begun
+        return hit[1]
     with _agg_lock:
         started = _agg_refreshing.get(key)
         run = started is None or time.time() - started >= _COUNTS_REFRESH_ABANDON_S
@@ -748,7 +752,7 @@ def _aggregate(collection, name: str, query, con):
 def _fetch_ledger_query(collection, spec) -> dict:
     """The ledger's counts the card reads, on a connection of its own (a
     refresh runs on its thread)."""
-    con = db.connect(collection)
+    con = _manifest(collection)
     try:
         q = "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files WHERE source_id=? AND extra=?"
         fc = con.execute(q, (spec.source_id, 0)).fetchone()
@@ -781,6 +785,8 @@ def _fetch_ledger(collection, spec) -> dict | None:
     ttl = max(_FETCH_TTL_S, (_fetch_took.get(key) or 0.0) / _COUNTS_MAX_DUTY)
     if hit is not None and time.time() - hit[0] < ttl:
         return hit[1]
+    if _reading_only.get():             # a command's card: counted here, in its own time
+        return hit[1] if hit is not None else _fetch_ledger_query(collection, spec)
     done = threading.Event()
     with _fetch_lock:
         started = _fetch_refreshing.get(key)
@@ -970,7 +976,7 @@ def _scanned_counts(collection) -> tuple[dict | None, float]:
     if usable:
         counts, at = stored
         return counts, max(0.0, time.time() - at)
-    deadline = time.time() + _COUNTS_COLD_WAIT_S
+    deadline = time.time() + (0.0 if _reading_only.get() else _COUNTS_COLD_WAIT_S)
     while time.time() < deadline:
         with _counts_lock:
             entry = _counts_cache.get(name)
@@ -1059,7 +1065,7 @@ def _stored_counts(collection) -> tuple[dict, float] | None:
     point is to answer instantly when the scan cannot.
     """
     try:
-        con = db.connect(collection)
+        con = _manifest(collection)
         # the row's one reader (app/status.py), which `node show` reads too
         got = status_mod.read_stored(con)
     except Exception:      # noqa: BLE001 — a missing or malformed row is
@@ -1124,6 +1130,8 @@ def _refresh_counts_async(collection) -> None:
     another 12-second scan of the same table. The guard expires
     (_COUNTS_REFRESH_ABANDON_S): a refresh thread that hangs must not stop
     every future refresh, which would freeze the counters for good."""
+    if _reading_only.get():             # a command's card begins no count
+        return
     name = _counts_key(collection)
     now = time.time()
     with _counts_lock:
@@ -1459,7 +1467,7 @@ def _figures_missing(space) -> str:
 def _collection_shelf(collection: collections_mod.Collection,
                        measured: dict | None = None,
                        worker_state: str = "running") -> dict:
-    con = db.connect(collection)
+    con = _manifest(collection)
     # Counts come from the shared cache (see _document_counts): one scan per
     # collection, reused by the Stats page, refreshed behind the request
     # rather than in front of it.
@@ -2207,6 +2215,86 @@ def _shelves(collections, measured, worker_state) -> tuple[list[dict], list[dict
     return shelves, broken
 
 
+# --- THE CARD, WHOLE, FROM ONE FUNCTION (docs/notes/architecture-layout.md §5.5) ---------
+#
+# The page renders it (`cards`), `hold collection show --card` prints it
+# (`card(…, live=False)`), and that command is `GET /api/hold/collection/show`
+# too. What the functions above keep for a page that is asked every few
+# seconds — the scan behind the request, the stored row, the rate samples,
+# the best speeds — is the PAGE'S PROCESS'S work. A command is one process
+# that ends: its scan would die with it, its samples would be written into a
+# manifest from outside the worker and the page, and `db.connect` would run
+# the schema script on a collection the command was only asked to show. So:
+import contextvars as _contextvars
+
+#: A COMMAND'S CARD ONLY READS: set while `card(…, live=False)` runs. Every
+#: manifest is opened read-only (`_manifest`), no count is begun, no sample
+#: and no speed is kept; what was not counted is said (`not_counted`).
+_reading_only: _contextvars.ContextVar[bool] = _contextvars.ContextVar("card_reading_only", default=False)
+
+P2P_NOT_COUNTED = ("the p2p line (open parts, coverage, chunks from here and from peers) is counted "
+                   "behind the Library's page — minutes on a large collection — and not by this command: "
+                   "`hold vectors show <collection>` prints the coverage")
+COUNTS_NOT_STORED = ("the documents: no count of them is stored yet — the Library's page counts them when "
+                     "it is opened and stores the count; `node show` counts the stages live meanwhile")
+
+
+def _manifest(collection):
+    """The collection's manifest for a card: as the page's process opens it,
+    or — for a command's card — read-only: no schema script, no folder made,
+    nothing a write lock is asked for. No manifest: `db.NoManifest`."""
+    if not _reading_only.get():
+        return db.connect(collection)
+    con = db.read_only_connect(collection)
+    if con is None:
+        raise db.NoManifest(f"{collection.name}: no manifest yet — nothing to read until it is made")
+    return con
+
+
+def card(collection, *, measured: dict | None = None, worker_state: str | None = None,
+         live: bool = True) -> dict:
+    """THE WHOLE CARD of one collection the node runs: its stages (app/status.py),
+    each count with its age, the fetch, the archive, the queue, the pictures
+    and descriptions, its encoder and gates, what holds it and what it shares.
+
+    `measured`: the worker's published snapshot (read here when not given —
+    a page reads it once for all its cards); `worker_state`: the node's mode,
+    the same. `live`: the page's card, served from this process's counts and
+    refreshed behind the request. `live=False`: a command's card — the same
+    keys from the same code, READ ONLY, plus `not_counted`: what this reading
+    could not count without the page's process, and what counts it."""
+    if measured is None:
+        measured = _worker_stats()
+    if worker_state is None:
+        worker_state = node_state.worker_state()
+    if live:
+        return _collection_shelf(collection, measured, worker_state)
+    token = _reading_only.set(True)
+    try:
+        out = _collection_shelf(collection, measured, worker_state)
+    finally:
+        _reading_only.reset(token)
+    out["not_counted"] = ([COUNTS_NOT_STORED] if out.get("counts_pending") else []) + (
+        [P2P_NOT_COUNTED] if (out.get("p2p") or {}).get("not_counted") else [])
+    return out
+
+
+def cards(collections, *, measured: dict | None = None,
+          worker_state: str | None = None) -> tuple[list[dict], list[dict]]:
+    """The page's cards, one `card` each, and the collections whose card
+    cannot be read, each with why (`_shelves`): one unreadable manifest never
+    takes the page down."""
+    return _shelves(collections, _worker_stats() if measured is None else measured,
+                    node_state.worker_state() if worker_state is None else worker_state)
+
+
+def annotations_card(collection, served: list) -> dict:
+    """The card of an annotations collection (02 §2.10) — no stage, no
+    encoder: what it annotates, from which snapshot, its claims, its copy's
+    state. `served`: the collections the node runs, to name its targets."""
+    return _annotations_shelf(collection, served)
+
+
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}
 _P2P_TTL_S = 120.0
 
@@ -2289,6 +2377,8 @@ def _p2p_summary(collection) -> dict | None:
     codex = getattr(collection, "codex", None)
     if codex is None or getattr(codex, "space", None) is None:
         return None
+    if _reading_only.get():             # a command's card: minutes on a large collection, not counted
+        return {"not_counted": P2P_NOT_COUNTED}
     key = str(collection.manifest_path)
     now = time.time()
     hit = _p2p_cache.get(key)

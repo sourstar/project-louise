@@ -6349,8 +6349,43 @@ def cmd_show(a) -> int:
     line = reading.status([getattr(codex, "plugin", None) or _plugin_of(codex)])
     if line:
         out["historical_reading"] = line
+    # 07 §7.3 `--card` (2026-12-19; docs/notes/architecture-layout.md §5.5):
+    # the collection's card, whole, from the function the Library's page
+    # renders — read only, with what this reading could not count
+    if getattr(a, "card", False):
+        out["card"] = _card(a.root, name, codex)
     _print(out)
     return 0
+
+
+def _card(root, name: str, codex) -> dict:
+    """`hold collection show --card`: app/collection_card.py's card of the
+    collection this node runs under that name — the one the page shows — or
+    an annotations collection's own; `{"says": …}` for a tree that is not
+    this node's (a card is the node's reading of its own collection: its
+    mode, its settings, its encoder) and for a card that cannot be read.
+    Never fails the show."""
+    import sqlite3
+    from app import collection_card, collections as collections_mod, db
+    from app.hold import records as rec
+    here = Path(root or _default_root())
+    manifest = rec._paths(root, name)[1] / "manifest.sqlite"
+    try:
+        if cx.is_annotations(codex):
+            if here.resolve() == (collections_mod.louise_root() / "collections").resolve():
+                for held in collections_mod.load_annotations():
+                    if held.name == name:
+                        return collection_card.annotations_card(held, collections_mod.load_all())
+        else:
+            held = collections_mod.by_name(name)
+            if held is not None and Path(held.manifest_path).resolve() == manifest.resolve():
+                return collection_card.card(held, live=False)
+    except (db.NoManifest, sqlite3.DatabaseError, OSError) as e:
+        return {"says": f"its card cannot be read ({type(e).__name__}: {e})"}
+    except Exception as e:   # noqa: BLE001 — no node here, a file that does not load: said, never raised
+        return {"says": f"no card: this node's collections cannot be read here ({type(e).__name__}: {e})"}
+    return {"says": f"no card: {name} under {here} is not a collection this node runs — a card is the "
+                    f"node's reading of its own collection (its mode, its settings, its encoder)"}
 
 
 def _plugin_of(codex) -> str | None:
@@ -10346,6 +10381,9 @@ def build_parser() -> argparse.ArgumentParser:
         # 07 §7.3 names `--json` on every show; this one prints 09 §9.3's object
         # in any case, so the flag is accepted and changes nothing (2026-10-06)
         p.add_argument("--json", action="store_true")
+        p.add_argument("--card", action="store_true",
+                       help="also the collection's card, whole, as the Library's page renders it "
+                            "(read only: what it could not count is said)")
 
     p = verbs.add_parser("show", help="a Codex and the ids derived from it")
     args_show(p); p.set_defaults(fn=cmd_show)
