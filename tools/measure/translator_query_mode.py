@@ -74,7 +74,8 @@ def gutenberg_targets(lang: str) -> list[str]:
 def node_targets(collections: Iterable) -> list[str]:
     """What an Ask over `collections` goes out in now: each one's main
     languages, and CJK's three where it has a cjk index (`language_plan.plan`)."""
-    from app import config, fts, language_plan
+    from app.store import config, fts
+    from app.ask import language_plan
     out: set[str] = set()
     for c in collections:
         try:
@@ -88,7 +89,7 @@ def node_targets(collections: Iterable) -> list[str]:
 
 def madlad(query: str, targets: list[str]) -> dict[str, str]:
     """The translation model, as `language_plan._translations` asks it."""
-    from app import translate as mt
+    from app.engines import translate as mt
     with mt.speed(False):
         known = mt.languages()
         ask = [t for t in targets if t in known]
@@ -98,7 +99,7 @@ def madlad(query: str, targets: list[str]) -> dict[str, str]:
 
 def chat(query: str, targets: list[str]) -> dict[str, str]:
     """The mode's chat model, as Speed asks it (`llm.translate_query`)."""
-    from app import llm
+    from app.engines import llm
     return llm.translate_query(query, targets)
 
 
@@ -165,8 +166,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--limit", type=int)
     a = ap.parse_args(argv)
-    from app import collections as collections_mod, config, llm, model_evict
-    from app import translate as mt
+    from app.engines import collections as collections_mod, llm, model_evict
+    from app.store import config
+    from app.engines import translate as mt
     if not model_evict.query_mode():
         sys.stderr.write("the node is not in query mode: the measurement is of query mode's chat model\n")
         raise SystemExit(2)

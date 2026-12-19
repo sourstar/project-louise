@@ -11,7 +11,8 @@ import itertools
 
 import pytest
 
-from app import chunking, config
+from app.format import chunking
+from app.store import config
 
 LONG_PARAGRAPH = "lighthouse keeper tended the lamp nightly. " * 400
 
@@ -44,7 +45,7 @@ def test_pathological_overlap_still_terminates(monkeypatch, tokens, overlap):
 def test_boot_refuses_a_degenerate_overlap(monkeypatch):
     """The honest fix for the range that merely terminates: refuse it loudly
     rather than let it quietly fill an index with near-duplicate chunks."""
-    from app import spaces
+    from app.engines import spaces
     monkeypatch.setattr(config, "CHUNK_TOKENS", 1000)
     monkeypatch.setattr(config, "CHUNK_OVERLAP", 600)
     with pytest.raises(spaces.BootValidationError, match="CHUNK_OVERLAP"):
@@ -52,7 +53,7 @@ def test_boot_refuses_a_degenerate_overlap(monkeypatch):
 
 
 def test_boot_accepts_the_shipped_default(monkeypatch):
-    from app import spaces
+    from app.engines import spaces
     monkeypatch.setattr(config, "CHUNK_TOKENS", 1000)
     monkeypatch.setattr(config, "CHUNK_OVERLAP", 120)
     spaces.validate_chunking_config()

@@ -9,7 +9,10 @@ import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import collections as collections_mod, db, origin_missing, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import origin_missing, worker
+from app.node import worker_maintain
 
 
 def test_the_missing_file_is_read_from_the_error_wherever_it_comes_from(tmp_path):
@@ -69,7 +72,7 @@ def test_the_stage_writes_the_file_s_name_says_it_once_and_the_maintainer_heals(
         isolated_config, corpus_dir, monkeypatch, tmp_path):
     c = collections_mod.default_collection()
     con = db.connect(c)
-    from app import discovery
+    from app.engines import discovery
     discovery.sync_collection(con, c)
     rows = con.execute("SELECT * FROM documents WHERE rdf_done=0 LIMIT 2").fetchall()
     missing = tmp_path / "renamed" / "book.txt"
@@ -86,7 +89,7 @@ def test_the_stage_writes_the_file_s_name_says_it_once_and_the_maintainer_heals(
     missing.parent.mkdir()
     missing.write_text("back")
     monkeypatch.setattr(origin_missing, "_last_heal", {})
-    assert worker._heal_origin_missing(con, c) is True
+    assert worker_maintain._heal_origin_missing(con, c) is True
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
     assert any("origin back" in m for (m,) in con.execute("SELECT message FROM events"))
     con.close()

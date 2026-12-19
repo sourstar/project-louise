@@ -14,7 +14,8 @@ import json
 import pytest
 import tomllib
 
-from app import collection_file, louise
+from app.engines import collection_file
+from app.hold import held_file as held_file_mod
 from app.hold import annotations as ann
 from app.hold import annotations_export, recreate
 from app.hold import forget as forget_mod
@@ -35,7 +36,7 @@ def _file(root, name) -> dict:
 
 @pytest.fixture
 def node(isolated_config, data_dir, config_dir, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
     root, _corpus, _codex, _snap = build(data_dir, config_dir)
     return root, data_dir, config_dir
@@ -81,7 +82,7 @@ def test_a_plain_create_under_the_interim_name_takes_the_title_and_nothing_else(
     root, _d, _c = node
     collection_file.set_values("wikipedia", {"title": "Wikipedia (all eleven)"})
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
-    path = louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    path = held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     got = _file(root, "wikipedia.next")
     assert path == held_file(root, "wikipedia.next") and got["title"] == "Wikipedia (all eleven)"
     assert got["share"] is False and got["embed"] == "off" and got["slices"] == []
@@ -112,7 +113,7 @@ def test_an_interim_takes_its_predecessor_s_hiding_and_never_its_showing(node):
 
 
 def test_a_plain_create_under_the_interim_name_is_hidden_as_its_predecessor_is(node, capsys):
-    from app import auth, users
+    from app.ask import auth, users
     root, _d, _c = node
     pred = _file(root, "wikipedia")["codex"]
     bea = auth.Viewer("bea", "user")
@@ -120,7 +121,7 @@ def test_a_plain_create_under_the_interim_name_is_hidden_as_its_predecessor_is(n
     users.set_profile("bea", hide_collections=[pred])
     collection_file.set_values("wikipedia", {"hidden": "true"})
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
-    louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     assert _file(root, "wikipedia.next")["hidden"] is True
     users._cache = None
     assert users.hidden_ids(bea) == {pred, nxt.collection_id}
@@ -132,7 +133,7 @@ def test_a_plain_create_under_the_interim_name_is_hidden_as_its_predecessor_is(n
 
 
 def test_a_re_created_annotations_collection_hidden_for_the_guests_stays_hidden(node, tmp_path):
-    from app import auth, users
+    from app.ask import auth, users
     root, _d, _c = node
     ann.create(root, "wikipedia-articles", target_ref="wikipedia", from_snapshot=SID, claims=_claims(),
                platform_image=PLATFORM, snapshot_id=SID, key=KEY, now="2026-11-17T00:00:00Z", log=lambda m: None)
@@ -153,7 +154,7 @@ def test_a_re_created_annotations_collection_hidden_for_the_guests_stays_hidden(
 def test_a_users_file_that_does_not_read_refuses_the_create_of_an_interim(node):
     """Whether a reader's hides name the predecessor is then not known: the
     re-creation is not shown to them by a guess. Any other create goes on."""
-    from app import users
+    from app.ask import users
     from app.hold.codex import CodexError
     root, _d, _c = node
     users.path().parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +162,6 @@ def test_a_users_file_that_does_not_read_refuses_the_create_of_an_interim(node):
     users._cache = None
     nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
     with pytest.raises(CodexError, match="users.toml does not read"):
-        louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+        held_file_mod._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
     assert not held_file(root, "wikipedia.next").exists(), "refused before its file is written"
     assert recreate.follow_hides(root, "wikipedia-sister", "sha256:" + "ab" * 32) == []

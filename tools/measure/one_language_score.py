@@ -13,7 +13,7 @@ single-language works and books in no work are untouched. The language:
   C  the query's language if the work has it, else English
   D  the query's language if the work has it, else the original
   (neither held -> the work's most frequent language)
-  cur  today's rule (app/work_dedup.py, as the live search would have applied it)
+  cur  today's rule (app/ask/work_dedup.py, as the live search would have applied it)
   E-x  "group, don't filter": the list keeps every work at the rank of its BEST
        edition and drops later editions of it in other books; the edition shown
        is rule x's. Ranks are rule-independent; only the language shown differs.

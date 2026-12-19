@@ -5,7 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from app import chunking, collections as collections_mod, layers, spaces
+from app.format import chunking, layers
+from app.engines import collections as collections_mod, spaces
 from app.bundles import genesis
 
 

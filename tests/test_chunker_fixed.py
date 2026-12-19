@@ -13,8 +13,9 @@ identically, and that it refuses to guess.
 """
 import pytest
 
-from app import chunking, config
-from app.chunking import ChunkerError
+from app.format import chunking
+from app.store import config
+from app.format.chunking import ChunkerError
 
 BOOK = [
     ("Chapter 1", "\n\n".join(f"Paragraph {i} of the first chapter, with "
@@ -114,7 +115,7 @@ def test_fixed_is_registered_and_book_is_untouched():
     # wikidata-text (2026-10-19): the Wikidata plugin's own chunker, a token
     # window of a pinned tokenizer at the textifier's statement boundaries
     # (06 §6.3); it enters only the spaces that declare it
-    # legal_article (2026-11-08): the shared legal space's, app/chunking_legal.py
+    # legal_article (2026-11-08): the shared legal space's, app/format/chunking_legal.py
     assert set(chunking._CHUNKERS) == {"book", "fixed", "verbatim", "abstract", "cdc",
                                        "akn_article", "wikidata-text", "legal_article"}
 
@@ -133,13 +134,13 @@ def test_every_chunker_takes_the_same_shape():
 # ---- the two places an identity could have moved, and did not ------------
 
 def test_params_do_not_enter_the_legacy_space_id():
-    """`layers.space_payload` is what `app/spaces.py` folds into the LEGACY
+    """`layers.space_payload` is what `app/engines/spaces.py` folds into the LEGACY
     space id, and the vectors already on this node are keyed to it. It
     returns `{}` for a one-layer collection and `[[chunker, version]]`
     otherwise — params in NEITHER. Checked rather than assumed, because if
     it were otherwise every existing collection would refuse to start
     (invariant 1) the moment a layer gained a parameter."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     import inspect
     src = inspect.getsource(layers_mod.space_payload)
     assert "params" not in src, \
@@ -149,20 +150,20 @@ def test_params_do_not_enter_the_legacy_space_id():
 def test_a_manifest_is_unchanged_when_a_layer_has_no_params():
     """Every collection on this node predates params. A manifest that gained
     an empty key would differ from the bytes already on disk for no reason."""
-    from app.layers import Layer
+    from app.format.layers import Layer
     assert Layer("book", 1, "default").as_manifest() == \
         {"chunker": {"id": "book", "version": 1}, "rule": "default"}
 
 
 def test_a_manifest_carries_params_when_a_layer_has_them():
-    from app.layers import Layer
+    from app.format.layers import Layer
     m = Layer("fixed", 1, "default", {"tokens": 1000, "overlap": 120}).as_manifest()
     assert m["chunker"]["params"] == {"tokens": 1000, "overlap": 120}
 
 
 def test_the_layer_parser_reads_params_and_refuses_a_non_table():
-    from app import layers as layers_mod
-    from app.layers import LayerError
+    from app.format import layers as layers_mod
+    from app.format.layers import LayerError
     got, = layers_mod.parse_layers(
         [{"chunker": "fixed", "params": {"tokens": 800, "overlap": 80}}],
         where="test")
@@ -176,7 +177,7 @@ def test_the_layer_parser_reads_params_and_refuses_a_non_table():
 def test_a_bundle_refuses_the_legacy_bare_hex_space_id():
     """Item 3 needs no code change — the two `space_id` functions name
     different things and never meet — but this is the assertion that keeps
-    it true. `app/spaces.py` produces a bare 32-hex BLAKE2b digest; 09 §9.3
+    it true. `app/engines/spaces.py` produces a bare 32-hex BLAKE2b digest; 09 §9.3
     fixes `sha256:` and 64 lowercase hex, and a conformant bundle therefore
     CANNOT carry the legacy value."""
     from app.hold import bundle as bd
@@ -305,7 +306,7 @@ def test_an_overlap_still_carries_its_tail_byte_for_byte():
 import pytest as _pytest
 from tokenizers import Tokenizer as _Tokenizer, models as _models, pre_tokenizers as _pre
 
-from app import chunking as _chunking, layers as _layers
+from app.format import chunking as _chunking, layers as _layers
 from app.plugins.wikidata import chunker as _wd
 
 _SHA = "sha256:" + "ef" * 32

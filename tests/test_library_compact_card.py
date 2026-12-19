@@ -13,7 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, web
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 from app.rage import card_record
 
 from tests.test_library_card_eta import _render, _seed, _STAGES
@@ -22,11 +25,11 @@ from tests.test_library_card_eta import _render, _seed, _STAGES
 @pytest.fixture(autouse=True)
 def _scan_dated_counts(monkeypatch):
     """These tests date the stage counts by the SCAN (its age, a stored
-    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    sample's clock): the live counts' overlay (app/store/live_counts.py), dated
     now, is tested in tests/test_live_counts.py."""
-    monkeypatch.setattr(web, "_with_live", lambda collection, got: (*got, frozenset()))
+    monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 
-CSS = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+CSS = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
 
 
 # ---- 1. the gaps -----------------------------------------------------------------
@@ -67,20 +70,20 @@ def test_the_speed_is_read_from_the_card_record_and_kept_between_renders(tmp_pat
              for i in range(120)]
     lines += [_second(now - 100 + i, 1.0, {"brief": 1.0}, {"brief": [1, 1]}) for i in range(10)]
     (tmp_path / f"{day}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
-    monkeypatch.setattr(web, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})
-    speeds = web._gpu_speeds()
+    monkeypatch.setattr(collection_card, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})
+    speeds = collection_card._gpu_speeds()
     assert speeds["wikidata"] == pytest.approx(60 / 120), "documents a card-second"
     assert "brief" not in speeds, "ten card-seconds are no measurement"
     (tmp_path / f"{day}.jsonl").unlink()
-    assert web._gpu_speeds() is speeds, "re-read at most every TTL"
+    assert collection_card._gpu_speeds() is speeds, "re-read at most every TTL"
 
 
 def test_the_best_is_the_work_over_the_whole_cards_speed_and_never_later_than_current(monkeypatch):
-    monkeypatch.setattr(web, "_gpu_speeds", lambda: {"wikidata": 2.0})
-    assert web._best_eta("wikidata", 7200, None) == "~60min"            # 7,200 / 2 a second
-    assert web._best_eta("wikidata", 7200, 14_400) == "~30min", "not slower than now"
-    assert web._best_eta("wikipedia", 7200, None) is None, "no measurement, no best"
-    assert web._best_eta("wikidata", 0, None) is None
+    monkeypatch.setattr(collection_card, "_gpu_speeds", lambda: {"wikidata": 2.0})
+    assert collection_card._best_eta("wikidata", 7200, None) == "~60min"            # 7,200 / 2 a second
+    assert collection_card._best_eta("wikidata", 7200, 14_400) == "~30min", "not slower than now"
+    assert collection_card._best_eta("wikipedia", 7200, None) is None, "no measurement, no best"
+    assert collection_card._best_eta("wikidata", 0, None) is None
 
 
 @pytest.fixture
@@ -94,13 +97,13 @@ def card(isolated_config):
     now = int(time.time())
     web._stage_rate_memo[str(c.manifest_path)] = {
         **{k: 0 for k in _STAGES}, "embed_ph": 1_000, "embed_n": 2, "ts": now - 600}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     return c
 
 
 def test_the_embedded_rows_say_the_numbers_then_best_and_current(card, monkeypatch):
-    monkeypatch.setattr(web, "_gpu_speeds", lambda: {card.name: 1.0})   # 991 docs at 1 a card-second
-    shelf = web._collection_shelf(card, {}, "running")
+    monkeypatch.setattr(collection_card, "_gpu_speeds", lambda: {card.name: 1.0})   # 991 docs at 1 a card-second
+    shelf = collection_card._collection_shelf(card, {}, "running")
     html = _render(shelf)
     assert shelf["embed_eta"]["best"] == "~16min" and shelf["embed_eta"]["current"].startswith("~")
     row = re.search(r'>embedded</span><span>([^<]*)</span></div>', html)
@@ -118,11 +121,11 @@ def test_off_or_on_demand_the_current_is_a_dash(card, monkeypatch, mode):
     """The operator, 2026-11-11: "When a collection's embedding is either off
     or on-demand 'current' shall be '-'". Nothing embeds the rest on its own;
     best still says what the whole card would take."""
-    monkeypatch.setattr(web, "_gpu_speeds", lambda: {card.name: 1.0})
+    monkeypatch.setattr(collection_card, "_gpu_speeds", lambda: {card.name: 1.0})
     con = db.connect(card)
     db.set_scope(con, {**db.get_scope(con), "embed_mode": mode})
-    web.invalidate_counts()
-    shelf = web._collection_shelf(card, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(card, {}, "running")
     assert shelf["embed_eta"]["current"] == "-" and shelf["embed_eta"]["best"] == "~16min"
     assert ("off" if mode == "off" else "on-demand") in shelf["embed_eta"]["current_why"]
     eta = re.search(r'<div class="lbl" data-eta="embed"[^>]*><span>ETA</span>(.*?)</div>', _render(shelf), re.S)
@@ -130,11 +133,11 @@ def test_off_or_on_demand_the_current_is_a_dash(card, monkeypatch, mode):
 
 
 def test_a_cpu_encoder_has_no_best(card, monkeypatch):
-    monkeypatch.setattr(web, "_gpu_speeds", lambda: {card.name: 1.0})
+    monkeypatch.setattr(collection_card, "_gpu_speeds", lambda: {card.name: 1.0})
     import dataclasses
-    real = web._shelf_recipe
-    monkeypatch.setattr(web, "_shelf_recipe", lambda c: dataclasses.replace(real(c), device="cpu"))
-    shelf = web._collection_shelf(card, {}, "running")
+    real = collection_card._shelf_recipe
+    monkeypatch.setattr(collection_card, "_shelf_recipe", lambda c: dataclasses.replace(real(c), device="cpu"))
+    shelf = collection_card._collection_shelf(card, {}, "running")
     assert shelf["embed_device"] == "cpu"
     assert shelf["embed_eta"]["best"] is None and shelf["embed_eta"]["current"], \
         "the whole card is a GPU's: a CPU encoder has its current alone"
@@ -144,8 +147,8 @@ def test_no_work_left_no_eta_row(isolated_config):
     c = collections_mod.default_collection()
     con = db.connect(c)
     _seed(con, [(1, 1, 1, 1, None)] * 4)
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
     assert shelf["embed_eta"] is None and 'data-eta="embed"' not in _render(shelf)
 
 
@@ -154,17 +157,17 @@ def test_a_complete_stage_has_no_eta_row_even_with_blocked_documents_left(isolat
     documents wait for "clear errors & retry", not for time — even with a
     measured speed, which would otherwise put a best on the row."""
     c = collections_mod.default_collection()
-    monkeypatch.setattr(web, "_gpu_speeds", lambda: {c.name: 1.0})
+    monkeypatch.setattr(collection_card, "_gpu_speeds", lambda: {c.name: 1.0})
     con = db.connect(c)
     _seed(con, [(1, 1, 1, 1, None)] * 4 + [(1, 1, 1, 0, "embed: failed")] * 2)
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
     assert shelf["embed_done"] == 4 and shelf["stage_targets"]["embed"] > 4, "work left, all of it blocked"
     assert shelf["embed_eta"] is None and 'data-eta="embed"' not in _render(shelf)
 
 
 def test_the_slices_line_is_behind_details(card):
-    shelf = dict(web._collection_shelf(card, {}, "running"))
+    shelf = dict(collection_card._collection_shelf(card, {}, "running"))
     shelf["embed_slices"] = {"line": "Embedded: 9 of 14 families: person, work", "all": False}
     html = _render(shelf)
     details = html.index('data-drawer="details"')
@@ -183,8 +186,8 @@ def test_the_current_benchmark_is_chunks_a_second_from_the_card_record(card, mon
     monkeypatch.setattr(card_record, "read", lambda since, until=None, out_dir=None:
                         (r for r in itertools.chain(rows) if since <= r["t"] <= (until or now)))
     monkeypatch.setattr(card_record, "gpu_time", lambda rows: {})
-    monkeypatch.setattr(web, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
-    shelf = web._collection_shelf(card, {}, "running")
+    monkeypatch.setattr(collection_card, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
+    shelf = collection_card._collection_shelf(card, {}, "running")
     assert shelf["embed_eta"]["rate"] == "3.0 chunks/s"
     assert "(3.0 chunks/s)" in _render(shelf)
 
@@ -195,14 +198,14 @@ def test_an_idle_collection_keeps_its_last_measured_best(card, monkeypatch):
     from app.rage import card_record
     monkeypatch.setattr(card_record, "read", lambda *a, **k: iter(()))
     monkeypatch.setattr(card_record, "gpu_time", lambda rows: {card.name: [600, 600.0]})
-    monkeypatch.setattr(web, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
-    assert web._gpu_speeds()[card.name] == 1.0                      # measured, and kept
+    monkeypatch.setattr(collection_card, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
+    assert collection_card._gpu_speeds()[card.name] == 1.0                      # measured, and kept
     monkeypatch.setattr(card_record, "gpu_time", lambda rows: {})   # embedding stopped since
-    monkeypatch.setattr(web, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
-    assert web._gpu_speeds()[card.name] == 1.0, "the last measured speed"
+    monkeypatch.setattr(collection_card, "_gpu_speed_memo", {"at": 0.0, "speeds": {}})   # restored after
+    assert collection_card._gpu_speeds()[card.name] == 1.0, "the last measured speed"
     con = db.connect(card)
     db.set_scope(con, {**db.get_scope(con), "embed_mode": "off"})
-    web.invalidate_counts()
-    shelf = web._collection_shelf(card, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(card, {}, "running")
     assert shelf["embed_eta"]["best"] == "~16min" and shelf["embed_eta"]["current"] == "-"
     assert shelf["embed_eta"]["rate"] is None, "nothing embeds: no rate beside '-'"

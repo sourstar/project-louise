@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import embeddings
+from ..engines import embeddings
 from ..hold import trust_file
 from . import ledger, trust
 
@@ -93,7 +93,7 @@ def _verify_floor(con) -> tuple[float, str]:
 def _texts_and_vectors(collection, chunk_ids: list[str]) -> dict[str, tuple]:
     """Pull the stored text and vector for the given chunks out of Lance —
     of a split collection, each from its document's part."""
-    from .. import vector_parts
+    from ..store import vector_parts
     if vector_parts.is_split(collection):
         by_book: dict[int, list[str]] = {}
         for cid in chunk_ids:
@@ -132,7 +132,8 @@ def _inputs_for(con, collection, targets: list[str], stored: dict[str, tuple]) -
     stored id and the stored text byte for byte. A chunk whose record cannot
     be read, or does not give it back, is absent from the answer: it cannot
     be checked here, which is inconclusive and never a pass."""
-    from .. import layers as layers_mod, plugin_io
+    from ..format import layers as layers_mod
+    from ..engines import plugin_io
     from .format import uid_of
     if not layers_mod.has_pair_layer(collection):
         return {cid: stored[cid][0] for cid in targets}
@@ -247,13 +248,13 @@ def verify_chunks(con, collection, chunk_ids: list[str], *, embed_fn=None,
     if embed_fn is not None:
         embed = embed_fn
     else:
-        from ..collections import recipe_for
+        from ..engines.collections import recipe_for
         recipe = recipe_for(collection)
         # each chunk in its layer's form: a pair layer's carries its `fields`
         embed = lambda texts: embeddings.embed_chunks(collection, texts, recipe=recipe)  # noqa: E731
-    from .. import model_use
+    from ..engines import model_use
     try:
-        # a verification, no model's use (app/model_use.py)
+        # a verification, no model's use (app/engines/model_use.py)
         with model_use.not_work():
             recomputed = embed([inputs[cid] for cid in targets])
     except Exception:

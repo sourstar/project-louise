@@ -11,7 +11,7 @@ import zipfile
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine, export_job, specs
 from app.acquire.spec import DeltaSpec, Endpoint, RemoteFile, Transport, TransportError
 from tests.acquire.test_engine import _collection, _spec

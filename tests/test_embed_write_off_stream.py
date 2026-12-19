@@ -11,7 +11,10 @@ the stream keeps going — bounded by EMBED_WRITE_BACKLOG groups.
 import threading
 import time
 
-from app import collections as collections_mod, db, embeddings, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import db
+from app.node import worker
+from app.node import worker_embed
 
 
 def _seed(con, n):
@@ -29,11 +32,11 @@ def _setup(isolated_config, monkeypatch, n):
     scope = db.get_scope(con); scope["embed_mode"] = "all"; db.set_scope(con, scope)
     recipe = collections_mod.EmbedRecipe(url="u", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=3)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, col: [{"text": "t", "tokens": 1}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, col: [{"text": "t", "tokens": 1}])
     monkeypatch.setattr(worker.config, "EMBED_BATCH_DOCS", 5)     # a group of 6 (window 3 × 2)
     monkeypatch.setattr(worker.config, "EMBED_COMMIT_S", 0.05)
     monkeypatch.setattr(worker.config, "EMBED_STREAM_S", 30.0)
-    monkeypatch.setattr(worker, "EMBED_WRITE_BACKLOG", 4)          # 24 documents may gather
+    monkeypatch.setattr(worker_embed, "EMBED_WRITE_BACKLOG", 4)          # 24 documents may gather
     return c, con, recipe
 
 
@@ -73,7 +76,7 @@ def test_the_stream_goes_on_while_a_batch_waits_for_the_lock(isolated_config, mo
             state["writing"] -= 1
     monkeypatch.setattr(worker.embeddings, "write_pending", fake_write)
 
-    assert worker._embed_parallel(con, c, recipe) is True
+    assert worker_embed._embed_parallel(con, c, recipe) is True
     done = con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0]
     assert done == 120 == state["marked_in_write"], "every document written and marked, by its batch"
     assert state["max_writing"] == 1, "one batch written at a time"
@@ -100,6 +103,6 @@ def test_a_write_deferred_by_a_busy_manifest_marks_nothing(isolated_config, monk
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(worker.embeddings, "write_pending", busy)
 
-    worker._embed_parallel(con, c, recipe)
+    worker_embed._embed_parallel(con, c, recipe)
     rows = con.execute("SELECT embed_done, error, retries FROM documents").fetchall()
     assert all(r["embed_done"] == 0 and r["error"] is None and r["retries"] == 0 for r in rows)

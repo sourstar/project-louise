@@ -15,7 +15,9 @@ import time
 
 import pytest
 
-from app import config, embeddings, parallel, worker
+from app.store import config
+from app.engines import embeddings, parallel
+from app.node import worker_embed
 from tests.test_embed_producers import RECIPE, _collection, _feed_once
 from tests.test_parallel_large_lane import (  # noqa: F401 — fake_compute is a fixture
     GB,
@@ -50,8 +52,8 @@ def test_a_preparation_longer_than_the_stream_still_has_its_group_embedded(tmp_p
         time.sleep(0.5)                                   # longer than the stream
         return [(True, [{"text": "x"}])] * len(rows_)
     monkeypatch.setattr(parallel, "chunks_for_rows", chunks_for_rows)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: pytest.fail("the pool had cut it"))
-    assert worker._embed_parallel(con, c, RECIPE, slots=2) is True
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: pytest.fail("the pool had cut it"))
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2) is True
     assert _done(con) == len(rows) == 3, "the group is submitted however long its preparation took"
     assert asked == [False], "the preparation asks the pool without waiting"
 
@@ -61,8 +63,8 @@ def test_what_the_pool_cannot_take_at_once_each_thread_cuts_itself(tmp_path, mon
     monkeypatch.setattr(parallel, "chunks_for_rows", lambda collection, rows_, *, wait_for_room=True: [
         (False, {"type": "MemoryWait", "msg": "no room in the parse pool's memory"})] * len(rows_))
     here: list[str] = []
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
-    assert worker._embed_parallel(con, c, RECIPE, slots=2) is True
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2) is True
     assert sorted(here) == sorted(r["uid"] for r in rows) and _done(con) == 3
 
 

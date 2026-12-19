@@ -313,7 +313,8 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
     from dataclasses import replace as _dc_replace
     from pathlib import Path
 
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     from app.pack import build as pack_build
 
     from . import collection as col
@@ -491,7 +492,7 @@ def parser_carried(from_codex, codex, differences: list[str]) -> int | None:
     writing them with their `origin` alone rewritten (`carried_origin`,
     wikipedia 5 -> 6; app/pack/build.py `_from_parser`). None otherwise —
     then "parser" stays a difference and the build refuses."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     if "parser" not in differences or from_codex.plugin != codex.plugin \
             or from_codex.parser.id != codex.parser.id:
         return None
@@ -567,7 +568,7 @@ def local_collection(root, name: str, codex, *, corpus_dir=None):
     (`licensing.require_ack`) compares the hash (audit, 2026-09-13).
     """
     local = _local_collection(root, name, codex, corpus_dir=corpus_dir)
-    from app import licensing
+    from app.engines import licensing
     licensing.require_ack(local, use="its data is used here")
     return local
 
@@ -588,9 +589,10 @@ def _local_collection(root, name: str, codex, *, corpus_dir=None, ack_dir=None):
     """
     from pathlib import Path
 
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
-    from app import layers as layers_mod, vector_place
+    from app.format import layers as layers_mod
+    from app.store import vector_place
 
     _, state_dir, _ = _paths(root, name)
     return collections_mod.Collection(
@@ -604,7 +606,7 @@ def _local_collection(root, name: str, codex, *, corpus_dir=None, ack_dir=None):
         # alone — the target read under the ack its --yes carries (rechunk.py)
         license_ack=_ack_of(codex, ack_dir or state_dir),
         # THE CODEX'S LAYERS, and the Codex itself — the worker's loader
-        # passes both (app/collections.py) and this did not, so every stage
+        # passes both (app/engines/collections.py) and this did not, so every stage
         # reaching a collection through here cut documents with the
         # PLUGIN's implicit chunker instead of the declared layer list.
         # For a one-layer collection whose plugin chunker happens to equal
@@ -632,7 +634,7 @@ def _run_of(root, name: str, codex) -> str | None:
 def _ack_of(codex, state_dir):
     """A yellow or red collection is not built until its acknowledgement
     exists (invariant 9; 04 §4.4). The ack lives in the collection's state
-    directory (09 §9.13), and `app/licensing.py` is THE resolution — this
+    directory (09 §9.13), and `app/engines/licensing.py` is THE resolution — this
     only carries what it wrote, and never decides."""
     import json
     if codex.license.cls == "green":

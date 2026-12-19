@@ -11,8 +11,10 @@ the call can be made cheaply.
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, discovery, licensing, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, discovery, licensing, spaces
+from app.store import config
+from app.surfaces import web
+from app.surfaces.api import app
 
 
 @pytest.fixture
@@ -67,7 +69,7 @@ def test_the_librarys_bundle_export_refuses_an_unacknowledged_collection(client,
 
 def test_no_summary_is_made_of_an_unacknowledged_collection(client, monkeypatch):
     """A summary sends the book's text to the LLM: use of the corpus."""
-    from app import summarize
+    from app.ask import summarize
     ran = []
     monkeypatch.setattr(summarize, "get_cached", lambda con, book_id: None)
     monkeypatch.setattr(summarize, "summarize_book",

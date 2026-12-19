@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, platform_config, speech, users, voice
+from app.surfaces import api
+from app.store import config, platform_config
+from app.ask import speech, users, voice
 
 RECORDED = "localai://voice-profiles/aaaa1111"
 SYNTH_IT = "localai://voice-profiles/5e1e0001"
@@ -445,7 +447,7 @@ def test_a_users_chosen_voice_reads_to_a_client_that_names_none(node, monkeypatc
             assert calls[-1]["voice"] == RECORDED, (body, calls[-1])
     c.post("/v1/audio/speech", headers=h, json={"input": EN, "voice": SYNTH_IT})
     assert calls[-1]["voice"] == SYNTH_IT, "a voice the request names still wins"
-    from app import fillers
+    from app.ask import fillers
     seen: list[dict] = []
     monkeypatch.setattr(fillers, "ready", lambda lang, **kw: seen.append(kw) or {"lang": lang, "voice": None,
                                                                                  "ready": []})
@@ -528,10 +530,10 @@ def test_a_guest_is_read_to_only_in_the_voices_the_guests_entry_enables(node, co
 def test_every_reader_route_says_who_is_asking():
     """A route that forgot to say would read a recorded voice to anyone (the
     library default is the admin's, for the node's own callers)."""
-    root = Path(api.__file__).parent
+    root = Path(api.__file__).parents[1]
     watched = {"synthesize_timed", "synthesize", "voices", "offered", "choose"}
     missing = []
-    for name in ("api.py", "web.py"):
+    for name in ("surfaces/api.py", "surfaces/web.py"):
         tree = ast.parse((root / name).read_text(encoding="utf-8"))
         for call in ast.walk(tree):
             if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
@@ -546,7 +548,7 @@ def test_no_recorded_voice_is_named_in_the_repository():
     """Which voices are recorded is the node's word, in its own platform.toml
     (2026-11-16): the code, the docs and the tests name none."""
     import subprocess
-    root = Path(api.__file__).resolve().parents[1]
+    root = Path(api.__file__).resolve().parents[2]
     out = subprocess.run(["git", "grep", "-n", "-i", "-I", "-E", "voice-profiles/1c834741|tools/voices/"],
                          cwd=root, capture_output=True, text=True, check=False)
     hits = [line for line in out.stdout.splitlines() if not line.startswith("tests/test_voice_roles.py:")]

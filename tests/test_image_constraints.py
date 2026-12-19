@@ -92,7 +92,7 @@ def test_the_cdc_extension_is_built_from_pinned_tools():
 def test_the_image_installs_the_built_wheel_under_the_constraints():
     """The wheel comes from the builder stage, at the version constraints.txt
     pins (pip refuses another), and never from PyPI: requirements.txt does
-    not name it. And the image does not build unless app/chunking.py cuts
+    not name it. And the image does not build unless app/format/chunking.py cuts
     through it and it cuts where the Python loop does."""
     base = _stage("base")
     assert "COPY --from=cdc-build /wheels /tmp/wheels" in base

@@ -66,7 +66,7 @@ _child: dict = {}
 
 def _init(name: str, plugin_id: str, corpus: str, manifest: str, record_line: int,
           parser_version: int | None = None) -> None:
-    from app import collections as collections_mod, parallel
+    from app.engines import collections as collections_mod, parallel
     parallel.name_process(parallel.RELOCATE_COMM)
     parallel.watch_parent()                  # the parent decides, while it lives
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -83,7 +83,7 @@ def _init(name: str, plugin_id: str, corpus: str, manifest: str, record_line: in
 def _relocate_part(path: str, dry_run: bool) -> dict:
     """One part: its records with their origins recomputed; rewritten when one
     changed. Runs in a child; returns what the parent records."""
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.pack import records as pack_records
     from . import records as hold_records, shard as shard_mod
 
@@ -129,7 +129,7 @@ def _relocate_part(path: str, dry_run: bool) -> dict:
 def relocate(root, ref: str, *, corpus_dir, workers: int | None = None,
              dry_run: bool = False, stop: threading.Event | None = None,
              log=print) -> Result:
-    from app import config
+    from app.store import config
     from . import collection as col, records as hold_records
 
     name, codex = col.resolve(Path(root), ref)
@@ -145,7 +145,7 @@ def relocate(root, ref: str, *, corpus_dir, workers: int | None = None,
     if not db_path.is_file():
         raise CodexError(f"{name}: no build database at {db_path}")
     local = hold_records.local_collection(root, name, codex, corpus_dir=corpus_dir)
-    from app import db
+    from app.store import db
     bdb = sqlite3.connect(db_path)
     db.wal(bdb)   # the build made it WAL; a no-op that keeps it so (invariant 6)
     rows = bdb.execute("SELECT slice, n, path, records, chunks, records_root FROM shards "
@@ -156,7 +156,7 @@ def relocate(root, ref: str, *, corpus_dir, workers: int | None = None,
     init = (name, codex.plugin, str(corpus_dir), str(local.manifest_path),
             int(getattr(codex, "record_line", 1) or 1), int(codex.parser.version))
     expected = {str(shard_dir / r[2]): r for r in rows}
-    # SPAWNED, as the parse pool's children are (app/parallel.py): a fork of a
+    # SPAWNED, as the parse pool's children are (app/engines/parallel.py): a fork of a
     # process holding threads and SQLite connections is undefined
     import multiprocessing
     pool = ProcessPoolExecutor(max_workers=n, initializer=_init, initargs=init,

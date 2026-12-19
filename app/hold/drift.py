@@ -79,7 +79,7 @@ def record_chunks(codex, rec: dict) -> int:
 
 
 def record_cut(codex, rec: dict) -> list[dict]:
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     row = {"uid": rec["uid"], "native_id": rec.get("native_id", 0)}
     return layers_mod.chunks_for_document(codex, row, [tuple(x) for x in rec.get("sections") or []],
                                           title=rec.get("title"))
@@ -174,7 +174,7 @@ def check_part(con, local, codex, records: Callable[[], Iterable[dict]], *, part
     """One part: `records()` streams its record lines (called again for the
     cut pass, never held whole). Returns the part's counts and its named
     documents (`found`, uid -> entry)."""
-    from app import config, fts
+    from app.store import config, fts
     fv = config.FTS_VERSION if fts_version is None else fts_version
     ev = config.ENTITY_VERSION if entity_version is None else entity_version
     found: dict[str, dict] = {}

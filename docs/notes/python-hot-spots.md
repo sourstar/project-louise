@@ -233,7 +233,7 @@ a wheel built by maturin (FastCDC's normalized chunking over a Gear hash,
 Xia et al. 2016; the `fastcdc` crate cuts bytes with its own table, so it is
 not ours).
 - **The same arithmetic, not an equivalent.** The gear table and masks are
-  handed in from app/chunking.py (one table). The u64 wrapping hash equals
+  handed in from app/format/chunking.py (one table). The u64 wrapping hash equals
   Python's masked unbounded one, proven in lib.rs's header; offsets count
   code points (`char`, `ord & 0xFF`).
 - **The Python loop stays, unchanged,** and answers whenever the extension

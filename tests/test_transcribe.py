@@ -1,4 +1,4 @@
-"""Speech to text for the Ask page's microphone (app/transcribe.py; operator,
+"""Speech to text for the Ask page's microphone (app/ask/transcribe.py; operator,
 2026-11-07: voice support in the web GUI): OpenAI's transcription request
 relayed with the node's model, a clip in the page's form trimmed to the
 speech LocalAI's VAD finds, silence answered empty without the model, any
@@ -14,7 +14,8 @@ import wave
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, speech, transcribe
+from app.surfaces import api
+from app.ask import speech, transcribe
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 
 RATE = transcribe.RATE

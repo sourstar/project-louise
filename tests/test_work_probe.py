@@ -4,7 +4,7 @@ record it stands for (pg_catalog.csv, 2026-11-26) where there is one. Kept
 as the reviewer wrote it."""
 from __future__ import annotations
 import pytest
-from app import retrieval
+from app.ask import retrieval
 LIT, OPN = "a literary work", "a work of opinion or belief"
 
 def verdict(subjects: str, shelves: str = "") -> str | None:

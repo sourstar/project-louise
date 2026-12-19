@@ -16,7 +16,7 @@ class Report:
 
 
 def test_each_claim_is_run_once_on_its_shard_and_its_outcome_recorded(tmp_path, monkeypatch):
-    from app import copy_state
+    from app.hold import copy_state
     from app.hold import equivalence
     shard_path = "records/lang=en/00001.jsonl.zst"
     (tmp_path / "g" / "shard" / "records" / "lang=en").mkdir(parents=True)

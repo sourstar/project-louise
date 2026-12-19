@@ -48,7 +48,7 @@ def test_her_codex_is_her_sources_space_and_validates_at_13():
     assert her.step_of["collection_id"] == src.collection_id and her.step_of["snapshot"] == "2026-11"
     # the stricter of her source's class and her own licence's (ODbL 1.0,
     # yellow); the source's terms carried, and her own (operator, 2026-12-06)
-    from app.licensing import STEP_TERMS_CLASS, step_terms_sha256, stricter
+    from app.engines.licensing import STEP_TERMS_CLASS, step_terms_sha256, stricter
     lic = her.license.to_dict()
     assert lic["class"] == stricter(src.license.cls, STEP_TERMS_CLASS)
     assert lic["terms"] == [{"of": "source", "sha256": src.license.terms_sha256},
@@ -113,7 +113,7 @@ def test_the_wake_goes_through_louise_s_room_and_a_deferred_load_is_said_never_s
     resident models, nothing counted against the host, and the node met the
     kernel's global OOM. The wake loads through `model_load.ensure_loaded`; a
     load deferred there is refused in its words and nothing is sent."""
-    from app import httpc, model_load
+    from app.engines import httpc, model_load
     sent, asked = [], []
     monkeypatch.setattr(httpc, "post", lambda url, **k: sent.append(url))
 
@@ -291,7 +291,7 @@ def test_her_codex_carries_the_prompt_chosen_and_says_whose(monkeypatch):
 
 def test_the_prompt_file_belongs_to_create_step(tmp_path):
     import argparse
-    from app import louise
+    from app.surfaces import louise
     a = argparse.Namespace(plugin="pubmed", recipe=None, prompt_file="p.txt", dry_run=False,
                            root=str(tmp_path))
     with pytest.raises(CodexError, match="--prompt-file belongs to `create step`"):
@@ -304,7 +304,8 @@ def test_a_dry_run_builds_and_prints_her_codex_and_writes_nothing(monkeypatch, t
     /corpora. A dry run prints her Codex and her id, and writes nothing."""
     import argparse
     import json
-    from app import config, louise
+    from app.store import config
+    from app.surfaces import louise
     from app.hold import collection as col
     codex, _ = _built(monkeypatch, "met")
     monkeypatch.setattr(config, "image_to_text_model", lambda: "d")

@@ -33,7 +33,7 @@ import re
 from pathlib import Path
 from typing import Iterator
 
-from .. import licensing
+from ..engines import licensing
 from ..plugins.base import LicenseClass, RefRecordBatch, RefSchema, RefSyncState
 from . import readings, wikisource_readings
 
@@ -158,7 +158,7 @@ class TlioSource:
         return max((p.stat().st_mtime for p in paths if p.exists()), default=0.0)
 
     def sync(self, state: RefSyncState) -> Iterator[RefRecordBatch]:
-        from .. import parallel
+        from ..engines import parallel
         base = Path(state.ref_root) / DIR
         if not (base / "raw" / "voci").is_dir() or licensing.ref_held_back(base, SOURCE_ID) is not None:
             return

@@ -28,6 +28,7 @@ def node(tmp_path, monkeypatch):
     return root, origins, shards
 
 
+@pytest.mark.own_files("shard/parts/")
 def test_the_dry_run_keeps_the_corpus_and_names_its_size(node):
     root, origins, shards = node
     plan = forget_mod.forget(root, "met", dry_run=True)
@@ -87,13 +88,15 @@ def test_a_size_too_long_to_count_says_at_least(tmp_path):
 
 
 def test_the_cli_and_the_worker_pass_the_flag(monkeypatch, tmp_path):
-    from app import jobs, louise, worker
+    from app.node import jobs, worker
+    from app.surfaces import louise
+    from app.node import node_create
     seen = []
     monkeypatch.setattr(forget_mod, "forget", lambda root, name, **kw: seen.append(kw) or {"collection": name})
     a = louise.build_parser().parse_args(["hold", "collection", "forget", "met", "--dry-run", "--with-corpus"])
     assert a.with_corpus is True
     assert louise.build_parser().parse_args(["hold", "collection", "forget", "met", "--dry-run"]).with_corpus is False
-    monkeypatch.setattr(louise, "_default_root", lambda: tmp_path)
+    monkeypatch.setattr(node_create, "_default_root", lambda: tmp_path)
     monkeypatch.setattr(worker, "retire_collection", lambda name: None)
     jobs._deposit({"op": "forget", "collection": "met", "kinds": [], "with_corpus": True})
     jobs._deposit({"op": "forget", "collection": "met", "kinds": []})
@@ -139,6 +142,7 @@ def _holding(lock):
     return p
 
 
+@pytest.mark.own_files("shard/parts/")
 def test_a_fetch_running_elsewhere_refuses_the_forget_and_the_dry_run(node):
     root, origins, shards = node
     state = root / "met" / "state"
@@ -156,6 +160,7 @@ def test_a_fetch_running_elsewhere_refuses_the_forget_and_the_dry_run(node):
     assert forget_mod.forget(root, "met", dry_run=True)["dry_run"], "the fetch ended: the forget goes on"
 
 
+@pytest.mark.own_files("shard/parts/")
 def test_the_workers_own_fetch_does_not_refuse_its_forget(node, monkeypatch):
     """The worker's own fetch is stopped by `retire`: a lock this process holds is not another's."""
     from app.acquire import claim as claim_mod
@@ -168,6 +173,7 @@ def test_the_workers_own_fetch_does_not_refuse_its_forget(node, monkeypatch):
     assert forget_mod.forget(root, "met", dry_run=True)["dry_run"]
 
 
+@pytest.mark.own_files("shard/parts/")
 def test_a_real_manifest_s_claim_is_read_by_name_not_crashed_on(node, monkeypatch):
     """The node, 2026-12-07: `forget gutenberg --dry-run` crashed in
     `held_elsewhere` (a plain connection; `get_control` reads `row["value"]`).

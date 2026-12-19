@@ -1174,7 +1174,7 @@ def _later_delta(shard_dir, previous: "Snapshot", shards, *, name: str,
     # every part decoded in the pool's processes, old and new versions alike:
     # in one thread a re-issued wikipedia-v8 would be ~2 × 89 GB decoded
     # serially (docs/notes/multicore-audit.md)
-    from app import parallel
+    from app.engines import parallel
     old = []
     for (s, _cands), got in zip(where, parallel.each_part(
             _first_pairs, [([str(p) for p in cands], s.records_root) for s, cands in where])):
@@ -1327,7 +1327,7 @@ def delta_scratch(shard_dir, name: str):
     mid-pass (architecture, N1). Under the derived cache where the node names
     one (invariant 6), else beside the SHARD's state. `name` is unused."""
     from pathlib import Path
-    from app import derived
+    from app.store import derived
     return derived.place("snapshot-delta", Path(shard_dir)) or \
         Path(shard_dir).parent / "state" / "snapshot-delta"
 
@@ -1342,7 +1342,7 @@ def _bucketed_delta(shard_dir, where, new_or_reissued, buckets: int, rows: int, 
     import sys
     import time
     from pathlib import Path
-    from app import parallel
+    from app.engines import parallel
     say = log or (lambda m: None)
     halt = stop or (lambda: False)
     # cleared at the start: what a killed pass left (the caller holds the
@@ -1498,7 +1498,7 @@ def drop_past_baseline(shard_dir, previous: "Snapshot | None", current: "Snapsho
     stopped one; the parts in the parse pool, one task each. The files
     dropped (relations and figures with their parts)."""
     from pathlib import Path
-    from app import parallel
+    from app.engines import parallel
     from . import shard as shard_mod
     shard_dir = Path(shard_dir)
     if previous is None or shard_mod.period_rule(shard_dir) is None:
@@ -1866,9 +1866,10 @@ def _figures_shards(shard_dir, codex, shards, *, held=None) -> tuple[FiguresShar
                             figures=len(figures_mod.read_index(p)), bytes=size)
     if len(held) <= 1:
         return tuple(one(sp) for sp in held)
-    import os
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(len(held), os.cpu_count() or 4, 8),
+    from app.store import config
+    # the cores this process may use, not the host's (config.available_cpus)
+    with ThreadPoolExecutor(max_workers=min(len(held), config.available_cpus(), 8),
                             thread_name_prefix="figures-root") as pool:
         return tuple(pool.map(one, held))
 

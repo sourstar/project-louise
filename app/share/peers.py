@@ -21,7 +21,7 @@ import time
 from contextlib import closing
 from typing import Any
 
-from app import node_state
+from app.store import node_state
 
 INTERVAL_S = 3600.0                   # the digest interval (04 §4.2)
 NEIGHBOUR_WINDOW_S = 3 * INTERVAL_S   # a digest within this makes a neighbour
@@ -165,14 +165,14 @@ def sweep(con, *, now: float) -> int:
 # §9.9), and an address alone has no key to list.
 
 def bootstrap_addresses() -> tuple[str, ...]:
-    from app import platform_config
+    from app.store import platform_config
     return tuple(platform_config.load().peers.addresses)
 
 
 def pinned_key(address: Any, cfg=None) -> str | None:
     """The key `[peers.pins]` binds to this address, if any (04 §4.2: a digest
     from that address under another key is discarded and logged)."""
-    from app import platform_config
+    from app.store import platform_config
     cfg = cfg or platform_config.load()
     try:
         return cfg.peers.pins.get(platform_config.normalise_address(address))
@@ -185,7 +185,7 @@ def pinned_address(key: str, cfg=None) -> str | None:
     by hand, which a receiver records in place of the one the key's digest
     declares (04 §4.2, amended 2026-10-19). A key pinned at several
     addresses is recorded at the first in the peer list's order."""
-    from app import platform_config
+    from app.store import platform_config
     try:
         cfg = cfg or platform_config.load()
         pins = dict(cfg.peers.pins)
@@ -199,7 +199,7 @@ def pinned_address(key: str, cfg=None) -> str | None:
 
 def peer_list(cfg=None) -> list[dict[str, Any]]:
     """`[{address, key}]` — the hand-given bootstrap of 04 §4.2, pins included."""
-    from app import platform_config
+    from app.store import platform_config
     cfg = cfg or platform_config.load()
     out = [{"address": a, "key": cfg.peers.pins.get(a)} for a in cfg.peers.addresses]
     for a, k in cfg.peers.pins.items():
@@ -261,7 +261,7 @@ def add_to_peer_list(path, address: str, key: str | None = None) -> dict[str, An
     The file is read as the node reads it and written whole, through a
     temporary file. Returns what the file now says for this address."""
     from pathlib import Path
-    from app import platform_config
+    from app.store import platform_config
     from app.hold.codex import CodexError
     from app.hold.envelope import SignatureError, key_bytes
     path = Path(path)

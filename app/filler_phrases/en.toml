@@ -1,5 +1,5 @@
 # THE PHRASES THAT COVER THE WAIT, in English (docs/notes/hands-free-voice.md
-# §7, Decision 5A; app/fillers.py reads and checks this file).
+# §7, Decision 5A; app/ask/fillers.py reads and checks this file).
 #   short: said the instant the question is taken, under a second;
 #   long:  for a long wait, about two seconds — where the "uhm" lives.
 # Nothing here claims a result before there is one. A text that sounds wrong

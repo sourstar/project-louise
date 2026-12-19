@@ -11,7 +11,7 @@ pass owns the rest, the same for every producer:
   weights (the describer and the chat 35B) are serialised by the group their
   model files share (`concurrency_groups`), so the scheduler's resource is
   `group:<name>`; a model in no group has one of its own,
-  `model:<server>/<name>`. Each producer is a FLOW on it (app/sched.py, DRR):
+  `model:<server>/<name>`. Each producer is a FLOW on it (app/engines/sched.py, DRR):
   equal quanta, each flow's floor its own measured unit cost.
 - ONE UNIT AT A TIME, ITS MARK ATOMIC (R3): the producer's `commit` writes,
   fsyncs and renames; the rename is the mark.
@@ -305,7 +305,7 @@ def model_file(server: str, model: str, *, get: Callable[..., Any] | None = None
         if hit is not None and now - hit[0] < MODEL_FILE_TTL_S:
             return hit[1]
     if get is None:
-        from app import httpc
+        from app.engines import httpc
         get = httpc.get
     from .describer import served_yaml
     r = get(f"{key[0]}/api/models/edit/{model}", timeout=30.0)
@@ -335,7 +335,7 @@ def resource_of(server: str, model: str, *, get: Callable[..., Any] | None = Non
 # the pass
 
 class Pass:
-    """The producers' turns, resource by resource (DRR, app/sched.py)."""
+    """The producers' turns, resource by resource (DRR, app/engines/sched.py)."""
 
     def __init__(self, *, question: Callable[[], bool], stop: Callable[[], bool],
                  say: Callable[[str, str | None], None], sched: Any = None,
@@ -349,7 +349,7 @@ class Pass:
         #: with no node around it (a test, a command) runs every producer
         self.door, self.runs = door, runs
         if sched is None:
-            from app import sched as sched_mod
+            from app.engines import sched as sched_mod
             sched = sched_mod.scheduler()
         self.sched = sched
         self.question = question
@@ -422,7 +422,7 @@ class Pass:
             if self.clock() < self._not_before.get(p.name, 0.0):
                 turn.release(idle=True)
                 continue
-            # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`, the
+            # A UNIT INTO A COLLECTION THE NODE RUNS (app/store/at_work.py `unit`, the
             # worker's `door`): registered, THEN asked. The round offered this
             # producer while the node ran its collection; a pause or a command's
             # lock since left the pass only at the next offer, and the

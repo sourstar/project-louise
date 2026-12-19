@@ -11,7 +11,7 @@ _spec.loader.exec_module(settings)
 
 
 def test_the_reclaimer_threshold_is_the_operators():
-    # the operator, 2026-11-23: 0.98, with the keeper's working-memory reserve (app/resident.py)
+    # the operator, 2026-11-23: 0.98, with the keeper's working-memory reserve (app/engines/resident.py)
     assert settings.DESIRED == {"memory_reclaimer_enabled": True, "memory_reclaimer_threshold": 0.98,
                                 "watchdog_idle_enabled": False,
                                 # the operator, 2026-11-21: auto-upgrade off (invariant 12)
@@ -66,7 +66,7 @@ def test_only_the_managed_keys_change():
     assert current["memory_reclaimer_threshold"] == 0.68, "the input is not modified"
 
 
-#: the encoders processing pins for its duration and restores after (app/model_pins.py;
+#: the encoders processing pins for its duration and restores after (app/engines/model_pins.py;
 #: operator, 2026-10-23: "reading the pinning status, in case pinning a model before
 #: processing, then restoring the previous pinning status after"). Their resting state is
 #: UNPINNED: a static pin here would keep the card from other models while nothing runs,

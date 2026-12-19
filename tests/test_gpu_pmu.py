@@ -1,5 +1,5 @@
-"""The card's busy share from its DRIVER (app/gpu_pmu.py), and a probe that
-cannot see a card saying so (app/gpu_busy.py).
+"""The card's busy share from its DRIVER (app/engines/gpu_pmu.py), and a probe that
+cannot see a card saying so (app/engines/gpu_busy.py).
 
 München, 2026-11-01: the probe (CAP_PERFMON, the host's PID namespace) was
 refused every model server's fdinfo — reading it is a ptrace-read check —
@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from app import gpu_busy as gb
-from app import gpu_pmu as pm
+from app.engines import gpu_busy as gb
+from app.engines import gpu_pmu as pm
 
 PDEV = "0000:03:00.0"
 AMD = "0000:13:00.0"

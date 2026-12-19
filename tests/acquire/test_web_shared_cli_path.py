@@ -6,7 +6,8 @@ not by a mock-call-count trick.
 """
 from dataclasses import asdict
 
-from app import collections as collections_mod, louise, web
+from app.engines import collections as collections_mod
+from app.surfaces import louise, web
 from app.acquire import engine
 from app.acquire.specs import ACQUIRE_REGISTRY
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
@@ -59,7 +60,7 @@ def test_web_grow_plan_matches_engine_plan_acquisition_directly(tmp_path, mock_s
     monkeypatch.setattr(web.collections_mod, "load_all", _only(collection))
     monkeypatch.setitem(web.ACQUIRE_REGISTRY, collection.plugin, spec)
 
-    from app import db
+    from app.store import db
     direct_plan = engine.plan_acquisition(db.connect(collection), collection, spec, "demo")
 
     result = web.grow_plan(collection.name, web.GrowBody(profile="demo"))

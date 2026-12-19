@@ -11,7 +11,8 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import SOURCE, archive
 from app.plugins.wikipedia import source as wsrc

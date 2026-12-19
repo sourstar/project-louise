@@ -12,7 +12,9 @@ import dataclasses
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, platform_config, retrieval
+from app.engines import collections as collections_mod
+from app.store import config, db, platform_config
+from app.ask import retrieval
 from tests.conftest import codex_collection
 
 
@@ -244,7 +246,7 @@ def test_a_search_says_what_each_lists_rerank_was_made_of(isolated_config, monke
 
 
 def test_the_search_line_says_the_reranks_parts_slowest_list_first(isolated_config):
-    from app import web
+    from app.surfaces import web
     body = web.AskQueryBody(query="balene")
     t = {"total": 44_500.0, "rerank": 20_000.0, "rerank_parts": {
         "gutenberg": {"rerank": 3_900.0, "records": 50, "texts": 98, "chars": 181_400, "calls": 1,
@@ -264,7 +266,7 @@ def test_the_search_line_says_what_the_works_were_made_of(isolated_config):
     """The first question after the deploy of 2026-11-26: "wikipedia 21,071 (…
     answers 1,802, works 18,792)" — eighteen seconds, and nothing to tell the
     work claims walked from the passages looked up in the text index."""
-    from app import web
+    from app.surfaces import web
     body = web.AskQueryBody(query="balene")
     t = {"total": 108_434.0, "rerank": 39_324.0, "rerank_parts": {
         "wikipedia": {"rerank": 21_071.0, "records": 50, "texts": 70, "chars": 36_000, "calls": 8,
@@ -306,7 +308,8 @@ def test_a_federated_search_reranks_as_deep_as_it_was_asked(isolated_config, mon
 
 
 def test_every_leg_goes_as_deep_as_the_reranker_needs(isolated_config, monkeypatch):
-    from app import embeddings, fts
+    from app.engines import embeddings
+    from app.store import fts
     c = collections_mod.default_collection()
     monkeypatch.setattr(fts, "existing_groups", lambda collection=None: ["en"])
     asked = []
@@ -318,7 +321,7 @@ def test_every_leg_goes_as_deep_as_the_reranker_needs(isolated_config, monkeypat
     retrieval._search_one_collection(db.connect(c), c, "q", 10, "hybrid", False, set(),
                                      None, 70)
     # 05 §5.1 (amended 2026-10-10): the depth is in RECORDS — the text leg
-    # starts at 70 chunks, the vector leg at twice that (app/leg_depth.py);
+    # starts at 70 chunks, the vector leg at twice that (app/format/leg_depth.py);
     # each deepens while a book's chunks crowd its list. The two legs run side
     # by side (the vector leg on its own thread), so which ASKS first is timing
     # (staging of f616b5e, 2026-11-29); the fused order is not, and

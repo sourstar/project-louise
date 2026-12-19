@@ -15,7 +15,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, embeddings, worker
+from app.store import db
+from app.engines import embeddings
+from app.node import worker_acquire
+from app.node import worker_shared
 from app.bundles import export as bundle_export
 from app.bundles import importer, ledger, trust, verify_on_use
 from tests.integration.conftest import (ATTACKER_KEY, PRODUCER_KEY, mirror_corpus,
@@ -71,7 +74,7 @@ def test_corrupted_space_bundle(two_nodes, tmp_path, monkeypatch):
     producer_con, producer_col, consumer_con, consumer_col, _ = two_nodes
     _export(producer_con, producer_col, tmp_path, ["gutenberg:1"])
 
-    from app import spaces
+    from app.engines import spaces
     monkeypatch.setattr(spaces, "resolve_embed_model_hash",
                         lambda *a: ("0000dead0000beef", False))   # consumer's space moved
     result = importer.import_bundle(consumer_con, consumer_col, tmp_path / "b")
@@ -219,15 +222,15 @@ def test_consumer_sigterm_mid_import_finishes_on_restart(two_nodes, tmp_path,
 
     stop = threading.Event()
     stop.set()
-    monkeypatch.setattr(worker, "_stop", stop)
-    assert worker._drain_bundle_inbox(consumer_con, consumer_col) == 0
+    monkeypatch.setattr(worker_shared, "_stop", stop)
+    assert worker_acquire._drain_bundle_inbox(consumer_con, consumer_col) == 0
     embedded = consumer_con.execute(
         "SELECT COUNT(*) c FROM documents WHERE embed_done=1").fetchone()["c"]
     assert embedded == 0
 
     fresh = threading.Event()
-    monkeypatch.setattr(worker, "_stop", fresh)
-    assert worker._drain_bundle_inbox(consumer_con, consumer_col) == 1
+    monkeypatch.setattr(worker_shared, "_stop", fresh)
+    assert worker_acquire._drain_bundle_inbox(consumer_con, consumer_col) == 1
     embedded = consumer_con.execute(
         "SELECT COUNT(*) c FROM documents WHERE embed_done=1").fetchone()["c"]
     assert embedded == len(DOCS)

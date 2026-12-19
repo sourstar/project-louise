@@ -15,7 +15,7 @@ but Wikipedia is a mixed bag, maybe an annotation could be added?"*
 specified otherwise. Remove the buttons for facts and fiction, just add a
 tag to the results "fact", "fiction", "opinion" (you can suggest other
 tags)." So decision 1 changes: the kind is still read from the question, but
-only a question that ASKS for one kind narrows (app/question_kind.py's
+only a question that ASKS for one kind narrows (app/ask/question_kind.py's
 shots); the chip shows only a narrowed search; the tap buttons are gone;
 each result shows `fiction` or `opinion` from its own record
 (`retrieval.work_verdict`), the basis in the tag's title. `fact` is never

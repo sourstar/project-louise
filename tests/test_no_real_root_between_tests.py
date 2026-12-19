@@ -15,7 +15,7 @@ from tests import conftest
 def between_tests():
     """Read OUTSIDE any test's own patches: a module fixture is set up
     before the function-scoped ones of its first test."""
-    from app import config
+    from app.store import config
     return os.environ.get("LOUISE_ROOT"), os.environ.get("DATA_DIR"), Path(config.DATA_DIR)
 
 

@@ -15,10 +15,11 @@ Controls prove each call is otherwise made.
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, discovery, licensing, \
-    spaces, web
+from app.engines import collections as collections_mod, discovery, licensing, spaces
+from app.store import config, db
+from app.surfaces import web
 from app.acquire.spec import LicenseAckRequiredError
-from app.api import app
+from app.surfaces.api import app
 
 
 def _withheld(monkeypatch):
@@ -63,7 +64,7 @@ def test_the_catalogue_api_refuses_an_unacknowledged_collection(client, monkeypa
 def test_the_workers_inline_rescan_asks_the_gate(isolated_config, monkeypatch):
     """The fetch that raised the flag passed the gate when it STARTED; the
     terms can change before it ends."""
-    from app import worker
+    from app.node import worker_acquire
     c = collections_mod.load_all()[0]
     cons = {c.name: db.connect(c)}
     scans = []
@@ -71,19 +72,19 @@ def test_the_workers_inline_rescan_asks_the_gate(isolated_config, monkeypatch):
                         lambda con, col, **k: scans.append(col.name) or {})
     try:
         _withheld(monkeypatch)
-        with worker._acquire_lock:
-            worker._acquire_done[c.name] = True
-        worker._finish_completed_acquires(cons, [c], {}, pipeline=False)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_done[c.name] = True
+        worker_acquire._finish_completed_acquires(cons, [c], {}, pipeline=False)
         assert scans == []
 
         _free(monkeypatch)
-        with worker._acquire_lock:
-            worker._acquire_done[c.name] = True
-        worker._finish_completed_acquires(cons, [c], {}, pipeline=False)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_done[c.name] = True
+        worker_acquire._finish_completed_acquires(cons, [c], {}, pipeline=False)
         assert scans == [c.name], "control: the gate is what held it"
     finally:
-        with worker._acquire_lock:
-            worker._acquire_done.pop(c.name, None)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_done.pop(c.name, None)
 
 
 def test_the_bundle_importer_and_exporter_are_backstops(isolated_config, tmp_path,
@@ -105,7 +106,7 @@ def test_the_bundle_importer_and_exporter_are_backstops(isolated_config, tmp_pat
 
 def test_search_is_withheld_when_the_gate_itself_fails(monkeypatch):
     """It returned None — searchable — when licensing raised."""
-    from app import query_service
+    from app.ask import query_service
 
     def broken(collection, spec=None):
         raise RuntimeError("terms unreadable")

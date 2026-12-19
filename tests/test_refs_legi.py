@@ -9,7 +9,8 @@ import time
 
 import pytest
 
-from app import entities, refs
+from app.engines import entities
+from app import refs
 from app.plugins.legi import pack
 from app.refs import legi as lref, store as refs_store
 from tests.legi_fixtures import REAL, article, member, tarball, texte_version
@@ -189,7 +190,8 @@ def test_expanding_a_text_pins_its_articles_as_facts(store):
 
 
 def test_tagging_a_record_writes_the_texts_it_names(store, tmp_path):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     c = collections_mod.Collection(
         name="legi", plugin="legi", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "manifest.db",

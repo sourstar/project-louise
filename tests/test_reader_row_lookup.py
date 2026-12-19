@@ -12,7 +12,9 @@ test passes on a slow query just as well.
 """
 import time
 
-from app import collections as collections_mod, db, reader
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import reader
 
 
 def _collection(tmp_path):

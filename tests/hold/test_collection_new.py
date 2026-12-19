@@ -14,7 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import louise, run_check
+from app.surfaces import louise
+from app.engines import run_check
+from app.node import node_create
 from app.hold import calibrate as calib
 from app.hold import collection as col
 from app.hold import workflow as wf
@@ -73,7 +75,7 @@ def steps(monkeypatch, tmp_path):
         seen["created"] = (plugin, recipe, kw)
         (root / "wd" / "state").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(collection_id="sha256:" + "cc" * 32), root / "wd.toml"
-    monkeypatch.setattr(louise, "create_from", create_from)
+    monkeypatch.setattr(node_create, "create_from", create_from)
     monkeypatch.setattr(col, "name_of", lambda root, ref: "wd")
 
     def cpu_reference(a):
@@ -221,7 +223,7 @@ def test_a_passed_gate_says_what_would_still_stop_embedding(tmp_path, steps, cap
     """RULE 2 (2026-11-06): wikidata was turned on after `new` ended on "the
     gate PASSED" and sat paused on its own for hours, carried over by a
     rename; nothing had said so."""
-    from app import node_state
+    from app.store import node_state
     node_state.set_worker_state("running")
     node_state.set_paused("wd", True, by="rename wikidata -> wd")
     assert _new(tmp_path, _recipe(tmp_path)) == 0
@@ -301,7 +303,7 @@ def _new_at(root, recipe, *extra):
 def test_with_a_build_area_the_new_collections_table_is_built_there(tmp_path, steps, monkeypatch, capsys):
     """Case A: the table is placed in the build area before the collection's
     file exists, and `new` says how it moves when it takes over."""
-    from app import config, vector_place
+    from app.store import config, vector_place
     root = tmp_path / "louise" / "collections"          # the node's own root (LOUISE_ROOT)
     root.mkdir(parents=True)
     build = tmp_path / "ssd3"
@@ -329,7 +331,7 @@ def test_with_a_lance_root_and_no_build_area_the_table_is_made_in_the_root(tmp_p
     """storage-tiering.md §12 (operator, 2026-11-23: "A"): the link into
     the Lance root is placed before the collection's file exists, as the
     build area's is."""
-    from app import config, vector_place
+    from app.store import config, vector_place
     root = tmp_path / "louise" / "collections"
     root.mkdir(parents=True)
     lr = tmp_path / "ssd4-lance"
@@ -345,7 +347,7 @@ def test_with_a_lance_root_and_no_build_area_the_table_is_made_in_the_root(tmp_p
 
 
 def test_a_create_that_fails_takes_its_lance_root_placement_back(tmp_path, steps, monkeypatch):
-    from app import config
+    from app.store import config
     from app.hold.codex import CodexError
     root = tmp_path / "louise" / "collections"
     root.mkdir(parents=True)
@@ -355,13 +357,13 @@ def test_a_create_that_fails_takes_its_lance_root_placement_back(tmp_path, steps
 
     def refused(*a, **k):
         raise CodexError("refused by create")
-    monkeypatch.setattr(louise, "create_from", refused)
+    monkeypatch.setattr(node_create, "create_from", refused)
     assert _new_at(root, _recipe(tmp_path)) == 2
     assert not (root / "wd").exists() and not (lr / "wd").exists()
 
 
 def test_a_create_that_fails_takes_its_placement_back(tmp_path, steps, monkeypatch):
-    from app import config
+    from app.store import config
     from app.hold.codex import CodexError
     root = tmp_path / "louise" / "collections"
     root.mkdir(parents=True)
@@ -371,7 +373,7 @@ def test_a_create_that_fails_takes_its_placement_back(tmp_path, steps, monkeypat
 
     def refused(*a, **k):
         raise CodexError("refused by create")
-    monkeypatch.setattr(louise, "create_from", refused)
+    monkeypatch.setattr(node_create, "create_from", refused)
     assert _new_at(root, _recipe(tmp_path)) == 2
     assert not (root / "wd").exists() and not (build / "lance" / "wd").exists()
 
@@ -379,9 +381,9 @@ def test_a_create_that_fails_takes_its_placement_back(tmp_path, steps, monkeypat
 # ---- held off the worker (München, 2026-11-08: legi's gate lost her writer to the worker) ----
 
 def test_the_new_collection_is_paused_from_before_her_file_until_her_gate(tmp_path, steps, monkeypatch):
-    from app import node_state
+    from app.store import node_state
     seen = []
-    made = louise.create_from
+    made = node_create.create_from
 
     def create(root, plugin, recipe, **kw):
         seen.append(("create", "wd" in node_state.paused_collections()))
@@ -390,7 +392,7 @@ def test_the_new_collection_is_paused_from_before_her_file_until_her_gate(tmp_pa
     def gate(a):
         seen.append(("gate", "wd" in node_state.paused_collections()))
         return 0
-    monkeypatch.setattr(louise, "create_from", create)
+    monkeypatch.setattr(node_create, "create_from", create)
     monkeypatch.setattr(louise, "cmd_embedder_check", gate)
     assert _new(tmp_path, _recipe(tmp_path)) == 0
     assert seen == [("create", True), ("gate", True)], "no round of the worker can take her writer"
@@ -398,7 +400,7 @@ def test_the_new_collection_is_paused_from_before_her_file_until_her_gate(tmp_pa
 
 
 def test_a_failed_gate_resumes_her_too_and_an_operators_pause_stands(tmp_path, steps):
-    from app import node_state
+    from app.store import node_state
     steps["gate_rc"] = 1
     assert _new(tmp_path, _recipe(tmp_path)) == 1
     assert "wd" not in node_state.paused_collections()
@@ -410,7 +412,7 @@ def test_a_failed_gate_resumes_her_too_and_an_operators_pause_stands(tmp_path, s
 
 def test_the_worker_holding_her_writer_is_waited_for_a_bounded_time(tmp_path, monkeypatch):
     import time
-    from app import node_state
+    from app.store import node_state
     from app.hold import lock as lock_mod
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "louise"))
     root = tmp_path / "collections"

@@ -58,12 +58,12 @@ import numpy as np
 
 from app.rage.gone import tombstone_reason as _rage_tombstone_reason
 
-from app import derived
+from app.store import derived
 from app.plugins import cursor
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.plugins.base import (CanonicalDoc, DiscoverState, DocRef, Erasure, LicenseClass, Modality, Mutability,
                               PROTOCOL_VERSION, PrivacyClass, RawDoc, UnindexableDocument)
-from app.keyed_origin import KeyedOrigin
+from app.engines.keyed_origin import KeyedOrigin
 from app.plugins.wikidata import completion as completion_mod
 from app.plugins.wikidata import dump as dump_mod, entities, ids, names, pack, textify
 
@@ -217,7 +217,7 @@ class WikidataSource:
     #: 09 §9.4's reason of a deletion the manifest holds: `pruned` for an
     #: entity D1 now prunes (RAGE's deletion signal, app/rage/gone.py)
     tombstone_reason = staticmethod(_rage_tombstone_reason)
-    #: app/backend.py: a record is a line of the JSON dump, read from the pack's chunk files
+    #: app/engines/backend.py: a record is a line of the JSON dump, read from the pack's chunk files
     backend = (OriginForm("the JSON entity dump", Template.DUMP_PACK, ("wikidata-pack",)),)
     protocol_version = PROTOCOL_VERSION
     #: 1: the first parser (2026-10-19) — the dump's entity kept whole in
@@ -272,17 +272,17 @@ class WikidataSource:
     #: app/acquire/block_origin.py): the dump is one bzip2 stream framed as
     #: dump.py reads it — `[`, one entity a line opening with `{`, `]` — so
     #: a manifest locator's ordinal is the dump's unit line of that ordinal,
-    #: and the copy's block index (app/bz2_blocks.py) says which blocks hold
+    #: and the copy's block index (app/engines/bz2_blocks.py) says which blocks hold
     #: it. The index holds the file to this framing before an ordinal is
     #: placed in it.
     origin_lines = dump_mod.LINES
 
-    # ---- the record's origin, by entity (parser 3; app/keyed_origin.py) ----------
+    # ---- the record's origin, by entity (parser 3; app/engines/keyed_origin.py) ----------
 
     def origin_of(self, locator: str, native_id, base) -> str:
         """09 §9.5's `origin` for a manifest row: the platform's reading, then
         the entity by its id (plugin_io.record_origin)."""
-        from app import plugin_io
+        from app.engines import plugin_io
         if native_id is None:
             raise ValueError("a wikidata origin names its entity (parser 3): the record's native id is "
                              "needed beside its locator")
@@ -292,7 +292,7 @@ class WikidataSource:
         """`origin` read back as a manifest locator under `base`: an entity id
         through `run`'s entity table, parser 2's ordinal as the platform reads
         it — both forms resolve, whichever parser this is."""
-        from app import plugin_io
+        from app.engines import plugin_io
         m = _KEYED.match(str(origin))
         if m is None:
             return plugin_io.generic_local(self, origin, base)
@@ -328,7 +328,7 @@ class WikidataSource:
 
     def origin_files(self, origin: str, base, run: str | None) -> list[Path]:
         """The file `origin` is read from in `run`, no table read."""
-        from app import plugin_io
+        from app.engines import plugin_io
         m = _KEYED.match(str(origin))
         if m is None:
             return [plugin_io.generic_local(self, origin, base)[0]]
@@ -405,7 +405,7 @@ class WikidataSource:
         refused in plain words — the choice is the operator's, never
         guessed."""
         import hashlib
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         from app.pack import slicing
         corpus, snapshot = self._corpus_for(name)
         dumps = find_dumps(corpus, snapshot)
@@ -421,7 +421,7 @@ class WikidataSource:
         return slicing.family_block("sha256:" + hashlib.sha256(raw).hexdigest()), raw
 
     def _corpus_for(self, name: str) -> tuple[Path, str | None]:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         held = collections_mod.by_name(name)
         if held is not None:
             return Path(held.corpus_dir), getattr(held, "snapshot", None)
@@ -736,7 +736,7 @@ class WikidataSourceV2(WikidataSourceV3):
     origin_names_run = True
 
     def origin_of(self, locator: str, native_id, base) -> str:
-        from app import plugin_io
+        from app.engines import plugin_io
         return plugin_io.origin_locator(self, locator, base)
 
     def carried_origin(self, origin: str, native_id, version: int) -> str | None:

@@ -1,5 +1,5 @@
 """The share tree names the SHARD's files by symbolic link, never by hard
-link (operator, 2026-11-27, app/file_copy.py): the seed reads each file
+link (operator, 2026-11-27, app/format/file_copy.py): the seed reads each file
 where it lies, and removing the tree removes only the links."""
 from __future__ import annotations
 

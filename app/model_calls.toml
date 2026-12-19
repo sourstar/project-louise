@@ -1,0 +1,325 @@
+# WHO CALLS A MODEL SERVER, AND WHICH RULES ITS CALL KEEPS — one table
+# (stage 3, door 3; docs/notes/architecture-layout.md §5.8: "calling a
+# model server").
+#
+# WHY A TABLE. Six rules stand between Louise and a model server, each
+# written after an incident, each one function: the pooled client
+# (app/engines/httpc.py), the gate and the claim and the level (app/rage/dispatch.py),
+# the warm before the request (app/engines/model_load.py), room made where the card
+# refused (app/engines/model_evict.py), the real use counted (app/engines/model_use.py).
+# Fourteen kinds of request are sent, from ten modules, and each caller puts
+# the six together by hand. The omissions were made one caller at a time:
+# the reranker's tokenizer called before its warm (2026-10-27), the
+# describer loaded with no room made (2026-11-30), its use never counted
+# (#228, 2026-12-15), a plain chat past all of them (2026-12-05), and the
+# translator sending each segment through a client of its own until this
+# table was filled in (2026-12-18). Here every kind of request answers for
+# every rule.
+#
+# WHO READS IT. tests/test_model_calls.py, which holds every cell to the
+# code it names, and finds every function of app/ that names an HTTP client
+# in a module that calls a model server (the list
+# tests/test_invariant_5_bandwidth.py exempts as model calls): each belongs
+# to exactly one row here. A new call has no row until someone answers the
+# six rules for it.
+#
+# NOT ONE FUNCTION, and why. The fourteen differ in protocol (JSON, a
+# stream of events, a multipart upload, VeGa's receipts), in what a refusal
+# becomes (a deferral, a fallback, an answer asked again until served) and
+# in their bound; one `send()` for all would be a rewrite of the node's
+# hottest paths ("wrap, do not rewrite"). THE STANDARD ALTERNATIVE, written
+# down: the client's own middleware — httpx's `event_hooks` or a wrapping
+# `Transport` on the pooled client — could carry `pool`, `level` and `use`
+# for every caller at once; it would take every caller on the pooled client
+# first, and a way to tell work from the node's own traffic at the
+# transport (today `model_use.not_work`, a context of the caller's).
+#
+# A ROW IS ONE OF THREE KINDS:
+#   work:  a request a model computes for the node's work. It answers for
+#          every rule: `[call.heeds]` names where ("<path>:<function>:
+#          <spelling in its source>"), `[call.unheeded]` says why not, its
+#          first word the kind of reason:
+#            not:      not kept, and a document or the code's own record
+#                      says why;
+#            reading:  not kept, by architecture's reading of a rule nobody
+#                      wrote — the operator's to overrule;
+#            open:     nobody decided, or it stands against the rule as
+#                      written. A question.
+#          `reading` and `open` are counted by the test, and only go down.
+#   own:   the node's own request to a model that is no one's work — a
+#          warm, a ping. It counts NO use (app/engines/model_use.py: "REAL USE
+#          ONLY"), and the test holds it to that.
+#   admin: the runner's and the wrapper's management API, and probes: no
+#          model computes. Listed so that every call is somebody's.
+
+[[rule]]
+name = "pool"
+what = "it goes out through the process's one pooled client"
+says = "app/engines/httpc.py: one Client per process — a client built per request cost 16 % of the worker's CPU (measured 2026-09-22); `httpx.post` is \"the right call for something that happens once\" and the wrong one in a loop"
+
+[[rule]]
+name = "gate"
+what = "it passes its server's gate at its level, or holds the node's claim for a person"
+says = "docs/notes/scheduling.md §12 and app/rage/dispatch.py: every request to one model server passes that server's gate; corpus work stands aside from the card while a person's question is live"
+
+[[rule]]
+name = "level"
+what = "it carries the request header `Louise-Level`"
+says = "09 §9.12 and 07 §7.8: every request a node makes to a model endpoint carries it (advisory: an endpoint that ignores it loses nothing but speed). THE ONE RULE THE CLIENT KEEPS ITSELF: a pooled request that names no level is given its caller's at the send (app/engines/httpc.py `_level`)"
+
+[[rule]]
+name = "warm"
+what = "the model's load is not the request's: a model its runner does not list is loaded first, under the load's own bound, through Louise's room"
+says = "operator, 2026-10-09: \"Timeouts shall not include cold start\" (app/engines/model_load.py `ensure_loaded`)"
+
+[[rule]]
+name = "room"
+what = "refused memory by the card, it makes room and asks once more — or the refusal is a deferral, said as one"
+says = "operator, 2026-11-29 \"B\", extended on 2026-11-30 to every model a question asks (app/engines/model_evict.py `ask_once_more`, `room_for_refused`); app/engines/httpc.py NO_ROOM: a deferral for every client"
+
+[[rule]]
+name = "use"
+what = "its answer counts as the model's real use, in the one table the card's eviction reads"
+says = "operator, 2026-11-16: the oldest REAL use goes first (app/engines/model_use.py, node_state `encoder_use`)"
+
+
+# ---- the node's work ------------------------------------------------------------
+
+[[call]]
+name = "embed"
+kind = "work"
+what = "a batch of chunks, a query or a figure embedded by a collection's encoder (03 §3.3)"
+at = ["app/engines/embeddings.py:_post"]
+[call.heeds]
+pool = "app/engines/embeddings.py:_post: httpc.post("
+gate = "app/engines/embeddings.py:_request_sent: dispatch.gate(recipe.url, recipe.concurrency)"
+level = "app/engines/embeddings.py:_request_sent: dispatch.level_headers()"
+warm = "app/engines/embeddings.py:_request_sent: _warm_first(batch, recipe, level)"
+room = "app/engines/embeddings.py:_room_made_for: model_evict.room_for_refused(side.url, side.model"
+use = "app/engines/embeddings.py:_post: _touch(recipe)"
+
+[[call]]
+name = "rerank"
+kind = "work"
+what = "a question's candidates reranked (05 §5.6)"
+at = ["app/ask/retrieval.py:_rerank_call"]
+[call.heeds]
+pool = "app/ask/retrieval.py:_rerank_call: httpc.post("
+gate = "app/ask/retrieval.py:_rerank_call: dispatch.call(recipe.url, dispatch.Level.RERANK"
+level = "app/ask/retrieval.py:_rerank_call: dispatch.level_headers()"
+warm = "app/ask/retrieval.py:_rerank_held: _warm_reranker(recipe)"
+room = "app/ask/retrieval.py:_rerank_call: model_evict.ask_once_more(recipe.url, recipe.model"
+use = "app/ask/retrieval.py:_rerank_call: model_use.touch(recipe.url, recipe.model)"
+
+[[call]]
+name = "rerank-tokens"
+kind = "work"
+what = "a long candidate counted by the reranker's own tokenizer, to be cut to its window (05 §5.6)"
+at = ["app/ask/retrieval.py:_cut_by_tokens"]
+[call.heeds]
+pool = "app/ask/retrieval.py:_cut_by_tokens: httpc.post("
+warm = "app/ask/retrieval.py:_rerank_held: _warm_reranker(recipe)"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "reading: a count on the server's CPU between the rerank's warm and its call, inside the question that holds the claim; it queues behind nothing"
+room = "not: a count that fails falls back to the cut by bytes, which fits the window (`fit_to_window`)"
+use = "reading: a count is not the reranker's use; the rerank that follows it is, and is counted"
+
+[[call]]
+name = "chat"
+kind = "work"
+what = "an answer of the node's chat model, whole (05 §5.7; `louise-chat`, 07 §7.4)"
+at = ["app/engines/llm.py:chat_reply", "app/engines/llm.py:chat_tools"]
+[call.heeds]
+gate = "app/engines/llm.py:chat_reply: dispatch.call(config.CHAT_URL, level"
+level = "app/engines/llm.py:chat_reply: dispatch.level_headers()"
+warm = "app/engines/llm.py:chat_reply: warm(level)"
+room = "app/engines/llm.py:chat_reply: _post_with_room("
+use = "app/engines/llm.py:chat_reply: model_use.touch(config.CHAT_URL, config.CHAT_MODEL)"
+[call.unheeded]
+pool = "open: a client is built for each answer (`httpx.Client(timeout=…)`): once a call, which app/engines/httpc.py calls the right use — and also a query's translation and a search's short calls, each on a question's path"
+
+[[call]]
+name = "chat-stream"
+kind = "work"
+what = "an answer of the node's chat model, streamed"
+at = ["app/engines/llm.py:_stream"]
+[call.heeds]
+gate = "app/engines/llm.py:_stream: dispatch.call(config.CHAT_URL, level"
+level = "app/engines/llm.py:_stream: dispatch.level_headers()"
+warm = "app/engines/llm.py:_stream: warm("
+room = "app/engines/llm.py:_stream: model_evict.room_for_refused(config.CHAT_URL, config.CHAT_MODEL"
+use = "app/engines/llm.py:_stream: model_use.touch(config.CHAT_URL, config.CHAT_MODEL)"
+[call.unheeded]
+pool = "open: as the whole answer: a client built for each stream"
+
+[[call]]
+name = "translate"
+kind = "work"
+what = "a question's or a result's text translated by the translation model: a batch, or one segment a request (05 §5.5)"
+at = ["app/engines/translate.py:_completion", "app/engines/translate.py:_t5_completion"]
+[call.heeds]
+pool = "app/engines/translate.py:_t5_completion: httpc.post("
+gate = "app/engines/translate.py:_t5_translate: dispatch.call(config.TRANSLATE_URL, dispatch.Level.TRANSLATE"
+level = "app/engines/translate.py:_t5_translate: dispatch.level_headers()"
+warm = "app/engines/translate.py:translate: warm()"
+room = "app/engines/translate.py:_t5_completion: model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL"
+use = "app/engines/translate.py:translate: _touch()"
+
+[[call]]
+name = "translate-reading"
+kind = "work"
+what = "a passage translated for reading by the model `[translate] reading` names for its language (07 §7.8)"
+at = ["app/engines/translate.py:translate_reading"]
+[call.heeds]
+pool = "app/engines/translate.py:translate_reading: httpc.post("
+gate = "app/engines/translate.py:translate_reading: dispatch.call(config.TRANSLATE_URL, dispatch.Level.TRANSLATE"
+level = "app/engines/translate.py:translate_reading: dispatch.level_headers()"
+warm = "app/engines/translate.py:translate_reading: model_load.ensure_loaded("
+use = "app/engines/translate.py:translate_reading: model_use.touch(config.TRANSLATE_URL, model)"
+[call.unheeded]
+room = "not: a reading model that does not answer is a fallback to the translation model, which the page gets (`translate_reading` returns None)"
+
+[[call]]
+name = "translate-tokens"
+kind = "work"
+what = "the translation model's own tokenizer asked: a segment counted, its vocabulary read for the target languages"
+at = ["app/engines/translate.py:_tokenize", "app/engines/translate.py:_t5_languages"]
+[call.heeds]
+pool = "app/engines/translate.py:_tokenize: httpc.post("
+level = "app/engines/translate.py:_tokenize: dispatch.level_headers()"
+[call.unheeded]
+gate = "reading: a count on the server's CPU; it queues behind nothing"
+warm = "open: the shape's probe and a segment's count may be the request that loads the model, under their own bound"
+room = "not: a count that fails is an estimate (`estimate_tokens`), a vocabulary that cannot be read the batch shape"
+use = "reading: a count is not the translator's use; the translation that follows it is, and is counted"
+
+[[call]]
+name = "describe"
+kind = "work"
+what = "a figure read by a step-sister's describer: its text out (02 §2.7)"
+at = ["app/hold/describer.py:Describer.read", "app/hold/describer.py:Describer.read_stream",
+      "app/hold/describer.py:_httpx_stream"]
+[call.heeds]
+pool = "app/hold/describer.py:_httpx_stream: httpc.client().stream("
+warm = "app/hold/describer.py:Describer.read: self.warm(post)"
+room = "app/hold/describer.py:Describer.read: model_evict.ask_once_more(self.server, self.model"
+use = "app/hold/describer.py:Describer.read: _used(self.server, self.model)"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "not: the read stage gives way to a person by a rule of its own — a reading is streamed and closed when a question comes (R1, app/hold/read_stage.py; docs/notes/step-read-stage.md §1)"
+
+[[call]]
+name = "speak"
+kind = "work"
+what = "a sentence spoken by the node's speech model (docs/notes/hands-free-voice.md)"
+at = ["app/ask/speech.py:_synthesize_call", "app/ask/speech.py:_spoken"]
+[call.heeds]
+pool = "app/ask/speech.py:_spoken: httpc.post("
+gate = "app/ask/speech.py:_synthesize_call: _question_claim(dispatch)"
+room = "app/ask/speech.py:_spoken: model_evict.ask_once_more(url, model, post)"
+use = "app/ask/speech.py:_synthesize_call: model_use.touch(url, model or out.get(\"model\"))"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+warm = "open: the call's own bound holds the load (CALL_TIMEOUT_S, \"on a model that may have to load first\"), and a cold speech model is loaded by the request, inside the runner, with no room made — the keeper preloads it and the reading pins it, which is why it is rarely cold"
+
+[[call]]
+name = "voice-draw"
+kind = "work"
+what = "a synthetic voice's reference clip drawn: a command an operator types (`louise node speech`)"
+at = ["app/ask/synthetic_voice.py:_draw"]
+[call.heeds]
+pool = "app/ask/synthetic_voice.py:_draw: httpc.post("
+room = "app/ask/synthetic_voice.py:_draw: raise Deferred("
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "reading: a command a person types and waits for, on a model no question is using then"
+warm = "open: as a sentence spoken (SYNTH_TIMEOUT_S, \"on a model that may load first\")"
+use = "open: a clip drawn is counted nowhere, though the speech model computed it"
+
+[[call]]
+name = "voice-activity"
+kind = "work"
+what = "a spoken question's clip searched for speech (LocalAI's /v1/vad)"
+at = ["app/ask/transcribe.py:segments"]
+[call.heeds]
+pool = "app/ask/transcribe.py:segments: httpc.post("
+use = "app/ask/transcribe.py:segments: model_use.touch(url, model)"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "not: a clip is a question only once heard addressed (app/surfaces/web.py, the hands-free relay): every utterance of 1.5 s is written down, most are nobody's question, and the claim is taken from the addressed one on (`dispatch.question()`)"
+warm = "open: as a sentence spoken (VAD_TIMEOUT_S, \"plus a load\"); the microphone's opening pins the model ahead (`expect_clip`)"
+room = "open: a refusal for memory is a failed VAD — the clip goes on whole, untrimmed, and says so; no room is made"
+
+[[call]]
+name = "transcribe"
+kind = "work"
+what = "a spoken question's clip transcribed by the speech-to-text model"
+at = ["app/ask/transcribe.py:transcribe"]
+[call.heeds]
+pool = "app/ask/transcribe.py:transcribe: httpc.post("
+use = "app/ask/transcribe.py:transcribe: model_use.touch(url, model)"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "not: as its voice activity"
+warm = "open: as a sentence spoken (CALL_TIMEOUT_S, \"on a model that may have to load first\")"
+room = "open: a refusal for memory is relayed to the reader as the server's answer; no room is made, where a sentence spoken makes it"
+
+[[call]]
+name = "speaker"
+kind = "work"
+what = "a voice embedded by the speaker encoder: a spoken question's, an enrolment clip's"
+at = ["app/ask/speaker.py:embed"]
+[call.heeds]
+pool = "app/ask/speaker.py:embed: httpc.post("
+use = "app/ask/speaker.py:embed: model_use.touch(url, model)"
+level = "app/engines/httpc.py:_level: dispatch.level_headers()"
+[call.unheeded]
+gate = "not: as a clip's voice activity"
+warm = "open: as a sentence spoken (ENROL_TIMEOUT_S, \"the model may have to load first\")"
+room = "not: a voice that cannot be embedded is \"unknown\", with the reason in the line (`EmbedFailed`): the question goes on"
+
+
+# ---- the node's own requests: no one's work ---------------------------------------
+
+[[call]]
+name = "warm"
+kind = "own"
+what = "one minimal request that loads a model, or says it answers: the cold start kept out of the request that found it cold"
+at = ["app/engines/embeddings.py:_warm_request", "app/ask/retrieval.py:_warm_reranker", "app/engines/llm.py:warm",
+      "app/engines/translate.py:_reading_warm", "app/hold/step_create.py:warm", "app/engines/resident.py:_speech_warm",
+      "app/ask/speech.py:ping"]
+
+
+# ---- the runner's and the wrapper's own API: no model computes ---------------------
+
+[[call]]
+name = "runner"
+kind = "admin"
+what = "the model runner's management API: what it holds (/system, /v1/models), a model's file and settings, its pins, a backend stopped or parked, the reclaimer's threshold, the voice profiles"
+at = ["app/engines/model_load.py:_fetch_system", "app/engines/model_load.py:activity", "app/engines/model_load.py:configured_backend",
+      "app/engines/model_load.py:park_asked", "app/engines/model_load.py:park_counts", "app/engines/model_load.py:unload",
+      "app/engines/embeddings.py:reload_model", "app/engines/localai_reclaimer.py:set_key",
+      "app/engines/model_pins.py:_read", "app/engines/model_pins.py:_set",
+      "app/engines/translate_slots.py:_config", "app/engines/translate_slots.py:apply",
+      "app/engines/gate_twin.py:_config", "app/engines/gate_twin.py:ensure", "app/engines/gate_twin.py:release",
+      "app/engines/resident.py:_threshold", "app/engines/resident.py:_make_room_shown",
+      "app/hold/describer.py:served_digest", "app/hold/model_pass.py:model_file",
+      "app/hold/step_create.py:build", "app/engines/spaces.py:resolve_embed_model_hash",
+      "app/ask/voice.py:models_listed", "app/surfaces/api.py:_models_at", "app/surfaces/web.py:_ping",
+      "app/engines/gpu_models.py:_get_json", "app/ask/speech.py:profiles",
+      "app/ask/synthetic_voice.py:_record", "app/ask/synthetic_voice.py:_server_profiles"]
+
+[[call]]
+name = "vega"
+kind = "admin"
+what = "VeGa, the encoders' wrapper: an answer's receipts, a run's statement, the loads in force, an engine's image tree"
+at = ["app/engines/embeddings.py:_request_vouched", "app/vega/client.py:fetch_receipts", "app/vega/trees.py:read",
+      "app/engines/run_check.py:creations_of", "app/engines/run_check.py:describe_run", "app/engines/run_check.py:engine_counts",
+      "app/hold/step_create.py:load_in_force", "app/hold/read_stage.py:ReadProducer._load_now"]
+
+[[call]]
+name = "probe"
+kind = "admin"
+what = "the GPU probe beside the model containers: the card's memory and clock"
+at = ["app/engines/gpu.py:_get_json"]

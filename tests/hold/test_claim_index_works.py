@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db
+from app.engines import collections as collections_mod
+from app.store import config, db
 from app.ask import works
 from app.hold import annotations as ann, claim_index, collection as col
 from app.share import seeder
@@ -180,7 +181,7 @@ def test_the_hand_command_adds_them_where_the_worker_does_not_index(held, capsys
     keeper waited; `hold annotations index` is the hand that adds them."""
     import json as _json
     from types import SimpleNamespace as NS
-    from app import louise
+    from app.surfaces import louise
     root, tcoll, annotations, tree, dest = held
     assert not claim_index.has_works(dest)
     assert louise.cmd_annotations_index(NS(root=str(root), collection="pubmed-same-work")) == 0

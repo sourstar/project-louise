@@ -1,0 +1,219 @@
+# WHICH SWITCH HOLDS WHICH FETCH — one table (stage 3, door 2;
+# docs/notes/architecture-layout.md §5.8: "starting or continuing a fetch").
+#
+# WHY A TABLE. Six things say "not now" to a download, and eight things on
+# the node download. Each of the eight read the six in its own place, and
+# the same omission was made once per fetcher: a switch read where a fetch
+# STARTS and not while it RUNS (seed-only's ten hours, 2026-09-13; the
+# freeze and "do not fetch", 2026-11-26; the update by cadence, the intake
+# from peers and a deposit's sources, 2026-12-18), or not read at all (a
+# frozen collection updated by cadence). Here every fetcher answers for
+# every switch, twice: BEFORE it starts and IN FLIGHT.
+#
+# WHO READS IT. app/store/fetch_switches.py, which is the door: `held(fetcher,
+# name)` for a fetcher that asks the node's store, `in_flight(fetcher)`
+# for the worker, which composes its stop events from the row
+# (app/node/worker.py `_fetch_stop`). And tests/test_fetch_switches.py, which
+# holds every cell to the code it names.
+#
+# A CELL IS ONE OF:
+#   - the switch in the row's `before` / `in_flight` list: HEEDED. Read
+#     through the door unless `[fetcher.reads]` names the function's own
+#     reader ("<path>:<function>: <spelling in its source>");
+#   - an entry of `[fetcher.unheeded]`, whose first word says which kind:
+#       through <switch>: heeded by way of another switch of the row;
+#       not:      not heeded, and a document or a measured fact says why;
+#       reading:  not heeded, by architecture's reading of a rule nobody
+#                 wrote — the operator's to overrule;
+#       open:     nobody decided, or nobody measured. A question.
+#   `reading` and `open` are counted by the test, and only go down.
+#
+# THE ORDER of `in_flight` is the order the worker's stop asks its events
+# in, and the FIRST one set is the one it names afterwards (`_AnyStop.fired`):
+# a collection's own pause stands before the retirement that pause causes,
+# or a resume re-arms nothing (app/node/worker.py `_acquire_worker`).
+#
+# LEAVING. Two switches say more than "not now": the collection is leaving
+# the node's hands (`leaves = true`: its pause, its retirement). A unit that
+# BEGINS something for it — applying a withdrawal, registering what landed
+# — asks those two apart (`_AnyStop.leaves`, app/share/transport.py `left`):
+# a frozen collection still applies its producers' withdrawals, one being
+# paused or forgotten begins nothing. And what is at work for a collection
+# is waited for by its retirement (app/store/at_work.py: ENTER, THEN ASK).
+#
+# NOT HERE, each with a door of its own: the licence acknowledgement
+# (invariant 9, app/engines/licensing.py); the free-space floor (app/store/disk_guard.py);
+# the cutoff hold of a period's snapshot (app/acquire/cutoff_hold.py); the
+# bandwidth budget (invariant 5). And a command a person types — `records
+# fetch`, `share fetch` — "is not stopped: freeze governs what the node
+# does on its own" (07 §7.3).
+
+[[switch]]
+name = "stop"
+ends_only = true
+what = "the process is stopping: SIGTERM, SIGINT, `louise node stop`"
+says = "07 §7.7: finish the current unit, commit, exit"
+
+[[switch]]
+name = "pause"
+leaves = true
+what = "the collection is paused: `louise node pause <collection>`"
+says = "07 §7.3: the node runs nothing for it; the pause waits until the worker has let go of the collection's write lock, at the end of its current unit"
+
+[[switch]]
+name = "gone"
+ends_only = true
+leaves = true
+what = "the collection is retired here: forgotten, renamed, no longer held, or its threads retired for its pause"
+says = "app/node/worker.py `retire_collection`: scans and fetches stop at their next unit"
+
+[[switch]]
+name = "mode"
+what = "the node's mode, network or profile runs no fetch: paused, seed-only, a quiet window"
+says = "07 §7.8 and app/store/node_state.py MODE_RUNS: what a mode runs is one table"
+
+[[switch]]
+name = "freeze"
+what = "the collection is frozen: `louise node freeze <collection>`"
+says = "07 §7.3: a frozen collection keeps the version it holds; a fetch already running ends at its unit; nothing is taken in from peers"
+
+[[switch]]
+name = "origin-off"
+what = "the collection's file says `acquire_enabled = false`"
+says = "07 §7.8: the node fetches nothing for this collection from its origin; `false` takes effect at once"
+
+
+[[fetcher]]
+name = "corpus"
+what = "the collection's own fetch from its origin (06 §6.6)"
+unit = "the file's byte offset: the `.part` kept, the offset committed (07 §7.7)"
+before = ["mode", "pause", "freeze", "origin-off"]
+before_at = "app/node/worker_acquire.py:_acquire"
+in_flight = ["stop", "pause", "gone", "mode", "freeze", "origin-off"]
+in_flight_at = "app/node/worker_acquire.py:_acquire_worker"
+[fetcher.reads]
+"before.mode" = "app/node/worker_acquire.py:_acquire: _paused.is_set()"
+"before.pause" = "app/node/worker.py:_hold_locks: name in paused"
+"before.freeze" = "app/node/worker_acquire.py:_acquire: _is_frozen(collection.name)"
+"before.origin-off" = "app/node/worker_acquire.py:_acquire: not collection.acquire_enabled"
+
+[[fetcher]]
+name = "archive"
+what = "the download of a remote genesis archive's shards"
+unit = "the shard's byte offset, as the corpus fetch's"
+before = ["mode", "pause", "freeze", "origin-off"]
+before_at = "app/node/worker_acquire.py:_acquire_archive"
+in_flight = ["stop", "gone", "mode", "freeze", "origin-off"]
+in_flight_at = "app/node/worker_acquire.py:_archive_worker"
+[fetcher.reads]
+"before.mode" = "app/node/worker_acquire.py:_acquire_archive: _paused.is_set()"
+"before.pause" = "app/node/worker.py:_hold_locks: name in paused"
+"before.freeze" = "app/node/worker_acquire.py:_acquire_archive: _is_frozen(collection.name)"
+"before.origin-off" = "app/node/worker_acquire.py:_acquire_archive: not collection.acquire_enabled"
+[fetcher.unheeded]
+"in_flight.pause" = "through gone: a paused collection's threads are retired before its lock is released (app/node/worker.py `_hold_locks`), and nothing here needs to tell the pause from the retirement — only the corpus fetch re-arms on a resume"
+
+[[fetcher]]
+name = "intake"
+what = "what is taken in from peers: a snapshot's members, a newer snapshot, bundles by event and by digest"
+unit = "the member, the bundle (07 §7.7)"
+before = ["mode", "pause", "freeze"]
+before_at = "app/share/transport.py:beat"
+in_flight = ["stop", "pause", "gone", "mode", "freeze"]
+in_flight_at = "app/node/worker.py:_intake_stop"
+[fetcher.unheeded]
+"before.origin-off" = "not: `acquire_enabled` is of the ORIGIN alone (07 §7.8: \"from its origin\"); what peers hold is switched by the pause and the freeze"
+"in_flight.origin-off" = "not: as before it starts"
+
+[[fetcher]]
+name = "update"
+what = "the update by cadence: the origin's next run fetched and built at night (`hold collection update`, run by the keeper)"
+unit = "the step's own unit, in a process of its own, ended by its stop"
+before = ["mode", "pause", "freeze", "origin-off"]
+before_at = "app/node/worker_maintain.py:_update_beat"
+in_flight = ["stop", "mode", "freeze", "pause", "origin-off"]
+in_flight_at = "app/node/worker_maintain.py:_update_beat"
+[fetcher.reads]
+"before.mode" = "app/node/worker_maintain.py:_update_beat: update_mod.step_allowed(nxt.step, node_state.worker_state())"
+"before.pause" = "app/node/worker_maintain.py:_update_beat: pause is not None and not ours"
+"before.freeze" = "app/node/worker_maintain.py:_update_beat: _update_frozen(c.name)"
+"before.origin-off" = "app/node/worker_maintain.py:_update_beat: not c.acquire_enabled"
+"in_flight.stop" = "app/node/worker_maintain.py:_update_beat: _stop.is_set()"
+"in_flight.mode" = "app/node/worker_maintain.py:_update_beat: update_mod.step_allowed(step, node_state.worker_state())"
+"in_flight.freeze" = "app/node/worker_maintain.py:_update_switched_off: _update_frozen(name)"
+"in_flight.pause" = "app/node/worker_maintain.py:_update_switched_off: node_state.pause_of(name)"
+"in_flight.origin-off" = "app/node/worker_maintain.py:_update_switched_off: _acquire_off_event(name).is_set()"
+[fetcher.unheeded]
+"in_flight.gone" = "not: while the pass fetches, `forget` is refused (app/hold/forget.py: \"a fetch for it is running\", by the fetch's claim) — the retirement waits for the pass"
+
+[[fetcher]]
+name = "history"
+what = "the past versions a reader's question asks for, fetched from the origin on request (05 §5.3)"
+unit = "the request: three versions at most, 20 s each (app/ask/history.py LIMIT, FETCH_TIMEOUT_S)"
+before = ["mode", "pause"]
+before_at = "app/ask/history.py:serve"
+in_flight = ["stop", "pause", "gone", "mode"]
+in_flight_at = "app/node/worker.py:_history_stop"
+[fetcher.unheeded]
+"before.freeze" = "open: no document says whether a reader's question may fetch a past version into a frozen collection (asked of the operator, 2026-12-18)"
+"before.origin-off" = "open: no document says whether a reader's question may fetch from an origin the file turned off (asked of the operator, 2026-12-18)"
+"in_flight.freeze" = "open: as before it starts"
+"in_flight.origin-off" = "open: as before it starts"
+
+[[fetcher]]
+name = "source-refresh"
+what = "a deposit collection's subscribed source fetched again at its interval (06 §6.7)"
+unit = "the source (07 §7.7): each is asked before it is fetched"
+before = ["mode", "pause", "freeze"]
+before_at = "app/hold/sources.py:held"
+in_flight = ["stop", "gone", "mode", "pause", "freeze"]
+in_flight_at = "app/hold/sources.py:tick"
+[fetcher.reads]
+"in_flight.stop" = "app/hold/sources.py:tick: stop.is_set()"
+"in_flight.gone" = "app/hold/sources.py:held: collections_mod.by_name(name) is None"
+"in_flight.mode" = "app/hold/sources.py:tick: _mode_fetches()"
+"in_flight.pause" = "app/hold/sources.py:tick: held(c.name, url)"
+"in_flight.freeze" = "app/hold/sources.py:tick: held(c.name, url)"
+[fetcher.unheeded]
+"before.origin-off" = "not: `acquire_enabled` is off unless a file sets it (app/engines/collections.py) and a deposit's sources are fetched all the same; a source is switched off by `source remove` (06 §6.7)"
+"in_flight.origin-off" = "not: as before it starts"
+
+[[fetcher]]
+name = "source-first"
+what = "a deposit collection's source fetched for the first time: the fetch of the `source add` a person typed"
+unit = "the source"
+before = ["mode", "pause"]
+before_at = "app/hold/sources.py:held"
+in_flight = ["stop", "gone", "mode", "pause"]
+in_flight_at = "app/hold/sources.py:tick"
+[fetcher.reads]
+"in_flight.stop" = "app/hold/sources.py:tick: stop.is_set()"
+"in_flight.gone" = "app/hold/sources.py:held: collections_mod.by_name(name) is None"
+"in_flight.mode" = "app/hold/sources.py:tick: _mode_fetches()"
+"in_flight.pause" = "app/hold/sources.py:tick: held(c.name, url)"
+[fetcher.unheeded]
+"before.freeze" = "reading: a source never fetched is not an update — it is the command a person typed, which a freeze does not stop (07 §7.3; docs/notes/collection-freeze.md §1, added 2026-12-18)"
+"in_flight.freeze" = "reading: as before it starts"
+"before.origin-off" = "not: as a refresh"
+"in_flight.origin-off" = "not: as a refresh"
+
+[[fetcher]]
+name = "anchor"
+what = "a certified collection's anchor document, fetched every 24 hours (03 §3.7)"
+unit = "the document: one small fetch, bounded by its timeout"
+before = ["mode", "pause"]
+before_at = "app/node/worker_maintain.py:_refresh_anchor"
+in_flight = []
+in_flight_at = "app/node/worker_maintain.py:_refresh_anchor"
+[fetcher.reads]
+"before.mode" = "app/node/worker_maintain.py:_refresh_anchor: fetch_switches.mode_fetches(node_state.worker_state())"
+"before.pause" = "app/node/worker_maintain.py:_index_maintainer: c.name not in paused"
+[fetcher.unheeded]
+"before.freeze" = "reading: the anchor is the certifier's word on the key, not a version of the collection — as a producer's withdrawal, which a frozen node still takes (docs/notes/collection-freeze.md §1)"
+"before.origin-off" = "not: the anchor is the certifier's document, not the origin's"
+"in_flight.stop" = "reading: the document is the unit, and its fetch is bounded by its timeout"
+"in_flight.pause" = "reading: as the stop"
+"in_flight.gone" = "reading: as the stop"
+"in_flight.mode" = "reading: as the stop"
+"in_flight.freeze" = "reading: as before it starts"
+"in_flight.origin-off" = "not: as before it starts"

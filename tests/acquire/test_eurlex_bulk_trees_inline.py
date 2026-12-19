@@ -84,7 +84,7 @@ class _TimeoutClient:
 
 
 def test_Z2_a_timed_out_count_in_a_fetch_thread_does_not_cool_cellar(tmp_path, monkeypatch):
-    from app import platform_config as pc
+    from app.store import platform_config as pc
     from app.transfer import manager as tm
     from app.transfer.manager import TransferManager
     monkeypatch.setattr(backoff, "SCALE", 1.0)

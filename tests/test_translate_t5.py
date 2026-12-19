@@ -1,4 +1,4 @@
-"""The t5 shape of app/translate.py (2026-10-27): MADLAD on our llama.cpp
+"""The t5 shape of app/engines/translate.py (2026-10-27): MADLAD on our llama.cpp
 backend (docs/notes/localai-bugs.md P3, P4) takes one raw "<2xx> segment"
 prompt per segment. The shape is determined from the server — a tokenizer
 that makes ONE token of "<2en>" — never configured; the client cuts as the
@@ -14,9 +14,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import config
+from app.store import config
 from app.rage import dispatch
-from app import translate as mt
+from app.engines import translate as mt
 
 _spec = importlib.util.spec_from_file_location(
     "madlad_translate_server", Path(__file__).parent.parent / "deploy" / "madlad-translate" / "server.py")
@@ -352,14 +352,14 @@ def test_a_question_s_segments_go_through_the_process_s_client_and_build_none(mo
     question's translation, on its pool thread — went out by `httpx.post`,
     which builds a whole Client for one request and throws it away: a TLS
     context that parses the system CA bundle, for an endpoint that speaks
-    plain HTTP on the LAN. That is the cost app/httpc.py was written against
+    plain HTTP on the LAN. That is the cost app/engines/httpc.py was written against
     (the encoders', 2026-09-22: 16 % of the worker's CPU), and the
     translator never moved onto it. Measured off the node, the model's time
     modelled (tools/measure/client_per_request.py): 35 ms a client built
     alone; 40 segments on 7 threads, each answered in 400 ms, 3,571 ms
     against 2,431 ms through the pooled client — the seven threads of a
     wave build their clients one behind the other."""
-    from app import httpc
+    from app.engines import httpc
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30286")
     monkeypatch.setattr(config, "TRANSLATE_MODEL", "louise-translate-madlad-gguf")
     sent = []
@@ -401,4 +401,4 @@ def test_the_translator_names_no_http_client_of_its_own():
     import ast
     tree = ast.parse(Path(mt.__file__).read_text(encoding="utf-8"))
     named = sorted({n.lineno for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "httpx"})
-    assert named == [], f"app/translate.py names httpx at lines {named}"
+    assert named == [], f"app/engines/translate.py names httpx at lines {named}"

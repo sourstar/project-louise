@@ -8,9 +8,9 @@
 # maximum, 262,144 (config.json max_position_embeddings). Only 8 of its 32 layers keep a KV cache
 # (full_attention_interval 4; 4 KV heads of 256, f16): 32 KiB a token, 4 GiB at 131,072 (+3.5 GiB over
 # 16,384) - estimated, the node measures.
-# Ask's own budget stays 16,384 (app/llm.py CONTEXT_TOKENS): its answers are unchanged.
+# Ask's own budget stays 16,384 (app/engines/llm.py CONTEXT_TOKENS): its answers are unchanged.
 # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
-# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/engines/chat_group.py).
 {
   "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",

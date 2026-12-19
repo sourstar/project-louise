@@ -1,4 +1,4 @@
-"""The fair-share scheduler (app/sched.py) — one test per guarantee the
+"""The fair-share scheduler (app/engines/sched.py) — one test per guarantee the
 operator's model names, because every one of them has an obvious wrong
 implementation that behaves identically until the system is busy.
 
@@ -6,7 +6,7 @@ These are COST tests, not behaviour tests: they count turns and seconds.
 """
 import pytest
 
-from app import sched
+from app.engines import sched
 
 
 class FakeClock:

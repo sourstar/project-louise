@@ -36,8 +36,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, embeddings, run_check, worker
-from app import layers as layers_mod
+from app.engines import collections as collections_mod, embeddings, run_check
+from app.store import config, db
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
+from app.format import layers as layers_mod
 from app.hold import calibrate, collection as col, embedder as emb, runs as hold_runs
 from app.hold.codex import Chunker, Layer, canonical_json, digest
 from app.vega.store import RunStore
@@ -318,8 +322,8 @@ def test_what_vega_cannot_vouch_for_yet_is_a_deferral(localai, vega, monkeypatch
     with pytest.raises(embeddings.ReceiptDeferred, match=match) as e:
         embeddings.embed_calibration(RECIPE, ["one", "two"], runs=set())
     assert isinstance(e.value, vclient.Deferral)
-    assert worker.endpoint_unavailable(e.value), "read as the encoder's absence"
-    assert worker.transient_failure(e.value)
+    assert worker_deferrals.endpoint_unavailable(e.value), "read as the encoder's absence"
+    assert worker_deferrals.transient_failure(e.value)
     if case == "unset":
         assert localai.bodies == [], "nothing is embedded that could not be vouched for"
 
@@ -501,7 +505,7 @@ def test_the_worker_defers_the_document_and_marks_nothing(node, localai, vega, m
     assert backend_gate.embed_allowed(con, collection) is True
     assert run_check._where(collection) in run_check._verdicts
     row = _doc(con)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: chunks(3))
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: chunks(3))
     if case == "no receipt":
         localai.receipts = False
     elif case == "vega down":
@@ -571,7 +575,7 @@ def test_a_partly_reused_document_reads_the_receipt_of_what_it_embedded(
 
 
 def test_a_query_needs_a_receipt_too(node, localai, vega):
-    from app import retrieval
+    from app.ask import retrieval
     root, collection, codex = node
     con = db.connect(collection)
     assert backend_gate.embed_allowed(con, collection) is True

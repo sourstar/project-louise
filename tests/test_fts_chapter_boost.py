@@ -5,7 +5,8 @@ heading term outweigh a whole body — Moby-Dick's quarter-deck chapter (white
 x12, whale x10, captain x5) below a chunk headed "The White Whale Shoal."."""
 import math
 
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 
 
 def _collection(tmp_path):

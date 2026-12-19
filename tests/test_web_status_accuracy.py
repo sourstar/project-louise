@@ -11,8 +11,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.surfaces import web
+from app.surfaces.api import app
 from app.verify import backend_gate
 from tests.conftest import codex_collection
 
@@ -133,7 +135,7 @@ def test_embed_mode_names_the_processor_it_spends(client, isolated_config,
 def test_device_can_be_declared_explicitly(isolated_config, config_dir):
     """Inference from concurrency is a default, not a straitjacket: a
     CPU encoder run serially must still be labelled CPU."""
-    from app import collections as cm
+    from app.engines import collections as cm
     codex_collection("serialcpu", louise_root=isolated_config.DATA_DIR, config_dir=config_dir,
                      toml_extra='\n[encoder]\nurl = "http://tei:2"\nembed_model = "m"\nquery_model = "m"\ndevice = "cpu"\n')
     c = [x for x in cm.load_all() if x.name == "serialcpu"][0]

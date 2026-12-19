@@ -1,6 +1,6 @@
 """The dedup reaches retrieval: one work, one hit.
 
-app/work_dedup.py decided WHICH editions compete; this is the wiring that
+app/ask/work_dedup.py decided WHICH editions compete; this is the wiring that
 lets it see them. Three things had to exist for that:
 
   - `documents.work` — the author AGENT id, the LCSH heading set and
@@ -19,7 +19,8 @@ import sqlite3
 
 import pytest
 
-from app import plugin_io, retrieval
+from app.engines import plugin_io
+from app.ask import retrieval
 
 
 class FakeCollection:

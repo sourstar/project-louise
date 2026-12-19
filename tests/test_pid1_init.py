@@ -9,7 +9,7 @@ itself PID 1 anyway says so at start.
 import re
 from pathlib import Path
 
-from app import worker
+from app.node import worker
 
 APP = Path(__file__).resolve().parents[1] / "deploy" / "truenas-app.yaml"
 

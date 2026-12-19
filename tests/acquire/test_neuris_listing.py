@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine, specs, transport_https
 from app.acquire import neuris_listing as nl
 from app.acquire.spec import Endpoint, Transport

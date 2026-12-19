@@ -12,7 +12,8 @@ from contextlib import closing
 
 import pytest
 
-from app import config, gpu, gpu_governor, gpu_probe, node_state
+from app.store import config, node_state
+from app.engines import gpu, gpu_governor, gpu_probe
 
 
 def _hwmon(tmp_path, *, fan=1910, pkg=73000, vram=78000, energy=1_000_000_000, cap=230_000_000):
@@ -145,7 +146,7 @@ def test_the_clock_is_the_first_gts(tmp_path):
 
 
 def _render(sensors, **extra):
-    from app import web
+    from app.surfaces import web
     dev = gpu.GpuDevice(card="card0", pdev="0000:03:00.0", driver="xe", vendor_id="8086",
                         device_id="e223", vendor="Intel", name="Arc Pro B70",
                         vram_total=None, vram_used=None, sensors=sensors)

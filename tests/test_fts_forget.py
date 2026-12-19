@@ -12,7 +12,8 @@ import shutil
 
 import pytest
 
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 
 
 def _collection(tmp_path):

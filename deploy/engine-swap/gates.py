@@ -24,7 +24,7 @@ Usage, beside the pass:
 their new run (`<collection>`, `<collection>:query` for an asymmetric space's query side) and exits 1 if there is any.
 
 Standard library only (tomllib): the pass runs it on the host, outside the app's image. The standardised
-alternative - an `engine swap` command inside the app, reading the same TOMLs through app.collections - is the
+alternative - an `engine swap` command inside the app, reading the same TOMLs through app.engines.collections - is the
 "engine swap as a command with its gates and rollback" item; this module is its first piece.
 """
 from __future__ import annotations

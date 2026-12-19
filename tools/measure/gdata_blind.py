@@ -350,7 +350,7 @@ def sheet_on_node(run_dirs: dict[str, Path], n: int, out: Path, root: Path, name
     """The sheet of these runs: each chunk's text cut again from the
     collection and checked against the hash the run saved (a chunk that no
     longer matches is left out and said); the labels from the node's wikidata."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
     from app.pack import records as pack_records
@@ -422,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="the first file decides the precision; the others give the judges' agreement")
     a = p.parse_args(argv)
     if a.cmd == "sheet":
-        from app.louise import _default_root
+        from app.node.node_create import _default_root
         dirs = {Path(x).name: Path(x) for x in a.runs.split(",") if x.strip()}
         rows = sheet_on_node(dirs, a.n, a.out, a.root or _default_root(), a.collection, a.seed)
         print(f"{len(rows)} rows: {a.out / 'sheet.md'} (the key apart: {a.out / 'key.json'})")

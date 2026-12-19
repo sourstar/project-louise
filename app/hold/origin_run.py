@@ -202,7 +202,7 @@ UNDETERMINED: contextvars.ContextVar[str | None] = contextvars.ContextVar("undet
 
 
 def _hook_of(plugin_id: str):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin = collections_mod.PLUGIN_REGISTRY.get(plugin_id)
     return getattr(plugin, "update_completion", None)
 
@@ -387,7 +387,7 @@ def stated_in(origin_spec: dict | None, spec) -> str | None:
 
 
 def _plugin_at(codex):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
     version = getattr(getattr(codex, "parser", None), "version", None)
     if plugin is None or version is None:
@@ -397,9 +397,9 @@ def _plugin_at(codex):
 
 def keyed(codex):
     """The plugin's `origin_key` where it parses at this Codex's parser and
-    names its units by the origin's own key there (app/keyed_origin.py);
+    names its units by the origin's own key there (app/engines/keyed_origin.py);
     None otherwise."""
-    from app import keyed_origin
+    from app.engines import keyed_origin
     plugin = _plugin_at(codex)
     return keyed_origin.declared(plugin) if plugin is not None else None
 
@@ -450,7 +450,7 @@ def stated_run(name: str) -> str | None:
     where the file states none, or none is readable."""
     import tomllib
 
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         raw = tomllib.loads((collections_mod.collections_dir() / f"{name}.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -467,7 +467,7 @@ def held_run(root, name: str, codex) -> str | None:
     run = current_run(root, name, codex) if is_dated(codex) else None
     if run:
         return run
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         same = Path(root).resolve() == (collections_mod.louise_root() / "collections").resolve()
     except OSError:

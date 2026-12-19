@@ -29,7 +29,7 @@ completeness gate. What it adds:
   none would.
 - THE WAKE RULE (operator, 2026-12-15, "A": "Pause both step-sisters now and
   build the 30-minute wake"): every chat model is in one LocalAI concurrency
-  group (app/chat_group.py), so waking the describer unloads the chat model a
+  group (app/engines/chat_group.py), so waking the describer unloads the chat model a
   person asks next — 70–240 s of a cold load at their next question (the node,
   2026-12-15, 16:48–16:53 CET). A describer NOT loaded is woken only after
   WAKE_QUIET_S with no question or search anywhere on the node
@@ -357,7 +357,7 @@ class ReadProducer:
             # what she reads, so her readings reach her card without a switch.
             # The describer loads beside the encoders; the keeper makes room
             # (model_evict), and the scheduler gives the card turns per model
-            # (app/sched.py) — a question still comes first (R1)
+            # (app/engines/sched.py) — a question still comes first (R1)
             return None
         if others:
             return (f"waits for {' or '.join(others)} mode: the describer {self.model} shares its "
@@ -412,7 +412,7 @@ class ReadProducer:
         from . import runs as runs_mod
         get = self.get
         if get is None:
-            from app import httpc
+            from app.engines import httpc
             get = httpc.get
         base = self.vega_url.rstrip("/")
         r = get(f"{base}/vega/loads", params={"model": self.model}, timeout=30.0)

@@ -18,7 +18,8 @@ import shutil
 
 import pytest
 
-from app import db, embeddings, fts, validity
+from app.store import db, fts
+from app.engines import embeddings, validity
 from app.hold import carry
 from app.hold.codex import CodexError
 from tests.hold.test_carry import _build_and_freeze, _local, _rebuilt_pair, pair, quiet  # noqa: F401
@@ -135,7 +136,7 @@ def test_rederive_is_the_repair_where_no_source_is_left(pair, corpus_dir, monkey
 
 @pytest.fixture
 def vcon(isolated_config, tmp_path):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(name="v", plugin="eurlex", profile=None, embed_mode_default=None,
                                    corpus_dir=tmp_path / "origin", manifest_path=tmp_path / "state" / "m.sqlite",
                                    fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lancedb")
@@ -170,12 +171,12 @@ def test_a_start_added_writes_its_row_and_a_start_gone_takes_it_away(vcon):
 def test_the_rdf_stage_takes_a_row_away_when_the_parse_states_no_start(vcon):
     """`_rdf_one` only ever upserted: a version a new parser dates no more
     kept the old one's row."""
-    from app import worker
+    from app.node import worker_rdf
     c, con = vcon
     validity.record(con, "eurlex:1", 1, _meta(20000101), day=20260101)
     row = con.execute("SELECT * FROM documents WHERE uid='eurlex:1'").fetchone()
     meta = {"title": "t", "authors": "", "lang": "it", "subjects": "", "bookshelves": "", "validity": None}
-    worker._rdf_one(con, row, c, None, 0, meta)
+    worker_rdf._rdf_one(con, row, c, None, 0, meta)
     assert con.execute("SELECT COUNT(*) FROM validity WHERE uid='eurlex:1'").fetchone()[0] == 0
 
 
@@ -185,12 +186,12 @@ def test_verify_resets_only_what_differs_from_what_the_worker_would_derive_now(p
     """pubmed and wikidata (no predecessor held): each document's chunks as
     the fts stage would write them now against the text index's; only the
     one that differs is reset and loses its rows."""
-    from app import worker
+    from app.node import worker_embed
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
     # the document's fields and its index as the rdf and fts stages write them
     # today, then one document's index rows stale
-    from app import parallel
+    from app.engines import parallel
     con = db.connect(coll)
     try:
         for r, (ok, meta) in zip(rows, parallel.compute("metadata", coll, rows)):
@@ -202,7 +203,7 @@ def test_verify_resets_only_what_differs_from_what_the_worker_would_derive_now(p
     finally:
         con.close()
     for r in rows:
-        fts.index_book(r["lang"] or "en", int(r["native_id"]), worker._load_chunks(r, coll), coll)
+        fts.index_book(r["lang"] or "en", int(r["native_id"]), worker_embed._load_chunks(r, coll), coll)
     stale = rows[0]
     fts.index_book(stale["lang"] or "en", int(stale["native_id"]),
                    [{"id": f"{stale['uid']}:0:1", "chapter": "Art. 1. — null", "text": "old"}], coll)
@@ -216,7 +217,7 @@ def test_verify_resets_only_what_differs_from_what_the_worker_would_derive_now(p
     assert all(_marks(coll, r["uid"])[:2] == (1, 1) for r in rows[1:])
     assert derived_check.verify(root, "re", log=quiet)["chunks"] == 0, "the reset one is no longer done"
     # its re-index replaces the stale rows (delete-then-insert in its group)
-    fts.index_book(stale["lang"] or "en", int(stale["native_id"]), worker._load_chunks(stale, coll), coll)
+    fts.index_book(stale["lang"] or "en", int(stale["native_id"]), worker_embed._load_chunks(stale, coll), coll)
     chunks = fts.book_chunks(fts.group_for(stale["lang"] or "en"), int(stale["native_id"]), coll)
     assert chunks and all(c["text"] != "old" for c in chunks)
 
@@ -224,10 +225,10 @@ def test_verify_resets_only_what_differs_from_what_the_worker_would_derive_now(p
 def test_a_document_whose_text_index_group_changes_leaves_no_row_in_the_old_group(pair, corpus_dir, monkeypatch):  # noqa: F811
     """Its re-index writes the new group alone: the old group's rows go at
     once, and only for such a document."""
-    from app import worker
+    from app.node import worker_embed
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
-    from app import parallel
+    from app.engines import parallel
     moved = rows[0]
     metas = parallel.compute("metadata", coll, rows)
     new_lang = metas[0][1]["lang"]
@@ -243,7 +244,7 @@ def test_a_document_whose_text_index_group_changes_leaves_no_row_in_the_old_grou
     finally:
         con.close()
     for r in rows:
-        fts.index_book(r["lang"], int(r["native_id"]), worker._load_chunks(r, coll), coll)
+        fts.index_book(r["lang"], int(r["native_id"]), worker_embed._load_chunks(r, coll), coll)
     old_group = fts.group_for(old_lang)
     assert old_group != fts.group_for(new_lang) and fts.books_held(old_group, [int(moved["native_id"])], coll) > 0
     got = derived_check.verify(root, "re", apply=True, log=quiet)
@@ -259,7 +260,8 @@ def test_a_stop_between_the_old_group_s_delete_and_the_marks_is_caught_by_the_ne
     commit. A failure between the two leaves the marks done and the stored
     chunks gone; the next pass finds them gone, resets the document, and no
     old-group row is left."""
-    from app import parallel, worker
+    from app.engines import parallel
+    from app.node import worker_embed
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
     moved = rows[0]
@@ -277,7 +279,7 @@ def test_a_stop_between_the_old_group_s_delete_and_the_marks_is_caught_by_the_ne
     finally:
         con.close()
     for r in rows:
-        fts.index_book(r["lang"], int(r["native_id"]), worker._load_chunks(r, coll), coll)
+        fts.index_book(r["lang"], int(r["native_id"]), worker_embed._load_chunks(r, coll), coll)
     old_group = fts.group_for(old_lang)
     real = fts.delete_books
 
@@ -298,7 +300,7 @@ def test_a_stop_between_the_old_group_s_delete_and_the_marks_is_caught_by_the_ne
 def _now_fields(coll, rows, *, lang_of=None):
     """The rdf stage's fields written as it would now (the manifest's lang
     the parse's), `lang_of(row, lang)` overriding the language."""
-    from app import parallel
+    from app.engines import parallel
     con = db.connect(coll)
     try:
         for r, (ok, meta) in zip(rows, parallel.compute("metadata", coll, rows)):
@@ -321,7 +323,7 @@ def test_rows_left_in_the_group_of_a_language_the_manifest_no_longer_states_are_
     "en" (written when it was en). Read in the "other" group alone, verify
     found nothing, reset it, and the re-index left the "en" rows (~297k
     documents twice). Now its rows are found where they are and go."""
-    from app import worker
+    from app.node import worker_embed
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
     rows = _now_fields(coll, rows)
@@ -332,32 +334,32 @@ def test_rows_left_in_the_group_of_a_language_the_manifest_no_longer_states_are_
     fts.delete_books(new, [nid], coll)
     for r in rows:     # the fts stage wrote it when its language was another
         fts.index_book(old_lang if r["uid"] == moved["uid"] else r["lang"], int(r["native_id"]),
-                       worker._load_chunks(r, coll), coll)
+                       worker_embed._load_chunks(r, coll), coll)
     assert fts.books_held(old, [nid], coll) > 0 and fts.books_held(new, [nid], coll) == 0
     got = derived_check.verify(root, "re", apply=True, log=quiet)
     assert (got["chunks"], got["regrouped"], got["reset"], got["strays"]) == (1, 1, 1, 0), got
     assert fts.books_held(old, [nid], coll) == 0, "its old rows gone"
     # the fts stage's turn: the new group alone holds it
-    fts.index_book(moved["lang"], nid, worker._load_chunks(moved, coll), coll)
+    fts.index_book(moved["lang"], nid, worker_embed._load_chunks(moved, coll), coll)
     assert fts.books_held(new, [nid], coll) > 0 and fts.books_held(old, [nid], coll) == 0
 
 
 def test_a_document_held_twice_loses_the_old_group_s_rows_and_keeps_its_marks(pair, corpus_dir, monkeypatch):  # noqa: F811
     """The ~297k already re-indexed: right in their own group, and in "en"
     too. The "en" rows go; nothing is derived again."""
-    from app import worker
+    from app.node import worker_embed
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
     rows = _now_fields(coll, rows)
     for r in rows:
-        fts.index_book(r["lang"], int(r["native_id"]), worker._load_chunks(r, coll), coll)
+        fts.index_book(r["lang"], int(r["native_id"]), worker_embed._load_chunks(r, coll), coll)
     twice = rows[0]
     nid, old_lang = int(twice["native_id"]), _other_lang(twice["lang"])
     old = fts.group_for(old_lang)
     idx = fts.get_index(old, coll)       # its old copy, written beside the new one
     writer, lock = fts._writer((str(fts.base_of(coll)), old), idx)
     with lock:
-        fts._add_one(writer, fts.pystem_algorithm(old), old_lang, nid, worker._load_chunks(twice, coll))
+        fts._add_one(writer, fts.pystem_algorithm(old), old_lang, nid, worker_embed._load_chunks(twice, coll))
         writer.commit()
     assert fts.books_held(old, [nid], coll) > 0 and fts.books_held(fts.group_for(twice["lang"]), [nid], coll) > 0
     dry = derived_check.verify(root, "re", log=quiet)
@@ -400,7 +402,7 @@ def test_a_stop_while_the_profile_pauses_the_pool_ends_the_pass_as_a_stop(pair, 
     pass stops at its page boundary; its cursor is not marked done."""
     import json
     import threading
-    from app import parallel
+    from app.engines import parallel
     from app.hold import derived_check
     root, coll, uids, ids, rows, out = _reconciled(pair, corpus_dir, monkeypatch)
 
@@ -491,7 +493,7 @@ def test_retry_errors_clears_a_listed_document_s_error_never_a_tombstone_s(pair,
 
 
 def test_dev_rederive_ids_takes_no_whole_collection_flags(tmp_path, capsys):
-    from app import louise
+    from app.surfaces import louise
     ids = tmp_path / "ids.txt"
     ids.write_text("eurlex:1\n")
     for extra in (["--verify"], ["--again"], ["--every", "2"], ["--limit", "5"]):
@@ -517,7 +519,8 @@ def test_first_holds_every_other_row_until_release(pair, corpus_dir, monkeypatch
     starts from the problematic parts. `--first` holds every other row out
     of every stage's selection (in_scope 2); the scope pass leaves them held;
     `--release` puts them back, the scope applied again."""
-    from app import discovery, worker
+    from app.engines import discovery
+    from app.node import worker_shared
     root, coll, uids, _ids, _rows, _out = _reconciled(pair, corpus_dir, monkeypatch)
     _set(coll, "UPDATE documents SET fts_done=0")            # the carry's reset: every row fts-pending
     dry = carry.rederive_listed(root, "re", [uids[0]], log=quiet, first=True)
@@ -528,10 +531,10 @@ def test_first_holds_every_other_row_until_release(pair, corpus_dir, monkeypatch
     try:
         scope = {r["uid"]: r["in_scope"] for r in c.execute("SELECT uid, in_scope FROM documents")}
         assert scope[uids[0]] == 1 and all(scope[u] == db.SCOPE_HELD for u in uids[1:])
-        rdf = c.execute(worker._RDF_PENDING, (99,)).fetchall()
+        rdf = c.execute(worker_shared._RDF_PENDING, (99,)).fetchall()
         assert [r["uid"] for r in rdf] == [uids[0]], "the listed one is the only rdf work"
-        fts = c.execute(worker._FTS_FRESH, (99,) * worker._FTS_FRESH.count("?")).fetchall() \
-            if worker._FTS_FRESH.count("?") else c.execute(worker._FTS_FRESH).fetchall()
+        fts = c.execute(worker_shared._FTS_FRESH, (99,) * worker_shared._FTS_FRESH.count("?")).fetchall() \
+            if worker_shared._FTS_FRESH.count("?") else c.execute(worker_shared._FTS_FRESH).fetchall()
         assert not [r for r in fts if r["uid"] in uids[1:]], "no held row is fts work"
         discovery.apply_scope(c)
         c.commit()
@@ -553,7 +556,7 @@ def test_first_holds_every_other_row_until_release(pair, corpus_dir, monkeypatch
 
 
 def test_dev_rederive_first_needs_its_list_and_release_takes_none(tmp_path, capsys):
-    from app import louise
+    from app.surfaces import louise
     assert louise.main(["dev", "rederive", "x", "--first", "--root", str(tmp_path)]) == 2
     assert "--first holds every row but" in capsys.readouterr().err
     ids = tmp_path / "ids.txt"

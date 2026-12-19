@@ -113,10 +113,10 @@ and that is a different project.
 **The code is one-space-per-collection today**, so this is a schema change
 beyond the doc (CLAUDE.md: ask first):
 
-- `recipe_for()` (`app/collections.py:120`) returns exactly one `EmbedRecipe`
+- `recipe_for()` (`app/engines/collections.py:120`) returns exactly one `EmbedRecipe`
   → must return named legs.
-- `app/embeddings.py` writes to a single hardcoded `TABLE` → per-space table.
-- the dim check in `app/spaces.py:227` reads `chunks` → per table.
+- `app/engines/embeddings.py` writes to a single hardcoded `TABLE` → per-space table.
+- the dim check in `app/engines/spaces.py:227` reads `chunks` → per table.
 - **`embed_done` in the documents table becomes per-leg.** A document can be
   sketched but not embedded. This is the part that touches idempotence and
   resumability (invariant 2), and the only part needing real design care — the

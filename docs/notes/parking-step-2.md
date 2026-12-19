@@ -597,7 +597,7 @@ unchecked — the tool's two DEFECT lines.
 | a canary that was computed and differs, or that could not be computed for any other reason | `context canary failed`, counted | the same |
 
 Through LocalAI every engine error is a 5xx carrying the engine's message.
-`app/embeddings.py` tells a canary failure by the words `context canary
+`app/engines/embeddings.py` tells a canary failure by the words `context canary
 failed` and takes every other 5xx for a busy endpoint: the batch deferred,
 its documents untouched, nothing set aside, nothing gated again. No line of
 Louise moves, and no new error type is in this patch (that stays 0023's).
@@ -1426,7 +1426,7 @@ file with the two env lines):
 | | on the card |
 |---|---|
 | a copy PINNED in its file (`pinned: true`, `park: true`) | cycle 1 parked in 345.4 ms, back by the request in 1,582.1 ms; cycle 2 381.7 / 1,215.2 ms; each "577 MiB to the host, the process holds 319 MiB of the device, 997 MiB given back; vectors identical"; the engine's counts 1 and 1, then 2 and 2; the wrapper's `created` 1 → 2 → 3; the receipts of one run. Cycle 3: 412 `host_memory_floor`, "8765 MiB available, 0 MiB being parked by others, 577 MiB to park, a floor of 8192 MiB" — the host short of its floor at that moment (another build held its memory), the model left loaded |
-| the TWIN (the copy's `config-json`, renamed `…--gate`, imported as app/gate_twin.py does, then pinned by `toggle-pinned`) | `config-json` returns `park` true and the env with both switches, before and after the pin; its file `park: true`, `pinned: true`; cycle 1 parked in 395.8 ms, back in 1,208.8 ms, vectors identical, counts 1 and 1, the same run id and the same load options as the copy. Cycle 2: 412 `host_memory_floor`, "9674 MiB available … a floor of 12288 MiB" |
+| the TWIN (the copy's `config-json`, renamed `…--gate`, imported as app/engines/gate_twin.py does, then pinned by `toggle-pinned`) | `config-json` returns `park` true and the env with both switches, before and after the pin; its file `park: true`, `pinned: true`; cycle 1 parked in 395.8 ms, back in 1,208.8 ms, vectors identical, counts 1 and 1, the same run id and the same load options as the copy. Cycle 2: 412 `host_memory_floor`, "9674 MiB available … a floor of 12288 MiB" |
 | the counts of a model not loaded yet | 500 "backend qual-nx-pin is not currently loaded" |
 
 Both answers hold on the card. Neither row made three cycles in a row: the

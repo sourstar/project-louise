@@ -26,7 +26,7 @@ import json
 import sys
 import time
 
-from app import query_service, retrieval
+from app.ask import query_service, retrieval
 
 stash: dict = {}
 _orig_reranked = retrieval._reranked
@@ -34,7 +34,7 @@ _orig_group = retrieval._one_hit_per_work
 #: run 5: all three; run 6 (another reranker): ("base",), with RERANK_MODEL set
 VARIANTS = tuple(globals().get("VARIANTS", ("base", "score", "slots")))
 if globals().get("RERANK_MODEL"):
-    from app import collections as _collections
+    from app.engines import collections as _collections
     _RECIPE = _collections.RerankRecipe(url=globals().get("RERANK_URL", "http://192.168.178.10:30286/v1/rerank"),
                                         api="jina", model=RERANK_MODEL)  # noqa: F821
     _collections.reranker_for = lambda collection: _RECIPE

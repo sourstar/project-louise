@@ -8,13 +8,13 @@ chat use — carries LocalAI's own `concurrency_groups: ["louise-large-chat"]`, 
 LocalAI unloads the other before loading one of them, whoever asks; and no other
 model does (the translator, the rerankers, the encoders, the voices would unload
 the chat model at every question). And the worker's start says any chat model
-platform.toml names whose SERVED file is outside the group (app/chat_group.py)."""
+platform.toml names whose SERVED file is outside the group (app/engines/chat_group.py)."""
 import json
 from pathlib import Path
 
 import pytest
 
-from app import chat_group
+from app.engines import chat_group
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "deploy" / "vega" / "stage" / "models"
@@ -126,7 +126,7 @@ def test_the_check_never_raises(monkeypatch):
 
 
 def test_the_named_chat_models_are_the_modes_and_the_describer(monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "chat_model_for",
                         lambda mode: {"embed": "small", "query": "large"}.get(mode, "large"))
     monkeypatch.setattr(config, "image_to_text_model", lambda: "describer")

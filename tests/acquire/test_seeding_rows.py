@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import seeding, torrent_landed, torrent_publish, transport_torrent as tt
 
 
@@ -175,7 +176,7 @@ def test_an_open_group_shows_its_most_uploaded_torrents_first(isolated_config):
 
 
 def test_the_stream_carries_groups_and_a_group_its_members(isolated_config):
-    from app import web
+    from app.surfaces import web
     control = db.control()
     _two_collections(control)
     web._SEEDING_VIEW[:] = [None, None, None]
@@ -187,7 +188,7 @@ def test_the_stream_carries_groups_and_a_group_its_members(isolated_config):
 
 
 def test_the_page_asks_at_most_every_ten_seconds(isolated_config):
-    from app import web
+    from app.surfaces import web
     web._SEEDING_ASKED[0] = 0.0
     t = 1_000_000.0
     assert web._ask_for_seeding(now=t) is True

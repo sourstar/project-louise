@@ -15,14 +15,14 @@ output with or without it (invariant 4 (5), invariant 3):
   the space id, the model's digest, never a name (CLAUDE.md, "Caches,
   cursors and bookkeeping key on physical identity").
 - Derived data, re-creatable: under `LOUISE_CACHE_DIR` through
-  `app/derived.py` when it lives on disk (invariant 6), or in process memory,
+  `app/store/derived.py` when it lives on disk (invariant 6), or in process memory,
   bounded.
 - It never decides anything the search would not. A miss computes. A hit is
   the same bytes.
 
 `wikipedia-articles-cache` is already one of these. Its claims are the
 one-version-per-article grouping, precomputed from the records' Wikidata
-items and lengths (app/wiki_versions.py), and read at search time from the
+items and lengths (app/hold/wiki_versions.py), and read at search time from the
 claim index (app/hold/claim_index.py). It is an annotations collection, not
 a private cache, because a reader can untick it and a peer can decline it
 (the operator, 2026-11-10: "I don't want to silently hijack the searches").
@@ -54,7 +54,7 @@ a private cache, because a reader can untick it and a peer can decline it
 | **whole result lists** | (query, collections and their snapshot ids, settings, annotations chosen) | everything, for a repeated query | the biggest saving where queries repeat (eval sets, the Ask page's reload) | invalidated by any snapshot, setting or annotation change; real readers rarely repeat a query |
 | **more annotation-style groupings** | as `wikipedia-articles-cache` | a per-search join: wikidata's entity → its wikipedia pages, pubmed's errata/retraction → the notice | shared, inspectable, a reader's choice | a collection of its own to build and update; only where a join is costly live |
 
-Already pre-computed, not candidates: the catalogue index (app/catalog.py),
+Already pre-computed, not candidates: the catalogue index (app/store/catalog.py),
 the field facets (value_postings), the text indexes, the relations index
 (app/ask/traverse.py `index_edges`, which the search now reads for
 gutenberg's works), the part facts (app/ask/part_cache.py).

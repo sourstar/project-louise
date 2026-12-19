@@ -95,7 +95,7 @@ def family(root, collection_id: str | None, held: Iterable, *,
 def held_collections() -> list:
     """The collections whose lineage counts: every one held here, served or
     locked (a locked sister still links her family), annotations aside."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         served = collections_mod.load_all(skip_unreadable=True)[0]
     except Exception:                                   # noqa: BLE001 — names are a courtesy, as display names

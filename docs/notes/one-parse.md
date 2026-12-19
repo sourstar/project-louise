@@ -42,7 +42,7 @@ are still cut by `layers.chunks_for_document`, as `hold.land.cut` and
   version. It stops the shortcut for that collection: a mark under its
   state directory, cleared only by a person. The parse is used meanwhile.
 
-**One mechanism for every collection** (`app/record_source.py`): the parse
+**One mechanism for every collection** (`app/hold/record_source.py`): the parse
 pool's per-document work (`parallel._one`) and the worker's in-thread cut
 (`_load_chunks`) ask it first. No plugin code changes. A collection with
 no records (a deposit collection, a new one before its first build), a

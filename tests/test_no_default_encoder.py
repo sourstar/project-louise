@@ -15,7 +15,9 @@ encoder by tests/conftest.py.
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, platform_config, spaces, web
+from app.engines import collections as collections_mod, spaces
+from app.store import config, platform_config
+from app.surfaces import web
 from tests.conftest import codex_collection
 
 pytestmark = pytest.mark.strict_encoder
@@ -96,7 +98,7 @@ def test_the_system_page_lists_what_was_refused(isolated_config, data_dir, confi
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("h", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
-    from app.api import app
+    from app.surfaces.api import app
     with TestClient(app) as c:
         page = c.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
     assert "Refused collections" in page and "bare" in page and "non-compliant" in page

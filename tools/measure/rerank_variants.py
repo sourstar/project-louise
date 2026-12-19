@@ -22,7 +22,8 @@ query, then a summary per kind and variant on stderr.
 import json
 import sys
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from app.ask import results
 
 # the collection files withhold the reranker until it is chosen (2026-10-20):

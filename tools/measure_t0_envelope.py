@@ -92,7 +92,7 @@ def embed_one(url: str, model: str, text: str, ctx: int,
     Returns `(vector, None)` or `(None, token_count)` when the server
     refuses it for length — which is not an error here but the signal the
     caller shrinks on. The platform's own client does the same thing
-    (`app/embeddings.py`), because no character rule bounds a token count:
+    (`app/engines/embeddings.py`), because no character rule bounds a token count:
     measured over these 512 texts, chars per token ran 1.02 to 5.70.
     """
     body = json.dumps({"model": model,
@@ -141,7 +141,7 @@ def corpus_chunks(root: Path, want: int, lang: str | None):
     """
     import re
 
-    from app import chunking
+    from app.format import chunking
     from app.plugins.gutenberg import pg_text
 
     lang_re = re.compile(r"<dcterms:language>.*?>([a-z]{2,3})<", re.S)

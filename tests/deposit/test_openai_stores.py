@@ -1,4 +1,4 @@
-"""OpenAI's vector stores and files API over Louise (app/openai_stores.py;
+"""OpenAI's vector stores and files API over Louise (app/surfaces/openai_stores.py;
 07 §7.4, amended 2026-10-22: "add the OpenAI missing interface calls").
 
 The requests are the ones OpenAI's SDK sends (paths, bodies, multipart);
@@ -7,7 +7,7 @@ store; a collection built from its origin is read-only; deposits stay
 invisible to anyone without the deposit token or an admin."""
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tests.deposit.test_deposit_localagi import ADMIN, TOKEN, H, client, node  # noqa: F401
 
 
@@ -98,7 +98,7 @@ def test_deposits_stay_hidden_and_writes_need_the_deposit_token(client):
 
 
 def test_the_filters_map_to_facets():
-    from app.openai_stores import facet_filters
+    from app.surfaces.openai_stores import facet_filters
     assert facet_filters({"type": "and", "filters": [
         {"type": "eq", "key": "lang", "value": "en"},
         {"type": "ne", "key": "year", "value": "1900"},

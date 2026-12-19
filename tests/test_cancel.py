@@ -1,4 +1,4 @@
-"""A search whose caller has gone stops (app/cancel.py).
+"""A search whose caller has gone stops (app/ask/cancel.py).
 
 The node, 2026-09-21: a PubMed search was still running 75 minutes after its
 caller had given up — holding a core and a read snapshot on a 51.5 GB
@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from app import cancel, retrieval
+from app.ask import cancel, retrieval
 
 #: a statement that never ends by itself — only an interrupt stops it
 ENDLESS = ("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) "

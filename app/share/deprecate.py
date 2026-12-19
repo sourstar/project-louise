@@ -121,7 +121,7 @@ def deprecated(root: Path, name: str, codex) -> Map:
     `deprecate` attestation held for the collection; a signer's earliest
     statement about an id stands. Whose word counts is `by_producer`'s
     question. Cached with the attestations (copy_state)."""
-    from app import copy_state
+    from app.hold import copy_state
     out: Map = {}
     if not getattr(codex, "collection_id", None):
         return {}

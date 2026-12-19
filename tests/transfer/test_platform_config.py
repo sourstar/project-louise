@@ -6,7 +6,7 @@ defaults rather than an error).
 """
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.transfer import schedule as sched
 
 

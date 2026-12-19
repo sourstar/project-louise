@@ -2,7 +2,7 @@
 tree, their flags reach the functions, a refusal is exit 2."""
 import json
 
-from app import louise
+from app.surfaces import louise
 from app.ask import lookup, results, traverse
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 

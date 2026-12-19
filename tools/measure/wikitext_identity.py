@@ -151,7 +151,7 @@ def dumps_for(a) -> list[Path]:
     from app.plugins.wikipedia import source as wsrc
     if a.dump:
         return [Path(d) for d in a.dump]
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins import walk
     c = collections_mod.by_name(a.collection)
     if c is None:
@@ -172,7 +172,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--jobs", type=int, default=None, help="processes (default PARSE_PROCESSES)")
     p.add_argument("--diff-out", type=Path, default=None, help="differing pages' wikitext, JSON lines")
     a = p.parse_args(argv)
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     if a.jobs:
         config.PARSE_PROCESSES = a.jobs
     dumps = dumps_for(a)

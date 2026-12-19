@@ -9,7 +9,8 @@ import json
 
 import httpx
 
-from app import config, llm, model_load
+from app.store import config
+from app.engines import llm, model_load
 
 
 def test_each_servers_own_count_is_read_in_one_vocabulary():

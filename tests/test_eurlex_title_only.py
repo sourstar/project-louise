@@ -1,6 +1,6 @@
 """TITLE-ONLY (lesson E1, 2026-11-25: 41 Formex acts of EUR-Lex5 indexed with
 no chunk, their source holding only a title — an empty PREAMBLE and
-ENACTING.TERMS). A chunkless document states why (app/build_check.py refuses
+ENACTING.TERMS). A chunkless document states why (app/hold/build_check.py refuses
 one that states none): the issue `title-only`, decided from the SOURCE, never
 from the parse's output (architecture's read of b4f6b52a). The 41 acts of
 EUR-Lex5 carry it once re-parsed (`hold records build`)."""

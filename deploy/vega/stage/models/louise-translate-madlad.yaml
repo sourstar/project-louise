@@ -2,7 +2,7 @@
 # base ec92740 + P1..P5: the encoder runs, P3; slots encoded in waves, P4; the
 # SYCL batched matmul reads the permuted queries right, P5; engine c68167b65cb0),
 # live since 2026-10-28 under the name TRANSLATE_MODEL has always had, so no
-# app setting moved: app/translate.py determines the shape from the server
+# app setting moved: app/engines/translate.py determines the shape from the server
 # (the t5 shape: one raw "<2xx> segment" completion per segment, greedy; a
 # question's languages sent at once decode in one wave). Its own backend,
 # `vega-llama-cpp-t5`: the shared embedder backend was not rebuilt

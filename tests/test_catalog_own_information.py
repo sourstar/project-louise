@@ -3,7 +3,8 @@
 the manifest holds them, even where a reference holds labels for its concept
 ids — a reference is read at ask time as facts, never written into a
 collection's index (the index-time expansion of #692 withdrawn)."""
-from app import catalog, collections as collections_mod, db
+from app.store import catalog, db
+from app.engines import collections as collections_mod
 from tests.test_catalog_labels_fixture import labels_synced
 
 

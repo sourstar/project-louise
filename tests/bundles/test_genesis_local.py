@@ -9,7 +9,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod, db, discovery, embeddings, licensing
+from app.engines import collections as collections_mod, discovery, embeddings, licensing
+from app.store import db
 from app.bundles import genesis
 from app.plugins.embedded.source import embed_input
 
@@ -523,7 +524,7 @@ def test_a_pass_waits_for_its_encoder_to_load_behind_the_thread(collection, monk
     import threading
     import time
 
-    from app import model_load
+    from app.engines import model_load
     con = db.connect(collection)
     monkeypatch.setattr(embeddings, "_embed_texts", _same_function_embed)
     loaded: set[str] = set()

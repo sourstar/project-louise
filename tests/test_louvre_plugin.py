@@ -221,7 +221,7 @@ def test_a_picture_not_held_leaves_its_seq_free_and_is_an_origin_gap(tmp_path):
 
 
 def test_the_plugin_declares_origin_only_figures_and_is_registered():
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     assert collections_mod.PLUGIN_REGISTRY["louvre"] is not None
     assert SRC.origin_only == ("figures",) and SRC.license_class.value == "yellow"
 
@@ -363,14 +363,14 @@ def test_a_sitemap_that_lists_no_object_defers_the_pass(monkeypatch):
     a listing of 0 objects planned on."""
     import contextlib
 
-    from app import worker
+    from app.node import worker_acquire
     from app.acquire.transport_https import ListingDeferred
     monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: None)
     empty = {k: _part(("https://collections.louvre.fr/", None)) for k in PARTS}
     client = _Client(empty)
     with pytest.raises(ListingDeferred, match="list no object") as got:
         list(al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client)).list(EP, None))
-    assert worker._origins_episode(got.value)
+    assert worker_acquire._origins_episode(got.value)
     with pytest.raises(ListingDeferred, match="names no part"):
         al.parts_of(b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></sitemapindex>')
 
@@ -472,7 +472,7 @@ def test_a_pass_through_the_engine_adopts_the_current_notices_and_fetches_the_mo
     """End to end (Architecture's nit on 64de2908): a re-created collection —
     its engine ledger empty, its corpus and FETCHED ledger held — asks the
     origin only for the notice whose slot moved and the one never held."""
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire.spec import AcquisitionSpec, ChecksumSource, DeltaSpec, Filter
     from tests.acquire.test_common_engine import FakeInventory, _collection, _manager
@@ -643,7 +643,7 @@ def test_the_recipe_with_the_default_space_is_written_at_16_with_the_figures_sid
 
 def test_the_native_id_is_the_arks_number_and_its_inverse_gives_the_ark_back():
     """The platform reads a native id as an integer (pack/build `_record_of`,
-    app/layers.py, the vector table's `book_id`): parser 3's id is the ark's
+    app/format/layers.py, the vector table's `book_id`): parser 3's id is the ark's
     nine digits, as the Met's is its objectID. A bijection on every ark the
     platform admits (`cl` and nine digits); ark order is numeric order."""
     for ark in ("cl010000780", "cl020009666", "cl000000001", "cl999999999"):
@@ -666,7 +666,8 @@ def test_a_demo_corpus_builds_one_record_per_landed_object(isolated_config, tmp_
     build: one record per object, its native id the ark's number, its uid
     `louvre:<number>`, the ark kept as served (`extra.arkId`), every record
     verifiable (`origin_hash`)."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import build as pack_build, records as pack_records
     from tests.pack.test_build import _collection
     corpus = tmp_path / "corpus"
@@ -713,7 +714,8 @@ def _line_3_build(tmp_path, arks_landed, withheld_arks):
     """The records build at `record_line` 3 — the Louvre's Codex — over
     landed units and wholly withheld ones."""
     from types import SimpleNamespace
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import build as pack_build
     from tests.pack.test_build import _collection
     corpus = tmp_path / "corpus"

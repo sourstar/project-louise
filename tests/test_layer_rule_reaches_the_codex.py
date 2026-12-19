@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, layers
+from app.engines import collections as collections_mod
+from app.format import layers
 from app.hold import collection as col, records as rec
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed
@@ -32,7 +33,7 @@ def made(tmp_path):
 def test_the_codex_path_is_reachable_for_a_live_collection(made, tmp_path,
                                                             monkeypatch):
     """`_rule_matches` read `collection.credits`, and
-    `app.collections.Collection` HAS NO SUCH FIELD — nothing in app/ sets
+    `app.engines.collections.Collection` HAS NO SUCH FIELD — nothing in app/ sets
     one. So for every collection the node actually runs, the Codex branch
     was dead and coverage came from the platform registry instead. The
     tests passed because their fixtures set `credits` by hand.
@@ -71,13 +72,13 @@ def test_a_corpus_resident_archive_is_named_as_needing_a_corpus():
     archive whose vectors live in the corpus resolved to nothing and
     imported nothing — silently. A fetched archive was unaffected, which
     is why it went unnoticed."""
-    from app import louise
+    from app.surfaces import louise
     assert louise.archive_is_local("upstash-wikipedia-2024-06") is True
     assert louise.archive_is_local("medcpt-pubmed") is False
 
 
 def test_the_import_command_takes_a_corpus_directory():
-    from app import louise
+    from app.surfaces import louise
     a = louise.build_parser().parse_args(
         ["hold", "vectors", "import", "wv", "--archive",
          "upstash-wikipedia-2024-06", "--corpus", "/corpora/wikivec"])

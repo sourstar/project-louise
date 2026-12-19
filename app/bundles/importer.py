@@ -25,7 +25,7 @@ aims for idempotent-redo instead:
 Step 2 is what closes a hole that predates this module: if a crash lands
 between Lance's delete and add, the document must not still look embedded.
 With embed_done cleared first, any interruption leaves it un-embedded and
-worker._next_book re-queues it.
+worker_embed._next_book re-queues it.
 """
 import hashlib
 import time
@@ -35,7 +35,9 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .. import chunking, config, embeddings, plugin_io, spaces
+from ..format import chunking
+from ..store import config
+from ..engines import embeddings, plugin_io, spaces
 from . import ledger, possession, trust
 from .checks import BundleVerificationError, VerificationUnavailable, run_admission_checks
 from .export import (HEADER_NAME, POSSESSION_NAME, SIGNATURE_NAME, VECTORS_NAME)
@@ -78,14 +80,14 @@ def _collection_embed_fn(collection):
     """The default re-embed function for verification: the COLLECTION'S own
     recipe, not the node's env recipe — verifying MedCPT vectors with the
     Qwen3 endpoint would fail every honest bundle."""
-    from ..collections import recipe_for
+    from ..engines.collections import recipe_for
     recipe = recipe_for(collection)
     # stored chunk texts: `embed_chunks` feeds them in their layer's form,
     # and refuses a pair layer's, whose `fields` a text alone does not carry
-    from .. import model_use
+    from ..engines import model_use
 
     def embed(texts):
-        with model_use.not_work():          # a verification, no model's use (app/model_use.py)
+        with model_use.not_work():          # a verification, no model's use (app/engines/model_use.py)
             return embeddings.embed_chunks(collection, texts, recipe=recipe)
     return embed
 
@@ -96,8 +98,8 @@ def _probe_fn(collection):
     answers. In a collection whose layers feed pairs it is asked as a pair
     (the text both segments): the form the pipeline writes, which a backend
     that serves pairs alone may be the only one it answers (09 §9.3)."""
-    from .. import layers as layers_mod
-    from ..collections import recipe_for
+    from ..format import layers as layers_mod
+    from ..engines.collections import recipe_for
     recipe = recipe_for(collection)
     if layers_mod.has_pair_layer(collection):
         return lambda texts: embeddings.embed_calibration(recipe, [(t, t) for t in texts])
@@ -191,7 +193,7 @@ def _local_cut(collection, row) -> dict[str, dict]:
     """The same cut, each chunk whole: chunk_id -> the chunk, with a pair
     layer's `fields` (09 §9.3) — what the re-embed proof feeds the encoder,
     since no stored row keeps them and the record gives them back."""
-    from .. import layers as layers_mod
+    from ..format import layers as layers_mod
     plugin = collection.plugin_instance()
     title, chapters = plugin_io.title_and_sections(plugin, row, collection)
     return {c["id"]: c
@@ -235,7 +237,7 @@ def _trusted_space_authors() -> list[str]:
     and t2/t3's tighten-only rule keeps them from loosening any tolerance.
     Read per call, matching platform_config.load()'s no-caching convention."""
     try:
-        from .. import platform_config
+        from ..store import platform_config
         return list(platform_config.load().trust.space_authors)
     except Exception:
         return []
@@ -312,10 +314,10 @@ def _write_rows(collection, native_id: int, lance_rows: list[dict], header) -> N
     and value type come from the header, which the space check has already
     reconciled against the pinned dim.
 
-    A split collection (app/vector_parts.py): the document's part, created
+    A split collection (app/store/vector_parts.py): the document's part, created
     with this schema when the bundle brings its first rows.
     """
-    from .. import vector_parts
+    from ..store import vector_parts
     if vector_parts.ensure_split(collection):
         part = embeddings._part_for_write(collection, native_id)
         embeddings._check_part_rows(collection, part.vector_part, lance_rows)
@@ -352,7 +354,8 @@ def import_bundle(con, collection, bundle_dir, *, embed_fn=None,
     # invariant 9, "not imported": the backstop for every caller. The doors
     # — the worker's inbox, `bundle import` — refuse first, in their own
     # words; this makes a door that forgets impossible (audit, 2026-09-13)
-    from .. import disk_guard, licensing
+    from ..store import disk_guard
+    from ..engines import licensing
     licensing.require_ack(collection, use="vectors are imported into it")
     short = disk_guard.vectors_short(collection)
     if short:
@@ -380,8 +383,8 @@ def import_bundle(con, collection, bundle_dir, *, embed_fn=None,
                 "error_class": type(e).__name__}
     except RuntimeError as e:   # after BundleError, its subclass
         # a compaction holding the table, or another writer committing
-        # first: the store's moment, never the bundle's (worker.vector_store_contended)
-        from ..worker import vector_store_contended
+        # first: the store's moment, never the bundle's (worker_deferrals.vector_store_contended)
+        from app.node.worker_deferrals import vector_store_contended
         if not vector_store_contended(e):
             raise
         return {"ok": False, "retryable": True, "error": f"vector store busy: {e}",
@@ -445,7 +448,7 @@ def _import_checked(con, collection, bundle_dir: Path, *, embed_fn, strict,
     # A PAIR layer's chunks are re-embedded with their `fields` (09 §9.3),
     # which the re-cut gives back beside the text; a text collection feeds
     # the texts, exactly as before
-    from .. import layers as layers_mod
+    from ..format import layers as layers_mod
     paired = layers_mod.has_pair_layer(collection)
     inputs: dict | None = {} if paired else None
     for uid in covered:

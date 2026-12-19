@@ -1,6 +1,6 @@
 """`louise hold config apply <collection> --set KEY=VALUE …` (07 §7.8
 "Pickup", built 2026-10-25): one value of the collection's file written
-through the file's ONE writer — the Library's (app/collection_file.py) —
+through the file's ONE writer — the Library's (app/engines/collection_file.py) —
 then applied as the node applies the files at start.
 
 Desired state goes into the file and nowhere else (invariant 10): the
@@ -16,7 +16,9 @@ import tomllib
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collection_file, collections as collections_mod, config, db, louise, spaces, web
+from app.engines import collection_file, collections as collections_mod, spaces
+from app.store import config, db
+from app.surfaces import louise, web
 
 
 def _out(capsys) -> dict:
@@ -204,7 +206,7 @@ def test_the_library_writes_what_set_writes(isolated_config, monkeypatch, capsys
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
-    from app.api import app
+    from app.surfaces.api import app
     with TestClient(app) as client:
         client.headers["X-Admin-Token"] = "sekrit"
         r = client.post("/admin/library/gutenberg/embed-mode", json={"mode": "p2p"})

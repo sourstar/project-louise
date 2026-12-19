@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import carry as carry_mod
 from app.hold import collection as col
 from app.hold import line_carry, origin_run, pin_run
@@ -34,7 +34,7 @@ def _keyed(monkeypatch):
     from app.plugins.wikidata import chunker, entities, pack
     wr.register_tokenizer()
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     pack.reset_caches()
     entities.reset()
     yield
@@ -136,7 +136,7 @@ def test_pin_run_equals_the_creation_by_the_book_byte_for_byte(data_dir, config_
     att.mkdir(parents=True)
     (att / ("ab" * 32 + ".json")).write_text(json.dumps({"collection_id": bad.collection_id}))
     # and its note that records-vs-origin could not run (louise.cmd_check), the defect itself
-    from app import copy_state
+    from app.hold import copy_state
     copy_state.note_origin_attempt(root, NAME, bad, why="an origin naming an entity is read in a run, and "
                                                         "none was given", now=NOW)
 
@@ -205,11 +205,11 @@ def test_anything_published_or_shared_is_refused(why, data_dir, config_dir, isol
     elif why == "publisher":
         from contextlib import closing
 
-        from app import db, node_state
+        from app.store import db, node_state
         with closing(node_state.connect()) as ncon:
             db.set_control(ncon, f"publish:{NAME}", json.dumps({"snapshot": SID, "bundled": 0}))
     elif why == "attested":
-        from app import node_state
+        from app.store import node_state
         from app.share import attest
         con = attest.ensure_schema(node_state.connect())
         con.execute("INSERT INTO attestations_published VALUES('sha256:aa', 'e', ?, 1.0)", (bad.collection_id,))
@@ -298,7 +298,7 @@ def test_a_file_naming_the_old_id_that_the_pass_does_not_know_refuses_it(data_di
 def test_the_operator_s_acknowledgement_is_kept_byte_for_byte(data_dir, config_dir, isolated_config, tmp_path,
                                                              monkeypatch, capsys):
     """`hold collection ack` writes the collection's id into `state/ack.json`
-    (app/louise.py), and this module's own list said the file named none: the
+    (app/surfaces/louise.py), and this module's own list said the file named none: the
     sweep refused every collection acknowledged by its own record (found
     2026-12-18 by walking the suite's collections for the files holding their
     id). An acknowledgement is of a TEXT (04 §4.4), which the pin does not
@@ -328,7 +328,9 @@ def test_what_names_the_id_from_outside_its_folder_follows_the_pin(data_dir, con
     own writer, and the dry run says so."""
     import types
 
-    from app import auth, collections as collections_mod, platform_config, users
+    from app.ask import auth, users
+    from app.engines import collections as collections_mod
+    from app.store import platform_config
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
     bad = col.read(root, NAME)
     platform_config.platform_path().parent.mkdir(parents=True, exist_ok=True)
@@ -357,9 +359,37 @@ def test_what_names_the_id_from_outside_its_folder_follows_the_pin(data_dir, con
     assert "platform.toml quarantine_in_use_before" in moved and "users.toml hide lists of bea" in moved
 
 
+def test_a_pin_that_forgets_what_names_the_id_outside_ends_in_words_and_a_rerun_finishes(
+        data_dir, config_dir, isolated_config, tmp_path, monkeypatch, capsys):
+    """THE POST-CONDITION OUTSIDE THE FOLDER (`change.outside_left`): the pin
+    as it was until 2026-12-19 — the quarantine list not re-keyed — no longer
+    ends in "done"; it stops in words, its marker kept, and ends once the
+    list is mended."""
+    from app.store import platform_config
+    from app.hold import refit
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    platform_config.platform_path().parent.mkdir(parents=True, exist_ok=True)
+    platform_config.platform_path().write_text(
+        f'[node]\nquarantine = "report"\nquarantine_in_use_before = ["{bad.collection_id}"]\n', encoding="utf-8")
+    real = refit._rekey_quarantine
+    monkeypatch.setattr(refit, "_rekey_quarantine", lambda listed, log: False)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 2
+    err = capsys.readouterr().err
+    assert "every act is done, and outside the collections' folders the old id is still named" in err
+    assert f"platform.toml (quarantine list): {bad.collection_id}" in err
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] != "done"
+    monkeypatch.setattr(refit, "_rekey_quarantine", real)
+    good = col.read(root, NAME)
+    platform_config.set_keys(platform_config.platform_path(), "node",
+                             {"quarantine_in_use_before": [good.collection_id]})
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] == "done"
+
+
 def test_a_users_file_that_does_not_read_refuses_the_pin(data_dir, config_dir, isolated_config, tmp_path,
                                                          monkeypatch, capsys):
-    from app import users
+    from app.ask import users
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
     users.path().parent.mkdir(parents=True, exist_ok=True)
     users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
@@ -372,9 +402,10 @@ def test_a_collection_once_refit_is_pinned_and_one_whose_refit_is_half_done_is_n
                                                                                     isolated_config, tmp_path,
                                                                                     monkeypatch, capsys):
     """A refit's journal names the id it GAVE — the very one the pin replaces
-    — by design. Until 2026-12-19 the pin had no word for it and refused
-    every collection once refit ("does not know what it is"). A refit NOT
-    finished refuses, as a change under way; so does a rename's plan."""
+    — by design (the files table's `past` rows, app/hold/change.py). Until
+    stage 4 the pin had no word for it and refused every collection once
+    refit ("does not know what it is"). A refit NOT finished still refuses,
+    as a change under way; so does a rename's plan."""
     from app.hold import rename
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
     bad = col.read(root, NAME)
@@ -414,6 +445,7 @@ def test_a_pin_under_way_is_said_by_the_dry_run_and_finished_by_yes(data_dir, co
 
 # ---- a doubt refuses: what cannot be read is never "nothing published" ----------
 
+@pytest.mark.own_files("state/manifest.sqlite.aside")
 @pytest.mark.parametrize("case", ["locked node database", "unreadable codex.json", "missing manifest"])
 def test_what_cannot_be_read_refuses_the_pin(case, data_dir, config_dir, isolated_config, tmp_path, monkeypatch,
                                              capsys):
@@ -425,7 +457,7 @@ def test_what_cannot_be_read_refuses_the_pin(case, data_dir, config_dir, isolate
     before = (root / NAME / "shard" / "codex.json").read_bytes()
     lock = None
     if case == "locked node database":
-        from app import node_state
+        from app.store import node_state
         node_state.connect().close()                     # the node's database exists
         lock = sqlite3.connect(node_state.path(), isolation_level=None)
         lock.execute("PRAGMA locking_mode=EXCLUSIVE")
@@ -462,7 +494,7 @@ def test_what_cannot_be_read_refuses_the_pin(case, data_dir, config_dir, isolate
 def test_a_node_database_or_table_that_does_not_exist_is_never_published(data_dir, config_dir, isolated_config,
                                                                          tmp_path, monkeypatch, capsys):
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
-    from app import node_state
+    from app.store import node_state
     node_state.path().unlink(missing_ok=True)
     assert pin_run._publisher_ran(NAME) is None and pin_run._published_attestations("sha256:aa") == 0
     node_state.connect().close()                          # no attestations table in it

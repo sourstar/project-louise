@@ -15,7 +15,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.hold import records as hold_records
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import archive, page_props
@@ -309,7 +309,7 @@ def test_an_origin_pair_is_weighed_by_its_stream_and_its_files_stat_once(corpus,
     from, by Range, and the run's page_props a piece read once a check — so
     two hundred streams are two hundred units sharing one page_props; and
     still each FILE is stat-ed once, never once a record."""
-    from app import louise
+    from app.surfaces import louise
     stats: list[str] = []
     real = Path.stat
     monkeypatch.setattr(Path, "stat", lambda self, *a, **k: (stats.append(self.name), real(self, *a, **k))[1])

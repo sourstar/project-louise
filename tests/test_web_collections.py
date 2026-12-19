@@ -11,8 +11,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 from app.bundles import importer as bundle_importer
 from tests.conftest import codex_collection
 
@@ -199,15 +202,16 @@ def test_library_page_offers_profile_dropdowns_with_estimates(client):
 
 
 def test_grow_options_never_offer_a_rollback(client):
-    from app import web as web_mod
+    from app.surfaces import web as web_mod
+    from app.node import collection_card
     base = collections_mod.default_collection()
     collection = collections_mod.Collection(
         name="pm-recent", plugin="pubmed", profile="recent", embed_mode_default=None,
         corpus_dir=base.corpus_dir, manifest_path=base.manifest_path,
         fts_dir=base.fts_dir, lance_dir=base.lance_dir)
-    names = [o["name"] for o in web_mod._grow_options(collection)]
+    names = [o["name"] for o in collection_card._grow_options(collection)]
     assert names == ["recent", "full"], "smaller profiles must not be offered"
-    assert "current" in web_mod._grow_options(collection)[0]["label"]
+    assert "current" in collection_card._grow_options(collection)[0]["label"]
 
     # a collection whose profile isn't a known preset (hand-populated) gets
     # the full ordered list — nothing to roll back from
@@ -215,7 +219,7 @@ def test_grow_options_never_offer_a_rollback(client):
         name="hand", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=collection.corpus_dir, manifest_path=collection.manifest_path,
         fts_dir=collection.fts_dir, lance_dir=collection.lance_dir)
-    assert [o["name"] for o in web_mod._grow_options(hand)] == \
+    assert [o["name"] for o in collection_card._grow_options(hand)] == \
         ["demo", "starter", "recent", "full"]
 
 
@@ -259,7 +263,7 @@ def test_grow_is_refused_for_a_sister_whose_sister_acquires_their_corpus(client,
     growing her would turn on a second fetch into that one folder under
     another manifest's claim. Refused in words, the file untouched."""
     import dataclasses
-    from app import web as web_mod
+    from app.surfaces import web as web_mod
     collection = collections_mod.by_name("gutenberg")
     # her sister: a held collection reading the same origin, its id the one she derives from
     from types import SimpleNamespace
@@ -307,7 +311,7 @@ def test_embed_mode_is_a_per_collection_control(client):
     # (seven deploys in one day, seven silent resets)
     assert collection.embed_mode_default == "all", \
         "the Library's embed-mode choice must be written to the TOML"
-    from app import worker
+    from app.node import worker
     con = db.connect(collection)
     worker._apply_tier2_embed_mode(con, collection, "restart")   # the boot path
     assert db.get_scope(con)["embed_mode"] == "all", \
@@ -447,7 +451,7 @@ def test_a_mode_or_sharing_switch_asks_for_a_digest_at_once(client):
     """04 §4.5 (operator, 2026-10-20): switching away from p2p releases the
     parts this node leads — the next digest says so, and the switch asks
     the worker's gossip beat to send it now, through the control table."""
-    from app import node_state
+    from app.store import node_state
     node_state.take_digest_request()                      # a clean slate
     assert node_state.take_digest_request() is False
     r = client.post("/admin/library/gutenberg/embed-mode", json={"mode": "lazy"})
@@ -462,7 +466,7 @@ def test_a_mode_or_sharing_switch_asks_for_a_digest_at_once(client):
 def test_turning_embedding_on_says_what_still_stops_it(client):
     """RULE 2 (2026-11-06): wikidata was turned on in the Library, the switch
     answered ok, and the collection sat paused on its own for hours."""
-    from app import node_state
+    from app.store import node_state
     node_state.set_worker_state("running")
     r = client.post("/admin/library/gutenberg/embed-mode", json={"mode": "all"})
     assert r.status_code == 200, r.text
@@ -480,7 +484,7 @@ def test_turning_embedding_on_says_what_still_stops_it(client):
 
 
 def test_resume_lifts_a_collections_own_pause_and_records_the_library(client):
-    from app import node_state
+    from app.store import node_state
     node_state.set_paused("gutenberg", True, by="rename g -> gutenberg")
     node_state.set_paused("other", True, by="louise node pause other")
     r = client.post("/admin/library/gutenberg/resume")
@@ -500,7 +504,8 @@ def test_unfreeze_lifts_a_freeze_through_the_commands_function_and_records_the_l
     history as the Library's; admin only, as Resume is."""
     import argparse
 
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     calls: list[tuple[str, bool]] = []
     real = node_state.set_frozen
     monkeypatch.setattr(node_state, "set_frozen",
@@ -530,7 +535,8 @@ def test_an_annotations_card_names_a_records_twin_of_its_target(client, monkeypa
     gutenberg-book-editions named the retired gutenberg)."""
     import json
     from types import SimpleNamespace
-    from app import web
+    from app.surfaces import web
+    from app.node import collection_card
     from app.hold import carry
     codex, snap = _an_annotations_collection(monkeypatch)
     old = collections_mod.load_annotations()[0]
@@ -539,10 +545,10 @@ def test_an_annotations_card_names_a_records_twin_of_its_target(client, monkeypa
     twin = SimpleNamespace(name="pubmed-v2", codex=SimpleNamespace(collection_id="sha256:" + "7a" * 32))
     state = root / "pubmed-v2" / "state"
     state.mkdir(parents=True)
-    assert web._annotations_shelf(old, [twin])["targets"][0]["target"] != "pubmed-v2"
+    assert collection_card._annotations_shelf(old, [twin])["targets"][0]["target"] != "pubmed-v2"
     (state / carry.MARKER).write_text(json.dumps(
         {"done": True, "mode": "move", "from": target.collection_id, "to": twin.codex.collection_id}))
-    assert web._annotations_shelf(old, [twin])["targets"][0]["target"] == "pubmed-v2"
+    assert collection_card._annotations_shelf(old, [twin])["targets"][0]["target"] == "pubmed-v2"
 
 
 def test_the_share_box_is_on_every_servable_collection_and_reads_share():
@@ -553,16 +559,16 @@ def test_the_share_box_is_on_every_servable_collection_and_reads_share():
     line (label.check)."""
     from pathlib import Path
     from types import SimpleNamespace
-    page = (Path(web.__file__).parent / "templates" / "library.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "library.html").read_text(encoding="utf-8")
     card = page[page.index("{% if c.shareable %}"):]
     card = card[:card.index("{% endif %}")]
     assert '<label class="check"' in card and ">share</label>" in card and "c.p2p" not in card
     assert "> shared</label>" not in page
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     assert "label.check{display:inline-flex;align-items:center" in css
-    assert web._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="public")))
-    assert not web._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="private")))
-    assert not web._shareable(SimpleNamespace(codex=None))
+    assert collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="public")))
+    assert not collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="private")))
+    assert not collection_card._shareable(SimpleNamespace(codex=None))
 
 
 def test_an_annotations_card_offers_update_by_itself_where_a_method_fits(client, monkeypatch):
@@ -605,7 +611,7 @@ def test_rename_writes_only_the_title_and_every_page_shows_it(client, monkeypatc
     file's `title` and nothing else: the folder, the file's name and the key
     stay; the Library's heading and the Ask chip show the new name, with the
     local name in the heading's tooltip; empty gives the Codex's name back."""
-    from app import display_names
+    from app.store import display_names
     _an_annotations_collection(monkeypatch)
     display_names.invalidate()
     root = collections_mod.louise_root() / "collections"
@@ -636,7 +642,8 @@ def test_a_step_sister_grows_by_what_she_reads_adding_never_removing(client, mon
     view, 1 photo each or all, and those not on view by department, the same
     two ways. A choice ADDS to her file's `slices`; nothing offered is refused."""
     import re
-    from app import web as web_mod
+    from app.surfaces import web as web_mod
+    from app.node import collection_card
     from app.hold import codex as cx, read_run
     toml_path = collections_mod.config_toml_path("gutenberg")
     text = re.sub(r'(?m)^slices = .*\n', "", toml_path.read_text(encoding="utf-8"))
@@ -657,7 +664,7 @@ def test_a_step_sister_grows_by_what_she_reads_adding_never_removing(client, mon
         "view=on/photo=first", "view=off/department=Egyptian_Art")
     assert client.post("/admin/library/gutenberg/grow/read",
                        json={"slices": ["view=off/department=Nowhere"]}).status_code == 400
-    view = web_mod._read_grow_view(collections_mod.by_name("gutenberg"))
+    view = collection_card._read_grow_view(collections_mod.by_name("gutenberg"))
     assert [o["label"] for o in view["options"]][2:] == [
         "Not on view: Egyptian Art — 1 photo each", "Not on view: Egyptian Art — all photos"]
     assert view["held"] == ["view=on/photo=first", "view=off/department=Egyptian_Art"]

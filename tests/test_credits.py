@@ -1,10 +1,10 @@
-"""The credits a result and a card carry (app/credits.py; 05 §5.3 `credits`,
+"""The credits a result and a card carry (app/ask/credits.py; 05 §5.3 `credits`,
 added 2026-11-16, operator: "I accept the European Commission reuse
 notice, add the credits if not already"): the Codex's corpus and archive
 credits, and for EUR-Lex the vocabularies its subjects are labelled by."""
 from types import SimpleNamespace
 
-from app import credits
+from app.ask import credits
 from app.ask import results
 from app.plugins.eurlex import SOURCE as EURLEX
 from app.refs import eurovoc

@@ -3,7 +3,8 @@ per embedder, not per collection"; 03 §3.3): one full gate of the run, and
 every other collection on it judged on that gate's measurements and answers
 against its own reference; `--remeasure` measures each itself."""
 
-from app import louise, run_check
+from app.surfaces import louise
+from app.engines import run_check
 from app.hold import collection as col, runs as hold_runs
 from tests.hold.conftest import KEY, NOW, PLATFORM
 from tests.hold.test_template import SPACE, recipe as a_recipe
@@ -41,7 +42,7 @@ def _watched(monkeypatch):
 
 def _per_member(monkeypatch, endpoint):
     """The texts each member of the embedder's check sent to the encoder."""
-    from app import embeddings
+    from app.engines import embeddings
     sent: dict[str, list[str]] = {}
     now: list[str] = []
     post = embeddings.httpc.post

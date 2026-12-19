@@ -1,6 +1,6 @@
 """A collection's text index is opened BEFORE the first question needs it,
-and the open of one index holds up no other (app/fts.py `get_index`,
-`open_all`; app/warmup.py `open_text_indexes`).
+and the open of one index holds up no other (app/store/fts.py `get_index`,
+`open_all`; app/ask/warmup.py `open_text_indexes`).
 
 The node, 2026-11-25: the operator's first question after a deploy, "fts
 12,600" over gutenberg — a 54 GB text index in 21 language groups on the SATA
@@ -14,7 +14,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, fts, warmup
+from app.engines import collections as collections_mod
+from app.store import fts
+from app.ask import warmup
 
 
 def _index(collection, lang: str, book_id: int, text: str) -> None:

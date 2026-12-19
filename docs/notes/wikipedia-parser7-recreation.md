@@ -6,7 +6,7 @@ articles remain searchable until then; the updated version is returned."
 
 **Amended by the operator, 2026-12-15:** "Wikipedia rebuild: drop any embedding not fitting the smart embedding
 profile if it requires rebuild effort, it will belong anyway to an outdated entry." An article the smart
-selection declines (`embed_done = -1`, app/embed_select.py) keeps its vectors only where keeping them costs
+selection declines (`embed_done = -1`, app/engines/embed_select.py) keeps its vectors only where keeping them costs
 nothing:
 - **unchanged** (step 7 `kept`): its vectors stay, as before;
 - **revised** (step 7 `reset_declined`): its old vectors go, as every revised page's do, and it is NOT embedded
@@ -36,7 +36,7 @@ What follows from it:
 - Dump-layer pages without a table keep their vectors through `--reconcile`. Pages with a table embed their
   chunks again.
 - **An archive page the dump holds is DEGRADED for its dump twin** (step 5), not deleted. Its vectors, text-index
-  and catalogue entries stay. A search that reaches it answers with the twin's record (app/superseded.py).
+  and catalogue entries stay. A search that reaches it answers with the twin's record (app/ask/superseded.py).
   `--reconcile` leaves it as it is. The records build leaves it out.
 - The twin is embedded by cdc, in the collection's `embed_select` order. Once it is embedded, step 11 removes
   the archive page. A twin declined by `embed_select` gets its archive page removed by step 11 too, once the
@@ -226,7 +226,7 @@ louise node resume wikipedia && louise node resume wikipedia-articles
 
 **10b. (S, read only) English first, the rest once their lengths are known** (operator, 2026-12-14: "You fucking
 start anyway from english articles, it is more than enough to keep the card busy until we don't know the dize of
-the non English articles"; app/embed_select.py).
+the non English articles"; app/engines/embed_select.py).
 - The scan added the ~21.9 M dump twins with no length: only the text index writes `tokens`.
 - The encoder starts at once on every English article, and on what the lengths already decide.
 - An item with an article still unmeasured holds back its non-English articles (`waiting`).

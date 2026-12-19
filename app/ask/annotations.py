@@ -39,13 +39,14 @@ def _held(collections=None) -> list:
     """The annotations collections consulted: `collections`, else every one
     held — never one hidden from the viewer being answered (07 §7.8
     `hidden`: its claims are not attached, shown or walked for them)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.seen(collections_mod.load_annotations() if collections is None
                                 else collections)
 
 
 def _withheld(a) -> str | None:
-    from app import copy_state, licensing
+    from app.hold import copy_state
+    from app.engines import licensing
     try:
         if licensing.state_for(a) == licensing.MISSING:
             return "license not acknowledged (invariant 9)"
@@ -58,7 +59,8 @@ def _withheld(a) -> str | None:
 
 
 def _trust(root: Path, a) -> str:
-    from app import copy_state, identity
+    from app.hold import copy_state
+    from app.store import identity
     from app.hold import equivalence, trust_file
     from app.share import levels, seeder
     from app.hold import collection as col
@@ -79,7 +81,7 @@ def _trust(root: Path, a) -> str:
 def _target_rows(collection, uids: Iterable[str]) -> dict[str, dict[str, Any]]:
     """uid -> {title, lang, content_hash} for the uids the target's manifest
     holds: one indexed query (`uid` is the primary key)."""
-    from app import db
+    from app.store import db
     uids = sorted(set(uids))
     out: dict[str, dict[str, Any]] = {}
     if not uids:

@@ -1,14 +1,14 @@
 """A model server's refusal carries its reason (2026-11-21, the Bug session:
 an Ask question answered "400 Bad Request" and nothing else). The chat calls
-said why since 2026-11-16 (app/llm.py `refuse_on_error`); the reranker, the
-translator and the encoder now do too (app/httpc.py `raise_for_status`),
+said why since 2026-11-16 (app/engines/llm.py `refuse_on_error`); the reranker, the
+translator and the encoder now do too (app/engines/httpc.py `raise_for_status`),
 as httpx errors still, so every handler of one handles them."""
 from __future__ import annotations
 
 import httpx
 import pytest
 
-from app import httpc, llm
+from app.engines import httpc, llm
 
 
 def _answer(status: int, body: str, *, stream: bool = False) -> httpx.Response:
@@ -49,7 +49,8 @@ def test_the_chat_refusal_is_the_same_refusal():
 def test_the_ask_paths_model_calls_say_why(monkeypatch):
     """The translator: what the reader is shown is str(e) (app/ask/api.py),
     now with the reason."""
-    from app import config, translate
+    from app.store import config
+    from app.engines import translate
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://models:8080")
     monkeypatch.setattr(translate.httpc, "post",
                         lambda url, **k: _answer(400, "model louise-translate-madlad not loaded"))

@@ -11,7 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, licensing, worker
+from app.engines import collections as collections_mod, licensing
+from app.store import db
+from app.node import worker_acquire
+from app.node import worker_shared
 from app.pack import build as pack_build
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -48,16 +51,16 @@ def test_pack_build_refuses_a_yellow_collection_without_its_ack(pubmed_origin, t
 
 def test_the_worker_withholds_the_scan_and_the_archive_without_an_ack(pubmed_origin):
     con = db.connect(pubmed_origin)
-    worker._license_nagged.clear()
-    worker._discover(con, pubmed_origin, "test")
+    worker_shared._license_nagged.clear()
+    worker_acquire._discover(con, pubmed_origin, "test")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0, "not scanned"
     events = [r["message"] for r in con.execute("SELECT message FROM events WHERE level='warn'")]
     assert any("corpus scan withheld" in m and "invariant 9" in m for m in events)
-    assert worker._drain_remote_archive(
+    assert worker_acquire._drain_remote_archive(
         con, replace(pubmed_origin, genesis_archive="medcpt-pubmed"), None) is False
     # acknowledged: the scan runs
     acked = replace(pubmed_origin, license_ack=licensing.make_ack(pubmed_origin))
-    worker._discover(con, acked, "test")
+    worker_acquire._discover(con, acked, "test")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] > 0
     con.close()
 

@@ -1,4 +1,4 @@
-"""The text-index stage's marks, batched, and its look-ahead (app/lookahead.py).
+"""The text-index stage's marks, batched, and its look-ahead (app/node/lookahead.py).
 
 München, 2026-11-07, wikipedia fts at ~503 documents a second: the pipeline
 thread waited on the parse pool 52.4 % of its time and wrote the marks
@@ -25,8 +25,14 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import config, db, discovery, entities, fts, parallel, worker
+from app.engines import collections as collections_mod
+from app.store import config, db, fts
+from app.engines import discovery, entities, parallel
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_fts
+from app.node import worker_rdf
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -111,10 +117,10 @@ def overlap(monkeypatch):
     """As on a pipeline thread of a node with a parse pool."""
     monkeypatch.setattr(parallel, "prefetch_allowed", lambda: True)
     monkeypatch.setattr(config, "FTS_OVERLAP", 1)
-    worker._ahead_here.on = True
+    worker_fts._ahead_here.on = True
     yield
-    worker._ahead_here.on = False
-    worker.drop_fts_ahead()
+    worker_fts._ahead_here.on = False
+    worker_fts.drop_fts_ahead()
 
 
 @pytest.fixture
@@ -123,7 +129,7 @@ def instrumented(monkeypatch):
     index commit has not landed fails the test where it happens."""
     log = {"committed": set(), "events": [], "marked": set(), "ahead_at_mark": []}
     real_index = fts.index_books
-    real_mark = worker._mark_indexed_many
+    real_mark = worker_fts._mark_indexed_many
 
     def index_books(entries, collection=None):
         entries = list(entries)
@@ -136,17 +142,17 @@ def instrumented(monkeypatch):
         assert not late, f"marked before their index commit: {late}"
         log["events"].append(("mark", sorted(int(uid.split(":")[1]) for _r, uid, *_ in marks)))
         log["marked"].update(uid for _r, uid, *_ in marks)
-        held = worker._fts_ahead.keys()
+        held = worker_fts._fts_ahead.keys()
         log["ahead_at_mark"].append(bool(held))
         real_mark(con, marks, now)
 
     monkeypatch.setattr(fts, "index_books", index_books)
-    monkeypatch.setattr(worker, "_mark_indexed_many", mark)
+    monkeypatch.setattr(worker_fts, "_mark_indexed_many", mark)
     return log
 
 
 def _round(con, c) -> bool:
-    stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False)
+    stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False)
     if row is None:
         return False
     assert stage == "fts"
@@ -221,7 +227,7 @@ def test_the_batched_marks_and_tags_write_exactly_what_one_document_at_a_time_wr
 
     before = run(tmp_path / "copy.db", lambda con: _old_writes(con, batch, now))
     after = run(c.manifest_path, lambda con: (
-        worker._mark_indexed_many(con, [(r["rid"], r["uid"], len(ch), sum(x["tokens"] for x in ch))
+        worker_fts._mark_indexed_many(con, [(r["rid"], r["uid"], len(ch), sum(x["tokens"] for x in ch))
                                         for r, ch, _e in reversed(batch)], now),
         entities.write_tags_many(con, {r["uid"]: e for r, _c, e in batch})))
     assert after == before
@@ -234,7 +240,7 @@ def test_the_batched_marks_and_tags_write_exactly_what_one_document_at_a_time_wr
 def test_the_mark_reads_the_row_by_its_rowid_and_never_descends_the_uid_index(tmp_path):
     _c, con = _synthetic(tmp_path, 2_000)
     plan = " ".join(r[-1] for r in con.execute(
-        "EXPLAIN QUERY PLAN " + worker._MARK_INDEXED, (1, 1, 2, 30, 0, 7, "s:7")))
+        "EXPLAIN QUERY PLAN " + worker_fts._MARK_INDEXED, (1, 1, 2, 30, 0, 7, "s:7")))
     assert "USING INTEGER PRIMARY KEY (rowid=?)" in plan, plan
     assert "sqlite_autoindex_documents_1" not in plan and "idx_documents" not in plan, plan
     # and the tag delete walks doc_keys' own key
@@ -252,7 +258,7 @@ def test_a_rowid_that_now_holds_another_document_marks_nothing(tmp_path):
     con.execute("DELETE FROM documents WHERE uid='s:3'")
     con.execute("INSERT INTO documents(uid,source,native_id,path,rdf_done) VALUES ('s:9','s','9','/x/9',1)")
     assert con.execute("SELECT rowid FROM documents WHERE uid='s:9'").fetchone()[0] == rid
-    worker._mark_indexed_many(con, [(rid, "s:3", 2, 30)], 1)
+    worker_fts._mark_indexed_many(con, [(rid, "s:3", 2, 30)], 1)
     assert tuple(con.execute("SELECT fts_done, chunks FROM documents WHERE uid='s:9'").fetchone()) == (0, 0)
 
 
@@ -273,7 +279,7 @@ def _statements_of_a_batch(tmp_path, monkeypatch, n: int, name: str) -> collecti
         return call
     con.execute = counting(con.execute)
     con.executemany = counting(con.executemany)
-    row = con.execute(worker._FTS_FRESH, (config.MAX_RETRIES,)).fetchone()
+    row = con.execute(worker_shared._FTS_FRESH, (config.MAX_RETRIES,)).fetchone()
     worker._execute_step(con, c, "fts", row)
     assert con.execute("SELECT COUNT(*) FROM documents WHERE fts_done=1").fetchone()[0] == n
     return seen
@@ -296,28 +302,28 @@ def test_the_next_batch_is_walked_from_a_rowid_on_the_scope_index_and_never_sort
     for kind in (0, 1):                      # not yet embedded; embedded already (a carried collection)
         for limit in (1, 500, 4_000):
             plan = " ".join(r[-1] for r in con.execute(
-                "EXPLAIN QUERY PLAN " + worker._FTS_NEXT, (kind, 100, config.MAX_RETRIES, limit)))
+                "EXPLAIN QUERY PLAN " + worker_fts._FTS_NEXT, (kind, 100, config.MAX_RETRIES, limit)))
             assert ("idx_documents_scope (in_scope=? AND rdf_done=? AND fts_done=? AND embed_done=? "
                     "AND rowid>?)") in plan, plan
             assert "TEMP B-TREE" not in plan and "SCAN documents" not in plan, plan
-    got = con.execute(worker._FTS_NEXT, (0, 100, config.MAX_RETRIES, 3)).fetchall()
+    got = con.execute(worker_fts._FTS_NEXT, (0, 100, config.MAX_RETRIES, 3)).fetchall()
     assert [r["uid"] for r in got] == ["s:101", "s:102", "s:103"] and got[0]["rid"] == 101
-    got = con.execute(worker._FTS_NEXT, (1, 100, config.MAX_RETRIES, 3)).fetchall()
+    got = con.execute(worker_fts._FTS_NEXT, (1, 100, config.MAX_RETRIES, 3)).fetchall()
     assert [r["uid"] for r in got] == ["s:2001", "s:2002", "s:2003"], "its own class only, from the rowid"
 
 
 def test_the_recheck_reads_its_rows_by_rowid_in_parts_of_the_size_checked(tmp_path):
     _c, con = _synthetic(tmp_path, 1_200)
-    for n in (1, worker._FTS_RECHECK_PART):
-        sql = worker._FTS_RECHECK.format(marks=",".join("?" * n))
+    for n in (1, worker_fts._FTS_RECHECK_PART):
+        sql = worker_fts._FTS_RECHECK.format(marks=",".join("?" * n))
         plan = " ".join(r[-1] for r in con.execute("EXPLAIN QUERY PLAN " + sql, list(range(1, n + 1))))
         assert "USING INTEGER PRIMARY KEY (rowid=?)" in plan, plan
         assert "LIST SUBQUERY" not in plan and "SCAN documents" not in plan, plan
     sizes = []
     real = con.execute
     con.execute = lambda sql, *a: (sizes.append(sql.count("?")) if "rowid IN" in sql else None) or real(sql, *a)
-    got = worker._fts_recheck(con, list(range(1, 1_201)))
-    assert len(got) == 1_200 and max(sizes) == worker._FTS_RECHECK_PART and len(sizes) == 3
+    got = worker_fts._fts_recheck(con, list(range(1, 1_201)))
+    assert len(got) == 1_200 and max(sizes) == worker_fts._FTS_RECHECK_PART and len(sizes) == 3
 
 
 # ---- 3. the overlap: ordering, cost, stop, change, bound ---------------------
@@ -397,12 +403,12 @@ def test_the_look_ahead_follows_the_selection_from_one_class_to_the_other(tmp_pa
     c, con = _synthetic(tmp_path, 60)
     _embedded(con, [i for i in range(1, 61) if i % 3 == 0])     # the two classes interleaved by rowid
     order = []
-    real = worker._mark_indexed_many
+    real = worker_fts._mark_indexed_many
 
     def mark(con_, marks, now):
         order.extend(int(uid.split(":")[1]) for _r, uid, *_ in marks)
         real(con_, marks, now)
-    monkeypatch.setattr(worker, "_mark_indexed_many", mark)
+    monkeypatch.setattr(worker_fts, "_mark_indexed_many", mark)
     _drain(con, c)
     _assert_all_indexed_once(con, c, 60)
     fresh, carried = [i for i in range(1, 61) if i % 3], [i for i in range(1, 61) if i % 3 == 0]
@@ -422,7 +428,7 @@ def test_a_row_not_yet_embedded_that_arrives_takes_the_round_from_a_chain_of_emb
     c, con = _synthetic(tmp_path, 30)
     _embedded(con, range(1, 31))
     assert _round(con, c)
-    assert worker._fts_ahead.keys(), "a chain of embedded rows is held"
+    assert worker_fts._fts_ahead.keys(), "a chain of embedded rows is held"
     con.execute("INSERT INTO documents(uid,source,native_id,path,lang,title,in_scope,rdf_done,fts_done,"
                 "embed_done,updated_at) VALUES ('s:31','s','31','/x/31','en','title 31',1,1,0,0,1)")
     con.commit()
@@ -449,8 +455,8 @@ def test_a_row_whose_class_changed_after_its_parse_is_left_to_its_own_turn(tmp_p
 
 def _batch_lines(monkeypatch) -> list[str]:
     lines: list[str] = []
-    real = worker._batch_log
-    monkeypatch.setattr(worker, "_batch_log",
+    real = worker_shared._batch_log
+    monkeypatch.setattr(worker_shared, "_batch_log",
                         lambda con, stage, c, text, **kw: lines.append(text) or real(con, stage, c, text, **kw))
     return lines
 
@@ -470,13 +476,13 @@ def test_the_batch_line_says_what_was_parsed_past_the_cap_and_what_became_of_it(
     # on a pipeline thread with a pool: carried
     monkeypatch.setattr(parallel, "prefetch_allowed", lambda: True)
     monkeypatch.setattr(config, "FTS_OVERLAP", 1)
-    worker._ahead_here.on = True
+    worker_fts._ahead_here.on = True
     try:
         assert _round(con, c)
         assert " more parsed, carried to the next batch" in lines[-1], lines[-1]
     finally:
-        worker._ahead_here.on = False
-        worker.drop_fts_ahead()
+        worker_fts._ahead_here.on = False
+        worker_fts.drop_fts_ahead()
 
 
 def test_without_the_overlap_the_stage_is_what_it_was(tmp_path, monkeypatch, parse, instrumented):
@@ -488,7 +494,7 @@ def test_without_the_overlap_the_stage_is_what_it_was(tmp_path, monkeypatch, par
     _drain(con, c)
     _assert_all_indexed_once(con, c, 35)
     assert not any(t.startswith("fts-ahead-") for t, _ in parse.calls)
-    assert worker._fts_ahead.keys() == [] and not any(instrumented["ahead_at_mark"])
+    assert worker_fts._fts_ahead.keys() == [] and not any(instrumented["ahead_at_mark"])
 
 
 @pytest.mark.parametrize("why", ["switch", "stop", "mode", "profile"])
@@ -500,17 +506,17 @@ def test_nothing_is_left_parsing_when_the_node_would_not_parse_it(
     if why == "switch":
         monkeypatch.setattr(config, "FTS_OVERLAP", 0)
     elif why == "stop":
-        monkeypatch.setattr(worker, "_stop", threading.Event())
-        worker._stop.set()
+        monkeypatch.setattr(worker_shared, "_stop", threading.Event())
+        worker_shared._stop.set()
     elif why == "mode":
-        monkeypatch.setattr(worker, "_acquire_only", threading.Event())
-        worker._acquire_only.set()
+        monkeypatch.setattr(worker_shared, "_acquire_only", threading.Event())
+        worker_shared._acquire_only.set()
     else:
         monkeypatch.setattr(parallel, "prefetch_allowed", lambda: False)
     monkeypatch.setattr(config, "FTS_BATCH_DOCS", 5)
     c, con = _synthetic(tmp_path, 20)
     assert _round(con, c)
-    assert worker._fts_ahead.keys() == []
+    assert worker_fts._fts_ahead.keys() == []
     assert not any(t.startswith("fts-ahead-") for t, _ in parse.calls)
 
 
@@ -523,9 +529,9 @@ def test_a_stop_between_batches_marks_nothing_of_the_batch_parsed_ahead(
     parse.hold = threading.Event()
     c, con = _synthetic(tmp_path, 12)
     assert _round(con, c)
-    held = worker._fts_ahead.keys()
+    held = worker_fts._fts_ahead.keys()
     assert held == [str(c.manifest_path)]
-    worker.drop_fts_ahead(c)                       # the pipeline thread's exit
+    worker_fts.drop_fts_ahead(c)                       # the pipeline thread's exit
     parse.hold.set()                               # its parse answers, to nobody
     time.sleep(0.2)
     marked = {r["native_id"] for r in con.execute("SELECT native_id FROM documents WHERE fts_done=1")}
@@ -548,14 +554,14 @@ def test_the_pipeline_thread_stops_with_every_commit_marked_and_nothing_ahead_ke
     parse.delay = 0.05
     c, con = _synthetic(tmp_path, 60)
     gone = threading.Event()
-    real_mark = worker._mark_indexed_many
+    real_mark = worker_fts._mark_indexed_many
 
     def mark_then_stop(con_, marks, now):
         real_mark(con_, marks, now)
         if len(instrumented["marked"]) >= 15:
             gone.set()
-    monkeypatch.setattr(worker, "_mark_indexed_many", mark_then_stop)
-    worker._ahead_here.on = False                 # only the pipeline thread's own flag counts
+    monkeypatch.setattr(worker_fts, "_mark_indexed_many", mark_then_stop)
+    worker_fts._ahead_here.on = False                 # only the pipeline thread's own flag counts
     thread = threading.Thread(target=worker._pipeline_worker, args=(c, gone))
     thread.start()
     thread.join(timeout=30)
@@ -563,7 +569,7 @@ def test_the_pipeline_thread_stops_with_every_commit_marked_and_nothing_ahead_ke
     marked = {int(r["native_id"]) for r in con.execute("SELECT native_id FROM documents WHERE fts_done=1")}
     assert marked and marked == instrumented["committed"]
     assert len(marked) < 60
-    assert worker._fts_ahead.keys() == []
+    assert worker_fts._fts_ahead.keys() == []
     assert set(fts.chunk_counts(c, list(range(1, 61)))) == marked
 
 
@@ -575,7 +581,7 @@ def test_a_deferral_between_the_commit_and_the_marks_redoes_the_batch_idempotent
     the batch is indexed again over its own delete-then-insert."""
     monkeypatch.setattr(config, "FTS_BATCH_DOCS", 6)
     c, con = _synthetic(tmp_path, 30)
-    real = worker._mark_indexed_many
+    real = worker_fts._mark_indexed_many
     calls = {"n": 0}
 
     def busy_once(con_, marks, now):
@@ -583,7 +589,7 @@ def test_a_deferral_between_the_commit_and_the_marks_redoes_the_batch_idempotent
         if calls["n"] == 2:
             raise sqlite3.OperationalError("database is locked")
         real(con_, marks, now)
-    monkeypatch.setattr(worker, "_mark_indexed_many", busy_once)
+    monkeypatch.setattr(worker_fts, "_mark_indexed_many", busy_once)
 
     def marked():
         return {int(r[0]) for r in con.execute("SELECT native_id FROM documents WHERE fts_done=1")}
@@ -678,19 +684,19 @@ def test_through_the_real_pool_the_overlap_indexes_what_the_serial_stage_does(
     parallel.shutdown()
     try:
         c, con = build("pooled")
-        worker._ahead_here.on = True
+        worker_fts._ahead_here.on = True
         ahead_batches = []
-        real_take = worker._fts_take_ahead
+        real_take = worker_fts._fts_take_ahead
 
         def take(con_, row, collection):
             got = real_take(con_, row, collection)
             ahead_batches.append(got is not None)
             return got
-        monkeypatch.setattr(worker, "_fts_take_ahead", take)
+        monkeypatch.setattr(worker_fts, "_fts_take_ahead", take)
         _drain(con, c)
     finally:
-        worker._ahead_here.on = False
-        worker.drop_fts_ahead()
+        worker_fts._ahead_here.on = False
+        worker_fts.drop_fts_ahead()
         parallel.shutdown()
     assert sum(ahead_batches) >= 2, ahead_batches
     assert state(con, c) == state(serial_con, serial_c)
@@ -708,7 +714,7 @@ def test_through_the_real_pool_the_overlap_indexes_what_the_serial_stage_does(
 # once, rows handed over by an rdf commit, batch sizes, parses per document.
 
 def _chain(c):
-    return worker._fts_ahead.get(str(c.manifest_path))
+    return worker_fts._fts_ahead.get(str(c.manifest_path))
 
 
 def _ahead_calls(parse) -> list[list[int]]:
@@ -729,7 +735,7 @@ def test_the_batch_after_next_is_queued_behind_the_next_one_while_it_parses(
     try:
         assert _round(con, c)                                   # 1-5, on the thread
         chain = _chain(c)
-        assert chain.computing() == worker._FTS_AHEAD_BATCHES == 2
+        assert chain.computing() == worker_fts._FTS_AHEAD_BATCHES == 2
         assert chain.held() == 10 and chain.head()["uid"] == "s:6"
         deadline = time.monotonic() + 5
         while len(_ahead_calls(parse)) < 2 and time.monotonic() < deadline:
@@ -750,7 +756,7 @@ def test_a_batch_of_one_long_document_still_keeps_the_pool_parsing(tmp_path, mon
     pool's window (children × the task queued behind each), one link each,
     however small the batch."""
     monkeypatch.setattr(config, "PARSE_PROCESSES", 6)
-    monkeypatch.setattr(worker, "fts_sizes", lambda c: (1, config.FTS_BATCH_CHUNKS))
+    monkeypatch.setattr(worker_shared, "fts_sizes", lambda c: (1, config.FTS_BATCH_CHUNKS))
     parse.hold = threading.Event()
     c, con = _synthetic(tmp_path, 40)
     window = 6 * parallel.IN_FLIGHT_PER_CHILD
@@ -768,7 +774,7 @@ def test_a_batch_of_one_long_document_still_keeps_the_pool_parsing(tmp_path, mon
     _drain(con, c)
     _assert_all_indexed_once(con, c, 40)
     assert set(parse.parsed().values()) == {1}, "the deeper look-ahead parses nothing twice"
-    assert worker._fts_ahead_rows(200) == 400, "a large batch: two batches ahead, as before"
+    assert worker_fts._fts_ahead_rows(200) == 400, "a large batch: two batches ahead, as before"
 
 
 def _synthetic_rdf(tmp_path, n: int, monkeypatch, *, fts_want: int, rdf_want: int):
@@ -776,15 +782,15 @@ def _synthetic_rdf(tmp_path, n: int, monkeypatch, *, fts_want: int, rdf_want: in
     interleave (`_next_book`), rdf a batch of `rdf_want` at a time."""
     c, con = _synthetic(tmp_path, n)
     con.execute("UPDATE documents SET rdf_done=0, title=NULL")
-    monkeypatch.setattr(worker, "batch_docs", lambda collection, stage, default:
+    monkeypatch.setattr(worker_rdf, "batch_docs", lambda collection, stage, default:
                         fts_want if stage == "fts" else rdf_want if stage == "rdf" else default)
     # the text index is sized by `fts_sizes` (in chunks, 2026-11-12): the same want
-    monkeypatch.setattr(worker, "fts_sizes", lambda collection: (fts_want, config.FTS_BATCH_CHUNKS))
+    monkeypatch.setattr(worker_shared, "fts_sizes", lambda collection: (fts_want, config.FTS_BATCH_CHUNKS))
     monkeypatch.setattr(config, "FTS_BATCH_DOCS", fts_want)
     monkeypatch.setattr(parallel, "metadata_for_rows", lambda collection, rows: [
         (True, {"title": f"title {r['native_id']}", "authors": "", "lang": "en",
                 "subjects": "", "bookshelves": ""}) for r in rows])
-    from app import catalog
+    from app.store import catalog
     monkeypatch.setattr(catalog, "write", lambda collection, rows: len(list(rows)))
     return c, con
 
@@ -793,7 +799,7 @@ def _interleave(con, c, rounds: int = 500) -> list[tuple[str, int]]:
     """Every round to the end, rdf or fts: (stage, rows that stage marked)."""
     out = []
     for _ in range(rounds):
-        stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
+        stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
         if row is None:
             break
         col = "rdf_done" if stage == "rdf" else "fts_done"
@@ -816,7 +822,7 @@ def test_an_rdf_commit_hands_its_rows_to_the_look_ahead_at_once(
     assert held == 2                                            # 11-12: extracted, not indexed
     added = []
     for _ in range(2):                                          # 2 + 4 + 4 pending: fts's turn
-        stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
+        stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
         assert stage == "rdf"
         worker._execute_step(con, c, stage, row)
         added.append(_chain(c).held() - held)
@@ -826,7 +832,7 @@ def test_an_rdf_commit_hands_its_rows_to_the_look_ahead_at_once(
     # look-ahead's own threads, which run when scheduled: waited for, bounded
     # (a busy test process ran the assertion before the last link's thread,
     # 2026-12-03); a parse by the stage itself would be on this thread instead
-    assert worker._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)[0] == "fts"
+    assert worker_embed._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)[0] == "fts"
     until = time.monotonic() + 10
     while (sorted(n for rows in _ahead_calls(parse) for n in rows) != list(range(11, 21))
            and time.monotonic() < until):
@@ -865,7 +871,7 @@ def test_a_stop_with_two_batches_queued_marks_nothing_of_either(
     c, con = _synthetic(tmp_path, 20)
     assert _round(con, c)
     assert _chain(c).computing() == 2
-    worker.drop_fts_ahead(c)                                    # the pipeline thread's exit
+    worker_fts.drop_fts_ahead(c)                                    # the pipeline thread's exit
     parse.hold.set()
     time.sleep(0.2)
     marked = {int(r["native_id"]) for r in con.execute("SELECT native_id FROM documents WHERE fts_done=1")}
@@ -897,7 +903,7 @@ def test_one_bound_covers_every_link_a_batch_waits_for(tmp_path, monkeypatch, pa
         deadline = time.monotonic() + 5
         while _chain(c).computing() > 1 and time.monotonic() < deadline:
             time.sleep(0.01)
-        monkeypatch.setattr(worker, "fts_sizes", lambda collection: (8, config.FTS_BATCH_CHUNKS))
+        monkeypatch.setattr(worker_shared, "fts_sizes", lambda collection: (8, config.FTS_BATCH_CHUNKS))
         t0 = time.monotonic()
         assert _round(con, c)                                   # wants 8: 6-10 in time, 11-13 not
         assert time.monotonic() - t0 < 3
@@ -914,7 +920,7 @@ def test_a_chain_takes_whole_links_until_a_batch_is_in_hand():
     """The take itself: links in order, whole, until `want` rows or
     `enough`; a first link that does not answer abandons the chain, a later
     one ends the take with what came and leaves the chain broken."""
-    from app import lookahead
+    from app.node import lookahead
 
     def link(rows, answer: threading.Event | None = None):
         def compute(todo):
@@ -954,7 +960,7 @@ def test_the_batch_line_splits_its_time_and_the_summary_counts_the_parsing(tmp_p
     monkeypatch.setattr(config, "FTS_BATCH_DOCS", 5)
     lines = []
     monkeypatch.setattr(worker.db, "log_event", lambda con, level, stage, msg, *a, **k: lines.append(msg))
-    monkeypatch.setattr(worker, "_batch_log_ts", {})
+    monkeypatch.setattr(worker_shared, "_batch_log_ts", {})
     c, con = _synthetic(tmp_path, 20)
     _drain(con, c)
     fts_lines = [m for m in lines if m.startswith("indexed ")]

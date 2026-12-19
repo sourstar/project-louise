@@ -1,4 +1,4 @@
-"""The web gives back its freed heap once idle (app/idle_trim.py; operator,
+"""The web gives back its freed heap once idle (app/engines/idle_trim.py; operator,
 2026-11-22: "Can we do B plus C after a timeout?", amended: "after 15
 minutes without a question", configurable; München measured 677 MiB anon
 warm, 237 MiB after a 12 ms malloc_trim, the next pass at the same speed).
@@ -9,7 +9,8 @@ import time
 
 import pytest
 
-from app import idle_trim, platform_config
+from app.engines import idle_trim
+from app.store import platform_config
 
 
 def test_it_is_due_once_per_idle_period():
@@ -78,8 +79,8 @@ def test_the_real_trim_runs_here():
 def test_a_question_notes_the_time_a_library_view_does_not_and_one_timer(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app import warmup
-    from app.api import app
+    from app.ask import warmup
+    from app.surfaces.api import app
     monkeypatch.setattr(warmup, "start", lambda *a, **k: None)   # not this test's (see test_lance_session)
     monkeypatch.setattr(idle_trim, "_started", False)
     started: list = []
@@ -98,7 +99,8 @@ def test_a_question_notes_the_time_a_library_view_does_not_and_one_timer(isolate
 
 
 def test_node_show_and_the_system_page_say_the_value_in_force(isolated_config, monkeypatch):
-    from app import node_show, web
+    from app.node import node_show
+    from app.surfaces import web
     platform_config.platform_path().write_text("[web]\nidle_trim_s = 600\n", encoding="utf-8")
     assert node_show.show()["web"] == {"idle_trim_s": 600.0}
     assert web._idle_trim_said() == "600 s without a question"

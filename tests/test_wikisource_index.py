@@ -40,7 +40,7 @@ def test_it_is_built_once_and_again_when_the_dump_moves(tmp_path, isolated_confi
 
 
 def test_it_lives_in_the_cache_when_one_is_named(tmp_path, isolated_config, monkeypatch):
-    from app import config, derived
+    from app.store import config, derived
     monkeypatch.setattr(config, "CACHE_DIR", tmp_path / "cache")
     dump = write_run(tmp_path)
     p = index.ensure(dump)

@@ -65,6 +65,35 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **A COLLECTION THAT LEAVES — PAUSED, FORGOTTEN — IS WAITED FOR AND FETCHED NOTHING MORE, BY EVERY FETCHER
+  (architecture, `fetchers-heed-retirement`, on top of `fetchers-heed-switches`).** Found by filling in the
+  layout's table of which switch holds which fetch (docs/notes/architecture-layout.md §5.8, door 2): the
+  cells "retired while it ran" of two fetchers had never been measured. MEASURED here, on the code:
+  - *a deposit's sources*: a collection forgotten at the first source of a tick had its two sources still
+    due DOWNLOADED and then refused at the write ("no collection 'alice' is held"). Nothing landed; the
+    bytes moved. Now asked before each source (`sources.held`: no longer held);
+  - *history on request*: a collection forgotten after a question's versions were listed had the version
+    landed all the same, and `<root>/<name>/origin/history/…` STOOD AGAIN — the stray folder 2026-12-02's
+    forget found of the Met's fetch, through another fetcher. The request read the worker's stop alone;
+    its log line (`history._log`) and its registration (`discovery.register`) opened the collection's
+    manifest besides. Now the worker hands the request one stop per collection (`worker._history_stop`:
+    its pause, its retirement, the node's mode), asked before each version, the log and the registration.
+  ONE WAIT FOR ALL THREE. The morning's wait of a collection's retirement for the intake's unit
+  (`transport.wait_out`) is now a registry of its own, `app/store/at_work.py`, where the intake, a question's
+  fetch and a source's refresh each register their unit; `worker.retire_collection` waits for all of it
+  inside its bound and names what is still at work. And the order is fixed in one sentence there: ENTER,
+  THEN ASK. The retirement sets the stop and then waits; a unit that asked first and registered a moment
+  later began behind the wait's back — the morning's intake did exactly that (a check, then `working`),
+  a gap of microseconds I had left. Its fetching units now ask once at work (`transport.unit`), and its
+  two removal steps (a producer's withdrawal, a deprecated copy's expiry) are not begun for a collection
+  that is LEAVING (`transport.left`: the pause and the retirement) while a FROZEN one still applies them
+  (docs/notes/collection-freeze.md §1).
+  MY READING, stated as one: a pause or a retirement holds a question's fetch because the collection is
+  no longer the node's to write into, not because of any rule about readers. The freeze and
+  `acquire_enabled = false` are NOT read by a question's fetch, as before: that is the rule nobody wrote,
+  still the operator's (below).
+  NOT COUNTED on the node: whether either happened there. Both need a forget within a tick or within a
+  question's 90 s, of a deposit with due sources or of EUR-Lex with a history question in flight.
 - **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN
   (architecture, `reader-routes-ask-the-terms`; found filling in the layout's fifth door, what a reader
   is given).** Invariant 9 gates a collection's data "before it is USED — however it arrived". The search,
@@ -105,9 +134,9 @@ measured (published figures disagree).
   `tests/test_translate_model.py` (two new).
 
 - **THE TRANSLATOR SENDS THROUGH THE PROCESS'S CLIENT (architecture, `translate-pooled-client`).** Every
-  request of app/translate.py went out by `httpx.post`, which builds a whole client for one request and
+  request of app/engines/translate.py went out by `httpx.post`, which builds a whole client for one request and
   throws it away — a TLS context that parses the CA bundle, for an endpoint that speaks plain HTTP on the
-  LAN. app/httpc.py was written against exactly that on 2026-09-22 (the encoders: 16 % of the worker's
+  LAN. app/engines/httpc.py was written against exactly that on 2026-09-22 (the encoders: 16 % of the worker's
   CPU) and says "the wrong call inside a loop"; the translator never moved onto it, and its loop is a
   question's translation, one segment a thread: the threads of a wave built their clients one behind the
   other. Now all seven call sites are `httpc.post`, and the module names `httpx` nowhere.
@@ -168,7 +197,7 @@ measured (published figures disagree).
     manifest besides. Now the worker hands the request one stop per collection (`worker._history_stop`:
     its pause, its retirement, the node's mode), asked before each version, the log and the registration.
   ONE WAIT FOR ALL THREE. The morning's wait of a collection's retirement for the intake's unit
-  (`transport.wait_out`) is now a registry of its own, `app/at_work.py`, where the intake, a question's
+  (`transport.wait_out`) is now a registry of its own, `app/store/at_work.py`, where the intake, a question's
   fetch and a source's refresh each register their unit; `worker.retire_collection` waits for all of it
   inside its bound and names what is still at work. And the order is fixed in one sentence there: ENTER,
   THEN ASK. The retirement sets the stop and then waits; a unit that asked first and registered a moment
@@ -204,7 +233,7 @@ measured (published figures disagree).
   operator, not a fix.
 - **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
   found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
-  leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go
+  leaves the indexes has its vector rows deleted (`app/engines/unindexable.py`); a withdrawn bundle's rows go
   too (`share/withdraw.py`). Two things the manifest says of those rows stayed. (1) `embed_version`:
   discovery's retraction and `hold.identity` cleared `embed_done` alone, so a retired document kept
   the version of rows it no longer held and, listed again by its origin, read as holding an older
@@ -220,7 +249,7 @@ measured (published figures disagree).
 - **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
   measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
   Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
-  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  (`worker_maintain._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
   frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
   by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
   or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
@@ -256,7 +285,7 @@ measured (published figures disagree).
   of a collection's folder (stage 2): a pin's line MADE the first collection's manifest under a test's
   root, and its journal was the file no row claimed.
 - **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
-  layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
+  layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/node/stage_progress.py` says a stage
   that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
   fts, and embed only with `WORKER_EMBED_PRODUCERS=0`. With the producers on — the node as
   configured — every document is embedded inside `_embed_parallel`, which noted nothing: an embed
@@ -389,7 +418,7 @@ measured (published figures disagree).
   and gallery entry carries LocalAI's `concurrency_groups: ["louise-large-chat"]`; the translator, rerankers,
   encoders and voices stay out. The describer's file is untouched (its digest is the step-sisters' method). The
   worker's start logs any chat model platform.toml names whose SERVED file is outside the group
-  (app/chat_group.py, tests/test_large_chat_group.py). Merged (main e7ca2366); deployed after the operator's stop
+  (app/engines/chat_group.py, tests/test_large_chat_group.py). Merged (main e7ca2366); deployed after the operator's stop
   lifts, with the staged chat model files installed on the node. Owed: the start line.
   **DEFECT found live (München): two members of the group loaded together**, by two ways around LocalAI's check:
   its watchdog enforced the groups of its START (a reload of the model files never reached it), and a member busy
@@ -512,7 +541,7 @@ measured (published figures disagree).
     articles remain searchable until then; the updated version is returned." Built:
     - An archive page the dump holds is DEGRADED for its dump twin (`tools/wikipedia_supersede.py`), its vectors
       and index entries kept. Nothing is deleted at the re-creation.
-    - A search hit on a degraded document answers as the document in its place (`app/superseded.py`, in
+    - A search hit on a degraded document answers as the document in its place (`app/ask/superseded.py`, in
       `retrieval._search_one_collection` before the fusion). The archive's passage is kept, with its own chunk
       id.
     - `carry --reconcile` leaves degraded documents and their vectors alone.
@@ -746,7 +775,7 @@ measured (published figures disagree).
   `pack/records.py` `read_frame_at`; then 15.3 → 20.5 GB anon in the last second, the kill. A records frame is
   1,000 records (~173 MB of wikidata's), decoded whole to read one; the stream's threads read neighbouring
   records, missed the same frame together, and each decoded it, into an Arrow Buffer and then a copy. The same
-  miss had killed the worker twice on 2026-11-08 at possession's cache, and `app/single_flight.py` was written
+  miss had killed the worker twice on 2026-11-08 at possession's cache, and `app/format/single_flight.py` was written
   then for that one site. FIXED where every reader passes: the read cache loads a unit ONCE whoever asks
   meanwhile (`get_or_load`, Go's `singleflight`), and the seven readers use it (a test refuses a `get` then
   `put`); a part's index and the claim index's frames the same; a frame decodes straight into one `bytes`
@@ -758,11 +787,11 @@ measured (published figures disagree).
   2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
 - **THE SAME MISS, A THIRD SITE: THE CHUNKERS' TOKENIZER.** After the release, the main process stood at 13.0
   GB at 07:48Z. Its steps (München) show +4.3 GB in 6 s at 07:27:29–35Z, with Python objects flat and Arrow at 0.
-  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker._load_chunks` → wikidata `chunker.tokenizer_for`)
+  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker_embed._load_chunks` → wikidata `chunker.tokenizer_for`)
   each missed the cold registry, then hashed and built the same 17 MB tokenizer.json. All but one copy was
   thrown away, and glibc still held 3.76 GB of it, free, at 07:32:49Z. Measured with the image's own files:
   jina v3's (wikidata) is +281 MiB for one load, but +1,219 MiB and 19 s for sixteen at once; Nemotron's
-  (the token-cut layers) is +148 vs +490 MiB. FIXED: one load per sha256 (`app/single_flight.py`), the others
+  (the token-cut layers) is +148 vs +490 MiB. FIXED: one load per sha256 (`app/format/single_flight.py`), the others
   handed it. Sixteen or 48 threads now cost one load's +281 / +148 MiB, in 1.0 / 0.8 s. A test builds once
   for 12 threads (12 builds before). LIVE (241ffe13, 08:16Z): the first five minutes' largest step was +394
   MiB, free_held 161 MiB, no thread in `tokenizer_for`. Again on 141b45fd (worker start 09:07:29Z): main RSS
@@ -776,7 +805,7 @@ measured (published figures disagree).
   submitted. Before, a stopped resume still parsed one more chunk (tests, serial and parallel).
 - **THE PACK'S RESUME SEEKS** (operator: "B"). The skip grew with the progress made (~37 s per million
   entities) and was paid again at every worker start. indexed_bzip2 was NOT a new dependency, as the question
-  said: 1.7.0 is pinned since 2026-11-18, and app/bz2_blocks.py builds the dump's block index with it for
+  said: 1.7.0 is pinned since 2026-11-18, and app/engines/bz2_blocks.py builds the dump's block index with it for
   `records-vs-origin`.
   - A resume reuses that index. It takes the last block on a byte before the point, reads a view of the file
     from there, and checks the first entity line's id against the committed chunk's row.
@@ -938,7 +967,7 @@ measured (published figures disagree).
     engine's hook is `UnitFetcher.unserved`, optional. Before this, such an object was asked every two hours forever;
   - the CSV is still asked at most once a day with its ETag (If-None-Match), so an unchanged CSV moves 0 bytes (#1198).
 - **`docker kill -s USR2` ENDED THE WORKER** (München, 09:58Z: exit 140, down 11 minutes, not restarted, since
-  docker counts a kill as a manual stop). tini passes signals to app/worker_guard.py, which handled TERM and INT
+  docker counts a kill as a manual stop). tini passes signals to app/node/worker_guard.py, which handled TERM and INT
   only. The guard now passes USR1/USR2 (the worker dumps its stacks and both go on) and HUP (a stop) (#1224).
 - **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
   gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
@@ -968,7 +997,7 @@ measured (published figures disagree).
   no search. One name in Open WebUI whatever the mode — the mode's model answers (`chat_large` in query mode,
   `chat_small` in embed mode) through Louise's own client, so its memory management; the client's messages and
   sampling as sent (none: the model file's own, not a search's 0.3); the answer's `model` names who answered.
-  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py. Then, the same
+  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/ask/plain_chat.py. Then, the same
   day: the request's log connection shared across threads (#1230, its line was refused live); a cap is
   `finish_reason` "length" with nothing added to the text (#1231, Open WebUI's titles); NATIVE FUNCTION CALLING
   (operator "B"): the client's `tools` as sent, the calls back as OpenAI's `tool_calls`, streamed as the
@@ -990,7 +1019,7 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
-- **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z
+- **AN IDLE EMBED PRODUCER SAYS WHY** (app/node/worker.py `_say_idle`, app/engines/run_check.py `why_not`). After the 20:29Z
   restart every producer slept at "no work" for 9+ minutes, the card at 6 W and Met's documents ready, and no line
   said which refusal held them. Four of `run_check.embed_allowed`'s refusals log nothing, by design, since they
   repeat every round: retired, a look of this collection still running, another look holding the model's lock,
@@ -1021,7 +1050,7 @@ measured (published figures disagree).
     +2 % overall.
 - **LOUISE-CHAT THINKS AT ITS CARD'S LEVEL** (2026-12-06; operator: "Fix also the reasoning of the louise chat through
   openwebui, and set the reasoning level to the recommended one for 'chat'"). Open WebUI's `louise-chat` ran with the
-  file's thinking off and dropped any `reasoning_effort`. Now app/plain_chat.py `THINKING` gives Qwen4-35B-A3B its
+  file's thinking off and dropped any `reasoning_effort`. Now app/ask/plain_chat.py `THINKING` gives Qwen4-35B-A3B its
   card's "high: for common tasks (default)" and the card's thinking sampling for unsent values. Open WebUI's Reasoning
   Effort wins (xhigh/high/low/off; medium→high, minimal→low, none→off; another word is a 400). The level reaches LocalAI
   as request `metadata`, which goes over the file's `reasoning.disable`. The reasoning comes back as
@@ -1073,7 +1102,7 @@ measured (published figures disagree).
   34.7M rows in 512 partitions: the base was built at ~100k rows, and every delta since assigned its rows to those
   centroids (partitions of up to 1.4M rows). Lance merges the NEWEST k segments, never the base, so our merge of every
   delta past the cap rewrote every row since the base each time (~9 GB at 05:03 and 06:34). Fixed in code
-  (app/index_segments.py): deltas merge by size tiers (Bentley–Saxe; simulated 149.5M rows written for 34.5M added,
+  (app/store/index_segments.py): deltas merge by size tiers (Bentley–Saxe; simulated 149.5M rows written for 34.5M added,
   against 425M), the base is retrained once its deltas outnumber it, or where it has under half the partitions its
   table asks for, each over Lance's 8,192 rows (gutenberg: 452 for 10.5M rows, folded into before deltas existed), the
   k-means sample held under 4 GiB. WIKIDATA REBUILT BY HAND (the operator's "A"; München, own container, 10 CPUs):
@@ -1087,7 +1116,7 @@ measured (published figures disagree).
 - **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
   high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
   forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
-  `app/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
+  `app/engines/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
@@ -1156,7 +1185,7 @@ measured (published figures disagree).
 - **A COLLECTION CAN BE HIDDEN FROM READERS WHO ARE NOT ADMINS (operator: "collections whose embedding is in
   progress and still too low to produce results … Same for annotations").** `hidden = true` in its file
   (07 §7.8): it runs as any other, and to a user, the depositor or a guest it does not exist — not listed,
-  searched, read, nor its claims consulted. The viewer is a ContextVar the gate sets (app/viewing.py),
+  searched, read, nor its claims consulted. The viewer is a ContextVar the gate sets (app/ask/viewing.py),
   fail-closed in the web process. Closed on the way: the graph walk, facets, figures and the Ask chips did
   not apply 07 §7.4's deposit rule. docs/notes/collection-hide.md.
 - **A RE-CREATION KEEPS ITS ANNOTATIONS FAMILY** (case F records its predecessor beside it, read by
@@ -1193,7 +1222,7 @@ measured (published figures disagree).
   hold/seed.py and sister-shared-index.md. The sister's room check counts the seed's bytes. A method's claims are moved. Symbolic links are allowed. Not changed: the engine's voice-profile leases
   (deploy/localai patches 0010/0019, hard links made by the engine's Go code: Tensor's), and the hard
   links already on the node, which `find -links +1` lists (the app makes none from now on).
-  docs/07 §7.8, app/file_copy.py.
+  docs/07 §7.8, app/format/file_copy.py.
   Also: a read never makes an empty index the manifest marks populated (a marked `mul` document
   marks every group it can be in; a write makes it, a delete makes none); a copy dereferences
   symbolic links (`cp -L`); a forget whose heir's lock is held names `louise node pause <heir>`;
@@ -1336,7 +1365,7 @@ measured (published figures disagree).
   once the claim goes stale after 300s"), logged it as an ERROR, and nothing re-ran it — EUR-Lex5.next's
   fetch stood still until a hand toggle of `acquire_enabled`; `node pause` / `node resume
   EUR-Lex5.next` in between asked no fetch either (the gap, München: 1 h 48 min without a fetch). FIXED
-  (app/acquire/claim.py, app/worker.py): a claim names the BOOT it was made in (`boot_id`, the same in
+  (app/acquire/claim.py, app/node/worker.py): a claim names the BOOT it was made in (`boot_id`, the same in
   every container of the host) and one of another boot is dead whatever its age; a refusal is a deferral
   (warn, "asked again in N s") and, when that time comes, the claim is READ first — while its holder
   renews it nothing is asked, once it is not held ONE discovery (re-armed blindly, a `hold records fetch`
@@ -1495,7 +1524,7 @@ measured (published figures disagree).
   `acquire_enabled = false` was read where a fetch starts and nowhere else: EUR-Lex5.next's background
   fetch went on asking Cellar 4 min 45 s after the worker logged "config changed", 164 more files, until
   `node pause` aborted it — with a newer bulk dump unused (the bulk-first rule). The worker now publishes
-  the switch to the fetch in flight (`worker._acquire_off_event`, set by `_apply_acquire_switch` when the
+  the switch to the fetch in flight (`worker_shared._acquire_off_event`, set by `_apply_acquire_switch` when the
   file turns it off): the corpus fetch and the archive fetch end at their next unit, as a pause and a
   freeze end them; turned on again while the stopped fetch unwinds, it is asked again by the pause's own
   re-arm, not six hours later. And the key, documented and settable since 11-25, was still called "not a
@@ -1730,7 +1759,7 @@ measured (published figures disagree).
   keeper in the worker's. It never showed before because the encoders had always been loaded hours earlier
   (a model that stayed over ten minutes starts the count again); tonight they were ten minutes old, loaded
   at the switch. FIXED: `model_load.unload` and `park` — the two calls every unload of Louise's goes through
-  — note the model in `state/model-unloads.json` (app/own_unloads.py: the pin record's way, a locked file
+  — note the model in `state/model-unloads.json` (app/engines/own_unloads.py: the pin record's way, a locked file
   replaced whole, pruned after an hour), and `_due` asks it before it counts an eviction: Louise's own
   doing is no strike and no penalty, and the model is due at once. The mode-switch fix below relies on the
   same record (its first cut cleared the keeper's track by hand; one mechanism now). NOT known yet: who
@@ -1995,7 +2024,7 @@ measured (published figures disagree).
   patch") stands in embed and custom mode; in query mode the two things it waited for are there — the day's
   measurement (about 45 GiB of models on 32, 13–15 GiB in gtt, the 35B at phase-0 speed, a page-in 0.2–0.3 s,
   no backend lost) and engine 619655e5833b's 0028 (a context the card cannot hold is refused and asked
-  again). LOCALAI'S MEMORY RECLAIMER FOLLOWS THE RULE IN FORCE (`app/localai_reclaimer.py`,
+  again). LOCALAI'S MEMORY RECLAIMER FOLLOWS THE RULE IN FORCE (`app/engines/localai_reclaimer.py`,
   `resident._reclaimer_follows`): München read it ON in query mode (threshold 0.98), and it had evicted
   medcpt-article-ov a minute after the switch. It was the deploy's alone to set, from the node-wide key; the
   keeper's beat now holds it OFF where idle models are paged — query mode, or `make_room = "page"` — and ON
@@ -2005,7 +2034,7 @@ measured (published figures disagree).
   nothing of it but that key is kept, said or put in an error (invariant 8; tested with a sentinel).
   Under this rule the earlier question (may the large chat model give way in query mode) is answered too:
   nothing is unloaded there while the host has memory. Parking (#48) remains the controlled form of it.
-  (2) A STAGE WITH NO PROGRESS FOR THIRTY MINUTES IS REPORTED, NEVER PAUSED (`app/stage_progress.py`): the
+  (2) A STAGE WITH NO PROGRESS FOR THIRTY MINUTES IS REPORTED, NEVER PAUSED (`app/node/stage_progress.py`): the
   monitor's pause is not taken into the worker.
 
 - **THE KEEPER COUNTED THE LARGE CHAT MODEL AT 13,275 MiB OF ITS 21,449 — a reading taken with a slice of it
@@ -2108,7 +2137,7 @@ measured (published figures disagree).
   tokenizer threads (three units at 70, 85 and 86 s; Legal's profile), so a 136 MB unit has 288 s for some 90.
   Nothing is built; revisit only if a large fts part is ever let go for time.
 
-- **A stage that makes no progress says so by itself (`app/stage_progress.py`; the lessons, row G3 — the
+- **A stage that makes no progress says so by itself (`app/node/stage_progress.py`; the lessons, row G3 — the
   monitor's "hang" and "done not rising").** The worker's step executor notes each step (when it started, on
   which document, whether it ended with a commit: two dictionary writes a step), and a watcher thread says,
   after thirty minutes — the Library's own bound for "no progress" — either "fts has been in ONE step for 47
@@ -2173,7 +2202,7 @@ measured (published figures disagree).
   a node stage now; and a search replaced by a second press took 9 s to stop (its next checkpoint, inside
   the rerank) — what the Abort button will also wait for.
 
-- **The slice-scope pass runs ALONE where the stages wait for it (`worker.PASS_ONLY`; scheduling.md pitfall
+- **The slice-scope pass runs ALONE where the stages wait for it (`worker_acquire.PASS_ONLY`; scheduling.md pitfall
   27; the Legal session's finding).** EUR-Lex5.next's release reset the pass to row 0 of 1,025,283 and the
   stages' wait asked — as the morning's fix had built it — for a scan: 627,868 released rows stood eighteen
   minutes behind a corpus walk with nothing to find, for a pass of fourteen seconds. The wait now asks for
@@ -2218,7 +2247,7 @@ measured (published figures disagree).
 - **Two log lines ran together** at that start ("embedding goes on: …" of NeuRIS and of wikidata, no
   newline between): `print(text, flush=True)` writes the text and its newline as two writes, and two
   threads logging in the same instant interleave them. Now the worker's stdout itself writes whole lines
-  (`app/log_lines.py`, installed at the worker's start): what a thread writes is kept until its line is
+  (`app/format/log_lines.py`, installed at the worker's start): what a thread writes is kept until its line is
   complete and goes out in one write — every print, whoever makes it — and `db.log_event` and the node
   lines write theirs in one write besides (`db.say_line`), for the processes that do not install it.
 - **TWO LARGE LANES, and a batch puts at most a lane's worth of large units (`parallel.LARGE_LANES`,
@@ -2241,7 +2270,7 @@ measured (published figures disagree).
   and at the load it fails the load instead of serving unchecked. Measured on a CPU build, 12 of 12; the
   card row is München's at the swap. `792f050e318e` is built and will not be swapped.
 - **A collection's embedding waits for the keeper's preload after a start (`resident.holds_embedding`,
-  `worker._preload_holds`; scheduling.md pitfall 25).** The cause of the morning's forty minutes (the entry on
+  `worker_publish._preload_holds`; scheduling.md pitfall 25).** The cause of the morning's forty minutes (the entry on
   the canary count, below): the worker's embed producer started three seconds after the worker and the keeper
   began loading thirteen models five seconds later; a context created beside those loads, on a card with
   1.5 GiB free, failed its canary, and the gate could not load its own copy until the card had room. Now a
@@ -2286,7 +2315,7 @@ measured (published figures disagree).
   ~2.8 GiB of RSS, the cgroup at 16.8 of 24.6 GiB with one in flight) and a batch that does not hold the
   collection's other stages behind several large units — 10:08–10:25Z averaged ~100 documents and ~118 rdf a
   minute, in bursts of thousands between waits of many minutes.
-- **A BATCH IN FLIGHT SAYS ON WHAT (`app/pool_progress.py`; München, 2026-11-25 09:57Z).** EUR-Lex5.next's
+- **A BATCH IN FLIGHT SAYS ON WHAT (`app/engines/pool_progress.py`; München, 2026-11-25 09:57Z).** EUR-Lex5.next's
   pipeline sat in its fts stage for nine minutes and more on ONE 136 MB act (bg 32018R0688; hr, et, fi, sl of
   the same act queued at ~100 MB each): one pool child at 98 % of a core in `chunk_legal_article`, ten idle,
   rdf (134,618 pending) behind it, the scheduler's line "0% in 9 turns" — and no line saying a batch was in
@@ -2327,7 +2356,7 @@ measured (published figures disagree).
     (`memory_yield.watch`).
 - **An admin's questions are traced for timing and quality (operator, 2026-11-26: "Log admin only queries with
   timestamps ... which models are loaded, system and gpu memory usage, cpu load, load/unload/parking of the
-  models, together with query and results"; `app/query_trace.py`).** One JSON line per Ask search or answer job
+  models, together with query and results"; `app/ask/query_trace.py`).** One JSON line per Ask search or answer job
   of an admin in `state/query-traces/<UTC day>.jsonl` (30 days kept), joined by `search_id`: the start and end,
   marks (`search_done`, `first_word`, `last_word`, `cut`, `error`) in ms, the search's own timings, the node
   sampled every second (CPU busy %, load average, RAM and swap, each card's VRAM and its processes; the models
@@ -2399,7 +2428,7 @@ measured (published figures disagree).
   route's log line says how many were cut and the first reason. `tests/test_translation_cut.py`. NOT known:
   how many cut translations the node's cache holds from before — it is in the web process's memory only, so a
   restart of the web (every deploy) empties it.
-- **The check a collection's author runs: `louise hold check <collection> --build` (`app/build_check.py`;
+- **The check a collection's author runs: `louise hold check <collection> --build` (`app/hold/build_check.py`;
   operator: "a consistency check shall be available also for whom is willing to create a compliant
   collection").** The BUILD's checks, beside the plan's of 03 §3.2 and apart from them: about how the collection
   was made on this node, read from its manifest, read-only, in no Codex and never attested. Built: `units` (no
@@ -2409,7 +2438,7 @@ measured (published figures disagree).
   test and bulk ledger. Design, the choice put to the operator and the list: `compliance-check.md`. NOT RUN on
   the node's collections yet: the first run there is the reading (Wikipedia's redirects are indexed with no
   chunk today).
-- **A collection yields to the worker's memory by itself (`app/memory_yield.py`; the lessons, row A4).** The
+- **A collection yields to the worker's memory by itself (`app/engines/memory_yield.py`; the lessons, row A4).** The
   rule München's monitor held — pause the heavy collection over 21,500 MiB of the worker cgroup's anonymous
   memory, resume under 18,000 — is the worker's own: over 87.5 % of its limit the collection holding the most of
   the parse pool yields (its thread stands down after its unit), the next after two minutes still over, all go on
@@ -2449,7 +2478,7 @@ measured (published figures disagree).
   voice of a reader who is not an admin is chosen by that same language. NOT measured: an accent is heard, not
   counted — the check is the operator's ear after the deploy (an English answer with the page on Italian).
   With it, München's change: the steps of a synthesis are a number field on the System page (4 to 64).
-- **A voice's encoding is made before a reader waits for it (`app/voice_ping.py`; operator, in the Tensor
+- **A voice's encoding is made before a reader waits for it (`app/ask/voice_ping.py`; operator, in the Tensor
   session: "The only voice ping purpose is to do the re-encode for voices without it cached to avoid the extra
   delay upon the first usage").** The port keeps a clip's encoding beside the clip, bound to the clip and the
   engine's build; without one a voice's first sentence pays 0.8 s (an 11 s clip) to 3.2 s (the synthetic voices;
@@ -2466,7 +2495,7 @@ measured (published figures disagree).
   again until the command line is there (≤ 2 s).
 - **The cold Speed row** (first word 58.7 s; rerank 23.3 s for six lists is not a load and is NOT explained yet):
   ask-card-workflow.md.
-- **The node has two MODES OF USE, embed and chat (operator, 2026-11-25; `app/node_mode.py`, 07 §7.3 `node
+- **The node has two MODES OF USE, embed and chat (operator, 2026-11-25; `app/store/node_mode.py`, 07 §7.3 `node
   mode`, §7.8 `[modes]`).** One switch moves the three things that differ: the chat model (`[models]
   chat_small` in embed mode, `chat_large` in chat mode — the one `chat` setting became two and is still what
   each reads when unset), the run mode (embed: everything; chat: `[modes] chat_run`, download/seeding, seeding
@@ -2707,7 +2736,7 @@ measured (published figures disagree).
   kept, at most 100 ms, never under 5 ms; a clip with 100 ms of its own silence is the same bytes. MEASURED on a CPU build: the
   patch's test 14 of 14; three sentences, each WAV the fixed post-processing of its raw audio sample for sample, the one ending in
   speech faded over 5 ms instead of 100. Candidate `engine-fade.series` = the live series + 0030, `aea955022a8f`: its build and gates are
-  the operator's word. The kept clips are now keyed on the engine too (app/speech.py), so the swap serves no old clip. Open: (b)
+  the operator's word. The kept clips are now keyed on the engine too (app/ask/speech.py), so the swap serves no old clip. Open: (b)
   whether the model's own length cuts words — the probe is the raw audio dumped with `MTMD_DEBUG_OMNIVOICE` on a copy.
 - **THE UPSTREAM DEFECTS SINCE B14 ARE WRITTEN OUT TO BE FILED (2026-11-26; the operator: "Write the defects for filing"):**
   [upstream-reports/mudler-localai.md](upstream-reports/mudler-localai.md) — B21 (a stream that fails after its first chunk ends
@@ -2828,7 +2857,7 @@ measured (published figures disagree).
   Kraft." holds one of them. No language, so the first voice named. The lists are some seventy words a
   language now, a word common to several counts a share for each, and a language is named only with a lead
   over the next; too short to tell is still None, and the answer the sentence is part of says. lingua-py is
-  the named standard and a new dependency: the operator's word first (app/speech.py).
+  the named standard and a new dependency: the operator's word first (app/ask/speech.py).
 - **Measured on a busy node, published, withdrawn, taken again.** The first load timings for the parking
   note were taken with the worker paused and nothing else (operator: "Your measurements are garbage");
   measuring.md §10 had asked for an unloaded system since 11-03. The retake (node paused 28 minutes, the
@@ -2981,7 +3010,7 @@ measured (published figures disagree).
   experts in host RAM, the hottest cached on the card: the 35B would hold ≈ 9 GiB with a 4 GiB cache instead of
   21.6 (E), the first arrangement in which the wanted set fits with MADLAD; SYCL unreported, to measure on the B70;
   llama-server's **router mode** with `--models-memory-margin` (measured min/max per model, LRU unload with a fit
-  check) — the standard form of LocalAI's reclaimer + app/resident.py, written down, not adopted; `--fit` (on by
+  check) — the standard form of LocalAI's reclaimer + app/engines/resident.py, written down, not adopted; `--fit` (on by
   default: a model without `-c` takes the largest context that fits); `GGML_OP_OFFLOAD_MIN_BATCH`, which makes
   partial offload's GPU/CPU path independent of the batch size and so measurable under invariant 12.
   [idle-context-brief.md](idle-context-brief.md) §6, [model-set-summary.md](model-set-summary.md).
@@ -2996,7 +3025,7 @@ measured (published figures disagree).
 ### 2026-11-21
 
 - **The worker and the web keep a log file — BUILT, not deployed** (O1 of
-  [eurlex-review-2026-11-21.md](eurlex-review-2026-11-21.md); app/log_file.py). Docker's log dies with
+  [eurlex-review-2026-11-21.md](eurlex-review-2026-11-21.md); app/store/log_file.py). Docker's log dies with
   each container: every deploy and the 01:56Z kernel panic erased the evidence of 11-19/20. Every line
   still goes to the container's log, and also to `/data/logs/worker.log` and `/data/logs/web.log`
   (`$LOG_DIR` names another directory; `config.log_dir()`), each line behind its UTC date and time.
@@ -3221,13 +3250,13 @@ measured (published figures disagree).
 
 - **The answer fits the chat model's context; a refused chat says why** (München, 2026-11-16: "Scandali
   nei diari di Sanuto" asked 17,455 tokens of a 16,384 context; the reader saw a bare 400). The prompt is
-  sized before the call (app/api.py `_fit_answer`: passages dropped from the end, then prior turns, at
+  sized before the call (app/surfaces/api.py `_fit_answer`: passages dropped from the end, then prior turns, at
   llm.CHARS_PER_TOKEN 3.0), and where the server still counts it over, asked again smaller at THIS
   prompt's own rate (`_refit`, up to 3 tries, before any word goes out; Sanuto ran ~1.6 chars a token).
   The reader still sees every source; each says whether the answer read it (`read`, a "not read by the
   answer" badge on the page and in the PDF). Every chat call raises `llm.ChatRefused` with the server's
   reason (≤ 300 chars), `ContextExceeded` with its two counts. One set of context numbers for the answer
-  path and the MCP loop (app/llm.py). Web deploy on the operator's word.
+  path and the MCP loop (app/engines/llm.py). Web deploy on the operator's word.
 - **VEGA/2: one runner call per embedding request — BUILT, not deployed** (operator: "W";
   docs/notes/vega-batch.md). One tagged input carries a request's items, each a VEGA/1 object. The
   wrapper embeds the items one by one on parallel:1, so the bytes are VEGA/1's, then delivers all their
@@ -3366,7 +3395,7 @@ measured (published figures disagree).
 - **Two caches — BUILT, not deployed** (operator: "For very fast caching (like embedding) use ssd5, for
   bulk caching use ssd3", then "You need 2 caches, one for fast mmap operations (like vectors caching)
   and one for things like files caching (a decompressed corpus archive to be parsed)").
-  `LOUISE_FILES_CACHE_DIR` holds the kinds app/derived.py names `FILES` (pubmed's, wikidata's, legi's and
+  `LOUISE_FILES_CACHE_DIR` holds the kinds app/store/derived.py names `FILES` (pubmed's, wikidata's, legi's and
   page-props' packs); everything read at random or memory-mapped stays under `LOUISE_CACHE_DIR`.
   Wikidata's label table is its own fast kind, carried there once by the pack's writer (SQLite backup,
   old copy removed; readers defer meanwhile). Deploy: `cache_areas`, an ssd3 dataset (`cache/` at
@@ -3409,7 +3438,7 @@ measured (published figures disagree).
 - **A collection's shown name is apart from its folders — BUILT, not deployed** (operator: "the name tag shall be
   independent from the folders naming … I shall be able to rename the 'gui' tag without affecting the whole
   structure"; sisters "univoque (post fix?)"; "chunking may differ"). Every page shows one name
-  (`app/display_names.py`), in this order:
+  (`app/store/display_names.py`), in this order:
   - the collection file's `title`;
   - else the Codex's title up to " — ";
   - else the key.
@@ -3520,7 +3549,7 @@ measured (published figures disagree).
     texts on this load; `--remeasure` gates again. NeuRIS's `new` (09:26–09:54Z) had measured for 27 minutes on
     the shared Nemotron load, reloading it three times, a run normattiva-nemo's statement covered.
   - #575, the check is shown on the cards: running, waiting, or beside.
-  - Branch gate-twin, `app/gate_twin.py`: `<model>--gate` is the model's LocalAI config under another name, made through
+  - Branch gate-twin, `app/engines/gate_twin.py`: `<model>--gate` is the model's LocalAI config under another name, made through
     `GET /api/models/config-json` and `POST /models/import`. It states the same run, measured on the node by München.
     The gate measures on it and stops it after; for Nemotron f16 that gives back 2,390 MiB. Nobody stands aside, and the
     per-model look lock no longer turns anyone away.
@@ -3570,7 +3599,7 @@ measured (published figures disagree).
   `optimize_indices` (a delta, a merge of deltas) and `compact_files` keep the vector-index files they read open for
   the life of the process. That happens through the shared Session or a fresh one, with the dataset dropped and
   collected. The prune then deletes the files merged away. The scalar refresh does not leak. Fixed:
-  - these calls run in a single-use SPAWNED child that ends with them (app/lance_child.py; the standard is
+  - these calls run in a single-use SPAWNED child that ends with them (app/store/lance_child.py; the standard is
     process-per-task isolation, `maxtasksperchild`'s reason for being);
   - refresh, compaction, materialize_deletions and purge_deleted go through it;
   - a child that cannot start runs the call here, and a killed child is a deferral;
@@ -3604,10 +3633,10 @@ measured (published figures disagree).
   session, 11-11). The worker held its soft limit of 1024 open files (hard 524288) twice, at 12:51:26Z (29 lines) and
   12:57:51Z (13), and normattiva:5853072486171192420 was written "embed: RuntimeError: lance error: … Too many open
   files (os error 24)", which took it out of every selection. Two defects, both fixed:
-  - **Exhaustion is the node's, never the document's** (CLAUDE.md "Deferral is not failure"): `worker.resources_exhausted`
+  - **Exhaustion is the node's, never the document's** (CLAUDE.md "Deferral is not failure"): `worker_deferrals.resources_exhausted`
     (EMFILE, ENFILE, ENOSPC, EDQUOT, or Lance's "os error 24/23/28/122", down the cause chain) is a transient failure
     in both embed paths and every stage. The deferral is logged at most once a minute WITH A CENSUS of what holds the
-    files, by kind (`app/fdlimit.py census`: lance, sqlite, -wal, -shm, text-index, socket, pipe), so the next time names
+    files, by kind (`app/format/fdlimit.py census`: lance, sqlite, -wal, -shm, text-index, socket, pipe), so the next time names
     its holder. Memory is left out: a document too large to embed would defer for ever.
   - **The soft limit raised to the hard one at every start** (worker, web, every command; `fdlimit.raise_soft`) — the
     standard for a program that does not use `select()` (systemd's guidance; Go's runtime since 1.19). In-process, so
@@ -3779,7 +3808,7 @@ measured (published figures disagree).
   dates a keep on its own clock and cannot see the way from the engine's answer to the client and back; on the node
   that way outlasted a keep of 20 ms one time in three (8 creations in 13 back-to-back requests, 67 in 200), every
   interval judged clean. Now the worker's beat reads the VeGa wrapper's count of each model's run every 30 s
-  (`worker._read_engine_counts`, `run_check.engine_counts`, one bounded read) and `Keeps.observe` sets the contexts the
+  (`worker_publish._read_engine_counts`, `run_check.engine_counts`, one bounded read) and `Keeps.observe` sets the contexts the
   engine CREATED against those RAGE expected (a stream's first, an expiry it judged, the gate's own): more, by 2 and by
   a tenth of the requests sent, and no keep of that model goes under twice the smallest keep that was sending — a floor
   of the model's path, which does not decay. The same reading replaces the assumed creation time (100 ms) by the
@@ -3796,7 +3825,7 @@ measured (published figures disagree).
   `context_canary:true` or `:false` (a default is in nobody's statement). THE RECORD the confidence is read from: `canary_failed` beside `created` per run (`GET /vega/keeps`, told at
   once, logged by VeGa), and per model since the worker started in the scheduler's lines (`contexts (since start) — …:
   N created by the engine and used; 0 discarded for not reproducing its canary`), a discarded context logged as an
-  ERROR. Staged P11 regenerated (llama.cpp + LocalAI); wrapper, VeGa's service, `app/rage/keep.py`, `app/worker.py`.
+  ERROR. Staged P11 regenerated (llama.cpp + LocalAI); wrapper, VeGa's service, `app/rage/keep.py`, `app/node/worker.py`.
   CPU: llama.cpp 20 tests, the nine existing suites as the untouched baseline (83 pass, the same 46 fail), `grpc-server`
   over gRPC 30 checks, `git am` of the patch = the tested tree. NOT measured: the canary's cost on the card (one pass
   of at most 64 tokens per creation, inside `created_ms`). (A canary failure did not yet send the run back to the gate
@@ -3844,7 +3873,7 @@ measured (published figures disagree).
   sisters' shared text index (#490, #494). OPEN: the operator's first try in the car → the `voice: microphone` line.
 - **The reader chooses the voice** (operator, 11-11: a configuration tab to choose the voice): Ask › Settings › voice,
   the node's recorded voices by name, kept in the browser; none chosen, the node's own; a voice no longer held
-  falls back to the node's (app/voice.py `voices`, app/speech.py `held_profile`). Merged, not deployed (web).
+  falls back to the node's (app/ask/voice.py `voices`, app/ask/speech.py `held_profile`). Merged, not deployed (web).
   KEPT WITH THE ACCOUNT (operator, 11-11: "Shall a user account can choose it?"): a signed-in user's choice is
   `voice` in users.toml (`POST /ask/voice`; operator: `louise user voice`), heard by every browser and client of
   the account — a request naming no voice is read in it; without an account the browser keeps it.
@@ -4045,7 +4074,7 @@ measured (published figures disagree).
     2 min. 42 of the 65 threads each decoded the SAME part's records on a
     `_part_hashes_cache` miss, before the part's `share/part-uids` file
     existed (wikipedia's and wikidata's first run).
-  - #421 put the per-part builds on one flight each (app/single_flight.py,
+  - #421 put the per-part builds on one flight each (app/format/single_flight.py,
     Go's singleflight): the part hashes, the part view, the bundle map and
     the bundle vectors. It also streams the part decode.
   - On 0975944: 5 min with pubmed paused, main RSS 1,349–1,658 MiB; 30 min
@@ -4063,7 +4092,7 @@ measured (published figures disagree).
 
 ### 2026-11-08: the resident set preloaded within a measured budget — defect found and fixed
 
-- **The defect (the node, 03:25):** app/resident.py (#399) preloaded EVERY
+- **The defect (the node, 03:25):** app/engines/resident.py (#399) preloaded EVERY
   model of the set. With every collection on on-demand that was 11 models,
   28.3–28.5 GB resident on the 32.7 GB B70; the compute buffers then took
   the card past the reclaimer's line (0.95 ≈ 31.0 GB): "Memory usage
@@ -4109,7 +4138,7 @@ measured (published figures disagree).
   Ollama's scheduler reserving per-model VRAM before a load
   (server/sched.go). LocalAI's own eviction would need an upstream change:
   a priority per model, eviction by priority before recency, a load
-  admitted by its expected size (app/resident.py).
+  admitted by its expected size (app/engines/resident.py).
 ### 2026-11-08: the Library shows a frozen collection and unfreezes it (collection-freeze.md §11)
 
 - A *frozen* badge on the card, since when and by whom under Details
@@ -4129,13 +4158,13 @@ measured (published figures disagree).
   deploy/vega/stage/localai_settings.py. With everything resident the B70
   holds 30,267 of 32,656 MiB (92.7 %; host RAM peak 41.6 of 63.4 GB;
   München, 2026-11-07), under the line.
-- **Built:** app/resident.py. The worker's `resident` thread preloads the
+- **Built:** app/engines/resident.py. The worker's `resident` thread preloads the
   chat, translation (MADLAD) and reranking models, the document and query
   encoders of every served collection on on-demand, all or p2p (not `off`,
   not refused, not paused), and the `[speech]` models: each minute, a model
   of the set not loaded is loaded through its caller's own bounded warm,
   one at a time. A switch to `off` drops a collection's encoders from the
-  set at once (`worker._release_embedder`), unloading nothing. Paused or
+  set at once (`worker_publish._release_embedder`), unloading nothing. Paused or
   seed-only (node or profile) preloads nothing; acquire-only and the quiet
   windows preload (a profile never limits a query).
 - **Preloaded, not pinned: the reclaimer evicts the least-recently-used
@@ -4144,7 +4173,7 @@ measured (published figures disagree).
   v4.12.1), so pinning the set — the first build of this entry, d487f80 —
   left space claimed nothing to evict: the operator's 35B for an
   evaluation, or a corpus encoder's load peak, would have failed. Corrected
-  before merge; app/model_pins.py is as it was (an embed batch pins its
+  before merge; app/engines/model_pins.py is as it was (an embed batch pins its
   encoder while it runs, 2026-10-23).
 - **No thrash against the reclaimer:** a model is loaded only if its last
   known size (`/system` `size_vram`, remembered per model; never seen:
@@ -4164,7 +4193,7 @@ measured (published figures disagree).
   show` prints them, the mode, and each model's roles, collections, loaded
   state, last known size and pin holders (07 §7.3, §7.8). The standard
   alternative, LocalAI's `LOAD_TO_MEMORY`, is written down in
-  app/resident.py.
+  app/engines/resident.py.
 - **What decides the trial:** (1) first-question latency after an idle pause
   (≥ 5 min), against ~6 s for the chat model and a query encoder's load
   before; (2) reclaimer evictions per hour (LocalAI's "Memory reclaimer
@@ -4198,10 +4227,10 @@ measured (published figures disagree).
   stop). `POST /v1/audio/transcriptions` relays OpenAI's shape; with a VAD
   model, LocalAI's `/v1/vad` trims the clip to its speech and an all-silent
   clip is answered empty without the STT model (`Louise-VAD` says which).
-  Models pinned while used, released 120 s after (app/transcribe.py,
+  Models pinned while used, released 120 s after (app/ask/transcribe.py,
   app/static/voice.js, 07 §7.4 "Speech").
 - **The models are the node's:** `[speech]` in platform.toml, one
-  resolution (app/voice.py), `louise node speech show|set`; the TTS takes
+  resolution (app/ask/voice.py), `louise node speech show|set`; the TTS takes
   `tts_model`/`tts_voice` when a request names none. Unset: no button.
 - **München, to switch it on** once the models are chosen on the B70:
   `louise node speech set --stt <model> --vad <model> --tts <model>`, then
@@ -4215,7 +4244,7 @@ measured (published figures disagree).
   frozen for more than 2 hours, put all the developments on hold and resume
   the last working state before freezing". No agent sees its usage limit.
 - **Built**: `louise node checkpoint save|beat|status|restore|close|watch`
-  (app/working_state.py; 07 §7.3): the mode, the collections' own pauses and
+  (app/node/working_state.py; 07 §7.3): the mode, the collections' own pauses and
   each one's embed as its file states it, recorded with the host's dev units
   in `state/working-state.json`; no beat for 2 h and `watch` restores them
   through `set_worker_state`, `set_paused` and `effective_config.set_and_apply`
@@ -4225,7 +4254,7 @@ measured (published figures disagree).
 - **Steps inside the container** (München: "stopping the systemd unit does
   NOT stop a docker exec'd fetch"): `checkpoint run -- <command…>` and `beat
   --dev-pid` record the process (pid, command line, start time, pid
-  namespace; app/dev_processes.py); the restore SIGTERMs each still the
+  namespace; app/node/dev_processes.py); the restore SIGTERMs each still the
   same process, waits at most 300 s, SIGKILLs what is left, each said,
   before any state changes. `run` does not beat.
 - **München, to do**: install it (deploy/watchdog/README.md); both agents
@@ -4239,7 +4268,7 @@ measured (published figures disagree).
   BUILT — `new`'s case A, case F's `<name>.next` — is written on ssd3 and
   moves to ssd4 when it takes over. For the Nemotron re-embeds of gutenberg
   and wikipedia (~710 GiB at 2,048 dims, beyond ssd4's 604 GB free).
-- **Built** (app/vector_place.py): `<name>/lance` a link into
+- **Built** (app/store/vector_place.py): `<name>/lance` a link into
   `<LOUISE_BUILD_DIR>/lance/<name>`, placed by `new` before the file exists;
   the carry copies through it; case F's swap moves it to ssd4 after the
   operator's forget; `hold vectors move <c> --to hot|build [--apply]`
@@ -4324,13 +4353,13 @@ measured (published figures disagree).
   (`DISCOVER_INTERVAL_MIN`, 360 min). `_sync_collections` now asks for a
   plain scan when `embed_slices` or `embed_select` changes: one per edit.
 
-### 2026-11-07: one status — `app/status.py`
+### 2026-11-07: one status — `app/hold/status.py`
 
 - **The operator**: "The interface with which a model status is queried
   must me common, as the fetching, parsing, indexing and embedding". The
   card's code was common; its numbers and reasons were computed three
   times (web.py's scan, health.py's bounded counts and reasons, api.py's
-  own SQL) plus `node_state.embedding_blockers`. `app/status.py` is now the
+  own SQL) plus `node_state.embedding_blockers`. `app/hold/status.py` is now the
   one definition (docs/07 §7.3, "One status"); `tests/test_one_status.py`
   renders the card, `node show`, `node health`, `/api/status` and `hold
   collection show` over one manifest — 11 of its 12 tests fail on 960bb09.
@@ -4651,7 +4680,7 @@ The research is in [`legal-embedders-fr-de-eu.md`](legal-embedders-fr-de-eu.md):
 - reads the BEIR layout;
 - has suites for BSARD, Syntec, LegalQuAD, GerDaLIRSmall, GDPR, and
   EUR-Lex-Sum and LEMUR in every EU language;
-- measures BM25 through `app/fts.py` itself, and the hybrid through
+- measures BM25 through `app/store/fts.py` itself, and the hybrid through
   `retrieval._merge_rrf`.
 
 **An encoder is chosen on its hybrid MRR@10.** The origin probes are
@@ -4776,7 +4805,7 @@ its request (`cancel.while_connected`; 12:05Z that day: "/ask/query: the
 caller left after 43.8 s; the search is cancelled"), so a dropped
 connection, a sleeping phone or a reload lost the question. Now the page
 starts the search and the answer as jobs in the web process
-(app/relay.py; `POST /ask/relay`) and listens to them as Server-Sent
+(app/ask/relay.py; `POST /ask/relay`) and listens to them as Server-Sent
 Events (`GET /ask/relay/<id>/events`): the browser's EventSource
 reconnects by itself and names the last event it saw (`Last-Event-ID`,
 the standard's own resume), a reload finds the question again
@@ -4925,7 +4954,7 @@ start (36 turns, 1 unit, 1,067 s = one unit in 36 turns; the line now says
 "since start"). The one unit is the facets/edges/content-hash pass of
 `_maintain_ask_indexes` for pubmed's unchanged snapshot 2026-08 — three
 streamed passes over 40M rows, 16.5 min — run after EVERY WORKER START, because
-the "indexed for snapshot X" marker was `worker._ask_indexed`, an in-memory
+the "indexed for snapshot X" marker was `worker_maintain._ask_indexed`, an in-memory
 dict; today's three deploys cost three passes (09:30, 10:20 and the night's).
 And `_fill_content_hashes` loaded every record hash of the snapshot (40M) into
 memory before checking whether any row lacked one. Fix: a durable marker
@@ -5041,7 +5070,7 @@ build held — operator 09:51, "MADLAD only", until lifted). The fault was the
 client's: `translate.shape()` took the GGUF server for the torch backend
 because LocalAI's `/v1/tokenize` splits `<2en>` into two pieces; the warm's
 unbounded JSON prompt ran 92 s under the operator's paired test. Fixed in
-app/translate.py (the shape read off the vocabulary; every batch request
+app/engines/translate.py (the shape read off the vocabulary; every batch request
 bounded; the test fake answers the recorded `[805, 38]`) — localai-bugs.md P4
 "Backed out". Next: München redeploys the client, reruns A1 (60 questions
 through /api/search under gutenberg sharing, torch vs GGUF), then the switch
@@ -5076,7 +5105,7 @@ what fits without breaking the interfaces, exclusive node use tonight).
   start are encoded together and decode in one batch; a lone request is
   byte-identical to P3 (CPU, random-weight T5); the same group in any
   arrival order gives the same bytes. Louise's client, the t5 shape of
-  app/translate.py: one raw `<2xx> segment` prompt per segment, the torch
+  app/engines/translate.py: one raw `<2xx> segment` prompt per segment, the torch
   backend's cut, a call's segments sent at once, the model's target codes
   read off its vocabulary, the shape determined from the server.
 - **Decision:** the model runs on its OWN backend
@@ -5296,10 +5325,10 @@ it left open is below.
   `forget` now refuses a collection whose `<root>/<name>/` another held collection of the same plugin still
   reads through. Unrepaired, NeuRIS's forget would have removed /corpora/NeuRIS, which nothing else links.
 
-- **`PUBMED_PACK_DIR` is an env override beside app/derived.py** (the legal session, 2026-11-14).
-  `app/plugins/pubmed/pack.py` `pack_path` takes it first (app/config.py:16), so the node's 84 G pubmed
+- **`PUBMED_PACK_DIR` is an env override beside app/store/derived.py** (the legal session, 2026-11-14).
+  `app/plugins/pubmed/pack.py` `pack_path` takes it first (app/store/config.py:16), so the node's 84 G pubmed
   pack (2,124 parquet files, `/data/pubmed-pack`) lives outside `LOUISE_CACHE_DIR`, against invariant
-  6's "only app/derived.py resolves the cache". The cleanup, for whoever owns pubmed: adopt a
+  6's "only app/store/derived.py resolves the cache". The cleanup, for whoever owns pubmed: adopt a
   `PUBMED_PACK_DIR` pack into derived's tree (`derived.adopt` carries only a pack built beside the
   containers today) and retire the variable. It does not block the cache move: the pack keeps its
   container path, on its own subfolder of the ssd3 files-cache dataset (storage-tiering.md §10).
@@ -5492,7 +5521,7 @@ it left open is below.
   --resign` (A1d). The switch is under way: wikipedia-v8's records build
   (2026-10-24 entries below).
 - **Vector writes stop below the disk floor** (2026-10-18, operator):
-  `app/disk_guard.py`; `node show` lists the filesystems. ssd5 (LocalAI's
+  `app/store/disk_guard.py`; `node show` lists the filesystems. ssd5 (LocalAI's
   models, ComfyUI's, Ollama's) stood at 94 % that day, 26 GB free.
 - **A record parsed from bytes its `origin_hash` does not cover** (found
   2026-10-11, operator: "note this issue for the future"). Gutenberg's
@@ -5622,7 +5651,7 @@ From the audit of docs 01–09 against CLAUDE.md (2c6642e), the operator decided
 
 ### 2026-10-25: the origin's inconsistencies, logged and flagged (operator; dateless records, choice A)
 
-"Add any inconsistency found in the corpora in a report. Make the parsers such that on a regular basis any inconsistency is logged and flagged." The report: [corpus-inconsistencies.md](corpus-inconsistencies.md). The mechanism (06 §6.1 amended, `app/issues.py`): a parse returns `CanonicalDoc.issues` beside the record, never in it (no record byte, hash or PARSER_VERSION moves; nothing is rebuilt); `hold records build` records them for every record it parses, the worker's rdf stage for the codes its read checks; per document the checked codes are replaced, so a fixed origin clears them; each is logged once with the collection's name; `hold collection show`, `node health` and the Library's card count them, `hold issues list` lists them. Wired: `cutoff-undated` (the platform's, every gutenberg and pubmed record on every build, cutoff or not); gutenberg `rdf-missing`, `rdf-unreadable`, `rdf-no-ebook`, `epub-unreadable`, `epub-image-missing`, `epub-document-missing`; pubmed `no-publication-date`, `no-title`, `other-abstract-only`; normattiva `frbr-expression-stale`, `expression-before-publication`. The manifest gains the table `issues`, created on open (07 §7.3 `dev migrate schema` amended). Found on the way: `hold records build` passes no cutoff to the builder, so the build databases' 0 "no cutoff date" skips (München) count nothing; the first build with the flag gives the real number.
+"Add any inconsistency found in the corpora in a report. Make the parsers such that on a regular basis any inconsistency is logged and flagged." The report: [corpus-inconsistencies.md](corpus-inconsistencies.md). The mechanism (06 §6.1 amended, `app/store/issues.py`): a parse returns `CanonicalDoc.issues` beside the record, never in it (no record byte, hash or PARSER_VERSION moves; nothing is rebuilt); `hold records build` records them for every record it parses, the worker's rdf stage for the codes its read checks; per document the checked codes are replaced, so a fixed origin clears them; each is logged once with the collection's name; `hold collection show`, `node health` and the Library's card count them, `hold issues list` lists them. Wired: `cutoff-undated` (the platform's, every gutenberg and pubmed record on every build, cutoff or not); gutenberg `rdf-missing`, `rdf-unreadable`, `rdf-no-ebook`, `epub-unreadable`, `epub-image-missing`, `epub-document-missing`; pubmed `no-publication-date`, `no-title`, `other-abstract-only`; normattiva `frbr-expression-stale`, `expression-before-publication`. The manifest gains the table `issues`, created on open (07 §7.3 `dev migrate schema` amended). Found on the way: `hold records build` passes no cutoff to the builder, so the build databases' 0 "no cutoff date" skips (München) count nothing; the first build with the flag gives the real number.
 
 ### 2026-10-25: the records build A/B — every part byte-identical; the build takes the whole cpu quota
 
@@ -5643,7 +5672,7 @@ wikipedia-v8's build committed its part on SIGTERM, returned from main, then hun
 - CPython gh-115634: a pool loses the children that retire at their task limit and is left with none, with parts queued;
 - a pool thrown away by the watchdog is joined at exit for as long as its children never answer.
 
-Fixed in `app/parallel.py`:
+Fixed in `app/engines/parallel.py`:
 - the upstream fix is backported;
 - a pool that is thrown away has its children terminated until its manager ends;
 - the exit stops the pool first.
@@ -5701,7 +5730,7 @@ This supersedes PR #4's "the gap is a view". The spec changes are listed for app
 
 FOUND (2026-10-25, München's heading full search; the cause of the HTTP 500s is still open): 117 of 496 queries lost their rerank inside the budget overnight (95 on arm 0, 12 on arm 2, 10 on arm 3, rising through the night) while normattiva's re-embed ran on the card. The asymmetry between arms points at a first-call cost (a load or a wait behind corpus work). Asked of München, read-only: the arm order, how many LIVE searches since 22:30 came back `reranked: false` and why, and the harness's why/ms per miss in Sunday night's resume (deployed conditions). If live searches were hit, this is a defect fixed before anything else, through scheduling.md §6 with numbers.
 
-FIX, part 1 (operator 2026-10-25: "Fix this defect with priority over all the rest"). app/model_load.py's check against LocalAI's `/system` trusted a 2 s cached answer for every caller. In a search, the query embedding's check refreshes that cache, and the rerank's check a moment later believed it. An eviction between the two, by LocalAI's reclaimer making room for another model's load, sent the rerank to a cold reranker: the 7–8 s load ran INSIDE the 8 s budget, against the operator's rule of 2026-10-09 ("Timeouts shall not include cold start"). Reproduced by test (`test_an_eviction_after_a_cached_check…`, which fails on the old code). Now:
+FIX, part 1 (operator 2026-10-25: "Fix this defect with priority over all the rest"). app/engines/model_load.py's check against LocalAI's `/system` trusted a 2 s cached answer for every caller. In a search, the query embedding's check refreshes that cache, and the rerank's check a moment later believed it. An eviction between the two, by LocalAI's reclaimer making room for another model's load, sent the rerank to a cold reranker: the 7–8 s load ran INSIDE the 8 s budget, against the operator's rule of 2026-10-09 ("Timeouts shall not include cold start"). Reproduced by test (`test_an_eviction_after_a_cached_check…`, which fails on the old code). Now:
 - a single request a person waits on asks `/system` fresh (rerank, chat, translation: `max_age_s=0`, about 11 ms);
 - a query's embedding burst shares a 0.25 s answer, and corpus work keeps the 2 s cache;
 - each loaded model's backend pid is noted, so a rerank that times out with its model gone or re-spawned says "evicted before the request and loaded again inside its budget", and the event log records that cold start, distinct from a reranker that was merely slow.
@@ -5795,7 +5824,7 @@ Perugia's gutenberg (fetched from the node, no corpus) sat in report-only quaran
 
 ### 2026-10-23: processing pins its encoder, and restores it after (operator)
 
-"Model eviction during processing shall be forbidden … reading the pinning status, in case pinning a model before processing, then restoring the previous pinning status after processing." LocalAI's reclaimer evicted vega-qwen3-embedding-4b 129 times in 72 h between batches (localai-bugs.md B3/B4/B7/B11). `app/model_pins.py`: the first holder reads `pinned` (`GET /api/models/config-json/<m>`), pins if unpinned (`PUT /models/toggle-pinned/<m>/pin`), the last holder restores; a model pinned before is never touched. Shared by every process through `state/model-pins.json` under a lock. Holders: the embed stage from its first document to PIN_IDLE_S (120 s) idle, never released mid-document; the publisher's pass; the calibration gate and the re-check; every chunk or calibration embed of any process (`embeddings._pin`, released at exit or idle). Queries (`embed_query`) are never pinned. Any model LocalAI serves, by USE not by kind (München: the pin API is every model's): a reranker or the chat model too when a job makes many calls — a book's summary holds the chat model from its first chapter to its reduce; a single call (a query's rerank, translation or answer) needs no pin, since LocalAI never evicts a busy model. A `holding` block beats every 60 s, so an hour-long job is never taken for dead. tools/measure/classical_guard.py reads pins LIVE before it shuts down an idle model of Louise's (its static list would have shut down an encoder mid-embed). Dead holders: dropped after HOLDER_TTL_S (900 s), a killed worker's at the next boot (reported). "Failed pin calls: monitor such event, it shouldn't happen unless there is some bug": every failed read/pin/unpin/restore is an error event (stage `models`) naming model, call, status and holder; counted in the record, shown on the System page ("Model pins"), in `hold collection show` (`model_pin_failures`) and in the worker's telemetry (`worker_model_pins`); processing goes on unpinned, asked again in 60 s. A failed restore stays listed and is retried every settle beat. With this, the staged YAMLs are the UNPINNED baseline (a819c6b, deployed 11:08). A static pin handed over to the mechanism is UNPINNED BEFORE the worker starts: the worker read prior=true for the two still pinned and would have left them pinned (München repaired the record by hand). Found live the same hour: the worker's per-process holder was stamped at its call's START, so a call over 120 s could be dropped under itself, and its idle releases were logged as "silent for over 900 s"; a call in flight is now alive whatever its age, the idle clock starts at its end, and an idle release says so.
+"Model eviction during processing shall be forbidden … reading the pinning status, in case pinning a model before processing, then restoring the previous pinning status after processing." LocalAI's reclaimer evicted vega-qwen3-embedding-4b 129 times in 72 h between batches (localai-bugs.md B3/B4/B7/B11). `app/engines/model_pins.py`: the first holder reads `pinned` (`GET /api/models/config-json/<m>`), pins if unpinned (`PUT /models/toggle-pinned/<m>/pin`), the last holder restores; a model pinned before is never touched. Shared by every process through `state/model-pins.json` under a lock. Holders: the embed stage from its first document to PIN_IDLE_S (120 s) idle, never released mid-document; the publisher's pass; the calibration gate and the re-check; every chunk or calibration embed of any process (`embeddings._pin`, released at exit or idle). Queries (`embed_query`) are never pinned. Any model LocalAI serves, by USE not by kind (München: the pin API is every model's): a reranker or the chat model too when a job makes many calls — a book's summary holds the chat model from its first chapter to its reduce; a single call (a query's rerank, translation or answer) needs no pin, since LocalAI never evicts a busy model. A `holding` block beats every 60 s, so an hour-long job is never taken for dead. tools/measure/classical_guard.py reads pins LIVE before it shuts down an idle model of Louise's (its static list would have shut down an encoder mid-embed). Dead holders: dropped after HOLDER_TTL_S (900 s), a killed worker's at the next boot (reported). "Failed pin calls: monitor such event, it shouldn't happen unless there is some bug": every failed read/pin/unpin/restore is an error event (stage `models`) naming model, call, status and holder; counted in the record, shown on the System page ("Model pins"), in `hold collection show` (`model_pin_failures`) and in the worker's telemetry (`worker_model_pins`); processing goes on unpinned, asked again in 60 s. A failed restore stays listed and is retried every settle beat. With this, the staged YAMLs are the UNPINNED baseline (a819c6b, deployed 11:08). A static pin handed over to the mechanism is UNPINNED BEFORE the worker starts: the worker read prior=true for the two still pinned and would have left them pinned (München repaired the record by hand). Found live the same hour: the worker's per-process holder was stamped at its call's START, so a call over 120 s could be dropped under itself, and its idle releases were logged as "silent for over 900 s"; a call in flight is now alive whatever its age, the idle clock starts at its end, and an idle release says so.
 
 ### 2026-10-23: bge-m3's context trimmed to its spaces' 1024 (operator)
 
@@ -5820,7 +5849,7 @@ closed once the first active user exists, the token as the bearer key of
 `louise/<collection>`, MCP's Streamable HTTP answers (202, batch, GET 405),
 and `/connect` filled in per viewer. Open: a live check from Open WebUI
 (OpenAI connection and MCP tool) and from one MCP agent — neither was run
-against a real client yet. Then the Open WebUI pipe (`deploy/openwebui/louise_pipe.py`): one model per collection, each person's collections, annotations, answer language and result count as Valves, one search per question (`sources: true`), the hits as Open WebUI sources linked to the reader. Then OpenAI's vector stores and files API (`app/openai_stores.py`, 07 §7.4): curated collections read-only, deposit collections writable; checked with OpenAI's own SDK in a scratch install (not a dependency).
+against a real client yet. Then the Open WebUI pipe (`deploy/openwebui/louise_pipe.py`): one model per collection, each person's collections, annotations, answer language and result count as Valves, one search per question (`sources: true`), the hits as Open WebUI sources linked to the reader. Then OpenAI's vector stores and files API (`app/surfaces/openai_stores.py`, 07 §7.4): curated collections read-only, deposit collections writable; checked with OpenAI's own SDK in a scratch install (not a dependency).
 
 ### 2026-10-21: normattiva's vectors re-embedded bit-exact (DAR-legal-it)
 
@@ -5915,7 +5944,7 @@ operations." München measured wikidata's parse at ~95 % label lookups in
 labels.sqlite beside the dump on tank (HDD): 133–179 entities/s a core
 cold while the scan writes, 430 warmed, 1,763 from RAM; phase 2 is ~78 M
 documents. `LOUISE_CACHE_DIR` (config.CACHE_DIR, identity tier, in the
-parse pool's knobs) names the drive; `app/derived.py` places every
+parse pool's knobs) names the drive; `app/store/derived.py` places every
 plugin's derived cache under `<kind>/<tag of the origin's resolved path>/`
 and carries an existing cache in once (`adopt`: whole or not at all,
 `*.tmp` left out, the original left). pubmed's pack and wikipedia's
@@ -6092,7 +6121,7 @@ publish is scheduled.
 the Codex's own words and the live neighbours serving it; `louise share
 offer`, `GET /api/share/offer/show`, and the Library's "Offered by peers"
 with a *take…* dialog that queues `share fetch` for the worker
-(`app/jobs.py` SHARE_FETCH, every mode; `POST /api/share/fetch`) with the
+(`app/node/jobs.py` SHARE_FETCH, every mode; `POST /api/share/fetch`) with the
 slices, kinds and encoder chosen. 04 §4.2 and 07 §7.3/§7.4 amended.
 "Make every collection shareable" (operator, the same day) is the control,
 not the default: every Codex collection's card already carries the
@@ -6208,7 +6237,7 @@ the old rank put the text-less repeal state of 79,922 royal decrees ahead
 of their text), the repeal state detected, `in_force` in place of
 `eli_in_force`; the `normattiva` slicing scheme (type and year, 50 a part);
 the spec fetching the 22 M zips and the repealed acts' O zip (7.8 GB).
-(2) `app/validity.py`: the manifest's `validity` table filled at the rdf
+(2) `app/engines/validity.py`: the manifest's `validity` table filled at the rdf
 stage, the index columns written by the fts and embed stages and
 refreshed through a moved neighbour's own stages, the legs filtering by
 column range, `--as-of` by validity for a versioned collection, results
@@ -6434,7 +6463,7 @@ embedding is complete (legal-collection-template.md §9).
 **DENSE SEARCH WITHHELD — the vector table without its columns (2026-10-13,
 afternoon UTC).** The node logged `normattiva [dense] dense search withheld:
 the vector table carries no validity columns`. Root cause: the batched embed
-path (`worker._embed_parallel`, every encoder's since the producers) called
+path (`worker_embed._embed_parallel`, every encoder's since the producers) called
 `upsert_book` without `columns=` while `stage_embed` passed them; the first
 write created `chunks` without the three columns and `_conform` stripped
 every later row to fit the table, silently: 40,112 rows (table created 13:09
@@ -6661,16 +6690,16 @@ decided the same question:
   checked; the model pool spawning LocalAI's backend binaries) — superseded by
   `model-pool-over-localai.md`@c572c3b, kept with a preface.
 - **Carried**: a validation counts only when THIS node signed it and is
-  re-checked once per process (`app/hold/runs.py`, `app/run_check.py`;
+  re-checked once per process (`app/hold/runs.py`, `app/engines/run_check.py`;
   `model-pool.md`@c572c3b §13); the web process holds no private key — a public key
-  file, signing work queued for the worker (`app/identity.py`,
-  `app/jobs.py`; `deploy/truenas-app.yaml` mounts the node key read-only
+  file, signing work queued for the worker (`app/store/identity.py`,
+  `app/node/jobs.py`; `deploy/truenas-app.yaml` mounts the node key read-only
   in its own dataset, NOT yet applied on the node);
   [`weights-fetch.md`](weights-fetch.md), a design note.
 - **Carried and renumbered: deposit collections, step 16** (was 15 on
   the branch): the spec (01, 02 §2.9, 03 §3.2, 04 §4.4, 06 §6.7, 07,
   09 §9.13, §9.17), [`deposit-collections.md`](deposit-collections.md),
-  `app/hold/deposit.py`, `app/hold/sources.py`, `app/localagi.py`,
+  `app/hold/deposit.py`, `app/hold/sources.py`, `app/surfaces/localagi.py`,
   `app/plugins/deposit/`, `tests/deposit/`; `pypdfium2` in
   `requirements.txt`; **git in the image** (`Dockerfile`, base stage): the
   `.git` source clone needs it, and the merged suite found it missing on
@@ -6845,7 +6874,7 @@ complete on the node; it waits for a second peer to be exercised live.
 **2026-10-08, ~12:25Z (UTC): scheduled checks LIVE (6b6e597); the plan's
 memory 18.7 GB → 2 GB (6928c2c); the loose ends fixed (ab40999).** The
 worker runs each Codex collection's plan once per snapshot or cadence, as a
-child at nice 10, one at a time (app/scheduled_checks.py; scheduling-log.md
+child at nice 10, one at a time (app/node/scheduled_checks.py; scheduling-log.md
 2026-10-08): the first round passed everywhere — gutenberg 1,616 s, pubmed
 739 s, the minis 2 s — peaking at ~2 GB. Measuring first found pubmed's
 plan at 18.7 GB: loading its first snapshot materialised a 39,994,988-uid
@@ -7012,7 +7041,7 @@ so the equivalence just proven holds for the image running.
 any Docker host; deployed through b741bfb.** Backups removed on the node
 first (operator: the `pre-*` images and `src.old/`). `deploy/docker/`
 runs a node on any Docker host (compose, an env example, `up.sh`;
-first boot by `app/node_init.py`), and the second peer runs from it on
+first boot by `app/node/node_init.py`), and the second peer runs from it on
 the development PC's Docker Desktop (`louise-peer2`, its env file in the
 gitignored `deploy/reference/`). Every sub-step of step 9 ran between it
 and the node over the LAN — digests both ways, `share fetch` of the
@@ -7900,7 +7929,7 @@ Committed on `louise`, not deployed; the other session tests them together.
 
   The fixture manifest reproduces the node's query plan, so plan checks on
   it are trustworthy (`tests/test_entity_boost.py`).
-- **A search whose caller has gone now stops** (89361b3, `app/cancel.py`).
+- **A search whose caller has gone now stops** (89361b3, `app/ask/cancel.py`).
   `Connection.interrupt()` alone misses statements that start after it, so
   a progress handler checks too. `Cancelled` is a `BaseException`, so it is
   never logged as a failed collection.
@@ -9002,7 +9031,7 @@ worker, only on an ownership change, check-then-write with no
 The one function turned out not to need a collection. docs/07 §7.8
 already puts runtime overrides in `<LOUISE_ROOT>/state/node.sqlite` ("the
 catalogue, coverage maps, peers seen, runtime overrides"), and the file
-already existed — hold's admission ledger opens it. `app/node_state.py`
+already existed — hold's admission ledger opens it. `app/store/node_state.py`
 is now the one store for `db.NODE_CONTROL_KEYS`; the API, the Library and
 System pages, the bandwidth POST, the main loop, the stats beat (pause
 detection AND seeding gate), and the index maintainer all read it. Gone:
@@ -9062,7 +9091,7 @@ same 90 s deadline — possible only because every phase honours the stop.
 *Found on the way, and fixed — each pre-existing, each with a test:*
 
 - **A collection refused at boot crashed the worker.** `run_forever`'s
-  refusal branch prints to `sys.stderr`, and `app/worker.py` never
+  refusal branch prints to `sys.stderr`, and `app/node/worker.py` never
   imported `sys`: the first space refusal raised NameError at boot and
   crash-looped the worker under `restart: unless-stopped` — the exact
   opposite of invariant 1's "refuse THAT collection, not the node". Latent
@@ -9708,7 +9737,7 @@ Content-Length rather than fetched again (af66b87).
 
 **The Library's new collection is `hold collection create --recipe`**
 (07 §7.6): `POST /api/hold/collection/create` runs the same function as
-the command (`louise.create_from`) and writes the Codex and 07 §7.8's
+the command (`node_create.create_from`) and writes the Codex and 07 §7.8's
 file; the page's form is plugin, space-from and recipe, and shows the
 command line. The old form wrote a file naming no Codex; its routes stay
 one release as deprecated aliases. Help's "Adding a collection" follows.
@@ -10217,7 +10246,7 @@ want an hour with `optimize_indices` instrumented before anything is
 concluded.
 
 A THIRD DEFECT, fixed the same morning: `maintenance()` never actually
-stood writers down — `worker._vector_writes_allowed` returned True for
+stood writers down — `worker_acquire._vector_writes_allowed` returned True for
 every kind of maintenance (amendment 52, deliberately, because a
 41-minute refresh reached every few minutes left a collection idle most of
 its life). So the compaction's exclusivity, which is the whole reason the
@@ -10281,7 +10310,7 @@ the kernel lines at 06:48:38 and 07:07:56 UTC: a staging check and a probe.
   deploy checks and test runs; a long-running worker meets it once per stop.
 - No data is touched, and no newer lancedb exists: `lancedb>=0.15`
   resolves to 0.38.0.
-- Worked around the same day in `app/process_exit.py`. `python -m
+- Worked around the same day in `app/format/process_exit.py`. `python -m
   app.worker`, `app.cli` and `app.louise` run the parts of a normal exit
   that anyone can observe (threads joined, atexit callbacks, output
   flushed), then leave with `os._exit`, so the teardown never happens.
@@ -10417,7 +10446,7 @@ answered "Libro della caccia" and "Balena's method". The page showed and
 translated only the first 420 characters of an entry.
 
 **What changed.**
-- `app/language_plan.py`: one plan per search, shared by every
+- `app/ask/language_plan.py`: one plan per search, shared by every
   collection. The query goes into every language the text indexes hold
   (cjk as zh/ja/ko, ranked by each record's best variant; `other` as
   typed). `TRANSLATE_MAX_LANGS` is gone. The plan is cached, so the
@@ -10475,7 +10504,7 @@ stored is unchanged; `tools/sched_report.py` already read them that way.
 
 **The translation model.** MADLAD-400-3B-MT runs on the Arc in its own
 container (`deploy/madlad-translate`, TrueNAS app `translate-gpu-madlad`,
-:30448), and `TRANSLATE_URL` points the app at it (`app/translate.py`). It
+:30448), and `TRANSLATE_URL` points the app at it (`app/engines/translate.py`). It
 does every translation: the query fan-out, and the Ask page's titles,
 headings, whole entries and the answer. The chat model is the fallback.
 Measured on the node:
@@ -10625,10 +10654,10 @@ its GPU buffers in host RAM.
 namespace. Any container that has it can also read every other
 container's files and environment through `/proc`. The LAN-facing web and
 the worker, which parses untrusted origin data, must not have that.
-- `app/gpu_probe.py` runs from the same image as the `gpu-probe` service
+- `app/engines/gpu_probe.py` runs from the same image as the `gpu-probe` service
   in `deploy/truenas-app.yaml`: `pid: host`, `/dev/dri`, `PERFMON`, and no
   volumes, environment or port.
-- The web asks it at `GPU_PROBE_URL` with a 1.5 s bound (`app/gpu.py`).
+- The web asks it at `GPU_PROBE_URL` with a 1.5 s bound (`app/engines/gpu.py`).
 - A test fails if any other module imports the probe
   (`tests/test_gpu_panel.py`).
 - Docker's default capabilities were enough to read the other
@@ -10677,7 +10706,7 @@ A hybrid search spent 18.9 of its 21.6 s here. That is a per-search cost
 that grew with the corpus (CLAUDE.md), and the architecture had already
 given the catalog to tantivy (architecture-v2.md, "catalog FTS").
 
-**What changed (operator: option A).** `app/catalog.py` keeps the catalog
+**What changed (operator: option A).** `app/store/catalog.py` keeps the catalog
 in tantivy at `index/_catalog`, one index per collection.
 - **Fields and matching.** It holds title, authors and subjects (analysed
   as FTS5's `unicode61` did: split, lowercase, accents folded, no
@@ -10938,7 +10967,7 @@ before the model pool loads, which makes 13f a cut-over and not a gradual switch
 - **13e, second part — a vector is written only from an answer that names
   a validated run** (03 §3.3). `app/hold/runs.py` keeps one signed
   statement per run and role under `state/calibration/`, pass or fail,
-  and refuses a write whose answers name any other; `app/run_check.py`
+  and refuses a write whose answers name any other; `app/engines/run_check.py`
   is where the node's embedding client meets it. The worker CHECKS at
   the write (`embeddings._rows_for`, the one place its rows are made, a
   dictionary lookup) and never gates there: an answer from an untested
@@ -10959,7 +10988,7 @@ before the model pool loads, which makes 13f a cut-over and not a gradual switch
   the 714-book fault lived in. Found by the suite: a missing calibration
   member was reported as an unreachable encoder (exit 3) because the
   network was asked first; it is a refusal (exit 2) again.
-- **Step 14 — quarantine, REPORTING.** `app/copy_state.py` derives a
+- **Step 14 — quarantine, REPORTING.** `app/hold/copy_state.py` derives a
   copy's state — refused, quarantine, in use — from what the peer holds
   and writes nothing: its own attestations (another key's are not its
   tests), its run statements, the licence resolution, the origin
@@ -11110,7 +11139,7 @@ spec 83fe4b1 on main).** A mode is a statement of what the node does:
 only*; *download/seeding only* — download and seeding only; *run
 everything*. Embedding is no mode's business: it runs only where
 everything does, and there each collection's own drop-down sets it. One
-table says it (`app/node_state.py`: `MODE_RUNS`) and every gate reads it
+table says it (`app/store/node_state.py`: `MODE_RUNS`) and every gate reads it
 — the main loop, the scans, the index maintainer, the seeder, `louise
 health`, the Library. What changed on a running node is all in
 "download/seeding only": it no longer SCANS what it downloads (a scan is
@@ -11687,7 +11716,7 @@ that many documents were eligible — the budget now bounds real imports
 (~320 docs/s), not re-walks; the pubmed index refresh ran 41 s on the
 maintainer thread.
 **License gate for packs (2026-08-27, operator: the same license as the
-corpus and pre-embeddings; amendment 46):** `app/licensing.py` is the
+corpus and pre-embeddings; amendment 46):** `app/engines/licensing.py` is the
 one resolution (class from the spec or the pack manifest, terms from the
 spec's file or the pack's byte-exact `TERMS.txt` — same sha256, one ack
 valid for both); the worker withholds the corpus scan and the archive
@@ -11701,7 +11730,7 @@ not built" is now built at the worker and the UI
 not much else to do"; amendment 47):** measured 12 cores, load ~4, the
 worker at 232 % with one Python thread at 87 % — the GIL — and the CPU
 encoders idle by design (the archives cover the indexed ranges).
-`app/parallel.py`: fetch/parse/chunk for an fts batch, metadata for an
+`app/engines/parallel.py`: fetch/parse/chunk for an fts batch, metadata for an
 rdf batch and records for `pack build` run in `PARSE_PROCESSES` (default
 cores−1) spawned children at nice 10; writers stay in the worker; one
 (ok, value) per document, in order. The `embedded` plugin's fetch reads
@@ -11914,10 +11943,10 @@ gutenberg pack plan needs those vectors before the hand-over.
    wikipedia dump. CLI: `pack build|verify|status|cat|dump`,
    `tools/pack_convert.py` (discovers a raw corpus into a build-local
    manifest, then builds), `torrent publish --per-slice`, `index vector
-   build|status`. LAYERS: `app/layers.py` + `[[layers]]` TOML — every
+   build|status`. LAYERS: `app/format/layers.py` + `[[layers]]` TOML — every
    stage now cuts through `layers.chunks_for_document`; one layer keeps
    every pinned space id byte-identical (test). VECTOR INDEX:
-   `app/vector_index.py` — Lance IVF-PQ (IVF-FLAT by knob), built by
+   `app/store/vector_index.py` — Lance IVF-PQ (IVF-FLAT by knob), built by
    the worker's pipeline thread once a table has VECTOR_INDEX_MIN_ROWS
    (100k), rows folded in by `optimize` past VECTOR_INDEX_REFRESH_ROWS,
    the search probing (nprobes 30, refine 30) whenever an index exists.
@@ -11982,7 +12011,7 @@ gutenberg pack plan needs those vectors before the hand-over.
    members the PROFILE selects, in fetch order (a combined profile's
    order; "all" smallest first). Growing the profile adds members with
    no TOML edit; the grow dialog offers exactly the slices the publisher
-   offers (`web._offered_by_torrent_collection`), and "growth options
+   offers (`collection_card._offered_by_torrent_collection`), and "growth options
    are consequential" — the origin's static list is not shown for a
    peer-sourced collection. The Network page's seeding table groups
    torrents per collection (expand ▸ to see the single torrents) with a
@@ -12089,7 +12118,7 @@ gutenberg pack plan needs those vectors before the hand-over.
    `build_answer_messages` (the model is told to answer in that ISO code —
    never post-translated, so [n] stays aligned), the drop-down offers
    the pre-embedded corpus's eleven languages plus the common European
-   ones (`web.RESULT_LANGUAGES`). Reader: `app/reader.py` +
+   ones (`web.RESULT_LANGUAGES`). Reader: `app/ask/reader.py` +
    `GET /read/<collection>/<book_id>?hl=<chunk ids>[&fragment=1]` —
    text from `fts.book_chunks` (a term query on the `book_id` fast field;
    the lexical index stores every chunk's body) or, for an embedded-but-
@@ -12459,7 +12488,7 @@ live.
   which calls `budget.acquire_bytes` per chunk. The only unmetered
   traffic is the Hub's tree-listing JSON, which is metadata and not bulk.
 - **#6 STORAGE — holds.** Nothing in `app/` or `tools/` runs a VACUUM;
-  the single occurrence of the word is `app/db.py:337`, a comment saying
+  the single occurrence of the word is `app/store/db.py:337`, a comment saying
   what to do if one is ever introduced (clear the alignment marker so
   `catalog_fts` is rebuilt against the new rowids).
 - **#9 LICENSE GATES — had a hole, now closed.** `require_ack` was called
@@ -12545,7 +12574,7 @@ on a fresh clone (fixture mtimes are pinned to the golden's values).
   — so the symptom of ANY failure inside it is "no results", which is the
   same trap `get_index` documents for a schema mismatch. Under ~1,900
   tests the pressure on tantivy handles is the obvious suspect and is not
-  demonstrated. NOT caused by this branch: `app/fts.py`, `app/worker.py`
+  demonstrated. NOT caused by this branch: `app/store/fts.py`, `app/node/worker.py`
   and this test file are all untouched by `main..louise`. The pair of it
   and the parallel-embed flake below share a shape — a legacy test that
   loses a race under load — and both are worth one proper look rather
@@ -12555,7 +12584,7 @@ on a fresh clone (fixture mtimes are pinned to the golden's values).
   is FLAKY (seen 2026-09-09).** Failed once in a full-suite run, then passed
   alone, passed with its own file, and passed in two further full-suite runs
   — including with `-p no:randomly`, so it is not an ordering effect between
-  files. It drives `worker._embed_parallel`, a thread pool, and asserts both
+  files. It drives `worker_embed._embed_parallel`, a thread pool, and asserts both
   a retry count and that all seven healthy documents finished; under a loaded
   container either could plausibly lose a race. Not diagnosed, and NOT caused
   by anything on this branch (it also passes with the branch's changes
@@ -12700,7 +12729,7 @@ to reintroduce.
   The parse pool's admission divided the children by PRESENCE —
   collections seen in a 30 s window — so wikipedia, the only one parsing,
   got `11 // 3 = 3` children and a 6-task window out of 22. gutenberg only
-  embeds (its chunking is in-process, `worker._load_chunks`) and pubmed
+  embeds (its chunking is in-process, `worker_embed._load_chunks`) and pubmed
   was caught up; both registered anyway, through `genesis.drain_held`.
   Measured: 11 children alive, **1 running**, 10 in `futex_do_wait`, the
   worker tree at 77 % of 1200 %, and `pipeline-wikipedia` parked in

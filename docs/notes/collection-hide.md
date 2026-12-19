@@ -1,7 +1,7 @@
 # Hiding a collection from readers who are not admins
 
 *Design note, 2026-11-28. Built the same day (07 §7.8 `hidden`,
-`collections.hidden_from`, app/viewing.py).*
+`collections.hidden_from`, app/ask/viewing.py).*
 
 The operator, 2026-11-28:
 
@@ -44,18 +44,18 @@ the request object.
 
 | choice | pros | cons |
 |---|---|---|
-| **A ContextVar set by the gate for every request (taken: app/viewing.py)** | One line in `auth.ViewerGate`. Sync routes, streamed answers and `run_in_threadpool` inherit it (Starlette copies the context). A reader site added tomorrow is filtered without plumbing. | A plain thread pool does not inherit it, so the search's pools carry it with the cancel token (`cancel.carry`). A pool that does not carry it is "nobody" in the web process (below). |
+| **A ContextVar set by the gate for every request (taken: app/ask/viewing.py)** | One line in `auth.ViewerGate`. Sync routes, streamed answers and `run_in_threadpool` inherit it (Starlette copies the context). A reader site added tomorrow is filtered without plumbing. | A plain thread pool does not inherit it, so the search's pools carry it with the cancel token (`cancel.carry`). A pool that does not carry it is "nobody" in the web process (below). |
 | A `viewer` parameter threaded through each function | Explicit at every call. | About thirty signatures. A site that forgets the parameter shows everything. |
 
-**Fail-closed.** The web's lifespan (app/api.py) and its container command
-(`app/web_main.py`) call `viewing.serve_readers()`, however uvicorn was
+**Fail-closed.** The web's lifespan (app/surfaces/api.py) and its container command
+(`app/surfaces/web_main.py`) call `viewing.serve_readers()`, however uvicorn was
 started. Outside a request — a thread that lost the
 viewer — that process is looked at by nobody, and nobody sees a hidden
 collection, so a missed pool shows less, never more. Every other process
 (the worker, the command line, the tools) is the OPERATOR and sees
 everything, as before; a test ends with its process's default restored
 (tests/conftest.py). Threads that serve a request copy its context: the
-relay that runs the Ask page's search and answer (app/relay.py) and the
+relay that runs the Ask page's search and answer (app/ask/relay.py) and the
 search's pools (`cancel.carry`).
 
 **What is hidden is read from the files themselves** (`_hidden_in_files`),
@@ -112,7 +112,7 @@ nothing. On the node, 2026-12-19 (München's read-only check): three readers
 each hid seven such ids — the legal collections' of before the weights
 refit, and predecessors forgotten since.
 
-`louise user hides` reads the lists against what is held (app/hide_lists.py):
+`louise user hides` reads the lists against what is held (app/ask/hide_lists.py):
 
 | an id is | meaning | `--repair` |
 |---|---|---|

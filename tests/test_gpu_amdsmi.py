@@ -1,4 +1,4 @@
-"""The probe on a WSL2 host: the card through amdsmi (app/gpu_amdsmi.py).
+"""The probe on a WSL2 host: the card through amdsmi (app/engines/gpu_amdsmi.py).
 
 Docker Desktop has no DRM, only /dev/dxg; the probe there runs on LocalAI's
 image (deploy/localai-desktop/Dockerfile.gpu-probe), which has amdsmi and no
@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import gpu_amdsmi, gpu_probe
+from app.engines import gpu_amdsmi
+from app.engines import gpu_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,7 +108,7 @@ def test_the_probe_imports_nothing_but_the_standard_library_and_app():
     /usr/lib/python3.12/sitecustomize.py), which is not the probe's."""
     code = ("import sys; sys.modules['httpx'] = None\n"
             "before = set(sys.modules)\n"
-            "import app.gpu_probe, app.gpu_amdsmi, app.gpu_pmu\n"
+            "import app.engines.gpu_probe, app.engines.gpu_amdsmi, app.engines.gpu_pmu\n"
             "std = sys.stdlib_module_names\n"
             "bad = sorted({m.split('.')[0] for m, v in sys.modules.items() if v is not None and m not in before}\n"
             "             - set(std) - {'app'})\n"
@@ -118,14 +119,14 @@ def test_the_probe_imports_nothing_but_the_standard_library_and_app():
 
 
 def _device(driver: str):
-    from app.gpu import GpuDevice
+    from app.engines.gpu import GpuDevice
     return GpuDevice(card="c", pdev="p", driver=driver, vendor_id="1002", device_id="7590",
                      vendor=None, name=None, vram_total=1, vram_used=0)
 
 
 def test_a_wsl_host_shows_no_governor_it_could_never_run(monkeypatch):
     """Windows owns a WSL card's clock: "not running" there is no fault."""
-    from app import gpu
+    from app.engines import gpu
     monkeypatch.setattr(gpu, "governor", lambda: {"state": "absent"})
     assert gpu.governor_shown((_device("amdsmi"),)) is None
     assert gpu.governor_shown((_device("xe"),)) == {"state": "absent"}

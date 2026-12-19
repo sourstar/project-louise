@@ -174,7 +174,7 @@ def test_what_cannot_be_told_apart_goes_again_in_full_and_says_why(tmp_path, ori
 
 
 def test_a_stop_ends_at_a_region_and_the_next_pass_resumes_there(tmp_path, origin, multistream, monkeypatch):
-    from app import parallel
+    from app.engines import parallel
     data, starts = multistream
     url = serve(origin, "dump.bz2", data)
     bad_at = (starts[30] + starts[31]) // 2
@@ -219,7 +219,8 @@ def test_a_stop_in_the_fetch_resumes_the_ranges_left(tmp_path, origin, multistre
 def test_the_region_check_runs_on_the_parse_pool(tmp_path, multistream, monkeypatch):
     """Multi-threading is a must: the regions go to `parallel.each_part`, a
     child per core the node allows — here two spawned children."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     data, starts = multistream
     p = held(tmp_path, flipped(data, (starts[12] + starts[13]) // 2))
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)

@@ -13,7 +13,7 @@ slicing.py `eurlex_slice`). The acquisition spec gives every language its
 own profile (`slice_profiles`, app/acquire/specs.py EURLEX_SPEC), so a node
 fetches only the languages its collection file lists in `slices`, and
 `embed_slices` chooses which of those the encoder spends on (07 §7.8,
-app/slice_scope.py) — Wikipedia's mechanism, nothing new. A language added
+app/engines/slice_scope.py) — Wikipedia's mechanism, nothing new. A language added
 later is an edit of those two lists: nothing held is fetched again, nothing
 is re-created, because the native id carries the language and no record of
 one language depends on another's.
@@ -48,7 +48,7 @@ authentic: every consolidated record says so (`authentic: false`).
 THE END OF VALIDITY IS STATED AND KEPT (legal-fr-de-eu.md §5.1). The CDM
 states an act's END OF VALIDITY and its IN-FORCE flag; both are kept as the
 notice gives them (`end_of_validity`, `in_force`), and the derived end
-(app/validity.py) is what the index uses. `closures()` closes an act FROM ITS
+(app/engines/validity.py) is what the index uses. `closures()` closes an act FROM ITS
 OWN WORD ONLY: its notice says it is no longer in force AND states the day
 its validity ended — then that day (template §3: under-close, never
 over-close). A repeal edge closes nothing: the CDM's repeal link carries no
@@ -213,9 +213,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from app import chunking_legal
+from app.format import chunking_legal
 from .. import eli
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc,
@@ -870,7 +870,7 @@ class _DayCache:
 
     def __init__(self, root: Path, tree_facts: bool) -> None:
         import sqlite3
-        from app import derived
+        from app.store import derived
         self.code = f"{_day_code_digest()}|{int(tree_facts)}"
         self.pending: list[tuple[str, str, str | None, str | None]] = []
         self.con = None
@@ -998,11 +998,11 @@ class EurlexSource:
     ISSUES = ISSUES
     #: the base holds an act's ORIGINAL, its consolidations only as the
     #: history slice fetched on request: a held amendment ends the original's
-    #: text (app/validity.py, chain rule 2; the EUR-Lex5 review's V3/V4).
+    #: text (app/engines/validity.py, chain rule 2; the EUR-Lex5 review's V3/V4).
     #: Normattiva, LEGI and NeuRIS publish every version with its own dates
     #: and do not declare it
     VALIDITY_ENDS_AT_AMENDMENT = True
-    #: the parse pool's large-document lane (app/parallel.py): what a parse
+    #: the parse pool's large-document lane (app/engines/parallel.py): what a parse
     #: of one unit holds per byte of its `size` (the unit's files, summed at
     #: discovery). MEASURED 2026-11-19 (München, its own container): 32021R2017
     #: el, 204,218,240 bytes, peak 5,248,708,608 to chunk (25.7x), 2,055,856,128
@@ -1014,7 +1014,7 @@ class EurlexSource:
     PARSE_PEAK_PER_BYTE = 26
     ELI_PROFILE = PROFILE
     #: 09 §9.3's `profile`: the ELI implementation and the validity axis of
-    #: one record per version per language (app/validity.py)
+    #: one record per version per language (app/engines/validity.py)
     default_profile = {
         "eli": {"jurisdiction": PROFILE.jurisdiction, "authority": PROFILE.authority,
                 "uri_template": PROFILE.uri_template, "work_key": list(PROFILE.work_key)},
@@ -1033,12 +1033,12 @@ class EurlexSource:
     #: legal plugin chunks with `legal_article`, legal-chunking-retrieval.md): one chunk per section — each
     #: recital, each article, each annex (formex.sections)
     chunking_profile = "legal_article"
-    #: the shared legal layer, its tokenizer and window (app/chunking_legal.py)
+    #: the shared legal layer, its tokenizer and window (app/format/chunking_legal.py)
     default_layers = [chunking_legal.SHARED_LAYER]
     #: the notice of an act changes in place (its force status, its end of
     #: validity, new links), and Cellar re-publishes a manifestation it corrects
     mutability = Mutability.MUTABLE
-    #: app/backend.py: a record is a unit directory, read where it lies
+    #: app/engines/backend.py: a record is a unit directory, read where it lies
     backend = (OriginForm("the Cellar units (Formex items and the branch notice)", Template.MEMBER),)
     protocol_version = PROTOCOL_VERSION
     #: 1 on 2026-11-08. 2 on 2026-11-14: every attribute of the body and the
@@ -1323,7 +1323,7 @@ class EurlexSource:
 
     def parse_size(self, row) -> int | None:
         """The bytes a parse of this unit reads, for the parse pool's memory
-        estimate (app/parallel.py `peak_of`; P3 of the 2026-11-21 review): its
+        estimate (app/engines/parallel.py `peak_of`; P3 of the 2026-11-21 review): its
         files, and each Formex PACKAGE's members UNPACKED beside the package's
         own bytes — `formex.unpack` holds both while it reads. The members'
         sizes come from the zip's central directory (PKWARE APPNOTE §4.3.12,
@@ -1666,7 +1666,7 @@ class EurlexSource:
         if act.rendered_sections is None and not any(text.strip() for _, text in sections) \
                 and _formex_title_only(view, act):
             # A CHUNKLESS DOCUMENT STATES WHY (lesson E1, 2026-11-25: 41 Formex
-            # acts whose source holds only a title; app/build_check.py refuses
+            # acts whose source holds only a title; app/hold/build_check.py refuses
             # a chunkless document that states none). Decided from the SOURCE,
             # never from the parse's output (architecture's read of b4f6b52a:
             # a parse that LOSES an act's text must stay caught by the check)
@@ -1708,7 +1708,7 @@ class EurlexSource:
             yield Edge(to=f"celex:{celex}", type=kind)
 
     def closures(self, doc: CanonicalDoc):
-        """app/validity.py's hook: an ORIGINAL act whose own notice says it
+        """app/engines/validity.py's hook: an ORIGINAL act whose own notice says it
         is no longer in force and states the day its validity ended closes
         its Work from that day (the docstring: its own word, never a repeal
         edge's, never a sunset still in force). A consolidated version

@@ -4,7 +4,7 @@
 version in force on the date asked or the shown one, the article's chunk by
 its label; a repealed article also with its last text in force. Facts,
 never hits (invariant 4)."""
-from app import retrieval
+from app.ask import retrieval
 from app.ask import articles
 from tests.test_validity import O_ID, V12_ID, _run, versioned  # noqa: F401
 
@@ -98,7 +98,7 @@ def test_the_pinned_article_says_what_changed_it(versioned):
     """Piece 3 (operator, 2026-11-08): the amending acts stated about the
     article — and about the act as a whole — pinned with its text, by any
     canonical id of the Work; another article's are not."""
-    from app import validity
+    from app.engines import validity
     c, con, _ = versioned
     _run(con, c, "rdf", "fts")
     stated = f"normattiva:{V12_ID}"

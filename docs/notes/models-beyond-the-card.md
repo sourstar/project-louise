@@ -56,7 +56,7 @@ bandwidth. The day is this note's scenario; the night keeps the two budgets.
 It is stated to fix the scenario and is NOT switched on: the node keeps its
 current mix (operator, the same day). Nothing is to be built for it, the
 settings exist: `[schedule] profile`, a profile's `mode = "acquire-only"`
-(app/node_profile.py) and `[budget] schedule` (app/transfer/schedule.py).
+(app/store/node_profile.py) and `[budget] schedule` (app/transfer/schedule.py).
 Two things follow for this design, both for the day the plan is switched on:
 - by day no document is embedded, so an encoder that only embeds documents
   need not be on the card: the keeper could leave it parked;
@@ -102,7 +102,7 @@ VeGa's rule stands: "LocalAI is the only one handling VRAM on the card"
 |---|---|---|---|
 | mechanism | a model PARKED: its process alive, its weights in host RAM, nothing on the card; putting it back is a copy | the engine (llama.cpp, our series) | nothing above the engine can do it |
 | lifecycle | parks a model where it stopped one; un-parks it on a request; two calls, "prepare model X" and "park model Y" | LocalAI | it owns loading and eviction already; every client of LocalAI gains, with no scheduler at all |
-| foresight | which models a question needs next, put on the card before it reaches them | Louise: the question's card (`app/question_card.py`) behind RAGE's claim | only Louise knows a question's plan: its collections' encoders, then the rerankers, the chat, the voice |
+| foresight | which models a question needs next, put on the card before it reaches them | Louise: the question's card (`app/ask/question_card.py`) behind RAGE's claim | only Louise knows a question's plan: its collections' encoders, then the rerankers, the chat, the voice |
 
 ### 3.1 The engine
 
@@ -175,7 +175,7 @@ session, from the source, 2026-11-24):
 
 ### 3.3 Louise: the question's plan
 
-The module exists: `app/question_card.py` (ask-card-workflow.md) already
+The module exists: `app/ask/question_card.py` (ask-card-workflow.md) already
 moves models for a question, with today's loads and unloads. RAGE's claim
 (`dispatch.question`) says a question is open; the card's side follows it.
 

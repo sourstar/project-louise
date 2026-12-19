@@ -34,7 +34,7 @@ Abs. 2 Satz 1 Nr. 3 StGB", "§§ 1 bis 3 BGB" → the act the abbreviation
 names, the provision kept on the entity's label. The abbreviations are the
 synced table's (memoised on the reference data's version, as Normattiva's
 acts index is), never typed by hand. It runs on EVERY chunk at indexing
-(app/entities.py), so it is cheap where there is nothing to find: a text
+(app/engines/entities.py), so it is cheap where there is nothing to find: a text
 without "§" and without "Art" costs two substring searches, and the
 pattern is tried only where one of them stands (`str.find`, in C).
 """

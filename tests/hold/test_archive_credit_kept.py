@@ -21,7 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_file, collections as collections_mod, layers as layers_mod, louise
+from app.engines import collection_file, collections as collections_mod
+from app.format import layers as layers_mod
+from app.surfaces import louise
+from app.hold import held_file
 from app.hold import codex as cx, collection as col, refit as refit_mod, template as tpl
 from app.hold.codex import Chunker, Credit, Layer
 from app.plugins.wikipedia.source import ARCHIVE_ID as WIKI
@@ -96,7 +99,7 @@ def _held(data_dir, genesis):
     """At the node's root: the loader reads the Codex there (07 §7.8)."""
     root = data_dir / "collections"
     c = a_root(root, replaced(pubmed(), layers=TWO, credits=with_credits(_archive())))
-    return louise._write_held_file(root, c, "http://enc.invalid/upstream/medcpt", genesis_archive=genesis), c
+    return held_file._write_held_file(root, c, "http://enc.invalid/upstream/medcpt", genesis_archive=genesis), c
 
 
 def test_the_held_file_states_none_imported_and_loads_without_a_warning(isolated_config, data_dir, capsys):
@@ -276,7 +279,7 @@ def test_vectors_cut_by_the_old_layers_refuse(victim, capsys):
     """A vector row of a document the entry moves to another layer was cut
     by the old one: kept under the new Codex it would be another cut's."""
     import numpy as np
-    from app import embeddings
+    from app.engines import embeddings
     from app.hold import records as rec
     root, old, _ = victim
     coll = rec._local_collection(root, NAME, old)
@@ -301,7 +304,7 @@ def test_moved_holdings_reads_nothing_where_the_cut_is_decided_alike(tmp_path):
 
 
 def test_the_index_she_reads_is_kept_when_her_identity_becomes_its_writer_s(victim, monkeypatch):
-    from app import text_index
+    from app.hold import text_index
     root, old, mother = victim
     monkeypatch.setattr(text_index, "placement",
                         lambda r, n: {"dir": f"{MOTHER}/index", "writer": MOTHER} if n == NAME else None)

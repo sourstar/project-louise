@@ -30,7 +30,7 @@ def main() -> None:
         data_dir = tmp / "data"
         data_dir.mkdir()
 
-        from app import config
+        from app.store import config
 
         config.CORPUS_DIR = corpus_dir
         config.DATA_DIR = data_dir
@@ -39,7 +39,10 @@ def main() -> None:
         config.LANCE_DIR = data_dir / "lancedb"
         config.ensure_dirs()
 
-        from app import chunking, db, discovery, fts, pg_text, rdf
+        from app.format import chunking
+        from app.store import db, fts
+        from app.engines import discovery
+        from app import pg_text, rdf
 
         con = db.connect()
         stats = discovery.run(con)

@@ -9,7 +9,7 @@ and `hold vectors check`, are tested in tests/hold/test_license_gate_hold.py.
 The test has a control that proves the same call is otherwise made, so
 the refusal is the gate's and not an ineligible input.
 """
-from app import collections as collections_mod, licensing
+from app.engines import collections as collections_mod, licensing
 
 
 def _withheld(monkeypatch):
@@ -25,7 +25,9 @@ def test_a_bundle_in_the_inbox_waits_for_the_acknowledgement(isolated_config, mo
     """The worker drains a collection's bundle inbox before anything else in
     its step — and asked no gate. Now the bundle stays in the inbox, not
     rejected, and imports once the terms are acknowledged."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
+    from app.node import worker_acquire
     from app.bundles import importer as bundle_importer
     c = collections_mod.default_collection()
     con = db.connect(c)
@@ -36,10 +38,10 @@ def test_a_bundle_in_the_inbox_waits_for_the_acknowledgement(isolated_config, mo
                         imported.append(entry.name) or {"ok": True, "chunks": 1, "uids": 1})
 
     _withheld(monkeypatch)
-    assert worker._drain_bundle_inbox(con, c) == 0
+    assert worker_acquire._drain_bundle_inbox(con, c) == 0
     assert imported == []
     assert (bundle_importer.inbox_dir(c) / "b1").is_dir(), "left in the inbox, not rejected"
 
     _free(monkeypatch)
-    assert worker._drain_bundle_inbox(con, c) == 1
+    assert worker_acquire._drain_bundle_inbox(con, c) == 1
     assert imported == ["b1"], "control: the gate is what held it"

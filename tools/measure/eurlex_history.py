@@ -52,7 +52,7 @@ def count_language(corpus: Path, lang: str, *, spec=None, endpoint=None, years=N
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.eurlex.source import LANGUAGES
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("collection")

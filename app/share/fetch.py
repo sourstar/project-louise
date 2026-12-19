@@ -101,7 +101,7 @@ def sources(con, ref: str, *, now: float, from_address: str | None = None) -> li
     """Who is asked, in order: the address given by hand; every neighbour
     whose digest lists `ref` as a collection or a lineage; the `[peers]`
     list, blind. Each address once."""
-    from app import platform_config
+    from app.store import platform_config
     out: list[Source] = []
 
     def add(s: Source) -> None:
@@ -558,10 +558,10 @@ def hold(root: Path, chain: list[tuple[cx.Codex, bytes]], pulled: list[Pulled], 
         data = canonical_json(merged)
         if not sig_target.is_file() or sig_target.read_bytes() != data:
             _write_whole(sig_target, data)
-    from app import louise
+    from app.hold import held_file as held_file_mod
     # 04 §4.3: sharing is automatic after a completed fetch of a public
     # collection, unless the file says otherwise — so the file says so
-    held_file = louise._write_held_file(root, head, encoder, source="shard",
+    held_file = held_file_mod._write_held_file(root, head, encoder, source="shard",
                                         share=getattr(head, "privacy", "public") == "public",
                                         embed=embed, **(encoder_keys or {}))
     newest = pulled[0]
@@ -590,11 +590,11 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
     2026-10-09), checked before anything is pulled."""
     now = time.time() if now is None else now
     if encoder:
-        from app import louise
-        louise.model_keys(encoder, embed_model=(encoder_keys or {}).get("embed_model"),
+        from app.hold import held_file as held_file_mod
+        held_file_mod.model_keys(encoder, embed_model=(encoder_keys or {}).get("embed_model"),
                           query_model=(encoder_keys or {}).get("query_model"))
     if key is None or own_key is None:
-        from app import identity
+        from app.store import identity
         from app.bundles import keys as node_keys
         key = node_keys.load_signing_key()
         own_key = identity.own()

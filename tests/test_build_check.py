@@ -1,5 +1,5 @@
 """The build's checks: is this collection made as the platform asks?
-(app/build_check.py; `louise hold check <collection> --build`.)
+(app/hold/build_check.py; `louise hold check <collection> --build`.)
 
 The operator, 2026-11-25: "a consistency check shall be available also for
 whom is willing to create a compliant collection", and "Every problem
@@ -18,7 +18,11 @@ from pathlib import Path
 
 import pytest
 
-from app import build_check as bc, collections as collections_mod, db, louise, worker
+from app.hold import build_check as bc
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import louise
+from app.node import worker_acquire
 
 
 @pytest.fixture
@@ -26,7 +30,7 @@ def built(isolated_config):
     """The test collection, scanned: three documents in its manifest."""
     c = collections_mod.by_name("gutenberg")
     con = db.connect(c)
-    worker._scan_only(con, c, "startup")
+    worker_acquire._scan_only(con, c, "startup")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] >= 3
     return c, con
 
@@ -113,7 +117,7 @@ def test_the_licence_check_says_what_the_worker_does_with_the_source(built, monk
     """Invariant 9, by `licensing.state_for` — THE resolution, never a second
     one: a yellow- or red-class source with no recorded acknowledgement is
     not used, and the check names the command that records it."""
-    from app import licensing
+    from app.engines import licensing
     c, con = built
     ro = con
     monkeypatch.setattr(licensing, "license_class_for", lambda collection, spec=None: "green")
@@ -134,8 +138,8 @@ def test_the_licence_check_says_what_the_worker_does_with_the_source(built, monk
 def test_the_space_check_is_the_starts_own_refusal_said_before_a_restart_meets_it(built, monkeypatch):
     """Invariant 1, by the node's own boot check on a read-only connection:
     nothing is pinned by asking (a status page once re-pinned a half-edited
-    recipe behind the operator's back, app/spaces.py)."""
-    from app import spaces
+    recipe behind the operator's back, app/engines/spaces.py)."""
+    from app.engines import spaces
     c, con = built
     seen = []
 

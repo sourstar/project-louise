@@ -12,7 +12,8 @@ import pytest
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod, db, discovery, fts, unindexable
+from app.engines import collections as collections_mod, discovery, unindexable
+from app.store import db, fts
 from app.hold import identity
 from app.plugins.base import DiscoverState
 from app.plugins.eurlex import SOURCE, rdf
@@ -204,7 +205,7 @@ def test_a_degraded_duplicate_is_in_no_selection_and_no_error_count(tmp_path, is
         con.commit()
         assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
         assert [r[0] for r in con.execute("SELECT uid FROM documents WHERE in_scope=1")] == ["eurlex:2"]
-        from app import discovery
+        from app.engines import discovery
         discovery.apply_scope(con)
         assert con.execute("SELECT in_scope FROM documents WHERE uid='eurlex:1'").fetchone()[0] == \
             db.SCOPE_DEGRADED, "apply_scope widens 0 only: a degraded row stays out"
@@ -218,7 +219,7 @@ def test_a_narrowing_scope_never_sends_a_degraded_or_held_row_back_through_zero(
     row to 0, and the next pass widens 0 to 1 — a degraded duplicate (or a
     row held for rederive) back in every selection. They narrow in_scope=1
     alone now."""
-    from app import discovery
+    from app.engines import discovery
     coll = _coll(tmp_path)
     con = db.connect(coll)
     try:

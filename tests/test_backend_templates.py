@@ -1,4 +1,4 @@
-"""The collection backend (app/backend.py; operator, 2026-10-30): every
+"""The collection backend (app/engines/backend.py; operator, 2026-10-30): every
 collection falls in a TEMPLATE, and a template's machinery is one shared
 implementation. A plugin registered without a declaration — or whose
 declaration does not match what its code does — fails here, before a
@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from app import backend, derived
-from app import collections as collections_mod
-from app.backend import Template
+from app.engines import backend
+from app.store import derived
+from app.engines import collections as collections_mod
+from app.engines.backend import Template
 
 ROOT = Path(__file__).resolve().parent.parent
 PLACED = re.compile(r"""derived\.place(?:_kept)?\(\s*["']([a-z0-9-]+)["']""")
@@ -60,7 +61,7 @@ def test_the_declared_derived_data_is_what_the_code_places_and_builds():
             if f.template is Template.MEMBER:
                 assert not f.derived, f"{name}: a MEMBER form ({f.name}) derives nothing"
             elif f.template is Template.CONTAINER_PACK:
-                # the template's ONE implementation (app/container_pack.py:
+                # the template's ONE implementation (app/engines/container_pack.py:
                 # freshness, derived.building, the pack written whole)
                 assert "ContainerPack(" in src, f"{name}: a CONTAINER_PACK builds through container_pack.ContainerPack"
             elif f.template is Template.DUMP_PACK:

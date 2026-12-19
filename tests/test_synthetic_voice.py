@@ -1,4 +1,4 @@
-"""A language's synthetic voice, made by one command (app/synthetic_voice.py).
+"""A language's synthetic voice, made by one command (app/ask/synthetic_voice.py).
 
 Operator, 2026-11-27: "Add a spanish voice", and the rule of the same day:
 "Anything requiring a manual edit because not covered by the API goes back to
@@ -18,8 +18,11 @@ from contextlib import nullcontext
 
 import pytest
 
-from app import httpc, louise, platform_config, speech, synthetic_voice as sv, transcribe, voice
-from app.transcribe import Answer
+from app.engines import httpc
+from app.surfaces import louise
+from app.store import platform_config
+from app.ask import speech, synthetic_voice as sv, transcribe, voice
+from app.ask.transcribe import Answer
 
 SERVER = "http://localai:8080"
 TTS, STT = "louise-tts-omnivoice", "parakeet-cpp-multilingual"
@@ -61,7 +64,7 @@ class Server:
         monkeypatch.setattr(speech, "ping", self.ping)
         self.loads: list[tuple[str, str]] = []
         self.refuse_load = False
-        from app import model_load, resident
+        from app.engines import model_load, resident
 
         def warm(url, model, kind, role):
             def go():

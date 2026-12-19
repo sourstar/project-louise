@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collection_file
+from app.engines import collection_file
 from app.hold import annotation_methods as am
 from app.hold import annotations as ann
 from app.hold import cascade, cascade_keeper, update_state
@@ -49,7 +49,7 @@ def node(tmp_path, monkeypatch):
     """The node's root: pubmed (2026-08) and `pubmed-same-work`, claims given
     by hand, made here (2026-09); every child of a run in this process, with
     the test's clock and key."""
-    from app import parallel
+    from app.engines import parallel
     root = tmp_path / "louise" / "collections"
     root.mkdir(parents=True)
     (tmp_path / "config" / "collections").mkdir(parents=True)
@@ -312,8 +312,8 @@ def test_it_runs_once_the_source_publishes_its_current_run(node, updated_by_cade
 def test_the_wait_does_not_end_on_the_nodes_word_alone(node, updated_by_cadence, monkeypatch, why):
     """The 24 h wait counted only a source this node's keeper would update;
     now a source behind is waited for whoever is to bring it up."""
-    from app import collections as collections_mod
-    from app import config
+    from app.engines import collections as collections_mod
+    from app.store import config
     publish(node, "2026-09")
     held = SimpleNamespace(name="pubmed", source="shard" if why == "a copy from peers" else "origin",
                            acquire_enabled=why != "acquisition off")
@@ -398,7 +398,7 @@ def test_a_downstream_collection_waits_for_its_source_annotations_own_wake(node)
 
 
 def test_a_cycle_is_refused_where_it_is_declared_naming_the_loop(node):
-    from app import louise
+    from app.surfaces import louise
     with_b(node)
     loop = f"{NAME} → {B} → {NAME}"
     with pytest.raises(collection_file.SetRefused, match=loop):
@@ -567,7 +567,7 @@ def test_a_wake_waits_for_another_writer_and_says_so_once(node):
 
 @pytest.mark.parametrize("words", [["update", NAME], ["derive", B]], ids=["update", "derive"])
 def test_an_update_or_a_derivation_by_hand_takes_the_lock_or_exits_3_naming_the_holder(node, capsys, words):
-    from app import louise
+    from app.surfaces import louise
     from app.hold import lock as lock_mod
     with_b(node)
     name = words[1]
@@ -611,7 +611,8 @@ def test_a_monthly_methods_period_and_a_wake_in_one_period_run_once(node, monkey
 # ---- shown ------------------------------------------------------------------------------
 
 def test_the_lines_say_who_woke_what_in_plain_words(node, monkeypatch, capsys):
-    from app import louise, node_show
+    from app.surfaces import louise
+    from app.node import node_show
     from app.hold import update as update_mod
     monkeypatch.setattr(update_mod, "_local_hhmm", lambda iso: "03:12" if iso == "2026-11-03T02:12:00Z" else "03:41")
     publish(node, "2026-09")
@@ -634,10 +635,11 @@ def test_the_lines_say_who_woke_what_in_plain_words(node, monkeypatch, capsys):
     assert {r["name"]: r["says"] for r in node_show._cascade()} == {
         "pubmed": "woke 1 annotations (snapshot 2026-09)", NAME: "woken by pubmed 2026-09 — done 03:41"}
     # the Library's cards: the same lines, and the template draws them
-    from app import web
-    assert web._cascade_view(SimpleNamespace(name="pubmed", codex=node.target))["says"] == \
+    from app.surfaces import web
+    from app.node import collection_card
+    assert collection_card._cascade_view(SimpleNamespace(name="pubmed", codex=node.target))["says"] == \
         "woke 1 annotations (snapshot 2026-09)"
-    card = web._cascade_view(SimpleNamespace(name=NAME, codex=col.resolve(node.root, NAME)[1]))
+    card = collection_card._cascade_view(SimpleNamespace(name=NAME, codex=col.resolve(node.root, NAME)[1]))
     assert (card["says"], card["state"]) == ("woken by pubmed 2026-09 — done 03:41", "done")
     source = web.TEMPLATES.env.loader.get_source(web.TEMPLATES.env, "library.html")[0]
     web.TEMPLATES.env.parse(source)

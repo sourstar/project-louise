@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.acquire import torrent_publish
 from app.acquire.spec import Endpoint, Transport
 from app.acquire.transport_torrent import TorrentTransport

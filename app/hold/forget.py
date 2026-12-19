@@ -12,7 +12,7 @@ Codex as published, this peer's attestations as published and what other
 peers hold are untouched: a peer may stop holding (01, promise 7 is about
 the network). Nothing is announced yet, so nothing is withdrawn.
 
-On a running node this runs IN THE WORKER (app/jobs.py, the DEPOSIT kind's
+On a running node this runs IN THE WORKER (app/node/jobs.py, the DEPOSIT kind's
 op "forget"): the worker is the one writer of a collection's indexes, and
 it retires the collection's threads first (`worker.retire_collection`).
 Idempotent: a member is gone entire or still there (07 §7.7), and
@@ -60,7 +60,7 @@ def next_after_vectors(name: str, mode: str | None) -> str:
     collection's embed setting — the sentence `forget --kinds vectors`
     prints. The command never changes the setting itself: `--kinds vectors`
     says "stop holding vectors here", and only `embed = off` keeps it so."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     label = collections_mod.EMBED_MODE_LABELS.get(mode or "", mode or "unknown")
     off = f"`louise hold config apply {name} --set embed=off`"
     if mode == "off":
@@ -84,7 +84,8 @@ def _embed_mode(name: str) -> str | None:
     """The collection's embed mode as the worker resolves it (invariant 10:
     `effective_config`, the node's own resolution), None when not loaded."""
     try:
-        from app import collections as collections_mod, effective_config
+        from app.engines import collections as collections_mod
+        from app.hold import effective_config
         c = collections_mod.by_name(name)
         return None if c is None else str(effective_config._embed_mode(c)["value"])
     except Exception:                                   # noqa: BLE001 — the sentence says "unknown"
@@ -121,14 +122,14 @@ def _forget_vectors(root: Path, name: str, codex, base: Path, *, kinds, dry_run:
     shard_tree = shard_mod.shard_dir(base)
     members = [p for p in (sorted(shard_tree.iterdir()) if shard_tree.is_dir() else [])
                if p.name.startswith(VECTOR_MEMBER_PREFIXES)]
-    from app import vector_place
+    from app.store import vector_place
     store = vector_place.table_dir(root, name)
     aside = sorted(base.glob(f"{ASIDE}*"))              # an earlier run's, stopped before its removal
     mode = _embed_mode(name)
     manifest = (rec._local_collection(root, name, codex) if codex is not None else None)
     marks = manifest is not None and Path(manifest.manifest_path).is_file()
     if dry_run:
-        # a table in the build area goes with its folder there (app/vector_place.py)
+        # a table in the build area goes with its folder there (app/store/vector_place.py)
         stores = [p for p in [store, *aside] if p.exists() or p.is_symlink()]
         behind = [vector_place.physical(p) for p in stores if p.is_symlink()]
         return {"collection": name, "dry_run": True,
@@ -146,7 +147,7 @@ def _forget_vectors(root: Path, name: str, codex, base: Path, *, kinds, dry_run:
     con = None
     try:
         if marks:
-            from app import db
+            from app.store import db
             con = db.connect(manifest)
         if store.exists() or store.is_symlink():
             aside.append(_set_aside(store, manifest, con))
@@ -159,7 +160,7 @@ def _forget_vectors(root: Path, name: str, codex, base: Path, *, kinds, dry_run:
             vector_place.remove_table(p)
         reset = 0
         if con is not None:
-            from app import embed_marks
+            from app.store import embed_marks
             reset = embed_marks.unmark_manifest(con)
     finally:
         if con is not None:
@@ -178,7 +179,8 @@ def _set_aside(store: Path, collection, con) -> Path:
     if collection is None:
         os.replace(store, target)
         return target
-    from app import embeddings, vector_index, vector_parts
+    from app.engines import embeddings
+    from app.store import vector_index, vector_parts
     parts = vector_parts.views(collection) if vector_parts.is_split(collection) else []
     lock = (embeddings._write_lock(con, collection, parts=parts) if con is not None else nullcontext())
     with lock:
@@ -255,7 +257,7 @@ def stores_under(manifest: Path, table: str, column: str, prefix: str, *,
     import sqlite3
     import threading
     from concurrent.futures import ThreadPoolExecutor
-    from app import parallel
+    from app.engines import parallel
     con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=60)
     try:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -354,15 +356,15 @@ def shared_folders(root: Path, name: str, *, with_corpus: bool = False) -> tuple
             continue
         if target.is_dir():
             removed.append(target)
-    # the vector table built in the build area (app/vector_place.py): its
+    # the vector table built in the build area (app/store/vector_place.py): its
     # folder there, and a begun move's, go with the collection
-    from app import vector_place
+    from app.store import vector_place
     removed += [t for t in vector_place.held_in_area(root, name) if t not in removed]
     # and its searched table's folder in the Lance root (LOUISE_LANCE_ROOT)
     removed += [t for t in vector_place.held_in_hot_root(root, name) if t not in removed]
     # and, SHELVED, its whole folder on the archive root (LOUISE_ARCHIVE_ROOT,
-    # app/shelf.py): `<root>/<name>` is a link to it
-    from app import shelf
+    # app/hold/shelf.py): `<root>/<name>` is a link to it
+    from app.hold import shelf
     removed += [t for t in shelf.held_in_archive(root, name) if t not in removed]
     return removed, kept
 
@@ -417,7 +419,7 @@ def _relative_link(target: Path, link: Path) -> None:
 
 def _hand_over(target: Path, links: list[Path]) -> None:
     """THE HAND-OVER (never a hard link: operator, 2026-11-27,
-    app/file_copy.py): `target` — a file or a directory a collection being
+    app/format/file_copy.py): `target` — a file or a directory a collection being
     forgotten holds, which others read through symbolic links — MOVED to the
     first of `links` (a rename to a hidden name beside it, the link removed,
     the rename into its place: `_finish_half` completes one cut short), and
@@ -484,7 +486,7 @@ def _resume_origin(root: Path, journal: Path) -> None:
 
 def _move_caches(own: Path, first: Path) -> None:
     """The derived caches keyed on the origin's resolved path (a plugin's
-    pack, the files cache: app/derived.py) moved to its new place's key, as
+    pack, the files cache: app/store/derived.py) moved to its new place's key, as
     a rename moves them (`rename._cache_moves`): rebuilt never, carried.
     One at both keys is left; a cache is re-creatable, so none stops the
     hand-over."""
@@ -648,37 +650,41 @@ def unheld_name(root: Path, ref: str, refusal: Exception) -> str:
 
 def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
            retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
-    """`_forget`, holding the write lock of every collection its origin
-    hand-over moves things under (finding H of the second read): taken
-    before anything is removed — one held refuses (exit 3), nothing done —
-    and let go when it ends."""
-    # A CHANGE LEFT HALF DONE. A forget is the way out of one that involves
-    # this collection alone; it is no way out of one whose journal names
-    # another collection (`refit.stranded`: measured 2026-12-19, an
-    # annotations collection forgotten under its target's stopped refit left
-    # the rerun ending rc 2, for good). By kind the collection stays held,
-    # and every change left half done refuses: two at once
-    if not (Path(root) / name).is_dir():
-        # A RENAME CUT SHORT moved its folder: half of the collection is under
-        # each name — the folder under the new one; its file (moved last), its
-        # pause and the mover's word under this one. Forgetting this name
-        # removed the file the rename had still to move, and left the folder
-        # under the new name held by nothing (measured 2026-12-19)
-        from . import rename
-        to = rename.moved_away(root, name)
-        if to:
-            raise CodexError(f"forget {name}: a rename to {to} is under way (state/{rename.MARKER} in {to}): "
-                             f"run `louise hold collection rename {name} {to}` again to finish it, then forget "
-                             f"{to}. Nothing was removed")
-    else:
-        from . import refit
-        for busy in (refit.other_change_under_way(root, name) if kinds else refit.stranded(root, name)):
-            raise CodexError(f"forget {name}: {busy}. " + (
-                "Two changes at once are each other's unknown state: nothing was changed" if kinds else
-                "That change names another collection, or another name: finish it first. Nothing was removed"))
-    locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
+    """`_forget`, as a plan of THE ONE STEP (app/hold/step.py): refused where
+    it would strand another collection, held to what every remake is held to
+    at its end, and — whole — holding the write lock of every collection its
+    origin hand-over moves things under (finding H of the second read):
+    taken before anything is removed — one held refuses (exit 3), nothing
+    done — and let go when it ends.
+
+    ONE ACT, for now: `_forget` keeps its own refusals and its own order
+    inside it (a forget cut short is finished by running it again: each of
+    its steps finds itself done), so it has no journal to open."""
+    from . import change, step
+    root = Path(root)
+    whole = not kinds
+
+    def act(_done: dict[str, Any]) -> dict[str, Any]:
+        return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
+
+    # THE END OF A REMAKE (app/hold/change.py): whoever read something of this
+    # one still reads it — handed over, or said — and what is kept of a forget
+    # by kind still holds what its marks say; what named it from outside its
+    # folder is gone with it, or aside (app/collection_refs.toml: the rows
+    # that say `drop`, `aside`, `hand`)
+    plan = step.Plan(
+        verb="forget", said=f"forget {name}", root=root, start=(name,), end=() if whole else (name,),
+        gone=(name,) if whole else (), word="forget", acts=(step.Act("forget", act),),
+        # a forget is the way out of a change of this collection alone — never
+        # of one that names another (`change.stranded`); by kind, the
+        # collection stays and every change left half done refuses
+        half_done=(lambda n: change.stranded(root, n)) if whole else None)
+    step.refuse(plan)
+    if dry_run:
+        return _forget(root, name, kinds=kinds, dry_run=True, retire=retire, with_corpus=with_corpus)
+    locks = _take_heir_locks(root, name) if whole else []
     try:
-        return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire, with_corpus=with_corpus)
+        return step.run(plan, asked=True)["forget"]
     finally:
         for lk in locks:
             lk.release()
@@ -717,6 +723,13 @@ def _run_record(name: str) -> Path | None:
     return path
 
 
+def run_named(root: Path, name: str) -> list[str]:
+    """The run record a forget of `name` sets aside (`_run_record`), while it
+    is still there: the creation run's reader for app/collection_refs.toml."""
+    path = _run_record(name)
+    return [str(path)] if path is not None else []
+
+
 def set_aside_run(name: str) -> Path | None:
     """Rename `_run_record(name)` to `<file>.forgotten-<UTC stamp>` beside
     it: kept, never deleted (a deletion is the operator's), and no longer
@@ -739,7 +752,7 @@ def _release_name(name: str) -> list[str]:
     collection made later under the name was never published, and `node
     show` lists no pass of one that is gone). Never raises: a node whose
     state does not open has none to end."""
-    from app import node_state
+    from app.store import node_state
     done = []
     try:
         if name in node_state.paused_collections():
@@ -758,14 +771,14 @@ def _release_name(name: str) -> list[str]:
 def _end_by_name(root: Path, name: str) -> list[str]:
     """What the node keeps BY THE NAME goes with the collection: the shelf's
     record of a begun move and its journal, what the worker's mover keeps
-    (owed its way back online, its last word — app/shelf_mover.py `forget`:
+    (owed its way back online, its last word — app/hold/shelf_mover.py `forget`:
     left behind, a collection made later under the name read "coming back
     online", not searched and nothing processed for it, until the mover's
     next beat), and the node's rows (`_release_name`; 2026-11-28: the old
     EUR-Lex5's pause of 11-21 held the new EUR-Lex5 made under its name). A
     rename carries them (app/hold/rename.py); a forget ends them. Idempotent;
     what was ended, in words."""
-    from app import shelf, shelf_mover
+    from app.hold import shelf, shelf_mover
     for f in (shelf._record(root, name), shelf._journal(root, name)):
         f.unlink(missing_ok=True)
     said = shelf_mover.forget(root, name)
@@ -841,8 +854,8 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             f"{root / name}/ (their manifests store paths under it); forgetting it would cut them "
             f"off, and remove the corpus with it. Nothing was removed. First, for each: "
             + "; ".join(f"`louise dev carry {name} {r} --share-origin --yes`" for r in sorted(readers)))
-    from app import text_index
-    # A SISTER READING ITS TEXT INDEX (app/text_index.py, the static share):
+    from app.hold import text_index
+    # A SISTER READING ITS TEXT INDEX (app/hold/text_index.py, the static share):
     # one whose placement holds gets the folder by rename at step 2c; more
     # than one, or one withheld, and nothing is removed
     text_index.invalidate()
@@ -904,11 +917,11 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     #     link (`_hand_over`): never removed with it
     origin_to = hand_over_origin(root, name)
     # 2c. its text index, to the one sister that reads it: renamed into hers,
-    #     who writes it from now on (app/text_index.py `hand_over`)
+    #     who writes it from now on (app/hold/text_index.py `hand_over`)
     if text_index.readers(root, name):
         # the rename follows: this process's writers on the folder let go
         # first (the worker's, for a routed forget; the tantivy lock with them)
-        from app import fts
+        from app.store import fts
         fts.release_under(Path(root) / name / "index")
     shared = text_index.hand_over(root, name)
     # 3. a never-share collection: every deposit erased, no trace (02 §2.9)
@@ -933,7 +946,7 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     # 5. the directory, whole — a shelved one is a link (its folder on the
     #    archive root went with step 4): the link itself, and a begun
     #    shelving's link or copy beside it
-    from app import shelf
+    from app.hold import shelf
     side = base.with_name(name + shelf.SIDE)
     if side.is_symlink():
         side.unlink()

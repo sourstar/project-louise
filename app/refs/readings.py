@@ -11,7 +11,7 @@ form as the old text prints it, and `reg`, its regularised (modern) form
 `gloss` (a definition) an origin gives, read beside the form, since a lemma
 is a citation form and put in the sentence's place it would break it
 (*abondava* → *abbondare*). A pair holds for the print years
-`period_from`..`period_to` (inclusive); the reader (app/historical.py)
+`period_from`..`period_to` (inclusive); the reader (app/ask/historical.py)
 applies it to a text whose record's own year falls in that span, and to
 nothing else.
 

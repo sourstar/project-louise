@@ -14,7 +14,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, speech, transcribe, translate, warmup
+from app.store import config
+from app.ask import speech, transcribe, warmup
+from app.engines import translate
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -123,7 +125,7 @@ def test_a_node_with_no_speech_models_pins_nothing(monkeypatch):
 # ---- the route --------------------------------------------------------------
 
 def test_the_route_claims_pins_then_loads_and_the_plain_ping_is_unchanged(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     from app.rage import dispatch
     steps = []
 
@@ -174,7 +176,7 @@ def test_a_hands_free_clip_heard_addressed_starts_the_load():
     that branch, never for a clip dropped as not addressed."""
     import inspect
 
-    from app import web
+    from app.surfaces import web
     src = inspect.getsource(web.ask_voice_heard)
     branch = src[src.index("if out.addressed:"):]
     branch = branch[:branch.index("answer = out.as_dict()")]

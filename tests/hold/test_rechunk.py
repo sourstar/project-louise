@@ -22,7 +22,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import chunking_legal as cl, config, db, embeddings, layers, record_source, spaces
+from app.format import chunking_legal as cl, layers
+from app.store import config, db
+from app.engines import embeddings, spaces
+from app.hold import record_source
 from app.hold import carry, collection as col, lock as lock_mod, rechunk, records as rec, snapshot as sn
 from app.hold.codex import CodexError
 from tests.conftest import FIXTURE_CORPUS
@@ -344,7 +347,7 @@ def test_a_versioned_collection_s_rows_carry_its_columns_and_its_chunk_hashes(mo
     """Legal collections are versioned (validity per Work): the carried rows
     carry the target's validity columns, a complete document is marked synced
     with them and its chunk hashes recorded, as the embed stage does."""
-    from app import validity
+    from app.engines import validity
     root, _v3, _v4, _vectors = move
     monkeypatch.setattr(validity, "declared", lambda c: validity.Validity("extra.from", "extra.work"))
     _out, got = _carried(root)
@@ -473,7 +476,8 @@ def test_a_large_window_reads_and_writes_in_bounded_groups_and_stops_at_its_end(
 
 
 def test_the_cut_runs_on_the_parse_pool_at_the_profile_s_cores(move, monkeypatch):
-    from app import cpu_limit, parallel
+    from app.store import cpu_limit
+    from app.engines import parallel
     root, *_ = move
     seen = {}
 
@@ -609,7 +613,7 @@ def test_a_move_another_mode_or_a_re_key_before_its_carry_is_refused(move):
 # ---- the command ----------------------------------------------------------------
 
 def test_the_command_plans_counts_then_carries(move, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, *_ = move
     before = _files(root / "v3", root / "v4")
     assert louise.main(["dev", "carry", "v3", "v4", "--root", str(root), "--rechunked"]) == 0
@@ -698,7 +702,7 @@ def _yellow(tmp_path) -> dict:
 
 def test_a_yellow_pair_s_dry_run_reads_the_target_under_the_ack_its_yes_carries(
         isolated_config, tmp_path, capsys):
-    from app import louise
+    from app.surfaces import louise
     corpus = _greek_corpus(tmp_path)
     root = tmp_path / "collections"
     lic = _yellow(tmp_path)

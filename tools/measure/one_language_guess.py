@@ -1,5 +1,5 @@
 """MEASUREMENT (not product code): the deterministic query-language guess
-(app/query_language.py) on the 490 labelled queries of
+(app/ask/query_language.py) on the 490 labelled queries of
 docs/notes/one-language-per-work.md, and what it does to the edition shown
 — the work's one hit in the query's language (05 §5.3).
 
@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from app import query_language  # noqa: E402
+from app.ask import query_language  # noqa: E402
 
 ALSO = {"WQ4509219": {"WQ40185"}, "WQ40185": {"WQ4509219"}, "WQ58190302": {"WQ8258"}}
 

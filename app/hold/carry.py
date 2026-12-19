@@ -32,9 +32,9 @@ the vector write lock, the cursor committed last. Never one transaction over
 the corpus (db.py's apply_reset says what that did on pubmed).
 
 EVERY PATH HERE THAT DELETES A DOCUMENT'S LAST ROW then sets its
-`embed_version` to 0, AFTER the delete (app/embed_marks.py, "NOT HELD";
+`embed_version` to 0, AFTER the delete (app/store/embed_marks.py, "NOT HELD";
 2026-11-07): a version with the mark cleared is what the Library paints grey
-as "an earlier version, searched until re-embedded" (app/status.py
+as "an earlier version, searched until re-embedded" (app/hold/status.py
 SUPERSEDED). `--unembedded` does it for the whole target manifest.
 
 `--rechunked` (A1k, proposed 2026-11-21, adopted by architecture 2026-11-23;
@@ -56,10 +56,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import change
 from .codex import TOKEN_CUT, Codex, CodexError
 from .seed import latest_snapshot, refuse_unless_same_records, snapshot_ids
 
 MARKER = "carry.json"
+#: in the marker: the kinds already broken at the source when the carry began
+#: (app/hold/change.py `known`), so that its end answers for what it lost only
+BROKEN_BEFORE = "broken_before"
 MANIFEST = "manifest.sqlite"
 #: SQLite's companions of a database file, moved with it.
 _COMPANIONS = ("-wal", "-shm")
@@ -129,7 +133,7 @@ def space_differences(a: Codex, b: Codex) -> list[str]:
 def figures_side_lost(a: Codex, b: Codex) -> bool:
     """A1m read the other way: `a` embeds its figures and `b` embeds them
     with another projector or input rule, or not at all. `a`'s figure
-    vectors — the `figures` table beside its chunks (app/figure_vectors.py),
+    vectors — the `figures` table beside its chunks (app/store/figure_vectors.py),
     in the one `lance/` a carry moves whole — are then another function's in
     `b`; a side ADDED leaves none behind, and is A1m's. The side's engine and
     calibration are not the function (`Figures.in_space_id`), as the text's
@@ -191,7 +195,7 @@ def refuse_without_locks(root: Path, names, what: str) -> None:
 def refuse_unless_pinned(lance: Path, manifest: Path, src: Codex, from_name: str) -> None:
     """The source's vector table is its Codex's space and width, or nothing
     says what its vectors are: refused (every carry that takes vectors)."""
-    from app import spaces
+    from app.engines import spaces
     pinned, _dim = _pin(manifest)
     lance_dim = spaces.known_lance_dim(lance)
     if pinned not in (None, src.space_id) or (pinned is None and lance_dim is not None):
@@ -221,11 +225,11 @@ def _part_entries(snap) -> dict[str, list]:
 
 def _paths(root: Path, name: str) -> dict[str, Path]:
     """The collection's local files. `lance` is the DIRECTORY that holds its
-    vector table's bytes (app/vector_place.py): the table itself, or, for one
+    vector table's bytes (app/store/vector_place.py): the table itself, or, for one
     built in the build area, the folder its `lance` link names — so a carry
     into a re-created collection placed there copies onto the build area,
     and its link never dangles."""
-    from app import vector_place
+    from app.store import vector_place
     base = Path(root) / name
     return {"manifest": base / "state" / MANIFEST, "index": base / "index",
             "lance": vector_place.physical(vector_place.table_dir(root, name)), "state": base / "state"}
@@ -359,12 +363,12 @@ def _rekey_union(share: Path, old_prefix: str, new_prefix: str) -> int:
 
 def _copy_files(src: Path, dst: Path, what: str = "the carry") -> dict[str, int]:
     """Every file under `src` COPIED at the same relative path under `dst`
-    (never hard-linked: operator, 2026-11-27, app/file_copy.py; a reflink
+    (never hard-linked: operator, 2026-11-27, app/format/file_copy.py; a reflink
     where the filesystem clones blocks) — each bundle's possession.json
     readable at the path its row names. An existing file is left as it is;
     the bytes of the others are checked against the free space first, and
     each file lands under a hidden name, renamed into place."""
-    from app.file_copy import copy_file, preflight
+    from app.format.file_copy import copy_file, preflight
     out = {"copied": 0, "present": 0}
     src = src.resolve() if src.exists() else src
     if not src.is_dir():
@@ -429,7 +433,7 @@ def keep_predecessor_rows(root, from_ref: str, to_ref: str, *, apply: bool = Fal
         return plan
     tcon = sqlite3.connect(tp["manifest"], timeout=60, isolation_level=None)
     try:
-        from app import db
+        from app.store import db
         db.wal(tcon)                                    # invariant 6: a manifest is WAL
         tcon.execute("BEGIN IMMEDIATE")
         before = tcon.total_changes
@@ -503,7 +507,7 @@ def refuse_held_open(root: Path, to_name: str) -> None:
     sample re-encoded), as well as at the removal itself: München,
     2026-12-16, wikipedia-nemo's carry refused at its removal after 34
     minutes of seeding 26,761 parts, the web holding the empty manifest it
-    had made at her make (app/db.py `never_make_manifests`)."""
+    had made at her make (app/store/db.py `never_make_manifests`)."""
     _refuse_if_open(_paths(Path(root), to_name)["manifest"], to_name)
 
 
@@ -562,7 +566,8 @@ def _identities(root, from_name: str, to_name: str) -> tuple[str | None, str | N
     `louise._index_identities` reads it); (None, None) where either cannot be
     computed."""
     import dataclasses
-    from app import collections as collections_mod, text_index
+    from app.engines import collections as collections_mod
+    from app.hold import text_index
     from app.hold import deposit
     try:
         a = collections_mod._load_one(deposit.held_file(root, from_name))
@@ -580,7 +585,7 @@ def _reader_join(root, from_name: str, to_name: str) -> tuple[bool, str | None]:
     carry took its own `index/` — a catalogue and facets, no language group —
     and not its placement; for two days its text leg read an empty index while
     79,866 marks said "indexed"; operator, 2026-12-19: "Do it")."""
-    from app import text_index
+    from app.hold import text_index
     if text_index.placement(Path(root), from_name) is None:
         return False, None
     a, b = _identities(root, from_name, to_name)
@@ -592,12 +597,12 @@ def _sister_index(src: Path, dst: Path, *, groups: bool = True) -> str:
     rest of it (the catalogue, keyed on the manifest copied with it; the
     facets) COPIED, and its language-group indexes — from wherever they are,
     her sister's own directory or the shared one her sister reads,
-    app/text_index.py — copied too with `groups` (their identities differ:
+    app/hold/text_index.py — copied too with `groups` (their identities differ:
     she holds her own), else NOT AT ALL: she reads them where they lie
     (`text_index.share`, which the caller runs). Never a hard link
-    (operator, 2026-11-27, app/file_copy.py). Whole or not at all,
+    (operator, 2026-11-27, app/format/file_copy.py). Whole or not at all,
     repeatable, like `_transfer`."""
-    from app import text_index
+    from app.hold import text_index
     if dst.exists() and not _empty_dir(dst):
         return "present"
     if not src.exists():
@@ -660,7 +665,7 @@ def _transfer(src: Path, dst: Path, *, copy: bool) -> str:
 def _clear_versions(manifest: Path, *, log: Callable[[str], None]) -> int:
     """`embed_marks.unheld_manifest` on the manifest at `manifest`: every
     document not embedded, version 0, in short rowid windows."""
-    from app import db, embed_marks
+    from app.store import db, embed_marks
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     try:
         db.wal(con)                                     # invariant 6: a manifest is WAL
@@ -670,7 +675,7 @@ def _clear_versions(manifest: Path, *, log: Callable[[str], None]) -> int:
 
 
 #: A1i: what a manifest copied into a sister holds about its source's VECTORS
-#: (app/db.py), emptied in the copy: the queues of work on them, the chunk-hash
+#: (app/store/db.py), emptied in the copy: the queues of work on them, the chunk-hash
 #: holder table the cross-version carry reads (06 §6.3: "the hash of every chunk
 #: text this peer holds a vector for"), the bundles and their evidence, the
 #: imported chunks' verification, the genesis imports
@@ -679,7 +684,7 @@ SISTER_EMPTIED = ("embed_queue", "verify_queue", "chunk_hashes", "chunk_verifica
 #: and the control rows that speak of them: the gate's last verdict on the
 #: source's runs, what the share paths fetched and served, a publication —
 #: and THE SOURCE'S PROGRESS: the Library's stored counts (`document_counts`,
-#: app/status.py STORED_KEY, shown while a cold page recounts) and its stage
+#: app/hold/status.py STORED_KEY, shown while a cold page recounts) and its stage
 #: rate samples (`stage_rate`, STAGE_RATE_KEY, what the ETA is measured
 #: from). Kept, the sister's card said "embedded 79,866 / 79,866" on her
 #: first morning — the source's — and her ETA was its encoder's (operator,
@@ -689,7 +694,7 @@ SISTER_CONTROL = ("embed_gate", "share_fetch", "share_served", "torrent_publishe
 SISTER_CONTROL_PREFIXES = ("publish:",)
 
 
-#: what the worker's index stage writes together (app/worker.py), and so what
+#: what the worker's index stage writes together (app/node/worker.py), and so what
 #: a RELAYERED sister empties: her layers cut other chunks
 RELAYERED_MARKS = "fts_done=0, fts_version=0, entity_version=0, chunks=0, tokens=0"
 RELAYERED_DIRTY = "(fts_done<>0 OR fts_version<>0 OR entity_version<>0 OR chunks<>0 OR tokens<>0)"
@@ -721,7 +726,7 @@ def _sister_reset(manifest: Path, *, window: int = 5_000, relayered: bool = Fals
 
     `walked`: the marks were already written by the re-root's walk
     (`sister_walk`), counted there — the documents are not walked again."""
-    from app import db
+    from app.store import db
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     out: dict[str, int] = {}
     try:
@@ -779,7 +784,7 @@ def _checkpoint(manifest: Path) -> None:
     manifest is then one file, and the move cannot leave half of it behind."""
     con = sqlite3.connect(manifest, timeout=60)
     try:
-        from app import db
+        from app.store import db
         db.wal(con)                                     # invariant 6: a manifest is WAL
         busy, _log, _done = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
     finally:
@@ -834,7 +839,7 @@ def unembedded_why_not(lance: Path, manifest: Path) -> str | None:
     """Why the collection at `lance`/`manifest` holds vectors, or None when it
     holds none (A1h): no row in its vector table, no document marked
     embedded. Read-only; the table is opened only when it exists."""
-    from app import spaces
+    from app.engines import spaces
     rows = spaces.known_lance_rows(lance)
     if rows is None:
         return "its vector table cannot be read: not proven empty"
@@ -1187,7 +1192,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     if held is None:
         if not sp["manifest"].is_file():
             raise CodexError(f"carry: {from_name} has no manifest at {sp['manifest']}")
-        from app import text_index
+        from app.hold import text_index
         reads = [] if copy else text_index.readers(root, from_name)
         if reads:
             # its text index MOVES with a carry that does not copy: never from
@@ -1230,10 +1235,18 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         _checkpoint(sp["manifest"])
         _remove_target_manifest(tp["manifest"], to_name)   # an empty target's own manifest goes
         tp["state"].mkdir(parents=True, exist_ok=True)
-        marker.write_text(json.dumps(claim, sort_keys=True), encoding="utf-8")
+        # what was already broken at the source, asked before the first byte
+        # moves and kept in the marker for a run that resumes (`change.held_to`,
+        # at the end: a carry answers for what it lost, not for what it met)
+        marker.write_text(json.dumps({**claim, BROKEN_BEFORE: sorted(change.known(Path(root), from_name))},
+                                     sort_keys=True), encoding="utf-8")
     elif not apply:
         log(f"[carry] {from_name} → {to_name}: begun earlier; --yes finishes it")
         return {**plan, "begun": True}
+    try:
+        met = frozenset(json.loads(marker.read_text(encoding="utf-8")).get(BROKEN_BEFORE) or ())
+    except (OSError, ValueError):
+        met = frozenset()
 
     done: dict[str, Any] = {}
     reader, joins = (False, None) if sister or relayered or rechunked else \
@@ -1245,7 +1258,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             # a sister's text index is her sister's byte for byte: READ
             # WHERE IT LIES, never copied nor linked (operator, 2026-11-10:
             # sisters share one text index; 2026-11-27: no hard link,
-            # app/text_index.py) — `index_groups` False, the caller places
+            # app/hold/text_index.py) — `index_groups` False, the caller places
             # her (`text_index.share`); True, their identities
             # differ and she holds a copy of her own
             done[k] = _sister_index(sp[k], tp[k], groups=index_groups)
@@ -1272,12 +1285,12 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         done["index"] = "not carried (her layers cut other chunks: the worker indexes, A1i)"
     if rechunked:
         # the text index stores chunk ids, so it is cut again; the catalogue
-        # (title, authors, subjects by `documents.rowid`, app/catalog.py) is a
+        # (title, authors, subjects by `documents.rowid`, app/store/catalog.py) is a
         # function of the manifest rows copied with it: the same bytes (RULE 1)
         done["index"] = _carry_catalogue(sp["index"], tp["index"])
     if not copy:
         # a source whose table was in the build area keeps a link to nothing
-        from app import vector_place
+        from app.store import vector_place
         link = vector_place.table_dir(root, from_name)
         if link.is_symlink() and not link.exists():
             link.unlink()
@@ -1322,7 +1335,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"marked done; pause both collections and run the carry again")
     # placed once the manifest is hers: `share` reconciles her marks
     if joins is not None:
-        from app import text_index
+        from app.hold import text_index
         joined = text_index.share(Path(root), from_name, to_name, joins, log=log)
         done["index"] = f"{done.get('index')}; reads {joined}, as {from_name} did"
         log(f"[carry] {to_name} reads {joined}, as {from_name} did")
@@ -1375,7 +1388,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
                                                                       f"tree into {to_name}"), sort_keys=True))
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
-    final = {**claim, "done": True}
+    final = {**claim, "done": True, BROKEN_BEFORE: sorted(met)}
     if plan["run"]:
         final["run"] = plan["run"]
     if same and not shares:
@@ -1406,15 +1419,22 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
            f"use: the re-key (`dev carry {from_name} {to_name} --rechunked --yes`), the gate for "
            f"{to_name}'s space and `hold check {to_name} --checks vectors-sample` (A1k)" if rechunked else
            f"use: `hold check {to_name} --checks vectors-sample` (amendment A1)"))
+    if not sister:
+        # THE END OF A REMAKE (app/hold/change.py `held_to`): what the
+        # target's marks say is where it reads it. A sister's index is placed
+        # by her caller after this returns (`louise._form_text_index`), which
+        # asks the same there
+        change.held_to(Path(root), [to_name, *([from_name] if copy else [])],
+                       verb=f"carry {from_name} → {to_name}", known=met)
     return plan
 
 
 def _carry_catalogue(src_index: Path, dst_index: Path) -> str:
-    """The source's catalogue index (`index/_catalog`, app/catalog.py) copied
+    """The source's catalogue index (`index/_catalog`, app/store/catalog.py) copied
     whole into the target's `index/` — a reflink where the filesystem has one,
     to a hidden name renamed into place, so a stop leaves it whole or absent.
     Repeatable: one already there is an earlier run's."""
-    from app import catalog
+    from app.store import catalog
     src, dst = src_index / catalog.DIRNAME, dst_index / catalog.DIRNAME
     if dst.exists():
         return "catalogue present"
@@ -1525,7 +1545,7 @@ def derived_state(root, from_name: str, to_name: str, src: Codex, to: Codex, *, 
     source keeps its own until it is forgotten. Run after the target's origin
     is the source's (`share_origin`), so the shards each cache names are the
     ones the target reads. `apply=False` counts and writes nothing."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     root = Path(root)
     out: dict[str, Any] = {
         "cpu-reference": _carry_cpu_reference(root, from_name, to_name, src, to, apply=apply),
@@ -1623,7 +1643,7 @@ def _part_content(path: str, with_origin: bool) -> list[tuple[str, bytes | None,
 def _content_table(root: Path, from_name: str, to_name: str, log: Callable[[str], None]) -> Path:
     """The side table for this pair's latest snapshots, filled (resumably);
     another pair's or snapshot's is started afresh."""
-    from app import parallel
+    from app.engines import parallel
 
     from . import collection as col
     path = _paths(root, to_name)["state"] / CONTENT_DB
@@ -1687,7 +1707,7 @@ def _cursor(con, key: str, pair: list[str], fresh: dict[str, Any]) -> dict[str, 
     and gutenberg's parser-10 reconcile (2026-10-22) read the parser-9 one's
     finished cursor from the copy and did nothing — "done", with the old
     pass's counts. A cursor naming another pair, or none, starts over."""
-    from app import db
+    from app.store import db
     state = json.loads(db.get_control(con, key) or "{}")
     if state.get("pair") != pair:
         state = {**fresh, "pair": pair}
@@ -1708,12 +1728,12 @@ class _Judged:
 
 
 def _judge(rows: list, side: sqlite3.Connection) -> _Judged:
-    from app import db
+    from app.store import db
     # A DEGRADED DOCUMENT IS LEFT AS IT IS (operator, 2026-12-13: "Keep
     # the old embeddings as long as the updated articles are not
     # re-embedded"): out of the target's records by its own rule, not
     # gone — its vectors answer for the document in its place until
-    # that one is embedded (app/superseded.py), and its marks are
+    # that one is embedded (app/ask/superseded.py), and its marks are
     # already reset. Wikipedia's archive pages at parser 7.
     degraded = sum(1 for r in rows if r["in_scope"] == db.SCOPE_DEGRADED)
     rows = [r for r in rows if r["in_scope"] != db.SCOPE_DEGRADED]
@@ -1774,7 +1794,7 @@ def _reconcile_window(con, side: sqlite3.Connection, after: int, *, rows: int, c
                          rederive=[u for p in parts for u in p.rederive])
 
 
-#: app/slice_scope.py's and app/embed_select.py's mark: out of the encoder's
+#: app/engines/slice_scope.py's and app/engines/embed_select.py's mark: out of the encoder's
 #: candidates (tests/hold/test_carry.py holds the three equal)
 DECLINED = -1
 #: A STALE DOCUMENT THE EMBED SELECTION DECLINES LOSES ITS VECTORS AND IS NOT
@@ -1782,8 +1802,8 @@ DECLINED = -1
 #: embedding not fitting the smart embedding profile if it requires rebuild
 #: effort, it will belong anyway to an outdated entry"). Its vectors are of
 #: the old content and go with every stale document's; its DECLINED mark
-#: (`embed_done = -1`) is left to the pass that owns it (app/embed_select.py,
-#: app/slice_scope.py), which gives it back if the document is selected again.
+#: (`embed_done = -1`) is left to the pass that owns it (app/engines/embed_select.py,
+#: app/engines/slice_scope.py), which gives it back if the document is selected again.
 #: Before, the reset wrote 0 over it, and only a redo of that pass — none
 #: comes unless the manifest's last row or the page_props run moves — kept
 #: the encoder off it. A declined document whose content did NOT move keeps
@@ -1844,7 +1864,7 @@ def _preview(root: Path, from_name: str, to_name: str, to, *, span: int,
     whole manifest as it is now judged by the pass's own `_judge`, in rowid
     spans across the pass pool (`parallel.each_part_unordered`, the node
     profile's cores); nothing in the manifest or the vectors moves."""
-    from app import parallel
+    from app.engines import parallel
 
     from . import records as rec
     side_path = _content_table(root, from_name, to_name, log)
@@ -1899,7 +1919,8 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
     by no count before it ran): the same judgment over the whole manifest,
     counted, nothing moved but the derived side table, kept for the run."""
     from . import collection as col, records as rec
-    from app import db, embed_marks, embeddings
+    from app.store import db, embed_marks
+    from app.engines import embeddings
 
     root = Path(root)
     from_name, src = col.resolve(root, from_ref, exact=True)
@@ -1963,7 +1984,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
                 # their validity rows go with the marks (architecture, 2026-11-19:
                 # the old parser's row never served meanwhile); the rdf stage
                 # writes the new parser's
-                from app import validity as validity_mod
+                from app.engines import validity as validity_mod
                 vday = validity_mod.today(coll)      # `shown` on the collection's day
                 for uid in rederive:
                     validity_mod.forget(con, uid, day=vday)
@@ -1975,7 +1996,7 @@ def reconcile(root, from_ref: str, to_ref: str, *, window: int = RECONCILE_ROWS,
             # step 2a: the text-index and catalogue rows of those derived again
             # (their vectors are step 2's to keep or not); repeatable
             if rederive:
-                from app import unindexable
+                from app.engines import unindexable
                 unindexable.withdraw_many(con, coll, rederive, vectors=False)
             # step 2: their rows, under the vector write lock
             if stale:
@@ -2036,7 +2057,7 @@ def rederive(root, name: str, *, apply: bool = False, again: bool = False, windo
     records' (reconcile kept them by content). A window of rows a
     transaction, resumable from its cursor; the dry run counts."""
     from . import collection as col
-    from app import db
+    from app.store import db
     root = Path(root)
     name, codex = col.resolve(root, name, exact=True)
     manifest = _paths(root, name)["manifest"]
@@ -2115,7 +2136,7 @@ def rederive_listed(root, name: str, lines: list[str], *, apply: bool = False, s
     recorded in the manifest's control (FIRST_KEY), until `release_first`.
     The listed are then the only work the worker has. A hold already
     standing refuses another, so two lists never mix."""
-    from app import db
+    from app.store import db
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
@@ -2212,7 +2233,8 @@ def release_first(root, name: str, *, apply: bool = False, keep: list[str] | Non
     for them — EUR-Lex's units to re-form, whose package comes from Cellar
     over days: released with the rest they would be derived from their old
     form and again when re-formed (RULE 1). A later `--release` frees them."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from . import collection as col
     from .derived_check import _begin
     root = Path(root)
@@ -2273,7 +2295,7 @@ def _reconciled_by_proof(root: Path, to_name: str, to: Codex, src: Codex, proof:
     """`reconcile`'s answer where the line carry proved the two snapshots'
     records the same records: every document kept, none reset, no txt_hash
     moved; the cursor marked done, as the pass marks it (not by a dry run)."""
-    from app import db
+    from app.store import db
 
     from . import records as rec
     coll = rec.local_collection(root, to_name, codex=to)
@@ -2323,7 +2345,7 @@ def _scanned(root: Path, name: str, codex, corpus_dir=None):
     corpus `records build` would read and the snapshot the Codex pins."""
     from dataclasses import replace as _replace
     from . import records as rec
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.acquire import spec as acquire_spec
     from app.acquire.specs import ACQUIRE_REGISTRY
     local = rec.local_collection(root, name, codex,
@@ -2352,7 +2374,8 @@ def resign(root, from_ref: str, to_ref: str, *, sample: int = RESIGN_SAMPLE, cor
     raises and the collection is not to be used. Repeatable: the scan
     rewrites nothing the second time."""
     from . import collection as col, records as rec
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
 
     root = Path(root)
     from_name, src = col.resolve(root, from_ref, exact=True)
@@ -2410,7 +2433,8 @@ def _resign_proof(coll, con, *, seed: str, n: int) -> dict[str, Any]:
     collection's parser and layers and compared, id and text, with the chunks
     the vector table holds for it."""
     import random
-    from app import embeddings, layers, plugin_io
+    from app.engines import embeddings, plugin_io
+    from app.format import layers
     plugin = coll.plugin_instance()
     top = con.execute("SELECT max(rowid) FROM documents").fetchone()[0] or 0
     rng = random.Random(seed)
@@ -2458,7 +2482,7 @@ def _repin(manifest: Path, src: Codex, to: Codex, *, keep_coverage: bool = False
     from app.share import coverage as cov
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     try:
-        from app import db
+        from app.store import db
         db.wal(con)                                     # invariant 6: a manifest is WAL
         con.execute("BEGIN IMMEDIATE")
         con.execute("INSERT INTO space(id, space_id, dim, components, pinned_at) "
@@ -2511,7 +2535,8 @@ def keep_producer(root, to_ref: str, producer: str, *, window: int = WINDOW,
     """Keep only the vectors `producer` produced (G2). Resumable from its
     cursor in the manifest's `control` table."""
     from . import collection as col, records as rec
-    from app import db, embed_marks, embeddings
+    from app.store import db, embed_marks
+    from app.engines import embeddings
 
     root = Path(root)
     name, codex = col.resolve(root, to_ref, exact=True)
@@ -2694,7 +2719,8 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
     what is left."""
     import shutil
     from . import collection as col, records as rec
-    from app import db, embed_marks, embeddings
+    from app.store import db, embed_marks
+    from app.engines import embeddings
 
     root = Path(root)
     name, codex = col.resolve(root, to_ref, exact=True)
@@ -2704,7 +2730,7 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
     try:
-        from app import vector_parts
+        from app.store import vector_parts
         split = vector_parts.is_split(coll)
         tbl = None if split else embeddings._conn(coll).open_table(embeddings.TABLE)
         states = ",".join("?" * len(KEPT_STATES))
@@ -2777,7 +2803,7 @@ def keep_producer_scan(root, to_ref: str, producer: str, *, run: int = SORT_RUN,
         # step 2: the rows, under the vector write lock, in few predicates
         with embeddings._write_lock(con):
             if split:
-                # each document's rows in its part (app/vector_parts.py)
+                # each document's rows in its part (app/store/vector_parts.py)
                 embeddings.delete_books(whole, coll)
                 embeddings.delete_chunks([c for b in partial for c in drop_ids[b]], coll)
                 log(f"[carry] {name}: dropped the rows of {len(whole)} whole document(s) and "
@@ -2830,7 +2856,7 @@ SCAN_ROWS = 65_536
 def _dense_pattern() -> str:
     """embeddings._dense_script as an RE2 class: a batch holding one such
     character was cut to a budget below `ctx` x 4 that nothing recorded."""
-    from app import embeddings
+    from app.engines import embeddings
     return "[" + "".join(rf"\x{{{lo:04X}}}-\x{{{hi:04X}}}"
                          for lo, hi in embeddings.DENSE_RANGES) + "]"
 
@@ -2869,7 +2895,8 @@ def recut(root, to_ref: str, *, budget: int, apply: bool = False, window: int = 
     import pyarrow.compute as pc
 
     from . import collection as col, records as rec
-    from app import db, embeddings
+    from app.store import db
+    from app.engines import embeddings
 
     root = Path(root)
     name, codex = col.resolve(root, to_ref, exact=True)
@@ -2946,7 +2973,7 @@ def _drop_and_reset(con, coll, ids: list[str], *, window: int,
     embedded again, never lost), with a bundle's provenance of the rows; then
     the rows, under the vector write lock; then the documents left with no
     row at all, version 0 (`_unheld_after`). Returns the documents reset."""
-    from app import embeddings
+    from app.engines import embeddings
     ids = sorted(ids)
     reset = 0
     for i in range(0, len(ids), window):
@@ -2980,7 +3007,7 @@ def drop_and_reset(coll, ids: list[str], *, window: int = WINDOW,
     again (the rows left reused), `p2p` if rendezvous gives the part to this
     node, `lazy` when a search needs it, `off` leaves it waiting — counted
     as waiting, not done. Returns the documents reset."""
-    from app import db
+    from app.store import db
     con = db.connect(coll)
     try:
         return _drop_and_reset(con, coll, sorted(set(ids)), window=window, log=log)
@@ -2997,7 +3024,8 @@ def _unheld_after(con, coll, uids: list[str], log: Callable[[str], None]) -> int
     window's ask. An ask that cannot be read keeps every version and says so:
     the grey then overstates by those, and `louise dev superseded-repair`
     resets them. Returns how many were reset."""
-    from app import embed_marks, embeddings
+    from app.store import embed_marks
+    from app.engines import embeddings
     by_book: dict[int, list[str]] = {}
     for u in uids:
         try:
@@ -3024,7 +3052,8 @@ def drop_rows(root, ref: str, ids: list[str], *, window: int = WINDOW,
     2026-11-07 (`drop_and_reset`). `louise dev drop-rows`. The caller holds
     the collection's write lock. Rows not in the table are no work."""
     from . import collection as col, records as rec
-    from app import db, embeddings
+    from app.store import db
+    from app.engines import embeddings
 
     name, codex = col.resolve(Path(root), ref, exact=True)
     coll = rec.local_collection(Path(root), name, codex)

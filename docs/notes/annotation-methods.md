@@ -20,7 +20,7 @@ same collection, signed with the node key. Nobody uploads anything.
 |---|---|
 | Due check, each keeper pass (≤ 300 s) | The target's newest snapshot (a directory listing) against the claims' pin: `state/method.json`, or else the first claim's `target_snapshot`. One update a period (09 §9.4): if this period's snapshot is already written, it waits for the next and says so once. |
 | Method, in a child process | Writes the whole claim set into a workspace the worker holds (`.annotations-method.<name>`). |
-| Update, in a second child | `unheld="drop"`: a claim whose end the target's snapshot does not hold yet is set aside and named, not refused. The method reads the live manifest, which runs ahead of the snapshot. The claims file is moved into place, not copied (RULE 1; wikipedia's is 4.2 GB; never hard-linked since 2026-11-27, app/file_copy.py). |
+| Update, in a second child | `unheld="drop"`: a claim whose end the target's snapshot does not hold yet is set aside and named, not refused. The method reads the live manifest, which runs ahead of the snapshot. The claims file is moved into place, not copied (RULE 1; wikipedia's is 4.2 GB; never hard-linked since 2026-11-27, app/format/file_copy.py). |
 | Marker | `state/method.json`: method, snapshot, `against`, counts. |
 
 Two methods exist. **`wikipedia-versions`** reads the wikipedia collection's manifest and page_props, which makes it a
@@ -99,8 +99,8 @@ it, the new name).
 The operator: the collection must stop depending on hand-run tools and web APIs. The node re-derives it by itself,
 monthly, "as if a monthly Wikipedia snapshot were downloaded", from its own collections: "if there is a local wikipedia
 collection it is pointless to download a wikipedia snapshot; peers can always check against the snapshot." Nothing is
-fetched from the network while it runs. Code: `app/gutenberg_editions.py`, `app/wikipedia_titles.py`,
-`app/gutenberg_titles.py` (the same-title rule, moved out of its tool unchanged).
+fetched from the network while it runs. Code: `app/hold/gutenberg_editions.py`, `app/engines/wikipedia_titles.py`,
+`app/hold/gutenberg_titles.py` (the same-title rule, moved out of its tool unchanged).
 
 Turn it on with `method = "gutenberg-editions"` in the collection file, or the card's checkbox **update by itself every
 month from the node's Gutenberg, Wikipedia and Wikidata**.
@@ -211,7 +211,7 @@ title-form fault: titles are stored NFC as raw UTF-8, and a fixture with é and 
 resolver answered "no page" whenever the manifest missed a title. `found_of` then dropped the book's item, and the
 claim went. That broke the method's own rule: what the node cannot answer is never read as "no item".
 
-**What changed** (app/wikipedia_titles.py). THE RUN IS AUTHORITATIVE FOR TITLES. Where a wiki's run has its
+**What changed** (app/engines/wikipedia_titles.py). THE RUN IS AUTHORITATIVE FOR TITLES. Where a wiki's run has its
 multistream index on disk, every wanted title of that wiki is looked up there. The index lists every page of the run,
 redirects included. It is one pass per language, with set membership, and the languages run in parallel on the parse
 pool. The page is then read from the manifest by its id, in either layer, through the primary key:
@@ -231,7 +231,7 @@ and a missing one is UNKNOWN, "no dump to tell". An index cut short falls back t
 untitled-rows rule is gone. The index's titles are matched both as stored and in the dump's XML-escaped form, so a
 title with `&` or `'` is found whichever form the index writes.
 
-**Evidence older than the claim** (app/gutenberg_editions.py `claim_times`, `made_after`). Nothing records when a
+**Evidence older than the claim** (app/hold/gutenberg_editions.py `claim_times`, `made_after`). Nothing records when a
 claim was made. 09 §9.5's claim has no date key, and its record's `date` is null. The contributor's "…, 2026-10-09" is
 text, not a field. A snapshot's id is its period, not its writing: `create` names the period that closed, and an update
 can catch up on an old one. So a claim is dated by the first snapshot holding it, as its signature's earliest time. A
@@ -253,7 +253,7 @@ each book names. A member that leaves takes only its own claim. When the centre 
 claim in it is new. That is how the node got 83 withdrawn against 19 added.
 
 **Where the redirects went** is München's question, not answered here. `louise dev wikipedia-coverage [--lang en]
-[--samples N]` (app/wikipedia_coverage.py) is read-only and writes nothing. Per wiki, it compares the run's index page
+[--samples N]` (app/engines/wikipedia_coverage.py) is read-only and writes nothing. Per wiki, it compares the run's index page
 ids among the articles (discovery's namespace rule) with the rows of both layers. It reports how many no row holds and
 how many of those the archive covers. A covered page is one the dump pass skips, so with no archive row it is held by
 neither layer. It also reports the rows the run does not list, and a seeded sample with titles. Discovery is

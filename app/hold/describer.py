@@ -278,7 +278,7 @@ def warm_through_room(server: str, model: str, post: Callable[..., Any], *,
     is raised, never sent. Loaded already, or a runner that cannot say:
     nothing is done here."""
     if ensure is None:
-        from app import model_load
+        from app.engines import model_load
         ensure = model_load.ensure_loaded
     url = f"{server.rstrip('/')}/v1/chat/completions"
 
@@ -296,7 +296,7 @@ class Describer:
     server: str
     model: str
     method: dict[str, Any]
-    post: Callable[..., Any] | None = None       # injected in tests; app.httpc.post otherwise
+    post: Callable[..., Any] | None = None       # injected in tests; app.engines.httpc.post otherwise
     #: the cold load's hook, `model_load.ensure_loaded`'s signature; with a
     #: `post` injected and none given, a test's endpoint with no runner to ask
     ensure: Callable[..., Any] | None = None
@@ -333,13 +333,13 @@ class Describer:
     def read(self, prepared: Prepared, *, body: dict[str, Any] | None = None) -> Reading:
         post = self.post
         if post is None:
-            from app import httpc
+            from app.engines import httpc
             post = httpc.post
         try:
             self.warm(post)
             # the card refused the describer its memory (its vision encode's pool at 11:54Z,
             # 2026-11-30): the oldest idle model unloaded, asked once more
-            from app import model_evict
+            from app.engines import model_evict
             r = model_evict.ask_once_more(self.server, self.model, lambda: post(
                 f"{self.server.rstrip('/')}/v1/chat/completions", json=body or self.body(prepared),
                 timeout=CALL_TIMEOUT_S))
@@ -371,7 +371,7 @@ class Describer:
         it; the close is HTTP's own (the connection dropped)."""
         post = self.post
         if post is None:
-            from app import httpc
+            from app.engines import httpc
             post = httpc.post
         stream = self.stream or _httpx_stream
         url = f"{self.server.rstrip('/')}/v1/chat/completions"
@@ -404,21 +404,21 @@ class Describer:
 
 @contextlib.contextmanager
 def _httpx_stream(url: str, body: dict[str, Any], timeout: float):
-    """The process's client (app/httpc.py), streamed."""
-    from app import httpc
+    """The process's client (app/engines/httpc.py), streamed."""
+    from app.engines import httpc
     with httpc.client().stream("POST", url, json=body, timeout=timeout) as r:
         yield r
 
 
 def _used(server: str, model: str) -> None:
     """A FIGURE DESCRIBED: the describer's real use, in the one table every
-    role writes (app/model_use.py) — a gate's readings write nothing
+    role writes (app/engines/model_use.py) — a gate's readings write nothing
     (`model_use.not_work`, app/hold/read_run.py `gate`). Unwritten (#228,
     2026-12-15), the describer was a model "loaded by hand" to the eviction,
     its use read off its CPU at whichever process's reading: a refused
     re-check at 13:03:22Z found it "used more recently, +1 s from the
     horizon" and gutenberg's vector leg stayed withheld."""
-    from app import model_use
+    from app.engines import model_use
     model_use.touch(server, model)
 
 
@@ -426,7 +426,7 @@ def _room_made(server: str, model: str, r: Any) -> bool:
     """A 503 `no_room_on_device` answered by unloading the oldest idle model
     (`model_evict.room_for_refused`, the question's models kept): True where
     room was made and the figure may be sent once more."""
-    from app import httpc, model_evict
+    from app.engines import httpc, model_evict
     if httpc.no_room(r) is None:
         return False
     try:
@@ -1017,7 +1017,7 @@ def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = N
     def digest() -> str:
         g = get
         if g is None:
-            from app import httpc
+            from app.engines import httpc
             g = httpc.get
         try:
             r = g(f"{server.rstrip('/')}/api/models/edit/{model}", timeout=30.0)

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from app import louise, node_state, worker
+from app.surfaces import louise
+from app.store import node_state
+from app.node import worker
+from app.node import worker_shared
 
 
 @pytest.fixture
@@ -15,10 +18,10 @@ def root(tmp_path, monkeypatch):
 
 @pytest.fixture
 def events():
-    worker._stop.clear()
+    worker_shared._stop.clear()
     worker._stop_requested.clear()
     yield
-    worker._stop.clear()
+    worker_shared._stop.clear()
     worker._stop_requested.clear()
 
 
@@ -32,7 +35,7 @@ def test_a_stop_request_is_taken_once(root):
 def test_the_watch_stops_the_worker_with_exit_0(root, events):
     node_state.request_stop()
     worker._watch_stop_request(poll_s=0.01)
-    assert worker._stop.is_set() and worker._stop_requested.is_set()
+    assert worker_shared._stop.is_set() and worker._stop_requested.is_set()
     assert worker.exit_code() == 0
 
 
@@ -48,7 +51,7 @@ def test_a_request_left_from_before_the_start_is_cleared(root, events):
         t.join(timeout=3 * worker.STOP_POLL_S)
         assert t.is_alive() and not worker._stop_requested.is_set()
     finally:
-        worker._stop.set()
+        worker_shared._stop.set()
         t.join(timeout=5)
 
 
@@ -56,8 +59,8 @@ def test_the_watch_ends_with_its_run_even_when_stop_is_cleared_first(root, event
     # 2026-10-27: a test cleared `_stop` before the watch woke, and the watch
     # polled the default node store for the rest of the suite
     t = worker._start_stop_watch()
-    worker._stop.set()
-    worker._stop.clear()                # before the watch can see it
+    worker_shared._stop.set()
+    worker_shared._stop.clear()                # before the watch can see it
     worker._end_stop_watch()
     assert not t.is_alive() and worker._stop_watch is None
 
@@ -65,7 +68,7 @@ def test_the_watch_ends_with_its_run_even_when_stop_is_cleared_first(root, event
 def test_a_run_that_raises_ends_its_watch(root, events, monkeypatch):
     # the gate's second leak: a run left by an exception never reached its shutdown
     import signal
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     def boom():
         raise RuntimeError("load failed")
@@ -105,7 +108,7 @@ def test_node_start_runs_the_worker_and_stops_the_web(root, monkeypatch):
     monkeypatch.setattr(worker, "main", lambda: 130)
     a = louise.build_parser().parse_args(["node", "start", "--seed-only"])
     assert a.fn(a) == 130
-    assert started and "app.api:app" in started[0].argv and started[0].terminated
+    assert started and "app.surfaces.api:app" in started[0].argv and started[0].terminated
     assert node_state.worker_state() == "seed-only"
 
 

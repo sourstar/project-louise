@@ -1,4 +1,4 @@
-"""SIGUSR2: every thread by name, no cap (app/stack_dump.py; 2026-12-04, the
+"""SIGUSR2: every thread by name, no cap (app/format/stack_dump.py; 2026-12-04, the
 worker ran 408 threads and faulthandler's SIGUSR1 printed 100 of them)."""
 import io
 import os
@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from app import stack_dump
+from app.format import stack_dump
 
 
 def _parked(n: int):

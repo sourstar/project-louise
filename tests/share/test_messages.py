@@ -51,8 +51,11 @@ def sharing(node, monkeypatch, codex, name):  # noqa: F811
     true`, its copy is in use and its terms are acknowledged — what a pull is
     answered for (`messages.withheld`, 2026-12-18). The collection as the
     node's file names it."""
-    from app import collections as collections_mod, copy_state, licensing, louise
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    from app.engines import collections as collections_mod, licensing
+    from app.hold import copy_state
+    from app.surfaces import louise
+    from app.hold import held_file
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     assert louise.main(["share", "collection", name, "--root", str(node)]) == 0
     monkeypatch.setattr(copy_state, "of", lambda collection: copy_state.ALWAYS_IN_USE)
     monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: "acknowledged")

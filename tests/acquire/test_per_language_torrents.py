@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import engine, seeding, torrent_publish
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
                                RemoteFile, Transport)

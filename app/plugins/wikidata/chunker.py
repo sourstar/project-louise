@@ -31,7 +31,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
-from app import config, single_flight
+from app.store import config
+from app.format import single_flight
 
 CHUNK_VERSION = 1
 DEFAULT_MAX_TOKENS = 1024
@@ -41,7 +42,7 @@ _ATTR_MARK = ":\n- "
 _LINE = "\n- "
 
 
-from app.chunking import PlatformMissing  # noqa: E402
+from app.format.chunking import PlatformMissing  # noqa: E402
 
 
 class ChunkerError(ValueError):
@@ -51,7 +52,7 @@ class ChunkerError(ValueError):
 class TokenizerMissing(ChunkerError, PlatformMissing):
     """The pinned tokenizer is not on this node, or not the bytes pinned, or
     the library that reads it is not installed: the platform's fault, never
-    the document's (app/chunking.py `PlatformMissing`)."""
+    the document's (app/format/chunking.py `PlatformMissing`)."""
 
 
 # ---- the tokenizer, by sha256 ---------------------------------------------------------------
@@ -65,7 +66,7 @@ _lock = threading.Lock()
 #: MiB of peak each (measured: one load +148 MiB anon, sixteen at once +490),
 #: and all but one were thrown away — 3.76 GB left free-but-held by glibc
 #: five minutes later. The single-flight pattern (Go's `singleflight`,
-#: `app/single_flight.py`), as the read cache and possession have it.
+#: `app/format/single_flight.py`), as the read cache and possession have it.
 _loads = single_flight.Group()
 
 
@@ -196,7 +197,7 @@ def windows(text: str, tok: Any, max_tokens: int, *, sticky_first: bool = True) 
 def chunk_wikidata_text(uid: str, native_id, sections: list[tuple[str, str]],
                         version=None, params=None) -> Iterator[dict]:
     """The chunker as `chunking._CHUNKERS` calls it."""
-    from app.chunking import _mk
+    from app.format.chunking import _mk
     params = params or {}
     max_tokens = int(params.get("max_tokens") or DEFAULT_MAX_TOKENS)
     if max_tokens < 16:

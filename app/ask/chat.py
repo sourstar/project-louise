@@ -4,7 +4,7 @@
 descriptions are the routing." Migration step 11.
 
 The model is the node's chat model (`CHAT_URL`, 07 §7.8; unset refuses,
-exit 2), spoken to through app/llm.py in whichever protocol it has, with
+exit 2), spoken to through app/engines/llm.py in whichever protocol it has, with
 the tools declared as functions. Each round the model either calls tools
 — run here through the same dispatcher MCP uses (app/ask/mcp.py), their
 answers compacted for a context window and handed back as tool messages
@@ -57,7 +57,7 @@ from typing import Any
 
 import httpx
 
-from app import llm
+from app.engines import llm
 from app.hold.codex import CodexError
 
 MAX_ROUNDS = 6
@@ -222,7 +222,7 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
 
     `reads` (a list: the reader's Quality): an older source is read by its
     language's reader, as the other answer path reads it — the same
-    function, app/historical.py `read_sources` (architecture, 2026-11-16);
+    function, app/ask/historical.py `read_sources` (architecture, 2026-11-16);
     how each was read is appended to `reads` and to its source entry."""
     said = f"Search: «{query}»" + (" and its translations" if translated else "")
     blocks = [said]
@@ -233,7 +233,7 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
             numbered.append((n, fresh, h))
     older: dict[int, tuple[str, str]] = {}
     if reads is not None:
-        from app import historical
+        from app.ask import historical
         older, read = historical.read_sources(
             [(n, {**h, "text": _body_of(h)}) for n, fresh, h in numbered
              if fresh and "text" in h], question or query, answer_lang)
@@ -268,7 +268,7 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
         fields = "; ".join(f"{k}: {v}" for k, v in list((f.get("fields") or {}).items())[:12])
         blocks.append(f"[{fid}] {f.get('label') or ''} (reference source {f.get('source_id')})\n{fields}")
     if result.get("facts_withheld"):
-        from app import retrieval  # the one wording (the answer path's, and the page's)
+        from app.ask import retrieval  # the one wording (the answer path's, and the page's)
         for w in result["facts_withheld"]:
             blocks.append("Reference facts not shown: " + retrieval.facts_withheld_said(w))
     if len(blocks) == 1:
@@ -344,9 +344,9 @@ def compact(name: str, result: Any) -> Any:
 
 #: THE CONVERSATION FITS THE MODEL'S CONTEXT (2026-11-03, Ask's benchmark: 7 of
 #: 50 answers failed with a 400 once several searches' results outgrew it).
-#: Ask's budget, at most the chat model's context_size (app/llm.py), the room kept
+#: Ask's budget, at most the chat model's context_size (app/engines/llm.py), the room kept
 #: for its answer (llm.chat_tools' max_tokens) and for its template's own tokens.
-#: One definition with the answer path's (app/llm.py, 2026-11-16).
+#: One definition with the answer path's (app/engines/llm.py, 2026-11-16).
 CONTEXT_TOKENS = llm.CONTEXT_TOKENS
 ANSWER_TOKENS = llm.ANSWER_TOKENS
 MARGIN_TOKENS = llm.MARGIN_TOKENS
@@ -416,7 +416,7 @@ def reader_language(question: str, answer_lang: str | None = None) -> str | None
     language without naming one."""
     if answer_lang and answer_lang.strip():
         return answer_lang.strip().lower()
-    from app import query_language
+    from app.ask import query_language
     return query_language.guess(question, query_language.guessable())
 
 
@@ -426,11 +426,11 @@ def language_rule(lang: str | None, default_lang: str | None = None) -> str:
     the chat benchmark before it: after English tool results Qwen3-8B
     answered in the question's language 66 % of the time and Bolt-E4B 19 %
     (German 0 of 10, French 0 of 10)."""
-    from app import llm
+    from app.engines import llm
     if lang is None:
         # a question written in no language — a name alone — is answered in
         # the reader's default, never in the name's country's (2026-12-16)
-        from app import language_plan
+        from app.ask import language_plan
         name = llm.language_phrase(language_plan.answer_default(default_lang))
         return (" Write your whole answer in the language the question is written in, whatever "
                 "language the tool results are in. A question that is only a name or names (a person, "
@@ -441,10 +441,10 @@ def language_rule(lang: str | None, default_lang: str | None = None) -> str:
 
 
 def with_older_rule(system: str, last_rule: str) -> str:
-    """The system prompt with the older-language rule (app/historical.py)
+    """The system prompt with the older-language rule (app/ask/historical.py)
     added BEFORE its last sentence, the answer's language, which stays
     last (`language_rule`: measured there)."""
-    from app import historical
+    from app.ask import historical
     if historical.SYSTEM_RULE in system:
         return system
     head = system[:-len(last_rule)] if last_rule and system.endswith(last_rule) else system
@@ -522,7 +522,7 @@ def ask(question: str, *, speed: bool = False, **kwargs: Any) -> dict[str, Any]:
     """`_ask` under the reader's Quality/Speed: the historical reader runs in
     its searches and its sources only under Quality (operator, 2026-11-18:
     "Keep the word replacement under quality search only")."""
-    from app import reading
+    from app.ask import reading
     with reading.quality(not speed):
         return _ask(question, speed=speed, **kwargs)
 
@@ -546,9 +546,10 @@ def _ask(question: str, *, collections: list[str] | None = None, history: list[d
     "Use the chat comparison benchmark to work on the optimizations").
 
     `speed` is the reader's Speed: without it (Quality, the default) an
-    older source is read by its language's reader (app/historical.py), as
+    older source is read by its language's reader (app/ask/historical.py), as
     on /v1/chat/completions; `reading` names how, in `sources`."""
-    from app import config, llm
+    from app.store import config
+    from app.engines import llm
     from app.ask import mcp
     if not isinstance(question, str) or not question.strip():
         raise ChatError("a question is a non-empty string")
@@ -556,7 +557,7 @@ def _ask(question: str, *, collections: list[str] | None = None, history: list[d
         raise ChatError("CHAT_URL unset: this node has no chat model, and `ask chat` needs one (07 §7.8)")
     model = model or llm.chat_tools
     call = call or mcp._call_tool
-    from app import retrieval
+    from app.ask import retrieval
     # a source is a work of its time, read as the other answer path reads it
     # (retrieval.WORK_RULE; architecture, 2026-11-26: one answer, one framing)
     system = SYSTEM + retrieval.WORK_RULE
@@ -624,7 +625,7 @@ def _ask(question: str, *, collections: list[str] | None = None, history: list[d
         if tools_failed:
             out["tools_failed"] = tools_failed
         if passages:
-            # what each source said, for a PDF of the answer (app/ask_pdf.py
+            # what each source said, for a PDF of the answer (app/ask/ask_pdf.py
             # `from_chat`); asked for, so `ask chat`'s output is as it was
             out["passages"] = {str(n): v for n, v in sources.passages.items()}
         return out

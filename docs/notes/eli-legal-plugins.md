@@ -259,7 +259,7 @@ built from the old ids.)*
 
 Properties, stated honestly. It is **stable** (a pure function of the Work
 key), **date-sortable** in the high bits — so browse ordering keeps its
-meaning; the validity window reads its own columns (app/validity.py), never
+meaning; the validity window reads its own columns (app/engines/validity.py), never
 the id — and **not reversible**, which is fine because `uid` is the
 identity and this is only a join key. It can **collide** within a single
 day; that is a one-in-3.5·10¹³ event per pair, and discovery still

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine, fetch_settings as fs
 from app.acquire.spec import RateLimit, RemoteFile
 from tests.acquire.test_common_engine import FakeInventory, FakeUnits, _spec
@@ -112,7 +112,7 @@ def test_the_count_is_per_utc_day(tmp_path):
 
 
 def test_the_collection_file_carries_its_fetch_table():
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     assert "fetch" in {f.name for f in __import__("dataclasses").fields(collections_mod.Collection)}
     assert collections_mod._fetch_settings({"connections": 1}, "c.toml") == fs.FetchSettings(connections=1)
 
@@ -155,7 +155,7 @@ def test_the_rate_and_the_trial_are_parsed_and_refused_when_wrong():
     assert fs.FetchSettings(connections=30).tried() == {}, "no trial: nothing tried"
     import tomllib
 
-    from app import collection_file
+    from app.engines import collection_file
     written = "\n".join(collection_file._fetch_lines(got))
     assert fs.parse(tomllib.loads(written)["fetch"], "x.toml") == got, "carried through a rewrite"
     for bad, why in [({"requests_per_second": 0}, "above 0"), ({"requests_per_second": "9"}, "above 0"),
@@ -232,7 +232,7 @@ def test_the_first_refusal_ends_the_trial_reverts_at_once_and_says_so(tmp_path, 
     assert _manager(per_endpoint=4).endpoint_slots(None, eff) == 4, "the node's connections again"
     rows = con.execute("SELECT COUNT(*) FROM fetch_files WHERE error IS NOT NULL").fetchone()[0]
     assert rows == 0, "deferred, never an error"
-    from app import effective_config
+    from app.hold import effective_config
     shown = effective_config._fetch(collection)
     assert shown["value"] == {} and shown["stated"]["requests_per_second"] == 12.5
     assert "trial ended: refused (403)" in shown["note"], "hold config show says it"

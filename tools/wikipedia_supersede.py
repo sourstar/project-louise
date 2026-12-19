@@ -15,10 +15,10 @@ updated articles are not re-embedded with cdc chunker. The articles remain
 searchable until then; the updated version is returned." So, two actions:
 
   DEGRADE (the default): each superseded archive document is DEGRADED by its
-  twin, `wikipedia:<the page's dump id>` (app/db.py `degrade`, reason
+  twin, `wikipedia:<the page's dump id>` (app/store/db.py `degrade`, reason
   `superseded.SERVED_WHY`): out of the records and every stage, its vectors,
   text-index and catalogue entries KEPT. A search that reaches it answers
-  with the twin (app/superseded.py); `carry --reconcile` leaves it as it is.
+  with the twin (app/ask/superseded.py); `carry --reconcile` leaves it as it is.
   Writes the manifest only; deletes nothing.
 
   RETIRE (`--retire`): a degraded archive document whose twin is embedded
@@ -81,13 +81,14 @@ from itertools import islice
 
 import numpy as np
 
-from app import catalog, collections as collections_mod, db, embed_select, embeddings, fts
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod, embed_select, embeddings
 from app.plugins.wikipedia.ids import DUMP_BASE, decode_native_id, native_id_of
-from app.superseded import SERVED_WHY
+from app.ask.superseded import SERVED_WHY
 from tools.wikipedia_drop_twins import WritersBusy, _busy, _held
 
 BATCH = 50_000
-#: the embed selection's DECLINED mark (app/embed_select.py, app/slice_scope.py)
+#: the embed selection's DECLINED mark (app/engines/embed_select.py, app/engines/slice_scope.py)
 DECLINED = embed_select.DECLINED
 WINDOW = 200_000
 #: a walk's readers at most (`readers`): the node profile's cores bound them further
@@ -159,10 +160,10 @@ def _top(con) -> int:
 
 def readers() -> int:
     """How many threads read a walk's windows: `READERS`, the machine's
-    cores and the node profile's (app/cpu_limit.py), whichever is fewest;
+    cores and the node profile's (app/store/cpu_limit.py), whichever is fewest;
     one at least — the pass runs on a stopped node, so a profile's pause
     slows it to one reader, never to none."""
-    from app import cpu_limit
+    from app.store import cpu_limit
     return cpu_limit.cap(min(READERS, os.cpu_count() or 1), cpu_limit.current(), floor=1)
 
 
@@ -489,15 +490,16 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"no such collection: {args.collection!r}")
     if col.plugin != "wikipedia":
         raise SystemExit(f"{col.name} is a {col.plugin!r} collection, not wikipedia")
-    from app import licensing        # invariant 9: the collection's data is used
+    from app.engines import licensing        # invariant 9: the collection's data is used
     licensing.require_ack_or_exit(col, use="its manifest and indexes are rewritten")
     plugin = col.plugin_instance()
     lock = None
     if args.apply:
-        from app import louise
+        from app.surfaces import louise
+        from app.node import node_create
         from app.hold import lock as lock_mod
         try:
-            lock = lock_mod.take(lock_mod.state_dir(louise._default_root(), col.name), col.name,
+            lock = lock_mod.take(lock_mod.state_dir(node_create._default_root(), col.name), col.name,
                                  "tools.wikipedia_supersede")
         except lock_mod.Held as e:
             print(f"wikipedia_supersede: {e}", file=sys.stderr)
@@ -512,10 +514,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             out = degrade(con, col, plugin, apply=args.apply, stop=stop)
             if args.apply and (out["revived"] or out["superseded"]):
-                from app import louise
-                replan(louise._default_root(), col.name)
+                from app.surfaces import louise
+                from app.node import node_create
+                replan(node_create._default_root(), col.name)
             if args.apply and args.scan and not out["interrupted"]:
-                from app import discovery
+                from app.engines import discovery
                 scan = discovery.sync_collection(con, col, stop=stop)
                 print(f"scan at parser {plugin.PARSER_VERSION}: {scan}")
                 if scan.get("interrupted"):

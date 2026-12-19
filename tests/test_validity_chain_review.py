@@ -3,7 +3,8 @@ review's V1 and V2): reconcile's forget left the chain to a `record` that a
 re-parse stating no start never brings, and a version moving to another
 Work left its old Work's chain stale — a predecessor closed by a version it
 no longer holds, no version shown, the Work out of the in-force filter."""
-from app import collections as collections_mod, db, validity
+from app.engines import collections as collections_mod, validity
+from app.store import db
 
 DAY = 20251121
 
@@ -39,7 +40,7 @@ def test_forget_without_chain_then_no_start(tmp_path):
     assert _rows(con)["t:2"][3] == 1
     # carry.reconcile step 1 (app/hold/carry.py:1429-1430)
     validity.forget(con, "t:2", chain=False)
-    # the rdf stage's re-parse states no start (app/worker.py:234-239)
+    # the rdf stage's re-parse states no start (app/node/worker.py:234-239)
     validity.forget(con, "t:2", day=DAY)
     con.commit()
     rows = _rows(con)

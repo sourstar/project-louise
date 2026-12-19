@@ -317,7 +317,7 @@ louise hold
                                                                        (LOUISE_ARCHIVE_ROOT) behind a link, and comes back when it is online
                                                                        again — an offline pass: the node-wide worker lock, exit 3 while the
                                                                        worker runs, whose own mover does the same in the background
-                                                                       (app/shelf_mover.py, 2026-12-07). boxed first prunes every derived index
+                                                                       (app/hold/shelf_mover.py, 2026-12-07). boxed first prunes every derived index
                                                                        (the text index, its catalogue and facets, every Lance index; never the
                                                                        records, the vectors or the corpus), rebuilt by the worker once online
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
@@ -333,8 +333,10 @@ louise hold
                                                                        diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
-              show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
+              show <collection> [--card]                               Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
                                                                        — and its stages as `node show` counts them, with what holds each (`status`, one status, added 2026-11-07)
+                                                                       `--card` (added 2026-12-19): also the collection's whole card (`card`), as the Library's page renders it — one
+                                                                       function gives both (§7.3 "One card"); read only: no count begun, nothing kept, what it did not count is said
   annotations claims <collection> --out FILE                    the claims the latest snapshot holds, one per line, each pinned as its record holds it — a claims
                                                                        file `create annotations` reads: a re-created target's annotations collection is created from it
                                                                        against the new target, every end read there and every pin checked (amended 2026-11-17); where
@@ -513,7 +515,7 @@ louise hold
                                                                        the Codex's: the start's own refusal, asked without pinning; the last two added the same day);
                                                                        in no Codex, never attested; each
                                                                        verdict in plain words with what would supply what is missing; exit 1 when one failed
-                                                                       (app/build_check.py; docs/notes/compliance-check.md lists the checks still to come)
+                                                                       (app/hold/build_check.py; docs/notes/compliance-check.md lists the checks still to come)
               [--live DIR]                                             `origin-seal` in live mode: the sealed files under DIR re-validated now (03 §3.7)
               [--shards S,…] [--origin DIR] [--against FILE]           --shards: these parts alone, how a received claim is reproduced (03 §3.6);
                                                                        --against: image-equivalence's reference lines (03 §3.4) (both 2026-10-07)
@@ -565,7 +567,7 @@ louise node
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
                                                                        pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
   ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
-                                                                       app/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
+                                                                       app/ask/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
                                                                        503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
                                                                        and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
                                                                        so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
@@ -715,7 +717,7 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
-  embed-select <collection> [--apply [--redo]]                        what the collection's embed selection chooses (wikipedia: smart; app/embed_select.py): documents,
+  embed-select <collection> [--apply [--redo]]                        what the collection's embed selection chooses (wikipedia: smart; app/engines/embed_select.py): documents,
                                                                        embedded here, declined, with a Wikidata item, English; read-only. --apply writes the marks,
                                                                        under the collection's lock; --redo (added 2026-12-14) decides again from the first document
                                                                        although nothing the pass is keyed on moved (the worker redoes it itself once the text
@@ -726,7 +728,7 @@ louise dev                                                             operator 
                                                                        embedded or declined (-1) is counted and left. --native-range: numeric native ids, read
                                                                        as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
                                                                        1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
-                                                                       short windows; nothing to stop (app/embed_first.py)
+                                                                       short windows; nothing to stop (app/engines/embed_first.py)
   fetch-first <collection> (--ids FILE | --clear)                      these Met objects fetched before the rest (operator, 2026-12-07): the next acquisition pass
                                                                        takes the CSV, then the listed objects in the list's order, then the rest, each through
                                                                        its own unit fetch (images first, the JSON last, the budget); a held one is not asked
@@ -916,7 +918,7 @@ reader needs at the command line:
   held file last; the new name must be free. The fast drive's caches
   keyed on a folder or file under what moves (wikidata's pack is keyed on
   the dump file) are carried to their new key (*amended 2026-10-27*: they are keyed on
-  the origin's resolved path, app/derived.py, and a moved origin rebuilt
+  the origin's resolved path, app/store/derived.py, and a moved origin rebuilt
   wikidata's pack from the dump); `--dry-run` lists them. It takes the collection's
   lock, so a running node pauses the collection first (§7.7); an
   interrupted rename is finished by running it again. *Amended
@@ -1215,7 +1217,7 @@ reader needs at the command line:
   the node refuses. *Amended 2026-10-25 (built):* `--set KEY=VALUE`,
   repeatable, names a collection and writes its file first, through the
   file's one writer — the Library's, so the embed-mode and sharing
-  controls and `--set` leave the same bytes (app/collection_file.py) —
+  controls and `--set` leave the same bytes (app/engines/collection_file.py) —
   then applies it. The keys are the file's editable values, as `config
   show` names them: `embed` (`embed_mode` too: `off`, `on-demand`, `all`,
   `p2p`), `share`, `locked` (*added 2026-11-27*), `hidden` (*added 2026-11-28*), `state` (*added 2026-11-29*), `title`, `slices`, `kinds`, `share_slices`,
@@ -1451,7 +1453,7 @@ reader needs at the command line:
   `POST /api/ask/pdf`: a question Louise answers, or, with `answer` and
   `references`, a client's own answer laid out the same way. Over MCP it is
   `louise_pdf` (05 §5.4, amended). The links to this node's reader use
-  `[node] address`; with it unset they are left out (app/ask_pdf.py).
+  `[node] address`; with it unset they are left out (app/ask/ask_pdf.py).
 - **`node start`.** Each round gives every held collection its turn at
   the stages of 06 §6.6, in that order — fetch, build, snapshot at the
   cutoff, embed (under rendezvous when the node shares), index, check by
@@ -1480,11 +1482,30 @@ reader needs at the command line:
   (§7.7), exit 0.
   `pause` and `resume` are runtime overrides: they live in the state
   database and survive a restart until `resume` (§7.8).
+- **One card: the Library's page, `hold collection show --card`,
+  `GET /api/hold/collection/show?card=true`.** *Added 2026-12-19
+  (docs/notes/architecture-layout.md §5.5).* What a collection's card says
+  beyond its stages — the fetch, the archive, the queue, the pictures and
+  the descriptions, its encoder and gates, what holds it, what it shares —
+  is assembled once, in `app/node/collection_card.py` (`card`), and every
+  surface gives that function's result: the page renders it, the command
+  prints it under `card`, and the command's route returns it. The page's
+  process keeps the counts (it scans behind the request, stores the count
+  in the manifest and samples the rates); A COMMAND'S CARD ONLY READS — it
+  opens the manifest read-only, begins no count, keeps no sample — so its
+  counts are the stored ones with their age (`counts_age`), and
+  `not_counted` says in plain words what it could not count and what
+  counts it. An annotations collection's card is its own (no stage, no
+  encoder); a tree that is not this node's (`--root` elsewhere) has no
+  card and the command says so: a card is the node's reading of its own
+  collection. The pages and the API may not query: the functions of
+  `app/surfaces/web.py` and `app/surfaces/api.py` that still run SQL are a list that only
+  goes down (`tests/test_collection_card.py`).
 - **One status: `node show`, `node health`, `hold collection show`, the
   Library's card, `/api/status`.** *Added 2026-11-07 (operator: "The
   interface with which a model status is queried must me common, as the
   fetching, parsing, indexing and embedding").* A collection's status is
-  defined once, in `app/status.py`, and every surface reads it. Per stage
+  defined once, in `app/hold/status.py`, and every surface reads it. Per stage
   (fetch, parse, index, embed): **target** (in scope, less the documents
   the origin gave no text for — and for embed, less those *declined*,
   `embed_done = -1`, not embedded here by choice), **done**, **waiting**
@@ -1542,7 +1563,7 @@ reader needs at the command line:
   what the node does on its own. *In the Library (added 2026-11-08):* a
   frozen collection's card carries a *frozen* badge, and its Details line
   says since when and by whom where the history records it — one sentence,
-  app/status.py `frozen`, from the record the worker reads (invariant 10).
+  app/hold/status.py `frozen`, from the record the worker reads (invariant 10).
   Its Options carry *unfreeze…*, beside *resume* and admin only like it,
   behind the card's warning of what it gives up (the version held); it
   posts `/admin/library/<name>/unfreeze`, which calls `node_state.set_frozen`
@@ -1557,7 +1578,7 @@ reader needs at the command line:
   Louise" when unset. `set` writes that one line and keeps every other line
   of the file byte for byte, reading the file back as the node reads it
   before replacing it. `reset` removes it. Every page shows it at its next
-  load, with no restart (`app/site_title.py`).
+  load, with no restart (`app/store/site_title.py`).
 - **`node identity show`, `node identity set TEXT`, `node identity reset`.**
   *Added 2026-12-08* (operator: "Implement the default peer id identity and
   the customized identity"; 06 §6.2). The name this node declares to an
@@ -1571,7 +1592,7 @@ reader needs at the command line:
   for byte, reading the file back as the node reads it before replacing it;
   `reset` removes it. In force at the next request in every process, with
   no restart; a torrent session's trackers hear it at its next start
-  (`app/fetch_identity.py`). The Network tab's "Identity to origins" panel
+  (`app/store/fetch_identity.py`). The Network tab's "Identity to origins" panel
   shows and sets the same line (`POST /admin/network/identity`, admin
   only).
 - **`node speech show`, `node speech set`.** *Added 2026-11-07* (operator:
@@ -1588,7 +1609,7 @@ reader needs at the command line:
   hears (*amended 2026-11-16*, operator: "limit the cloned voices to the
   admin account … For the users account allow only synthetic voices
   according to the language spoken"; unset, the answer is read aloud to
-  admins only). One resolution (`app/voice.py`
+  admins only). One resolution (`app/ask/voice.py`
   `settings`) for every reader of them. A model unset is a voice the page
   does not offer: no button, nothing asked; `show` says why, with the
   `set` that supplies it. `set` writes desired state into the file
@@ -1600,7 +1621,7 @@ reader needs at the command line:
   edit because not covered by the API goes back to architecture for
   implementation or fix" — on 11-24 the it, en, fr and de voices were made
   by hand calls to the model server). One command makes a language's
-  synthetic voice (app/synthetic_voice.py), also `POST
+  synthetic voice (app/ask/synthetic_voice.py), also `POST
   /api/node/speech/synthetic` with `{"lang": "es"}`:
   1. the `--tts` model reads the language's fixed sentence with NO voice (the
      request's `voice` absent: no person is in the clip);
@@ -1627,7 +1648,7 @@ reader needs at the command line:
   card"; "The load all is a test"; "It applies to any collection, on demand
   or all embedding preloads the model. Chat, speech, rerankers, madlad are
   preloaded too, nothing is evicted only because it's idle, only if space
-  is claimed."; app/resident.py). The worker preloads the models a
+  is claimed."; app/engines/resident.py). The worker preloads the models a
   question meets: the chat model (CHAT_URL), the translation model
   (TRANSLATE_URL), the reranker every served collection names, the encoders
   — document and query model — of every served collection whose embed is
@@ -1659,7 +1680,7 @@ reader needs at the command line:
   server what is loaded and pinned; it writes nothing. The standard
   alternative is LocalAI's own `LOAD_TO_MEMORY`: a list kept by hand,
   loaded once at its start, and skipped under `max_active_backends = 1`
-  (app/resident.py).
+  (app/engines/resident.py).
   THE BUDGET (*amended 2026-11-08*, the node's measurement at 03:25: with
   every collection on on-demand the set was 11 models, 28.3–28.5 GB on the
   32.7 GB card; every load passed the room check, but the compute buffers
@@ -1693,11 +1714,11 @@ reader needs at the command line:
   each time the budget shrinks for an eviction. Its standard is a
   knapsack-style admission by priority, the shape of Ollama's scheduler
   (server/sched.go); LocalAI's own eviction would need a priority per
-  model and a size-aware admission upstream (app/resident.py).
+  model and a size-aware admission upstream (app/engines/resident.py).
 - **`node checkpoint`.** *Added 2026-11-07* (operator: "when the limit of
   usage approaches, and you are going to be frozen for more than 2 hours,
   put all the developments on hold and resume the last working state before
-  freezing"; app/working_state.py, deploy/watchdog/). An agent cannot see
+  freezing"; app/node/working_state.py, deploy/watchdog/). An agent cannot see
   its own usage limit, so the node keeps the watch. Before a development
   changes anything, the agent runs `save`, naming the host's systemd units
   the development runs; it `beat`s at least every hour. When no beat has
@@ -1753,24 +1774,68 @@ reader needs at the command line:
 The Python API is the same tree with dots:
 
 ```
-app/louise.py   the tree: one function per command, calling the modules below
+app/surfaces/louise.py   the tree: one function per command, calling the modules below
 app/hold/       codex.py  collection.py  records.py  records_fetch.py  snapshot.py  embedder.py  vectors.py  vectors_build.py
                 vectors_check.py  check.py  node_key.py  deposit.py  sources.py  annotations.py  carry.py  forget.py  rename.py  certify.py  seals.py
-                (`hold issues`: app/issues.py, which the build and the node's metadata stage write through too)
+                (`hold issues`: app/store/issues.py, which the build and the node's metadata stage write through too)
 app/share/      seeder.py (serve)  fetch.py  contribute.py  attest.py  peers.py  offer.py  deprecate.py  withdraw.py
 app/ask/        api.py (search, the routes)  filters.py  facets.py  lookup.py  traverse.py  chat.py  mcp.py
-node            app/worker.py (the rounds)  app/api.py + app/web.py (HTTP, the pages)  app/node_state.py (the mode)  app/jobs.py
+node            app/node/worker.py (the rounds) + app/node/worker_*.py (the stages, the fetch and archive threads, the maintainers, the publishers)
+                app/surfaces/api.py + app/surfaces/web.py (HTTP, the pages)  app/store/node_state.py (the mode)  app/node/jobs.py
 app/plugins/    base.py  <source>/
 ```
 
 These are the modules the command tree names, one per noun, and the
 listing is that surface rather than a directory listing (*amended
-2026-10-25* to the layout the migration left: `node` is not a package,
-and a noun may span two modules — `vectors.py` and `vectors_build.py`): a
+2026-10-25* to the layout the migration left: a noun may span two modules —
+`vectors.py` and `vectors_build.py`; *amended 2026-12-19*: `node` is a
+package since the modules went to their layers, below, and the worker's one
+module is its loop and ten parts): a
 module that backs no command sits beside them (`hold/shard.py`, the
 member names and roots of 09 §9.16, which `records`, `snapshot`, `check`,
 `serve` and `fetch` all read) and is free to exist, but it never becomes
 the place a command's behaviour lives.
+
+**The layers** (*amended 2026-12-18*; operator, on
+docs/notes/architecture-layout.md: "D plus import-linter"). Every module
+under `app/` is in one of seven layers, and a module imports its own
+layer and the layers BELOW it — at the top of the file or inside a
+function:
+
+| | Layer | What it is |
+|---|---|---|
+| 6 | **surfaces** | The command tree, the HTTP routes, the pages, MCP. Each parses, calls one function below, and renders. |
+| 5 | **node** | The daemon: the rounds, the stages and maintainers, the job queue, health. It adds no operation of its own (§7.1). |
+| 4 | **share**, **ask** | `share` is a `hold` function plus a transport (§7.1); `ask` is retrieval, reading, chat and voice. They stand beside each other: neither imports the other. |
+| 3 | **hold** | Custody with no other peer involved: one module per noun, each verb a resumable change to one collection. |
+| 2 | **engines** | The machines that do one kind of work for any caller and know no command: `acquire` with `transfer`, `plugins`, RAGE (docs/notes/rage.md) with the model clients it feeds, `parallel`. |
+| 1 | **store** | A node's files (§7.8) and the only code that opens them: the manifest, the node database, the vector table, the lexical index, the derived caches, the configuration tiers. |
+| 0 | **format** | Every byte 09 fixes and the pure functions that make it, the plugin protocols, and the plain utilities that know nothing of a node. No file of a node, no model, no network, no pool. |
+
+`app/layout.toml` is the table, and every module has exactly one row in
+it. A package's row covers what is inside it; a module inside may have a
+row of its own: `hold` is custody, `hold/codex.py` is format, and
+`hold/embedder.py` is an engine — RAGE's model work, which rage.md §4
+moves into `app/rage` when its code is next changed. A layer is a row in
+the table before it is a directory, and since 2026-12-19 it is a directory
+too: every module that was directly under `app/` is in its layer's package
+(`app/store/db.py`, `app/node/worker.py`), moved by script as the last
+stage of that note. THE NAME A MODULE HAD STILL GIVES IT (`app/_moved.py`,
+read by `app/__init__.py`): `python -m app.louise`, `app.api:app` and
+`from app import db` are what the node's containers, its scheduled lines
+and the runbooks say, and no command changes.
+
+The check is import-linter's `layers` contract, generated from the table
+(`python -m tools.layout`, `tests/test_layout.py`). A new module with no
+row fails it, and so does a new import that points upward. *Amended
+2026-12-19:* where import-linter is not installed — the app's own image —
+the same command reads the imports from the files and gives the same
+verdict itself, saying that it did, so the rule is checked in every image;
+a test holds that reading to the tool's own graph. The imports
+that break the rule — 142 upward, and 15 between `share` and `ask`; 144
+upward on the day it was written, 2026-12-18 — are listed in the table as
+a DEBT THAT ONLY SHRINKS: an entry whose import is gone must be deleted
+(the check fails on it), and none is added without the operator.
 
 `hold.records.build(collection, snapshot)` is what `louise hold records
 build` calls and nothing else; `share.contribute(collection)` builds the
@@ -1813,7 +1878,7 @@ process, which holds only the public key (§7.8; operator, 2026-09-29):
 follows one. A create waits while the node's mode does not embed. The web interface is a client of these routes and
 shows the command line of every action it offers.
 
-*Built 2026-10-25 (operator: "Http api, I choose A"), app/api_commands.py.*
+*Built 2026-10-25 (operator: "Http api, I choose A"), app/surfaces/api_commands.py.*
 One route answers every command of the tree, built from `louise`'s own
 parser, so a command added to the tree is a route; an explicit route for
 the same path answers first. Positional arguments are keys too, by name
@@ -1874,7 +1939,7 @@ rest:
   (and `space.query.encoder.weights` for the query side). A model counts
   only if its weights digest matches; its name orders which models are
   asked first and never decides, and a model that states no run does not
-  count (app/encoder_resolve.py). Where none matches, a TAKE is held
+  count (app/engines/encoder_resolve.py). Where none matches, a TAKE is held
   anyway — its texts and the peers' vectors arrive, embed `off`; its file
   names no `[encoder]`, so it is shown under *Held, not served* with its
   reason and is not searched until one is added (the 2026-09-18 rule
@@ -2005,7 +2070,7 @@ Who may call what:
 
 *Amended 2026-10-22 (operator: "a search-only gui (aka user gui). A user
 token giving only access to the ask tab").* **Users.** A user is a local
-name, a role and a token (`app/users.py`): `user` reaches Ask, the
+name, a role and a token (`app/ask/users.py`): `user` reaches Ask, the
 reader, its pictures and translation, Connect, `/v1` and the `ask`
 routes, MCP included; `admin` reaches everything, as the admin token
 does. Until the first ACTIVE user exists, the `ask` routes stay open as
@@ -2024,7 +2089,7 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
 | `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
 | `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
-| `louise user hides [--repair] [--json]` (*added 2026-12-19*, app/hide_lists.py): what each id of the users tab's hide lists is today — held; an id a held collection HAD, lost at a change of id before the lists followed one (its own folder proves it: `.replaced/<old hex>`, `pin-run.json`, `recreated-from.json`); or gone, a forgotten collection's. `--repair` re-points the lost ones to the id their collection has now, through the file's writer; nothing else is touched, and an id nothing held ever had is the operator's to tick again. Read-only without it; exit 1 while a list names an id nothing holds | — |
+| `louise user hides [--repair] [--json]` (*added 2026-12-19*, app/ask/hide_lists.py): what each id of the users tab's hide lists is today — held; an id a held collection HAD, lost at a change of id before the lists followed one (its own folder proves it: `.replaced/<old hex>`, `pin-run.json`, `recreated-from.json`); or gone, a forgotten collection's. `--repair` re-points the lost ones to the id their collection has now, through the file's writer; nothing else is touched, and an id nothing held ever had is the operator's to tick again. Read-only without it; exit 1 while a list names an id nothing holds | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →
@@ -2092,7 +2157,7 @@ reader hears the synthetic voice of the answer's language.
 sends nothing but a model name (Open WebUI) chooses what is searched by
 choosing the model; a body's own `collections` wins; `gutenberg-rag`,
 the old name, is still taken as `louise`. **`louise-chat`** (*amended
-2026-12-05, operator: "Build louise-chat"*; app/plain_chat.py) is the
+2026-12-05, operator: "Build louise-chat"*; app/ask/plain_chat.py) is the
 node's chat model itself, with no search: one model name whatever the
 node's mode, answered by the chat model the mode names when the request
 comes (`[models] chat_large` in query mode, `chat_small` in embed mode,
@@ -2114,7 +2179,7 @@ OpenAI does, by `finish_reason` "length" alone, streamed or whole, its text
 the model's only (*amended 2026-12-05*: a client's own short cap, an Open
 WebUI title, carried "[answer cut: …]" in its text); a stream that broke
 (an error, no end marker) says so in its text. Nothing of the conversation is logged:
-one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **A follow-up is searched standing alone** (*amended 2026-12-09, operator: "A"*; docs/notes/hands-free-voice.md §6 Decision 4A, §10.1): where the conversation before a question holds an earlier question — a `/v1/chat/completions` body's `messages`, or `/ask/query`'s `history` (its earlier `{role, content}` turns, oldest first, at most 12; the Ask page sends its last 6) — the question is rewritten to stand alone by the mode's chat model before it is searched (app/condense.py: one call, bounded at 8 s, the standard "condense question" step); the result carries `searched_as` where it differs from the words asked, which the Ask page shows and the answer's sources turn asks, and `condense {by, ms}` wherever a conversation was read; a rewrite that fails or does not read as one question searches the words asked, and says why. A kept search is still named by the words asked. **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
+one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **A follow-up is searched standing alone** (*amended 2026-12-09, operator: "A"*; docs/notes/hands-free-voice.md §6 Decision 4A, §10.1): where the conversation before a question holds an earlier question — a `/v1/chat/completions` body's `messages`, or `/ask/query`'s `history` (its earlier `{role, content}` turns, oldest first, at most 12; the Ask page sends its last 6) — the question is rewritten to stand alone by the mode's chat model before it is searched (app/ask/condense.py: one call, bounded at 8 s, the standard "condense question" step); the result carries `searched_as` where it differs from the words asked, which the Ask page shows and the answer's sources turn asks, and `condense {by, ms}` wherever a conversation was read; a rewrite that fails or does not read as one question searches the words asked, and says why. A kept search is still named by the words asked. **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/ask/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
 (`POST /api/ask/mcp`) is the Streamable HTTP transport with JSON
 answers: 202 with no body for a notification, a batch answered as a
 batch, `GET` 405 (no server-initiated stream). **Connect** (`/connect`)
@@ -2129,7 +2194,7 @@ The MCP server's `initialize` gives the same text as its
 `instructions`.
 
 **The Ask page's question** (*2026-10-28; amended 2026-11-25*;
-`app/relay.py`): the page starts its search and its answer as jobs
+`app/ask/relay.py`): the page starts its search and its answer as jobs
 (`POST /ask/relay`), listens to each (`GET /ask/relay/<id>/events`,
 Server-Sent Events) and may cancel one (`DELETE /ask/relay/<id>`). Its
 one button is **Ask**, and **Abort** from the press until the question
@@ -2145,8 +2210,8 @@ A job whose start the node had not answered yet is cancelled when the
 node names it. A new question asked over one still running (Ctrl/Cmd+
 Enter) replaces it, as before.
 
-**Speech** (*added 2026-11-06, -07*; `app/speech.py`, `app/transcribe.py`,
-`app/voice.py`). OpenAI's two audio endpoints, relayed to the node's model
+**Speech** (*added 2026-11-06, -07*; `app/ask/speech.py`, `app/ask/transcribe.py`,
+`app/ask/voice.py`). OpenAI's two audio endpoints, relayed to the node's model
 server with what only Louise knows. `POST /v1/audio/speech` `{input, model,
 voice, language, context}`: nothing in square brackets is read (a citation, in
 whatever shape the language writes it), one voice for every language, the
@@ -2172,7 +2237,7 @@ reader's voice, *added 2026-11-11*); 400 for a text that is only citations.
 A VOICE'S ENCODING IS MADE BEFORE A READER WAITS FOR IT (*added 2026-11-25*,
 operator: "The only voice ping purpose is to do the re-encode for voices
 without it cached to avoid the extra delay upon the first usage";
-`app/voice_ping.py`): the speech engine keeps a clip's encoding beside the
+`app/ask/voice_ping.py`): the speech engine keeps a clip's encoding beside the
 clip, bound to the clip and to the engine's build, and a voice with none
 pays it in its first sentence (0.8 to 3.2 s on the node). Beside the
 keeper's beat the worker sends one short synthesis in the voice — `{model,
@@ -2193,7 +2258,7 @@ the choice kept with the account, else in the browser, and sent as
 `voice`. A request naming no voice is read in the asker's account voice,
 then the node's. THE PHRASES THAT COVER THE WAIT (*added 2026-11-26*,
 operator: "prepare the phrases in the main 5 languages and per voice. Each
-time you regenerate the used ones"; `app/fillers.py`,
+time you regenerate the used ones"; `app/ask/fillers.py`,
 docs/notes/hands-free-voice.md §7): `GET /ask/voice/fillers?lang=xx`
 (`voice=…`, the page's choice; a user's only among the voices their profile enables) → `{lang, voice,
 ready: [{id, kind, url}]}`, the clips ready in the voice the reader's
@@ -2331,7 +2396,7 @@ nothing. A FULL STOP THAT ENDS NO SENTENCE (*amended 2026-11-08*, operator:
 before a name ("G.", "Prof.") is read with the next, and `/v1/audio/speech`
 drops that stop before the model reads it. NUMBERS AND DATES ARE SAID IN THE TEXT'S LANGUAGE (*amended
 2026-11-08*, operator: A): before the model reads it, `/v1/audio/speech` writes them as words of the
-language sent or found (`app/speech_numbers.py`, `num2words`): cardinals with the language's separators,
+language sent or found (`app/ask/speech_numbers.py`, `num2words`): cardinals with the language's separators,
 years, ordinals, percentages, eras, times, dates ("12/03/2024", ISO, "12 marzo 2024", "March 12"),
 and a run of more than six digits as an identifier, digit by digit; a language it does not know is left as
 written. `/v1/audio/speech` answers with
@@ -2374,7 +2439,7 @@ recording's report says its context's state and latency.
 - AN ADMIN'S QUESTIONS ARE TRACED (*added 2026-11-26*, operator: "Log admin only queries with timestamps for
   timing analysis. Include which models are loaded, system and gpu memory usage, cpu load, load/unload/parking
   of the models, together with query and results for a full analysis of both speed and quality";
-  `app/query_trace.py`). Every question an admin asks — the Ask page's relay (search, answer), `/ask/query`,
+  `app/ask/query_trace.py`). Every question an admin asks — the Ask page's relay (search, answer), `/ask/query`,
   `/v1/chat/completions`, `/api/ask/search|chat|pdf|lookup|traverse`, MCP over HTTP, and `ask serve`'s
   stdio, which only the node's operator runs — is one JSON line in `<LOUISE_ROOT>/state/query-traces/<UTC
   day>.jsonl`, kept 30 days: its start and end, marks in ms (`search_done`, `first_word`, `last_word`, `cut`,
@@ -2393,7 +2458,7 @@ recording's report says its context's state and latency.
   08 §8.2 bounds what an unknown key can cost.
 
 **OpenAI's vector stores and files** (*amended 2026-10-22*, operator: "add the
-OpenAI missing interface calls"; `app/openai_stores.py`). A third alias: code
+OpenAI missing interface calls"; `app/surfaces/openai_stores.py`). A third alias: code
 written against OpenAI's SDK sets `base_url` to this node. A vector store is
 a collection, its id the local name. A collection built from its origin is
 read-only here: listed, searched, its records listed and read. A deposit
@@ -2738,7 +2803,7 @@ one home.
 
 | tier | carries | changes by |
 |---|---|---|
-| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `GITHUB_TOKEN_FILE` (the bearer token a `git` collection of a private repository is read with, a path; sent to the forge only, *added 2026-11-29*, 06 §6.8), `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
+| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/hold/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `GITHUB_TOKEN_FILE` (the bearer token a `git` collection of a private repository is read with, a path; sent to the forge only, *added 2026-11-29*, 06 §6.8), `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
 | **files** — desired state | `platform.toml` and `collections/<name>.toml` under `LOUISE_ROOT` | editing the file; `hold config apply` |
 | **files** — desired state | `users.toml` beside `platform.toml` (*amended 2026-10-22*): the users of §7.4, each token as its SHA-256 only; when each was last seen is `state/users-seen.json`, not desired state | `louise user …`, the admin API — never by hand |
 | **files** — desired state | `recipes/<plugin>.toml` beside `collections/` (*amended 2026-10-25, RULE 2*): this node's recipe for a plugin (06 §6.6) — what the Library's *new collection*, which names a plugin and a local name only, creates from | editing the file |
@@ -2818,7 +2883,7 @@ variable, a file, a log line or a message.
              # up_max is the swarm's upload ceiling too: the session uploads no faster (invariant 5; until
              # 2026-10-19 seeding was only counted); `[bandwidth]`, the older spelling, still loads
 [modes]      embed_network = "download-seed"   query_network = "seed"   # THE NODE'S MODES OF USE (added 2026-11-25, operator;
-             # §7.3 `node mode`, app/node_mode.py). EMBED, for heavy embedding — the card is the embedders', the
+             # §7.3 `node mode`, app/store/node_mode.py). EMBED, for heavy embedding — the card is the embedders', the
              # small chat model answers, a switch to it sets the run mode to everything. QUERY — the system is kept
              # unloaded for a question's models, the large chat model answers, a switch to it sets the run mode to
              # download/seeding only (nothing parsed, indexed or embedded, and the question's models preloaded);
@@ -2883,7 +2948,7 @@ variable, a file, a log line or a message.
 [web]        idle_trim_s = 900                          # after this many seconds without a QUESTION (an Ask request:
              # the Ask page's routes, /api/search, /api/ask/…, /v1/chat/completions), the web gives back the heap
              # it freed, once, with glibc's malloc_trim(0); 0 never. Read at every check, so an edit needs no
-             # restart; `node show` and the System page show the value in force (app/idle_trim.py `timeout_s`;
+             # restart; `node show` and the System page show the value in force (app/engines/idle_trim.py `timeout_s`;
              # operator, 2026-11-22: the web under 1 GB, "after 15 minutes without a question")
 [models]     load_timeout_s = 120                       # the bound on LOADING a model its runner reports as not
              # loaded (LocalAI's GET /system): Louise warms it with a minimal request first, so no request's
@@ -2895,7 +2960,7 @@ variable, a file, a log line or a message.
              # resident on the card"; "The load all is a test"): the worker preloads, never pins, the chat,
              # translation and reranking models and the encoders of every served collection on on-demand, all or
              # p2p, each when the card has room under the reclaimer's line and the set's budget holds it
-             # (app/resident.py; §7.3 `node resident show`); false: not preloaded
+             # (app/engines/resident.py; §7.3 `node resident show`); false: not preloaded
              preload_speech = true                      # the [speech] models preloaded the same way (operator,
              # 2026-11-08: "Chat, speech, rerankers, madlad are preloaded too"); false: loaded at their first use.
              # Paused or seed-only preloads neither. Either way nothing is unloaded for being idle — "only if
@@ -2915,7 +2980,7 @@ variable, a file, a log line or a message.
              # backend. Past either, unloaded as before. The keeper's own preloads keep "unload" either way. It
              # needs the engine's two switches in every llama.cpp model's file and LocalAI's memory reclaimer
              # off (deploy/vega/stage/localai_settings.py reads this key); `node resident show` says the rule,
-             # the host's memory against the floor, and a reclaimer left on (app/model_evict.py).
+             # the host's memory against the floor, and a reclaimer left on (app/engines/model_evict.py).
              # IN QUERY MODE THE RULE IS "page" WHATEVER THIS KEY SAYS (amended 2026-11-25, operator: "A for
              # paging" — in query mode nothing is unloaded to make room while system memory allows): for every
              # load, the keeper's own too, and with no bound over the card but the host's floor
@@ -2927,8 +2992,8 @@ variable, a file, a log line or a message.
              # A REFUSAL IS ANSWERED BY UNLOADING, IN EVERY MODE (amended 2026-11-29, operator: "B"): where the
              # card refuses a question's query encoder memory (503 `no_room_on_device`), the driver could not
              # page it, so a context's worth is made by unloading the oldest real use — never the question's
-             # own chat model, translator or reranker — and the query is asked once more (app/embeddings.py
-             # `embed_query`, app/model_evict.py `room_for_refused`). A MODEL LOADED BY HAND (LocalAI's page,
+             # own chat model, translator or reranker — and the query is asked once more (app/engines/embeddings.py
+             # `embed_query`, app/engines/model_evict.py `room_for_refused`). A MODEL LOADED BY HAND (LocalAI's page,
              # a script) IS ADOPTED (the same day, "B": "Louise adopts what it finds"): a candidate like the
              # others, its last use the later of when Louise first saw it and when it last saw it working
              # (`state/hand-loads.json`, apart from the use record); LocalAI's own pin still keeps it.
@@ -2937,7 +3002,7 @@ variable, a file, a log line or a message.
              # the modes' three, the describer, the summaries', every candidate — shares LocalAI's
              # `concurrency_groups` "louise-large-chat" in its file, so LocalAI unloads the other first, whoever
              # asks; the translator, rerankers, encoders and voices stay out. The worker's start says any chat
-             # model platform.toml names whose served file is outside the group (app/chat_group.py).
+             # model platform.toml names whose served file is outside the group (app/engines/chat_group.py).
              # LEAVING A PAGING RULE GIVES THE HOST ITS MEMORY BACK (added 2026-11-25, after the first switch from
              # query to embed mode left 15.9 GiB of idle models in host memory beside the parse pool): where
              # the rule in force is not "page", a model known to Louise that the driver holds in host memory
@@ -2946,10 +3011,10 @@ variable, a file, a log line or a message.
              # not pinned and not busy, is unloaded by the keeper's next beat, at most once an hour a model
              # and never beside a load of the keeper's own — and loaded back ONTO THE CARD by the keeper where
              # its budget holds it, at its first request otherwise; one that is on the card stays, LocalAI's
-             # to claim (app/model_evict.py `host_leftovers`)
+             # to claim (app/engines/model_evict.py `host_leftovers`)
              # LocalAI's memory reclaimer follows the rule IN FORCE, held by the keeper's beat: off where idle
              # models are paged (query mode, or "page" here), on otherwise — a switch of mode moves it, and a
-             # deploy that set it from this key alone is corrected at the next beat (app/localai_reclaimer.py)
+             # deploy that set it from this key alone is corrected at the next beat (app/engines/localai_reclaimer.py)
              # PARKED, WHERE A MODEL CAN, INSTEAD OF STOPPED (added 2026-11-25, operator: "Do parking."; it needs
              # LocalAI's park patch and `park: true` in the model's file, and changes nothing without them):
              # wherever the lines above say "unloaded", a model LocalAI lists as one that parks gives its room
@@ -2962,7 +3027,7 @@ variable, a file, a log line or a message.
              # is not on the card: its return is a load its room is made for, and a return the card refuses is
              # "no room now" (HTTP 503, type no_room_on_device) — a deferral for every caller, never an error
              # on a document. `node resident show` says which models park and which are parked
-             # (app/model_evict.py, app/model_load.py, docs/notes/parking-keeper.md)
+             # (app/engines/model_evict.py, app/engines/model_load.py, docs/notes/parking-keeper.md)
              chat_large = "louise-chat-qwen3.6-35b-a3b"   chat_small = "louise-chat-qwen3.5-9b-q4-p0"
              translate = "louise-translate-madlad"
              image_to_text = "<a vision model>"
@@ -2973,10 +3038,10 @@ variable, a file, a log line or a message.
              # IMAGE TO TEXT (added 2026-11-29, operator: "Add in the configuration parameters a model for image to
              # text"): the model that says in words what a picture shows, on CHAT_URL's model server — a step-sister's
              # describer reads it (02 §2.7). Unset: no picture is described here, and no chat model stands in for it.
-             # The System page's Models panel writes it with the others; read on every request (app/config.py
+             # The System page's Models panel writes it with the others; read on every request (app/store/config.py
              # `image_to_text_model`).
              # the chat and translation models OVER the environment's CHAT_MODEL and TRANSLATE_MODEL, which stay
-             # the defaults; unset, the environment's. Read on every request, no restart (app/config.py). The
+             # the defaults; unset, the environment's. Read on every request, no restart (app/store/config.py). The
              # System page's Models panel writes them, with [translate] reading and [speech] (amended 2026-11-15,
              # operator: "I want them to be editable from the page for quick testing"). TWO CHAT SETTINGS (amended
              # 2026-11-25, operator: "The current chat model setting becomes 2 chat settings, large one and a small
@@ -3042,13 +3107,13 @@ title  = "PubMed"                              # optional: the name every page s
                                                # Names two collections would share get " · " + their ENCODER's name, in as few of
                                                # its words as tell them apart ("Project Gutenberg · Nemotron", "· Qwen3"; operator
                                                # 2026-11-28, A), and where two share the encoder too, " · " + their collection_id's first 6 hex
-                                               # (app/display_names.py; operator 2026-11-13). The card's "rename…" writes it and moves
+                                               # (app/store/display_names.py; operator 2026-11-13). The card's "rename…" writes it and moves
                                                # no folder: the local name stays the folders', the files' and the command line's, and
                                                # `hold` commands also take the shown name where it is unique
 slices = ["year=1975-1979", "year=1980-1984"]  # or "all"; a list is PART of the collection, held by `share fetch --slice` (§7.3)
                                                # (2026-10-31) where one origin holds every slice (wikidata: one dump, every
                                                # family), the node PROCESSES only the slices listed: in_scope is narrowed to
-                                               # them after each scan, and the stages wait for it (app/slice_scope.py)
+                                               # them after each scan, and the stages wait for it (app/engines/slice_scope.py)
 embed_slices = ["family=person", "family=work"]  # optional (2026-10-31): the slices the encoder spends on, out of those held;
                                                # absent = every slice held. A document outside them is marked "not embedded
                                                # here" (embed_done = -1): never an embed candidate, never counted embedded,
@@ -3060,7 +3125,7 @@ embed_slices = ["family=person", "family=work"]  # optional (2026-10-31): the sl
 embed_select = "smart"                         # optional (2026-11-02): which documents held are embedded — "all", or "smart"
                                                # (wikipedia's default): every English article, plus for each Wikidata item the
                                                # longest article in another language when the English one is missing or shorter;
-                                               # the rest marked "not embedded here" as above (app/embed_select.py,
+                                               # the rest marked "not embedded here" as above (app/engines/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
 # A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
 # (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
@@ -3084,7 +3149,7 @@ locked = true                                  # optional (2026-11-27, operator:
                                                # file takes no other value but `title` until it is unlocked. Refused while a
                                                # sister reads its text index (docs/notes/sister-shared-index.md): she is
                                                # unshared, or locked, first. `hold collection lock|unlock`, `--set locked=…`
-                                               # (app/collection_lock.py, docs/notes/collection-lock.md)
+                                               # (app/hold/collection_lock.py, docs/notes/collection-lock.md)
 hidden = true                                  # optional (2026-11-28, operator: "hides the collection to the non admin users"):
                                                # SHOWN TO ADMINS ONLY. Run as any other — fetched, embedded, shared as `share`
                                                # says — and to every viewer who is not an admin (§7.4: a user, the depositor, a
@@ -3109,20 +3174,20 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # its text index, a folder it fetches for another); coming online asks the unlock's.
                                                # ready / lazy place the vector table: the Lance root / the directory beside
                                                # the collection (`hold collection state <c> <state> --apply`, the collection
-                                               # paused; app/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
+                                               # paused; app/store/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
                                                # whole folder on the archive root (LOUISE_ARCHIVE_ROOT) behind a link that
-                                               # takes its name, copied, verified, switched, resumable (app/shelf.py); boxed
+                                               # takes its name, copied, verified, switched, resumable (app/hold/shelf.py); boxed
                                                # first prunes every derived index (`shelf.prune`), which the worker builds
                                                # again once it is online. THE RUNNING WORKER moves them (operator, 2026-12-07,
-                                               # "C": app/shelf_mover.py, a beat a minute, one collection at a time, under its
+                                               # "C": app/hold/shelf_mover.py, a beat a minute, one collection at a time, under its
                                                # own lock, the seeder let go of its manifest); with the node stopped,
                                                # `--apply` does the same. Back ONLINE with its folder still on the archive
                                                # root, it stays kept — not searched, not run — until the worker has moved it
                                                # back (`collections.coming_back`), then served from its place.
-                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`),
+                                               # `hold collection state`, `--set state=…` (app/hold/collection_lock.py `set_state`),
                                                # and the web's buttons (operator, 2026-12-07): a Library card's shelf…, the
                                                # Archive tab's unshelf… / box… (shelved) and unbox… (boxed), each confirmed
-                                               # first; online = ready, or lazy where its table is beside it (app/archive.py).
+                                               # first; online = ready, or lazy where its table is beside it (app/hold/archive.py).
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,
                                                # calibration and seals are served whatever it says (amended 2026-10-07)
@@ -3325,6 +3390,16 @@ collection is another name.
 └── keys/                    the peer key, at NODE_KEY_PATH
 ```
 
+**The whole list** (*amended 2026-12-18*, architecture-layout.md §5.1). The
+tree above names what a reader needs. EVERY file and folder a collection's
+own folder may hold is a row of `app/collection_files.toml`: its path, what
+it is, the module that owns it, its kind (the copy, the origin, this peer's
+state, the vectors, derived, a verb's marker, a lock, a log, set aside) and
+whether it states the collection's id or its space's. Every test that
+leaves a collection's folder behind has it walked against that table: a
+path no row claims fails the test. `python -m app.collection_files
+<folder>` is the same walk, read-only.
+
 
 **No hard links** (*amended 2026-11-27*, operator, verbatim: "Never use
 hard links, always consciously load from a path. It already happened that
@@ -3348,7 +3423,7 @@ removed). The backend archives (tools/archive_backend.py) hold no hard-link
 entry: files sharing an inode are written whole, and an older archive's
 link entry is unpacked as a COPY of its target. A third party's runtime
 archive is refused if it holds a hard-link member, before it is
-extracted. app/file_copy.py; enforced by tests/test_no_hard_links.py,
+extracted. app/format/file_copy.py; enforced by tests/test_no_hard_links.py,
 per line.
 
 One mount per kind, a folder per collection (amended 2026-10-12, operator):
@@ -3388,7 +3463,7 @@ Two caches (*amended 2026-11-14*, operator: "You need 2 caches, one for fast
 mmap operations (like vectors caching) and one for things like files
 caching (a decompressed corpus archive to be parsed)";
 docs/notes/storage-tiering.md §10): with `LOUISE_FILES_CACHE_DIR` set
-(environment: this node's path), the kinds app/derived.py names `FILES` —
+(environment: this node's path), the kinds app/store/derived.py names `FILES` —
 the packs, decompressed archives a parse streams through (pubmed's,
 wikidata's chunk files, legi's, wikipedia's page-props) — live under
 `<LOUISE_FILES_CACHE_DIR>/<kind>/<tag>/`; every other kind, read at random
@@ -3407,7 +3482,7 @@ again by their readers.
 
 A build area for vector tables (*amended 2026-11-07*, operator: "B, ssd3
 as the build area", docs/notes/storage-tiering.md §8): with
-`LOUISE_BUILD_DIR` set (environment: this node's path; app/vector_place.py
+`LOUISE_BUILD_DIR` set (environment: this node's path; app/store/vector_place.py
 alone resolves it), a vector table BEING BUILT — a collection `hold
 collection new` makes, case A or F's `<name>.next`, not yet the one people
 search — is written under `<LOUISE_BUILD_DIR>/lance/<name>`, and
@@ -3429,7 +3504,7 @@ collection, as before.
 A Lance root for the searched vector tables (*amended 2026-11-23*,
 operator: "Ssd4 is for lancedb only", then "A";
 docs/notes/storage-tiering.md §12): with `LOUISE_LANCE_ROOT` set
-(environment: this node's path; app/vector_place.py alone resolves it),
+(environment: this node's path; app/store/vector_place.py alone resolves it),
 the data pool's tier (`hot`) is `<LOUISE_LANCE_ROOT>/<name>`, behind the
 same `<name>/lance` link, so a collection's folder — its manifest, text
 index and state — can live on another pool while its vectors stay on

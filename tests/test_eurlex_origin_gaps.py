@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.acquire import eurlex_dump
 from app.pack import records as pack_records
 from app.plugins.base import DiscoverState, UnindexableDocument

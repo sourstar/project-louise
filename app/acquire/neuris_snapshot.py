@@ -44,7 +44,7 @@ operator, 2026-11-15: "Check maximum once a day for a new bulk availability.
 If a law is needed intra day use the API"), or whenever none is held (a
 collection being created: "no exceptions at the creation of a new law
 collection"), and a newer snapshot downloaded once (the engine's Range
-transport, the budget, resumable). It lives in the files cache (app/derived.py, kind
+transport, the budget, resumable). It lives in the files cache (app/store/derived.py, kind
 `neuris-snapshot`, keyed on the corpus), the newest only.
 
 REVISED IN PLACE (2026-11-15, München's probe of NeuRIS5's inconclusive
@@ -442,8 +442,8 @@ class NeurisSnapshot:
     @staticmethod
     def place(collection) -> Path:
         """The snapshot's directory: the files cache when the node names one
-        (app/derived.py, keyed on the corpus), else the collection's state."""
-        from app import derived
+        (app/store/derived.py, keyed on the corpus), else the collection's state."""
+        from app.store import derived
         got = derived.place_kept(KIND, Path(collection.corpus_dir))
         return got if got is not None else Path(collection.corpus_dir).parent / "state" / KIND
 

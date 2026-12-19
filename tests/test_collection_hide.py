@@ -13,7 +13,8 @@ import types
 import pytest
 from fastapi import HTTPException
 
-from app import auth, cancel, collection_file, collections as collections_mod, query_service, viewing
+from app.ask import auth, cancel, query_service, viewing
+from app.engines import collection_file, collections as collections_mod
 from app.hold import collection as col
 from app.hold.codex import CodexError
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
@@ -197,7 +198,7 @@ def test_the_routes_on_disk_shut_it_and_a_deposit_one(node, monkeypatch):
 
 
 def test_the_default_collection_of_the_api_is_one_the_reader_may_see(node, monkeypatch):
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(collections_mod, "default_collection", lambda: collections_mod.by_name("secret"))
     with viewing.as_viewer(USER):
         assert api._collection().name == "gutenberg"
@@ -233,7 +234,7 @@ def test_hidden_annotations_are_never_consulted_for_a_reader(monkeypatch):
 def test_an_admins_kept_result_is_never_a_readers_answer(node):
     """While anything is hidden from the reader (here `secret`); with nothing
     hidden, a kept result is anyone's, as before."""
-    from app import web
+    from app.surfaces import web
     with viewing.as_viewer(ADMIN):
         sid = web.keep_search("q", {"hits": ["from a hidden one"]})
         assert web.kept_search(sid, "q") == {"hits": ["from a hidden one"]}
@@ -248,7 +249,7 @@ def test_an_admins_kept_result_is_never_a_readers_answer(node):
 
 def test_a_vector_store_and_localagi_search_do_not_find_it(node):
     from starlette.requests import Request
-    from app import openai_stores
+    from app.surfaces import openai_stores
     req = Request({"type": "http", "headers": [], "method": "GET", "path": "/"})
     with viewing.as_viewer(DEPOSIT):
         with pytest.raises(openai_stores.OpenAIError) as e:
@@ -260,7 +261,7 @@ def test_a_vector_store_and_localagi_search_do_not_find_it(node):
 
 
 def test_with_nothing_hidden_a_kept_result_is_reused_as_before():
-    from app import web
+    from app.surfaces import web
     with viewing.as_viewer(ADMIN):
         sid = web.keep_search("q", {"hits": []})
     with viewing.as_viewer(USER):
@@ -304,7 +305,7 @@ def test_a_shared_display_name_resolves_to_the_one_the_reader_sees(node):
 def test_the_relay_thread_searches_as_the_one_who_asked(monkeypatch):
     """The Ask page's only search path runs in a thread of its own."""
     import threading
-    from app import relay
+    from app.ask import relay
     monkeypatch.setattr(viewing, "_default", None)          # the web process
     seen, done = [], threading.Event()
 
@@ -318,7 +319,7 @@ def test_the_relay_thread_searches_as_the_one_who_asked(monkeypatch):
 
 
 def test_an_admins_kept_pdf_is_never_a_readers(node):
-    from app import ask_pdf
+    from app.ask import ask_pdf
     with viewing.as_viewer(ADMIN):
         pid = ask_pdf.keep("q", "a", [])
         assert ask_pdf.kept(pid)["question"] == "q"
@@ -327,7 +328,7 @@ def test_an_admins_kept_pdf_is_never_a_readers(node):
 
 
 def test_localagi_says_a_hidden_name_is_unknown(node):
-    from app import localagi
+    from app.surfaces import localagi
     with viewing.as_viewer(DEPOSIT):
         with pytest.raises(localagi.LocalAgiError) as hidden:
             localagi._deposit_collection("secret")

@@ -102,7 +102,7 @@ PAIRS = 64
 #: texts above KEEP, and the total is cal.SIZE whatever it adds.
 LADDER = ((1, 175, 2048), (1, 2049, 8192))
 
-#: A token is four characters, the same rule `app/chunking.py` uses.
+#: A token is four characters, the same rule `app/format/chunking.py` uses.
 #:
 #: MEASURED against the real thing on 2026-09-09 — every text in the frozen
 #: set embedded by Qwen3-Embedding-8B-Q4_K_M, which is the `gutenberg-pack`
@@ -115,7 +115,7 @@ LADDER = ((1, 175, 2048), (1, 2049, 8192))
 #: makes the estimate pessimistic and harmless; CJK runs 1.02, which makes it
 #: FOUR TIMES optimistic — a text this file calls 8192 tokens can be 32,000.
 #: 67 of the 512 therefore exceed `ctx` 8192 and are truncated to fit by
-#: `app/embeddings.py` before they reach the encoder (09 §9.12).
+#: `app/engines/embeddings.py` before they reach the encoder (09 §9.12).
 #:
 #: That is not a defect in the set and it is why the numbers below are called
 #: estimates. A long text that overshoots is truncated to exactly what the

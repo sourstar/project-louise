@@ -1,6 +1,6 @@
 """MEASUREMENT (read-only): how many of a collection's next documents the
 stages would read from their fresh record instead of parsing the origin
-(app/record_source.py, docs/notes/one-parse.md), why the others parse, and
+(app/hold/record_source.py, docs/notes/one-parse.md), why the others parse, and
 what each costs: the record lookup against the plugin's parse, timed on
 the same rows.
 
@@ -29,7 +29,8 @@ def main(argv=None) -> int:
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--stage", choices=sorted(SELECT), default="embed")
     a = ap.parse_args(argv)
-    from app import collections as collections_mod, plugin_io, record_source as rs
+    from app.engines import collections as collections_mod, plugin_io
+    from app.hold import record_source as rs
     c = collections_mod.by_name(a.collection)
     con = sqlite3.connect(f"file:{c.manifest_path}?mode=ro", uri=True, timeout=30)
     con.row_factory = sqlite3.Row

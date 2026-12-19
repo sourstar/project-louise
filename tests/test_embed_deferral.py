@@ -15,7 +15,11 @@ import errno
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, worker
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 
 
 @pytest.fixture
@@ -44,7 +48,7 @@ def _doc(con, uid="g:1", **cols):
     OSError(errno.ENETUNREACH, "Network is unreachable"),
 ])
 def test_connection_failures_are_the_endpoints_fault(exc):
-    assert worker.endpoint_unavailable(exc) is True
+    assert worker_deferrals.endpoint_unavailable(exc) is True
 
 
 @pytest.mark.parametrize("exc", [
@@ -57,7 +61,7 @@ def test_everything_else_is_still_the_documents_problem(exc):
     """Deliberately narrow. A READ timeout is excluded because an oversized
     document can genuinely cause one, and calling that a deferral would
     retry it forever instead of surfacing it."""
-    assert worker.endpoint_unavailable(exc) is False
+    assert worker_deferrals.endpoint_unavailable(exc) is False
 
 
 def _wrapped(status):
@@ -78,18 +82,18 @@ def _wrapped(status):
 def test_a_server_that_says_not_now_is_the_endpoints_fault(status):
     """llama.cpp answers 503 "Loading model" while it starts: 41 pubmed
     documents were blocked by it across two app restarts (2026-09-15)."""
-    assert worker.endpoint_unavailable(_wrapped(status)) is True
+    assert worker_deferrals.endpoint_unavailable(_wrapped(status)) is True
 
 
 def test_a_500_is_still_the_documents_problem():
-    assert worker.endpoint_unavailable(_wrapped(500)) is False
+    assert worker_deferrals.endpoint_unavailable(_wrapped(500)) is False
 
 
 def test_a_vector_lock_timeout_is_contention_not_the_document():
     from app.bundles.writer_lock import VectorWriteBusy
     e = VectorWriteBusy("could not acquire the vector write lock: database is locked")
-    assert worker.manifest_contended(e) is True
-    assert worker.transient_failure(e) is True
+    assert worker_deferrals.manifest_contended(e) is True
+    assert worker_deferrals.transient_failure(e) is True
 
 
 # ---------------- the serial path ----------------
@@ -122,7 +126,7 @@ def test_a_context_that_failed_its_canary_leaves_the_document_untouched(collecti
     client makes a deferral (`embeddings._endpoint_error`) — and the document
     it was embedding carries no error, burns no retry, and is embedded at the
     next attempt, on a context that reproduced it."""
-    from app import embeddings
+    from app.engines import embeddings
     con = db.connect(collection)
     row = _doc(con)
     recipe = collections_mod.EmbedRecipe(url="http://localai:8080", api="openai",
@@ -200,13 +204,13 @@ def test_the_parallel_path_defers_too(collection, monkeypatch):
     recipe = collections_mod.EmbedRecipe(
         url="http://down", api="openai", model="m", dtype="f16", ctx=512,
         concurrency=2)
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x", "tokens": 1}])
     monkeypatch.setattr(
         worker.embeddings, "upsert_book",
         lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("refused")))
 
-    assert worker._embed_parallel(con, collection, recipe) is False, \
+    assert worker_embed._embed_parallel(con, collection, recipe) is False, \
         "nothing embedded and everything deferred is not work"
     rows = con.execute("SELECT error, retries FROM documents").fetchall()
     assert all(r["error"] is None and r["retries"] == 0 for r in rows), \
@@ -222,13 +226,13 @@ def test_the_parallel_path_still_records_a_real_failure(collection, monkeypatch)
     recipe = collections_mod.EmbedRecipe(
         url="http://x", api="openai", model="m", dtype="f16", ctx=512,
         concurrency=2)
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x", "tokens": 1}])
     monkeypatch.setattr(
         worker.embeddings, "upsert_book",
         lambda *a, **k: (_ for _ in ()).throw(ValueError("malformed")))
 
-    worker._embed_parallel(con, collection, recipe)
+    worker_embed._embed_parallel(con, collection, recipe)
     rows = con.execute("SELECT error, retries FROM documents").fetchall()
     assert all(r["error"] and r["retries"] == 1 for r in rows), [dict(r) for r in rows]
 
@@ -246,7 +250,7 @@ def test_a_deferred_document_stays_eligible_for_backfill(collection, monkeypatch
         lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("refused")))
     worker._execute_step(con, collection, "embed", row)
 
-    stage, picked = worker._next_embed(con, db.get_scope(con))
+    stage, picked = worker_embed._next_embed(con, db.get_scope(con))
     assert stage == "embed" and picked["uid"] == "g:1", \
         "a deferred document must still be selectable next round"
 
@@ -260,17 +264,17 @@ def test_a_missing_platform_file_defers_every_document_and_says_it_once(collecti
     or package the PLATFORM must carry is the platform's fault: the
     document is untouched, the stage defers, and one line says why."""
     from app.plugins.wikidata import chunker as wd
-    worker._platform_said.clear()
+    worker_deferrals._platform_said.clear()
     missing = wd.TokenizerMissing("tokenizer sha256:f599… is not in /opt/louise/tokenizers")
-    assert worker.platform_missing(missing) and worker.transient_failure(missing)
+    assert worker_deferrals.platform_missing(missing) and worker_deferrals.transient_failure(missing)
     try:
         try:
             raise missing
         except wd.TokenizerMissing as inner:
             raise RuntimeError("the parse pool's child failed") from inner
     except RuntimeError as wrapped:
-        assert worker.platform_missing(wrapped), "anywhere in the chain"
-    assert not worker.platform_missing(wd.ChunkerError("max_tokens must be positive")), \
+        assert worker_deferrals.platform_missing(wrapped), "anywhere in the chain"
+    assert not worker_deferrals.platform_missing(wd.ChunkerError("max_tokens must be positive")), \
         "a layer's own fault stays the document's"
     con = db.connect(collection)
     row = _doc(con, fts_done=0)
@@ -286,7 +290,7 @@ def test_a_missing_platform_file_defers_every_document_and_says_it_once(collecti
         assert (after["error"], after["retries"], after["fts_done"]) == (None, 0, 0)
     said = [r["message"] for r in con.execute("SELECT message FROM events WHERE level='warn' AND stage='fts'")]
     assert len(said) == 1 and "platform is missing" in said[0], said
-    worker._platform_said.clear()
+    worker_deferrals._platform_said.clear()
 
 
 def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(collection, monkeypatch):
@@ -297,15 +301,15 @@ def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(coll
     other half, which needed no pack, was never embedded. A document waiting
     for a platform file says nothing about the encoder: it stays untouched,
     the others are embedded, and one line names the missing file."""
-    from app.chunking import PlatformMissing
-    worker._platform_said.clear()
+    from app.format.chunking import PlatformMissing
+    worker_deferrals._platform_said.clear()
     con = db.connect(collection)
     db.set_scope(con, {"embed_mode": "all"})
     for i in range(8):
         _doc(con, uid=f"g:{i}")
     recipe = collections_mod.EmbedRecipe(url="http://x", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=2)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: [{"text": "x", "tokens": 1}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: [{"text": "x", "tokens": 1}])
     embedded = []
 
     def upsert(nid, *a, **k):
@@ -315,9 +319,9 @@ def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(coll
         return 1
     monkeypatch.setattr(worker.embeddings, "upsert_book", upsert)
     monkeypatch.setattr(worker.embeddings, "may_reuse", lambda row: False)
-    monkeypatch.setattr(worker, "_given", lambda *a, **k: {})
+    monkeypatch.setattr(worker_embed, "_given", lambda *a, **k: {})
 
-    assert worker._embed_parallel(con, collection, recipe) is True, "the others are work"
+    assert worker_embed._embed_parallel(con, collection, recipe) is True, "the others are work"
     assert sorted(embedded) == [1, 3, 5, 7], embedded
     rows = {r["uid"]: r for r in con.execute("SELECT uid, error, retries, embed_done FROM documents")}
     for i in range(8):
@@ -327,24 +331,24 @@ def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(coll
     warns = [r["message"] for r in con.execute("SELECT message FROM events WHERE level='warn' AND stage='embed'")]
     assert any("platform is missing" in m and "wikidata pack" in m for m in warns), warns
     assert not any("encoder unreachable" in m for m in warns), warns
-    worker._platform_said.clear()
+    worker_deferrals._platform_said.clear()
 
 
 def test_the_parallel_path_stops_when_every_document_waits_for_the_platform(collection, monkeypatch):
     """...and when nothing can be embedded, the round is not work, and the
     corpus is not walked past a group's worth."""
-    from app.chunking import PlatformMissing
-    worker._platform_said.clear()
+    from app.format.chunking import PlatformMissing
+    worker_deferrals._platform_said.clear()
     con = db.connect(collection)
     db.set_scope(con, {"embed_mode": "all"})
     for i in range(6):
         _doc(con, uid=f"g:{i}")
     recipe = collections_mod.EmbedRecipe(url="http://x", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=2)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: [{"text": "x", "tokens": 1}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: [{"text": "x", "tokens": 1}])
     monkeypatch.setattr(worker.embeddings, "upsert_book",
                         lambda *a, **k: (_ for _ in ()).throw(PlatformMissing("no pack")))
-    assert worker._embed_parallel(con, collection, recipe) is False
+    assert worker_embed._embed_parallel(con, collection, recipe) is False
     rows = con.execute("SELECT error, retries, embed_done FROM documents").fetchall()
     assert all(r["error"] is None and r["retries"] == 0 and r["embed_done"] == 0 for r in rows)
-    worker._platform_said.clear()
+    worker_deferrals._platform_said.clear()

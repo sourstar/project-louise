@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from app import collections as collections_mod, reading, retrieval
+from app.engines import collections as collections_mod
+from app.ask import reading, retrieval
 from tools.measure import reading_known_item_mrr as m, reading_summary_eval as e
 
 
@@ -76,7 +77,7 @@ def test_the_scratch_tables_take_tlio_only_once_its_terms_are_acknowledged(tmp_p
     """Operator, 2026-11-18: TLIO's ack recorded (A); the measurements read it
     from the node's acked copy through its own licence gate."""
     import gzip
-    from app import licensing
+    from app.engines import licensing
     from app.refs import readings as rdg, tlio, wikisource_readings as wr
     from tests.test_refs_readings import PAGE
     from tools.measure import reading_store

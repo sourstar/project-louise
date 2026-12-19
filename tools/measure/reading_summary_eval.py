@@ -65,14 +65,14 @@ class model:
         self.name = name
 
     def __enter__(self):
-        from app import config
+        from app.store import config
         self.old = config.CHAT_MODEL
         if self.name:
             config.CHAT_MODEL = self.name
         return self
 
     def __exit__(self, *a):
-        from app import config
+        from app.store import config
         config.CHAT_MODEL = self.old
         return False
 
@@ -83,7 +83,7 @@ def _sha(text: str) -> str:
 
 
 def align(hist: str, gold: str, judge_model: str | None = None) -> float | None:
-    from app import llm
+    from app.engines import llm
     with model(judge_model):
         raw = llm.strip_think(llm.chat([{"role": "user", "content": ALIGN + hist + "\n\nMODERN:\n" + gold}],
                                        temperature=0.0, max_tokens=40))
@@ -97,7 +97,7 @@ def align(hist: str, gold: str, judge_model: str | None = None) -> float | None:
 def modern_partners(claims: Path, records: dict[str, dict]) -> dict[str, str]:
     """{historical uid: its modern version's uid} from same-work and
     translation-of claims: the partner English, or an Italian translation."""
-    from app import historical
+    from app.ask import historical
     out: dict[str, str] = {}
     with open(claims, encoding="utf-8") as f:
         for line in f:
@@ -115,7 +115,7 @@ def modern_partners(claims: Path, records: dict[str, dict]) -> dict[str, str]:
 
 
 def ro_connect(collection) -> sqlite3.Connection:
-    from app import db
+    from app.store import db
     con = sqlite3.connect(f"file:{collection.manifest_path}?mode=ro", uri=True, timeout=30,
                           isolation_level=None, factory=db.ManifestConnection)
     con.row_factory = sqlite3.Row
@@ -128,7 +128,7 @@ def best_passage(con, col, query: str, uid: str) -> dict | None:
     them — or None. NO translation: the query is Italian and a translation
     loaded the translation model for nothing (the node, 2026-11-18); a modern
     English version is matched by the vector leg."""
-    from app import retrieval
+    from app.ask import retrieval
     native = int(uid.split(":", 1)[1])
     res = retrieval.search(con, query, k=1, mode="hybrid", translate=False, collection=col, book_ids={native})
     hits = res.get("hits") or []
@@ -139,7 +139,8 @@ def answer(query: str, searched: dict, *, glossary: bool) -> tuple[str, bool]:
     """(the chat model's answer from this one search result, whether the
     glossary changed it) — the Ask path's own steps: historical.prepare,
     then retrieval.build_answer_messages."""
-    from app import historical, llm, reading, retrieval
+    from app.ask import historical, reading, retrieval
+    from app.engines import llm
     result = {**searched, "hits": [dict(h) for h in searched.get("hits") or []]}
     real = reading.years
     if not glossary:
@@ -164,7 +165,7 @@ def answer(query: str, searched: dict, *, glossary: bool) -> tuple[str, bool]:
 
 
 def judge(query: str, gold: str, cand: str, judge_model: str | None = None) -> dict:
-    from app import llm
+    from app.engines import llm
     with model(judge_model):
         raw = llm.strip_think(llm.chat([{"role": "user", "content": JUDGE + query + "\n\nREFERENCE:\n" + gold
                                          + "\n\nCANDIDATE:\n" + cand}], temperature=0.0, max_tokens=80))
@@ -194,7 +195,7 @@ def _on_arm(text: str, year):
     chat copy included (the product's default leaves them out,
     reading.CHAT_TLIO; the node at e133b0c: the draw under the default found
     a passage in 1 record of 20, TLIO not looked at)."""
-    from app import reading
+    from app.ask import reading
     found = reading.lookup(reading.words_of([text]))
     keep, reading.CHAT_TLIO = reading.CHAT_TLIO, True
     try:
@@ -227,7 +228,7 @@ def _light(r: dict) -> dict:
     """A record without its text: what pairing and the translation marks
     read — its front matter kept, never its sections (the node: loading
     every claimed record whole killed the run at 8 GB, 2026-11-18)."""
-    from app import historical
+    from app.ask import historical
     return {"uid": r["uid"], "lang": r.get("lang"), "title": r.get("title"), "creators": r.get("creators"),
             "extra": r.get("extra"), "sections": [["Front matter", historical.front_matter(r)]]}
 
@@ -238,7 +239,7 @@ def pairs_of(claims: Path, collection: str, span: tuple[int, int]) -> tuple[list
     MODERN version (`modern_partners`), and the count before sampling. One
     streamed pass, each claimed record kept LIGHT (`_light`); the texts of
     the historical records sampled are read after (`texts_of`)."""
-    from app import reading
+    from app.ask import reading
     from tools.measure.reading_known_items import records_of
     wanted: set[str] = set()
     with open(claims, encoding="utf-8") as f:
@@ -268,7 +269,9 @@ def texts_of(collection: str, uids: set[str]) -> dict[str, dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import collections as collections_mod, config, historical, llm
+    from app.engines import collections as collections_mod, llm
+    from app.store import config
+    from app.ask import historical
     from tools.measure import reading_known_items as ki
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--collection", required=True)
@@ -322,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
             if len(items) >= a.n:
                 break
             used: set[str] = set()
-            from app import reading
+            from app.ask import reading
             year = reading.years([{"chunk_id": f"{r['uid']}:0:1", "source_collection": a.collection}]).get(0)
             for _p in range(a.per_record):
                 # a passage holding a word the tables read at the record's year:

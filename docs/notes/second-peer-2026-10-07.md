@@ -12,7 +12,7 @@ here with the fix that landed; the commits carry the detail.
 - **Second peer**: compose project `louise-peer2`, web on host port 30142,
   swarm on 6882, named volumes; its env file is
   `deploy/reference/dev-peer.env` (not in git: it names the LAN). First
-  boot (`app/node_init.py`) made its key `ed25519:9f7c969c…b86a`, its admin
+  boot (`app/node/node_init.py`) made its key `ed25519:9f7c969c…b86a`, its admin
   token and its `platform.toml` (`[node] address` = the PC's LAN address).
   `[dht] enabled = false` on it: the swarm is found through digests alone.
 - **Node**: `[node] address = "http://192.168.178.10:30042"`,

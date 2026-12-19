@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.ask import api, figures as F
 from app.hold import collection as col, figures as fig, snapshot as sn
 from app.hold.codex import Chunker, Layer, License
@@ -105,7 +105,7 @@ def test_a_chunk_carries_the_plates_whose_markers_fall_inside_it(node):  # noqa:
     collection = SimpleNamespace(name=name, layers=codex.layers)
     per_seq = F.for_record(collection, record, F.held_hashes(d, shard))
     assert len(per_seq) > 2, "small windows: several chunks"
-    from app import layers
+    from app.format import layers
     chunks = layers.chunks_for_document(collection, {"uid": "pubmed:10", "native_id": "10"},
                                         [tuple(s) for s in record["sections"]])
     seen: dict[int, dict] = {}

@@ -6,7 +6,7 @@ that are either missing or that are longer in another language; in this
 case pick only the longer article in another language. The rest of the
 material is likely to be redundant. Make it the default option." Asked which
 reading, they answered "Interpretation A is fine". Code:
-`app/embed_select.py`; tests: `tests/test_embed_select.py`.*
+`app/engines/embed_select.py`; tests: `tests/test_embed_select.py`.*
 
 ## The rule (reading A)
 

@@ -82,7 +82,7 @@ def run(queries: list[dict], works: dict[str, set[str]], out: Path, *, collectio
     rank, the legs withheld, and in hybrid each top-k hit's legs. `strict`:
     stop at the first leg withheld — its zero would read as "found nothing"."""
     if search is None:
-        from app import query_service
+        from app.ask import query_service
         search = query_service.run_search
     with out.open("a", encoding="utf-8") as f:
         for q in queries:

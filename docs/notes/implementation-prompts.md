@@ -44,7 +44,7 @@ Deliverables:
 1. app/plugins/base.py — CorpusSource Protocol + CanonicalDoc exactly as in §2.
 2. app/plugins/gutenberg/ — current discovery.py, pg_text.py, rdf.py moved behind
    CorpusSource. Pure mechanical move; no logic changes.
-3. app/collections.py — Collection = (plugin, snapshot, versions, space); per-collection
+3. app/engines/collections.py — Collection = (plugin, snapshot, versions, space); per-collection
    paths for manifest.db, fts/, lancedb/. Config: collections/*.toml (§14 Tier 2).
 4. Manifest migration: books → documents(uid, source, native_id, …existing flags…),
    uid = f"{source}:{native_id}". Write the migration as an idempotent script with a

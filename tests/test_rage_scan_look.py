@@ -7,7 +7,7 @@ and then dropped by the gate, which saw the same stamp. `Progress.moved`
 is the cursor's word (`DocRef.look`), and a cache DERIVED from the
 container — pubmed's pack, wikipedia's page_props table — is verified
 against the bytes the cursor read before any record is fetched out of it
-(app/container_pack.py, "THE CONTENT RULE"): a look that read the old
+(app/engines/container_pack.py, "THE CONTENT RULE"): a look that read the old
 bytes out of a pack keyed on (size, mtime) would find nothing changed."""
 from __future__ import annotations
 
@@ -23,8 +23,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod
-from app import config, container_pack, db, discovery, licensing
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.engines import container_pack, discovery, licensing
 from app.plugins import cursor
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.pubmed import SOURCE, pack

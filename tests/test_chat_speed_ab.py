@@ -11,7 +11,7 @@ import json
 import httpx
 import pytest
 
-from app import config
+from app.store import config
 from tools.measure import chat_speed_ab as ab
 
 
@@ -89,7 +89,7 @@ def test_the_gpu_busy_shares_and_whether_two_arms_are_comparable():
 
 
 def test_a_node_not_paused_is_refused(tmp_path, monkeypatch):
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
     with pytest.raises(SystemExit, match="pause it first"):
         ab.run(tmp_path, ["a", "b"], 300, 256, 0.05)
@@ -114,7 +114,8 @@ def test_each_arm_runs_alone_the_others_unloaded_before_it_and_it_after(tmp_path
     """The node, 2026-12-04: arm 2's load was refused (no_room_on_device) with arm 1 still loaded under its pin."""
     import contextlib
 
-    from app import model_load, model_pins, node_state
+    from app.engines import model_load, model_pins
+    from app.store import node_state
     (tmp_path / "prompts.jsonl").write_text(json.dumps({"messages": [{"role": "user", "content": "q"}]}) + "\n",
                                             encoding="utf-8")
     events: list[tuple[str, str]] = []

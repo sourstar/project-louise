@@ -65,9 +65,9 @@ fetch where the mode runs no FETCH (paused, seed-only), and in acquire-only
 the unit lands but is registered by the next scan (PARSE does not run).
 A collection PAUSED or RETIRED while the request runs is fetched nothing
 more (`fetch`'s `stop_for`, 2026-12-18): each version is at work for its
-collection (app/at_work.py) before the collection's stop is asked, so the
+collection (app/store/at_work.py) before the collection's stop is asked, so the
 retirement waits for the one in flight and no other begins.
-Not below the free-space floor (app/disk_guard.py), and not without the
+Not below the free-space floor (app/store/disk_guard.py), and not without the
 collection's licence acknowledgement (invariant 9): refused, and said.
 
 THE STANDARD, NOT ADOPTED: the question's words are matched by a short list
@@ -184,7 +184,7 @@ def _language(collection, query_lang: str | None) -> str:
 
 
 def _base_held(collection, lang: str) -> bool:
-    from app import slice_scope
+    from app.engines import slice_scope
     slices = getattr(collection, "slices", None)
     if slices is None or slices == "all":
         return True
@@ -192,7 +192,7 @@ def _base_held(collection, lang: str) -> bool:
 
 
 def _history_held(collection, lang: str) -> bool:
-    from app import slice_scope
+    from app.engines import slice_scope
     slices = getattr(collection, "slices", None)
     if slices is None or slices == "all":
         return True
@@ -249,7 +249,7 @@ def fetch(query: str, collections: Iterable, *, as_of: int | None = None, histor
     collection (`_off`), so a retirement waits for it and nothing begins
     behind it."""
     import time
-    from app import at_work
+    from app.store import at_work
     out: dict[str, Any] = {"facts": [], "fetches": [], "landed": {}}
     if not history and as_of is None:
         return out
@@ -318,7 +318,7 @@ def fetch(query: str, collections: Iterable, *, as_of: int | None = None, histor
                         out["fetches"].append({**entry, "status": LIMITED,
                                                "why": f"at most {LIMIT} fetches a question"})
                         continue
-                    # ENTER, THEN ASK (app/at_work.py): the version is at work
+                    # ENTER, THEN ASK (app/store/at_work.py): the version is at work
                     # for its collection before the collection's stop is read
                     with at_work.working(collection.name, AT_WORK):
                         if over(entry):
@@ -393,7 +393,7 @@ def requests_dir(where: Path | None = None) -> Path:
     node.sqlite."""
     if where is not None:
         return Path(where)
-    from app import config
+    from app.store import config
     return config.louise_root() / "state" / "history-requests"
 
 
@@ -529,15 +529,20 @@ def serve(request: dict, *, halt=None, client=None, register=None, stop_for=None
     `stop_for`: `fetch`'s — a collection paused or retired while the request
     ran is fetched nothing more, and its landed units are left to the next
     scan."""
-    from app import at_work, collections as collections_mod, node_state, refs
+    from app.store import at_work, fetch_switches, node_state
+    from app.engines import collections as collections_mod
+    from app import refs
     names = list(request.get("collections") or [])
     entry = lambda name, status, why: {"collection": name, "act": None, "language": None,  # noqa: E731
                                        "version": None, "status": status, "why": why}
     mode = node_state.peek_worker_state()
-    if not node_state.runs(mode, node_state.FETCH):
+    if not fetch_switches.mode_fetches(mode):
         return {"facts": [], "fetches": [entry(n, REFUSED, f"the node is in {mode}: nothing is fetched")
                                          for n in names]}
-    paused = node_state.paused_collections()
+    # which switches hold a question's fetch is its row's (app/fetch_switches.toml)
+    at = fetch_switches.read(state=mode)
+    paused = {n for n in names
+              if fetch_switches.held(fetch_switches.HISTORY, n, at=at) == fetch_switches.PAUSE}
     by_name = {c.name: c for c in collections_mod.load_all()}
     fetches = [entry(n, REFUSED, f"{n} is paused on this node: nothing is fetched for it") for n in names
                if n in paused]
@@ -554,7 +559,7 @@ def serve(request: dict, *, halt=None, client=None, register=None, stop_for=None
     if node_state.runs(mode, node_state.PARSE):
         for name, units in got["landed"].items():
             try:
-                with at_work.working(name, AT_WORK):     # enter, then ask (app/at_work.py)
+                with at_work.working(name, AT_WORK):     # enter, then ask (app/store/at_work.py)
                     if _off(stop_for, name):
                         fetches.append(entry(name, ERROR, f"fetched, registered by the next scan: "
                                                           f"{_off_why(name)}"[:300]))
@@ -570,7 +575,8 @@ def _register(collection, units: list[Path]) -> None:
     """Exactly these units into the manifest (discovery.register), then the
     slice pass from its cursor over the new rows."""
     from contextlib import closing
-    from app import db, discovery, slice_scope
+    from app.store import db
+    from app.engines import discovery, slice_scope
     plugin = collection.plugin_instance()
     with closing(db.connect(collection)) as con:
         discovery.register(con, collection, [plugin.ref_of_unit(u) for u in units])
@@ -597,8 +603,8 @@ def summary(got: dict[str, Any], *, requested: bool) -> dict[str, Any]:
 
 def _license_refusal(collection) -> str | None:
     """Invariant 9: no byte moves from a yellow or red origin without the
-    acknowledgement (app/licensing.py, THE resolution)."""
-    from app import licensing
+    acknowledgement (app/engines/licensing.py, THE resolution)."""
+    from app.engines import licensing
     try:
         if licensing.state_for(collection) != licensing.MISSING:
             return None
@@ -609,7 +615,7 @@ def _license_refusal(collection) -> str | None:
 
 
 def _short_of_space(corpus: Path) -> str | None:
-    from app import disk_guard
+    from app.store import disk_guard
     u = disk_guard.usage(corpus)
     if u is None or not u["short"]:
         return None
@@ -625,7 +631,7 @@ def _log(collections: Iterable, fetches: list[dict], *, stop_for=None) -> None:
     if not fetches:
         return
     from contextlib import closing
-    from app import at_work, db
+    from app.store import at_work, db
     by_name = {getattr(c, "name", None): c for c in collections}
     for f in fetches:
         c = by_name.get(f.get("collection"))
@@ -663,7 +669,7 @@ def _fact(collection, want, unit: Path, *, bound: float, may_parse: bool = True)
     watchdog), awaited at most `bound` — what is left of the question's
     time — and only where the node's mode parses."""
     import threading
-    from app import parallel
+    from app.engines import parallel
     if not may_parse:
         return None, "fetched; this node parses nothing in its current mode, so its text is not pinned"
     plugin = collection.plugin_instance()

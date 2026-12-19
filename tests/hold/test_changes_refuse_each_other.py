@@ -1,6 +1,8 @@
 """A change of a collection left half done, and the verbs that would run
-over it or strand it (app/hold/refit.py `other_change_under_way`,
-`stranded`).
+over it or strand it (app/hold/change.py `under_way`, `stranded`; asked by
+THE ONE STEP, app/hold/step.py — on `main`, app/hold/refit.py
+`other_change_under_way`, `stranded`: the words differ by a prefix, and the
+patterns below take both).
 
 The refit, the weights refit and the pinned run refuse each other's journal
 (tests/hold/test_refit_offline.py, test_reweigh.py, test_pin_run.py). A
@@ -34,7 +36,7 @@ def test_a_rename_refuses_a_refit_or_a_pinned_run_left_half_done(node, journal, 
     _tmp, root, cfg, _codex = node
     (root / "old" / "state" / journal).write_text(json.dumps(body))
     for dry in (True, False):
-        with pytest.raises(CodexError, match=f"rename old: {says}.*nothing was changed"):
+        with pytest.raises(CodexError, match=f"rename old.*: {says}.*nothing was changed"):
             rn.rename(root, "old", "new", dry_run=dry)
     assert (root / "old").is_dir() and not (root / "new").exists() and (cfg / "collections" / "old.toml").is_file()
     assert not (root / "old" / "state" / rn.MARKER).exists(), "refused before its plan is written"
@@ -62,7 +64,7 @@ def test_a_forget_refuses_where_it_would_strand_another_collection(node, journal
     _tmp, root, cfg, _codex = node
     (root / "old" / "state" / journal).write_text(json.dumps(body))
     for dry in (True, False):
-        with pytest.raises(CodexError, match=f"forget old: {says}.*finish it first. Nothing was removed"):
+        with pytest.raises(CodexError, match=f"forget old: .*{says}.*finish it first. Nothing was (removed|changed)"):
             fg.forget(root, "old", dry_run=dry, with_corpus=True)
     assert (root / "old" / "state" / journal).is_file() and (cfg / "collections" / "old.toml").is_file()
 

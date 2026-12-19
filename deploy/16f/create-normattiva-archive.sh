@@ -64,7 +64,7 @@ PY
 say "5. profile = \"archive\": the 23 zips and the yearly exports (the worker re-reads the file between rounds)"
 # `profile` beside `acquire_enabled`: a selection other than the whole is
 # the older spelling the loader keeps, and the worker acquires only when the
-# file says so (app/collections.py; tests/test_collection_file.py)
+# file says so (app/engines/collections.py; tests/test_collection_file.py)
 sed -i 's/^slices = \[\]$/profile = "archive"\nacquire_enabled = true/' "$ROOT/config/collections/$NAME.toml"
 grep -n '^profile\|^slices' "$ROOT/config/collections/$NAME.toml"
 cat "$ROOT/config/collections/$NAME.toml"

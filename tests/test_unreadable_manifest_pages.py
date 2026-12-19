@@ -10,7 +10,8 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db
+from app.engines import collections as collections_mod
+from app.store import config, db
 from tests.test_web_pages import _patch_hash, _patch_health_pings
 
 ADMIN = {"X-Admin-Token": "sekrit"}
@@ -53,7 +54,7 @@ def _node(monkeypatch, tmp_path):
 def _get_routes():
     """Every GET path without a parameter, the included routers walked
     (FastAPI keeps them as `_IncludedRouter`: its own routes, its prefix)."""
-    from app.api import app
+    from app.surfaces.api import app
 
     def walk(routes, prefix=""):
         for r in routes:
@@ -89,7 +90,7 @@ def test_a_damaged_first_collection_takes_no_page_down(isolated_config, monkeypa
     she was `default_collection()`, the control manifest every
     `db.connect()` without a collection opens — the System tab's scope read
     among them ("/admin/system" 500 three times until the restore)."""
-    from app.api import app
+    from app.surfaces.api import app
     real, broken = _node(monkeypatch, tmp_path)
     monkeypatch.setattr(collections_mod, "load_all",
                         lambda *, skip_unreadable=False: ([broken, real], []) if skip_unreadable else [broken, real])
@@ -106,7 +107,7 @@ def test_the_sweep_reaches_the_pages():
 
 def test_a_manifest_damaged_while_the_web_runs_takes_no_page_down(isolated_config, monkeypatch, tmp_path):
     """The node's order: the web started, then the header was overwritten."""
-    from app.api import app
+    from app.surfaces.api import app
     _real, broken = _node(monkeypatch, tmp_path)
     with TestClient(app, raise_server_exceptions=False) as client:
         _damage(broken.manifest_path)
@@ -117,8 +118,9 @@ def test_a_manifest_damaged_before_the_start_is_that_collection_s_refusal(isolat
     """The web starts (and the worker's boot check, the same `refuse_boot`,
     passes): the damaged collection alone is refused, by name, and served
     nowhere; the pages render."""
-    from app import query_service, spaces
-    from app.api import app
+    from app.ask import query_service
+    from app.engines import spaces
+    from app.surfaces.api import app
     real, broken = _node(monkeypatch, tmp_path)
     _damage(broken.manifest_path)
     refused = spaces.refuse_boot([real, broken])
@@ -132,7 +134,7 @@ def test_a_manifest_damaged_before_the_start_is_that_collection_s_refusal(isolat
 def test_a_locked_manifest_is_not_refused_at_start():
     """Deferral is not failure: a lock waits, as it always did."""
     import sqlite3
-    from app import spaces
+    from app.engines import spaces
     assert spaces.unreadable(sqlite3.OperationalError("database is locked")) is None
     assert spaces.unreadable(sqlite3.DatabaseError("file is not a database"))
 
@@ -141,7 +143,7 @@ def test_the_query_log_is_the_node_s_whatever_the_first_collection(
         isolated_config, monkeypatch, tmp_path, capsys):
     """Operator, 2026-11-28, choice A: the query log is in state/node.sqlite,
     so the first collection's damaged manifest never reaches it."""
-    from app import node_state
+    from app.store import node_state
     real, broken = _node(monkeypatch, tmp_path)
     monkeypatch.setattr(collections_mod, "load_all",
                         lambda *, skip_unreadable=False: ([broken, real], []) if skip_unreadable else [broken, real])

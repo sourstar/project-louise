@@ -14,7 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import embeddings, louise
+from app.engines import embeddings
+from app.surfaces import louise
 from app.hold import admit, collection as col, land, vectors as vec
 from app.hold.land import LandError
 from tests.hold.conftest import KEY
@@ -174,7 +175,7 @@ def test_a_yellow_collection_without_an_ack_is_not_imported_into(importable,
     invariant is explicit that the gate is on USE "however the data
     arrived — hand-populated folders and peer copies are not a bypass".
     """
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "license_class_for", lambda _c: "yellow")
     root, _, codex, dest, _ = importable
     assert _import(root, dest) == 2

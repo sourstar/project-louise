@@ -15,7 +15,7 @@ from dataclasses import replace
 
 import pytest
 
-from app import collections as collections_mod, embeddings
+from app.engines import collections as collections_mod, embeddings
 from app.hold import calibration as cal
 from app.hold.codex import Query
 from tests.hold.conftest import fake_query_embed, pubmed, replaced
@@ -152,7 +152,7 @@ def test_the_gate_and_the_recheck_send_the_instruction_once_as_calibration_did(m
     client prefixed it again (embeddings._asked): every query run was gated
     and re-checked on `instruction + instruction + text`, a function no search
     runs, and every test held one link of the chain, never the chain."""
-    from app import run_check
+    from app.engines import run_check
     from app.hold import embedder as emb, runs as hold_runs
     codex = _bi_encoder("Instruct: find statutes\nQuery: ")    # a query run of its own
     recipe = _recipe(codex)

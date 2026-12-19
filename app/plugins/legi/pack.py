@@ -1,5 +1,5 @@
-"""ONE CONTAINER PACK PER TARBALL (app/backend.py's CONTAINER_PACK template;
-app/container_pack.py is its one implementation, app/derived.py places it).
+"""ONE CONTAINER PACK PER TARBALL (app/engines/backend.py's CONTAINER_PACK template;
+app/engines/container_pack.py is its one implementation, app/store/derived.py places it).
 
 A LEGI tarball is a gzip stream: a member cannot be read where it lies,
 only by inflating everything before it (the baseline is 1.17 GB compressed,
@@ -35,8 +35,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from ...backend import read_cache
-from ...container_pack import ContainerPack
+from ...engines.backend import read_cache
+from ...engines.container_pack import ContainerPack
 from . import xml as lx
 
 PACK_VERSION = 1
@@ -83,9 +83,9 @@ def normal_path(member: str) -> str:
 
 def pack_path(tarball: Path) -> Path:
     """The fast drive's `legi-pack/<tag of the tarballs' folder>/` when the
-    node names one (app/derived.py; a pack built beside the tarballs is
+    node names one (app/store/derived.py; a pack built beside the tarballs is
     carried there once), else `.pack/` beside the tarballs."""
-    from app import derived
+    from app.store import derived
     name = tarball.name + SUFFIX
     beside = tarball.parent / derived.BESIDE
     cached = derived.place_kept("legi-pack", tarball.parent)
@@ -164,7 +164,7 @@ def build(tarball: Path, dest: Path) -> int:
 def ensure(tarball: Path) -> Path:
     """The pack for `tarball`, built if missing or stale — one builder
     across threads and processes, the others wait and reuse it."""
-    from app import derived
+    from app.store import derived
     return _PACK.ensure(tarball, lambda: [pack_path(tarball)], version=PACK_VERSION,
                         build=lambda t, d: build(t, d), ready=_forget,
                         where=derived.place_kept("legi-pack", tarball.parent))
@@ -251,7 +251,7 @@ def member_bytes(tarball: Path, member: str) -> bytes:
                     for i, ident in zip(t.column("index").to_pylist(), t.column("id").to_pylist()):
                         got.setdefault(ident, []).append(int(i))
                     return got, t.nbytes
-                # one read per group at a time (app/backend.py `get_or_load`)
+                # one read per group at a time (app/engines/backend.py `get_or_load`)
                 ids = _groups.get_or_load((str(path), "ids", g), load_ids)
                 rows.extend(ids.get(want, ()))
         for row in sorted(rows):
@@ -288,7 +288,7 @@ _facts_cons: dict[tuple, object] = {}
 def facts_path(folder: Path) -> Path:
     """The fast drive's `legi-facts/<tag of the tarballs' folder>/` when the
     node names one, else `.pack/` beside the tarballs."""
-    from app import derived
+    from app.store import derived
     cached = derived.place_kept("legi-facts", folder)
     return (cached if cached is not None else Path(folder) / derived.BESIDE) / FACTS
 
@@ -299,7 +299,7 @@ def write_facts(folder: Path, facts: dict[str, list[tuple[str, str]]]) -> Path:
     import json
     import os
     import sqlite3
-    from app import derived
+    from app.store import derived
     dest = facts_path(folder)
     with derived.building(dest):
         tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")

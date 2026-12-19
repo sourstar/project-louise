@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import db, embeddings, spaces
+from app.store import db
+from app.engines import embeddings, spaces
 from app.hold import carry, collection as col, records as rec, seed, snapshot as sn
 from app.hold.codex import CodexError, Parser
 from app.pack import build as pack_build
@@ -67,7 +68,7 @@ def _seeded(root):
 # ---- G3: the SHARD seeded from identical parts ------------------------------
 
 def test_the_parts_are_the_sources_copied_and_the_snapshot_names_the_same_parts(pair):
-    """Copied, never hard-linked (operator, 2026-11-27, app/file_copy.py):
+    """Copied, never hard-linked (operator, 2026-11-27, app/format/file_copy.py):
     each SHARD holds its own file of the same bytes."""
     root, old, new = pair
     out, snap = _seeded(root)
@@ -85,7 +86,7 @@ def test_the_parts_are_the_sources_copied_and_the_snapshot_names_the_same_parts(
 
 
 def test_a_seed_that_does_not_fit_copies_nothing(pair, monkeypatch):
-    from app import file_copy
+    from app.format import file_copy
     root, _old, _new = pair
     monkeypatch.setattr(file_copy, "free_bytes", lambda where: 1)
     with pytest.raises(file_copy.NoRoom, match="nothing was copied"):
@@ -167,7 +168,7 @@ def test_the_source_and_its_snapshot_split_from_the_reference():
 
 
 def test_the_command_seeds_then_freezes(pair, monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     root, _old_codex, new = pair
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
     assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
@@ -184,7 +185,7 @@ def test_a_holder_copies_the_parts_it_has_and_keeps_the_snapshot_it_holds(pair, 
     HOLDER: the parts its source has are copied, a part neither holds is
     absent, and nothing is computed or signed; the creator still needs every
     part."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import seed as seed_mod
     root, _old_codex, new = pair
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
@@ -377,7 +378,7 @@ def test_carry_refuses_a_table_pinned_to_another_space(pair):
 
 
 def test_the_command_takes_both_locks_and_carries(pair, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, old, new = pair
     _seeded(root)
     _vectors(root, old)
@@ -507,7 +508,7 @@ def test_keep_by_scan_refuses_a_producer_with_no_marks(pair):
 
 
 def test_the_command_keeps_by_scan(pair, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, uids, ids = _carried(pair)
     _provenance(root, uids, ids)
     assert louise.main(["dev", "carry", "old", "new", "--root", str(root), "--yes",
@@ -563,7 +564,7 @@ def test_the_keep_names_an_archive():
 
 
 def test_the_command_carries_then_keeps(pair, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, old, _new = pair
     _seeded(root)
     uids, ids = _vectors(root, old)
@@ -585,7 +586,7 @@ def test_seeding_needs_no_equivalence_proof_of_this_image(pair, monkeypatch):
     snapshot needed the proof. A seeded snapshot is the reference's parts,
     so an image that is neither the reference nor proven equivalent may
     freeze it — and what it computes must equal the source's parts."""
-    from app import louise
+    from app.surfaces import louise
     root, _old_codex, new = pair
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", "sha256:" + "e" * 64)   # another image
     assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
@@ -597,7 +598,7 @@ def test_seeding_needs_no_equivalence_proof_of_this_image(pair, monkeypatch):
 
 
 def test_without_seeding_the_image_must_still_be_the_reference(pair, monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     from app.hold import equivalence
     root, _old_codex, _new = pair
     # an image whose versions differ (one with the Codex's versions is equivalent)
@@ -612,7 +613,7 @@ def test_a_seeded_snapshot_whose_chunks_differ_is_withdrawn(pair, monkeypatch, c
     """An image that cuts the chunks otherwise computes another chunks_root:
     the snapshot it froze is removed and the command fails."""
     from dataclasses import replace
-    from app import louise
+    from app.surfaces import louise
     root, _old_codex, _new = pair
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", "sha256:" + "e" * 64)
     real = sn.create
@@ -836,7 +837,7 @@ def _revise(corpus_dir, uid):
 
 
 def test_the_declined_mark_is_the_selections_own():
-    from app import embed_select, slice_scope
+    from app.engines import embed_select, slice_scope
     assert carry.DECLINED == slice_scope.DECLINED == embed_select.DECLINED == -1
 
 
@@ -969,7 +970,7 @@ def test_a_window_stopped_after_its_marks_is_replayed_as_it_was_cut(pair, corpus
     base = root.parent / "base"
     shutil.copytree(root, base, symlinks=True)
     clean = carry.reconcile(base, "old", "re", log=quiet)
-    from app import unindexable
+    from app.engines import unindexable
     real = unindexable.withdraw_many
 
     def stop(*a, **kw):
@@ -1029,7 +1030,7 @@ def test_reconcile_leaves_a_degraded_document_and_its_vectors_as_they_are(pair, 
     embeddings as long as the updated articles are not re-embedded"): an
     archive page degraded for its dump twin is out of the target's records,
     not gone — its vectors answer for the twin until it is embedded
-    (app/superseded.py), so reconcile neither resets nor deletes them."""
+    (app/ask/superseded.py), so reconcile neither resets nor deletes them."""
     root, old, re_, uids, ids = _rebuilt_pair(pair)
     carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
     served = uids[1]
@@ -1099,7 +1100,7 @@ def test_the_reconcile_dry_run_counts_what_the_run_does_and_moves_nothing(pair, 
     pass's own judgment, counted: a revised book, a refused one and a degraded
     one give the run's very counts; nothing in the manifest or the vectors
     moves; the side table it filled stays, and the run reads no part again."""
-    from app import parallel
+    from app.engines import parallel
     root, old, re_, uids, ids = _rebuilt_pair(pair)
     carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
     revised, served, unchanged = uids[0], uids[1], uids[2]
@@ -1163,7 +1164,7 @@ def test_the_reconcile_dry_run_is_the_same_whatever_the_span_and_processes(pair,
 
 
 def test_the_cli_without_yes_prints_the_reconcile_counts(pair, corpus_dir, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, old, re_, uids, ids = _rebuilt_pair(pair)
     carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
     _build_and_freeze(root, "re", corpus_dir)
@@ -1354,7 +1355,8 @@ def test_an_origin_that_only_adds_files_is_the_one_difference_a1d_admits(pair):
 def _unrecorded_source(pair, corpus_dir):
     """`src`: discovered and embedded with its real chunks, never built — no
     record, no snapshot (wikipedia's state, 2026-10-18)."""
-    from app import discovery, layers, plugin_io
+    from app.engines import discovery, plugin_io
+    from app.format import layers
     root, old, _new = pair
     src = col.create(root, replace(old, parser=Parser("gutenberg", 98)), name="src")
     coll = rec._local_collection(root, "src", src, corpus_dir=corpus_dir)
@@ -1668,7 +1670,7 @@ def test_unembedded_refuses_other_records_and_any_other_mode(pair):
 
 
 def test_the_command_carries_unembedded(pair, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, _old, _new = pair
     bge = _bge_space(root)
     assert louise.main(["dev", "carry", "old", "bge", "--root", str(root), "--unembedded", "--yes"]) == 0
@@ -1733,7 +1735,7 @@ def test_unembedded_resumes_a_move_stopped_between_the_index_and_the_manifest(pa
 # re-creation wiped the table and cleared the marks, kept embed_version 2, and
 # `carry --unembedded` carried the manifest. Every carry path that deletes a
 # document's last row now zeroes its version, after the delete
-# (app/embed_marks.py, "NOT HELD"); status.SUPERSEDED reads what they leave.
+# (app/store/embed_marks.py, "NOT HELD"); status.SUPERSEDED reads what they leave.
 
 E = 7                                                  # an EMBED_VERSION that is not 0
 
@@ -1747,7 +1749,7 @@ def _versions(coll) -> dict[str, int]:
 
 
 def _superseded(coll) -> int:
-    from app import status
+    from app.hold import status
     con = db.connect(coll)
     try:
         return status.bounded(con, stored=None)["embed"].superseded
@@ -2070,7 +2072,7 @@ def test_reconcile_holds_a_window_not_the_snapshots_and_reads_each_part_once(pai
     snapshots' 41 M records in dicts and was OOM-killed twice at a 20 GB cap.
     The maps are a side table on disk, filled one part at a time by the pool,
     resumable at a part, read a window at a time, removed once done."""
-    from app import parallel
+    from app.engines import parallel
     root, old, re_, uids, ids = _rebuilt_pair(pair)
     carry.carry(root, "old", "re", rebuilt=True, copy=True, apply=True, log=quiet)
     _build_and_freeze(root, "re", corpus_dir)
@@ -2183,7 +2185,7 @@ def test_a_source_with_no_origin_folder_shares_nothing(pair):
 
 def test_the_command_repairs_a_carry_finished_before_the_origin_was_shared(pair, tmp_path, capsys):
     """NeuRIS5 (2026-11-15): carried, its origin still the empty folder."""
-    from app import louise
+    from app.surfaces import louise
     root, _old, _re, _uids, _ids = _rebuilt_pair(pair)
     corpora, uid = _origins(root, tmp_path)
     import shutil
@@ -2411,7 +2413,7 @@ def test_a_holder_also_takes_the_held_containers_its_snapshot_does_not_list(pair
     parts only: the remedy would have printed the old hash and carried
     nothing. The holder now carries the held containers too; a source that
     holds none gives none (Perugia's gutenberg)."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import shard as shard_mod
     root, _old, _new = pair
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
@@ -2440,7 +2442,7 @@ def test_the_successor_of_a_reader_reads_the_sister_index_it_read(pair, monkeypa
     its placement — its text leg read an empty index while its marks said
     "indexed". The successor of a reader reads what it read, where the
     identities agree; where they do not, it holds a copy of the groups."""
-    from app import text_index
+    from app.hold import text_index
     root, old, _new = pair
     _seeded(root)
     _vectors(root, old)
@@ -2465,7 +2467,7 @@ def test_the_successor_of_a_reader_reads_the_sister_index_it_read(pair, monkeypa
 
 
 def test_the_successor_of_a_reader_whose_identity_differs_holds_a_copy_of_the_groups(pair, monkeypatch):
-    from app import text_index
+    from app.hold import text_index
     root, old, _new = pair
     _seeded(root)
     _vectors(root, old)

@@ -1,7 +1,7 @@
 """tests/test_worker_guard_signals.py — EVERY SIGNAL THE WORKER ANSWERS
 REACHES IT THROUGH ITS GUARD (München, 2026-12-05 09:58Z: `docker kill -s
 USR2` on the worker's container ended it with exit 140 — tini passed the
-signal to app/worker_guard.py, which handled only TERM and INT and died by
+signal to app/node/worker_guard.py, which handled only TERM and INT and died by
 USR2's default action; the worker was down 11 minutes).
 
 A dump signal (USR1, USR2) is passed on and the guard goes on; a stop
@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from app import oom_hold, worker_guard
+from app.engines import oom_hold
+from app.node import worker_guard
 
-#: a worker that answers as app/worker.py does: a dump signal is written down
+#: a worker that answers as app/node/worker.py does: a dump signal is written down
 #: and it goes on; a stop ends it with 130 (07 §7.7)
 FAKE_WORKER = r'''
 import signal, sys, time
@@ -95,7 +96,7 @@ def test_a_dump_signal_reaches_the_worker_and_both_go_on_a_stop_ends_both(tmp_pa
 
 @pytest.mark.skipif(not hasattr(signal, "SIGUSR2"), reason="POSIX signals")
 def test_the_guard_answers_every_signal_the_worker_does():
-    """The worker's own handlers (app/worker.py `run_forever`): a stop on
+    """The worker's own handlers (app/node/worker.py `run_forever`): a stop on
     TERM, INT and HUP; its stacks on USR1 and USR2. The guard passes each."""
     assert set(worker_guard.STOPS) == {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
     assert set(worker_guard.DUMPS) == {signal.SIGUSR1, signal.SIGUSR2}

@@ -1,5 +1,5 @@
 """`louise dev superseded-repair` — documents counted as an earlier version
-still held (app/status.py SUPERSEDED, the Library's grey) that hold no vector.
+still held (app/hold/status.py SUPERSEDED, the Library's grey) that hold no vector.
 
 München, 2026-11-07: wikidata's card painted 458,636 documents grey; 0 of 50
 sampled held a row (its re-creation wiped the vectors, cleared the marks and
@@ -18,7 +18,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, embed_marks, embeddings, status
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db, embed_marks
+from app.hold import status
 from app.hold import superseded_repair as repair_mod
 
 NAME = "gutenberg"
@@ -285,7 +287,7 @@ def test_mark_unheld_leaves_a_marked_document_alone(coll):
 
 
 def test_the_command_runs_dry_then_applies(coll, capsys):
-    from app import louise
+    from app.surfaces import louise
     root = str(collections_mod.louise_root() / "collections")
     assert louise.main(["dev", "superseded-repair", NAME, "--root", root]) == 0
     dry = json.loads(capsys.readouterr().out)
@@ -366,7 +368,7 @@ def test_done_mode_on_a_store_holding_no_row_marks_every_one(coll, monkeypatch):
 
 
 def test_the_command_takes_done_without_vectors(coll, capsys):
-    from app import louise
+    from app.surfaces import louise
     root = str(collections_mod.louise_root() / "collections")
     assert louise.main(["dev", "superseded-repair", NAME, "--root", root, "--done-without-vectors"]) == 0
     dry = json.loads(capsys.readouterr().out)

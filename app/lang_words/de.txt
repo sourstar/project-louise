@@ -1,4 +1,4 @@
-# de: frequent function words (general knowledge, not drawn from any query set); app/query_language.py
+# de: frequent function words (general knowledge, not drawn from any query set); app/ask/query_language.py
 der
 die
 das

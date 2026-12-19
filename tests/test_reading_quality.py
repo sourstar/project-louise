@@ -8,7 +8,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, query_service, reading, relay, retrieval, web
+from app.surfaces import api, web
+from app.ask import query_service, reading, relay, retrieval
 from app.ask import chat
 from tests.test_relay import _wait
 from tests.test_rerank_reading import HITS, RECIPE, reranker  # noqa: F401 — the fixture
@@ -28,7 +29,7 @@ def test_the_search_page_carries_the_choice(isolated_config, monkeypatch):
 def test_ask_query_carries_the_choice_too(isolated_config, monkeypatch):
     """2026-12-12, München's bench: POST /ask/query with speed=true still
     read the period's words — the choice was set on the relay's path only."""
-    from app import translate as mt
+    from app.engines import translate as mt
     monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://translate.invalid")
     seen = []
     monkeypatch.setattr(web, "_ask_searched", lambda body: seen.append(
@@ -51,7 +52,7 @@ def searched(isolated_config, monkeypatch):
         return {"hits": [], "catalog": [], "timings": {"total": 1.0}}
     monkeypatch.setattr(query_service, "run_search", fake)
     monkeypatch.setattr(api, "_run_search", fake)
-    from app import llm
+    from app.engines import llm
 
     def words(messages, **kw):
         yield "an answer"
@@ -98,7 +99,7 @@ def test_under_speed_the_reranker_reads_nothing(reranker, monkeypatch):  # noqa:
 
 
 def test_under_speed_the_model_reads_no_glossary(monkeypatch):
-    from app import historical
+    from app.ask import historical
 
     def never(*a, **k):
         raise AssertionError("looked up under Speed")

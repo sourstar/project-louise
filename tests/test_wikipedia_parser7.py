@@ -7,7 +7,7 @@ import bz2
 import pyarrow.parquet as pq
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import SOURCE, archive, wikitext
 from app.plugins.wikipedia import source as wsrc

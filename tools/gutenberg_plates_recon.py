@@ -50,9 +50,9 @@ _IMAGE_MEMBER = re.compile(r"\.(jpe?g|png|gif|svg|webp|tiff?)$", re.I)
 #: Measured on this node: six 500-chunk books at 3.5 chunks/s (STATUS.md).
 CHUNKS_PER_S = 3.5
 
-#: `app/config.py`: CHUNK_TOKENS defaults to 1000, and a chunk is at most
+#: `app/store/config.py`: CHUNK_TOKENS defaults to 1000, and a chunk is at most
 #: that many tokens. Four characters per token is the same rule
-#: `app/chunking.py` uses (`max_chars = CHUNK_TOKENS * 4`).
+#: `app/format/chunking.py` uses (`max_chars = CHUNK_TOKENS * 4`).
 CHARS_PER_CHUNK = 4000
 
 

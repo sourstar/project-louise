@@ -11,7 +11,7 @@ Two consequences, both enforced from here:
 
   - A `records-vs-origin` failure under any other image "is an equivalence
     failure of that image for this collection, not a defect in the
-    collection ... it flags nothing" (`app/copy_state.py` asks
+    collection ... it flags nothing" (`app/hold/copy_state.py` asks
     `reference_images`).
   - "A peer whose platform image is neither ... does not build its records,
     create its snapshots or contribute vectors to it until its own
@@ -68,7 +68,8 @@ def equivalent_by_versions(codex: Codex) -> bool:
     proof, shows equivalence; and `chunks` and records-vs-origin keep
     running in the plan, so a parse that changed without its bump is caught
     there, as before."""
-    from app import chunking, collections as collections_mod
+    from app.format import chunking
+    from app.engines import collections as collections_mod
     # the Codex's parser as this image carries it (`plugin_at`: its own, or
     # an earlier version it keeps for the collections that name it)
     plugin = collections_mod.plugin_at(collections_mod.PLUGIN_REGISTRY.get(codex.plugin),
@@ -112,7 +113,8 @@ def reference_images(bodies, key: str | None, codex: Codex) -> set[str]:
 def require_reference(root, name: str, codex: Codex, *, use: str) -> str:
     """The image this process runs in, when it may `use` this collection's
     records; `NotEquivalent` otherwise, naming what would clear it."""
-    from app import collections as collections_mod, copy_state
+    from app.engines import collections as collections_mod
+    from app.hold import copy_state
 
     image = running_image()
     if image is None:

@@ -32,7 +32,7 @@ What fails is **retrieval**. Every failing book is held, indexed and embedded
 ### Causes, measured
 
 1. **Title matches are thrown away.** The catalog leg (title, authors,
-   subjects; `app/catalog.py`) runs on every search (`timings.catalog`).
+   subjects; `app/store/catalog.py`) runs on every search (`timings.catalog`).
    `/api/ask/search` never uses its hits: they reach only the legacy LLM
    prompt (`retrieval.py`, "[catalog matches]"). docs/05 §5.1 names two
    legs, text and vector, and no catalog leg. The text leg indexes chunk text

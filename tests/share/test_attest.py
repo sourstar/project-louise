@@ -10,7 +10,7 @@ from nacl import signing
 
 from app.hold import envelope as env
 from app.hold.codex import canonical_json
-from app import identity as identity_mod
+from app.store import identity as identity_mod
 from app.bundles import keys as node_keys_mod
 from app.share import attest, gossip, messages, peers
 from tests.deposit.test_deposit_identity import node  # noqa: F401
@@ -100,7 +100,7 @@ def test_a_received_attestation_event_is_kept_beside_a_held_collection_and_dropp
     assert len(files) == 3, "a_shard's two and this one; the forged and the foreign one are not here"
     assert any("dropped" in s for s in said) and any("kept" in s for s in said)
     # the attestation now counts where copy_state reads (03 §3.6)
-    from app import copy_state
+    from app.hold import copy_state
     bodies = copy_state.attestations(node, name, codex)
     assert any(b.get("key") == OTHER_KEY and b.get("check") == "roots" for b in bodies)
 
@@ -124,7 +124,8 @@ def test_the_beat_keeps_what_arrived_before_forwarding_it(node, monkeypatch):  #
 
 def test_the_command_checks_then_publishes_each_attestation_once(isolated_config, tmp_path, corpus_dir,
                                                                  monkeypatch, capsys):
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     from tests.hold.test_vectors_export import build_shard
     monkeypatch.delenv("EMBED_URL", raising=False)
@@ -172,7 +173,7 @@ def test_the_hourly_pull_asks_the_neighbours_that_list_the_collection_once_an_in
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.share import fetch
     from tests.share.test_fetch import SHARER
     codex, name, d, snap = a_shard(node)
@@ -223,7 +224,8 @@ def test_the_hourly_pull_asks_the_neighbours_that_list_the_collection_once_an_in
 
 def test_republish_publishes_this_key_s_held_attestations_without_a_check(isolated_config, tmp_path, corpus_dir,
                                                                            monkeypatch, capsys):
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     from app.hold import collection as col
     from tests.hold.test_vectors_export import build_shard

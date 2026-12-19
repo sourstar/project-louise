@@ -18,7 +18,8 @@ import httpx
 import numpy as np
 import pytest
 
-from app import embeddings, louise
+from app.engines import embeddings
+from app.surfaces import louise
 from app.hold import calibration as cal
 
 DIM = 32
@@ -139,7 +140,8 @@ def test_each_lane_holds_its_encoder_while_it_embeds(tmp_path, monkeypatch, caps
     lease says it is in use: unleased, it stopped a Nemotron calibration's CPU
     twin every minute, mid-request (2026-11-03). Each lane is leased while it
     embeds, and released after."""
-    from app import model_load, model_pins, node_state
+    from app.engines import model_load, model_pins
+    from app.store import node_state
     monkeypatch.setattr(model_pins, "hold", lambda *a, **k: False)
     monkeypatch.setattr(model_pins, "release", lambda *a, **k: None)
     _fake_endpoints(monkeypatch)
@@ -277,7 +279,7 @@ def test_the_cpu_lane_is_kept_once_and_the_next_calibration_asks_it_nothing(tmp_
     collection's `hold embedder cpu-reference`)."""
     from types import SimpleNamespace
 
-    from app import run_check
+    from app.engines import run_check
     asked = _fake_endpoints(monkeypatch)
 
     from app.hold import calibrate as calib
@@ -311,7 +313,7 @@ def test_an_engine_file_that_is_not_the_runs_is_refused_before_any_text(tmp_path
     the tolerance's engine. The run that answers is held to the file first."""
     from types import SimpleNamespace
 
-    from app import run_check
+    from app.engines import run_check
     from app.hold import calibrate as calib
     asked = _fake_endpoints(monkeypatch)
     ref = _file(tmp_path, "ref.toml", url=REF_URL, weights=W_REF)

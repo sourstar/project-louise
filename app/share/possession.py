@@ -26,7 +26,7 @@ now asks for ONE part (`part_possession`): the accepted rows filed under the
 part's slice, found by the coverage table's own B-tree (`idx_coverage_shard`
 on `shard`, a range per prefix), narrowed to those whose uid range meets the
 part's, and those bundles' `possession.json`, each read once and kept in the
-process's one byte-budgeted read cache (app/backend.py `read_cache`). A
+process's one byte-budgeted read cache (app/engines/backend.py `read_cache`). A
 round reads only the parts it works on; memory is the cache's budget,
 whatever the collection's size. What it does not see: a bundle filed under
 ANOTHER slice than the record's (a predecessor sliced otherwise) — the record
@@ -53,7 +53,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from app import single_flight
+from app.format import single_flight
 
 INDEX = "possession-index.json"
 PARTS = "part-uids"
@@ -242,7 +242,7 @@ MAP_BYTES_PER_BYTE = 4
 
 
 def _cache(name: str):
-    from app.backend import read_cache
+    from app.engines.backend import read_cache
     return read_cache(name)
 
 
@@ -256,7 +256,7 @@ _part_hashes_cache = _cache("possession parts")
 _part_views = _cache("possession part views")
 #: a part's Possession held, a uid (measured: 529-680 B; on the side of caution)
 VIEW_BYTES_PER_UID = 700
-#: ONE builder per cache entry (app/single_flight.py). 2026-11-08, #419 on
+#: ONE builder per cache entry (app/format/single_flight.py). 2026-11-08, #419 on
 #: the node: with the snapshot shared, the embed pool's 65 threads piled up
 #: one step on — 42 of them decoding the SAME part's records in
 #: `part_records` on a `_part_hashes_cache` miss (py-spy at 8.3 GB; cgroup

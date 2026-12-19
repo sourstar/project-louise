@@ -55,10 +55,12 @@ def test_a_met_file_holding_every_slice_reads_full_on_the_card_and_hand_populate
     nothing, and the card says so."""
     from types import SimpleNamespace
 
-    from app import collections as collections_mod, web
+    from app.engines import collections as collections_mod
+    from app.surfaces import web
+    from app.node import collection_card
     codex = tpl.from_recipe("met", defaulted(), platform_image=PLATFORM, calibration=CALIBRATION)
     for slices, label, fetches in (("all", "full", True), ([], "(hand-populated)", False)):
         d = collections_mod.codex_defaults(codex, "met", slices, ("records", "vectors"))
         assert d["profile"] == (None if label.startswith("(") else label) and d["acquire_enabled"] is fetches
         c = SimpleNamespace(plugin="met", profile=d["profile"], slices=slices)
-        assert web._profile_label(c) == label, slices
+        assert collection_card._profile_label(c) == label, slices

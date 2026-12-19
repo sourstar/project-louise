@@ -17,15 +17,18 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, web
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)
 def _scan_dated_counts(monkeypatch):
     """These tests date the stage counts by the SCAN (its age, a stored
-    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    sample's clock): the live counts' overlay (app/store/live_counts.py), dated
     now, is tested in tests/test_live_counts.py."""
-    monkeypatch.setattr(web, "_with_live", lambda collection, got: (*got, frozenset()))
+    monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 
 
 @pytest.fixture
@@ -34,9 +37,9 @@ def col(isolated_config):
     con = db.connect(c)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,fts_done,embed_done) VALUES('g:1','g','1','/x',1,1,1,0)")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     yield c
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
 
 def _wait_counts(c, timeout=30.0):
@@ -49,7 +52,7 @@ def _wait_counts(c, timeout=30.0):
     there for a refresh that never does."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        counts, _ = web._document_counts(c)
+        counts, _ = collection_card._document_counts(c)
         if counts is not None:
             return counts
         time.sleep(0.05)
@@ -57,35 +60,35 @@ def _wait_counts(c, timeout=30.0):
 
 
 def test_a_cold_small_manifest_still_answers_synchronously(col):
-    counts, age = web._document_counts(col)
+    counts, age = collection_card._document_counts(col)
     assert counts is not None and counts["total"] == 1 and age == 0.0
 
 
 def test_a_slow_cold_scan_yields_counting_not_a_hang(col, monkeypatch):
     started = threading.Event()
     release = threading.Event()
-    real = web._document_counts_query
+    real = collection_card._document_counts_query
 
     def slow(c):
         started.set()
         assert release.wait(10)
         return real(c)
-    monkeypatch.setattr(web, "_document_counts_query", slow)
+    monkeypatch.setattr(collection_card, "_document_counts_query", slow)
 
     t0 = time.time()
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     took = time.time() - t0
     assert started.is_set() and counts is None, "must render 'counting', not block"
-    assert took < web._COUNTS_COLD_WAIT_S + 2
+    assert took < collection_card._COUNTS_COLD_WAIT_S + 2
 
-    shelf_pending = web._collection_shelf(col, {})
+    shelf_pending = collection_card._collection_shelf(col, {})
     assert shelf_pending["counts_pending"] is True
     assert shelf_pending["total"] == 0
 
     release.set()
     counts = _wait_counts(col)
     assert counts["total"] == 1
-    assert web._collection_shelf(col, {})["counts_pending"] is False
+    assert collection_card._collection_shelf(col, {})["counts_pending"] is False
 
 
 def test_a_failing_refresh_is_not_silent_and_a_hung_guard_expires(col, monkeypatch, capsys):
@@ -95,46 +98,46 @@ def test_a_failing_refresh_is_not_silent_and_a_hung_guard_expires(col, monkeypat
     # loaded node the forced failing refresh below was skipped that way and
     # nothing was printed (node suite, 2026-09-15). Persisting is made slow
     # here so the race is met on every run, and the test waits for the guard.
-    real_persist = web._persist_counts
-    monkeypatch.setattr(web, "_persist_counts",
+    real_persist = collection_card._persist_counts
+    monkeypatch.setattr(collection_card, "_persist_counts",
                         lambda c, counts: (time.sleep(0.5), real_persist(c, counts)))
-    name = web._counts_key(col)
+    name = collection_card._counts_key(col)
     _wait_counts(col)
     deadline = time.time() + 10
-    while name in web._counts_refreshing and time.time() < deadline:
+    while name in collection_card._counts_refreshing and time.time() < deadline:
         time.sleep(0.02)
-    assert name not in web._counts_refreshing, "the first refresh finished"
+    assert name not in collection_card._counts_refreshing, "the first refresh finished"
 
     # a refresh that fails logs, keeps the value while it is young...
-    with web._counts_lock:
-        at, counts = web._counts_cache[name]
-        web._counts_cache[name] = (at - web._COUNTS_TTL_S - 1, counts)
-    monkeypatch.setattr(web, "_document_counts_query",
+    with collection_card._counts_lock:
+        at, counts = collection_card._counts_cache[name]
+        collection_card._counts_cache[name] = (at - collection_card._COUNTS_TTL_S - 1, counts)
+    monkeypatch.setattr(collection_card, "_document_counts_query",
                         lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
-    web._refresh_counts_async(col)
+    collection_card._refresh_counts_async(col)
     deadline = time.time() + 5
-    while web._counts_refreshing and time.time() < deadline:
+    while collection_card._counts_refreshing and time.time() < deadline:
         time.sleep(0.02)
     assert "counts refresh failed" in capsys.readouterr().out
-    assert name in web._counts_cache, "a young value survives a failed refresh"
+    assert name in collection_card._counts_cache, "a young value survives a failed refresh"
 
     # ...but a value past _COUNTS_MAX_AGE_S is dropped rather than frozen
-    with web._counts_lock:
-        web._counts_cache[name] = (time.time() - web._COUNTS_MAX_AGE_S - 1, counts)
-    web._refresh_counts_async(col)
+    with collection_card._counts_lock:
+        collection_card._counts_cache[name] = (time.time() - collection_card._COUNTS_MAX_AGE_S - 1, counts)
+    collection_card._refresh_counts_async(col)
     deadline = time.time() + 5
-    while name in web._counts_cache and time.time() < deadline:
+    while name in collection_card._counts_cache and time.time() < deadline:
         time.sleep(0.02)
-    assert name not in web._counts_cache, \
+    assert name not in collection_card._counts_cache, \
         "an unrefreshable entry must eventually make way for the truth"
 
     # a hung in-flight guard must not block refreshes forever
-    with web._counts_lock:
-        web._counts_refreshing[name] = time.time() - web._COUNTS_REFRESH_ABANDON_S - 1
+    with collection_card._counts_lock:
+        collection_card._counts_refreshing[name] = time.time() - collection_card._COUNTS_REFRESH_ABANDON_S - 1
     calls = []
-    monkeypatch.setattr(web, "_document_counts_query",
+    monkeypatch.setattr(collection_card, "_document_counts_query",
                         lambda c: (calls.append(1), {"total": 1})[1])
-    web._refresh_counts_async(col)
+    collection_card._refresh_counts_async(col)
     deadline = time.time() + 5
     while not calls and time.time() < deadline:
         time.sleep(0.02)
@@ -158,14 +161,14 @@ def test_fetched_counter_says_when_a_pass_is_still_running(isolated_config):
                 (acquire_claim.CLAIM_KEY,
                  _json.dumps({"pid": 999999, "ts": time.time(),
                               "source_id": "gutenberg"})))
-    assert web._collection_shelf(c, {})["fetched"]["active"] is True
+    assert collection_card._collection_shelf(c, {})["fetched"]["active"] is True
 
     con.execute("UPDATE control SET value=? WHERE key=?",
                 (_json.dumps({"pid": 999999,
                               "ts": time.time() - acquire_claim.STALE_AFTER_SECONDS - 1,
                               "source_id": "gutenberg"}),
                  acquire_claim.CLAIM_KEY))
-    assert web._collection_shelf(c, {})["fetched"]["active"] is False
+    assert collection_card._collection_shelf(c, {})["fetched"]["active"] is False
 
     # ...and the denominator is the ORIGIN's listing total when the engine
     # has recorded one (LISTING_KEY at pass start), never the streaming
@@ -175,7 +178,7 @@ def test_fetched_counter_says_when_a_pass_is_still_running(isolated_config):
                 (acquire_engine.LISTING_KEY,
                  _json.dumps({"files_total": 1447, "bytes_total": 1,
                               "profile": None, "ts": int(time.time())})))
-    fetched = web._collection_shelf(c, {})["fetched"]
+    fetched = collection_card._collection_shelf(c, {})["fetched"]
     assert fetched["remote_total"] == 1447
 
 
@@ -189,14 +192,14 @@ def test_remote_genesis_archive_reports_waiting_until_settled(isolated_config):
                 genesis_archive="medcpt-pubmed")
     con = db.connect(c)
 
-    state = web._genesis_state(con, c, {"in_scope": 100, "fts_done": 40})
+    state = collection_card._genesis_state(con, c, {"in_scope": 100, "fts_done": 40})
     assert state["waiting_docs"] == 60
     assert state["local"] is False and state["shard_total"] == 37
 
-    settled = web._genesis_state(con, c, {"in_scope": 100, "fts_done": 100})
+    settled = collection_card._genesis_state(con, c, {"in_scope": 100, "fts_done": 100})
     assert settled["waiting_docs"] == 0
 
-    unknown = web._genesis_state(con, c, None)      # cold counts
+    unknown = collection_card._genesis_state(con, c, None)      # cold counts
     assert unknown["waiting_docs"] is None
 
 
@@ -224,9 +227,9 @@ def test_fetched_counter_counts_extras_apart(isolated_config):
     con.execute(
         "INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched,"
         "remote_size,extra) VALUES('gutenberg','0/pg0.epub',1,50,50,1)")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    fetched = web._collection_shelf(c, {})["fetched"]
+    fetched = collection_card._collection_shelf(c, {})["fetched"]
     assert fetched["done"] == 2, "the epub must not inflate the Louise count"
     assert fetched["remote_total"] == 4
     assert fetched["has_extras"] is True
@@ -235,8 +238,8 @@ def test_fetched_counter_counts_extras_apart(isolated_config):
     # a collection with no extras configured and no extra rows stays clean
     plain = replace(c, extras=())
     con.execute("DELETE FROM fetch_files WHERE extra=1")
-    web.invalidate_counts()
-    assert web._collection_shelf(plain, {})["fetched"]["has_extras"] is False
+    collection_card.invalidate_counts()
+    assert collection_card._collection_shelf(plain, {})["fetched"]["has_extras"] is False
 
 
 def test_fetch_label_state_complete_vs_waiting(isolated_config):
@@ -260,17 +263,17 @@ def test_fetch_label_state_complete_vs_waiting(isolated_config):
         con.execute(
             "INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched,"
             "remote_size,extra) VALUES('gutenberg',?,1,100,100,0)", (f"{i}/pg{i}.txt",))
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
     # Louise files all landed, but the opted-in extra has not: waiting
-    f = web._collection_shelf(c, {})["fetched"]
+    f = collection_card._collection_shelf(c, {})["fetched"]
     assert f["active"] is False and f["complete"] is False
 
     con.execute(
         "INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched,"
         "remote_size,extra) VALUES('gutenberg','0/pg0.epub',1,50,50,1)")
-    web.invalidate_counts()
-    f = web._collection_shelf(c, {})["fetched"]
+    collection_card.invalidate_counts()
+    f = collection_card._collection_shelf(c, {})["fetched"]
     assert f["complete"] is True, f
 
     # a live claim always reads as fetching, never done — mid-pass
@@ -280,7 +283,7 @@ def test_fetch_label_state_complete_vs_waiting(isolated_config):
                 (acquire_claim.CLAIM_KEY,
                  _json.dumps({"pid": 999999, "ts": time.time(),
                               "source_id": "gutenberg"})))
-    f = web._collection_shelf(c, {})["fetched"]
+    f = collection_card._collection_shelf(c, {})["fetched"]
     assert f["active"] is True and f["complete"] is False
 
 
@@ -295,7 +298,7 @@ def test_local_genesis_archive_reports_indexing_pacing(isolated_config):
                 genesis_archive="upstash-wikipedia-2024-06")
     con = db.connect(c)
 
-    state = web._genesis_state(con, c, {"in_scope": 1000, "fts_done": 10})
+    state = collection_card._genesis_state(con, c, {"in_scope": 1000, "fts_done": 10})
     assert state["local"] is True
     assert state["waiting_docs"] == 990
 
@@ -311,24 +314,24 @@ def test_genesis_badge_speaks_the_archive_fetch_state(isolated_config):
                     genesis_archive="upstash-wikipedia-2024-06")
     con = db.connect(local)
 
-    s = web._genesis_state(con, local, None,
+    s = collection_card._genesis_state(con, local, None,
                            fetched={"complete": True, "active": False})
     assert s["fetch_state"] == "done"
-    s = web._genesis_state(con, local, None,
+    s = collection_card._genesis_state(con, local, None,
                            fetched={"complete": False, "active": True})
     assert s["fetch_state"] == "active"
-    s = web._genesis_state(con, local, None,
+    s = collection_card._genesis_state(con, local, None,
                            fetched={"complete": False, "active": False})
     assert s["fetch_state"] == "idle"
 
     remote = replace(collections_mod.default_collection(),
                      genesis_archive="medcpt-pubmed")
     rcon = db.connect(remote)
-    assert web._genesis_state(rcon, remote, None)["fetch_state"] == "idle"
+    assert collection_card._genesis_state(rcon, remote, None)["fetch_state"] == "idle"
     rcon.execute("INSERT INTO genesis_imports(archive,shard,source_url,"
                  "content_digest,state,docs,chunks,detail,updated_at) "
                  "VALUES('medcpt-pubmed','s1','u','d','applying',0,0,'',1)")
-    assert web._genesis_state(rcon, remote, None)["fetch_state"] == "active"
+    assert collection_card._genesis_state(rcon, remote, None)["fetch_state"] == "active"
 
 
 def test_remote_genesis_card_shows_indexing_progress_toward_import(isolated_config):
@@ -341,12 +344,12 @@ def test_remote_genesis_card_shows_indexing_progress_toward_import(isolated_conf
                 genesis_archive="medcpt-pubmed")
     con = db.connect(c)
 
-    state = web._genesis_state(con, c, {"in_scope": 200, "fts_done": 50})
+    state = collection_card._genesis_state(con, c, {"in_scope": 200, "fts_done": 50})
     assert state["index_done"] == 50
     assert state["index_total"] == 200
     assert state["index_pct"] == 25.0
 
-    cold = web._genesis_state(con, c, None)
+    cold = collection_card._genesis_state(con, c, None)
     assert cold["index_pct"] is None, "a cold cache says counting, never 0%"
 
 
@@ -379,7 +382,7 @@ def test_library_card_renders_pre_embedded_data_in_one_line(isolated_config):
                 "VALUES('medcpt-pubmed','1','applied',3,3,3000000000,7,0)")
     con.execute("INSERT INTO genesis_imports(archive,shard,state,updated_at) "
                 "VALUES('medcpt-pubmed','2','fetching',0)")
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     g = shelf["genesis"]
     assert (g["fetched"], g["final"], g["docs"], g["pending"]) == (2, 1, 12, 7)
     assert g["resident_bytes"] == 3000000000 and g["fetch_state"] == "active"
@@ -395,18 +398,18 @@ def test_library_card_renders_pre_embedded_data_in_one_line(isolated_config):
 
     wikipedia = replace(collections_mod.default_collection(), plugin="wikipedia",
                         genesis_archive="upstash-wikipedia-2024-06")
-    html_wiki = _render_library(web._collection_shelf(wikipedia, {}))
+    html_wiki = _render_library(collection_card._collection_shelf(wikipedia, {}))
     assert "0 pre-embedded vectors by upstash-wikipedia-2024-06" in html_wiki
     assert "fetched (vectors)" not in html_wiki
 
     standalone = replace(collections_mod.default_collection(), plugin="embedded",
                          genesis_archive="upstash-wikipedia-2024-06")
-    html_local = _render_library(web._collection_shelf(standalone, {}))
+    html_local = _render_library(collection_card._collection_shelf(standalone, {}))
     assert "pre-embedded vectors by" in html_local, "the same one line on every card"
     assert ">pre-embedded</span>" in html_local,         "the corpus IS the vectors: its one dense row keeps the name"
     assert html_local.count("Embed mode —") == 1
 
-    plain = web._collection_shelf(collections_mod.default_collection(), {})
+    plain = collection_card._collection_shelf(collections_mod.default_collection(), {})
     html2 = _render_library(plain)
     assert ">embedded</span>" in html2
     assert "pre-embedded" not in html2
@@ -418,8 +421,8 @@ def test_library_card_shows_the_plugin_display_label(isolated_config):
     from dataclasses import replace
     c = replace(collections_mod.default_collection(),
                 name="wikivec", plugin="embedded")
-    assert web._plugin_label("embedded") == "wikivec"
-    shelf = web._collection_shelf(c, {})
+    assert collection_card._plugin_label("embedded") == "wikivec"
+    shelf = collection_card._collection_shelf(c, {})
     assert shelf["plugin_label"] == "wikivec"
     html = _render_library(shelf)
     assert ">wikivec</span>" in html
@@ -449,17 +452,17 @@ def test_stage_rates_prove_motion_on_slow_stages(isolated_config):
     db.set_control(con, "stage_rate",
                    _json.dumps({"rdf": 10, "fts": 0, "embed": 0, "fetch": 0, "rdf_ph": 540, "rdf_n": 1,
                                 "ts": int(time.time()) - 600}))
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
 
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     assert shelf["stage_rates"]["rdf"] == 540
     assert shelf["stage_rates"]["fts"] is None, \
         "fts did not advance (0 -> 0): no rate, never a stale one"
     # the card shows a compact ETA, dot-grouped, never a bare rate:
     # 200 remaining at 540/h = ~22 min
     assert shelf["stage_etas"]["rdf"] == "~22min"
-    assert shelf["stage_etas"]["fts"] == web.ETA_UNKNOWN, \
+    assert shelf["stage_etas"]["fts"] == collection_card.ETA_UNKNOWN, \
         "work remains, no trustworthy rate: a dash, and the reason in the tooltip"
     assert "no rate yet" in shelf["stage_eta_why"]["fts"]
     html = _render_library(shelf)
@@ -479,9 +482,9 @@ def test_stage_rates_prove_motion_on_slow_stages(isolated_config):
         "rdf": 99999, "fts": 0, "embed": 0, "fetch": 0,
         "rdf_ph": 540, "rdf_n": 2, "embed_ph": 1200, "embed_n": 2,
         "ts": int(time.time()) - 600}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     rec = web._stage_rate_memo[str(c.manifest_path)]
     assert rec["rdf"] == 100 and rec["rdf_ph"] is None and rec["rdf_n"] == 0, \
         "the stage whose count went backwards starts over"
@@ -495,9 +498,9 @@ def test_stage_rates_prove_motion_on_slow_stages(isolated_config):
     web._stage_rate_memo.pop(str(c.manifest_path), None)
     db.set_control(con, "stage_rate",
                    _json.dumps({"rdf": 10, "fts": 0, "ts": int(time.time()) - 600}))
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     assert all(v is None for v in shelf["stage_rates"].values())
 
 
@@ -514,14 +517,14 @@ def test_page_render_never_blocks_on_a_locked_manifest(isolated_config):
                 "rdf_done,fts_done,embed_done,chunks) "
                 "VALUES('g:1','g','1','/x',1,1,1,0,10)")
     con.commit()
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
 
     blocker = _sq.connect(str(c.manifest_path))
     try:
         blocker.execute("BEGIN IMMEDIATE")   # the worker's write lock
         t0 = time.time()
-        shelf = web._collection_shelf(c, {})
+        shelf = collection_card._collection_shelf(c, {})
         took = time.time() - t0
         assert shelf["name"] == c.name
         assert took < 5, f"page render blocked {took:.1f}s on a locked manifest"
@@ -550,7 +553,7 @@ def test_stage_rates_survive_a_manifest_too_busy_to_write(isolated_config):
                     "rdf_done,fts_done,embed_done,chunks) "
                     "VALUES(?,'g',?,?,1,0,0,0,0)", (f"g:{i}", str(i), f"/x{i}"))
     con.commit()
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
     web._stage_rate_memo.pop(str(c.manifest_path), None)
     # seed only MEMORY (the busy-manifest case: control never accepts it)
@@ -561,7 +564,7 @@ def test_stage_rates_survive_a_manifest_too_busy_to_write(isolated_config):
     blocker = _sq.connect(str(c.manifest_path))
     try:
         blocker.execute("BEGIN IMMEDIATE")     # a busy pipeline, permanently
-        shelf = web._collection_shelf(c, {})
+        shelf = collection_card._collection_shelf(c, {})
     finally:
         blocker.rollback()
         blocker.close()
@@ -589,12 +592,12 @@ def test_rdf_ahead_of_fts_is_shown_as_waiting_not_tbd(isolated_config):
                     "rdf_done,fts_done,embed_done,chunks) VALUES(?,'g',?,?,1,?,0,0,0)",
                     (f"g:{i}", str(i), f"/x{i}", 1 if i < 1000 else 0))
     web._stage_rate_memo.pop(str(c.manifest_path), None)
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {}, "running")
+    shelf = collection_card._collection_shelf(c, {}, "running")
     assert shelf["stage_etas"]["rdf"] == "waiting for the index"
     assert "1.000 documents ahead" in shelf["stage_eta_why"]["rdf"]
-    assert shelf["stage_etas"]["fts"] == web.ETA_UNKNOWN,         "fts itself has no history yet"
+    assert shelf["stage_etas"]["fts"] == collection_card.ETA_UNKNOWN,         "fts itself has no history yet"
     html = _render_library(shelf)
     assert "waiting for the index" in html
     assert "1.000 documents ahead" in html
@@ -603,15 +606,15 @@ def test_rdf_ahead_of_fts_is_shown_as_waiting_not_tbd(isolated_config):
 
     # NOT while the worker is stopped: nothing is waiting for indexing
     # then, it is waiting for the operator
-    stopped = web._collection_shelf(c, {}, "paused")
-    assert stopped["stage_etas"]["rdf"] == web.ETA_UNKNOWN
+    stopped = collection_card._collection_shelf(c, {}, "paused")
+    assert stopped["stage_etas"]["rdf"] == collection_card.ETA_UNKNOWN
 
     # once fts catches up to within a batch, rdf is judged on its own rate again
     con.execute("UPDATE documents SET fts_done=1 WHERE CAST(native_id AS INTEGER) < 950")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {}, "running")
-    assert shelf["stage_etas"]["rdf"] == web.ETA_UNKNOWN
+    shelf = collection_card._collection_shelf(c, {}, "running")
+    assert shelf["stage_etas"]["rdf"] == collection_card.ETA_UNKNOWN
 
 
 def test_embed_mode_persists_even_when_the_manifest_is_locked(isolated_config, monkeypatch, tmp_path):
@@ -623,8 +626,9 @@ def test_embed_mode_persists_even_when_the_manifest_is_locked(isolated_config, m
     FIRST; the scope write is best-effort immediacy, never a gate."""
     import sqlite3 as _sq
     from fastapi.testclient import TestClient
-    from app import config as _config, spaces
-    from app.api import app as _app
+    from app.store import config as _config
+    from app.engines import spaces
+    from app.surfaces.api import app as _app
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a, **k: ("abc", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(_config, "ADMIN_TOKEN", "sekrit")
@@ -671,7 +675,7 @@ def test_stage_label_colors_are_consistent(isolated_config):
                     "rdf_done,fts_done,embed_done,chunks) "
                     "VALUES(?,'g',?,?,1,1,?,0,1)", (f"g:{i}", str(i), f"/x{i}",
                                                     1 if i < 2 else 0))
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
 
     def color_of(html, label):
@@ -681,21 +685,21 @@ def test_stage_label_colors_are_consistent(isolated_config):
         m = re.search(r"<span[^>]*>" + re.escape(label) + "<", html)
         return "neutral" if m else None
 
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     html = _render_library(shelf)                      # worker running
     assert color_of(html, "parsed") == "var(--ok)"          # 4/4
     assert color_of(html, "indexed") == "var(--brass)"  # 2/4, running
     assert color_of(html, "embedded") == "var(--amber)"   # mode lazy
 
     scope = db.get_scope(con); scope["embed_mode"] = "off"; db.set_scope(con, scope)
-    web.invalidate_counts(); _wait_counts(c)
-    html = _render_library(web._collection_shelf(c, {}))
+    collection_card.invalidate_counts(); _wait_counts(c)
+    html = _render_library(collection_card._collection_shelf(c, {}))
     assert color_of(html, "embedded") == "var(--muted)"   # mode off
 
     # paused node: nothing runs — grey everywhere that is not complete
     html_p = web.TEMPLATES.env.get_template("library.html").render(
         request=None, active="library",
-        shelves=[web._collection_shelf(c, {})], counts_age=0, plugins=[],
+        shelves=[collection_card._collection_shelf(c, {})], counts_age=0, plugins=[],
         plugin_profiles={}, plugin_extras={}, corpus_mounts=[],
         corpus_mounts_dir="", worker_state="paused")
     assert color_of(html_p, "indexed") == "var(--muted)"
@@ -703,7 +707,7 @@ def test_stage_label_colors_are_consistent(isolated_config):
         "complete stays green even while paused"
 
     # counts pending: neutral, never colored from zeros
-    pending = dict(web._collection_shelf(c, {}))
+    pending = dict(collection_card._collection_shelf(c, {}))
     pending.update(counts_pending=True, in_scope=0, rdf_done=0, fts_done=0,
                    embed_done=0)
     html_c = _render_library(pending)
@@ -748,9 +752,9 @@ def test_a_bursty_stage_keeps_its_eta_across_a_quiet_window(isolated_config):
     web._stage_rate_memo[key] = {
         "rdf": 100, "fts": 100, "embed": 20, "fetch": 0, "ts": now - 360,
         "embed_ph": 60, "embed_n": 2, "embed_pts": now - 720, "embed_pc": 20}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     assert shelf["stage_rates"]["embed"] == 60 and shelf["stage_etas"]["embed"] == "~80min", \
         "a quiet window keeps the smoothed rate (80 left at 60/h)"
     rec = web._stage_rate_memo[key]
@@ -761,9 +765,9 @@ def test_a_bursty_stage_keeps_its_eta_across_a_quiet_window(isolated_config):
     # -> 20/h raw), smoothed into the EMA, never over the last 5 minutes
     con.execute("UPDATE documents SET embed_done=1 WHERE uid IN ('g:20','g:21','g:22','g:23')")
     web._stage_rate_memo[key] = {**rec, "ts": now - 360}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     assert shelf["stage_rates"]["embed"] == round(0.3 * 20 + 0.7 * 60)
     assert web._stage_rate_memo[key]["embed_pc"] == 24
 
@@ -771,11 +775,11 @@ def test_a_bursty_stage_keeps_its_eta_across_a_quiet_window(isolated_config):
     web._stage_rate_memo[key] = {
         "rdf": 100, "fts": 100, "embed": 24, "fetch": 0, "ts": now - 360,
         "embed_ph": 48, "embed_n": 3, "embed_pts": now - 1801, "embed_pc": 24}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {})
+    shelf = collection_card._collection_shelf(c, {})
     assert shelf["stage_rates"]["embed"] is None
-    assert shelf["stage_etas"]["embed"] == web.ETA_UNKNOWN
+    assert shelf["stage_etas"]["embed"] == collection_card.ETA_UNKNOWN
     assert "30 minutes" in shelf["stage_eta_why"]["embed"], \
         "a stall says which of the four reasons it is"
 
@@ -783,11 +787,12 @@ def test_a_bursty_stage_keeps_its_eta_across_a_quiet_window(isolated_config):
 # ---- the instrument must not cost what it measures -------------------------
 
 def test_a_cheap_collection_keeps_the_two_minute_ttl():
-    from app import web
-    web._counts_scan_secs.clear()
-    assert web._counts_ttl_for("/x/small.db") == web._COUNTS_TTL_S
-    web._counts_scan_secs["/x/small.db"] = 0.4          # a small manifest
-    assert web._counts_ttl_for("/x/small.db") == web._COUNTS_TTL_S
+    from app.surfaces import web
+    from app.node import collection_card
+    collection_card._counts_scan_secs.clear()
+    assert collection_card._counts_ttl_for("/x/small.db") == collection_card._COUNTS_TTL_S
+    collection_card._counts_scan_secs["/x/small.db"] = 0.4          # a small manifest
+    assert collection_card._counts_ttl_for("/x/small.db") == collection_card._COUNTS_TTL_S
 
 
 def test_an_expensive_collection_earns_a_longer_ttl():
@@ -798,13 +803,14 @@ def test_an_expensive_collection_earns_a_longer_ttl():
     grow with the corpus and the scan does, which is the shape CLAUDE.md
     rules out: a per-round cost must scale with the work available, never
     with the size of the corpus."""
-    from app import web
-    web._counts_scan_secs.clear()
-    web._counts_scan_secs["/x/pubmed.db"] = 56.0
-    ttl = web._counts_ttl_for("/x/pubmed.db")
+    from app.surfaces import web
+    from app.node import collection_card
+    collection_card._counts_scan_secs.clear()
+    collection_card._counts_scan_secs["/x/pubmed.db"] = 56.0
+    ttl = collection_card._counts_ttl_for("/x/pubmed.db")
     assert ttl == 560.0
-    assert 56.0 / ttl <= web._COUNTS_MAX_DUTY
-    web._counts_scan_secs.clear()
+    assert 56.0 / ttl <= collection_card._COUNTS_MAX_DUTY
+    collection_card._counts_scan_secs.clear()
 
 
 def test_a_finished_stage_prints_nothing_at_all(isolated_config):
@@ -835,9 +841,9 @@ def test_a_finished_stage_prints_nothing_at_all(isolated_config):
                      0 if bad else 1, 0 if bad else 1, 0 if bad else 1,
                      "no txt file" if bad else None))
     web._stage_rate_memo.pop(str(c.manifest_path), None)
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {}, "running")
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["unindexable"] == 2
     assert shelf["stage_targets"]["rdf"] == 8, "the two are out of the target"
@@ -869,9 +875,9 @@ def test_only_blocked_work_left_prints_nothing_either(isolated_config):
                      0 if stuck else 1, 0 if stuck else 1, 0 if stuck else 1,
                      "fts: tantivy exploded" if stuck else None))
     web._stage_rate_memo.pop(str(c.manifest_path), None)
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    shelf = web._collection_shelf(c, {}, "running")
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["blocked"] == 2
     assert shelf["stage_targets"]["fts"] == 10, \
@@ -888,8 +894,8 @@ def test_a_card_says_how_old_its_counts_are_and_how_often_they_move(isolated_con
     that said "cached 2 min": the operator read it as stuck (2026-10-13)."""
     c = collections_mod.load_all()[0]
     _wait_counts(c)
-    shelf = dict(web._collection_shelf(c, {}))
-    assert shelf["counts_every"] >= web._COUNTS_TTL_S
+    shelf = dict(collection_card._collection_shelf(c, {}))
+    assert shelf["counts_every"] >= collection_card._COUNTS_TTL_S
     shelf.update(counts_age=24 * 60.0, counts_every=25 * 60.0)
     html = _render_library(shelf)
     # the count's age is the embedded label's tooltip since 2026-11-11 (the
@@ -918,13 +924,13 @@ def test_a_rate_is_measured_at_the_counts_time_not_the_render(isolated_config, m
     601 s for 600, 539/h; 2 runs in 150)."""
     import json as _json
     import types
-    from app import status as status_mod
+    from app.hold import status as status_mod
     c = collections_mod.default_collection()
     con = db.connect(c)
     _rdf_rows(con, 100, 300)
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    counts, _age = web._document_counts(c)
+    counts, _age = collection_card._document_counts(c)
     now = int(time.time())
     monkeypatch.setattr(status_mod, "time", types.SimpleNamespace(time=lambda: float(now)))
     # the last progress was seen at 10 parsed, 1,200 s ago; this count is 600 s old
@@ -933,8 +939,8 @@ def test_a_rate_is_measured_at_the_counts_time_not_the_render(isolated_config, m
         **{k + "_ph": None for k in ("rdf", "fts", "embed", "fetch")},
         **{k + "_n": 0 for k in ("rdf", "fts", "embed", "fetch")},
         "rdf_pts": now - 1200, "rdf_pc": 10}
-    monkeypatch.setattr(web, "_document_counts_dated", lambda _c: (counts, 600.0, frozenset()))
-    shelf = web._collection_shelf(c, {})
+    monkeypatch.setattr(collection_card, "_document_counts_dated", lambda _c: (counts, 600.0, frozenset()))
+    shelf = collection_card._collection_shelf(c, {})
     # 90 parsed between the two counts, 600 s apart: 540/h. Against the
     # render (1,200 s) it read 270/h; a stale count and a fresh one, 1,080/h.
     assert shelf["stage_rates"]["rdf"] == 540, shelf["stage_rates"]
@@ -948,13 +954,13 @@ def test_a_baseline_on_stored_counts_starts_when_they_were_counted(isolated_conf
     c = collections_mod.default_collection()
     con = db.connect(c)
     _rdf_rows(con, 100, 300)
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     _wait_counts(c)
-    counts, _age = web._document_counts(c)
+    counts, _age = collection_card._document_counts(c)
     web._stage_rate_memo.pop(str(c.manifest_path), None)
     con.execute("DELETE FROM control WHERE key='stage_rate'")
-    monkeypatch.setattr(web, "_document_counts_dated", lambda _c: (counts, 600.0, frozenset()))
-    web._collection_shelf(c, {})
+    monkeypatch.setattr(collection_card, "_document_counts_dated", lambda _c: (counts, 600.0, frozenset()))
+    collection_card._collection_shelf(c, {})
     rec = web._stage_rate_memo[str(c.manifest_path)]
     assert abs(rec["rdf_pts"] - (int(time.time()) - 600)) <= 2, rec
     assert rec["rdf_pc"] == 100
@@ -972,15 +978,15 @@ def test_a_cold_process_recounts_and_says_the_scans_interval(isolated_config):
     c = collections_mod.default_collection()
     con = db.connect(c)
     _rdf_rows(con, 1, 3)
-    counts = web._document_counts_query(c)
-    key = web._counts_key(c)
-    web._counts_scan_secs[key] = 45.0
-    assert web._persist_counts(c, counts)
-    web._counts_scan_secs.pop(key, None)
-    assert key not in web._counts_refreshing, "no refresh in flight to write the row after this test"
-    assert web._counts_ttl_for(key) == web._COUNTS_TTL_S, "the floor, before the row is read"
-    assert web._stored_counts(c) is not None
-    assert web._counts_ttl_for(key) == 450.0
+    counts = collection_card._document_counts_query(c)
+    key = collection_card._counts_key(c)
+    collection_card._counts_scan_secs[key] = 45.0
+    assert collection_card._persist_counts(c, counts)
+    collection_card._counts_scan_secs.pop(key, None)
+    assert key not in collection_card._counts_refreshing, "no refresh in flight to write the row after this test"
+    assert collection_card._counts_ttl_for(key) == collection_card._COUNTS_TTL_S, "the floor, before the row is read"
+    assert collection_card._stored_counts(c) is not None
+    assert collection_card._counts_ttl_for(key) == 450.0
 
 
 def test_the_documents_total_is_never_under_what_is_held(isolated_config, monkeypatch):
@@ -1002,6 +1008,6 @@ def test_the_documents_total_is_never_under_what_is_held(isolated_config, monkey
                 (acquire_engine.LISTING_KEY,
                  _json.dumps({"files_total": 1, "docs_total": 1, "bytes_total": 1, "profile": None,
                               "ts": int(time.time())})))
-    fetched = web._collection_shelf(c, {})["fetched"]
+    fetched = collection_card._collection_shelf(c, {})["fetched"]
     assert fetched["docs_done"] == 5 and fetched["docs_total"] == 5, fetched
     assert fetched["remote_total"] == 5

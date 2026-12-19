@@ -46,7 +46,7 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import collections as collections_mod, run_check  # noqa: E402
+from app.engines import collections as collections_mod, run_check  # noqa: E402
 from app.hold import calibration as cal, codex as codex_mod, embedder as emb  # noqa: E402
 from app.hold import collection as col  # noqa: E402
 

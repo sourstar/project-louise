@@ -14,8 +14,10 @@ too and is not done: MRR 0.212 → 0.187 (49 better, 79 worse)."""
 import json
 import time
 
-from app import collections as collections_mod
-from app import db, fts, language_plan, llm, retrieval
+from app.engines import collections as collections_mod
+from app.store import db, fts
+from app.ask import language_plan, retrieval
+from app.engines import llm
 
 
 class Rewriter:
@@ -87,7 +89,7 @@ def test_the_own_language_list_reaches_the_fusion_as_the_readers_own_words(
     c = collections_mod.default_collection()
     _plan_, _ = _plan(monkeypatch, "Dumas novel about the diamond necklace", "en")
     ran = []
-    # the groups are searched on threads (app/retrieval.py), so `ran` is in
+    # the groups are searched on threads (app/ask/retrieval.py), so `ran` is in
     # the order they FINISHED: each hit names its group, and the fusion's own
     # list is found by what it holds, never by the order of the calls
     # English finishes LAST of the three, so a list placed by finishing order

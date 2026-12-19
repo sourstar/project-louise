@@ -55,9 +55,9 @@ from bisect import bisect_right
 from pathlib import Path
 from typing import Callable, Iterator
 
-from app import derived
-from app.backend import read_cache
-from app.container_pack import ContainerPack, signature
+from app.store import derived
+from app.engines.backend import read_cache
+from app.engines.container_pack import ContainerPack, signature
 
 #: 2 (2026-11-23): the one-tuple-a-line layout read; a pack 1 wrote from such
 #: a file holds no row
@@ -302,7 +302,7 @@ _bounds: dict[str, list[int]] = {}             # pack path -> first page of each
 
 class PageTable:
     """A dumped table packed by its leading key — the CONTAINER_PACK template
-    (app/container_pack.py `pack`: freshness, one builder, the pack written
+    (app/engines/container_pack.py `pack`: freshness, one builder, the pack written
     whole) over `units` (`iter_units` here). Wikipedia's page_props is one
     (this module's functions); Wikisource's categorylinks, linktarget and
     page_props are others, each placed under its own kind
@@ -314,7 +314,7 @@ class PageTable:
                  where: Callable[[Path], object], units: Callable = iter_units):
         self.pack, self.version, self.dirs, self.where, self.units = pack, version, dirs, where, units
         #: (pack path, group) -> {page: (start, end, rows)}, in the process's one
-        #: read budget (app/backend.py `READ_CACHE`)
+        #: read budget (app/engines/backend.py `READ_CACHE`)
         self.groups = read_cache(pack.label)
 
     def candidates(self, origin: Path) -> list[Path]:
@@ -337,7 +337,7 @@ class PageTable:
     def ensure(self, origin: Path, content=None) -> Path:
         """The pack of `origin`, built if missing or stale; one builder across
         threads and processes. `content`: the scan cursor's word that the
-        origin's bytes moved (app/container_pack.py, "THE CONTENT RULE")."""
+        origin's bytes moved (app/engines/container_pack.py, "THE CONTENT RULE")."""
         return self.pack.ensure(origin, lambda: self.candidates(origin), version=self.version,
                                 build=lambda o, d: self.build(o, d), ready=self._ready,
                                 where=self.where(origin), content=content)
@@ -366,13 +366,13 @@ def _signature(path: Path) -> tuple[int, int]:
 
 def _pack_dirs(props: Path) -> list[Path]:
     """The fast drive's `wikipedia-page-props/<tag of the props' folder>/`
-    when the node names one (LOUISE_CACHE_DIR, app/derived.py), else
+    when the node names one (LOUISE_CACHE_DIR, app/store/derived.py), else
     `.pack/` beside the props; then the temporary directory."""
     first = derived.place("wikipedia-page-props", props.parent) or props.parent / derived.BESIDE
     return [first, Path(tempfile.gettempdir()) / "louise-page-props"]
 
 
-#: the CONTAINER_PACK template's machinery (app/container_pack.py): freshness,
+#: the CONTAINER_PACK template's machinery (app/engines/container_pack.py): freshness,
 #: one builder across processes, the pack written whole
 _PACK = ContainerPack("wikipedia page_props", "pages", _META_VERSION)
 _TABLE = PageTable(_PACK, PACK_VERSION, dirs=lambda p: _pack_dirs(p),
@@ -394,13 +394,13 @@ def _is_fresh(props: Path, pack: Path) -> bool:
 
 def build(props: Path, dest: Path) -> int:
     """One streaming pass over `props` into `dest`, written whole
-    (app/container_pack.py)."""
+    (app/engines/container_pack.py)."""
     return _TABLE.build(props, dest)
 
 
 def ensure(props: Path, content=None) -> Path:
     """The pack of `props`, built if missing or stale; one builder across
-    threads and processes (app/container_pack.py). `content` as
+    threads and processes (app/engines/container_pack.py). `content` as
     `_Table.ensure`'s."""
     return _TABLE.ensure(props, content)
 
@@ -440,5 +440,5 @@ def _lookup(pack: Path, page: int, groups=None) -> tuple[int, int, bytes] | None
         return {p: (s, e, r) for p, s, e, r in zip(
             t.column("page").to_pylist(), t.column("start").to_pylist(),
             t.column("end").to_pylist(), t.column("rows").to_pylist())}, t.nbytes
-    # one read per group at a time (app/backend.py `get_or_load`)
+    # one read per group at a time (app/engines/backend.py `get_or_load`)
     return groups.get_or_load((pk, g), load).get(page)

@@ -1,7 +1,9 @@
 """An elided word typed without its apostrophe (the operator, 2026-12-17:
-'"Giovanna D'arco" is found "Giovanna darco" is not found'): app/elision.py,
+'"Giovanna D'arco" is found "Giovanna darco" is not found'): app/format/elision.py,
 the catalog leg and the text leg."""
-from app import catalog, collections as collections_mod, db, elision, fts
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod
+from app.format import elision
 
 
 def test_splits_and_recover_touch_only_a_word_that_matches_nothing():

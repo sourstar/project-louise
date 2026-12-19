@@ -7,7 +7,7 @@ THE UNIT (D2): one vector per CARRIED figure of a record, id `<uid>:f<seq>`,
 its input the figure prepared by the space's rule (`space.figures.input`,
 `describer.prepare` — the read stage's and the gate's own function) and sent
 as `document.instruction` + the image (the client puts the instruction before
-it, app/embeddings.py `_documents`). A figure this node does not carry is not
+it, app/engines/embeddings.py `_documents`). A figure this node does not carry is not
 embedded here (invariant 11: a slice a node may hold or not, embed or not). A
 smaller rendition of another figure of the record (the plugin's `renditions`,
 the Met's primaryImageSmall) and a second occurrence of the same bytes are
@@ -145,7 +145,7 @@ def figures_of(records: Iterable[dict], container: Path, *,
     read, figures or none (a record that lost its figures drops its rows).
     `place(record)` -> ({index in its `figures`: chunk id}, its first chunk
     id), asked only of a record with a figure `held` does not hold as it is."""
-    from app import figure_vectors as fv
+    from app.store import figure_vectors as fv
     out: list[Figure] = []
     books: set[int] = set()
     for rec in records:
@@ -181,7 +181,7 @@ def placer(collection) -> Callable[[dict], tuple[dict[int, str], str]]:
     the chunks the text index holds) and its markers placed by the ask's
     own rule (app/ask/figures.py `placed`, overlaps included)."""
     def place(rec: dict) -> tuple[dict[int, str], str]:
-        from app import layers
+        from app.format import layers
         from app.ask import figures as ask_figures
         uid = str(rec["uid"])
         row = {"uid": uid, "native_id": str(rec.get("native_id") or uid.split(":", 1)[1]),
@@ -335,7 +335,7 @@ def build(codex, *, parts: Sequence[Any],
     `faults` {id: {figure, why}}, updated in place. `lanes` groups are asked
     at once (the figure side's `concurrency`); their answers are written in
     the order the groups were made, each after `before_write`."""
-    from app import embeddings
+    from app.engines import embeddings
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
     rule = rule_of(codex)
@@ -489,7 +489,7 @@ def build(codex, *, parts: Sequence[Any],
 
 
 def _row(f: Figure, vector) -> dict[str, Any]:
-    from app import embeddings
+    from app.engines import embeddings
     return {"id": f.id, "book_id": f.book_id, "seq": f.seq, "figure": f.sha256,
             "chunk": f.chunk, "vector": list(vector), embeddings.SOURCE_COLUMN: _source(f.source)}
 

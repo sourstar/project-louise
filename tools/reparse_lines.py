@@ -39,7 +39,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
 
-    from app import louise
+    from app.surfaces import louise
     from app.hold import check, collection as col, snapshot as snap
     from app.pack import records as pack_records
 

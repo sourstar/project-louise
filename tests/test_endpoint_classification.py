@@ -14,7 +14,12 @@ import threading
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, retrieval, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db
+from app.ask import retrieval
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.verify import backend_gate
 
 
@@ -62,7 +67,7 @@ class Server:
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")    # the endpoint pause alone
     backend_gate.reset_cache()
     yield
@@ -130,7 +135,7 @@ def test_an_answer_that_says_the_endpoint_is_wrong(server, status):
         embeddings.embed_calibration(RECIPE, ["a text"])
     assert e.value.status == status and f"HTTP {status}" in str(e.value)
     assert "appends /v1/embeddings" in str(e.value), "the likely mistake is named"
-    assert worker.endpoint_unavailable(e.value) and worker.transient_failure(e.value)
+    assert worker_deferrals.endpoint_unavailable(e.value) and worker_deferrals.transient_failure(e.value)
 
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
@@ -147,9 +152,9 @@ def test_a_2xx_that_is_not_an_embeddings_answer_is_the_wrong_endpoint(server):
 
 
 def test_a_dropped_connection_is_the_endpoints(server):
-    assert worker.endpoint_unavailable(httpx.RemoteProtocolError("Server disconnected"))
-    assert worker.endpoint_unavailable(httpx.ReadError("connection reset"))
-    assert not worker.endpoint_unavailable(httpx.ReadTimeout("read timed out"))
+    assert worker_deferrals.endpoint_unavailable(httpx.RemoteProtocolError("Server disconnected"))
+    assert worker_deferrals.endpoint_unavailable(httpx.ReadError("connection reset"))
+    assert not worker_deferrals.endpoint_unavailable(httpx.ReadTimeout("read timed out"))
 
 
 def test_an_input_refusal_is_split_down_to_the_one_input(server, monkeypatch):
@@ -218,17 +223,17 @@ def test_the_pause_asks_again_on_its_bound_and_lifts_when_the_endpoint_answers(
     server.status = 404
     worker._execute_step(con, serial, "embed", _row(con))
     place = str(serial.manifest_path)
-    recipe, reason, _ = worker._endpoint_paused[place]
+    recipe, reason, _ = worker_deferrals._endpoint_paused[place]
 
-    worker._endpoint_paused[place] = (recipe, reason, 0.0)        # the bound has passed
+    worker_deferrals._endpoint_paused[place] = (recipe, reason, 0.0)        # the bound has passed
     assert worker._embedding_allowed(con, serial) is True, "one attempt"
     assert worker._embedding_allowed(con, serial) is False, "and only one"
 
-    worker._endpoint_paused[place] = (recipe, reason, 0.0)
+    worker_deferrals._endpoint_paused[place] = (recipe, reason, 0.0)
     server.status = 200                                            # fixed on the server
     assert worker._embedding_allowed(con, serial) is True
     assert worker._execute_step(con, serial, "embed", _row(con)) is True
-    assert place not in worker._endpoint_paused
+    assert place not in worker_deferrals._endpoint_paused
     assert backend_gate.gate_state(con)["allowed"] is True
     assert worker._embedding_allowed(con, serial) is True
 
@@ -238,7 +243,7 @@ def test_a_503_defers_without_a_pause(serial, server):
     server.status = 503
     assert worker._execute_step(con, serial, "embed", _row(con)) is False
     assert _untouched(con)
-    assert worker._endpoint_paused == {}, "a busy endpoint heals by waiting"
+    assert worker_deferrals._endpoint_paused == {}, "a busy endpoint heals by waiting"
     assert worker._embedding_allowed(con, serial) is True
 
 
@@ -248,9 +253,9 @@ def test_a_gate_pause_is_not_lifted_by_the_endpoint_pause(serial, server):
     con = db.connect(serial)
     db.set_control(con, backend_gate.GATE_STATE_KEY,
                    json.dumps({"allowed": False, "reason": "baseline", "ts": 1}))
-    worker._endpoint_answered(con, serial)
-    worker._endpoint_paused[str(serial.manifest_path)] = (serial.embed, "x", 0.0)
-    worker._endpoint_answered(con, serial)
+    worker_deferrals._endpoint_answered(con, serial)
+    worker_deferrals._endpoint_paused[str(serial.manifest_path)] = (serial.embed, "x", 0.0)
+    worker_deferrals._endpoint_answered(con, serial)
     assert backend_gate.gate_state(con)["reason"] == "baseline"
 
 
@@ -260,7 +265,7 @@ def test_the_parallel_path_pauses_on_a_404_too(parallel, server):
     con = db.connect(parallel)
     server.status = 404
     recipe = collections_mod.recipe_for(parallel)
-    assert worker._embed_parallel(con, parallel, recipe) is False
+    assert worker_embed._embed_parallel(con, parallel, recipe) is False
     assert _untouched(con)
     assert worker._embedding_allowed(con, parallel) is False
     assert "HTTP 404" in backend_gate.gate_state(con)["reason"]
@@ -269,20 +274,20 @@ def test_the_parallel_path_pauses_on_a_404_too(parallel, server):
 def test_the_parallel_path_defers_a_503(parallel, server):
     con = db.connect(parallel)
     server.status = 503
-    assert worker._embed_parallel(con, parallel, collections_mod.recipe_for(parallel)) is False
+    assert worker_embed._embed_parallel(con, parallel, collections_mod.recipe_for(parallel)) is False
     assert _untouched(con)
-    assert worker._endpoint_paused == {}
+    assert worker_deferrals._endpoint_paused == {}
 
 
 def test_a_400_for_one_input_errors_only_its_document(parallel, server):
     con = db.connect(parallel)
     server.refuse = lambda texts: 400 if any("abstract of 2" in t for t in texts) else None
-    worker._embed_parallel(con, parallel, collections_mod.recipe_for(parallel))
+    worker_embed._embed_parallel(con, parallel, collections_mod.recipe_for(parallel))
     rows = {r["uid"]: r for r in con.execute("SELECT * FROM documents")}
     assert rows["fake:2"]["error"].startswith("embed: InputRefused: embed server HTTP 400")
     assert all(rows[u]["embed_done"] == 1 and rows[u]["error"] is None
                for u in ("fake:1", "fake:3", "fake:4"))
-    assert worker._endpoint_paused == {}
+    assert worker_deferrals._endpoint_paused == {}
 
 
 # ---- the query path ------------------------------------------------------------
@@ -314,7 +319,7 @@ def test_a_busy_query_encoder_still_degrades_quietly(serial, server):
     httpx.RemoteProtocolError("Server disconnected without sending a response."),
 ])
 def test_a_batch_cut_short_by_a_question_s_unload_is_a_deferral(serial, monkeypatch, answer):
-    """A person's question unloads the corpus encoders (app/question_card.py,
+    """A person's question unloads the corpus encoders (app/ask/question_card.py,
     LocalAI's backend shutdown); the batch on the card when it lands comes
     back as LocalAI's gRPC 500 or a dropped connection. The endpoint's state,
     never the documents': untouched, no pause, embedding allowed."""
@@ -326,5 +331,5 @@ def test_a_batch_cut_short_by_a_question_s_unload_is_a_deferral(serial, monkeypa
     con = db.connect(serial)
     assert worker._execute_step(con, serial, "embed", _row(con)) is False
     assert _untouched(con), "the batch a question cut short is deferred, its documents untouched"
-    assert worker._endpoint_paused == {}
+    assert worker_deferrals._endpoint_paused == {}
     assert worker._embedding_allowed(con, serial) is True

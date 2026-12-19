@@ -1,6 +1,6 @@
 """A model loaded with `context_on_demand`, as Louise meets it
-(docs/notes/idle-context-brief.md; app/model_load.py, app/embeddings.py,
-app/resident.py).
+(docs/notes/idle-context-brief.md; app/engines/model_load.py, app/engines/embeddings.py,
+app/engines/resident.py).
 
 Such a model keeps its weights and creates its context when a request
 arrives; a request tells it how long to keep the context after the answer
@@ -29,7 +29,7 @@ import time
 import httpx
 import pytest
 
-from app import collections as collections_mod, embeddings, model_load, resident
+from app.engines import collections as collections_mod, embeddings, model_load, resident
 from app.rage import dispatch, keep
 from tests.test_model_load import REAL_FETCH, Runner, SERVER
 
@@ -428,7 +428,8 @@ def test_a_translation_s_segments_carry_the_keep_and_its_warm_zero(monkeypatch):
     explicitly because a segment runs on a pool thread that carries no level
     — and the warm says 0. A model not loaded with the option is sent the
     body it always was."""
-    from app import config, translate
+    from app.store import config
+    from app.engines import translate
     bodies: list[dict] = []
 
     def post(url, json=None, timeout=None, headers=None):             # noqa: A002

@@ -6,7 +6,9 @@ than they, was taken and the check printed "no stored CPU reference").
 Invariant 12: every card run reaches the stored CPU reference."""
 import json
 
-from app import collections as collections_mod, db, louise, run_check
+from app.engines import collections as collections_mod, run_check
+from app.store import db
+from app.surfaces import louise
 from app.hold import embedder as emb, envelope as env, runs as hold_runs
 from app.verify import backend_gate
 from tests.hold.conftest import KEY

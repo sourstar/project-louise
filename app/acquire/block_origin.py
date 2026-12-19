@@ -5,14 +5,14 @@ origin beside member_origin.py (a zip's members), file_origin.py (a mirror
 tree) and unit_origin.py (a unit fetched again), chosen by what the spec and
 the Codex declare: an HTTPS spec of layout "single-file", a Codex naming its
 run (app/hold/origin_run.py), the run's data file a `.bz2`, and a plugin that
-frames it one unit a line (`origin_lines`, app/bz2_blocks.py `Lines`).
+frames it one unit a line (`origin_lines`, app/engines/bz2_blocks.py `Lines`).
 
 Wikidata is the case: `wikidata-<RUN>-all.json.bz2`, 103 GB, one stream, no
 index the origin publishes. Until this the nightly check had no origin to
 ask: it re-parsed the kept copy and said INCONCLUSIVE "kept copy" (München,
 2026-11-18: 9,795 records reproduced from the copy, 0 differing).
 
-HOW. The copy's BLOCK INDEX (app/bz2_blocks.py: indexed_bzip2's block
+HOW. The copy's BLOCK INDEX (app/engines/bz2_blocks.py: indexed_bzip2's block
 offsets, and where the unit lines begin) says which blocks hold a sampled
 record's line — the record's entity, its ordinal through the run's entity
 table, then two searches. A record's UNIT is that block range (03 §3.2,
@@ -98,7 +98,7 @@ from .spec import AcquisitionSpec, TransferAborted, Transport, TransportError
 #: records read ahead of the re-parse, so the fetches run while it works
 LOOKAHEAD = 512
 #: the nightly check builds the copy's block index for at most this long
-#: before it re-parses the kept copy instead (app/louise.py `_check_origin`);
+#: before it re-parses the kept copy instead (app/surfaces/louise.py `_check_origin`);
 #: the next night resumes the build where it stopped
 NIGHTLY_BUILD_S = 3600.0
 _SAME = "same"
@@ -186,7 +186,8 @@ class BlockOrigin:
         else why not, in plain words (also `why_not`). Raises
         `bz2_blocks.Incomplete` when `stop()` stopped the build (its state
         written: the caller exits as a stop does)."""
-        from app import bz2_blocks, derived
+        from app.engines import bz2_blocks
+        from app.store import derived
         self.base, self.run = (Path(copy) if copy else None), run
         self.index, self.why_not, self.dump = None, None, None
         # A CHECK'S OWN: what one check asked of the origin is never another's
@@ -256,7 +257,7 @@ class BlockOrigin:
         the plugin resolves the record's origin in the run to the copy's file
         and the line's ordinal (wikidata: the entity through the run's
         entity table), the index places the ordinal."""
-        from app import plugin_io
+        from app.engines import plugin_io
         if self.index is None:
             raise FileNotFoundError(self.why_not or "the copy's block index is not loaded")
         if self._ordinal is not None:

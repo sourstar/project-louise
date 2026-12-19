@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import origin_run as orun
 from app.hold import records as rec
 from app.hold import update_state
@@ -100,7 +100,7 @@ def test_the_file_may_state_a_later_run_and_never_an_earlier_one(wp, config_dir,
 
 
 def test_a_rewrite_of_the_file_does_not_write_the_run(wp, config_dir):
-    from app import collection_file
+    from app.engines import collection_file
     root, _cx = wp
     _snapshot_file(root, "20261101", "2026-11")
     c = collections_mod.by_name("wikipedia")
@@ -149,8 +149,9 @@ def test_a_first_run_withdraws_nothing(tmp_path):
 
 def test_a_withdrawn_page_leaves_the_manifest_through_discovery(wp):
     """The deletion signal through the same path PubMed's DeleteCitation
-    takes (app/discovery.py): out of every index first, then the error."""
-    from app import db, discovery, unindexable
+    takes (app/engines/discovery.py): out of every index first, then the error."""
+    from app.store import db
+    from app.engines import discovery, unindexable
     root, _cx = wp
     corpus = root / "wikipedia" / "origin"
     wiki_runs.dump(corpus, "20261001", [(20, "Cheese", "old"), (21, "Bread", "old")])
@@ -190,7 +191,8 @@ def test_a_page_never_hashed_is_compared_with_the_unit_it_still_names(wp):
     before (no evidence)."""
     import shutil
 
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     root, _cx = wp
     corpus = root / "wikipedia" / "origin"
     wiki_runs.dump(corpus, "20261001", [(20, "Cheese", "same"), (24, "Salt", "same")])

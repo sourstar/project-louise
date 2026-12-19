@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 from app.plugins.wikidata.source import index_names
 
 
@@ -110,7 +111,9 @@ def test_re_indexing_keeps_one_hit_per_record(tmp_path):
 def test_the_text_leg_carries_the_by_name_list_with_the_users_own_words(isolated_config, monkeypatch):
     """The by-name list is one more list of the text leg, from the reader's
     own words, limited like the search: `langs` = the asked languages."""
-    from app import db, language_plan, llm, retrieval
+    from app.store import db
+    from app.ask import language_plan, retrieval
+    from app.engines import llm
     c = collections_mod.default_collection()
     monkeypatch.setattr(fts, "existing_groups", lambda collection=None: [])
     monkeypatch.setattr(fts, "names_capable", lambda collection: True)
@@ -138,7 +141,9 @@ def test_the_worker_indexes_the_names_it_parses_once_with_the_text(tmp_path, mon
     chunks and the names, and the names land on the record's first chunk."""
     import shutil
     from pathlib import Path
-    from app import db, discovery, worker
+    from app.store import db
+    from app.engines import discovery
+    from app.node import worker
     fixture = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
     corpus = tmp_path / "corpus"
     shutil.copytree(fixture, corpus)

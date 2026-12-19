@@ -1,4 +1,4 @@
-"""The block index of one bzip2 stream (app/bz2_blocks.py): where each block
+"""The block index of one bzip2 stream (app/engines/bz2_blocks.py): where each block
 begins, in bits, where its bytes fall in the decompressed file, and the unit
 lines begun before it — held to the truth line by line; resumed after a stop
 or a deadline to the same bytes; read in segments to the same bytes; derived
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from app import bz2_blocks as bb
+from app.engines import bz2_blocks as bb
 
 LINES = bb.Lines(opens=b"{", head=b"[", tail=b"]")
 NAME = "wikidata-20261012-all.json.bz2"
@@ -42,7 +42,7 @@ def _same(a: bb.BlockIndex, b: bb.BlockIndex) -> bool:
 
 @pytest.fixture
 def no_cache(monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "CACHE_DIR", None)
     monkeypatch.setattr(config, "FILES_CACHE_DIR", None)
 
@@ -172,7 +172,7 @@ def test_the_index_is_kept_by_the_file_s_identity_and_built_again_when_it_change
 
 
 def test_the_index_is_placed_on_the_fast_cache_by_derived(tmp_path, monkeypatch):
-    from app import config, derived
+    from app.store import config, derived
     cache = tmp_path / "fast"
     monkeypatch.setattr(config, "CACHE_DIR", cache)
     monkeypatch.setattr(config, "FILES_CACHE_DIR", None)
@@ -199,7 +199,7 @@ def test_what_is_not_one_bzip2_stream_is_refused(tmp_path, no_cache):
 
 
 def test_another_builder_defers_this_one(tmp_path, no_cache):
-    from app import derived
+    from app.store import derived
     p = _dump(tmp_path, _units(300))
     out = bb.index_path(p)
     with derived.writing(out.with_name(out.name + ".lock"), "another pass"), pytest.raises(derived.Busy):

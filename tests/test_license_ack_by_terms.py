@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import licensing
+from app.engines import licensing
 
 H = "3a10093a1d5ea1f78419ae5f953795e6987e72701f33fc9e041e0567cb714f22"
 

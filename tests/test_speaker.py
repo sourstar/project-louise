@@ -20,8 +20,8 @@ import wave
 import pytest
 from fastapi.testclient import TestClient
 
-from app import (config, platform_config, speaker, speaker_enrol, speech, transcribe, users,
-                 voiceprints)
+from app.store import config, platform_config
+from app.ask import speaker, speaker_enrol, speech, transcribe, users, voiceprints
 
 MODEL = "wespeaker-resnet34"
 #: a vector component no log, answer or file but the voiceprint may hold
@@ -230,7 +230,7 @@ def test_the_start_up_sweep_deletes_orphans_and_never_on_an_unread_users_file(is
 
 
 def test_the_command_line_shows_and_forgets_never_the_vector(isolated_config, capsys):
-    from app.louise import main as louise_main
+    from app.surfaces.louise import main as louise_main
     write_platform(MODEL)
     users.add("anna")
     vp = enrolled("anna", unit(SENTINEL, 0.1, 0.1, 0.1))
@@ -303,7 +303,7 @@ def test_a_clip_unlike_the_others_is_refused_by_its_number(encoder):
 # ---- identification ---------------------------------------------------------------
 
 def _app():
-    from app.api import app
+    from app.surfaces.api import app
     return app
 
 
@@ -439,7 +439,7 @@ def test_a_name_never_changes_the_role_or_what_the_token_may_see(encoder, monkey
 
 
 def _viewer(u):
-    from app.auth import Viewer
+    from app.ask.auth import Viewer
     return Viewer(u.name, u.role)
 
 
@@ -513,8 +513,8 @@ def test_the_name_does_not_outlive_its_spoken_question():
     in Carol's voice with her toggles. The page's script forgets the name at
     any question that is not the one it was heard for."""
     from pathlib import Path
-    from app import web
-    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    from app.surfaces import web
+    js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     forget = js[js.index("function forgetSpeakerUnlessHeard()"):js.index("function chosenVoice()")]
     assert "q.value.trim() === heardFor) { heardFor = null; return; }" in forget, "spent by its own question"
     assert "heardSpeaker = null; heardFor = null; window.louiseSpeaker = null;" in forget
@@ -522,7 +522,7 @@ def test_the_name_does_not_outlive_its_spoken_question():
     assert "if (on) forgetSpeakerUnlessHeard();" in hook, "every question the page asks passes here"
     act = js[js.index("function hfAct(h, d)"):js.index("async function hfLock(h)")]
     assert "dictated = t; heardFor = t;" in act and "heardFor = dictated;" in act,         "only a hands-free question sets the text the name was heard for"
-    page = (Path(web.__file__).parent / "templates" / "ask.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "ask.html").read_text(encoding="utf-8")
     running = page[page.index("async function running(fn){"):page.index("function go(){")]
     assert "louiseVoice.question(true)" in running, "typed, dictated and picked questions all run through it"
 

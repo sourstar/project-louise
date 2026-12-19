@@ -22,7 +22,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, collections as collections_mod, config, copy_state, licensing, spaces, web
+from app.surfaces import api, web
+from app.engines import collections as collections_mod, licensing, spaces
+from app.store import config
+from app.hold import copy_state
 from app.ask import facets, figures, traverse
 from app.hold import collection as col
 from tests.test_collection_hide import node  # noqa: F401

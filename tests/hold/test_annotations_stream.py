@@ -302,7 +302,7 @@ def a_pool(monkeypatch):
     """Two spawned children and tasks of a few claims, so that every pass is
     cut into many tasks — a refusal in a late one — and each runs where a
     monkeypatch cannot reach (the cuts are made here)."""
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     monkeypatch.setattr(st, "SURVEY_BYTES", 4000)
     monkeypatch.setattr(st, "PIN_CLAIMS", 97)
@@ -382,7 +382,7 @@ def test_the_peak_does_not_follow_the_claims(tmp_path, monkeypatch):
     a_wide_target(tmp_path, n, per_part=5000)
     path = tmp_path / "claims.jsonl"
     path.write_bytes(star_claims(n, mess=False))
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     monkeypatch.setattr(st, "RUN_ITEMS", 1 << 16)
     tracemalloc.start()

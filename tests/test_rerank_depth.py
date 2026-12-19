@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from app import api, platform_config, retrieval, web
+from app.surfaces import api, web
+from app.store import platform_config
+from app.ask import retrieval
 
 
 @pytest.fixture

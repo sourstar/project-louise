@@ -7,7 +7,7 @@ the months a 40M-document corpus takes to index, the archive that had
 shards, 44 documents embedded, 8.25M indexed).
 
 This module is the archive's own acquisition stream. It runs on its own
-thread beside the corpus fetch (worker._acquire_archive), walks the
+thread beside the corpus fetch (worker_acquire._acquire_archive), walks the
 declared shards in order and lands each one in the collection's genesis
 cache, so that the importer (genesis.drain_next_shard) finds shards ON
 DISK and applies them for whatever is indexed so far.
@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .. import config, db, stats
+from ..store import config, db, stats
 from ..acquire.spec import TransferAborted
 from ..transfer.bucket import Priority
 from ..transfer.manager import Direction, get_manager
@@ -324,5 +324,5 @@ def _require_ack(collection) -> None:
     too — vectors are USE of the corpus they describe. Same check, same
     error, as the corpus fetch (engine._require_license_ack validates the
     recorded ack against the byte-exact terms text)."""
-    from .. import licensing
+    from ..engines import licensing
     licensing.require_ack(collection, use="the archive is fetched")

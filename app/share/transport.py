@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from app import at_work
+from app.store import at_work
 from app.acquire.spec import TransferAborted as AcquireAborted, TransportError
 from app.hold import collection as col, shard as shard_mod
 from app.share import holdings, members as mem, peers, seeder
@@ -463,7 +463,7 @@ def _patcher(root: Path, c, shard_dir: Path, node_con, *, stop=None, now: float,
     if node_con is None:
         return None
     try:
-        from app import identity
+        from app.store import identity
         from app.bundles import keys as node_keys
         key, own = node_keys.load_signing_key(), identity.own()
     except Exception:   # noqa: BLE001 — no key: no signed pull, the torrent alone
@@ -539,7 +539,7 @@ def wants_fetching(collection) -> bool:
 
 
 #: the collections the intake is writing into just now (a member being
-#: fetched, a bundle taken in, a withdrawal applied): units of app/at_work.py,
+#: fetched, a bundle taken in, a withdrawal applied): units of app/store/at_work.py,
 #: the registry a reader's history fetch and a deposit's sources share
 INTAKE = "its intake from peers"
 _at_work = at_work._at_work
@@ -555,7 +555,7 @@ def working(name: str) -> Iterator[None]:
 
 def wait_out(name: str, timeout: float) -> bool:
     """True once nothing writes into `name` from outside its own threads;
-    False at the bound (app/at_work.py).
+    False at the bound (app/store/at_work.py).
 
     A COLLECTION'S PAUSE WAITS FOR ITS UNIT HERE TOO (07 §7.3: "until the
     worker has let go of the collection's write lock, at the end of its
@@ -572,7 +572,7 @@ def wait_out(name: str, timeout: float) -> bool:
 def unit(stop, stop_for, name: str) -> Iterator[bool]:
     """A UNIT OF THE INTAKE THAT TAKES SOMETHING IN, for `name`: at work for
     as long as this is held, and — asked once it IS at work — whether the
-    collection is still switched on. ENTER, THEN ASK (app/at_work.py): the
+    collection is still switched on. ENTER, THEN ASK (app/store/at_work.py): the
     retirement sets the stop and then waits; a unit that asked first and
     went to work after began behind the wait's back."""
     with working(name):
@@ -605,7 +605,7 @@ def stop_of(stop, stop_for, name: str):
     a collection paused or frozen meanwhile was filled to the end of the
     beat: 07 §7.3 says of a freeze that "a fetch already running ends at
     its unit", and of a pause that it runs nothing. The worker's own fetch
-    has ended so since 2026-11-26 (`worker._AnyStop`); this is the same
+    has ended so since 2026-11-26 (`worker_shared._AnyStop`); this is the same
     stop, handed to the intake."""
     if stop_for is None:
         return stop
@@ -632,24 +632,25 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
     """One beat over every collection that wants members: skipped when the
     mode does not fetch, when the collection is in its backoff after a
     beat nobody served, or when nothing is missing. `stop_for`: `stop_of`."""
-    from app import collections as collections_mod, db, licensing, node_state
+    from app.engines import collections as collections_mod, licensing
+    from app.store import db, fetch_switches
     now = time.time() if now is None else now
     out: dict[str, Any] = {}
-    if not node_state.runs(worker_state, node_state.FETCH):
+    if not fetch_switches.mode_fetches(worker_state):
         return out
     # a collection the operator paused takes nothing in — no member, no
     # bundle, no withdrawal or expiry: "runs nothing for it" (07 §7.8).
     # München, 2026-10-20: the paused, emptied gutenberg was refilled by
-    # twelve "taken again" bundles between the re-pin's carry and rename
+    # twelve "taken again" bundles between the re-pin's carry and rename.
+    # A FROZEN collection keeps the version it holds (07 §7.3 `node
+    # freeze`; docs/notes/collection-freeze.md): no member, no newer
+    # snapshot, no bundle is taken in — each a deferral, owed to the
+    # unfreeze, never an error. Both are the intake's ROW's
+    # (app/fetch_switches.toml), read in one opening of the node's store:
+    # unreadable, nothing is taken this beat
     try:
-        paused = node_state.paused_collections(node_con) if node_con is not None else node_state.paused_collections()
-        # A FROZEN collection keeps the version it holds (07 §7.3 `node
-        # freeze`; docs/notes/collection-freeze.md): no member, no newer
-        # snapshot, no bundle is taken in — each a deferral, owed to the
-        # unfreeze, never an error. Read with the pause: unreadable, nothing
-        # is taken this beat
-        frozen = node_state.frozen_collections(node_con) if node_con is not None \
-            else node_state.frozen_collections()
+        paused, frozen = fetch_switches.holding(
+            fetch_switches.INTAKE, fetch_switches.read(node_con, state=worker_state))
     except Exception:   # noqa: BLE001 — unreadable: nothing is taken this beat
         return out
     if paused:
@@ -807,7 +808,7 @@ def _say_frozen(c, log: Callable[[str], None] | None) -> None:
         return
     _frozen_said.add(c.name)
     if log:
-        from app import node_state
+        from app.store import node_state
         since = node_state.frozen_since(c.name) or {}
         by = f" by {since['by']!r}" if since.get("by") else ""
         when = f" since {since['when']}" if since.get("when") else ""
@@ -845,7 +846,8 @@ def loop(stop, *, beat_s: float = BEAT_S, log: Callable[[str], None] = print,
     """The worker's fetch thread (07 §7.7: resumable per file, stoppable
     between polls). Per-collection connections are this thread's own.
     `stop_for(name)`: the stop one collection's intake ends at (`stop_of`)."""
-    from app import collections as collections_mod, db, node_state
+    from app.engines import collections as collections_mod
+    from app.store import db, node_state
     from app.acquire import transport_torrent as tt
     cons: dict[str, Any] = {}
     node_con = None

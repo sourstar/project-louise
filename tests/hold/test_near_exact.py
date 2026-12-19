@@ -107,7 +107,7 @@ def test_the_sweep_reaches_every_length_band_and_a_variation_never_reads_as_1():
 
 
 def test_exactness_is_read_from_the_collections_encoder_block():
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     base = {"url": "http://localai:8080", "embed_model": "m", "query_model": "m"}
     assert collections_mod.parse_recipe(base, where="t").exactness == "exact", \
         "bit-exact is the default again (operator, 2026-11-02: below 5 %, exact is the default)"
@@ -120,7 +120,7 @@ def test_exactness_is_read_from_the_collections_encoder_block():
 
 def test_only_a_vega_encoder_is_reloaded_by_the_gate():
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     assert run_check._reloader(SimpleNamespace(api="openai"), query=False) is None
     assert callable(run_check._reloader(SimpleNamespace(api="vega"), query=False))
 

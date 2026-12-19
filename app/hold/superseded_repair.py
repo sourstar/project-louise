@@ -1,5 +1,5 @@
 """`louise dev superseded-repair <collection> [--apply]` — the documents a
-manifest counts as SUPERSEDED (app/status.py: "an earlier version, searched
+manifest counts as SUPERSEDED (app/hold/status.py: "an earlier version, searched
 until re-embedded", grey on the Library's dense bar) that hold no vector,
 given back the version a document never embedded has (07 §7.3; 2026-11-07).
 
@@ -12,7 +12,7 @@ the marks but kept the version broke that: wikidata's re-creation (operator,
 plain waiting work grey — 0 of 50 sampled held a row, against gutenberg's
 11,109 real ones, 50 of 50 holding (München, 2026-11-07). The writers in the
 app now reset the version once a document's last row is gone
-(app/embed_marks.py, "NOT HELD"); this repairs a manifest written before.
+(app/store/embed_marks.py, "NOT HELD"); this repairs a manifest written before.
 
 HOW. The candidates (`status.SUPERSEDED['embed']`) in ROWID WINDOWS: at most
 `span` rowids read by the primary key and at most `per_query` candidates a
@@ -62,7 +62,7 @@ write. The run prints what it took (`seconds`).
 documents marked EMBEDDED (`embed_done = 1`, `chunks > 0`) that hold no
 vector — what share's withdraw, `forget --kinds vectors`, `vectors check
 --drop` and the worker's not-indexable withdraw left before they cleared the
-mark (app/embed_marks.py, "NOT DONE"), and what a stop between a delete and
+mark (app/store/embed_marks.py, "NOT DONE"), and what a stop between a delete and
 its mark still leaves. Such a document is never embedded again and dense
 search misses it without a word. With `apply` each gets `embed_done = 0,
 embed_version = 0`, guarded `embed_done = 1 AND embed_version = <read>` with
@@ -114,7 +114,7 @@ def _candidates(mode: str) -> str:
         return DONE
     if mode != "superseded":
         raise ValueError(f"mode is one of {MODES}, not {mode!r}")
-    from app import status
+    from app.hold import status
     return status.SUPERSEDED["embed"]
 
 
@@ -146,7 +146,7 @@ def _cursor(con, path: str, key: str = CURSOR_KEY) -> dict[str, Any]:
     """The run to resume: this manifest's unfinished cursor, else a fresh one —
     a cursor naming another manifest (the file was copied) or a finished pass
     starts over."""
-    from app import db
+    from app.store import db
     try:
         got = json.loads(db.get_control(con, key) or "{}")
     except (TypeError, ValueError):
@@ -164,7 +164,8 @@ def repair(collection, *, apply: bool = False, mode: str = "superseded", span: i
     reset those that hold none (see the module). `per_query` None:
     PER_QUERY, fewer on a table of many fragments. Returns the pass's
     counts, a sample of each kind, and how long it took."""
-    from app import config, db, embeddings, spaces
+    from app.store import config, db
+    from app.engines import embeddings, spaces
     from .carry import _delete_batch
     select, update = window_sql(mode), reset_sql(mode)
     key = DONE_CURSOR_KEY if mode == "done" else CURSOR_KEY

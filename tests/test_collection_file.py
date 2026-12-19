@@ -14,12 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.hold import held_file
 from app.acquire import spec as acquire_spec
 from app.acquire.specs import ACQUIRE_REGISTRY, WIKIPEDIA_SPEC
 from app.hold import collection as col
 from app.hold.codex import CodexError
-from app.web import _write_collection_toml
+from app.surfaces.web import _write_collection_toml
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811
 from tests.hold.conftest import KEY, NOW, PLATFORM, a_credit, fake_embed
 from tests.hold.test_template import recipe
@@ -102,7 +104,8 @@ def test_holding_nothing_fetches_nothing(node):
 def test_a_collection_holding_nothing_has_no_origin_to_miss(node):
     """No slice, nothing fetched, so no origin directory yet — which is not
     an error the discovery scan should log every round."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     _, make, load = node
     _, c = load(f'codex = "{make().collection_id}"\nslices = []\n')
     con = db.connect(c)
@@ -217,7 +220,7 @@ def test_the_value_reported_after_a_write_is_the_worker_s(monkeypatch, tmp_path)
     """invariant 10: `hold config apply` and the web's writes report the
     acquisition the worker uses, the one-acquirer rule over what is held."""
     from types import SimpleNamespace
-    from app import collection_file
+    from app.engines import collection_file
     owner = SimpleNamespace(name="owner", corpus_dir=tmp_path, acquire_enabled=True, acquire_stated=True,
                             acquire_by=None, codex=SimpleNamespace(collection_id="R", derived_from=None))
     back = collections_mod.Collection(
@@ -248,17 +251,17 @@ def test_the_new_shape_survives_a_rewrite(node):
 def test_create_writes_where_the_node_reads(node):
     root, make, _ = node
     cx = make()
-    held = louise._write_held_file(root / "collections", cx)
+    held = held_file._write_held_file(root / "collections", cx)
     assert held == collections_mod.config_toml_path("gutenberg")
     c = collections_mod._load_one(held)
     assert c.codex.collection_id == cx.collection_id
     assert (c.slices, c.acquire_enabled, c.embed_mode_default, c.share) == \
         ((), False, "off", False), "a new collection holds nothing and spends nothing"
-    assert louise._write_held_file(root / "collections", cx) == held, \
+    assert held_file._write_held_file(root / "collections", cx) == held, \
         "the same Codex again: nothing to write"
     held.write_text('codex = "sha256:' + "0" * 64 + '"\n', encoding="utf-8")
     with pytest.raises(CodexError, match="another collection is another name"):
-        louise._write_held_file(root / "collections", cx)
+        held_file._write_held_file(root / "collections", cx)
 
 
 def test_a_create_in_another_root_writes_beside_its_shards(tmp_path, isolated_config,
@@ -268,7 +271,7 @@ def test_a_create_in_another_root_writes_beside_its_shards(tmp_path, isolated_co
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "node"))
     cx = col.create_from_recipe(scratch, "gutenberg", recipe(), platform_image=PLATFORM,
                                 embed=fake_embed, embed_query=fake_query_embed, name="gutenberg", key=KEY, now=NOW)
-    assert louise._write_held_file(scratch, cx) == scratch / "gutenberg.toml"
+    assert held_file._write_held_file(scratch, cx) == scratch / "gutenberg.toml"
 
 
 def test_create_names_both_sides_models(node):
@@ -277,7 +280,7 @@ def test_create_names_both_sides_models(node):
     container — and loads back as the node reads it."""
     root, make, _ = node
     cx = make()
-    held = louise._write_held_file(root / "collections", cx,
+    held = held_file._write_held_file(root / "collections", cx,
                                    "http://models:1/upstream/medcpt-article",
                                    "http://models:1/upstream/medcpt-query")
     text = held.read_text(encoding="utf-8")
@@ -290,28 +293,28 @@ def test_create_model_keys_where_a_url_names_none():
     """07 §7.8 (amended 2026-10-09): a URL naming no model takes the model
     from its key, and without one is refused — never the space's label."""
     with pytest.raises(CodexError, match="--encoder .* names no model.*--embed-model"):
-        louise.model_keys("http://localai:8080")
-    assert louise.model_keys("http://localai:8080", embed_model="vega-medcpt") == \
+        held_file.model_keys("http://localai:8080")
+    assert held_file.model_keys("http://localai:8080", embed_model="vega-medcpt") == \
         ("vega-medcpt", "vega-medcpt")
-    assert louise.model_keys("http://localai:8080", embed_model="vega-a",
+    assert held_file.model_keys("http://localai:8080", embed_model="vega-a",
                              query_model="vega-q") == ("vega-a", "vega-q")
-    assert louise.model_keys("http://models:1/upstream/bge-m3") == ("bge-m3", "bge-m3")
+    assert held_file.model_keys("http://models:1/upstream/bge-m3") == ("bge-m3", "bge-m3")
     # a separate query endpoint naming no model needs --query-model
     with pytest.raises(CodexError, match="--query-encoder .* names no model.*--query-model"):
-        louise.model_keys("http://models:1/upstream/a", "http://query:2")
-    assert louise.model_keys("http://models:1/upstream/a", "http://query:2",
+        held_file.model_keys("http://models:1/upstream/a", "http://query:2")
+    assert held_file.model_keys("http://models:1/upstream/a", "http://query:2",
                              query_model="vega-q") == ("a", "vega-q")
     # a key that is not the model its URL names: the file would say two things
     with pytest.raises(CodexError, match="must agree"):
-        louise.model_keys("http://models:1/upstream/a", embed_model="b")
+        held_file.model_keys("http://models:1/upstream/a", embed_model="b")
     with pytest.raises(CodexError, match="--api is one of"):
-        louise.check_api("grpc")
+        held_file.check_api("grpc")
 
 
 def test_the_file_carries_api_and_the_named_models(node):
     root, make, _ = node
     cx = make()
-    held = louise._write_held_file(root / "collections", cx, "http://localai:8080",
+    held = held_file._write_held_file(root / "collections", cx, "http://localai:8080",
                                    api="vega", embed_model="vega-medcpt-article",
                                    query_model="vega-medcpt-query")
     c = collections_mod._load_one(held)
@@ -323,7 +326,7 @@ def test_the_file_never_names_the_label_as_a_model(node):
     root, make, _ = node
     cx = make()
     with pytest.raises(CodexError, match="names no model"):
-        louise._write_held_file(root / "collections", cx, "http://localai:8080")
+        held_file._write_held_file(root / "collections", cx, "http://localai:8080")
     assert not collections_mod.config_toml_path("gutenberg").exists()
 
 

@@ -13,7 +13,13 @@ import pytest
 
 from tests.test_fts_batching import _discovered
 
-from app import parallel, worker
+from app.engines import parallel
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_fts
+from app.node import worker_rdf
+from app.node import worker_deferrals
+from app.node import worker_shared
 
 DEFER = (False, {"type": "MemoryWait", "msg": "no room for a 3.9 GB parse within 120 s"})
 STOPPED = (False, {"type": "Stopped", "msg": "its batch was stopped"})
@@ -106,13 +112,13 @@ def test_the_leads_failure_is_recorded_on_the_lead_never_on_the_deferred_row(sta
             got = real(collection, rows)
             return [DEFER if r["uid"] == row["uid"] else g for r, g in zip(rows, got)]
         monkeypatch.setattr(parallel, "metadata_for_rows", meta)
-        real_one = worker._rdf_one
+        real_one = worker_rdf._rdf_one
 
         def rdf_one(con_, r, *a, **kw):
             if r["uid"] == batch[1]:
                 raise RuntimeError("lead's own failure")
             return real_one(con_, r, *a, **kw)
-        monkeypatch.setattr(worker, "_rdf_one", rdf_one)
+        monkeypatch.setattr(worker_rdf, "_rdf_one", rdf_one)
     else:
         real = parallel.fts_for_rows
 
@@ -127,7 +133,7 @@ def test_the_leads_failure_is_recorded_on_the_lead_never_on_the_deferred_row(sta
         if where == "index_books":
             monkeypatch.setattr(worker.fts, "index_books", fail)
         else:
-            monkeypatch.setattr(worker, "_mark_indexed_many", fail)
+            monkeypatch.setattr(worker_fts, "_mark_indexed_many", fail)
     assert worker._execute_step(con, c, stage, row) is True, "an attempt: its failure recorded"
     lead = batch[1]
     assert lead != row["uid"]
@@ -149,7 +155,8 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     wait, and the peer behind it leads and is written at once."""
     import time
 
-    from app import config, db, scheduled_checks
+    from app.store import config, db
+    from app.node import scheduled_checks
     from tests.test_parallel_large_lane import BIG, K, _Pool
     c, con, _row = _setup(tmp_path, stage)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
@@ -164,8 +171,8 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: None)
     monkeypatch.setattr(parallel, "LARGE_WAIT_S", 0.5)
     monkeypatch.setattr(parallel, "WAIT_SLICE_S", 0.02)
-    monkeypatch.setattr(worker, "batch_docs", lambda collection, stage_, default: 2)
-    monkeypatch.setattr(worker, "fts_sizes", lambda collection: (2, 10 ** 9))
+    monkeypatch.setattr(worker_rdf, "batch_docs", lambda collection, stage_, default: 2)
+    monkeypatch.setattr(worker_shared, "fts_sizes", lambda collection: (2, 10 ** 9))
     asked: list = []
     real = parallel._take_lane
 
@@ -176,7 +183,7 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
         return got
     monkeypatch.setattr(parallel, "_take_lane", take)
     scope = db.get_scope(con)
-    selected, head = worker._next_book(con, scope, embed_allowed=False, collection=c)
+    selected, head = worker_embed._next_book(con, scope, embed_allowed=False, collection=c)
     assert selected == stage
     con.execute("UPDATE documents SET size=? WHERE uid=?", (BIG, head["uid"]))
     con.commit()
@@ -184,7 +191,7 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     col = 2 if stage == "rdf" else 3
     with parallel.all_lanes_held():                  # other collections' large parses hold every lane
         for n in (1, 2):
-            selected, row = worker._next_book(con, scope, embed_allowed=False, collection=c)
+            selected, row = worker_embed._next_book(con, scope, embed_allowed=False, collection=c)
             assert (selected, row["uid"]) == (stage, head["uid"]), "still pending, untouched: selected again"
             assert worker._execute_step(con, c, stage, row) is True, "its peer led and was written"
             assert len(asked) == n
@@ -233,7 +240,7 @@ def test_a_memory_kill_is_held_and_never_written_on_the_document(tmp_path, monke
     monkeypatch.setattr(parallel, "fts_for_rows", killed)
     assert worker._execute_step(con, c, "fts", row) is False
     assert _state(con, row["uid"]) == before
-    assert worker.transient_failure(parallel.MemoryKilled(3, 4, "x"))
+    assert worker_deferrals.transient_failure(parallel.MemoryKilled(3, 4, "x"))
 
 
 def test_a_rows_deferral_after_a_kill_says_first_what_the_row_was_to_it(tmp_path, monkeypatch, isolated_config):
@@ -241,7 +248,7 @@ def test_a_rows_deferral_after_a_kill_says_first_what_the_row_was_to_it(tmp_path
     row in flight, and the two units that carried them were bystanders of
     256 MiB each. Each row's line says what THAT row was: the one whose
     process was killed, or a bystander."""
-    from app import oom_hold
+    from app.engines import oom_hold
     c, con, row = _setup(tmp_path, "fts")
 
     def line():
@@ -279,11 +286,11 @@ def test_the_rounds_parse_stops_with_the_worker_and_a_direct_call_does_not(why, 
     c, con, row = _setup(tmp_path, "fts")
     before = _state(con, row["uid"])
     event = threading.Event()
-    monkeypatch.setattr(worker, "_stop" if why == "stop" else "_acquire_only", event)
+    monkeypatch.setattr(worker_shared, "_stop" if why == "stop" else "_acquire_only", event)
     event.set()
     assert worker._execute_step(con, c, "fts", row) is False
     assert _state(con, row["uid"]) == before, "stopped before it parsed: nothing written"
-    worker.stage_fts(con, row, c)                      # a deposit's call, the event still set
+    worker_fts.stage_fts(con, row, c)                      # a deposit's call, the event still set
     if con.in_transaction:
         con.execute("COMMIT")
     assert _state(con, row["uid"])[3] == 1, "a direct call is not stopped"
@@ -291,7 +298,7 @@ def test_the_rounds_parse_stops_with_the_worker_and_a_direct_call_does_not(why, 
 
 def test_a_too_large_document_is_still_its_error(tmp_path, monkeypatch, isolated_config):
     """`TooLarge` is not a deferral: past the most the worker can ever give,
-    a person must see it (app/parallel.py `never_fits`)."""
+    a person must see it (app/engines/parallel.py `never_fits`)."""
     c, con, row = _setup(tmp_path, "fts")
     _patch(monkeypatch, "fts", lambda r: (False, {"type": "TooLarge", "msg": "estimated at 24.0 GB"}))
     assert worker._execute_step(con, c, "fts", row) is True

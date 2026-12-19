@@ -1,4 +1,4 @@
-"""What a document's work IS, kept beside it (app/work_kind.py;
+"""What a document's work IS, kept beside it (app/ask/work_kind.py;
 docs/notes/fact-fiction-search.md, operator 2026-11-27): computed by the rdf
 stage, recomputed by the index maintainer in rowid windows for another rules
 version, read for the candidates alone, and the filter's verdict."""
@@ -11,7 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, work_kind
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.ask import work_kind
 
 REAL = Path(__file__).parent / "fixtures" / "gutenberg-real"
 
@@ -28,12 +30,12 @@ def _collection(tmp_path, ids=(2600, 5, 151)):
 
 
 def _staged(tmp_path, ids=(2600, 5, 151)):
-    from app import worker
+    from app.node import worker_rdf
     c = _collection(tmp_path, ids)
     con = db.connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents ORDER BY uid").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")                # as the worker commits around its stage
     return c, con
@@ -101,7 +103,7 @@ def test_what_each_kind_of_search_keeps(asked, kind, keep):
 
 
 def test_the_filter_reads_the_candidates_kinds_and_says_what_it_left_out(isolated_config, tmp_path):
-    from app import retrieval
+    from app.ask import retrieval
     c, con = _staged(tmp_path)
     cands = [{"book_id": 2600}, {"book_id": 5}, {"book_id": 151}]
 

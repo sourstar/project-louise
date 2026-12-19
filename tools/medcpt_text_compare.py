@@ -88,7 +88,7 @@ def entries(path: Path, block: int = BLOCK) -> Iterator[tuple[int, dict]]:
 def main(argv: list[str] | None = None) -> int:
     import numpy as np
 
-    from app import collections as cols, embeddings
+    from app.engines import collections as cols, embeddings
     from app.bundles import genesis
 
     p = argparse.ArgumentParser(prog="tools.medcpt_text_compare")

@@ -1,7 +1,7 @@
 """tests/test_origin_coverage.py — every plugin in the registry is under the
 origin-coverage guard (tests/origin_coverage.py) or names why it is not, so a
 new plugin cannot be added without either (docs/notes/STATUS.md, 2026-10-11)."""
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tests.origin_coverage import COVERED, EXEMPT
 
 

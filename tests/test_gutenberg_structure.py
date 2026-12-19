@@ -109,7 +109,7 @@ def test_the_pilot_reads_body_chunks_drawn_anywhere_never_the_book_s_start():
 
 
 def test_the_pilot_s_chunk_roles_follow_the_sections_and_fall_back_when_unaligned(monkeypatch):
-    from app import layers
+    from app.format import layers
     from tools.measure import gutenberg_data_pilot as pilot
 
     def chunker(codex, row, sections, title=None):

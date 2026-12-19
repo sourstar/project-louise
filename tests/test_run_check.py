@@ -24,7 +24,12 @@ import json
 import httpx
 import pytest
 
-from app import model_load, collections as collections_mod, config, db, embeddings, run_check, worker
+from app.engines import model_load, collections as collections_mod, embeddings, run_check
+from app.store import config, db
+from app.node import worker
+from app.node import worker_publish
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.hold import collection as col, embedder as emb, runs as hold_runs
 from app.hold.codex import canonical_json, digest
 from app.verify import backend_gate
@@ -219,7 +224,7 @@ def test_the_worker_defers_the_document_and_marks_nothing(node, endpoint, monkey
     root, collection, codex = node
     con = db.connect(collection)
     row = _doc(con)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: chunks(3))
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: chunks(3))
 
     assert worker._execute_step(con, collection, "embed", row) is False, \
         "a deferral is not work"
@@ -236,7 +241,7 @@ def test_the_worker_defers_the_document_and_marks_nothing(node, endpoint, monkey
     emb.GateDeferred("unreachable"),
 ])
 def test_the_runs_state_is_never_the_documents_fault(exc):
-    assert worker.transient_failure(exc) is True
+    assert worker_deferrals.transient_failure(exc) is True
 
 
 # ---- the gate: at once, and once ---------------------------------------------------
@@ -767,7 +772,7 @@ def test_a_re_check_answered_by_another_run_decides_nothing(node, endpoint):
 
 def _refusing(endpoint, monkeypatch, url: str, n: int) -> dict:
     """The card refuses the next `n` requests to `url` memory, as LocalAI
-    says it (503 `no_room_on_device`, app/httpc.py `no_room`)."""
+    says it (503 `no_room_on_device`, app/engines/httpc.py `no_room`)."""
     left = {"n": n}
 
     def post(u, **kw):
@@ -783,7 +788,7 @@ def _refusing(endpoint, monkeypatch, url: str, n: int) -> dict:
 
 
 def _room(monkeypatch, fits: bool) -> list:
-    from app import model_evict
+    from app.engines import model_evict
     asked: list = []
 
     def room_for_refused(server, model, *, protect=(), asked_by="a question"):
@@ -990,7 +995,7 @@ def test_t3_that_cannot_run_under_a_validated_run_is_skipped_never_failed():
 
 
 def test_a_deferral_a_command_lets_through_is_exit_3_not_a_refusal(node, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, collection, codex = node
 
     def deferred(*a, **k):
@@ -1006,7 +1011,7 @@ def test_one_runner_address_serving_two_models_keeps_their_runs_apart():
     on the URL alone, the run deposit-granite last heard was taken for
     gutenberg's document encoder and quarantined its embedding."""
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     run_check.reset_cache()
     granite = SimpleNamespace(url="http://localai:30286", query_url=None, model="vega-granite",
                               query_model="vega-granite")
@@ -1176,7 +1181,7 @@ def test_the_gate_is_published_while_it_runs_and_its_duration_kept_after(node, e
     """The worker's gate is in its memory; the Library's card reads the node's
     store: published at the start (its run once stated), cleared at the end,
     and the time it took kept for the next one's expected end."""
-    from app import node_state
+    from app.store import node_state
     root, collection, codex = node
     seen = []
 
@@ -1270,7 +1275,7 @@ def test_a_search_reads_a_run_s_options_once(node, endpoint, monkeypatch):
     """Quarantine only reported (the node today): nothing is withheld, and the
     query side's options are still read from its run's statement — once a run
     in the process, not once a query."""
-    from app import copy_state
+    from app.hold import copy_state
     root, collection, codex = node
     recipe = collections_mod.recipe_for(collection)
     reads = {"n": 0}
@@ -1349,14 +1354,14 @@ def test_a_context_that_fails_its_canary_sends_the_run_back_to_the_gate(node, en
     endpoint.canary_fail = 1
     with pytest.raises(embeddings.EndpointCanaryFailed) as e:
         embeddings.upsert_book(8, "en", chunks(3, book=8), collection)
-    assert isinstance(e.value, embeddings.EndpointBusy) and worker.transient_failure(e.value), \
+    assert isinstance(e.value, embeddings.EndpointBusy) and worker_deferrals.transient_failure(e.value), \
         "for the request: a deferral, no document at fault"
     assert "is gated again before anything more is written" in str(e.value)
 
     # the endpoint answers again — and still nothing is written under the old statement
     with pytest.raises(hold_runs.RunUnvalidated, match="did not reproduce its canary"):
         embeddings.upsert_book(8, "en", chunks(3, book=8), collection)
-    assert stored(collection) == 3 and worker.transient_failure(hold_runs.RunUnvalidated("x", R1))
+    assert stored(collection) == 3 and worker_deferrals.transient_failure(hold_runs.RunUnvalidated("x", R1))
 
     posts = endpoint.posts
     assert backend_gate.embed_allowed(con, collection) is True, "gated from scratch, and it passed"
@@ -1470,8 +1475,8 @@ def test_the_beat_sends_back_the_run_of_a_failure_nobody_here_was_refused(node, 
     monkeypatch.setattr(run_check, "engine_counts", lambda: {who: dict(count)})
 
     def beat():
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
     beat()
     assert run_check._suspect(collection) is False
     count.update(calls=41, told=41, failed=1, canary_failed=1)
@@ -1525,7 +1530,7 @@ def test_a_failure_the_engines_count_never_shows_stops_waiting_and_takes_nothing
 
 
 def test_the_requests_refusal_and_the_beats_reading_write_the_runs_history_once(node, endpoint, monkeypatch):
-    from app import worker
+    from app.node import worker_publish
     from app.rage import keep as rage_keep
     root, collection, codex = node
     con = db.connect(collection)
@@ -1537,8 +1542,8 @@ def test_the_requests_refusal_and_the_beats_reading_write_the_runs_history_once(
     monkeypatch.setattr(run_check, "engine_counts", lambda: {who: dict(count)})
 
     def beat():
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
     beat()
     endpoint.canary_fail = 1
     with pytest.raises(embeddings.EndpointCanaryFailed):

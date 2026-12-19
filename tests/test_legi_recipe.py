@@ -1,5 +1,5 @@
 """docs/notes/legi-recipe.toml through the real loader: `hold collection
-new`'s recipe reader (app/louise.py `_recipe`) and the dry Codex `new`
+new`'s recipe reader (app/surfaces/louise.py `_recipe`) and the dry Codex `new`
 holds a collection to (app/hold/collection.py `dry_codex`), with a dummy
 engine where the node's is read — a version-11 Codex with the shared
 legal space's values (legal-collections-nemotron.md)."""
@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app import louise
+from app.node import node_create
 from app.hold import codex as cx, collection as col
 
 RECIPE = Path(__file__).resolve().parent.parent / "docs" / "notes" / "legi-recipe.toml"
@@ -56,7 +56,7 @@ DUMMY_ENGINE = {"name": "localai/llama-cpp", "build": "3f8af15a", "image": "sha2
 
 
 def _recipe() -> dict:
-    r = louise._recipe(str(RECIPE))
+    r = node_create._recipe(str(RECIPE))
     r["space"]["encoder"]["engine"] = dict(DUMMY_ENGINE)
     r["space"]["tolerance"] = "0.999"          # what `new` writes after measuring it
     return r
@@ -91,7 +91,7 @@ def test_the_recipe_makes_a_version_11_codex_with_the_shared_space():
     assert sp["calibration"]["quorum"] == {"n": 16, "min_pass": 12}
     assert sp["encoder"]["weights"] == "sha256:4674136052a25acb2e9aeaf6f6deaeefe9a5504224f696fba56aacd404c38bce"
     assert sp["encoder"]["engine"]["build"] == "3f8af15a"
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert d["layers"] == [chunking_legal.SHARED_LAYER], "the shared legal layer, byte for byte"
     assert d["profile"]["validity"] == {"from": "extra.version_from", "kind": "versions-per-work",
                                         "work": "extra.work_key"}

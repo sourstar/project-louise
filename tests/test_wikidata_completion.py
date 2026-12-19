@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import fetch_identity
+from app.store import fetch_identity
 from app.hold import update
 from app.plugins.wikidata import completion
 
@@ -168,7 +168,7 @@ def test_the_pass_mends_a_dump_off_its_md5_by_its_bad_block_never_fetching_it_wh
     import dataclasses
     import threading
 
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire.spec import Endpoint, Transport
     from app.acquire.specs import WIKIDATA_SPEC

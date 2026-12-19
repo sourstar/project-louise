@@ -41,7 +41,7 @@ class Mutability(str, Enum):
                  paragraph shifts every boundary after it and re-embeds a
                  whole document for a typo. Content-defined chunking cuts on
                  the content itself, so an edit disturbs only its own
-                 neighbourhood (app/chunking.py::chunk_cdc).
+                 neighbourhood (app/format/chunking.py::chunk_cdc).
 
     A source that is mostly-immutable-but-occasionally-revised belongs in
     IMMUTABLE: this switch is about the COST of re-chunking, not about the
@@ -167,7 +167,7 @@ class DocRef:
     #: `extra["reason"]` (09 §9.4: `retracted`, `withdrawn` or `pruned`). It travels
     #: with an `error` too, the marker every stage's `error IS NULL` gate
     #: already keeps out; `deleted` is what tells discovery the document
-    #: must also leave every index it is in (app/unindexable.py), which an
+    #: must also leave every index it is in (app/engines/unindexable.py), which an
     #: ordinary error does not ask for.
     deleted: bool = False
     #: THE CURSOR'S WORD (app/rage/scan.py): this ref's container changed by
@@ -254,10 +254,10 @@ class Issue:
     record: it never reaches a record line, `content_hash`, `origin_hash`
     or a chunk, so reporting one more or one fewer moves no byte any peer
     holds and bumps no PARSER_VERSION. Whoever runs the parse records it in
-    the collection's local state (app/issues.py), keyed (uid, code).
+    the collection's local state (app/store/issues.py), keyed (uid, code).
 
     `code` is one the plugin declares in its `ISSUES` (or a platform code,
-    app/issues.py `PLATFORM`); `detail` says which file, element or value,
+    app/store/issues.py `PLATFORM`); `detail` says which file, element or value,
     in plain words."""
     code: str
     detail: str = ""
@@ -327,7 +327,7 @@ class DiscoverState:       # not frozen: received/committed advance during the s
     #: the scan's stop (an event: SIGTERM, the node's mode, the collection's
     #: removal), or None. A source whose discover runs long work of its own
     #: (wikidata's pack pass) ends it at its unit when this is set, and the
-    #: node profile's pause in that work waits on it (app/cpu_limit.py)
+    #: node profile's pause in that work waits on it (app/store/cpu_limit.py)
     stop: Any = None
     #: `say("at lang=fr/2010, 412,000 units walked")`: one line into the
     #: collection's own log, saying where the scan is. For a source whose
@@ -435,7 +435,7 @@ class CorpusSource(Protocol):
     chunking_profile: str
     mutability: Mutability
     #: 06 §6.1 (amended 2026-10-30): each origin form read and its template
-    #: (app/backend.py — tuple[backend.OriginForm, ...]); refused when missing
+    #: (app/engines/backend.py — tuple[backend.OriginForm, ...]); refused when missing
     #: (tests/test_backend_templates.py)
     backend: tuple
     native_id_order: NativeIdOrder
@@ -475,7 +475,7 @@ class CorpusSource(Protocol):
     def relations(self, doc: CanonicalDoc) -> Iterator[Edge]: ...
 
     # Optional, for a collection whose profile declares a validity axis
-    # (app/validity.py; 05 §5.1): what THIS version states ends ANOTHER
+    # (app/engines/validity.py; 05 §5.1): what THIS version states ends ANOTHER
     # Work's validity — `(key, day)` pairs, the Work by one of its canonical
     # ids (05 §5.2) and the ISO day it is no longer in force from. Read at
     # the rdf stage and applied by key, in either order of arrival (06 §6.1;
@@ -488,15 +488,15 @@ class CorpusSource(Protocol):
 
     # Optional: the ids this unit was held under before (a form or a day its
     # id derives from moved): discovery retires those rows at this locator,
-    # out of every index, tombstoned (app/discovery.py `_apply_batch`).
+    # out of every index, tombstoned (app/engines/discovery.py `_apply_batch`).
     def superseded_ids(self, ref: DocRef) -> list[str]: ...
 
     # Optional: the bytes a parse of this row reads where `size` misleads (a
-    # zip's members unpacked): the parse pool's admission (app/plugin_io.py).
+    # zip's members unpacked): the parse pool's admission (app/engines/plugin_io.py).
     def parse_size(self, row) -> int | None: ...
 
     # Optional: the validity base holds originals, so a held amendment ends
-    # the text it replaced (05 §5.1 chain rule 2; app/validity.py).
+    # the text it replaced (05 §5.1 chain rule 2; app/engines/validity.py).
     VALIDITY_ENDS_AT_AMENDMENT: bool
 
 

@@ -11,8 +11,10 @@ never fix a single one because the next scan re-applied the error.
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, discovery, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, discovery, spaces
+from app.store import config, db
+from app.surfaces import web
+from app.surfaces.api import app
 from app.plugins.base import DiscoverState
 from app.plugins.gutenberg.source import GutenbergSource
 

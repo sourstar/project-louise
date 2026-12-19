@@ -154,7 +154,7 @@ def sample(out: Path, *, entities: int, families: tuple[str, ...], seed: int,
     """Up to entities/len(families) records a family, from parts chosen at
     random, each with its chunks as the space would embed them."""
     if iter_records is None or cut is None or shard is None:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         from app.hold import collection as col, land
         from app.pack import records as pack_records
         root = collections_mod.louise_root() / "collections"
@@ -218,7 +218,8 @@ def sample_table(out: Path, *, collection: str, langs: tuple[str, ...], docs: in
     import numpy as np
     c = None
     if tables is None or titles is None:
-        from app import collections as collections_mod, embeddings, vector_parts
+        from app.engines import collections as collections_mod, embeddings
+        from app.store import vector_parts
         c = collections_mod.by_name(collection)
         if c is None:
             raise SystemExit(f"no {collection} collection here")
@@ -281,7 +282,7 @@ def leaks(query: str, label: str) -> bool:
 def queries(out: Path, *, n: int, seed: int, chat: Callable[[str], str] | None = None,
             prompt: str = "wikidata") -> dict:
     if chat is None:
-        from app import llm
+        from app.engines import llm
         chat = lambda prompt: llm.chat([{"role": "user", "content": prompt}],   # noqa: E731
                                        temperature=0.0, max_tokens=60)
     corpus = _jsonl(out / "corpus.jsonl")
@@ -314,7 +315,7 @@ def queries(out: Path, *, n: int, seed: int, chat: Callable[[str], str] | None =
 
 
 def _recipe(encoder: str):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.by_name(ENCODERS[encoder])
     if c is None:
         raise SystemExit(f"no {ENCODERS[encoder]} collection here: its recipe embeds the {encoder} side")
@@ -378,7 +379,7 @@ def encoder_fn(encoder: str, encode: Callable | None = None):
     import contextlib
     lease = contextlib.nullcontext()
     if encode is None:
-        from app import embeddings, encoder_use
+        from app.engines import embeddings, encoder_use
         recipe = _recipe(encoder)
         # LEASED while it embeds (München, 2026-11-02, 2d2cf21): the worker's
         # sweep unloads every vega- model no held collection names unless a
@@ -590,7 +591,7 @@ def _query_encoder(encoder: str):
     (`_recipe`, the production client, the encoder leased); a cut encoder's
     as its source's, cut the same way."""
     def encode(texts: list[str]) -> list[list[float]]:
-        from app import embeddings, encoder_use
+        from app.engines import embeddings, encoder_use
         recipe = _recipe(encoder)
         with encoder_use.held(recipe, holder=encoder_use.holder(f"pipeline {encoder}"), query=True):
             got = embeddings.embed_calibration(recipe, texts, query=True, asked=False)
@@ -701,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "embed":
         got = embed(a.out, a.encoder)
     elif a.cmd == "rerank":
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         from tools.encoder_bakeoff import pe_reranker
         from tools.measure import pipeline_eval as pe
         c = collections_mod.by_name(a.collection)

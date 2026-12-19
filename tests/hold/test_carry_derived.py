@@ -14,8 +14,9 @@ import os
 import numpy as np
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
 from app.hold import carry as carry_mod
 from app.hold import cpu_reference as cpu_ref
 from app.plugins.wikipedia import archive
@@ -42,7 +43,7 @@ def pair(isolated_config, data_dir, config_dir, monkeypatch):
     """wikipedia at parser 6, scanned and built, with a CPU reference kept;
     `wikipedia.next` the same recipe at parser 5 — a re-creation that moves
     the parser alone (`--rebuilt`), created and empty."""
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
     root, corpus, w6, _snap = build(data_dir, config_dir)
     _r, w5 = wiki_runs.node_collection(data_dir, config_dir, "wikipedia.next", parser=5, shard_records=4,

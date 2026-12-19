@@ -50,7 +50,7 @@ A Codex already written keeps its version and its id (09 §9.3).
 
 ONE entry point builds the encoder's input for a chunk from its layer's
 form — `embeddings.embed_chunks(collection, chunks)` — and the low-level
-client is private to `app/embeddings.py`; a guard test fails on any other
+client is private to `app/engines/embeddings.py`; a guard test fails on any other
 caller (as tests/test_invariant_guards.py does for torch). Probes, checks,
 the gate and calibration go through it too, so they measure what the
 pipeline would write. A chunk of a pair layer carries its two fields

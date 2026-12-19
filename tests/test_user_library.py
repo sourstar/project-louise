@@ -10,7 +10,11 @@ from html.parser import HTMLParser
 
 import pytest
 
-from app import collections as collections_mod, db, users, web
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import users
+from app.surfaces import web
+from app.node import collection_card
 
 from tests.test_library_card_eta import _render, _seed
 from tests.test_users import client  # noqa: F401 — the fixture
@@ -56,8 +60,8 @@ def shelf(isolated_config):
     c = collections_mod.default_collection()
     con = db.connect(c)
     _seed(con, [(1, 1, 1, 1, None)] * 3 + [(1, 1, 0, 0, None)] * 7)
-    web.invalidate_counts()
-    return web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    return collection_card._collection_shelf(c, {}, "running")
 
 
 def test_a_logged_in_user_gets_the_cards_and_the_tab(client, shelf):  # noqa: F811

@@ -12,8 +12,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, config, embeddings, llm, \
-    retrieval, translate
+from app.engines import collections as collections_mod, embeddings, llm, translate
+from app.store import config
+from app.ask import retrieval
 from app.rage import dispatch
 from app.rage.dispatch import Level
 
@@ -48,11 +49,11 @@ def posts(monkeypatch):
 
     import httpx
 
-    from app import httpc
+    from app.engines import httpc
     monkeypatch.setattr(httpx, "post", post)
     # the embedding and rerank clients go through the pooled client now, which
     # exists so that one TLS context and one connection serve every request
-    # (app/httpc.py); the header they carry is what this file is about
+    # (app/engines/httpc.py); the header they carry is what this file is about
     monkeypatch.setattr(httpc, "post", post)
     return seen
 
@@ -208,7 +209,7 @@ def test_every_chat_request_to_localai_carries_a_keep_of_zero(chat_server, monke
     """An answer, a streamed answer, a round with tools and the warm: each
     carries `metadata.keep_context_ms = "0"`, so a chat model loaded with
     `context_on_demand` frees its context when the answer is complete."""
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(config, "CHAT_API", "openai")
     monkeypatch.setattr(config, "CHAT_MODEL", "qwen3")
     monkeypatch.setattr(config, "CHAT_URL", "http://localai:8080")
@@ -218,7 +219,7 @@ def test_every_chat_request_to_localai_carries_a_keep_of_zero(chat_server, monke
     chat_server["answer"] = {"choices": [{"message": {"content": "Ahab."}}]}
     assert llm.chat([{"role": "user", "content": "who?"}]) == "Ahab."
     assert chat_server["body"]["metadata"] == KEEP_0
-    assert asked == ["http://localai:8080"], "the runner, as app/model_load.py names it"
+    assert asked == ["http://localai:8080"], "the runner, as app/engines/model_load.py names it"
     llm.chat_tools([{"role": "user", "content": "who?"}], [{"type": "function", "function": {"name": "f"}}])
     assert chat_server["body"]["metadata"] == KEEP_0 and chat_server["body"]["tools"]
     chat_server["lines"] = ['data: {"choices": [{"delta": {"content": "Ahab."}}]}', "data: [DONE]"]
@@ -233,7 +234,7 @@ def test_the_warm_of_the_chat_model_carries_it_too(monkeypatch, isolated_config)
     """The keeper preloads the chat model through this warm, and nothing
     follows it: without a keep the model would hold its context from its load
     to the first question."""
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(config, "CHAT_API", "openai")
     monkeypatch.setattr(config, "CHAT_MODEL", "qwen3")
     monkeypatch.setattr(config, "CHAT_URL", "http://localai:8080")
@@ -258,7 +259,7 @@ def test_a_runner_that_is_not_localai_is_sent_what_it_always_was(chat_server, mo
     """Another OpenAI-style service is sent nothing it did not ask for (a
     strict one refuses a `metadata` it has no use for); one that cannot be
     asked what it is, neither."""
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(config, "CHAT_API", "openai")
     monkeypatch.setattr(config, "CHAT_MODEL", "qwen3")
     monkeypatch.setattr(model_load, "speaks_localai", lambda server: localai)
@@ -271,7 +272,7 @@ def test_a_runner_that_is_not_localai_is_sent_what_it_always_was(chat_server, mo
 
 
 def test_ollama_has_its_own_keep_alive_and_no_metadata(chat_server, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(config, "CHAT_API", "ollama")
     monkeypatch.setattr(model_load, "speaks_localai", lambda server: pytest.fail("not asked"))
     chat_server["answer"] = {"message": {"content": "Ahab."}}

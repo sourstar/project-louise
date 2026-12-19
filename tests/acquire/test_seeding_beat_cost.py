@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import db
+from app.store import db
 from app.acquire import seeding
 
 

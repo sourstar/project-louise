@@ -1,4 +1,4 @@
-"""The catalog index (app/catalog.py): title, authors and subjects in
+"""The catalog index (app/store/catalog.py): title, authors and subjects in
 tantivy, ranked top-k, so a search's catalog leg no longer costs what its
 matches cost. The SQLite FTS5 catalog it replaces scored every match: on
 pubmed's 40M records "cancer" took 57.3 s (2026-09-18)."""
@@ -6,7 +6,10 @@ import json
 
 import pytest
 
-from app import catalog, collections as collections_mod, db, fts, retrieval, worker
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod
+from app.ask import retrieval
+from app.node import worker
 
 ROWS = [  # uid n, lang, title, authors, subjects
     (1, "en", "Moby Dick; Or, The Whale", "Melville, Herman", "Whaling -- Fiction"),
@@ -115,7 +118,7 @@ def test_the_rdf_stage_writes_it_before_the_marks_and_defers_when_it_cannot(
         isolated_config, corpus_dir, monkeypatch):
     c = collections_mod.default_collection()
     con = db.connect(c)
-    from app import discovery
+    from app.engines import discovery
     discovery.sync_collection(con, c)
     row = con.execute("SELECT * FROM documents WHERE rdf_done=0 LIMIT 1").fetchone()
     calls = []
@@ -206,7 +209,8 @@ def test_a_forgotten_collection_s_writer_is_let_go_and_a_new_one_at_the_same_pat
 
 
 def test_the_worker_s_forget_releases_the_collection_s_catalog(monkeypatch, tmp_path):
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
     released = []
     monkeypatch.setattr(catalog, "release_under", lambda d: released.append(d) or 1)
     monkeypatch.setattr(collections_mod, "louise_root", lambda: tmp_path)
@@ -241,7 +245,7 @@ def test_a_catalogue_leg_that_cannot_answer_says_why_and_is_named_withheld(col, 
     said = [line for line in capsys.readouterr().out.splitlines() if "warn:catalog" in line]
     assert len(said) == 1 and f"[{c.name} warn:catalog]" in said[0], "once, naming the collection"
 
-    from app import language_plan
+    from app.ask import language_plan
     plan = language_plan.plan("Moby", [c], False)
     out = retrieval._search_one_collection(con, c, "Moby", 5, "hybrid", False, set(), plan)
     assert out["catalog_leg"] == why
@@ -257,7 +261,7 @@ def test_a_text_index_that_cannot_be_opened_names_the_lock_not_the_schema(col, m
     healthy one. And the catalogue leg's per-record lookup let it escape:
     the whole search failed instead of the leg being named withheld."""
     c, con = col
-    from app import fts as fts_mod
+    from app.store import fts as fts_mod
 
     def locked(*a, **k):
         raise ValueError('Failed to acquire Lockfile: IoError(Os { code: 30, kind: '
@@ -272,7 +276,7 @@ def test_a_text_index_that_cannot_be_opened_names_the_lock_not_the_schema(col, m
     monkeypatch.setattr(fts_mod, "book_chunks", lambda *a, **k: locked())
     monkeypatch.setattr(fts_mod, "search", lambda *a, **k: [])        # the text leg: empty, as it is
     monkeypatch.setattr(fts_mod, "existing_groups", lambda c: ["en", "de"])   # indexes on disk
-    from app import language_plan
+    from app.ask import language_plan
     plan = language_plan.plan("Moby", [c], False)
     out = retrieval._search_one_collection(con, c, "Moby", 5, "hybrid", False, set(), plan)
     assert "could not be carried by their text" in out["catalog_leg"]
@@ -286,7 +290,7 @@ def test_a_fresh_start_survives_a_file_written_during_the_removal(col, monkeypat
     the next fresh start."""
     import shutil
     from pathlib import Path
-    from app import fts
+    from app.store import fts
     c, con = col
     catalog.backfill(con, c, budget_s=60)
     real = shutil.rmtree

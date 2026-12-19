@@ -1,13 +1,13 @@
 """tools/measure/parse_peak.py — one document's parse, kind by kind, its
 peak memory measured (2026-11-20: EUR-Lex5's 32018R0688 el held 11.16 GB,
 87x its 128 MB, against the 26x measured on one act's chunks alone)."""
-from app import db
+from app.store import db
 from tools.measure import parse_peak
 
 
 def test_each_kind_says_what_it_held_and_made(isolated_config):
-    from app import collections as collections_mod
-    from app import discovery
+    from app.engines import collections as collections_mod
+    from app.engines import discovery
     c = collections_mod.by_name("gutenberg")
     con = db.connect(c)
     discovery.sync_collection(con, c)

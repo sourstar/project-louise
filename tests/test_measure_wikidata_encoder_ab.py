@@ -165,7 +165,7 @@ def test_bge_as_good_keeps_jina_and_the_two_jinas_are_compared(tmp_path):
 # ---- harrier and sample-table (operator, 2026-11-02) ---------------------------
 
 def test_harrier_is_the_base_recipe_with_its_model_and_retrieval_prompt(monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     base = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega", model="vega-bge-m3",
                                        dtype="f16", ctx=8191, dim=1024, cut="tokens")
     monkeypatch.setattr(collections_mod, "by_name", lambda name: object())
@@ -177,7 +177,7 @@ def test_harrier_is_the_base_recipe_with_its_model_and_retrieval_prompt(monkeypa
 
 
 def test_embedding_leases_the_encoder_for_the_whole_run(tmp_path, monkeypatch):
-    from app import embeddings, encoder_use
+    from app.engines import embeddings, encoder_use
     (tmp_path / "corpus.jsonl").write_text(json.dumps({"uid": "u0", "family": "en", "label": "",
                                                        "chunks": ["a", "b"]}) + "\n")
     (tmp_path / "queries.jsonl").write_text(json.dumps({"uid": "u0", "family": "en", "lang": "en",
@@ -288,8 +288,8 @@ def _plans(out, translations):
 
 
 def test_the_sample_runs_through_the_whole_search_stage_by_stage(tmp_path, monkeypatch):
-    from app import collections as collections_mod
-    from app import retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     monkeypatch.setattr(retrieval, "_warm_reranker", lambda recipe: None)
     monkeypatch.setattr(retrieval, "fit_to_window", lambda texts, recipe: texts)
     out = _rerank_set(tmp_path)
@@ -335,7 +335,7 @@ def test_wikidata_records_need_their_language_said(tmp_path):
 # ---- nemotron (operator, 2026-11-02: "Do the same exercise of harrier with Nemotron 1b") ----
 
 def test_nemotron_is_the_base_recipe_with_its_model_and_query_prefix(monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     base = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega", model="vega-bge-m3",
                                        dtype="f16", ctx=1024, dim=1024, cut="tokens")
     monkeypatch.setattr(collections_mod, "by_name", lambda name: object())
@@ -348,7 +348,7 @@ def test_nemotron_is_the_base_recipe_with_its_model_and_query_prefix(monkeypatch
 
 
 def test_nemotron_documents_carry_the_passage_prefix_and_queries_the_recipes(tmp_path, monkeypatch):
-    from app import embeddings, encoder_use
+    from app.engines import embeddings, encoder_use
     (tmp_path / "corpus.jsonl").write_text(json.dumps({"uid": "u0", "family": "en", "label": "",
                                                        "chunks": ["a", "b"]}) + "\n")
     (tmp_path / "queries.jsonl").write_text(json.dumps({"uid": "u0", "family": "en", "lang": "en",
@@ -447,7 +447,7 @@ def test_nemotron_up_is_the_same_model_on_the_candidate_engine(monkeypatch, tmp_
     """The operator, 2026-11-02: "build the new engine and test Nemotron with
     that" — the same weights and prefixes, the candidate engine's model name;
     its 1,024 cut is made from its own vectors, never the live engine's."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     base = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega", model="vega-bge-m3",
                                        dtype="f16", ctx=1024, dim=1024, cut="tokens")
     monkeypatch.setattr(collections_mod, "by_name", lambda name: object())

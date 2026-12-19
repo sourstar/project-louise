@@ -4,7 +4,7 @@ the MCP server answers JSON-RPC at /api/ask/mcp."""
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api
+from app.surfaces import api
 from app.ask import results
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 
@@ -67,7 +67,7 @@ def test_chat_route_answers_the_loop_s_object_and_a_refusal_carries_the_exit(cli
     assert r.status_code == 200 and r.json()["answer"] == "Ahab."
     assert seen == {"question": "who?", "collections": ["gutenberg"], "history": [{"role": "user", "content": "hi"}],
                     "answer_lang": "it", "speed": False, "default_lang": None}, "the reader's language reaches the loop"
-    # the reader's Speed reaches the loop: no older-language reader (app/historical.py)
+    # the reader's Speed reaches the loop: no older-language reader (app/ask/historical.py)
     seen.clear()
     assert client.post("/api/ask/chat", json={"question": "who?", "speed": True}).status_code == 200
     assert seen["speed"] is True

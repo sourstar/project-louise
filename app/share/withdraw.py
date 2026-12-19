@@ -151,7 +151,7 @@ def withdrawn(root: Path, name: str, codex) -> dict[str, frozenset[str]]:
     """bundle id -> the keys whose held withdraw attestations name it (09
     §9.8; cached with the attestations). Whose word counts is `by_producer`'s
     question: only the bundle's producer withdraws it."""
-    from app import copy_state
+    from app.hold import copy_state
     out: dict[str, set[str]] = {}
     if not getattr(codex, "collection_id", None):
         return {}
@@ -194,8 +194,10 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
     decide whether it is asked for. Cheap when nothing is withdrawn: one
     cached read of the attestations.
 
-    THE DOCUMENTS WHOSE VECTORS GO ARE NOT EMBEDDED ANY MORE (2026-11-07):
-    after the delete, `embed_marks.mark_dropped` clears their `embed_done`
+    THE DOCUMENTS WHOSE VECTORS GO ARE NOT EMBEDDED ANY MORE (2026-11-07;
+    through the one door since 2026-12-18, app/engines/vector_removal.py): their
+    `embed_done` is cleared and the rows' provenance removed, then the rows
+    go, then the table is asked what is left
     — version 0 where the table holds no row of theirs, kept where some
     remain (`collection`, the local collection whose table is asked; None:
     `records.local_collection`). Marked done they would never be embedded
@@ -204,9 +206,9 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
     rendezvous gives this node) the worker embeds them again; under
     `on-demand` what a search needs; under `off` they wait, counted as
     waiting, not as done — and another producer's bundle may bring them
-    back. The marks are written before the directory and the coverage row
-    go, so a stop between the delete and the marks repeats the whole drop at
-    the next beat: the delete finds nothing, the marks are written."""
+    back. All of it is done before the directory and the coverage row
+    go, so a stop anywhere repeats the whole drop at the next beat: what was
+    done is found done, the rest is written."""
     root = Path(root)
     out = {"dropped": 0, "vectors": 0, "not_the_producer": 0, "documents_reset": 0}
     ids = withdrawn(root, name, codex)
@@ -253,23 +255,19 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
             if orphan:
                 chunk_ids = _chunk_ids(d, orphan)
                 if chunk_ids:
-                    delete_chunks(chunk_ids)
-                    out["vectors"] += len(chunk_ids)
-                    # AFTER the delete, before the directory goes (above)
-                    from app import embed_marks
+                    # the rows and what the manifest says of them, through the
+                    # one door (app/engines/vector_removal.py, 2026-12-18): not done
+                    # FIRST, the rows by the deleter this was handed, then the
+                    # table asked what is left — before the directory goes
+                    from app.engines import vector_removal
                     if collection is None:
                         from app.hold import records as rec
                         collection = rec.local_collection(root, name, codex)
-                    got = embed_marks.mark_dropped(
-                        con, collection, {c.rsplit(":", 2)[0] for c in chunk_ids},
+                    got = vector_removal.remove(
+                        con, collection, chunk_ids=chunk_ids, delete=delete_chunks,
                         log=(lambda m: log(f"[{name}] withdraw: {m}")) if log else None)
+                    out["vectors"] += len(chunk_ids)
                     out["documents_reset"] += got["reset"]
-                    # and who made the rows (2026-12-18): left, the withdrawn
-                    # bundle stayed credited with vectors that are gone
-                    for i in range(0, len(chunk_ids), 500):
-                        part = chunk_ids[i:i + 500]
-                        con.execute(f"DELETE FROM chunk_verification WHERE chunk_id IN "
-                                    f"({','.join('?' * len(part))})", part)
         shutil.rmtree(d, ignore_errors=True)
         con.execute("DELETE FROM coverage WHERE bundle_id=?", (bid,))
         out["dropped"] += 1

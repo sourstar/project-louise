@@ -9,8 +9,8 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import collections as collections_mod
-from app import retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from tests.test_rerank_per_collection import JINA, _col, _hits, _server, _stub_pipeline
 
 
@@ -106,7 +106,7 @@ def test_of_the_lists_waiting_for_a_reranker_the_longest_after_work_goes_first(m
 def test_a_cancelled_search_ends_its_waiting_reranks_and_says_so(monkeypatch):
     import pytest
 
-    from app import cancel
+    from app.ask import cancel
     bge = collections_mod.RerankRecipe(url="http://ai/v1/rerank", api="jina", model="bge")
     monkeypatch.setattr(collections_mod, "reranker_for", lambda c: bge)
     token, called = cancel.Token(), []

@@ -10,7 +10,8 @@ before. The worker would have admitted the collection on that statement
 same, re-checking the statement's sixteen texts on this load; `--remeasure`
 gates it again when that is what is wanted."""
 
-from app import collections as collections_mod, louise, run_check
+from app.engines import collections as collections_mod, run_check
+from app.surfaces import louise
 from app.hold import collection as col, runs as hold_runs
 from tests.hold.conftest import KEY, NOW, PLATFORM
 from tests.hold.test_template import recipe as a_recipe

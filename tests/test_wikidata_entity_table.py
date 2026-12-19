@@ -20,7 +20,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import derived
+from app.store import derived
 from app.plugins.wikidata import entities, pack
 
 
@@ -28,7 +28,7 @@ from app.plugins.wikidata import entities, pack
 def chunks(tmp_path, monkeypatch):
     """A pack of `n` entities in chunk files of `per`, in a dump order that
     is not id order, as `pack.build` writes their `native_id` and `index`."""
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     entities.reset()
 
     def make(n: int, per: int = 10_000, ids=None, hint: bool = True) -> Path:

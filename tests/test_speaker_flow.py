@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import speaker, speaker_enrol, speaker_texts, web
-from app.api import app
+from app.ask import speaker, speaker_enrol, speaker_texts
+from app.surfaces import web
+from app.surfaces.api import app
 from tests import browser_support
 
 LANGS = [code for code, *_ in web.RESULT_LANGUAGES]
@@ -62,9 +63,9 @@ def test_the_flow_in_a_browser(isolated_config, tmp_path, monkeypatch):
     (tmp_path / "ask.html").write_text(page, encoding="utf-8")
     # the page's own stylesheet: a `display` in it once beat [hidden]
     (tmp_path / "admin.css").write_text(
-        (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8"), encoding="utf-8")
+        (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / "voiceprint.js").write_text(
-        (Path(web.__file__).parent / "static" / "voiceprint.js").read_text(encoding="utf-8"), encoding="utf-8")
+        (Path(web.__file__).parents[1] / "static" / "voiceprint.js").read_text(encoding="utf-8"), encoding="utf-8")
     run = subprocess.run([browser_support.NODE, str(SCRIPT), str(tmp_path)], capture_output=True,
                          text=True, timeout=300, env=browser_support.env())
     report = run.stdout + run.stderr

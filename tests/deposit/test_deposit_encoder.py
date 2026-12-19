@@ -12,7 +12,9 @@ import tomllib
 
 import pytest
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.node import node_create
 from app.hold import collection as col, deposit
 from app.hold.codex import CodexError
 from tests.deposit.test_deposit_identity import ENCODER_URL, TEXT_SPACE, make, node  # noqa: F401
@@ -42,7 +44,7 @@ def first_on(node, name, url, embed_model):
 def test_a_vega_deposit_collection_names_api_and_both_models(node):
     platform(node, VEGA)
     first = first_on(node, "alice", LOCALAI, "vega-granite")
-    codex, held = louise.create_deposit(node, "bob", platform_image=PLATFORM,
+    codex, held = node_create.create_deposit(node, "bob", platform_image=PLATFORM,
                                         space_from=first.collection_id)
     assert held == deposit.held_file(node, "bob")
     assert encoder_block(node, "bob") == {"url": LOCALAI, "api": "vega",
@@ -62,11 +64,11 @@ def test_the_first_vega_deposit_calibrates_with_vega_and_the_model(node, monkeyp
         json.dumps(TEXT_SPACE), encoding="utf-8")
     platform(node, VEGA + 'space = "deposit-space.json"\n')
     asked = []
-    monkeypatch.setattr(louise, "_embed_for_recipe",
+    monkeypatch.setattr(node_create, "_embed_for_recipe",
                         lambda space, url, model=None, **kw:
                         asked.append((url, model, kw.get("api"))) or fake_embed)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a: KEY)
-    louise.create_deposit(node, "alice", platform_image=PLATFORM)
+    node_create.create_deposit(node, "alice", platform_image=PLATFORM)
     assert asked == [(LOCALAI, "vega-granite", "vega")]
     assert encoder_block(node, "alice")["api"] == "vega"
 
@@ -75,7 +77,7 @@ def test_a_url_naming_no_model_without_keys_is_refused_before_anything_exists(no
     platform(node, '[deposit]\nencoder = "%s"\n' % LOCALAI)
     first = first_on(node, "alice", ENCODER_URL, None)
     with pytest.raises(CodexError, match="names no model"):
-        louise.create_deposit(node, "bob", platform_image=PLATFORM,
+        node_create.create_deposit(node, "bob", platform_image=PLATFORM,
                               space_from=first.collection_id)
     assert not (node / "bob").exists() and not deposit.held_file(node, "bob").exists()
     assert [n for n, _ in col.list_named(node)] == ["alice"]
@@ -91,7 +93,7 @@ def test_write_held_file_never_names_the_label_as_a_model(node):
 def test_the_model_container_url_path_is_unchanged(node):
     platform(node, '[deposit]\nencoder = "%s"\n' % ENCODER_URL)
     first = make(node, "alice")
-    louise.create_deposit(node, "bob", platform_image=PLATFORM,
+    node_create.create_deposit(node, "bob", platform_image=PLATFORM,
                           space_from=first.collection_id)
     model = ENCODER_URL.rsplit("/", 1)[1]
     assert encoder_block(node, "bob") == {"url": ENCODER_URL, "api": "openai",
@@ -130,18 +132,18 @@ def test_the_first_deposit_collection_finds_its_space_by_the_served_weights(node
     held Codex whose weights the deposit encoder's STATED RUN loads — nothing
     re-embedded, nothing asked. A model whose run loads other weights finds
     none, and the refusal stands."""
-    from app import encoder_resolve
+    from app.engines import encoder_resolve
     platform(node, VEGA)
     elsewhere = first_on(node, "alice", ENCODER_URL, None)     # another endpoint: not space_source's
     served = {"vega-granite": "sha256:" + "0e" * 32}
     monkeypatch.setattr(encoder_resolve, "served_weights",
                         lambda url, api, model, **kw:
                         served.get(model) if (url, api) == (LOCALAI, "vega") else None)
-    monkeypatch.setattr(louise, "_embed_for_recipe",
+    monkeypatch.setattr(node_create, "_embed_for_recipe",
                         lambda *a, **k: pytest.fail("the space is copied, never re-embedded"))
     with pytest.raises(deposit.DepositError, match="no space to create"):
-        louise.create_deposit(node, "carol", platform_image=PLATFORM)
+        node_create.create_deposit(node, "carol", platform_image=PLATFORM)
     served["vega-granite"] = elsewhere.space.encoder.weights
-    codex, _ = louise.create_deposit(node, "bob", platform_image=PLATFORM)
+    codex, _ = node_create.create_deposit(node, "bob", platform_image=PLATFORM)
     assert codex.space_id == elsewhere.space_id and codex.collection_id != elsewhere.collection_id
     assert codex.space.calibration.vectors == elsewhere.space.calibration.vectors

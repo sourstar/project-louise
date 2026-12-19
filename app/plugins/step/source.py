@@ -58,9 +58,9 @@ import json
 import re
 from pathlib import Path
 
-from app import chunking
+from app.format import chunking
 from app.hold.codex import canonical_json
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
 from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc,
@@ -178,7 +178,7 @@ class StepSource:
     ISSUES: dict[str, str] = {}
     EXTRA_KEYS = EXTRA_KEYS
     #: her class is the STRICTER of her source's and her model's
-    #: (app/licensing.py `stricter`), stated in her Codex at create; the
+    #: (app/engines/licensing.py `stricter`), stated in her Codex at create; the
     #: plugin's own default is the most open, and create raises it
     license_class = LicenseClass.GREEN
     corpus_provider = "the step-sister's method"

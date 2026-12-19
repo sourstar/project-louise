@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import backend
+from app.engines import backend
 from app.share import contribute, possession
 from app.share import coverage as cov
 

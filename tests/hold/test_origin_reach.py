@@ -24,8 +24,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery, louise, plugin_io
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery, plugin_io
+from app.surfaces import louise
 from app.hold import check as chk
 from app.hold import origin_run
 from app.hold import records as rec
@@ -94,7 +96,7 @@ def build(data_dir: Path, config_dir: Path, *, props_padding: int = 0):
 
 @pytest.fixture
 def wiki(isolated_config, data_dir, config_dir, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
     return build(data_dir, config_dir)
 
@@ -235,7 +237,7 @@ def test_a_check_that_reached_no_dump_layer_record_says_so(isolated_config, data
     compared in part; when an archive unit comes first, the check passes on
     the archive's records — and SAYS that no dump-layer record was compared,
     and why, never silently."""
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
     root, corpus, codex, snap = build(data_dir, config_dir, props_padding=4000)
     f = _files(corpus)

@@ -1,4 +1,4 @@
-"""The GPU probe (app/gpu_probe.py) against a fake /proc, /sys and /dev/dri.
+"""The GPU probe (app/engines/gpu_probe.py) against a fake /proc, /sys and /dev/dri.
 
 The fdinfo texts and command lines are the node's own, read on 2026-09-18
 (kernel 6.18, xe, Arc Pro B70); the ioctl is the xe uAPI's, faked at the
@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from app import gpu
-from app import gpu_probe as gp
+from app.engines import gpu
+from app.engines import gpu_probe as gp
 
 PDEV = "0000:03:00.0"
 QWEN_ID = "87f3fbd3e86a3e7f566abd0c5da0218aff5ddd1382b93c03a" + "0" * 15
@@ -475,7 +475,7 @@ def test_a_python_server_that_names_its_weights_is_labelled_by_them(tmp_path):
     torch and OpenVINO servers through one launcher and a python process was
     labelled by its module (operator, 2026-09-19: "check what models are
     servers.launch")."""
-    from app import gpu_probe
+    from app.engines import gpu_probe
     madlad = ["/opt/venv-madlad/bin/python", "-m", "servers.launch", "madlad", "--weights",
               "/models/madlad/madlad400-3b-mt-bf16", "--device", "xpu", "--port", "10008"]
     rerank = ["/opt/venv-medcpt/bin/python", "-m", "servers.launch", "medcpt",
@@ -485,7 +485,7 @@ def test_a_python_server_that_names_its_weights_is_labelled_by_them(tmp_path):
     # a python process that names no weights keeps the label it had
     assert gpu_probe.label(["python3", "-m", "app.worker"], tmp_path) == "app.worker"
     # and `-m` is never read as a model for python: it is the module
-    assert gpu_probe.label(["python", "-m", "uvicorn", "app.api:app"], tmp_path) == "uvicorn"
+    assert gpu_probe.label(["python", "-m", "uvicorn", "app.surfaces.api:app"], tmp_path) == "uvicorn"
 
 
 # ---------------------------------------------------------------- host memory, split
@@ -519,7 +519,7 @@ def test_with_no_split_from_the_kernel_nothing_is_guessed(proc):
 def test_a_process_pid_in_its_own_namespace_is_read_for_the_resident_keeper(proc):
     """docs/notes/stt-on-igpu.md: LocalAI's `/system` gives a backend's pid
     as LocalAI's container numbers it; the probe sees the host's. `NSpid`'s
-    last field is the former — how app/resident.py tells on which card a
+    last field is the former — how app/engines/resident.py tells on which card a
     model is."""
     (proc / "9317" / "status").write_text(STATUS + "NSpid:\t9317\t4211\n")
     assert gp.ns_pid(proc / "9317") == 4211
@@ -551,7 +551,7 @@ def test_amdgpu_says_whether_the_card_is_part_of_the_processor(tmp_path):
     reads it): the Radeon 610M is integrated, a dedicated card is not."""
     import ctypes
     import struct
-    from app import gpu_memory
+    from app.engines import gpu_memory
     node = tmp_path / "renderD129"
     node.write_bytes(b"")
     asked = []
@@ -568,7 +568,7 @@ def test_amdgpu_says_whether_the_card_is_part_of_the_processor(tmp_path):
 
 
 def test_the_probe_tells_an_integrated_card_and_says_when_it_cannot(tmp_path, monkeypatch):
-    from app import gpu_memory
+    from app.engines import gpu_memory
     card = tmp_path / "card1"
     (card / "device" / "drm" / "renderD129").mkdir(parents=True)
     notes: list[str] = []
@@ -736,7 +736,7 @@ def test_a_refuser_that_becomes_readable_is_read_from_the_next_walk(proc, monkey
 
 
 def test_the_busy_sampler_opens_what_the_walk_leaves_it(proc, monkeypatch):
-    from app import gpu_busy
+    from app.engines import gpu_busy
     full = gpu_busy.drm_files(proc, gp.holder)
     gp.walk()
     opened = _opened(monkeypatch)
@@ -746,7 +746,7 @@ def test_the_busy_sampler_opens_what_the_walk_leaves_it(proc, monkeypatch):
 
 
 def test_the_busy_sampler_counts_the_walks_refusers_unread_as_before(proc, monkeypatch):
-    from app import gpu_busy
+    from app.engines import gpu_busy
     real = os.listdir
 
     def listdir(path):

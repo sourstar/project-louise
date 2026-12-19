@@ -149,7 +149,7 @@ def test_a_chunker_that_moves_boundaries_without_changing_the_count_is_CAUGHT(
     under the same ids, which is the drift nothing else notices.
     """
     root, snapshot, codex = checkable
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     real = layers_mod.chunks_for_document
 
     def shifted(collection, row, sections, title=None):     # the record's title: chunks_for_document's
@@ -172,7 +172,8 @@ def test_the_per_part_checks_run_in_processes_and_say_what_the_serial_run_says(
     """wikipedia-v8's records check took 46 min on one core (2026-10-28):
     roots, records and chunks go part by part to spawned processes, and the
     outcomes — a failing part included — are the serial run's, in order."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     root, snapshot, codex = checkable
     *rest, last = snapshot.shards                    # each check fails on the last part
     snapshot = replace(snapshot, shards=(*rest, replace(
@@ -199,7 +200,8 @@ def test_the_per_part_checks_run_in_processes_and_say_what_the_serial_run_says(
 
 
 def test_the_command_gives_the_per_part_checks_the_whole_quota(checkable, monkeypatch, capsys):
-    from app import config, louise
+    from app.store import config
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr(config, "BUILD_WHOLE_QUOTA", True)
     monkeypatch.setattr(config, "build_parse_processes", lambda: 1)
@@ -428,14 +430,14 @@ def test_an_inconclusive_check_does_not_fail_the_run(checkable):
 # ---- the command ---------------------------------------------------------
 
 def test_the_verb_is_in_the_tree():
-    from app import louise
+    from app.surfaces import louise
     a = louise.build_parser().parse_args(["hold", "check", "g", "--json"])
     assert a.fn is not None and a.json is True
 
 
 def test_the_command_runs_the_plan_and_exits_0(checkable, capsys, monkeypatch,
                                                tmp_path):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     assert louise.main(["hold", "check", "gutenberg", "--root", str(root),
@@ -447,7 +449,7 @@ def test_the_command_runs_the_plan_and_exits_0(checkable, capsys, monkeypatch,
 
 
 def test_the_command_exits_1_when_a_check_failed(checkable, capsys, monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     (root / "gutenberg" / "shard" / "LICENSE-TERMS").write_bytes(b"anything")
@@ -457,7 +459,7 @@ def test_the_command_exits_1_when_a_check_failed(checkable, capsys, monkeypatch)
 
 def test_the_command_writes_one_attestation_per_completed_check(
         checkable, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", codex.toolchain.platform_image)
@@ -477,7 +479,7 @@ def test_a_check_is_attested_as_it_ends_and_a_run_stopped_later_keeps_it(
     """2026-12-18: wikidata's roots and chunks PASSED on 12-16 and the run's
     3 h bound ended it during the next check; attestations were written only
     at the run's end, so none was, and the copy stayed in quarantine."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import check as chk
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
@@ -503,7 +505,7 @@ def test_an_attestation_names_the_image_that_ran_it(checkable, monkeypatch, caps
     """09 §9.8: `platform_image` is "the image the verifier ran". It was the
     Codex's, whatever ran — so on 2026-09-21 a new image's equivalence
     failure read as the collection failing its own toolchain (03 §3.4)."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     ran = "sha256:" + "2e" * 32
@@ -518,7 +520,7 @@ def test_an_attestation_names_the_image_that_ran_it(checkable, monkeypatch, caps
 
 
 def test_a_process_that_cannot_name_its_image_attests_nothing(checkable, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     monkeypatch.delenv("LOUISE_PLATFORM_IMAGE", raising=False)
@@ -534,7 +536,7 @@ def test_a_peer_with_no_key_still_checks(checkable, monkeypatch, capsys):
     """07 §7.8: "`NODE_KEY_PATH` unset means this peer cannot sign … import,
     check and search work without it"; the report counts on this peer
     alone."""
-    from app import louise
+    from app.surfaces import louise
 
     def no_key(*_a, **_k):
         raise FileNotFoundError("NODE_KEY_PATH is unset")
@@ -592,7 +594,7 @@ def test_records_vs_origin_reparses_the_origin_byte_for_byte(checkable,
     and `origin` could all differ from what the origin says while the root
     still matched.
     """
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
              reparse=louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -608,7 +610,7 @@ def test_a_reparse_of_the_kept_copy_is_said_as_such_and_never_a_pass(checkable, 
     serves those bytes: the outcome says so and is inconclusive, so no
     attestation counts it as a pass of records-vs-origin (München,
     2026-11-14: the nightly check called NeuRIS's "passed")."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
              reparse=louise._reparse_from(codex, "gutenberg", corpus_dir),
@@ -619,7 +621,7 @@ def test_a_reparse_of_the_kept_copy_is_said_as_such_and_never_a_pass(checkable, 
 
 
 def test_a_kept_copy_that_does_not_give_its_records_still_FAILS(checkable, corpus_dir):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     first = next(iter(pack_records_uids(root, snapshot)))
     real = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -638,7 +640,7 @@ def pack_records_uids(root, snapshot):
 def test_the_check_asks_the_network_origin_before_the_kept_copy(monkeypatch):
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     a = SimpleNamespace(origin_dir=None, origin_else="/corpus")
     monkeypatch.setattr(louise, "_member_origin", lambda codex: object())
     assert louise._check_origin(a, None) is None, "the Codex's network origin is asked"
@@ -651,7 +653,7 @@ def test_the_check_asks_the_network_origin_before_the_kept_copy(monkeypatch):
 def test_the_kept_copy_is_known_by_its_path(tmp_path):
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     corpus = tmp_path / "c" / "origin"
     corpus.mkdir(parents=True)
     local = SimpleNamespace(corpus_dir=corpus)
@@ -669,7 +671,7 @@ def test_the_kept_copy_is_found_when_the_local_side_names_no_corpus(tmp_path):
     import os
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     corpus = tmp_path / "corpora" / "wikipedia"
     (corpus / "enwiki" / "20260801").mkdir(parents=True)
     root = tmp_path / "collections"
@@ -705,7 +707,7 @@ def test_a_record_its_own_origin_bytes_no_longer_reproduce_FAILS(checkable, corp
     """And it names the record, which is what §9.8's detail asks for. The
     origin unit is the very bytes the record was parsed from (same
     `origin_hash`), so the difference is the record's or the parser's."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     victim = next(iter(_records_of(root, snapshot)))
     real = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -722,7 +724,7 @@ def test_a_record_whose_origin_was_revised_is_changed_at_the_origin_not_failed(
     is no evidence against the record either (gutenberg: 17 of 4,055 sampled
     records, which failed the check under every image, the Codex's own
     included). Named as changed; a large share says nothing (below)."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     records = _all_records(root, snapshot)
     victim = records[0]
@@ -744,7 +746,7 @@ def test_too_many_records_changed_at_the_origin_is_inconclusive(checkable, corpu
     upstream or written with a hash that never matched; past a share of the
     sample the check cannot tell, so it passes nothing — and a few pass."""
     import json as _json
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     real = louise._reparse_from(codex, "gutenberg", corpus_dir)
     uids = sorted({r["uid"] for r in _all_records(root, snapshot)})
@@ -770,7 +772,7 @@ def test_too_many_records_changed_at_the_origin_is_inconclusive(checkable, corpu
 def test_an_origin_that_is_not_there_is_inconclusive(checkable, tmp_path):
     """"nothing is wrong and nothing was done" — an unreachable origin is
     03 §3.1's third outcome, not a verdict about the records."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     empty = tmp_path / "no-origin"
     empty.mkdir()
@@ -796,7 +798,7 @@ def test_records_check_includes_records_and_nothing_else(checkable, monkeypatch,
     that the file matches the snapshot, and leaving it out made `--sample
     F` on this command affect nothing unless `--origin` was given."
     """
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     assert louise.main(["hold", "records", "check", "gutenberg", "--root",
@@ -809,7 +811,7 @@ def test_records_check_includes_records_and_nothing_else(checkable, monkeypatch,
 
 def test_records_check_origin_adds_the_two_origin_checks(checkable, monkeypatch,
                                                          capsys, corpus_dir):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
     assert louise.main(["hold", "records", "check", "gutenberg", "--root",
@@ -959,7 +961,7 @@ def test_an_origin_check_reads_no_more_of_the_origin_than_the_bound(checkable, c
     The shard sample stays what the plan says; within it the origin FILES are
     ranked by the same seeded rule and read up to the bound, and every sampled
     record of a file that is read is still compared byte for byte."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import codex as cx
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -989,7 +991,7 @@ def test_an_origin_check_reads_no_more_of_the_origin_than_the_bound(checkable, c
 def test_the_first_origin_file_is_always_read_whatever_it_weighs(checkable, corpus_dir):
     """A check that read nothing would prove nothing: one file bigger than the
     bound is still one file, and the report says what it weighed."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
              reparse=louise._reparse_from(codex, "gutenberg", corpus_dir),
@@ -999,7 +1001,7 @@ def test_the_first_origin_file_is_always_read_whatever_it_weighs(checkable, corp
 
 
 def test_a_run_may_raise_the_bound_and_never_lower_it(checkable, corpus_dir):
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
     each = 100 << 20
@@ -1014,7 +1016,7 @@ def test_a_run_may_raise_the_bound_and_never_lower_it(checkable, corpus_dir):
 
 
 def test_a_difference_in_a_file_that_is_read_still_fails(checkable, corpus_dir):
-    from app import louise
+    from app.surfaces import louise
     from app.hold import codex as cx
     root, snapshot, codex = checkable
     records = _all_records(root, snapshot)
@@ -1031,7 +1033,7 @@ def test_a_difference_in_a_file_that_is_read_still_fails(checkable, corpus_dir):
 def test_the_command_weighs_the_origin_files_it_is_given(checkable, corpus_dir):
     """`--origin DIR`: a file's size is the file's; one that is not there has
     none, and its records are reported as not there, as before."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     unit_of = louise._origin_unit_from(codex, "gutenberg", corpus_dir)
     record = _records_of(root, snapshot)[0]
@@ -1061,7 +1063,8 @@ def test_an_origin_file_is_weighed_once_however_many_records_point_into_it(
     """A COST test. Measured on the node (pubmed, 2026-09-20): 1,998,732
     sampled records point into 651 origin files, and weighing the file again
     for every record took 51 s — longer than reading the shards (34 s)."""
-    from app import louise, plugin_io
+    from app.surfaces import louise
+    from app.engines import plugin_io
     root, snapshot, codex = checkable
     weighed: list[str] = []
     real = plugin_io.origin_unit
@@ -1111,7 +1114,7 @@ def test_a_record_whose_origin_unit_moved_and_parses_the_same_is_named_moved_not
     line that differs anywhere else as well is CHANGED AT THE ORIGIN (amended
     2026-10-11), never moved."""
     import json as _json
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     real = louise._reparse_from(codex, "gutenberg", corpus_dir)
     victim = next(iter(_records_of(root, snapshot)))["uid"]
@@ -1153,7 +1156,7 @@ def _change_the_text(txt):
 def test_a_claim_is_reproduced_on_the_named_shard_alone(checkable, corpus_dir):
     """03 §3.6 / migration step 9: a received deterministic claim names a
     shard; `--shards` runs the check on it alone, in place of the sample."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     names = sorted(f"{s.slice}/{s.n:05d}" for s in snapshot.shards)
     one = names[0]
@@ -1169,7 +1172,7 @@ def test_the_origin_check_serialises_only_the_records_it_compares(checkable, cor
     until the bound had picked its files — pubmed's 2 million, 13 GB, to
     compare a few thousand. Now nothing is kept between the passes but the
     origin units, and a line is made only for a record that is compared."""
-    from app import louise
+    from app.surfaces import louise
     from app.pack import records as pack_records
     root, snapshot, codex = checkable
     made = []
@@ -1192,7 +1195,7 @@ def test_the_parts_a_fetch_lands_are_checked_and_attested_at_once(checkable):
     check`. The fetch beat now runs the copy's own roots, records and chunks
     over the parts it just promoted and attests them; the copy state reads
     them. The cost is the parts landed: only the named part is covered."""
-    from app import copy_state
+    from app.hold import copy_state
     from app.hold import envelope as env
     root, snapshot, codex = checkable
     first = f"{snapshot.shards[0].slice}/{snapshot.shards[0].n:05d}"
@@ -1227,7 +1230,7 @@ def _mirrored(monkeypatch, tmp_path, corpus_dir):
     first is gone, the second is the origin — the transport, its listing
     and its fetch are the real ones."""
     import dataclasses
-    from app import louise
+    from app.surfaces import louise
     from app.acquire import specs
     from app.acquire.spec import Endpoint, Transport
     spec = dataclasses.replace(specs.GUTENBERG_SPEC, endpoints=(
@@ -1334,7 +1337,7 @@ def test_every_check_03_names_answers():
 # ---- records-vs-origin in the parse pool (2026-11-01) -------------------------
 
 def _both(root, codex, snapshot, origin):
-    from app import louise
+    from app.surfaces import louise
     serial = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
                   reparse=louise._reparse_from(codex, "gutenberg", origin)).outcome("records-vs-origin")
     pooled = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
@@ -1349,7 +1352,7 @@ def test_the_pooled_origin_check_gives_the_serial_outcome(checkable, corpus_dir,
     records at 38/s on one core, ~27 h (München, 2026-11-01). The re-parse
     runs in the parse pool (`origin-line`); the outcome — verdict, detail,
     why — is the serial one, a revised origin text included."""
-    from app import parallel
+    from app.engines import parallel
     root, snapshot, codex = checkable
     kinds: list[str] = []
     real = parallel.compute_pages
@@ -1379,14 +1382,15 @@ def test_a_network_origin_stays_serial_under_this_process_s_budget():
     """Invariant 5: a network origin's members are fetched under this
     process's transfer budget; children fetching at once would each draw a
     budget of their own."""
-    from app import louise
+    from app.surfaces import louise
     assert louise._reparse_many_from(object(), "gutenberg", None) is None
 
 
 def test_the_pooled_origin_check_crosses_real_processes(checkable, corpus_dir, monkeypatch):
     """The collection, its Codex and the rows pickle into spawned children,
     and the outcome is the serial one."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     parallel.shutdown()
     try:
@@ -1403,7 +1407,7 @@ def _units_of(kind: str, n: int):
     """`origin_unit`s for the parallel test: several units in two groups, a
     bound that takes some of them; one unit heavier than the bound."""
     import zlib
-    from app.plugin_io import OriginReads
+    from app.engines.plugin_io import OriginReads
     if kind == "heavy":
         return lambda locator: ("the-one-dump", (chk.ORIGIN_BYTES * n) // 2)
 
@@ -1422,7 +1426,9 @@ def test_records_vs_origin_on_every_core_gives_the_one_process_outcome(
     The passes read the parts' frames in spawned processes; the outcome, the
     records compared and their order are the one-process pass's — units
     taken by the bound with their groups, and a unit compared in part."""
-    from app import config, louise, parallel
+    from app.store import config
+    from app.surfaces import louise
+    from app.engines import parallel
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
     n = len([r for r in _all_records(root, snapshot) if r.get("origin")])
@@ -1453,7 +1459,7 @@ def test_records_vs_origin_decodes_only_the_records_it_compares(checkable, corpu
     """No part is decoded whole for its locators: a record not compared is
     never `json.loads`ed — the frames are scanned for uid and origin alone
     (`pack_records.line_origin`) — and each compared record is decoded once."""
-    from app import louise
+    from app.surfaces import louise
     from app.pack import records as pack_records
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -1479,7 +1485,7 @@ def test_a_unit_heavier_than_the_bound_is_compared_in_part_by_the_seed(checkable
     records (~27 h). A unit heavier than the bound is compared in part: of its
     n sampled records, the ⌈n × bound / weight⌉ (at least one) the seeded
     rule ranks first over their uids — and the report names the share."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import codex as cx
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -1528,7 +1534,8 @@ def test_records_vs_origin_compares_a_frame_before_it_reads_the_last(checkable, 
     """The second pass held the canonical line of every record it would
     compare before the first comparison. Now the first comparison happens
     while frames are still to be read, and the outcome is the one it was."""
-    from app import config, louise
+    from app.store import config
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)      # the frames read here, in order
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
@@ -1551,7 +1558,7 @@ def test_records_vs_origin_says_what_the_bound_took_before_comparing(checkable, 
     records to compare, the units, the bytes, and every unit taken with no
     size known (counted as 0 bytes, so a run of them bounds nothing) — is
     said before the first comparison."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = checkable
     reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
     n = len([r for r in _all_records(root, snapshot) if r.get("origin")])
@@ -1590,7 +1597,7 @@ def test_a_failing_check_names_its_failures_on_its_line_and_the_run_says_its_see
     kernel killed later — the names were only in the JSON report it never
     wrote, and the seed with them. Both are said as the run goes."""
     root, snapshot, codex = checkable
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     real = layers_mod.chunks_for_document
 
     def shifted(collection, row, sections, title=None):

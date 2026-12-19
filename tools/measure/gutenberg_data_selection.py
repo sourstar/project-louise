@@ -1,5 +1,5 @@
 """gutenberg-data's selection, counted on the node's own gutenberg
-(app/gutenberg_data.py): how many books the rule reads and leaves out, by
+(app/ask/gutenberg_data.py): how many books the rule reads and leaves out, by
 the rule's reason and by language. Read only — it opens the current
 snapshot's record parts held, and writes nothing.
 
@@ -25,7 +25,7 @@ def _kind(why: str) -> str:
 
 
 def count(root: Path, name: str) -> dict:
-    from app import gutenberg_data
+    from app.ask import gutenberg_data
     from app.hold import collection as col
     from app.pack import records as pack_records
     from app.share import seeder
@@ -56,11 +56,11 @@ def count(root: Path, name: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("collection")
-    # the CLI's own root (`louise._default_root`: <LOUISE_ROOT>/collections), never a
+    # the CLI's own root (`node_create._default_root`: <LOUISE_ROOT>/collections), never a
     # path of our own: on the node it is /data/collections (München, 2026-12-01)
     p.add_argument("--root", type=Path, default=None)
     a = p.parse_args(argv)
-    from app.louise import _default_root
+    from app.node.node_create import _default_root
     print(json.dumps(count(a.root or _default_root(), a.collection), indent=1, ensure_ascii=False))
     return 0
 

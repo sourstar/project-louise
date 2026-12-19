@@ -239,7 +239,7 @@ def _shared_collection(name: str):
     """The collection `name` as this node shares it — one the worker runs,
     an annotations collection, an offline one, never a LOCKED one: the list
     the digest announces from (app/share/gossip.py) — or None."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         c = collections_mod.by_name(name)
         if c is not None:
@@ -351,7 +351,7 @@ def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any],
     snapshot or that version of the part (the asker then fetches the part)."""
     from app.hold import snapshot as sn
     from app.share import patch as patch_mod
-    from app import platform_config
+    from app.store import platform_config
     sid, part = body["snapshot_id"], body["part"]
     kind = body.get("part_kind", "records")
     if not _SNAPSHOT_ID_RE.fullmatch(sid):

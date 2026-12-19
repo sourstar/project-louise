@@ -146,7 +146,7 @@ shards = "0.01"
 
 # THE SHARED LEGAL LAYER, byte-identical in the three legal recipes (legi,
 # neuris, eurlex) — the chunker is inside space_id. `legal_article`
-# (app/chunking_legal.py; docs/notes/legal-chunking-retrieval.md, operator
+# (app/format/chunking_legal.py; docs/notes/legal-chunking-retrieval.md, operator
 # 2026-11-08: no truncation, the four systems' own numbering; pieces 1 and 2
 # "by design"): one chunk per article, a longer one split at its paragraphs,
 # points, sentences, then token windows; the act's title and the article's

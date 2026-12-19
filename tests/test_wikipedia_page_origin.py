@@ -14,8 +14,9 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-from app import collections as collections_mod
-from app import derived, plugin_io
+from app.engines import collections as collections_mod
+from app.store import derived
+from app.engines import plugin_io
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import locate, page_props, stream_index
 from app.plugins.wikipedia import source as wsrc
@@ -58,7 +59,7 @@ PROPS = [(5, "wikibase_item", "Q3640"), (9, "wikibase_item", "Q483078"), (9, "pa
 
 @pytest.fixture
 def corpus(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     for cache in (wsrc._stream_cache,):
         cache.clear()
     root = tmp_path / "origin"
@@ -178,7 +179,7 @@ def test_the_table_answers_each_page_with_its_stream(corpus):
 
 def test_the_table_is_derived_placed_by_physical_identity_and_rebuilt_when_the_index_moves(
         tmp_path, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr("app.store.config.CACHE_DIR", tmp_path / "cache")
     a = write_run(tmp_path / "one", RUN, STREAMS)
     b = write_run(tmp_path / "two", RUN, [[(5, "Ankara", "x")], [(9, "Rize", "y"), (12, "Van", "z")]])
     built: list[Path] = []
@@ -204,7 +205,7 @@ def test_the_table_is_derived_placed_by_physical_identity_and_rebuilt_when_the_i
 
 
 def test_a_lookup_reads_one_row_group_never_the_index(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     monkeypatch.setattr(stream_index, "ROW_GROUP", 4)
     streams = [[(p, f"P{p}", "t") for p in range(s * 3 + 1, s * 3 + 4)] for s in range(10)]
     d = write_run(tmp_path / "o", RUN, streams)
@@ -223,7 +224,7 @@ def test_a_lookup_reads_one_row_group_never_the_index(tmp_path, monkeypatch):
 
 
 def test_a_page_listed_twice_refuses_the_table(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     d = write_run(tmp_path / "o", RUN, [[(5, "A", "x")], [(6, "B", "y")]])
     _index(d).write_bytes(bz2.compress(b"0:5:A\n90:6:B\n120:5:A again\n"))
     with pytest.raises(stream_index.StreamIndexError, match="key 5 is listed twice"):
@@ -244,7 +245,7 @@ def test_the_index_is_read_as_discovery_reads_it(tmp_path):
 
 
 def test_page_props_pack_and_the_index_table_are_both_declared(tmp_path):
-    from app import backend
+    from app.engines import backend
     forms = {f.name: f for f in backend.forms_of(V6)}
     assert forms["the multistream index"].derived == ("wikipedia-stream-index",)
     assert forms["the page_props SQL dump"].derived == ("wikipedia-page-props",)

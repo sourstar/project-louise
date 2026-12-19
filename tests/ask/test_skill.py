@@ -11,8 +11,8 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config
-from app.api import app
+from app.store import config
+from app.surfaces.api import app
 from app.ask import mcp, skill
 
 

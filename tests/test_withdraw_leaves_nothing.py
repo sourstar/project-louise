@@ -1,6 +1,6 @@
 """WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (2026-12-18).
 
-A document that leaves the indexes (app/unindexable.py: not indexable,
+A document that leaves the indexes (app/engines/unindexable.py: not indexable,
 retracted by its origin, retired for another id) has its vector rows deleted.
 The manifest says three more things about those rows, and two of the paths
 left them: `embed_version` (0 = no earlier version's rows are held) and the
@@ -13,7 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, unindexable
+from app.engines import collections as collections_mod, discovery, embeddings, unindexable
+from app.store import config, db
 from app.bundles import ledger
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"

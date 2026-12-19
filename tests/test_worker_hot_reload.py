@@ -3,7 +3,11 @@ runs take effect within one round, no restart.
 """
 import pytest
 
-from app import collections as collections_mod, config, db, spaces, worker
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_shared
 from tests.conftest import codex_collection
 
 
@@ -24,7 +28,7 @@ def _without_the_default(config_dir):
 @pytest.fixture
 def quiet_discover(monkeypatch):
     calls = []
-    monkeypatch.setattr(worker, "_discover",
+    monkeypatch.setattr(worker_acquire, "_discover",
                          lambda con, collection, reason: calls.append((collection.name, reason)))
     return calls
 
@@ -75,7 +79,8 @@ def test_removed_collection_leaves_and_its_con_closes(isolated_config, config_di
 def test_round_budget_lets_cheap_stages_batch(isolated_config, monkeypatch):
     """The time-budgeted round: many cheap steps per round, but a step that
     exhausts the budget ends the round after itself."""
-    from app import worker as worker_mod
+    from app.node import worker as worker_mod
+    from app.node import worker_shared
     calls = {"n": 0}
 
     monkeypatch.setattr(config, "WORKER_ROUND_BUDGET_S", 0.2)
@@ -88,7 +93,7 @@ def test_round_budget_lets_cheap_stages_batch(isolated_config, monkeypatch):
     import time as time_mod
     monkeypatch.setattr(worker_mod, "_run_one_step", cheap_step)
     deadline = time_mod.time() + config.WORKER_ROUND_BUDGET_S
-    while not worker_mod._stop.is_set():
+    while not worker_shared._stop.is_set():
         if not worker_mod._run_one_step(None, None, None):
             break
         if time_mod.time() >= deadline:
@@ -103,7 +108,7 @@ def test_round_budget_lets_cheap_stages_batch(isolated_config, monkeypatch):
         return True
     monkeypatch.setattr(worker_mod, "_run_one_step", slow_step)
     deadline = time_mod.time() + config.WORKER_ROUND_BUDGET_S
-    while not worker_mod._stop.is_set():
+    while not worker_shared._stop.is_set():
         if not worker_mod._run_one_step(None, None, None):
             break
         if time_mod.time() >= deadline:
@@ -140,7 +145,7 @@ def test_an_embed_choice_edit_asks_for_a_scan_not_a_fetch(isolated_config, confi
     once — never left to the interval's six hours, and no fetch."""
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     scans = []
-    monkeypatch.setattr(worker, "_scan_only",
+    monkeypatch.setattr(worker_acquire, "_scan_only",
                         lambda con, collection, reason, stop=None: scans.append((collection.name, reason)))
     _write_toml(config_dir, "pm")
     start = collections_mod.load_all()
@@ -155,10 +160,10 @@ def test_an_embed_choice_edit_asks_for_a_scan_not_a_fetch(isolated_config, confi
     assert quiet_discover == [], "a scan, not a fetch"
 
     # on the pipeline threads: a plain discovery request
-    worker._take_discovery_request("pm")
+    worker_acquire._take_discovery_request("pm")
     _write_toml(config_dir, "pm", extra='embed_slices = ["lang=en", "lang=it"]\n')
     worker._sync_collections(result, cons, last_discover, pipeline=True)
-    assert worker._take_discovery_request("pm") == ("embed choice changed", False)
+    assert worker_acquire._take_discovery_request("pm") == ("embed choice changed", False)
 
 
 def test_invalid_new_collection_is_skipped_not_fatal(isolated_config, config_dir,
@@ -214,7 +219,7 @@ def test_a_pipeline_thread_sees_the_edit_and_not_its_startup_object(
     worker._sync_collections(start, {c.name: db.connect(c) for c in start},
                              {c.name: 0.0 for c in start})
 
-    assert worker._live_collection(stale).profile == "full", \
+    assert worker_shared._live_collection(stale).profile == "full", \
         "the thread must run the edit, not the object it was started with"
 
 
@@ -234,9 +239,9 @@ def test_repointed_paths_still_need_a_restart(isolated_config, config_dir,
         embed_mode_default=None, corpus_dir=held.corpus_dir,
         manifest_path=held.manifest_path.parent / "elsewhere.db",
         fts_dir=held.fts_dir, lance_dir=held.lance_dir)
-    worker._publish_collections([moved])
+    worker_shared._publish_collections([moved])
 
-    assert worker._live_collection(held) is held, \
+    assert worker_shared._live_collection(held) is held, \
         "a repointed manifest is refused, not half-applied"
 
 
@@ -316,7 +321,7 @@ def test_a_name_that_holds_another_collection_leaves_and_joins_again(
     other = dataclasses.replace(held, codex=types.SimpleNamespace(
         **{**vars(held.codex), "collection_id": "sha256:" + "e" * 64})
         if hasattr(held.codex, "__dict__") else types.SimpleNamespace(collection_id="sha256:" + "e" * 64))
-    assert worker._identity(other) != worker._identity(held)
+    assert worker_shared._identity(other) != worker_shared._identity(held)
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [other])
     monkeypatch.setattr(spaces, "validate_boot", lambda cs: None)   # a stand-in Codex
 
@@ -338,12 +343,12 @@ def test_a_thread_of_the_old_collection_is_not_handed_the_new_one():
                                 codex=types.SimpleNamespace(collection_id="sha256:1"))
     new = types.SimpleNamespace(name="a", manifest_path=Path("/m"),
                                 codex=types.SimpleNamespace(collection_id="sha256:2"))
-    worker._publish_collections([new])
+    worker_shared._publish_collections([new])
     try:
-        assert worker._live_collection(old) is old
-        assert worker._live_collection(new) is new
+        assert worker_shared._live_collection(old) is old
+        assert worker_shared._live_collection(new) is new
     finally:
-        worker._publish_collections([])
+        worker_shared._publish_collections([])
 
 
 def test_an_identity_edit_re_checks_the_placements_at_once(isolated_config, config_dir,
@@ -351,7 +356,7 @@ def test_an_identity_edit_re_checks_the_placements_at_once(isolated_config, conf
     """The read of eef52262, 2: a live edit that changes a collection's text
     index identity re-checks every placement in the same sync (the static
     share), never at the next boot."""
-    from app import text_index
+    from app.hold import text_index
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     _write_toml(config_dir, "pm")
     start = collections_mod.load_all()
@@ -378,7 +383,7 @@ def test_a_paused_collection_with_no_manifest_is_not_opened_until_resumed(isolat
     before."""
     from pathlib import Path
 
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     start = collections_mod.load_all()
     cons = {c.name: db.connect(c) for c in start}
@@ -445,6 +450,6 @@ def test_a_manifest_replaced_under_the_name_is_opened_again(isolated_config, con
     held_con = cons["a"]
     sqlite3.connect(carried).close()
     carried.replace(manifest)
-    monkeypatch.setitem(worker._locks, "a", object())
+    monkeypatch.setitem(worker_shared._locks, "a", object())
     worker._sync_collections(result, cons, last_discover)
     assert retired == ["a"] and cons["a"] is not held_con

@@ -64,7 +64,7 @@ def space_embed(texts, *, dim=8, tag=b""):
 def chunk_texts(root, snapshot, codex, shard) -> dict[str, str]:
     """chunk id -> the text it was cut from, derived the way every stage
     derives it (`layers.chunks_for_document`)."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     from app.hold import export as exp
     from app.pack import records as pack_records
     shard_tree = col.shard_dir_of(root, "gutenberg")
@@ -475,7 +475,7 @@ def test_T3_recomputes_and_passes_on_the_producers_own_vectors(made):
     root, snapshot, codex, dest, store, ids = made
     texts = {}
     from app.pack import records as pack_records
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     from app.hold import export as exp
     shard_tree = col.shard_dir_of(root, "gutenberg")
     entry = exp._shard_of(snapshot, first_shard(snapshot))

@@ -62,7 +62,7 @@ one collection at a time, its writers paused for the records and the
 snapshot. What changed is embedded by the node's own embed stage.
 
 A crash resumes at the step the marker names; under deploy/supervise-pass.sh
-or the worker's update keeper (app/worker.py) the pass is simply run again.
+or the worker's update keeper (app/node/worker.py) the pass is simply run again.
 A stop finishes the current unit and exits 130. A step that FAILS is said in
 plain words (`hold collection show`), retried at the next night, at most
 MAX_TRIES times, and then waits for a human (`--retry`). WAITING — for the
@@ -108,7 +108,7 @@ WITHIN_EVERY = timedelta(days=7)
 #: marks, the text index, the SHARD): they take the collection's write lock
 #: (07 §7.7), which the node holds while it runs the collection
 LOCKED = ("run", "records", "snapshot")
-#: what each step does, as app/node_state.py's table of what a mode runs
+#: what each step does, as app/store/node_state.py's table of what a mode runs
 #: names it; None: a look, nothing run
 ACTIVITY = {"due": "fetch", "fetch": "fetch", "run": "parse", "records": "parse",
             "snapshot": "parse", "embed": None, "old-run": "fetch"}
@@ -245,7 +245,7 @@ def _made_at(shard: Path, last: str, mk: dict | None) -> datetime:
 def _plugin_at_codex(codex):
     """The plugin parsing at the Codex's parser (`collections.plugin_at`):
     what the collection's records were written by and are read with."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
     version = getattr(getattr(codex, "parser", None), "version", None)
     if plugin is None or version is None:
@@ -268,7 +268,7 @@ def origin_names_run(codex) -> bool:
 def current_parser(codex) -> int | None:
     """The plugin's own parser version, which a refused collection is
     re-created at."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
     return int(plugin.PARSER_VERSION) if plugin is not None and hasattr(plugin, "PARSER_VERSION") else None
 
@@ -480,7 +480,7 @@ def run(root, name: str, *, now: datetime | None = None, stop: threading.Event |
         log: Callable[[str], None] | None = None, dry_run: bool = False, retry: bool = False,
         fetch_records: Callable | None = None, fetch_runs: Callable | None = None) -> Outcome:
     """The pass, from the step the marker names to as far as it can go now."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.acquire import completion
 
     from . import collection as col
@@ -744,7 +744,7 @@ def _at_run(ctx: _Ctx, run_: str):
 
 
 def _fetch(ctx: _Ctx, mk: dict, started: str) -> dict:
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire.claim import AcquisitionBusy
     from app.acquire.spec import DiskPreflightError, LicenseAckRequiredError
@@ -856,7 +856,7 @@ def _held_to_origin(ctx: _Ctx, c, mk: dict) -> list:
 def _note_rows(ctx: _Ctx, c, checked: list, again: list) -> None:
     """The engine's rows: a mended file's digest is its new bytes'; a file
     to go again is pending, after its backoff."""
-    from app import db
+    from app.store import db
     mended = [m for m in checked if m.state in ("cut", "resumed", "mended") and m.blake2]
     if not (mended or again):
         return
@@ -879,8 +879,9 @@ def _note_rows(ctx: _Ctx, c, checked: list, again: list) -> None:
 # ---- run --------------------------------------------------------------------
 
 def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
-    from app import collections as collections_mod
-    from app import db, discovery
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.engines import discovery
 
     from . import lock as lock_mod
     run_ = mk["run"]
@@ -943,7 +944,7 @@ def _scanned(mk: dict, run_: str) -> bool:
 
 
 def note_scan(collection, stats: dict) -> None:
-    """Discovery's last word on a scan (app/discovery.py `sync_collection`,
+    """Discovery's last word on a scan (app/engines/discovery.py `sync_collection`,
     after its last commit): when the collection is in an update whose run
     has moved and this scan read that run whole, the marker says so — by
     whichever process ran it, this pass or the node's worker. One stat of
@@ -1078,8 +1079,8 @@ def embed_left(con, cursor: int = 0, cap: int = EMBED_COUNT_CAP) -> int:
 
 
 def _embed(ctx: _Ctx, mk: dict, started: str) -> dict:
-    from app import collections as collections_mod
-    from app import db
+    from app.engines import collections as collections_mod
+    from app.store import db
     c = collections_mod.by_name(ctx.name) or ctx.collection
     con = db.connect(c)
     try:
@@ -1118,7 +1119,7 @@ def rows_naming_run(collection, run: str) -> tuple[int, str] | None:
     `run`'s directory (`/<run>/`, as `old_run_files` names its files), or
     None. A tombstone keeps the last unit's locator by design (02 §2.2): only
     rows without an error count. One pass over the manifest, once a run."""
-    from app import db
+    from app.store import db
     con = db.read_only_connect(collection)
     if con is None:
         return None
@@ -1132,7 +1133,7 @@ def rows_naming_run(collection, run: str) -> tuple[int, str] | None:
 
 
 def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
-    from app import db
+    from app.store import db
 
     from . import cascade
     prev, run_ = (mk.get("from") or {}).get("run"), mk["run"]
@@ -1147,7 +1148,7 @@ def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
     if named:
         # NOTHING A LIVE ROW STILL READS GOES (2026-12-18): wikidata's scan of
         # 12-10 left every entity's row on the 20261012 lines (relocated
-        # unhashed, app/discovery.py before 91b8479d); this step unlinked the
+        # unhashed, app/engines/discovery.py before 91b8479d); this step unlinked the
         # dump and then tried the 99 GB pack those rows' records were taken
         # from — saved only by an IsADirectoryError. A row whose path names
         # the old run means the scan of the new one is not whole: waited for
@@ -1155,7 +1156,7 @@ def _old_run(ctx: _Ctx, mk: dict, started: str) -> dict:
                        f"files stay until the scan of run {run_} has moved them")
     deleted, freed = 0, 0
     import shutil
-    from app import derived
+    from app.store import derived
     for rel in rels:
         if ctx.stop.is_set():
             raise _Stopped(f"deleting run {prev}, {deleted} of {len(rels)} file(s) gone")
@@ -1211,7 +1212,7 @@ def _dry_run(ctx: _Ctx) -> Outcome:
     nothing written (the origin is asked whether its run is complete)."""
     import shutil
 
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire import spec as acquire_spec
     mk = update_state.read(ctx.root, ctx.name)
@@ -1367,7 +1368,7 @@ def _fetch_progress(root: Path, name: str, codex, mk: dict) -> str:
     """"7 of 11 languages, 41 of 62 GB": the held slices whose every file
     of the run is on disk whole, and the bytes on disk (a `.part` counted
     as far as it has come) of what the profile is estimated at."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.acquire import engine
     from app.acquire import spec as acquire_spec
     try:
@@ -1428,9 +1429,9 @@ def _mending(p: Path) -> str | None:
 def window_open(now: datetime | None = None) -> tuple[bool, str]:
     """Is it the node's night (config.UPDATE_PROFILES / UPDATE_HOURS)? And
     why, in words. The node's profile in force when it declares one
-    (app/cpu_limit.py's cached reading, the same every gate reads); its
+    (app/store/cpu_limit.py's cached reading, the same every gate reads); its
     hours otherwise, in `[bandwidth] schedule`'s grammar."""
-    from app import config, cpu_limit
+    from app.store import config, cpu_limit
     from app.transfer import schedule as schedule_mod
     lim = cpu_limit.current()
     if lim.profile is not None:
@@ -1446,7 +1447,7 @@ def window_open(now: datetime | None = None) -> tuple[bool, str]:
 def step_allowed(step: str | None, state: str) -> bool:
     """The node's mode and profile run what `step` does
     (`node_state.runs`, the one table every gate asks)."""
-    from app import node_state
+    from app.store import node_state
     activity = ACTIVITY.get(step or "")
     return activity is None or node_state.runs(state, activity)
 
@@ -1508,9 +1509,9 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
                                     "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
                             stdout=subprocess.PIPE, stderr=None, text=True, env=env)
-    # ITS MEMORY KILL IS ITS OWN (app/oom_hold.py `own`, 2026-12-18): held
+    # ITS MEMORY KILL IS ITS OWN (app/engines/oom_hold.py `own`, 2026-12-18): held
     # by `note_child`, and the worker's watcher goes on
-    from app import oom_hold
+    from app.engines import oom_hold
     oom_hold.own(proc.pid, f"{name}'s update pass", exit_of=proc.poll)
     try:
         return _run_child_wait(proc, stop=stop, grace_s=grace_s, poll_s=poll_s, on_poll=on_poll)

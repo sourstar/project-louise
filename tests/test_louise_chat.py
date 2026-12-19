@@ -1,4 +1,4 @@
-"""`louise-chat` (app/plain_chat.py; operator, 2026-12-05: "Build louise-chat"):
+"""`louise-chat` (app/ask/plain_chat.py; operator, 2026-12-05: "Build louise-chat"):
 the node's chat model itself on Louise's `/v1`, with no search. One model name
 whatever the node's mode — the mode's chat model answers — through Louise's
 own client (so its memory management), the client's messages and sampling
@@ -11,7 +11,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, db, llm, node_mode, plain_chat
+from app.surfaces import api
+from app.store import config, db, node_mode
+from app.engines import llm
+from app.ask import plain_chat
 from tests.test_mode_of_use import platform  # noqa: F401
 
 CONVERSATION = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Ciao"},

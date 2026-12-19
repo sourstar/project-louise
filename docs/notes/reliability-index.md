@@ -116,7 +116,7 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   - **A derived field.** A stratum field may be a NAMED, versioned
     derivation over the source record's own fields, written
     `derive:<name>@<version>`, e.g. `derive:work-century@1`: the century of
-    the work's year as app/reading.py `year_of` reads it from the record
+    the work's year as app/ask/reading.py `year_of` reads it from the record
     (`first_published`, else the authors' dates and the summary's century).
     It lives in the platform image, is deterministic, reads the record
     alone, and a change bumps its version, so its values are a new key
@@ -284,8 +284,8 @@ What complies, and what does not yet (audit of main 31992c4d):
 | classical matcher tiers (tools/annotations_from_matches.py) | yes | right/checked per tier, as `confidence` | the same |
 | gutenberg-editions (Wikidata tier) | yes | 30/30 hand-check, as `confidence` | the same |
 | gutenberg-data statements and relations (models) | yes | the blind test (gutenberg-data-reliability.md), in the pilot's files | the same |
-| language-stage (historical-markers matcher) | yes | NO: 0.8 / 0.9 set by hand (app/historical.py) | a campaign; "not measured" until then |
-| book summaries (app/summarize.py, served by app/api.py) | NO | NO | an author, a campaign; held in the source's manifest, not as a derived work (02 §2.7) |
+| language-stage (historical-markers matcher) | yes | NO: 0.8 / 0.9 set by hand (app/ask/historical.py) | a campaign; "not measured" until then |
+| book summaries (app/ask/summarize.py, served by app/surfaces/api.py) | NO | NO | an author, a campaign; held in the source's manifest, not as a derived work (02 §2.7) |
 | tags, communities | no producer yet | — | the rule applies when one is built |
 
 Nothing shows a number today: no page shows `confidence`, and R is not yet

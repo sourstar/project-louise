@@ -7,7 +7,9 @@ batching before a batched answer is written, so nothing carried is trusted."""
 import tomllib
 from types import SimpleNamespace
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.hold import held_file
 from tests.hold.test_held_file_reranker import URL, _made
 
 
@@ -31,7 +33,7 @@ def test_the_same_space_gives_its_batch_concurrency_and_device(tmp_path, monkeyp
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         held("aaa", recipe(batch=2, concurrency=2), "sha256:other"),
         held("legi", recipe(url="http://other.invalid/x", model="x"), codex.space_id)])
-    path = louise._write_held_file(tmp_path / "collections", codex, URL)
+    path = held_file._write_held_file(tmp_path / "collections", codex, URL)
     enc = encoder_of(path)
     assert (enc["batch"], enc["concurrency"], enc["device"]) == (16, 4, "gpu"), \
         "the same space wins over a same-model collection earlier by name"
@@ -43,7 +45,7 @@ def test_else_the_same_model_at_the_same_endpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         held("other", recipe(model="another", batch=8)),
         held("wikidata", recipe(url=URL + "/", stated=("batch",), batch=16, device=None))])
-    enc = encoder_of(louise._write_held_file(tmp_path / "collections", codex, URL))
+    enc = encoder_of(held_file._write_held_file(tmp_path / "collections", codex, URL))
     assert enc["batch"] == 16 and "concurrency" not in enc and "device" not in enc, \
         "only the keys the source states"
 
@@ -52,7 +54,7 @@ def test_nothing_served_by_it_carries_nothing(tmp_path, monkeypatch):
     codex = _made(tmp_path, "fresh")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         held("other", recipe(model="another"))])
-    enc = encoder_of(louise._write_held_file(tmp_path / "collections", codex, URL))
+    enc = encoder_of(held_file._write_held_file(tmp_path / "collections", codex, URL))
     assert not set(louise.DRIVING) & set(enc)
 
 
@@ -60,7 +62,7 @@ def test_what_is_carried_reads_back_as_the_recipe(tmp_path, monkeypatch):
     codex = _made(tmp_path, "eurlex")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         held("legi", recipe(), codex.space_id)])
-    raw = encoder_of(louise._write_held_file(tmp_path / "collections", codex, URL))
+    raw = encoder_of(held_file._write_held_file(tmp_path / "collections", codex, URL))
     got = collections_mod.parse_recipe(raw, where="eurlex")
     assert (got.batch, got.concurrency, got.spends, got.stated) == (16, 4, "gpu",
                                                                     frozenset({"batch", "concurrency"}))
@@ -76,7 +78,7 @@ def test_a_bi_encoders_question_side_is_carried_from_the_same_space(tmp_path, mo
                                          stated=frozenset({"concurrency"}), device="gpu")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [
         held("other", recipe(), "sha256:other"), held("pubmed", medcpt, codex.space_id)])
-    enc = encoder_of(louise._write_held_file(tmp_path / "collections", codex, URL))
+    enc = encoder_of(held_file._write_held_file(tmp_path / "collections", codex, URL))
     assert (enc["query_url"], enc["query_model"]) == ("http://enc.invalid/upstream/medcpt-query", "medcpt-query")
     assert (enc["concurrency"], enc["device"]) == (4, "gpu") and "batch" not in enc
 
@@ -86,5 +88,5 @@ def test_another_spaces_question_side_is_never_carried(tmp_path, monkeypatch):
     other = collections_mod.EmbedRecipe(url=URL, api="openai", dtype="f16", ctx=512, model="qwen",
                                         query_url="http://enc.invalid/upstream/q2", query_model="q2")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [held("x", other, "sha256:other")])
-    enc = encoder_of(louise._write_held_file(tmp_path / "collections", codex, URL))
+    enc = encoder_of(held_file._write_held_file(tmp_path / "collections", codex, URL))
     assert "query_url" not in enc and enc["query_model"] == enc["embed_model"]

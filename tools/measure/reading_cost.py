@@ -33,7 +33,7 @@ from pathlib import Path
 
 
 def sample_hits(name: str, depth: int, seed: int) -> list[dict]:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask.results import _root
     from app.hold import collection as col, shard as shard_mod
     from app.pack import records as pack_records
@@ -72,7 +72,7 @@ def scratch_store(tsv: Path):
     return reading_store.scratch(tsv)
 
 def main(argv: list[str] | None = None) -> int:
-    from app import reading
+    from app.ask import reading
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--collection", action="append", required=True)
     ap.add_argument("--depth", type=int, default=50)
@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         # imported here first, their cost reported apart (München's unexplained
         # ~0.8 s cold, 2026-11-18, was these first imports)
         t0 = time.perf_counter()
-        import app.retrieval, app.ask.works, app.ask.figures, app.ask.results  # noqa: E401,F401
+        import app.ask.retrieval, app.ask.works, app.ask.figures, app.ask.results  # noqa: E401,F401
         import app.share.seeder, app.hold.collection, app.pack.records  # noqa: E401,F401
         t_imports = time.perf_counter() - t0
         # the cold call's parts: the collection files and the snapshot, which a
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         for _ in range(a.runs):
             t0 = time.perf_counter(); reading.years(records); warm.append(time.perf_counter() - t0)
         # the year index, as the web process's warm builds it at start (off the query path)
-        from app import reading as rd
+        from app.ask import reading as rd
         t0 = time.perf_counter(); idx = rd.index_years(rd._collection(name)); index_s = time.perf_counter() - t0
         indexed = []
         for _ in range(a.runs):

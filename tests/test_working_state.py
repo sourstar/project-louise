@@ -1,7 +1,7 @@
 """`louise node checkpoint` — the node's last working state and an agent's
 heartbeat (operator, 2026-11-07: "when the limit of usage approaches, and you
 are going to be frozen for more than 2 hours, put all the developments on
-hold and resume the last working state before freezing"; app/working_state.py).
+hold and resume the last working state before freezing"; app/node/working_state.py).
 
 A save records the mode, the collections' own pauses, every held
 collection's embed setting as its file states it, the freezes and the dev
@@ -20,8 +20,11 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_file, collections as collections_mod, effective_config, louise, node_state
-from app import working_state as ws
+from app.engines import collection_file, collections as collections_mod
+from app.hold import effective_config
+from app.surfaces import louise
+from app.store import node_state
+from app.node import working_state as ws
 from tests.conftest import codex_collection
 
 H = 3600.0
@@ -102,6 +105,7 @@ def test_status_with_nothing_saved_says_so_and_creates_nothing(isolated_config, 
 
 # ---- restore ---------------------------------------------------------------------------
 
+@pytest.mark.own_refs("config/collections/old.retired")    # the test's own way of retiring a collection file
 def test_restore_changes_exactly_what_differs_and_nothing_else(node, capsys):
     """The development changed the mode, gutenberg's pause, wiki's embed;
     the operator froze wiki; a collection was added (paused, embed off) and
@@ -404,11 +408,11 @@ def test_durations():
 
 
 def test_a_restore_goes_back_to_the_mode_of_use_first_and_then_to_the_run_mode(node):
-    """The node's mode of use (embed or chat, app/node_mode.py; 2026-11-25) is
+    """The node's mode of use (embed or chat, app/store/node_mode.py; 2026-11-25) is
     part of the working state: a development step that switched to chat mode
     and froze is switched back, and the run mode recorded is written AFTER the
     switch — which sets its own — so chat mode is never left running everything."""
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("embed", by="the operator")
     node_state.set_worker_state("paused", by="the operator, for a deploy")     # embed mode, paused
     ws.save()
@@ -427,7 +431,7 @@ def test_a_restore_goes_back_to_the_mode_of_use_first_and_then_to_the_run_mode(n
 
 
 def test_a_record_made_before_there_were_two_modes_leaves_the_mode_of_use(node):
-    from app import node_mode
+    from app.store import node_mode
     saved = {**ws.current()}
     saved.pop("use")
     node_mode.switch("chat", by="dev")

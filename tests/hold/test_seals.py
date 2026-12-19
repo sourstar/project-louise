@@ -252,7 +252,8 @@ def signed_lists(pki, tmp_path) -> dict:
 
 
 def test_records_seal_captures_validates_and_writes_the_member(pki, tmp_path, monkeypatch, capsys):
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.surfaces import louise
     from app.hold import collection as col
     from tests.hold.conftest import a_root, pubmed
     root = tmp_path / "louise" / "collections"

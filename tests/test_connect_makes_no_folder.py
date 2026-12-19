@@ -1,5 +1,5 @@
 """A COLLECTION'S FOLDER IS MADE BY ITS MAKER, NEVER BY A CONNECTION
-(07 §7.7; app/db.py `FolderGone`). `db.connect` makes a missing manifest,
+(07 §7.7; app/store/db.py `FolderGone`). `db.connect` makes a missing manifest,
 and `state/` and `index/`, inside a collection's folder. Where the folder
 itself is gone — forgotten, renamed — whoever connects is a unit that outran
 the collection, and before this it made `<root>/<name>/state/` again with an
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db
+from app.engines import collections as collections_mod
+from app.store import db
 
 
 def _collection(folder: Path):
@@ -94,13 +94,13 @@ def test_an_update_marker_is_written_into_the_folder_and_never_makes_it(tmp_path
 
 def test_the_keeper_s_memory_record_never_makes_a_forgotten_collection_s_folder(tmp_path):
     from types import SimpleNamespace
-    from app import worker
+    from app.node import worker_maintain
     root = tmp_path / "collections"
     (root / "held").mkdir(parents=True)
     tracked = SimpleNamespace(expected=2 ** 30)
-    worker._ChildMemory(root, "held", tracked, lambda m: None)
-    assert (root / "held" / "state" / worker.CHILD_MEM_LOG).is_file()
-    worker._ChildMemory(root, "gone", tracked, lambda m: None)
+    worker_maintain._ChildMemory(root, "held", tracked, lambda m: None)
+    assert (root / "held" / "state" / worker_maintain.CHILD_MEM_LOG).is_file()
+    worker_maintain._ChildMemory(root, "gone", tracked, lambda m: None)
     assert not (root / "gone").exists()
 
 
@@ -115,7 +115,7 @@ def test_the_intake_s_kept_connection_follows_the_manifest_file_and_a_folder_not
     beat of the others (a connection makes no folder)."""
     import shutil
     from types import SimpleNamespace
-    from app import node_state
+    from app.store import node_state
     from app.share import transport
     root = tmp_path / "collections"
     for name in ("a", "c", "notes"):

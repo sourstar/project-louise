@@ -223,7 +223,7 @@ def _bound_myself(seconds: int) -> None:
     data limit, which `_limit_data` sets later."""
     try:
         # the kernel takes THIS process, not the web, should the cgroup's
-        # memory run out (as a parse child before the worker, app/parallel.py;
+        # memory run out (as a parse child before the worker, app/engines/parallel.py;
         # raising one's own score needs no privilege)
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write("1000")
@@ -232,7 +232,7 @@ def _bound_myself(seconds: int) -> None:
     import signal
     signal.alarm(max(1, seconds))           # SIGALRM ends it: the parent's own clock is shorter
     try:
-        from app import parallel
+        from app.engines import parallel
         parallel.name_process(parallel.PREVIEW_COMM)
         parallel.watch_parent()             # its parent gone, it ends: nobody is left to watch it
     except ImportError:

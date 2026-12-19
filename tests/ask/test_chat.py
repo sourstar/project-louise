@@ -8,7 +8,8 @@ import json
 
 import pytest
 
-from app import config, llm
+from app.store import config
+from app.engines import llm
 from app.ask import chat
 from app.hold.codex import CodexError
 
@@ -271,7 +272,7 @@ def test_the_answer_is_asked_in_the_readers_language_named(chat_model):
 def test_every_language_the_node_can_guess_has_a_name_for_the_prompt():
     """A bare code is echoed back (llm.py LANGUAGE_NAMES); every language the
     guess can return is named."""
-    from app import query_language
+    from app.ask import query_language
     assert not query_language.guessable() - set(llm.LANGUAGE_NAMES)
 
 

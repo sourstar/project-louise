@@ -53,7 +53,7 @@ class Unit:
 
 
 def module_name(path: str) -> str | None:
-    """`app/db.py` -> `app.db`, `app/hold/__init__.py` -> `app.hold`; None
+    """`app/store/db.py` -> `app.store.db`, `app/hold/__init__.py` -> `app.hold`; None
     where a component is not an identifier (a script, `tools/foo-bar.py`)."""
     if not path.endswith(".py"):
         return None

@@ -22,7 +22,8 @@ import sys
 import time
 from pathlib import Path
 
-from app import fts, query_service, retrieval
+from app.store import fts
+from app.ask import query_service, retrieval
 
 ARMS = tuple(globals().get("ARMS", (0, 2, 3)))
 SCRATCH = Path(globals().get("SCRATCH", "/scratch"))
@@ -59,7 +60,7 @@ def _reranked(*a, **kw):
     return out
 
 
-from app import httpc  # noqa: E402
+from app.engines import httpc  # noqa: E402
 _orig_post = httpc.post
 
 
@@ -88,7 +89,7 @@ fts.search = _search
 retrieval._reranked = _reranked
 httpc.post = _post
 if not RERANK:
-    from app import collections as _collections
+    from app.engines import collections as _collections
     _collections.reranker_for = lambda collection: None
 
 

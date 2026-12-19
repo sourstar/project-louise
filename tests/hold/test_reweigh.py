@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import (bundle as bd, codex as cx, collection as col, refit as rf, reweigh, shard as shard_mod,
                       snapshot as sn, vectors as vec)
 from app.hold.codex import CodexError
@@ -283,7 +283,8 @@ def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsy
     them under its new id."""
     import types
 
-    from app import auth, collections as collections_mod, users
+    from app.ask import auth, users
+    from app.engines import collections as collections_mod
     root, old, half = nemo["root"], nemo["old"], nemo["half"]
     bea = auth.Viewer("bea", "user")
     users.add("bea")
@@ -304,7 +305,7 @@ def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsy
 
 
 def test_a_users_file_that_does_not_read_refuses_the_weights_refit_before_anything(nemo, capsys):
-    from app import users
+    from app.ask import users
     root = nemo["root"]
     users.path().parent.mkdir(parents=True, exist_ok=True)
     users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
@@ -502,6 +503,7 @@ def test_a_set_aside_across_devices_is_refused_before_any_folder_is_made(tmp_pat
     assert src.is_dir() and not (tmp_path / "near").exists()
 
 
+@pytest.mark.own_refs("third/*")       # the bundles a link puts where the plan refuses to go
 def test_a_bundle_the_walk_cannot_reach_is_refused_by_the_plan(nemo, tmp_path, monkeypatch, capsys):
     """A space directory linked to yet another dataset: its bundles are
     below a link the walk does not follow, and their vectors' rename into
@@ -617,6 +619,7 @@ def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_si
         assert _left(root, NAME, needle) == [], needle
 
 
+@pytest.mark.own_files("state/something.json")
 @pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file", "pin-half-done",
                                   "rename-half-done", "refit-half-done", "target-refit-half-done"])
 def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
@@ -634,7 +637,7 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
         sig.write_text(json.dumps(env.sign(env.CALIBRATION, {**body, "vectors": "sha256:" + "0f" * 32}, KEY)),
                        encoding="utf-8")
         why = "not the member the Codex pins"
-    elif kind == "pin-half-done":       # another change left half done (`refit.other_change_under_way`)
+    elif kind == "pin-half-done":       # another change left half done (`change.under_way`)
         from app.hold import pin_run
         (root / NAME / "state" / pin_run.MARKER).write_text(
             json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": old.collection_id}), encoding="utf-8")
@@ -665,7 +668,7 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
 def test_a_change_left_half_done_on_an_annotations_collection_it_re_keys_refuses_the_weights_refit(nemo, capsys):
     """The weights refit re-keys the annotations collections naming a member
     and gives each a new id of its own: a change of ITS own left half done
-    refuses in the plan, the dry run too (`refit.other_change_under_way`,
+    refuses in the plan, the dry run too (`change.under_way`,
     whole); with none, it is re-keyed as ever."""
     from app.hold import annotations as ann, pin_run
     from tests.hold.test_annotations import a_claim, claims_file

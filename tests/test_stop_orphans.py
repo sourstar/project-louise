@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import louise, parallel
+from app.surfaces import louise
+from app.engines import parallel
 
 ROOT = Path(__file__).resolve().parents[1]
 

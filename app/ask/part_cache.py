@@ -8,7 +8,7 @@ the plates 1.3 s of a 10 s search). A `PartCache` keeps what a kind needs
 of every record of a part in one JSON file named by the kind's version and
 the part's ROOT — a new version of the part is another file, a change to
 the rule that wrote it another name (invariant 3), so a file is never
-stale — on the fast drive when one is named (invariant 6, app/derived.py).
+stale — on the fast drive when one is named (invariant 6, app/store/derived.py).
 
 A part without its file yet is queued and built by one background thread;
 the search does the work for its own records as before and never waits
@@ -43,7 +43,7 @@ class PartCache:
     def store(self, tree: Path) -> Path:
         """The kind's directory for a collection's SHARD tree: the fast drive
         when named, else `<name>/state/<kind>` beside it."""
-        from app import derived
+        from app.store import derived
         return derived.place(self.kind, tree) or (Path(tree).parent / "state" / self.kind)
 
     def file(self, store: Path, shard) -> Path:

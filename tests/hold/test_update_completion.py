@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import fetch_identity
+from app.store import fetch_identity
 from app.acquire import completion
 from app.plugins.wikipedia.completion import DumpStatus, Record
 

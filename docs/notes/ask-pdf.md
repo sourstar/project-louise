@@ -13,7 +13,7 @@ accepted; how it is made, choice **A**: the server makes the file.*
   page's Settings, A4 (the default) or Letter, kept in the browser like the
   counts.
 - **What goes in is what the reader saw** (`POST /ask/pdf`,
-  app/ask_pdf.py `AskPdf`). The page sends:
+  app/ask/ask_pdf.py `AskPdf`). The page sends:
   - the question as asked;
   - the answer as shown, in the language it is shown in;
   - per entry, its title and passage as shown, with the published ones
@@ -65,7 +65,7 @@ accepted; how it is made, choice **A**: the server makes the file.*
 
 The operator: "Since we produce it internally, make it available through the
 other interfaces too." One document and one renderer serve every interface
-(`app/ask_pdf.py` `make`):
+(`app/ask/ask_pdf.py` `make`):
 - **`louise ask pdf QUESTION [--paper a4|letter] [--out FILE]`:** Louise
   answers, as `ask chat` does, and the PDF is written to a file. Its
   references are the sources the answer numbered, each with the passage the
@@ -84,7 +84,7 @@ other interfaces too." One document and one renderer serve every interface
   128-bit id) and the stream's chunk after the last word carries
   `louise_pdf`, the path `/api/ask/pdf/<id>` (the non-stream answer, the
   same key). `GET /api/ask/pdf/<id>?paper=a4|letter` lays it out. It is an
-  Ask path, behind the same gate as the reader's links (app/auth.py
+  Ask path, behind the same gate as the reader's links (app/ask/auth.py
   `READER_PATHS`). An answer no longer kept (a day later, or after a
   restart) gets 404 and says to ask again. The pipe lists it as one more
   source, on the person's `PAPER` valve.

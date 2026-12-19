@@ -1,4 +1,4 @@
-"""Ask on hold (app/ask_hold.py; operator, 2026-12-06: "B it is better for any
+"""Ask on hold (app/ask/ask_hold.py; operator, 2026-12-06: "B it is better for any
 user trying to connect"): while a gate measures an engine, questions are
 answered 503 with the reason and a Retry-After; every page stays up; the
 hold lifts by itself at its end."""
@@ -8,8 +8,9 @@ import time
 
 from fastapi.testclient import TestClient
 
-from app import ask_hold, config
-from app.api import app
+from app.ask import ask_hold
+from app.store import config
+from app.surfaces.api import app
 
 
 def test_a_question_waits_a_page_stays_up_and_the_hold_lifts(isolated_config, monkeypatch):
@@ -44,7 +45,7 @@ def test_a_hold_past_its_end_is_none():
 
 
 def test_the_cli_sets_and_lifts_it(isolated_config, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     monkeypatch.setattr(ask_hold, "CACHE_S", 0.0)
     assert louise.main(["node", "ask-hold", "--minutes", "5", "--why", "gate"]) == 0
     assert ask_hold.current()["why"] == "gate"
@@ -61,7 +62,7 @@ def test_a_lift_from_another_process_applies_to_the_next_question(isolated_confi
     ask_hold.set_hold(5, "gate", by="test")
     assert ask_hold.current() is not None
     from contextlib import closing
-    from app import db, node_state
+    from app.store import db, node_state
     with closing(node_state.connect()) as c:          # the CLI's --off, in another process: no _forget here
         db.set_control(c, ask_hold.KEY, "")
     assert ask_hold.current() is None, "the very next question"

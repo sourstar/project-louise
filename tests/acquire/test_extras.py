@@ -9,7 +9,8 @@ libtorrent).
 """
 import json
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import engine
 from app.acquire.spec import Filter, RemoteFile
 from tests.acquire.test_engine import _collection, _spec, _write_origin_file
@@ -93,7 +94,7 @@ def test_listing_record_counts_extras_apart(tmp_path, mock_server):
 # ---------------- TOML round-trip (desired state survives) ----------------
 
 def test_collection_toml_round_trips_extras(isolated_config, data_dir, config_dir, tmp_path):
-    from app.web import _write_collection_toml
+    from app.surfaces.web import _write_collection_toml
     from tests.conftest import codex_collection
     codex = codex_collection("gut", louise_root=data_dir, config_dir=config_dir)
     path = config_dir / "collections" / "gut.toml"

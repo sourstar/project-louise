@@ -26,7 +26,7 @@ streaming pass — categorylinks and page_props by page (`cl_from`,
 `pp_page`: their primary keys lead with it, one run of rows per page), the
 categories of linktarget by `lt_id` (sorted here; the other namespaces are
 read, strictly, and not packed: categorylinks names categories only) —
-under `LOUISE_CACHE_DIR` (app/derived.py) keyed on the file's folder, else
+under `LOUISE_CACHE_DIR` (app/store/derived.py) keyed on the file's folder, else
 in `.pack/` beside it, else the temporary directory; fresh by the file's
 size, mtime and PACK_VERSION.
 
@@ -45,8 +45,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Iterator
 
-from app import derived
-from app.container_pack import ContainerPack
+from app.store import derived
+from app.engines.container_pack import ContainerPack
 
 from ..wikipedia import page_props as pp
 
@@ -139,7 +139,7 @@ def ensure(tables: RunTables) -> None:
     file (a gzip is one stream: its pass cannot be split; the node's parse
     pool, `parallel.each_part`, in-process where it allows one). The child's
     error is raised here: TableError for a file the reader refuses."""
-    from app import parallel
+    from app.engines import parallel
     named = (("categorylinks", tables.categorylinks), ("linktarget", tables.linktarget),
              ("page_props", tables.page_props))
     stale = [(name, str(origin)) for name, origin in named

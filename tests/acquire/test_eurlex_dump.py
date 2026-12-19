@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.acquire import cellar, eurlex_dump
 from app.plugins.base import DiscoverState
 from app.plugins.eurlex import SOURCE, rdf
@@ -54,7 +54,7 @@ def _dump(base: Path, *, drop: str | None = None) -> Path:
 @pytest.fixture
 def serial(monkeypatch):
     """One process: the children's caches are this process's."""
-    from app import parallel
+    from app.engines import parallel
     monkeypatch.setattr(parallel, "processes", lambda: 1)
     eurlex_dump._LANGS.clear()
     eurlex_dump._MTDS.clear()
@@ -137,7 +137,7 @@ def test_the_units_parse_as_parser_4_records(tmp_path, serial):
 def test_an_earlier_corpus_s_units_the_dump_did_not_give_are_carried_without_their_notice(tmp_path, serial):
     """RULE 1: the consolidation an earlier per-unit fetch landed (notice,
     tree, items) — never in the dump — copied into the history slice with
-    its tree and items, the same bytes (never a hard link: app/file_copy.py),
+    its tree and items, the same bytes (never a hard link: app/format/file_copy.py),
     the earlier corpus left whole; the Formex act the dump built is left as
     the dump built it."""
     old = tmp_path / "old"
@@ -170,7 +170,7 @@ def test_an_earlier_corpus_s_units_the_dump_did_not_give_are_carried_without_the
 def test_a_carry_that_does_not_fit_copies_nothing(tmp_path, monkeypatch, serial):
     """The preflight: the units' bytes (an upper bound) against the free
     space where the corpus is; short, nothing is copied and it says so."""
-    from app import file_copy
+    from app.format import file_copy
     old = tmp_path / "old"
     for celex, _uuid, fx, _f in (FORMEX, CONS):
         unit = old / src.unit_rel("it", celex)
@@ -191,7 +191,7 @@ def test_a_parser_4_collection_s_per_unit_pass_is_held_back(monkeypatch, tmp_pat
     asked of Cellar for it (tests/acquire/test_eurlex_phase2.py: after);
     parser 3's pass runs as before."""
     import sqlite3
-    from app import db
+    from app.store import db
     from app.acquire import engine, specs
     spec = specs.ACQUIRE_REGISTRY["eurlex"]
     con = sqlite3.connect(":memory:")
@@ -223,7 +223,8 @@ def test_the_unit_origin_carries_the_codex_s_parser():
 def test_the_command_resolves_its_collection(monkeypatch, tmp_path):
     """`louise dev eurlex-dump` reaches its own checks (2026-11-16 on the node:
     a NameError on `collections_mod` before the first one)."""
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.surfaces import louise
     monkeypatch.setattr(collections_mod, "by_name", lambda name: None)
     a = SimpleNamespace(collection="nope", dump=str(tmp_path), languages=None, carry_from=None)
     with pytest.raises(SystemExit, match="not a held eurlex collection"):

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app import config
+from app.store import config
 from app.bundles import export as bundle_export
 
 

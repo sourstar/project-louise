@@ -174,7 +174,7 @@ def test_query_prefix_reaches_queries_and_never_documents(tmp_path, monkeypatch)
         seen.append(list(texts))
         return [[1.0, 0.0] for _ in texts]
 
-    monkeypatch.setattr("app.embeddings._embed_texts", fake_embed_texts)
+    monkeypatch.setattr("app.engines.embeddings._embed_texts", fake_embed_texts)
 
     bake.embed(tmp_path, "m", "http://x/upstream/m", "m", None, 8192, 1,
                20_000, query_prefix="Instruct: legal\nQuery: ")
@@ -205,7 +205,7 @@ def test_a_document_prefix_reaches_documents_and_keys_the_corpus(tmp_path, monke
     def fake_embed_texts(texts, **kw):
         seen.extend(texts)
         return [[1.0, 0.0] for _ in texts]
-    monkeypatch.setattr("app.embeddings._embed_texts", fake_embed_texts)
+    monkeypatch.setattr("app.engines.embeddings._embed_texts", fake_embed_texts)
 
     bake.embed(tmp_path, "n", "http://x/upstream/n", "n", None, 8192, 1, 20_000,
                query_prefix="query: ", doc_prefix="passage: ")
@@ -238,7 +238,7 @@ def test_variants_of_one_model_share_the_corpus_vectors(tmp_path, monkeypatch) -
         calls.append(len(texts))
         return [[1.0, 0.0] for _ in texts]
 
-    monkeypatch.setattr("app.embeddings._embed_texts", fake_embed_texts)
+    monkeypatch.setattr("app.engines.embeddings._embed_texts", fake_embed_texts)
 
     args = (tmp_path, "m", "http://x/upstream/m", "m", None, 8192, 1, 20_000)
     bake.embed(*args, query_prefix="")
@@ -259,7 +259,7 @@ def test_a_limited_run_is_marked_and_refused_by_score(tmp_path, monkeypatch, cap
     corpus = bake.Corpus(ids=[1, 2, 3, 4], texts=["a", "b", "c", "d"])
     queries = bake.Queries(texts=["q"], relevant=[[1]])
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (corpus, queries))
-    monkeypatch.setattr("app.embeddings._embed_texts",
+    monkeypatch.setattr("app.engines.embeddings._embed_texts",
                         lambda texts, **kw: [[1.0, 0.0] for _ in texts])
 
     bake.embed(tmp_path, "m", "http://x/upstream/m", "m", None, 8192, 1,
@@ -279,7 +279,7 @@ def test_an_unlimited_run_is_scored_normally(tmp_path, monkeypatch) -> None:
     corpus = bake.Corpus(ids=[1, 2], texts=["a", "b"])
     queries = bake.Queries(texts=["q"], relevant=[[1]])
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (corpus, queries))
-    monkeypatch.setattr("app.embeddings._embed_texts",
+    monkeypatch.setattr("app.engines.embeddings._embed_texts",
                         lambda texts, **kw: [[1.0, 0.0] for _ in texts])
 
     bake.embed(tmp_path, "m", "http://x/upstream/m", "m", None, 8192, 1, 20_000)
@@ -456,7 +456,7 @@ def test_fuse_takes_each_leg_to_depth() -> None:
 
 
 def test_lexical_ranks_with_the_served_word_index_and_score_fuses(tmp_path) -> None:
-    """End to end on a small German set: the index app/fts.py builds, its
+    """End to end on a small German set: the index app/store/fts.py builds, its
     stemmer (Kaution ~ Kautionen), the hybrid row beside the encoder's."""
     from tools import encoder_bakeoff as bake
     out = _beir(tmp_path, "legalquad",
@@ -597,8 +597,8 @@ def test_a_vega_run_reaches_the_app_client_as_vega(tmp_path, monkeypatch) -> Non
     corpus = bake.Corpus(ids=[1, 2], texts=["a", "b"])
     queries = bake.Queries(texts=["q"], relevant=[[1]])
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (corpus, queries))
-    monkeypatch.setattr("app.config.VEGA_URL", "http://vega")
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.store.config.VEGA_URL", "http://vega")
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: seen.append(recipe.api) or [[1.0, 0.0] for _ in texts])
     assert bake.embed(tmp_path, "m", "http://x", "vega-bge-m3", None, 8192, 1, 20_000) == 0
     assert set(seen) == {"vega"}
@@ -608,7 +608,7 @@ def test_a_vega_run_reaches_the_app_client_as_vega(tmp_path, monkeypatch) -> Non
 def test_a_vega_model_without_receipts_is_refused_before_anything_is_sent(tmp_path, monkeypatch) -> None:
     from tools import encoder_bakeoff as bake
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (bake.Corpus([1], ["a"]), bake.Queries(["q"], [[1]])))
-    monkeypatch.setattr("app.config.VEGA_URL", "")
+    monkeypatch.setattr("app.store.config.VEGA_URL", "")
     with pytest.raises(SystemExit, match="VEGA_URL is unset"):
         bake.embed(tmp_path, "m", "http://x", "vega-bge-m3", None, 8192, 1, 20_000)
 
@@ -620,7 +620,7 @@ def test_one_run_name_never_mixes_two_encodings(tmp_path, monkeypatch) -> None:
     from tools import encoder_bakeoff as bake
     corpus = bake.Corpus(ids=[1, 2], texts=["a", "b"])
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (corpus, bake.Queries(["q"], [[1]])))
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: [[1.0, 0.0] for _ in texts])
     bake.embed(tmp_path, "m", "http://x", "model-a", None, 8192, 1, 20_000, limit=1)
     with pytest.raises(SystemExit, match="different settings.*limit"):
@@ -698,7 +698,7 @@ def test_a_smoke_run_cuts_the_questions_as_well(tmp_path, monkeypatch) -> None:
     corpus = bake.Corpus(ids=list(range(10)), texts=[f"d{i}" for i in range(10)])
     queries = bake.Queries(texts=[f"q{i}" for i in range(10)], relevant=[[i] for i in range(10)])
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (corpus, queries))
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: sent.append(len(texts)) or [[1.0, 0.0] for _ in texts])
     bake.embed(tmp_path, "smoke", "http://x", "m", None, 8192, 1, 20_000, limit=3)
     assert sent == [3, 3], "three documents and three questions"
@@ -710,7 +710,7 @@ def test_from_collection_embeds_queries_as_the_collection_serves_them(tmp_path, 
     """The collection's own recipe goes to the app client, which prefixes the
     space's instruction to every query as a search does; the tool adds
     nothing, and the slug names the instruction."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from tools import encoder_bakeoff as bake
     served = collections_mod.EmbedRecipe(url="http://x", api="openai", model="dar", dtype="f16",
                                          ctx=8192, dim=None, query_instruction="query: ")
@@ -718,7 +718,7 @@ def test_from_collection_embeds_queries_as_the_collection_serves_them(tmp_path, 
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (bake.Corpus([1], ["doc"]),
                                                               bake.Queries(["frage"], [[1]])))
     calls = []
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: calls.append((recipe.query_instruction, list(texts),
                                                                   kw.get("query", False)))
                         or [[1.0, 0.0] for _ in texts])
@@ -752,7 +752,7 @@ def test_each_side_is_embedded_under_its_lease(tmp_path, monkeypatch) -> None:
     collection names unless a process leases it — a candidate is named by
     none, and was reloaded every minute."""
     from contextlib import contextmanager
-    from app import encoder_use
+    from app.engines import encoder_use
     from tools import encoder_bakeoff as bake
     now: list = [None]
     seen = []
@@ -766,7 +766,7 @@ def test_each_side_is_embedded_under_its_lease(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(encoder_use, "held", lease)
     monkeypatch.setattr(bake, "load", lambda out, max_chars: (bake.Corpus([1, 2], ["a", "b"]),
                                                              bake.Queries(["q"], [[1]])))
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, query=False, **kw:
                         seen.append((now[0], query)) or [[1.0, 0.0] for _ in texts])
     assert bake.embed(tmp_path, "m", "http://x", "harrier", None, 8192, 1, 20_000) == 0

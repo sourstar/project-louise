@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.acquire import eurlex_dump
 from app.plugins.base import DiscoverState
 from app.plugins.eurlex import SOURCE, formex

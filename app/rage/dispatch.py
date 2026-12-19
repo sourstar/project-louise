@@ -36,7 +36,7 @@ pinned, docs/notes/scheduling.md §12).
 
 THE CLAIM. The web process still holds a claim in `state/node.sqlite` while
 any interactive call runs (`interactive()`). It is what the GPU governor
-reads (app/gpu_governor.py): the card's clock is pinned at its maximum for
+reads (app/engines/gpu_governor.py): the card's clock is pinned at its maximum for
 the claim's lifetime, which is where chat's speed actually comes from.
 
 BOUNDED. A wait at a gate ends at the request's own timeout, or when the
@@ -62,7 +62,7 @@ from enum import IntEnum
 
 import httpx
 
-from .. import config
+from ..store import config
 
 
 class Level(IntEnum):
@@ -93,7 +93,7 @@ class StoodAside(GateTimeout):
     (`_stand_aside`): A WAIT FOR A PERSON, which ends with the node's claim —
     never the encoder's slowness or absence. Still a GateTimeout, so every
     caller that defers on one defers on it; the gate's look tells it apart
-    (app/run_check.py `for_a_person`) and backs nothing off for it (the node,
+    (app/engines/run_check.py `for_a_person`) and backs nothing off for it (the node,
     2026-12-11: booked as a slow look, normattiva-nemo-1024's gate was asked
     again 4 min 43 s after the question's linger had ended)."""
 
@@ -441,7 +441,7 @@ def _node_con() -> sqlite3.Connection | None:
     worker makes it at boot, so on a node it is always there, and a
     process with no store has no worker to stand aside (and a test that
     made one would have written a node's live state, conftest)."""
-    from .. import node_state
+    from ..store import node_state
     p = node_state.path()
     if not p.is_file():
         return None
@@ -580,7 +580,7 @@ class _Stood:
 
 #: WHAT STANDING ASIDE COST CORPUS WORK, per plugin, since the process
 #: started. Counted here, by the waiting thread; published by the worker's
-#: stats beat (`stood_aside`, worker._log_shares), never logged from here —
+#: stats beat (`stood_aside`, worker_publish._log_shares), never logged from here —
 #: telemetry is published by someone other than the thread doing the work.
 #: Until 2026-11-07 nothing counted it: München found no line saying whether
 #: wikidata's embedding stood aside at all while a person searched.
@@ -807,7 +807,7 @@ def question_quiet_s() -> float:
 @contextmanager
 def searching():
     """A PERSON'S SEARCH IN FLIGHT: every search goes through
-    app/query_service.py `run_search` — the Ask page's, /api/search,
+    app/ask/query_service.py `run_search` — the Ask page's, /api/search,
     /v1/chat/completions, LocalAGI's, the MCP's — and most hold no question
     (only the Ask page's relay does), so between their model calls nothing
     else says one runs. Takes NO claim and declares no level: it changes
@@ -853,7 +853,7 @@ def quiet_s() -> float:
     inf when none has run. NOT THE CLAIM: the claim lingers
     QUESTION_LINGER_S after a question's last step so the corpus stays aside
     (`interactive_active`); work made for the NEXT question — the phrases
-    that cover the wait (app/fillers.py) — asks only that none is running
+    that cover the wait (app/ask/fillers.py) — asks only that none is running
     now, and has run for a moment. A harness (`as_harness`) enters no
     question, so only its searches are seen here."""
     with _board.lock:
@@ -932,13 +932,13 @@ def question(linger: float | None = None, *, voice: bool = False):
         yield
         return
     # the voice models with nothing running give way to the question's own
-    # (app/speech.py `release_idle`; operator, 2026-12-10): the microphone's
+    # (app/ask/speech.py `release_idle`; operator, 2026-12-10): the microphone's
     # VAD and STT are done once the transcript is back, before the search.
     # A sentence read aloud (`voice`) is a step of the question too, and
     # releases nothing: its own pin follows it
     if not voice:
         try:
-            from app import speech
+            from app.ask import speech
             speech.release_idle()
         except Exception:   # noqa: BLE001 — a pin left costs room, never the question
             pass
@@ -1060,7 +1060,7 @@ def _unclaimed() -> bool:
 
 def ahead_now() -> Ahead | None:
     """The `Ahead` this caller runs inside, or None — for a pool thread to
-    carry (app/cancel.py `carry`), as it carries the cancel token."""
+    carry (app/ask/cancel.py `carry`), as it carries the cancel token."""
     return _ahead.get()
 
 
@@ -1079,7 +1079,7 @@ def ahead(handle: Ahead | None = None):
             pass
 
 
-#: what holds the card for a person, the phrases' rule (app/fillers.py, which
+#: what holds the card for a person, the phrases' rule (app/ask/fillers.py, which
 #: had it as `_busy`) and the pre-runs': a step of a question in this process
 #: within this many seconds, or a reading within it of its last sentence
 PERSON_QUIET_S = 5.0
@@ -1089,11 +1089,11 @@ def person_busy(quiet: float = PERSON_QUIET_S) -> str | None:
     """WHAT HOLDS THE CARD FOR A PERSON NOW, in words, or None: a search or a
     step of a question in this process within `quiet` seconds (`quiet_s`), a
     reading in progress or within `quiet` of its last sentence
-    (app/speech.py), an interactive call live in any process of the node
+    (app/ask/speech.py), an interactive call live in any process of the node
     (`live_anywhere`). Work made for no person NOW — the phrases that cover
-    a wait (app/fillers.py), a suggested follow-up's pre-run
-    (app/followups.py) — starts only while this is None."""
-    from app import speech
+    a wait (app/ask/fillers.py), a suggested follow-up's pre-run
+    (app/ask/followups.py) — starts only while this is None."""
+    from app.ask import speech
     if quiet_s() < quiet:
         return "a search or a step of a question runs in this process"
     if speech.reading_quiet_s() < quiet:

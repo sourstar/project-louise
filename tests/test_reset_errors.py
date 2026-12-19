@@ -5,7 +5,8 @@ rewritten too: on pubmed 40M rows in one transaction, minutes under the
 manifest's write lock — the worker starved behind it and the request could
 end before the reset did, so the button read as doing nothing (2026-09-15).
 """
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 
 
 def test_clear_errors_writes_only_the_rows_it_changes(isolated_config):

@@ -10,7 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 from nacl import signing
 
-from app import api, collections as collections_mod, identity
+from app.surfaces import api
+from app.engines import collections as collections_mod
+from app.store import identity
 from app.bundles import keys as node_keys
 from app.hold import envelope as env
 from app.share import gossip, messages, peers
@@ -130,8 +132,8 @@ def test_the_beat_sends_this_nodes_digest_signed_to_every_recipient(node, monkey
         peers.record_digest(con, messages.digest_body(key=PEER_KEY, address="http://peer.test",
                                                       neighbours=[], benchmarks=[],
                                                       collections=[], now=now), now=now)
-    from app import louise
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    from app.hold import held_file
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     fake = FakeClient()
     out = gossip.beat(collections_mod.load_all(), now=now, client=fake, force=True)
     assert out["digest"] == {"sent": 1, "failed": 0, "recipients": ["http://peer.test"]}
@@ -235,10 +237,10 @@ def test_a_digest_announces_only_what_can_be_taken(node, monkeypatch):  # noqa: 
     announced. Held without a snapshot (wikipedia on the node: a Codex, no
     records build) or held and not shared, it is in no digest entry; shared
     with a snapshot, it is."""
-    from app import louise
+    from app.hold import held_file
     from app.share import seeder
     codex, name, d, snap = a_shard(node)
-    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    held_file._write_held_file(node, codex, "http://models:1/upstream/x")
     root = collections_mod.louise_root() / "collections"
 
     def ids():
@@ -249,7 +251,7 @@ def test_a_digest_announces_only_what_can_be_taken(node, monkeypatch):  # noqa: 
     # red, and its terms not acknowledged here: the seeder withholds it, so
     # it is not announced either (04 §4.4; 2026-12-11)
     assert codex.collection_id not in ids(), "shared, terms not acknowledged"
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: licensing.ACKNOWLEDGED)
     assert ids() == [codex.collection_id], "shared, with a snapshot"
     monkeypatch.setattr(seeder, "current_snapshot", lambda tree: None)

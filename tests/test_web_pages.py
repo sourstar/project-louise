@@ -12,8 +12,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, fts, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db, fts
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 
 
 def _patch_hash(monkeypatch, value="abc123", weak=False):
@@ -233,7 +236,7 @@ def test_the_name_is_centred_above_the_menu_and_no_search_button_is_lit(client):
     assert nav.index('<div class="brand">Project Louise</div>') < nav.index('<div class="menu">') \
         < nav.index('href="/ask"')
     assert 'class="primary"' not in html[html.index('id="q"'):html.index('id="results"')]
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text()
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text()
     assert "nav{display:flex;flex-direction:column;align-items:center" in css
 
 
@@ -247,14 +250,14 @@ def test_four_themes_each_reader_chooses_and_each_defines_every_colour(client):
     assert html.index("localStorage.getItem('louise-theme')") < html.index("<body>"), "set before drawing"
     themes = re.findall(r'<option value="([a-z]*)">', html[html.index('id="theme"'):html.index("</select>")])
     assert themes == ["", "kelsch", "gres", "colmar"]
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text()
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text()
     base = set(re.findall(r"--([a-z0-9]+):", css[css.index(":root{"):css.index("}", css.index(":root{"))])) - {"mono"}
     for t in themes[1:]:
         block = css[css.index(f':root[data-theme="{t}"]{{'):]
         block = block[:block.index("}")]
         assert set(re.findall(r"--([a-z0-9]+):", block)) == base, t
         assert "color-scheme:" in block
-    pages = [css] + [p.read_text() for p in (Path(web.__file__).parent / "templates").rglob("*.html")]
+    pages = [css] + [p.read_text() for p in (Path(web.__file__).parents[1] / "templates").rglob("*.html")]
     for literal in ("#233240", "#b9c8d2", "#9fb0bc"):
         assert sum(t.count(literal) for t in pages) == (1 if literal != "#9fb0bc" else 0), literal
 
@@ -334,7 +337,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     pass, its file states no acquire_enabled: the card showed no bar though
     the listing's 503,521 objects were recorded."""
     import json
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.acquire import engine
     c = collections_mod.load_all()[0]
     con = db.connect(c)
@@ -343,7 +346,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
         "extra_files_total": 0, "extra_bytes_total": 0, "profile": c.profile, "ts": int(time.time())}))
     con.commit()
     con.close()
-    web._fetch_cache.clear()
+    collection_card._fetch_cache.clear()
     text = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"}).text
     assert "fetch stage: off" not in text and ">fetched</span>" in text
     i = text.index(">fetched</span>")
@@ -377,8 +380,8 @@ def test_bandwidth_override_is_tier3_and_expires(client):
     assert r.status_code == 200
     assert r.json()["rate_bps"] == 1_250_000
 
-    # in state/node.sqlite, where the worker reads it (app/node_state.py)
-    from app import node_state
+    # in state/node.sqlite, where the worker reads it (app/store/node_state.py)
+    from app.store import node_state
     assert node_state.bandwidth_override() == 1_250_000
     # never written to platform.toml — the file always wins on restart
     assert not (Path(os.environ["CONFIG_DIR"]) / "platform.toml").exists()
@@ -451,7 +454,8 @@ def models_page(client, monkeypatch):
     server not asked, and config's two models resolved from the file (not a static patch)."""
     import os
     from pathlib import Path
-    from app import api, config
+    from app.surfaces import api
+    from app.store import config
     monkeypatch.setattr(api, "_models_at", lambda url, timeout=3.0: ["chat-a", "chat-b", "madlad-f16"])
     for name in ("CHAT_MODEL", "TRANSLATE_MODEL"):
         if name in vars(config):        # an earlier test's patch, undone to a static value
@@ -485,7 +489,7 @@ def test_system_page_shows_the_node_models(models_page):
 def test_the_models_are_edited_from_the_page(models_page):
     # operator, 2026-11-15: "I want them to be editable from the page for quick testing"
     import tomllib
-    from app import config
+    from app.store import config
     client, path = models_page
     form = {"chat_small": "chat-b", "chat_large": "chat-env", "translate": "madlad-env",
             "reading": "la = index-x, GRC = index-y",
@@ -518,7 +522,7 @@ def test_the_image_to_text_model_is_set_from_the_page(models_page):
     image to text". `[models] image_to_text`, a drop-down of the model
     server's models; unset, none — no chat model stands in for it."""
     import tomllib
-    from app import config
+    from app.store import config
     client, path = models_page
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
     assert "image to text" in html and '<select name="image_to_text"' in html
@@ -539,7 +543,7 @@ def test_the_image_to_text_model_is_set_from_the_page(models_page):
 
 def test_image_to_text_is_a_model_name(tmp_path):
     import pytest
-    from app import platform_config as pc
+    from app.store import platform_config as pc
     from app.transfer import schedule as schedule_mod
     p = tmp_path / "platform.toml"
     p.write_text('[models]\nimage_to_text = "qwen-vl"\n', encoding="utf-8")
@@ -562,7 +566,7 @@ def test_a_model_field_that_does_not_read_changes_nothing(models_page):
 
 def test_set_keys_edits_one_table_and_keeps_the_rest(tmp_path):
     import tomllib
-    from app import platform_config as pc
+    from app.store import platform_config as pc
     p = tmp_path / "platform.toml"
     p.write_text('[models]  # bounds\nload_timeout_s = 90\n\n[translate]\nslots = 4\n', encoding="utf-8")
     assert pc.set_keys(p, "models", {"chat": "c1", "translate": None}) == ["chat"]
@@ -584,7 +588,7 @@ def test_system_log_fragment_renders(client):
 def test_the_log_shows_a_clock_not_a_unix_time():
     # operator, 2026-11-15: "the timestamp is not human friendly" (the worker log read 1794761057)
     import time as _t
-    from app import web
+    from app.surfaces import web
     now = _t.mktime((2026, 11, 15, 17, 50, 0, 0, 0, -1))
     today = _t.mktime((2026, 11, 15, 17, 44, 17, 0, 0, -1))
     before = _t.mktime((2026, 11, 14, 9, 5, 3, 0, 0, -1))
@@ -653,7 +657,7 @@ def test_the_first_screen_is_the_highlighted_chunk_then_its_neighbours():
     of the click (operator, 2026-10-21): the title (it heads the panel),
     the highlighted chunk (the panel centres it), then below and above in
     turn — the strings reader.html renders, chapter headings included."""
-    from app import reader
+    from app.ask import reader
     doc = {"header": {"title": "Book"},
            "chunks": [{"chunk_id": f"b:{i}:1", "chapter": "I" if i < 3 else "II", "text": f"c{i} " * 10}
                       for i in range(6)]}
@@ -678,7 +682,7 @@ def test_the_screen_route_serves_it_and_refuses_what_read_refuses(client):
 
 
 def test_the_answer_is_asked_in_the_chosen_language_not_translated_after():
-    from app import retrieval
+    from app.ask import retrieval
     result = {"hits": [], "facts": [], "catalog": []}
     system = retrieval.build_answer_messages("q", result, answer_lang="it")[0]["content"]
     assert "ISO code 'it'" in system
@@ -708,7 +712,8 @@ def test_reader_opens_the_document_from_the_index_stores(client):
 def test_reader_falls_back_to_the_vector_store_and_says_when_nothing_is_indexed(client):
     import numpy as np
     import pyarrow as pa
-    from app import embeddings, reader
+    from app.engines import embeddings
+    from app.ask import reader
     c = collections_mod.default_collection()
     con = db.connect(c)
     con.execute(
@@ -737,7 +742,7 @@ def test_reader_falls_back_to_the_vector_store_and_says_when_nothing_is_indexed(
 
 
 def test_origin_links_per_source():
-    from app import reader
+    from app.ask import reader
     assert reader.ORIGIN["pubmed"]({"native_id": "123"}) == "https://pubmed.ncbi.nlm.nih.gov/123/"
     assert reader.ORIGIN["gutenberg"]({"native_id": "1342"}) == "https://www.gutenberg.org/ebooks/1342"
     assert reader.ORIGIN["wikipedia"]({"native_id": "x", "lang": "de", "title": "Albert Einstein"}) == \
@@ -750,7 +755,7 @@ def test_reader_serves_a_document_mid_reindex_from_the_entries_still_in_the_inde
     while the old entries stayed searchable until rewritten — a hit that
     came from them must open, so the reader asks the index regardless of
     the mark."""
-    from app import reader
+    from app.ask import reader
     _seed_one_book()
     c = collections_mod.default_collection()
     db.connect(c).execute("UPDATE documents SET fts_done=0 WHERE uid='gutenberg:1'")
@@ -818,7 +823,7 @@ def test_the_translator_fence_cannot_collide_with_a_citation(monkeypatch):
     The fence is `<<n>>` now, and a citation `[3]` inside a passage is
     content that must survive verbatim.
     """
-    from app import llm
+    from app.engines import llm
     seen = {}
 
     def fake_chat(messages, **kw):
@@ -889,7 +894,7 @@ def test_the_target_language_is_named_in_the_prompt_not_only_coded(monkeypatch):
     parse cleanly, so `/ask/translate` cached them and the Ask page
     painted the literal text "it" over every snippet.
     """
-    from app import llm
+    from app.engines import llm
     seen = {}
 
     def fake_chat(messages, **kw):
@@ -910,7 +915,7 @@ def test_a_language_code_echoed_back_is_never_content(monkeypatch):
     """Belt and braces behind the naming: if the echo happens anyway it
     must surface as a MISS — the page then shows the original and says
     so — never as the passage's new text."""
-    from app import llm
+    from app.engines import llm
 
     monkeypatch.setattr(llm, "chat",
                         lambda messages, **kw: '{"1": "it", "2": "Italian", "3": "il faro"}')
@@ -922,7 +927,7 @@ def test_every_picker_language_has_a_name_for_the_prompt():
     """The picker's table and the prompt's table are separate, so a
     language added to one silently regresses to the bare-code failure in
     the other. This is the pin that stops it."""
-    from app import llm
+    from app.engines import llm
     missing = [code for code, _endonym, _phrase in web.RESULT_LANGUAGES
                if code not in llm.LANGUAGE_NAMES]
     assert not missing, f"no prompt name for {missing} — they would echo their code"
@@ -934,7 +939,7 @@ def test_a_truncated_batch_keeps_the_passages_that_did_arrive(monkeypatch):
     and `/ask/translate` answered failed=True with nothing translated —
     observed live, 11 passages lost to the first one. Losing only the
     tail is strictly better."""
-    from app import llm
+    from app.engines import llm
 
     # valid pairs, then a value cut off mid-string
     monkeypatch.setattr(llm, "chat", lambda messages, **kw:
@@ -954,7 +959,7 @@ def test_nothing_recovered_is_a_whole_batch_failure_not_n_misses(monkeypatch):
     unavailable, showing the originals" vs "2 passage(s) could not be
     translated". Keep them truthful: nothing recovered is the first, a
     partial batch is the second."""
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "chat", lambda messages, **kw: "I cannot do that.")
     assert llm.translate_texts(["a", "b"], "it") == [], "whole-batch failure"
 
@@ -970,7 +975,7 @@ def test_the_origins_page_layout_is_flattened_before_the_model_sees_it(monkeypat
     the batch. Measured on the node with the language NAMED either way:
     raw 1.6 s / 92 B / 0 of 11; cleaned 56.5 s / 4569 B / 11 of 11.
     """
-    from app import llm
+    from app.engines import llm
     seen = {}
 
     def fake_chat(messages, **kw):
@@ -994,7 +999,7 @@ def test_the_origins_page_layout_is_flattened_before_the_model_sees_it(monkeypat
 
 
 def test_flatten_whitespace_leaves_ordinary_prose_alone():
-    from app import llm
+    from app.engines import llm
     plain = "The lighthouse keeper woke.\n\nHe lit the lamp."
     assert llm.flatten_whitespace(plain) == plain
 
@@ -1043,7 +1048,7 @@ def test_a_hit_links_to_the_origin_not_to_this_node(client):
 
 
 def test_the_origin_link_is_per_plugin_and_absent_when_unknown():
-    from app import reader as reader_mod
+    from app.ask import reader as reader_mod
     tpl = web.TEMPLATES.env.get_template("_ask_results.html")
 
     assert reader_mod.ORIGIN["pubmed"]({"native_id": "35114297"}) == \
@@ -1129,7 +1134,7 @@ def test_translate_batches_by_source_language(client, monkeypatch):
     returned 7 unchanged on the node, while the same English titles in an
     English-only batch translated 3 of 3. Grouping removes the comparison
     that invites it."""
-    from app import llm
+    from app.engines import llm
     calls = []
 
     def fake(texts, lang):
@@ -1154,7 +1159,7 @@ def test_one_source_language_failing_is_not_everyones_failure(client, monkeypatc
     """`failed` means "nothing came back". If Greek fails and English does
     not, the page shows the English and names the Greek — it does not
     discard good content for a uniform screen."""
-    from app import llm
+    from app.engines import llm
 
     def fake(texts, lang):
         return [] if texts == ["three"] else [f"{lang}:{t}" for t in texts]
@@ -1169,7 +1174,7 @@ def test_one_source_language_failing_is_not_everyones_failure(client, monkeypatc
 
 
 def test_every_source_language_failing_is_a_failure(client, monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "translate_texts", lambda texts, lang: [])
     body = client.post("/ask/translate", json={"lang": "it", "items": [
         {"id": "a", "text": "one", "src": "en"},
@@ -1192,7 +1197,7 @@ def test_an_item_returned_verbatim_is_retried_in_a_small_batch(client, monkeypat
     language: fixed latency, not this). A small batch IS measured to work
     — three English titles alone translated 3/3 where eleven returned
     them verbatim — so the detected misses go back in threes."""
-    from app import llm
+    from app.engines import llm
     seen = []
 
     def fake(texts, lang):
@@ -1217,7 +1222,7 @@ def test_an_item_returned_verbatim_is_retried_in_a_small_batch(client, monkeypat
 
 
 def test_what_the_retry_cannot_save_is_still_an_honest_miss(client, monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "translate_texts", lambda texts, lang: list(texts))
     body = client.post("/ask/translate", json={"lang": "it", "items": [
         {"id": "a", "text": "stubborn", "src": "en"}]}).json()
@@ -1253,7 +1258,7 @@ def test_an_entry_is_on_the_page_in_full_not_as_a_snippet(client):
 
 
 def test_the_stream_sends_short_items_first_then_streams_long_ones_in_order(client, monkeypatch):
-    from app import llm
+    from app.engines import llm
     batched = []
     monkeypatch.setattr(llm, "translate_texts",
                         lambda texts, lang: batched.append(list(texts)) or
@@ -1294,7 +1299,7 @@ def test_the_cache_is_keyed_on_the_text_so_a_second_answer_is_not_served_the_fir
     """It was keyed (id, lang), and the answer's id is one fixed string: a
     second question's answer switched into Italian came back as the FIRST
     answer's Italian."""
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "translate_stream", lambda text, lang: iter([f"<{lang}> {text}"]))
     first = "the first answer [1] " * 30
     second = "a different answer [2] " * 30
@@ -1306,7 +1311,7 @@ def test_the_cache_is_keyed_on_the_text_so_a_second_answer_is_not_served_the_fir
 
 def test_a_stream_that_echoes_or_breaks_is_a_miss_and_an_unreachable_model_is_asked_once(
         client, monkeypatch):
-    from app import llm
+    from app.engines import llm
     long_a, long_b, long_c = ("alpha " * 100), ("bravo " * 100), ("charlie " * 100)
     monkeypatch.setattr(llm, "translate_stream", lambda text, lang: iter([text]))
     lines = _stream(client, {"lang": "it", "items": [{"id": "a", "text": long_a}]})
@@ -1328,7 +1333,7 @@ def test_a_stream_that_echoes_or_breaks_is_a_miss_and_an_unreachable_model_is_as
 
 
 def test_original_through_the_stream_translates_nothing(client, monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "translate_texts",
                         lambda *a: (_ for _ in ()).throw(AssertionError("called")))
     assert _stream(client, {"lang": "original", "items": [{"id": "a", "text": "x"}]}) == \
@@ -1348,7 +1353,7 @@ def test_ask_writes_the_answer_before_translating_the_entries(client):
     body = js[js.index("async function ask(pick)"):]
     hold = body.index("tq.hold=true")
     search = body.index("await search(pick)")
-    answer = body.index("relayStart('answer'")         # through the relay (app/relay.py)
+    answer = body.index("relayStart('answer'")         # through the relay (app/ask/relay.py)
     release = body.index("tq.hold=false")
     entries = body.index("tqPump();")
     assert hold < search < answer < release < entries
@@ -1452,7 +1457,7 @@ def test_the_ask_page_sets_how_many_before_and_after_reranking(client, monkeypat
 
 
 def test_the_answers_search_takes_the_same_counts(client, monkeypatch):
-    from app import api
+    from app.surfaces import api
     seen = {}
 
     def fake_run_search(names, query, k, mode, translate, verify=False, rerank_depth=50,
@@ -1546,7 +1551,7 @@ def test_the_answer_is_not_pushed_out_of_view_as_it_streams(client):
 
 
 def _no_sources(monkeypatch):
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(api, "_run_search", lambda *a, **k: {
         "hits": [], "timings": {"total": 1.0}, "facts": [], "catalog": []})
 
@@ -1565,7 +1570,8 @@ def test_an_answer_the_endpoint_cut_is_said_to_the_reader_and_logged(client, mon
     """"The answer was cut" (operator, 2026-10-13): the stream used to end a
     capped answer exactly like a whole one. Now the note is in the answer
     and a warn line names the size and the reason."""
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
     _no_sources(monkeypatch)
 
     def capped(messages, temperature=0.3, **kw):
@@ -1581,7 +1587,7 @@ def test_an_answer_the_endpoint_cut_is_said_to_the_reader_and_logged(client, mon
 
 
 def test_an_endpoint_that_fails_mid_answer_is_said(client, monkeypatch, capsys):
-    from app import api
+    from app.surfaces import api
     _no_sources(monkeypatch)
 
     def failing(messages, temperature=0.3, **kw):
@@ -1599,7 +1605,8 @@ def test_a_whole_answer_is_logged_and_the_stream_kept_alive_while_silent(client,
     model's hidden reasoning (19–34 s measured): an SSE comment goes out
     every KEEPALIVE_S instead, which the page's reader skips."""
     import time as time_mod
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
     _no_sources(monkeypatch)
     monkeypatch.setattr(api, "KEEPALIVE_S", 0.05)
 
@@ -1688,7 +1695,7 @@ def test_the_system_page_shows_the_mode_and_what_each_of_the_three_sets(models_p
 
 
 def test_the_mode_is_switched_from_the_system_page(models_page):
-    from app import config, node_mode, node_state
+    from app.store import config, node_mode, node_state
     client, path = models_page
     # nothing named yet: the page says a switch would change no model, and what supplies it
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
@@ -1730,7 +1737,7 @@ def test_the_mode_is_switched_from_the_system_page(models_page):
 
 def test_the_modes_settings_are_written_into_the_file_and_taken_at_once(models_page):
     import tomllib
-    from app import node_mode, node_state, platform_config
+    from app.store import node_mode, node_state, platform_config
     client, path = models_page
     node_mode.switch("query", by="test")
     form = {"query_network": "seed", "embed_network": "download-seed", "embed_down_max": "400Mbit",
@@ -1772,7 +1779,7 @@ def test_a_file_that_still_names_chat_run_loses_it_when_the_page_sets_query_mode
 
 
 def test_a_budget_that_does_not_read_changes_nothing(models_page):
-    from app import node_state
+    from app.store import node_state
     client, path = models_page
     before = path.read_text(encoding="utf-8")
     node_state.set_worker_state("running")
@@ -1818,7 +1825,7 @@ def test_the_page_writes_the_embedding_choice_and_removes_the_key_for_each_colle
 
 
 def test_a_card_says_what_embed_modes_choice_did_to_its_collection(client, monkeypatch):
-    from app import node_mode
+    from app.store import node_mode
     note = ("embed mode's embedding choice is all p2p ([modes] embed_embedding = \"p2p\"): while the node "
             "is in embed mode this collection embeds its backlog that way")
     monkeypatch.setattr(collections_mod, "desired_embed_mode", lambda c, **kw: ("p2p", note))
@@ -1830,7 +1837,7 @@ def test_a_card_says_what_embed_modes_choice_did_to_its_collection(client, monke
 
 
 def test_the_library_does_not_offer_run_everything_in_query_mode(client):
-    from app import node_mode
+    from app.store import node_mode
 
     def buttons(html):
         return {label: bool(disabled) for disabled, label in re.findall(
@@ -1853,18 +1860,20 @@ def test_one_unreadable_manifest_never_takes_the_library_down(client, monkeypatc
     and every card was lost with it. The others render; it is named, with why."""
     import sqlite3
     from dataclasses import replace
-    from app import collections as collections_mod, web
+    from app.engines import collections as collections_mod
+    from app.surfaces import web
+    from app.node import collection_card
     real = collections_mod.default_collection()
     broken = replace(real, name="EUR-Lex5.next")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [real, broken])
     monkeypatch.setattr(collections_mod, "load_public", lambda *a, **k: [real, broken])
-    shelf = web._collection_shelf
+    shelf = collection_card._collection_shelf
 
     def card(c, *a, **kw):
         if c.name == "EUR-Lex5.next":
             raise sqlite3.DatabaseError("file is not a database")
         return shelf(c, *a, **kw)
-    monkeypatch.setattr(web, "_collection_shelf", card)
+    monkeypatch.setattr(collection_card, "_collection_shelf", card)
     r = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"})
     assert r.status_code == 200
     assert f'data-collection="{real.name}"' in r.text, "the other cards render"
@@ -1897,7 +1906,7 @@ def test_the_chat_models_are_a_drop_down_of_the_servers_models(models_page):
 
 
 def test_without_the_server_s_list_the_chat_fields_stay_typed(models_page, monkeypatch):
-    from app import api
+    from app.surfaces import api
     client, _ = models_page
     monkeypatch.setattr(api, "_models_at", lambda url, timeout=3.0: [])
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text

@@ -1,4 +1,4 @@
-# fi: frequent function words (general knowledge, not drawn from any query set); app/query_language.py
+# fi: frequent function words (general knowledge, not drawn from any query set); app/ask/query_language.py
 ja
 on
 ei

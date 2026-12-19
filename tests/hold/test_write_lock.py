@@ -13,7 +13,11 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, louise, node_state, worker
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.store import node_state
+from app.node import worker
+from app.node import worker_shared
 from app.hold import deposit, lock as lock_mod
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
 
@@ -81,7 +85,7 @@ def test_a_wait_for_the_worker_ends_with_its_pause_and_never_waits_for_another_w
 def test_the_worker_takes_the_lock_of_a_collection_it_runs_and_lets_go_when_paused(node, monkeypatch):  # noqa: F811
     make(node, "alice")
     c = collections_mod.by_name("alice")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(worker, "_lock_nagged", {})
     state = lock_mod.state_dir(node, "alice")
     active = worker._hold_locks([c], set())
@@ -104,7 +108,7 @@ def test_the_worker_takes_the_lock_of_a_collection_it_runs_and_lets_go_when_paus
 def test_a_collection_another_writer_holds_is_not_run_this_round(node, monkeypatch):  # noqa: F811
     make(node, "alice")
     c = collections_mod.by_name("alice")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(worker, "_lock_nagged", {})
     with lock_mod.take(lock_mod.state_dir(node, "alice"), "alice", "hold records build"):
         assert worker._hold_locks([c], set()) == []
@@ -115,7 +119,7 @@ def test_a_collection_another_writer_holds_is_not_run_this_round(node, monkeypat
 def test_retire_collection_releases_the_lock_too(node, monkeypatch):  # noqa: F811
     make(node, "alice")
     c = collections_mod.by_name("alice")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     worker._hold_locks([c], set())
     worker.retire_collection("alice", timeout=1)
     assert lock_mod.holder(lock_mod.state_dir(node, "alice")) is None
@@ -153,7 +157,7 @@ def _worker_running(node, name, unit_s, monkeypatch):  # noqa: F811
     retirement of a paused collection one unit of `unit_s`: the lock taken
     before this returns and let go only once a round has seen the pause."""
     c = collections_mod.by_name(name)
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(worker, "_lock_nagged", {})
     monkeypatch.setattr(worker, "retire_collection", lambda n, timeout=60.0: time.sleep(unit_s))
     worker._hold_locks([c], node_state.paused_collections())
@@ -307,7 +311,7 @@ def test_the_worker_never_makes_again_a_collection_forgotten_since_its_list_was_
     import shutil
     make(node, "alice")
     c = collections_mod.by_name("alice")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(worker, "_lock_nagged", {})
     monkeypatch.setattr(worker, "retire_collection", lambda n, timeout=60.0: None)
     assert worker._hold_locks([c], set()) == [c], "held while it is there"

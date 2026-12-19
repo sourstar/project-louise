@@ -1,6 +1,6 @@
 """NO HARD LINKS (operator, 2026-11-27, verbatim: "Never use hard links,
 always consciously load from a path. It already happened that you deleted
-important files because you forgot the hard links"; app/file_copy.py).
+important files because you forgot the hard links"; app/format/file_copy.py).
 
 Nothing in app/, tools/ or deploy/ — nor the root Dockerfile and compose
 file — makes a second name for a file:
@@ -24,7 +24,7 @@ file — makes a second name for a file:
 A symbolic link names its target's path and is allowed; a sister's seeded
 SHARD parts are neither: her own copy (operator, 2026-11-27, choice B;
 tests/hold/test_carry.py). Python's own extraction refuses link members in
-words (`app.file_copy.refuse_hard_links`)."""
+words (`app.format.file_copy.refuse_hard_links`)."""
 from __future__ import annotations
 
 import ast
@@ -349,7 +349,7 @@ def _named_extraction(rel: str, line: str) -> bool:
 def test_no_hard_link_is_made_in_python():
     found = {str(p.relative_to(ROOT)): lines for p in _files(".py")
              if (lines := python_hard_links(p.read_text(encoding="utf-8")))}
-    assert not found, f"hard links (operator, 2026-11-27: never; app/file_copy.py): {found}"
+    assert not found, f"hard links (operator, 2026-11-27: never; app/format/file_copy.py): {found}"
 
 
 def _deploy_texts() -> list[Path]:
@@ -369,7 +369,7 @@ def test_no_hard_link_is_made_in_shell_dockerfiles_or_compose_files():
         lines = [i for i, line in _numbered(text) if text_issue(line) and i not in named]
         if lines or wrong:
             found[rel] = lines + wrong
-    assert not found, f"hard links (operator, 2026-11-27: never; app/file_copy.py): {found}"
+    assert not found, f"hard links (operator, 2026-11-27: never; app/format/file_copy.py): {found}"
 
 
 def test_the_named_extractions_are_still_there_a_third_party_s_after_its_links_are_refused():
@@ -462,7 +462,7 @@ def test_an_archive_s_hard_link_member_is_refused_in_words(tmp_path):
     import importlib.util
     import io
     import tarfile
-    from app import file_copy
+    from app.format import file_copy
     arc = tmp_path / "a.tar"
     with tarfile.open(arc, "w") as tar:
         data = b"x"
@@ -549,7 +549,7 @@ def test_a_copy_holds_the_bytes_of_a_symbolic_link_never_the_link(tmp_path):
     """Finding 8 of the third read: the seed's copy of a part a symbolic
     link names holds the part's bytes."""
     import os
-    from app import file_copy
+    from app.format import file_copy
     real = tmp_path / "real.part"
     real.write_bytes(b"the part")
     link = tmp_path / "link.part"

@@ -549,7 +549,7 @@ def dumps_for(a) -> tuple[list[Path], tuple[str, ...], str | None]:
     if a.dump:
         plugin = wsrc.WikidataSource()
         return [Path(d) for d in a.dump], tuple(a.lang or plugin.languages), plugin.fallback_language
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.by_name(a.collection)
     if c is None:
         raise SystemExit(f"no collection named {a.collection!r} on this node (--dump names files)")
@@ -571,7 +571,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--jobs", type=int, default=None, help="processes (default PARSE_PROCESSES)")
     p.add_argument("--diff-out", type=Path, default=None, help="differing entities, JSON lines")
     a = p.parse_args(argv)
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     if a.jobs:
         config.PARSE_PROCESSES = a.jobs
     keep = a.diff_out is not None

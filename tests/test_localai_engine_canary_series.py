@@ -68,5 +68,5 @@ def test_the_readme_and_the_status_say_what_is_live_and_what_a_rollback_puts_bac
     assert "THE KEEPER'S RULE IS NOT A NODE-WIDE DEFAULT" in status and "QUERY MODE'S ONLY" in status
     assert "was not taken and is reverted on the branch" in status
     assert "The keeper pages in QUERY MODE only" in readme
-    from app import platform_config
+    from app.store import platform_config
     assert platform_config.ModelsConfig().make_room == "unload", "the file's rule is still unload unless the file says page"

@@ -7,9 +7,9 @@ DocRef.extra["record_index"] names the record's position within it.
 DeleteCitation entries are discovered as DocRefs with `deleted` set (06
 §6.1's deletion signal; reason `retracted`, 09 §9.4: "the origin says the
 record should not have existed") and `error` set to DELETE_MARKER — the
-generic orchestrator (app/discovery.py) skips fetch()/parse() for any
+generic orchestrator (app/engines/discovery.py) skips fetch()/parse() for any
 errored ref, takes a deleted one out of every index it is in
-(app/unindexable.py), and upserts a manifest row carrying that error, which
+(app/engines/unindexable.py), and upserts a manifest row carrying that error, which
 is exactly a tombstone: the row exists (so a later re-add is detected as a
 real change, not a phantom insert) but is permanently excluded from further
 stage processing by the existing `WHERE error IS NULL` gates — no manifest
@@ -29,7 +29,7 @@ order files land or are scanned in:
     scan and waits, and every later file of its year waits behind it;
   - `origin_order` gives discovery each locator's place in the sequence
     (year, number, member), and a ref from an EARLIER place than the one a
-    row holds is superseded and changes nothing (app/discovery.py) — so a
+    row holds is superseded and changes nothing (app/engines/discovery.py) — so a
     cleared cursor or a re-fetched old file re-opens no revised record.
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the
@@ -52,14 +52,14 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from app import fetch_identity
-from app.container_pack import UNREAD
+from app.store import fetch_identity
+from app.engines.container_pack import UNREAD
 from app.rage import scan
 
 from ...acquire.checksum import verify_sidecar
 from ...acquire.spec import ChecksumSource
 from .. import cursor
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc)
 from . import medline, pack
@@ -173,7 +173,7 @@ def _update_unverified(container: Path) -> str | None:
 
 
 #: The origin's inconsistencies this plugin's parse reports (06 §6.1,
-#: amended 2026-10-25; app/issues.py). The parser already falls back from
+#: amended 2026-10-25; app/store/issues.py). The parser already falls back from
 #: PubDate to its MedlineDate year and then to ArticleDate, so a record with
 #: no date at all is one NCBI gave no date of any kind (operator's choice A,
 #: STATUS 2026-10-25).
@@ -243,7 +243,7 @@ class PubmedSource:
     # is a single chunk — there are no downstream boundaries for an
     # edit to shift, so content-defined chunking would buy nothing.
     mutability = Mutability.IMMUTABLE
-    #: app/backend.py: a record is a member of a gzip XML container, read from its pack
+    #: app/engines/backend.py: a record is a member of a gzip XML container, read from its pack
     backend = (OriginForm("the baseline and update XML containers", Template.CONTAINER_PACK, ("pubmed-pack",)),)
     protocol_version = PROTOCOL_VERSION
     #: 6 since 2026-09-12. 5 corrected `creators`, `lang` and `date`
@@ -319,7 +319,7 @@ class PubmedSource:
 
     def origin_order(self, locator: str) -> tuple[int, int, int] | None:
         """A locator's place in the origin's sequence: (baseline year, file
-        number, member index) — what app/discovery.py compares, so that a
+        number, member index) — what app/engines/discovery.py compares, so that a
         ref from an earlier place than a row holds is superseded. None for
         a locator this plugin cannot place (a container NLM did not name)."""
         container, index = split_locator(str(locator))
@@ -375,7 +375,7 @@ class PubmedSource:
             # the cursor's word to the gate (DocRef.look): the container's
             # bytes moved, so its articles are fetched and hashed whatever
             # their stamp says — out of a pack built from THOSE bytes
-            # (app/container_pack.py, "THE CONTENT RULE")
+            # (app/engines/container_pack.py, "THE CONTENT RULE")
             look = progress.moved(container)
             content = (progress.content(container) or UNREAD) if look else None
             try:
@@ -425,7 +425,7 @@ class PubmedSource:
         expensive derived artefact of this plugin (a streaming parse of a
         ~35 MB gz container, ~280 MB of XML — pubmed26n0600: 35.5 MB → 283 MB, 30,000
         records, STATUS — ~17 s). Called by the parse pool ahead of the
-        stage that will read it (app/parallel.py: prefetch), so the batch
+        stage that will read it (app/engines/parallel.py: prefetch), so the batch
         that first touches a container no longer waits for it. Idempotent
         and cheap when the pack is fresh."""
         container, _index = split_locator(str(row.get("path") or ""))

@@ -126,7 +126,7 @@ def files(roots: list[str]) -> Iterator[str]:
 
 
 def measure(roots: list[str], *, workers: int | None = None) -> dict[str, Any]:
-    from app import config
+    from app.store import config
     workers = workers or max(1, int(getattr(config, "available_cpus", lambda: os.cpu_count() or 1)()))
     seen, tiffs, admitted, largest = 0, 0, 0, (0, "")
     rules: Counter = Counter()

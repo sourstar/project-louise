@@ -9,8 +9,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, louise
-from app.web import _write_collection_toml
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.surfaces.web import _write_collection_toml
 from tests.conftest import codex_collection
 
 
@@ -60,7 +61,7 @@ def test_a_rewrite_keeps_the_rage_settings_the_file_names(
     a share toggle in the Library sent wikidata back from 16 texts a request
     to EMBED_BATCH. And a key the file names stays named, even at its
     default — naming it is what keeps a recommendation out (09 §9.19)."""
-    from app import collection_file
+    from app.engines import collection_file
     codex_collection("c", louise_root=data_dir, config_dir=config_dir)
     path = config_dir / "collections" / "c.toml"
     path.write_text(path.read_text(encoding="utf-8")
@@ -77,7 +78,7 @@ def test_a_rewrite_keeps_the_rage_settings_the_file_names(
 
 def test_a_rewrite_does_not_name_a_key_the_file_left_unset(
         isolated_config, data_dir, config_dir, tmp_path):
-    from app import collection_file
+    from app.engines import collection_file
     codex_collection("c", louise_root=data_dir, config_dir=config_dir)
     path = config_dir / "collections" / "c.toml"
     path.write_text(path.read_text(encoding="utf-8")

@@ -41,10 +41,10 @@ replaced by the specification says so in its first line.
 
 | where | what |
 |---|---|
-| `app/louise.py` | the command tree (`hold`, `share`, `ask`, `node`, `dev`, `user`); one function per command |
+| `app/surfaces/louise.py` | the command tree (`hold`, `share`, `ask`, `node`, `dev`, `user`); one function per command |
 | `app/hold/`, `app/share/`, `app/ask/` | the three surfaces (07 §7.4 lists the modules per noun) |
-| `app/worker.py` | the node's rounds over every held collection: acquire, build, index, embed, share |
-| `app/api.py`, `app/web.py`, `app/api_commands.py` | HTTP: the pages, the explicit routes, and one route per command |
+| `app/node/worker.py` | the node's rounds over every held collection: acquire, build, index, embed, share |
+| `app/surfaces/api.py`, `app/surfaces/web.py`, `app/surfaces/api_commands.py` | HTTP: the pages, the explicit routes, and one route per command |
 | `app/plugins/<source>/` | one plugin per origin (06) |
 | `app/vega/`, `deploy/vega/` | the Vector Gate in front of the model runner (03 §3.3) |
 | `deploy/` | Docker, TrueNAS, LocalAI, scheduled jobs |

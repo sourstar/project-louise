@@ -17,18 +17,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import (
-    cancel,
-    config,
-    db,
-    followups,
-    llm,
-    query_service,
-    question_card,
-    relay,
-    users,
-    web,
-)
+from app.ask import cancel, followups, query_service, question_card, relay, users
+from app.store import config, db
+from app.engines import llm
+from app.surfaces import web
 from app.rage import dispatch
 from app.rage.dispatch import Level
 from tests.test_louise_level import (
@@ -69,8 +61,9 @@ def test_the_levels_order_puts_ahead_between_the_corpus_and_a_persons_steps():
 def test_inside_ahead_every_model_client_declares_ahead(posts, isolated_config, monkeypatch):  # noqa: F811
     """The embedding, the reranker, the translator — each through its own
     client — say `ahead`; promoted, the steps after say their own level."""
-    from app import collections as collections_mod
-    from app import embeddings, retrieval, translate
+    from app.engines import collections as collections_mod
+    from app.engines import embeddings, translate
+    from app.ask import retrieval
     recipe = collections_mod.recipe_for(collections_mod.default_collection())
     rerank = collections_mod.RerankRecipe(url="http://nas:30437/upstream/bge-reranker/v1/rerank", api="jina")
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://nas:30437/upstream/madlad")
@@ -224,7 +217,7 @@ def test_the_offer_is_spoken_in_five_languages_and_shown_only_in_others():
     assert followups.spoken(("¿Quién era Cavour?",), "es") == "¿Quieres saber también: uno, Quién era Cavour?"
     assert followups.spoken(("Quem era Cavour?",), "pt") is None
     # the numbers it says are the ones a pick is heard by
-    from app import voice_wake
+    from app.ask import voice_wake
     for lead, numbers in followups.SPOKEN.values():
         for n, word in enumerate(numbers, start=1):
             assert voice_wake.heard(word, follow=True, choices=3).pick == n, word
@@ -269,7 +262,7 @@ def node(isolated_config, monkeypatch, chat):
 
 
 def web_app():
-    from app.api import app
+    from app.surfaces.api import app
     return app
 
 
@@ -478,7 +471,7 @@ def test_the_year_question_stands_when_the_model_gives_none_and_keeps_three():
 
 def test_suggest_guesses_the_answers_language_when_the_page_has_none(node, monkeypatch):
     c, _state = node
-    from app import query_language
+    from app.ask import query_language
     monkeypatch.setattr(query_language, "guess", lambda text, held: "fr")
     got = c.post("/ask/suggest", json={"question": "Qui était Cavour ?", "answer": "Un homme d'État."}).json()
     assert got["lang"] == "fr" and got["spoken"].startswith("Voulez-vous savoir aussi: un, ")

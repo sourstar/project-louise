@@ -1,4 +1,4 @@
-"""Work the web queues and the worker does (app/jobs.py): what needs the
+"""Work the web queues and the worker does (app/node/jobs.py): what needs the
 node's private key — creating a collection, exporting a bundle (operator,
 2026-09-29)."""
 import sqlite3
@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, jobs, node_state
+from app.engines import collections as collections_mod
+from app.store import config, node_state
+from app.node import jobs
 from app.bundles import export as bundle_export
 
 
@@ -122,7 +124,7 @@ def test_an_exports_file_outside_its_workspace_is_not_served(tmp_path):
 
 @pytest.fixture
 def client(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     with TestClient(app) as c:
         c.headers["X-Admin-Token"] = "sekrit"
@@ -187,9 +189,9 @@ def test_a_share_fetch_runs_in_every_mode_and_is_the_command(con, monkeypatch, t
     moves a few KB and embeds nothing, so it runs whatever the node's mode;
     the job calls the command's own function and writes the selection as
     the command does — one implementation (07 §7.4)."""
-    from app import louise
+    from app.node import node_create
     from app.share import fetch as fetch_mod
-    from app import db
+    from app.store import db
     for mode in db.WORKER_STATES:
         assert jobs.SHARE_FETCH in jobs.kinds_allowed(mode), mode
     seen = {}
@@ -200,11 +202,11 @@ def test_a_share_fetch_runs_in_every_mode_and_is_the_command(con, monkeypatch, t
         f.write_text('name = "pubmed"\n', encoding="utf-8")
         return {"name": "pubmed", "file": str(f), "shard": str(tmp_path), "from": "http://peer.test"}
     monkeypatch.setattr(fetch_mod, "fetch", fetch)
-    monkeypatch.setattr(louise, "_check_slices", lambda out, slices: seen.setdefault("checked", slices))
+    monkeypatch.setattr(node_create, "_check_slices", lambda out, slices: seen.setdefault("checked", slices))
     def selection(path, slices, kinds):
         seen["selection"] = (path, slices, kinds)
         return {"slices": list(slices) if slices != "all" else "all", "kinds": list(kinds)}
-    monkeypatch.setattr(louise, "_set_held_selection", selection)
+    monkeypatch.setattr(node_create, "_set_held_selection", selection)
     out = jobs._share_fetch({"collection_id": "sha256:" + "a" * 64, "name": "pubmed-here",
                              "slices": ["year=2024"], "kinds": ["records", "vectors"],
                              "encoder": "http://nas:30437", "api": "openai", "embed_model": "", "query_model": "",

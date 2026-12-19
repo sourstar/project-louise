@@ -1,4 +1,4 @@
-# es: frequent function words (general knowledge, not drawn from any query set); app/query_language.py
+# es: frequent function words (general knowledge, not drawn from any query set); app/ask/query_language.py
 el
 la
 los

@@ -62,7 +62,7 @@ def write(root, name: str, doc: dict[str, Any]) -> None:
     step reached. FileNotFoundError where the folder is gone."""
     folder = Path(root) / name
     try:
-        (folder / "state").mkdir(exist_ok=True)       # one level: never the folder itself
+        path(root, name).parent.mkdir(exist_ok=True)   # one level: never the folder itself
     except FileNotFoundError:
         raise FileNotFoundError(f"{name}: its folder {folder} is not there — forgotten or renamed; "
                                 f"no update marker is written") from None

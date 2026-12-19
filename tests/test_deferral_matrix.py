@@ -8,7 +8,7 @@ rdf (tests/test_worker_lock_deferral.py), an encoder away in embed
 (tests/test_embed_deferral.py), the large lane (tests/
 test_worker_memory_deferral.py). It lives in TWO places — the ladder of
 `worker._run_step`, which every single-document stage goes through, and
-`worker.transient_failure`, which the embed stream asks
+`worker_deferrals.transient_failure`, which the embed stream asks
 (`_embed_parallel`) — and the two had come apart: the stream deferred a
 vector table without its validity columns (2026-10-13) and the step wrote
 it on the document as an error. Found 2026-12-18 by writing this table
@@ -40,8 +40,12 @@ from typing import Callable
 import httpx
 import pytest
 
-from app import (catalog, chunking, collections as collections_mod, db, discovery, embeddings,
-                 parallel, worker)
+from app.store import catalog, db
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery, embeddings, parallel
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.bundles.writer_lock import VectorWriteBusy
 from app.hold import runs as hold_runs
 
@@ -131,7 +135,7 @@ def test_a_deferral_leaves_the_document_as_it_was_and_says_so(stage, kind, tmp_p
         raise kind.make()
 
     monkeypatch.setitem(worker.STAGES, stage, meets_it)
-    monkeypatch.setattr(worker, "_exhausted_said", [0.0])       # said once a minute, per process
+    monkeypatch.setattr(worker_deferrals, "_exhausted_said", [0.0])       # said once a minute, per process
     assert worker._execute_step(con, c, stage, row) is False, "a deferral does not count as work done"
 
     after = dict(con.execute("SELECT * FROM documents WHERE uid=?", (before["uid"],)).fetchone())
@@ -150,16 +154,16 @@ def test_the_stream_defers_what_the_step_defers(kind):
     it decides first: an interruption, and a timeout (which may be the
     document's own after BLAME_AFTER)."""
     if set(kind.known_as) & STREAM_OWN:
-        source = inspect.getsource(worker._embed_parallel)
+        source = inspect.getsource(worker_embed._embed_parallel)
         assert "except embeddings.EmbedInterrupted" in source and "endpoint_timed_out(e)" in source
         return
-    assert worker.transient_failure(kind.make())
+    assert worker_deferrals.transient_failure(kind.make())
 
 
 def test_a_document_that_keeps_timing_out_alone_is_blamed(tmp_path, monkeypatch):
     """The one deferral that can become the document's own: BLAME_AFTER
-    timeouts while the endpoint answered others (app/encoder_timeouts.py)."""
-    from app import encoder_timeouts
+    timeouts while the endpoint answered others (app/engines/encoder_timeouts.py)."""
+    from app.engines import encoder_timeouts
     c, con = _discovered(tmp_path)
     row = con.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()
     monkeypatch.setattr(encoder_timeouts, "timed_out", lambda *a, **k: encoder_timeouts.BLAME_AFTER)
@@ -212,8 +216,9 @@ def _defers(body: list[ast.stmt]) -> bool:
     return False
 
 
-def _function(name: str) -> ast.FunctionDef:
-    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(worker, name))))
+def _function(module, name: str) -> ast.FunctionDef:
+    """`name` of the worker's own module (the step's ladder) or of its classifiers' (worker_deferrals)."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(module, name))))
     return tree.body[0]
 
 
@@ -222,7 +227,7 @@ NOT_A_KIND = {"getattr", "path_of", "for_a_person", "role_of"}
 
 
 def test_the_table_names_every_deferral_of_the_step():
-    handler = next(n for n in ast.walk(_function("_run_step")) if isinstance(n, ast.ExceptHandler)
+    handler = next(n for n in ast.walk(_function(worker, "_run_step")) if isinstance(n, ast.ExceptHandler)
                    and isinstance(n.type, ast.Name) and n.type.id == "Exception")
     in_code: set[str] = set()
     assigned: dict[str, set[str]] = {}          # `timeout = endpoint_timed_out(e) …`: the name stands for the test
@@ -244,7 +249,7 @@ def test_the_table_names_every_deferral_of_the_step():
 
 
 def test_the_table_names_every_term_of_the_streams_rule():
-    fn = _function("transient_failure")
+    fn = _function(worker_deferrals, "transient_failure")
     returned = next(n for n in ast.walk(fn) if isinstance(n, ast.Return))
     in_code = _names(returned.value)
     in_table = {n for k in DEFERRALS for n in k.known_as}

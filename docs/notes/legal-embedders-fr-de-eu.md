@@ -277,7 +277,7 @@ vector leg by RRF, then reranks; it never answers with vectors alone.
 
     python -m tools.encoder_bakeoff lexical --out /data/bakeoff-bsard --lang fr
 
-- `lexical` ranks the set with `app/fts.py` itself: a fresh index built
+- `lexical` ranks the set with `app/store/fts.py` itself: a fresh index built
   by `fts.index_books`, each question through `fts.search`. No BM25
   library stands in for it.
 - `score` then fuses each encoder's ranking with it through

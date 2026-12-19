@@ -33,7 +33,9 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import config, db, layers as layers_mod, parallel, plugin_io
+from ..store import config, db
+from ..format import layers as layers_mod
+from ..engines import parallel, plugin_io
 from ..hold import shard as shard_mod, records as hold_records
 from ..plugins.base import UnindexableDocument
 from . import cutoff as cutoff_mod, held_index, manifest as manifest_mod, records, slicing
@@ -51,7 +53,7 @@ PLAN_PAGE_SQL = ("SELECT rowid, uid, native_id, path, lang, in_scope, error FROM
 PLAN_WINDOW = 50_000
 PLAN_WINDOW_SQL = ("SELECT rowid, uid, native_id, path, lang, in_scope, error FROM documents "
                    "WHERE rowid>? AND rowid<=? ORDER BY rowid")
-#: the in-memory record's key for its parse's issues (app/issues.py) — not a
+#: the in-memory record's key for its parse's issues (app/store/issues.py) — not a
 #: 09 §9.5 key, so no line could carry it even if it were left on
 ISSUES_KEY = "_issues"
 #: a `skipped` row's reason for a document the origin retracted, followed by
@@ -595,7 +597,7 @@ def part_writer_pool():
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
 
-    from .. import oom_hold
+    from ..engines import oom_hold
     if parallel.processes() <= 1:
         return ThreadPoolExecutor(max_workers=part_writers(), thread_name_prefix="part-writer")
     oom_hold.baseline()                     # read BEFORE a writer can be killed
@@ -945,7 +947,7 @@ def _refuse_unsorted_keys(plugin, uid: str, keys) -> None:
     keys = list(keys or [])
     if keys == sorted(keys, key=lambda k: k.encode("utf-8")):
         return
-    from ..collections import PLUGIN_REGISTRY
+    from ..engines.collections import PLUGIN_REGISTRY
     current = PLUGIN_REGISTRY.get(getattr(plugin, "source_id", None))
     if current is not None and int(getattr(plugin, "PARSER_VERSION", -1)) < \
             int(getattr(current, "PARSER_VERSION", -1)):
@@ -1375,10 +1377,10 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
     slices = [r["slice"] for r in con_build.execute("SELECT DISTINCT slice FROM plan ORDER BY slice")]
     written = n_records = n_chunks = n_skipped = 0
     # THE ORIGIN'S INCONSISTENCIES (06 §6.1, amended 2026-10-25): what each
-    # parse met, recorded in the manifest a page at a time (app/issues.py —
+    # parse met, recorded in the manifest a page at a time (app/store/issues.py —
     # one keyed read per page, a write only where a document has or had
     # one), logged once each, and summed here for the build's own line
-    from .. import issues as issues_mod
+    from ..store import issues as issues_mod
     codes = issues_mod.declared(plugin)
     page_issues: list[tuple[str, list]] = []
     met: dict[str, int] = {}
@@ -1578,7 +1580,7 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
 
         last_row = None
         done_rows = 0
-        # records are computed by the PARSE POOL (app/parallel.py) a page
+        # records are computed by the PARSE POOL (app/engines/parallel.py) a page
         # at a time — parse + chunk + hash per document is the whole cost
         # of a pack pass, and it is pure Python (amendment 47)
         page_size = max(50, min(records_per_shard, 500))
@@ -1610,7 +1612,7 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 srcs = [found.get(u) for u in uids]
                 pending.append((page, srcs))
                 yield [s for s in srcs if s is not None]
-        # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27):
+        # THE NODE PROFILE'S CORES (app/store/cpu_limit.py, operator 2026-10-27):
         # the pool keeps at most that many parts in flight, re-read at each
         # page; 0 pauses at a page boundary — the pages in flight are taken
         # and the parts they complete committed, the open part's records stay
@@ -1815,7 +1817,7 @@ def _license_of(origin_plugin: str) -> tuple[str, Path | None]:
     from ..acquire import specs
     spec = specs.ACQUIRE_REGISTRY.get(origin_plugin)
     if spec is None:
-        from ..collections import PLUGIN_REGISTRY
+        from ..engines.collections import PLUGIN_REGISTRY
         plugin = PLUGIN_REGISTRY.get(origin_plugin)
         cls = getattr(getattr(plugin, "license_class", None), "value", "yellow")
         return cls, None
@@ -1896,7 +1898,7 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
     (`HeldRecords`). `held_figures`: the SHARD this build is promoted into
     (`hold records build`); a part's figures container it already holds as
     the build would write it is carried, not written (`_figures_of_part`)."""
-    from .. import licensing
+    from ..engines import licensing
     if licensing.state_for(collection) == licensing.MISSING:
         # a pack carries the data onward: it must not carry data whose
         # terms were never acknowledged here (invariant 9)

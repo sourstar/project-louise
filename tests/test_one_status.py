@@ -4,10 +4,10 @@ THE OPERATOR, 2026-11-07, verbatim: "Architecture: are the card display a
 common code or are per collection? The interface with which a model status
 is queried must me common, as the fetching, parsing, indexing and
 embedding". The card was common code; the status it showed was computed
-three times with three definitions — the card's scan (app/web.py),
-`node show` / `node health` (app/health.py), `/api/status` (its own SQL) —
+three times with three definitions — the card's scan (app/surfaces/web.py),
+`node show` / `node health` (app/node/health.py), `/api/status` (its own SQL) —
 and a fourth time for what holds embedding (`node_state.embedding_blockers`).
-On one manifest, before app/status.py (each one an assertion below):
+On one manifest, before app/hold/status.py (each one an assertion below):
 
   * a collection paused on its own: the card said "paused … the worker runs
     nothing for it"; `node show` said every stage was RUNNING, no reason;
@@ -37,7 +37,11 @@ from dataclasses import replace
 
 import pytest
 
-from app import collections as collections_mod, config, db, health, node_show, node_state, web
+from app.engines import collections as collections_mod
+from app.store import config, db, node_state
+from app.node import health, node_show
+from app.surfaces import web
+from app.node import collection_card
 
 NAME = "gutenberg"
 
@@ -71,10 +75,10 @@ def _seed(con) -> None:
 def _held(c, con) -> None:
     """The earlier version IS held: a vector for every document the manifest
     says completed once (version not 0) — the SUPERSEDED contract
-    (app/status.py, 2026-11-07); a vector store holding no row counts no
+    (app/hold/status.py, 2026-11-07); a vector store holding no row counts no
     superseded at all."""
     import numpy as np
-    from app import embeddings
+    from app.engines import embeddings
     rows = [{"id": f"{r['uid']}:0:1", "book_id": int(r["native_id"]), "lang": "en", "seq": 0,
              "chapter": "", "text": "t", "vector": np.zeros(768, dtype="float32")}
             for r in con.execute("SELECT uid, native_id FROM documents WHERE "
@@ -99,19 +103,19 @@ def node(isolated_config):
     db.set_scope(con, {**scope, "embed_mode": "all"})
     con.close()
     node_state.set_worker_state("running")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     yield c
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
 
 def _counted(c) -> None:
     """The card's scan, landed and stored, as the web process leaves it."""
-    web.invalidate_counts()
-    assert web._persist_counts(c, web._document_counts_query(c))
+    collection_card.invalidate_counts()
+    assert collection_card._persist_counts(c, collection_card._document_counts_query(c))
 
 
 def _card(c, mode: str) -> tuple[dict, str]:
-    shelf = web._collection_shelf(c, {}, mode)
+    shelf = collection_card._collection_shelf(c, {}, mode)
     html = web.TEMPLATES.env.get_template("library.html").render(
         request=None, active="library", shelves=[shelf], counts_age=0, plugins=[],
         plugin_profiles={}, plugin_extras={}, corpus_mounts=[], corpus_mounts_dir="",
@@ -125,7 +129,7 @@ def _node_show() -> dict:
 
 
 def _louise(*argv) -> tuple[int, str]:
-    from app import louise
+    from app.surfaces import louise
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = louise.main(list(argv))
@@ -143,7 +147,7 @@ def _collection_show(c) -> dict:
 
 def _api_status() -> dict:
     from fastapi.testclient import TestClient
-    from app.api import app
+    from app.surfaces.api import app
     return TestClient(app).get("/api/status").json()
 
 
@@ -159,7 +163,7 @@ def test_every_surface_counts_the_same_stages(node):
     assert (shown["embed"]["waiting"], shown["embed"].get("reembed", 0)) == (WAITING["embed"], REEMBED), \
         "node show: the embed stage's work is what the card says awaits the encoder"
     held = _collection_show(node)
-    assert shelf.get("status"), "the card carries the status it draws (app/status.py)"
+    assert shelf.get("status"), "the card carries the status it draws (app/hold/status.py)"
     card = shelf["status"]
     for k in ("rdf", "fts", "embed"):
         # the full scan and the bounded count, where both are exact: one number
@@ -196,7 +200,7 @@ def test_api_status_follows_the_apis_own_actions(node, monkeypatch):
     every request: a reset through the API drops them, as the Library's
     actions do, so the next status is the reset's."""
     from fastapi.testclient import TestClient
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     client = TestClient(app)
     before = client.get("/api/status").json()["counts"]
@@ -207,9 +211,9 @@ def test_api_status_follows_the_apis_own_actions(node, monkeypatch):
     assert after["fts_done"] == 0 and after["embed_done"] == before["embed_done"], after
     # a row stored before the scan carried /api/status's counts is not read as 0
     c = node
-    stored = {k: v for k, v in web._document_counts_query(c).items() if k not in ("chunks", "tokens")}
-    web.invalidate_counts()
-    assert web._persist_counts(c, stored)
+    stored = {k: v for k, v in collection_card._document_counts_query(c).items() if k not in ("chunks", "tokens")}
+    collection_card.invalidate_counts()
+    assert collection_card._persist_counts(c, stored)
     assert client.get("/api/status").json()["counts"]["chunks"] == after["chunks"] > 0
 
 
@@ -311,7 +315,7 @@ def test_the_dense_bar_shows_the_earlier_version_grey(node):
     # the lexical bar: the same, for text that changed
     assert 'data-superseded-bar="fts" data-superseded="4" title="4 earlier versions:' in html
     from pathlib import Path
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     assert css.count("--superseded:") == 4, "a token in every theme, the light one included"
 
 
@@ -342,7 +346,8 @@ def test_a_vector_store_holding_no_row_counts_no_superseded_anywhere(node):
     count alike; the lexical index's earlier version is still counted."""
     import shutil
     from pathlib import Path
-    from app import embeddings, status
+    from app.engines import embeddings
+    from app.hold import status
     _counted(node)
     assert _node_show()["embed"]["superseded"] == SUPERSEDED["embed"], "held: counted"
     embeddings._dbs.pop(str(node.lance_dir), None)
@@ -375,7 +380,7 @@ def test_a_vector_store_holding_no_row_counts_no_superseded_anywhere(node):
 def test_superseded_over_the_bound_comes_from_the_stored_scan_and_says_when(node, monkeypatch):
     """Over ERRORED_EXACT_BELOW the bounded path does not read the versions
     (a table lookup a row): it takes the last full count, with its time."""
-    from app import status
+    from app.hold import status
     _counted(node)
     con = db.connect(node)
     got = status.bounded(con, exact_below=3)
@@ -390,7 +395,7 @@ def test_over_the_cap_node_show_says_the_cards_number_and_when(node, monkeypatch
     show` against the card's 41,455,026. Over the cap, the waiting count is
     the stored full count the card shows, with its time; a stored count
     under the cap is older than the live one and the cap stands."""
-    from app import status
+    from app.hold import status
     _counted(node)
     con = db.connect(node)
     got = status.bounded(con, cap=3)
@@ -416,7 +421,7 @@ def test_the_superseded_predicate_is_what_the_writers_leave(node):
     """`<stage>_version` is written only with its mark; a mark cleared keeps
     it (discovery's re-parse, a reset). A withdrawn document — vectors and
     entries deleted, its corpus error written — is not an earlier version."""
-    from app import status
+    from app.hold import status
     con = db.connect(node)
     before = status.bounded(con, stored=None)["embed"].superseded
     con.execute("UPDATE documents SET error='no text any more' WHERE uid=(SELECT uid FROM documents "
@@ -434,7 +439,7 @@ def test_the_bounded_counts_keep_their_measured_plans(node):
     """The covering index, no `error IS NULL` in the waiting count, and the
     superseded lookups seek the index on all four columns (CLAUDE.md: plan
     checks, no TEMP B-TREE, no LIST SUBQUERY)."""
-    from app import status
+    from app.hold import status
     con = db.connect(node)
     for where in status.AT.values():
         plan = " ".join(r[3] for r in con.execute(
@@ -448,7 +453,7 @@ def test_the_bounded_counts_keep_their_measured_plans(node):
             {"max": config.MAX_RETRIES}))
         assert "USING INDEX idx_documents_scope (in_scope=? AND rdf_done=?" in plan, plan
         assert "TEMP B-TREE" not in plan and "LIST SUBQUERY" not in plan, plan
-    sql, params = web._document_counts_sql([])
+    sql, params = collection_card._document_counts_sql([])
     assert [r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql, params)] == ["SCAN documents"]
 
 
@@ -457,7 +462,8 @@ def test_every_command_a_status_sentence_names_parses():
     command names one the CLI parses."""
     import shlex
     from pathlib import Path
-    from app import louise, status
+    from app.surfaces import louise
+    from app.hold import status
     text = Path(status.__file__).read_text(encoding="utf-8")
     text = re.sub(r'"\s*\n\s*f?"', "", text)
     named = set(re.findall(r"`louise ([a-z][^`]*)`", text))

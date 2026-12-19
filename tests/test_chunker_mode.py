@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import chunking
+from app.format import chunking
 from app.plugins.wikidata import chunker as wd
 from tests.test_legal_pilot import CORPUS, L306_ID, QUESTIONS, built  # noqa: F401 — the fixture
 from tools import chunker_mode as cm
@@ -95,7 +95,7 @@ def test_the_arms_are_layers_the_platform_accepts_and_two_alike_are_refused(buil
 
 
 def test_header_and_outline_presets_change_one_param_of_a_legal_layer(built, monkeypatch):
-    from app import layers
+    from app.format import layers
     base = layers.Layer("legal_article", 3, "default",
                         params={"tokenizer": SHA, "max_tokens": 400, "header": True, "outline": True})
     monkeypatch.setattr(cm, "shipped_layer", lambda c: base)
@@ -227,7 +227,7 @@ def test_the_runs_are_pinned_and_another_run_stops_the_measurement(tmp_path, mon
 
 
 def test_the_runs_are_validated_before_anything_is_embedded(monkeypatch):
-    from app import run_check
+    from app.engines import run_check
     from app.hold import runs as runs_mod
     with pytest.raises(SystemExit, match="validates no runs"):
         cm.pin_runs(SimpleNamespace(name="old", codex=None), RECIPE, log=lambda m: None)
@@ -250,9 +250,9 @@ def test_the_runs_are_validated_before_anything_is_embedded(monkeypatch):
 
 def test_the_arms_cut_the_record_the_embed_stage_reads(built, monkeypatch):
     """The stage cuts `[title, sections]` from the collection's fresh record
-    (app/parallel.py `_one`): so do the arms, the parse only where there is
+    (app/engines/parallel.py `_one`): so do the arms, the parse only where there is
     no record (München, 2026-11-13)."""
-    from app import record_source
+    from app.hold import record_source
     arm = cm.arm_of(built.collection, f"on={legal(True)}")
     ids = pool_ids(built)
     parsed, cost = cm.cut(arm, built, ids)
@@ -269,7 +269,7 @@ def test_the_arms_cut_the_record_the_embed_stage_reads(built, monkeypatch):
 def test_parse_at_parses_every_record_with_that_parser_and_never_reads_the_lines(built, monkeypatch):
     """`chunker-run --parse-at N` (2026-11-15): the pool's records as parser N
     writes them, the collection's lines (parser 8) never read."""
-    from app import record_source
+    from app.hold import record_source
     arm = cm.arm_of(built.collection, f"on={legal(True)}")
     ids = pool_ids(built)
     monkeypatch.setattr(record_source, "record_for",
@@ -324,7 +324,8 @@ def test_memory_is_one_arms_worth(built, tmp_path, monkeypatch):
     228k vectors were complete): four arms' chunks held at once, every pool
     record parsed and cached, every cache part in RAM, and two full copies of
     the arm's matrix while it was normalised. Each, bounded."""
-    from app import plugin_io, record_source
+    from app.engines import plugin_io
+    from app.hold import record_source
     enc = Encoder()
     # the cache's parts are memory-mapped, on reload and once written
     cache = cm.VectorCache(tmp_path / "v", RECIPE)
@@ -395,7 +396,8 @@ def test_a_hit_scores_by_its_own_label_against_the_gold_by_key(built):
 
 
 def test_a_rerank_that_falls_back_is_withheld(monkeypatch, built):
-    from app import collections as collections_mod, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     monkeypatch.setattr(collections_mod, "reranker_for", lambda c: SimpleNamespace(url="http://rr"))
     monkeypatch.setattr(retrieval, "_attach_heads", lambda con, c, hits: None)
     monkeypatch.setattr(retrieval, "_reranked", lambda q, hits, r, b, d: (hits, False, "timed out"))
@@ -512,7 +514,7 @@ def test_the_command_pilots_then_runs_then_reports(built, tmp_path, monkeypatch,
     refused without one, then one file per arm and reading, then the report."""
     import contextlib
 
-    from app import collections as collections_mod, encoder_use
+    from app.engines import collections as collections_mod, encoder_use
     out = tmp_path / "pilot"
     _dataset(out)
     (out / "runs").mkdir()

@@ -14,7 +14,7 @@ Duplicates are not benign: the same chunk_id appears twice in retrieval, so it
 contributes twice to the RRF fuse and outranks honest results.
 
 WHY A THREADING LOCK IS USELESS HERE. The web process, the worker process and
-the CLI are separate OS processes. app/fts.py's module-level lock has exactly
+the CLI are separate OS processes. app/store/fts.py's module-level lock has exactly
 this limitation. SQLite is the only coordination point they share, and
 db.connect() already sets busy_timeout=15000, so contenders block rather than
 fail.

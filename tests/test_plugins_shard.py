@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.pack import records as pack_records
 from app.plugins import shard as shard_mod
 from app.plugins.base import DiscoverState, DocRef
@@ -117,16 +117,16 @@ def test_records_build_refuses_a_fetched_collection(tmp_path, monkeypatch):
 
 
 def test_a_fetched_collection_s_file_says_its_documents_come_from_the_shard(tmp_path, monkeypatch):
-    from app import louise
+    from app.hold import held_file
     from tests.hold.conftest import a_root, pubmed
     root = tmp_path / "elsewhere" / "collections"
     monkeypatch.setattr(collections_mod, "louise_root", lambda: tmp_path / "louise")
     codex = pubmed()
     a_root(root, codex)
-    p = louise._write_held_file(root, codex, "http://e/upstream/m", source="shard")
+    p = held_file._write_held_file(root, codex, "http://e/upstream/m", source="shard")
     text = p.read_text(encoding="utf-8")
     assert 'source = "shard"' in text and 'embed = "off"' in text
-    p2 = louise._write_held_file(root, pubmed(), "http://e/upstream/m", source="shard")
+    p2 = held_file._write_held_file(root, pubmed(), "http://e/upstream/m", source="shard")
     assert p2 == p, "a name holds one collection for its life: writing it again is nothing to do"
 
 
@@ -136,7 +136,9 @@ def test_a_fetched_collection_is_scanned_and_cut_from_its_shards(tmp_path, monke
     metadata and the sections come back through the same plugin calls the
     stages make, and the chunks are cut by the Codex's layer — the same
     cut the producer made, so a bundle's vectors land on them."""
-    from app import db, discovery, layers, plugin_io
+    from app.store import db
+    from app.engines import discovery, plugin_io
+    from app.format import layers
     from app.hold import collection as col
     from tests.hold.conftest import a_root, pubmed
     root = tmp_path / "louise" / "collections"
@@ -207,7 +209,7 @@ def test_the_inner_plugin_s_corpus_readers_are_never_reached(tmp_path):
     for an epub in a book directory a fetching peer does not have, and
     wrote "not indexable" onto every fetched document — the metadata read
     "succeeded" with empty titles. The stages must read the records."""
-    from app import plugin_io
+    from app.engines import plugin_io
 
     class GutenbergShaped:
         source_id = "gutenberg"

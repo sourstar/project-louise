@@ -1,7 +1,7 @@
 """An origin DIRECTORY a re-created collection or a sister reads is read
 where it lies, through a symbolic link, and handed over at its holder's
 forget — never a hard link (operator, 2026-11-27: "Never use hard links,
-always consciously load from a path"; app/file_copy.py)."""
+always consciously load from a path"; app/format/file_copy.py)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -152,7 +152,7 @@ def test_the_hand_over_takes_the_heir_s_write_lock_before_anything(tmp_path):
 
 
 def test_the_caches_keyed_on_the_origin_move_with_it(tmp_path, monkeypatch):
-    from app import derived
+    from app.store import derived
     root, origin = _pair(tmp_path)
     recreate.share_origin(root, "p", "q")
     cache = tmp_path / "cache" / "pack" / derived.key(origin.resolve())

@@ -6,7 +6,7 @@ The extraction runs in a CHILD PROCESS with a deadline. A pathological PDF
 can keep PDFium busy for as long as it likes, and a thread cannot be
 stopped; a process can. It is a plain subprocess rather than
 `multiprocessing`, because the worker parses in pool children
-(app/parallel.py) and a pool child may not start children of its own.
+(app/engines/parallel.py) and a pool child may not start children of its own.
 Nothing waits on it without a bound (CLAUDE.md).
 
     python -m app.plugins.deposit.pdf  < file.pdf  > {"pages": [...], "meta": {...}}

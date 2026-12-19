@@ -1,5 +1,5 @@
 """The plates in the Ask page's "save pdf" (operator, 2026-11-16: "the results
-pdf is not showing the pictures shown in the results"; app/ask_pdf.py). A
+pdf is not showing the pictures shown in the results"; app/ask/ask_pdf.py). A
 plate the page drew is drawn from this node's own bytes by the figure
 route's own function and display rule, as a `data:` image the fetcher serves
 from the page itself; anything it cannot draw is listed with the reason; no
@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import ask_pdf
+from app.ask import ask_pdf
 from app.ask import figures as figures_mod
-from app.ask_pdf import AskPdf, PdfPlate, PdfReference
+from app.ask.ask_pdf import AskPdf, PdfPlate, PdfReference
 
 WHEN = datetime(2026, 11, 16, 17, 0, tzinfo=timezone.utc)
 
@@ -137,7 +137,7 @@ def test_the_apis_hits_bring_their_plates():
 
 def test_the_page_sends_the_plates_it_shows():
     from pathlib import Path
-    page = (Path(ask_pdf.__file__).parent / "templates" / "ask.html").read_text(encoding="utf-8")
-    results = (Path(ask_pdf.__file__).parent / "templates" / "_ask_results.html").read_text(encoding="utf-8")
+    page = (Path(ask_pdf.__file__).parents[1] / "templates" / "ask.html").read_text(encoding="utf-8")
+    results = (Path(ask_pdf.__file__).parents[1] / "templates" / "_ask_results.html").read_text(encoding="utf-8")
     assert "plates:pdfPlates(h)" in page and "function pdfPlates(h)" in page
     assert results.count("data-caption=") == 3, "every plate the page cannot draw names its caption"

@@ -9,7 +9,8 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 from app.hold import collection as col, deposit
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed
 from tests.hold.test_template import SPACE
@@ -190,7 +191,7 @@ def test_only_a_deposit_collection_takes_deposits(node, tmp_path):
 # ---- the command line ------------------------------------------------------
 
 def test_the_command_line_creates_adds_lists_shows_and_erases(node, tmp_path, capsys):
-    from app import louise
+    from app.surfaces import louise
     first = make(node, "alice")
     root = str(node)
     assert louise.main(["hold", "collection", "create", "deposit", "--name", "bob",
@@ -215,7 +216,7 @@ def test_the_command_line_creates_adds_lists_shows_and_erases(node, tmp_path, ca
 
 
 def test_create_deposit_without_a_name_is_refused(node, capsys):
-    from app import louise
+    from app.surfaces import louise
     assert louise.main(["hold", "collection", "create", "deposit", "--root", str(node),
                         "--platform-image", PLATFORM]) == 2
     assert "--name" in capsys.readouterr().err
@@ -225,7 +226,8 @@ def test_the_command_line_queues_for_the_worker_by_default(node, tmp_path, capsy
     """On a running node only the worker writes a collection's indexes
     (tantivy: one writer per index), so the CLI queues like the web does."""
     import threading
-    from app import jobs, louise
+    from app.node import jobs
+    from app.surfaces import louise
     make(node, "alice")
     stop = threading.Event()
     t = threading.Thread(target=jobs.serve_deposits, args=(stop,),
@@ -327,7 +329,7 @@ def test_a_deposit_collection_waits_for_its_gate_and_for_no_shard_or_origin_chec
     Found live on 2026-10-06: the first deposit collection was held for
     `hold check --checks roots,chunks` and `records-vs-origin`, which it
     can never run."""
-    from app import copy_state
+    from app.hold import copy_state
     codex = make(node, "alice")
     assert "records-vs-origin" not in codex.validation.checks
     s = copy_state.evaluate(node, "alice", codex, licence="not_required", key=None,

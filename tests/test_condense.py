@@ -7,7 +7,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, condense, llm, query_service
+from app.surfaces import api
+from app.ask import condense, query_service
+from app.engines import llm
 from app.rage.dispatch import Level
 
 CONVO = [{"role": "user", "content": "Chi era Napoleone?"},

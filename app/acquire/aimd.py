@@ -113,7 +113,7 @@ def load(url: str, maximum: float | None = None) -> float | None:
     under another pin (the Met's 0.5 before a trial's 12.5, 2026-12-04) is
     not this one's to start from."""
     from contextlib import closing
-    from app import db
+    from app.store import db
     try:
         with closing(db.control()) as con:
             raw = db.get_control(con, _key(url))
@@ -133,7 +133,7 @@ def load(url: str, maximum: float | None = None) -> float | None:
 def save(url: str, ctl: Aimd) -> None:
     """The endpoint's rate, kept in the NODE store (autocommit)."""
     from contextlib import closing
-    from app import db
+    from app.store import db
     try:
         with closing(db.control()) as con:
             db.set_control(con, _key(url), json.dumps({"rate": round(ctl.current(), 3),

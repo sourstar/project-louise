@@ -367,7 +367,7 @@ def test_adopt_bundles_moves_an_existing_collection_s_bundles_verified_and_links
     hashed again."""
     import json
     import os
-    from app import louise
+    from app.surfaces import louise
     from app.share import members as mem
     node = tmp_path / "data"
     monkeypatch.setenv("LOUISE_ROOT", str(node))

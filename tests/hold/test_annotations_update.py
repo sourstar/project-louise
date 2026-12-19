@@ -167,7 +167,7 @@ def test_an_interrupted_update_is_resumed_to_the_same_bytes(tmp_path, monkeypatc
 
 
 def test_the_command_updates_it_and_says_what_changed(tmp_path, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     a_target(tmp_path)
     make(tmp_path)
     f = tmp_path / "new.jsonl"

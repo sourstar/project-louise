@@ -374,7 +374,7 @@ as soon as it is decoded (the audio comes in one piece at the end, as
 Kokoro's does). omnivoice.cpp has a streaming path and LocalAI's omnivoice
 backend offers it (`TTSStream`), but Louise does not call it: the page sends
 an answer one sentence at a time (`app/static/voice.js`) and
-`app/speech.py` posts each and waits for the whole clip. It would matter to
+`app/ask/speech.py` posts each and waits for the whole clip. It would matter to
 a client that sends long texts and streams.
 
 ## 10. Stage 5: what LocalAI must pass, and the card (2026-11-24)
@@ -389,7 +389,7 @@ required file, and — at our llama.cpp, which predates per-session voices —
 knew no other kind of model. With the patch a model that clones and has a
 "tts" template takes a file (with its transcript), a description (`voice`
 that is no file, or OpenAI's `instructions`), or nothing: the node's
-warm-up call (`app/resident.py`, text alone) is answered in the model's own
+warm-up call (`app/engines/resident.py`, text alone) is answered in the model's own
 voice instead of refused. Qwen3-TTS Base keeps its rule and gains the
 transcript. Added the same day, found while the card timing was prepared:
 through LocalAI a request could set neither the seed nor the number of steps
@@ -545,7 +545,7 @@ ONE implementation is main's (4a3201ee, München's #875; operator,
 - `[speech] tts_steps` in platform.toml (07 §7.8), a whole number 4–64,
   written by `louise node speech set --steps N` or the Models panel's
   field; unset, the model's own (32);
-- the relay (`app/speech.py`) sends it with every synthesis as
+- the relay (`app/ask/speech.py`) sends it with every synthesis as
   `params.flow_steps`, OVER whatever a client sent — a reader chooses no
   cost on the card; a kept clip is keyed on its steps.
 
@@ -1079,7 +1079,7 @@ other model's answer can move. **LIVE since 2026-11-26 23:32Z**, on
 the operator's word (his yes, relayed by München): the byte check identical,
 five gates exact with every fingerprint unchanged, twenty unloads clean.
 
-**The kept clips (app/speech.py).** They were keyed on the request alone
+**The kept clips (app/ask/speech.py).** They were keyed on the request alone
 (model, voice, language, words, steps), so a fixed engine would have been
 answered with the old one's clips for every sentence already read. They are
 keyed now on the request AND the engine LocalAI names for the model

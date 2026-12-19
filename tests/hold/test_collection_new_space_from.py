@@ -13,7 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import louise, run_check
+from app.surfaces import louise
+from app.engines import run_check
+from app.node import node_create
 from app.hold import calibrate as calib
 from app.hold import calibration as cal_mod
 from app.hold import collection as col
@@ -91,7 +93,7 @@ def steps(monkeypatch, tmp_path):
         if seen.get("made_elsewhere"):
             made = _codex(dict(recipe["space"], ctx=1), recipe["layers"])
         return made, root / "neuris.toml"
-    monkeypatch.setattr(louise, "create_from", create_from)
+    monkeypatch.setattr(node_create, "create_from", create_from)
     monkeypatch.setattr(col, "name_of", lambda root, ref: "neuris")
 
     def cpu_reference(a):
@@ -100,7 +102,7 @@ def steps(monkeypatch, tmp_path):
         return 0
     monkeypatch.setattr(louise, "cmd_embedder_cpu_reference", cpu_reference)
     monkeypatch.setattr(louise, "cmd_embedder_check", lambda a: seen["order"].append("gate") or 0)
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "embedding_blockers", lambda name, x: [])
     return seen
 
@@ -203,11 +205,11 @@ def test_the_real_copy_lands_in_the_space_with_the_reference_reused(tmp_path, mo
 
     def no_embedding(*a, **k):
         raise AssertionError("case E reuses the reference; nothing is embedded")
-    monkeypatch.setattr(louise, "_embed_for_recipe", lambda *a, **k: no_embedding)
+    monkeypatch.setattr(node_create, "_embed_for_recipe", lambda *a, **k: no_embedding)
     body = recipe(work={"tokens": 6_000_000})            # another collection: its own work
     body.pop("space")
     made = louise._space_from_recipe("gutenberg", body, src)
-    codex, _held = louise.create_from(root, "gutenberg", made, platform_image=PLATFORM,
+    codex, _held = node_create.create_from(root, "gutenberg", made, platform_image=PLATFORM,
                                       encoder="http://localai:8080", name="neuris", api="vega",
                                       embed_model="vega-nemo", space_from="legi", calibration_from="legi")
     assert codex.space_id == src.space_id and codex.collection_id != src.collection_id

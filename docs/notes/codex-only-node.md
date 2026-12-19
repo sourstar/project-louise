@@ -119,14 +119,14 @@ not rediscovered by accident.
 
 | severity | what | where |
 |---|---|---|
-| serious | **Invariant 9 has no gate on search.** `_license_allows` guards scan and archive; `query_service` federates over `load_all()` unconditionally. A yellow collection with no ack is searched. | app/worker.py:1353 |
-| serious | **Invariant 9 has no gate on the outbound seeding path.** Neither `seeding.tick` nor `cmd_torrent_publish` consults `app/licensing.py`. `retain()` closes the retirement leak, not this. | app/acquire/seeding.py |
-| serious | **`load_all()` has no per-collection isolation.** `_codex_collection`'s docstring promises "the caller keeps its other collections"; no caller implements it, and `spaces.validate_boot` is all-or-nothing too. Invariant 1 asks for a per-collection refusal. Deliberately left alone here: making it real means deciding which failures are per-collection and which are node-fatal, and doing that as a side effect of a retirement would have broken the typo rule above. | app/collections.py:414, app/spaces.py:280 |
-| serious | **Six admin/API endpoints silently retarget** when the control collection changes, two destructive (`POST /api/reset`, `POST /api/scope` act on whatever `db.connect()` resolves to). | app/api.py:52 |
-| serious | **Removal never reaches the acquisition or archive-fetch threads**; they stop only on SIGTERM. wikivec's local-archive pass observes neither. | app/worker.py:1059, app/bundles/genesis.py:487 |
-| minor | **`louise collection list` reads a different directory** — `DEFAULT_ROOT` treats `$LOUISE_ROOT` as the collections dir; `collections.louise_root()` treats it as the parent. They disagree by one level in every configuration. | app/louise.py:51 |
-| minor | Query history and telemetry are orphaned in the old control manifest with no forwarding. | app/web.py:279 |
-| minor | The scheduler and sizer keep reporting retired collections' costs, frozen, until restart. | app/worker.py:2183 |
+| serious | **Invariant 9 has no gate on search.** `_license_allows` guards scan and archive; `query_service` federates over `load_all()` unconditionally. A yellow collection with no ack is searched. | app/node/worker.py:1353 |
+| serious | **Invariant 9 has no gate on the outbound seeding path.** Neither `seeding.tick` nor `cmd_torrent_publish` consults `app/engines/licensing.py`. `retain()` closes the retirement leak, not this. | app/acquire/seeding.py |
+| serious | **`load_all()` has no per-collection isolation.** `_codex_collection`'s docstring promises "the caller keeps its other collections"; no caller implements it, and `spaces.validate_boot` is all-or-nothing too. Invariant 1 asks for a per-collection refusal. Deliberately left alone here: making it real means deciding which failures are per-collection and which are node-fatal, and doing that as a side effect of a retirement would have broken the typo rule above. | app/engines/collections.py:414, app/engines/spaces.py:280 |
+| serious | **Six admin/API endpoints silently retarget** when the control collection changes, two destructive (`POST /api/reset`, `POST /api/scope` act on whatever `db.connect()` resolves to). | app/surfaces/api.py:52 |
+| serious | **Removal never reaches the acquisition or archive-fetch threads**; they stop only on SIGTERM. wikivec's local-archive pass observes neither. | app/node/worker.py:1059, app/bundles/genesis.py:487 |
+| minor | **`louise collection list` reads a different directory** — `DEFAULT_ROOT` treats `$LOUISE_ROOT` as the collections dir; `collections.louise_root()` treats it as the parent. They disagree by one level in every configuration. | app/surfaces/louise.py:51 |
+| minor | Query history and telemetry are orphaned in the old control manifest with no forwarding. | app/surfaces/web.py:279 |
+| minor | The scheduler and sizer keep reporting retired collections' costs, frozen, until restart. | app/node/worker.py:2183 |
 | minor | A retired collection's bundle inbox stops draining with no log line and no page to see it on. | app/bundles/importer.py:187 |
 
 **The one that should be taken next** is node state living in "whichever
@@ -138,7 +138,7 @@ order", and it is the root of the blocking failure above rather than a
 neighbour of it.
 
 **Taken 2026-09-13.** `worker_state` and the bandwidth override live in
-`state/node.sqlite` now (app/node_state.py), and every reader and writer —
+`state/node.sqlite` now (app/store/node_state.py), and every reader and writer —
 the API, the Library and System pages, the main loop, the stats beat, the
 seeder, the index maintainer — opens that one file. `adopt_node_control`,
 the removal-time rescue and the cold-order step (§4, step 1) are gone:

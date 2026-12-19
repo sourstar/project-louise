@@ -229,7 +229,7 @@ def take(root: Path, name: str, codex, payload: dict[str, Any], *, session, con,
          log: Callable[[str], None] | None = None, now: float | None = None, key=None,
          own_key: str | None = None) -> dict[str, Any]:
     """One announced bundle, fetched, judged, landed or set aside."""
-    from app import embeddings
+    from app.engines import embeddings
     from app.hold import admission as adms, admit as adm, land as landing, records as rec, vectors as vec
     root = Path(root)
     now = time.time() if now is None else now
@@ -358,7 +358,7 @@ def take(root: Path, name: str, codex, payload: dict[str, Any], *, session, con,
     local = None
     if write is None or vectors_for is None:
         local = rec.local_collection(root, name, codex)
-    from app import disk_guard
+    from app.store import disk_guard
     short = disk_guard.vectors_short(local) if local is not None else None
     if short:
         # the disk's, not the bundle's: left staged, accepted on a later pass
@@ -387,12 +387,12 @@ def take(root: Path, name: str, codex, payload: dict[str, Any], *, session, con,
         landed = landing.land(codex, report, records=records, write=write, cut_=cut)
         written = landed["written"]
     # the part's documents whose every chunk now has a vector here are
-    # EMBEDDED, whoever computed the vectors (app/embed_marks.py
+    # EMBEDDED, whoever computed the vectors (app/store/embed_marks.py
     # `mark_present`; Perugia, 2026-10-20: 93 % of the vectors held, the card
     # said 57 %) — after the write, from the ids landed and compared, no
     # table read; a manifest with no row for them yet (the shards not
     # discovered) marks nothing, and `dev mark-embedded` reconciles later
-    from app import embed_marks
+    from app.store import embed_marks
     present = {cid for cid, _ in report.admitted} | set((duplicate or {}).get("compared") or ())
     try:
         marked = embed_marks.mark_present(con, local, codex, records, present)
@@ -480,7 +480,7 @@ def compare_duplicate(root: Path, name: str, codex, snapshot, report, header: di
     image = equivalence.running_image()
     if key is None or own_key is None:
         try:
-            from app import identity
+            from app.store import identity
             from app.bundles import keys as node_keys
             key = node_keys.load_signing_key()
             own_key = identity.own()
@@ -546,7 +546,7 @@ def flags(root: Path, collections, node_con, *, client=None, key=None, own_key=N
             by_id[codex.collection_id] = c
     if key is None or own_key is None:
         try:
-            from app import identity
+            from app.store import identity
             from app.bundles import keys as node_keys
             key = node_keys.load_signing_key()
             own_key = identity.own()
@@ -621,14 +621,14 @@ def reproduce_forgeries(root: Path, collections, cons: dict, node_con, *, own_ke
     the key here too and yields this peer's own proof. A chunk not held
     from that producer cannot be reproduced here, and the claim stays a
     claim. Each proof is acted on once (node.sqlite `claims_acted`)."""
-    from app import copy_state
+    from app.hold import copy_state
     from app.bundles import ledger, verify_on_use
     now = time.time() if now is None else now
     node_con.execute("CREATE TABLE IF NOT EXISTS claims_acted (attestation_id TEXT PRIMARY KEY, acted REAL, "
                      "outcome TEXT)")
     if own_key is None:
         try:
-            from app import identity
+            from app.store import identity
             own_key = identity.own()
         except Exception:   # noqa: BLE001 — no key: every proof is another's
             own_key = None
@@ -679,7 +679,8 @@ def reproduce_claims(root: Path, collections, node_con, *, own_key: str | None =
     for the origin this copy lacks, cannot be reproduced and is shown as a
     claim. `run(args)` is `louise.run_check` (injected for tests)."""
     import argparse
-    from app import collections as collections_mod, copy_state
+    from app.engines import collections as collections_mod
+    from app.hold import copy_state
     from app.hold import equivalence
     from app.share import levels
     now = time.time() if now is None else now
@@ -687,12 +688,12 @@ def reproduce_claims(root: Path, collections, node_con, *, own_key: str | None =
                      "outcome TEXT)")
     if own_key is None:
         try:
-            from app import identity
+            from app.store import identity
             own_key = identity.own()
         except Exception:   # noqa: BLE001 — no key: nothing of ours can be written
             return {}
     if run is None:
-        from app import louise
+        from app.surfaces import louise
         run = louise.run_check
     out = {"reproduced": 0, "not_reproduced": 0, "cannot": 0}
     for c in collections:
@@ -967,7 +968,8 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
     bundles the digests offer are not read for it. A producer's withdrawal
     and a deprecated copy's expiry still apply: removals the network asks
     for, not intake."""
-    from app import copy_state, licensing
+    from app.hold import copy_state
+    from app.engines import licensing
     now = time.time() if now is None else now
     out: dict[str, Any] = {"accepted": 0, "refused": 0, "ignored": 0, "held": 0, "deferred": 0}
     for name, fn in (("codexes", lambda: codexes(node_con, log=log)),
@@ -1007,7 +1009,7 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             continue
         try:
             def _delete(ids, c=c):
-                from app import embeddings
+                from app.engines import embeddings
                 from app.hold import records as rec
                 local = rec.local_collection(root, c.name, c.codex)
                 return embeddings.delete_chunks(ids, collection=local)
@@ -1015,7 +1017,7 @@ def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop
             # delete (drop_withdrawn, 2026-11-07); the local collection is
             # resolved there, as here, only when a row goes — it is the
             # invariant-9 gate, never asked of every collection every beat
-            # ENTER, THEN ASK (app/at_work.py): a collection paused or retired
+            # ENTER, THEN ASK (app/store/at_work.py): a collection paused or retired
             # since the beat began applies nothing more — its retirement set
             # that and then waits for what is at work here. A FROZEN one
             # still applies both (`transport.left`)

@@ -1,11 +1,12 @@
 """tests/test_derived_cache.py — the fast drive for derived data (07 §7.8;
-operator, 2026-10-20): LOUISE_CACHE_DIR names it; app/derived.py places
+operator, 2026-10-20): LOUISE_CACHE_DIR names it; app/store/derived.py places
 every plugin's cache under it by the origin's physical identity and carries
 an existing cache there once; unset, nothing moves."""
 import os
 from pathlib import Path
 
-from app import config, derived, parallel
+from app.store import config, derived
+from app.engines import parallel
 from app.plugins.pubmed import pack as pubmed_pack
 from app.plugins.wikipedia import page_props
 
@@ -299,13 +300,13 @@ def test_a_pack_being_built_is_never_evicted(tmp_path, monkeypatch):
 
 
 def test_a_pack_evicted_under_a_kept_answer_is_built_again_upon_need(tmp_path, monkeypatch):
-    """The pack memo (app/container_pack.py) kept its answer across the
+    """The pack memo (app/engines/container_pack.py) kept its answer across the
     eviction: it now asks the file is still there, and builds it again."""
     import time
 
     import pyarrow as pa
 
-    from app.container_pack import ContainerPack
+    from app.engines.container_pack import ContainerPack
     monkeypatch.setattr(config, "CACHE_DIR", None)
     monkeypatch.setattr(config, "FILES_CACHE_DIR", tmp_path / "ssd3")
     monkeypatch.setattr(config, "PUBMED_PACK_DIR", None)

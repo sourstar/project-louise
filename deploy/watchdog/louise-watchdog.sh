@@ -4,7 +4,7 @@
 # hours, put all the developments on hold and resume the last working state
 # before freezing"). An agent cannot see its own usage limit, so the node
 # keeps the watch: an agent records the working state and beats
-# (`louise node checkpoint save|beat|close`, app/working_state.py); when no
+# (`louise node checkpoint save|beat|close`, app/node/working_state.py); when no
 # beat has come for AFTER, this stops the development's host units — which
 # a container cannot — and the node restores its state.
 #

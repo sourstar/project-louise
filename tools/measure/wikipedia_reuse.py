@@ -182,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--collection", default="wikipedia")
     ap.add_argument("--threads", type=int, default=8)
     a = ap.parse_args(argv)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.wikipedia import stream_index
     c = collections_mod.by_name(a.collection)
     if c is None:

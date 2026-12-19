@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 from app.hold.codex import CodexError
 
-from app import collections as collections_mod, embeddings, figure_vectors as fv
+from app.engines import collections as collections_mod, embeddings
+from app.store import figure_vectors as fv
 from app.hold import cpu_reference as files, describer, figure_embed as fe, figures as figs_mod
 from app.vega import tag as vtag
 
@@ -398,7 +399,7 @@ def test_the_id_names_its_book():
 # ---- the run checker's figures role ------------------------------------------------------
 
 def test_the_checker_reads_the_figure_reference_and_the_figure_set(tmp_path):
-    from app import run_check
+    from app.engines import run_check
     from app.hold import calibration as cal, embedder as emb
     from tests.hold.test_calibration_figures import created
     codex, _ = created(tmp_path)
@@ -413,7 +414,7 @@ def test_the_checker_reads_the_figure_reference_and_the_figure_set(tmp_path):
 
 
 def test_the_recheck_of_a_figure_statement_sends_the_prepared_figures(tmp_path):
-    from app import run_check
+    from app.engines import run_check
     from app.hold import embedder as emb, runs as hold_runs
     from tests.hold.test_calibration_figures import created
     codex, _ = created(tmp_path)
@@ -440,7 +441,7 @@ def test_the_placer_names_each_marker_s_chunk_by_the_ask_s_rule_and_the_first_ch
     """D6: a figure hit reads the chunk that places it. The placer cuts the
     record by its layer and places markers by app/ask/figures.py's own rule,
     so the stage and a result's plates agree chunk for chunk."""
-    from app import layers
+    from app.format import layers
     from app.ask import figures as F
     from app.hold.codex import Chunker, Layer
     collection = SimpleNamespace(
@@ -508,7 +509,7 @@ def test_the_figure_side_asks_three_at_once_unless_the_file_says_otherwise():
 
 
 def test_the_gate_measures_the_figure_side_at_its_lanes():
-    from app import run_check
+    from app.engines import run_check
     got = run_check.contributing(embeddings.figures_side(_recipe()))
     assert got is not None and got["lanes"] == 3
 

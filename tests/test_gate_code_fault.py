@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import embeddings, run_check
+from app.engines import embeddings, run_check
 from app.hold import embedder as emb
 from app.hold import gate_answers as ga
 from app.vega.tag import Image

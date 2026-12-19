@@ -16,7 +16,7 @@ import ast
 import re
 from pathlib import Path
 
-from app import db
+from app.store import db
 from app.acquire import engine, specs
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
                               RemoteFile, Transport)

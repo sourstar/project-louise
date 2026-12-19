@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.hold import shard as shard_mod, snapshot as sn
 from app.pack import records as pack_records
 from app.share import holdings, messages, patch, transport
@@ -241,7 +241,7 @@ def test_a_part_written_by_another_zstd_is_not_asked_for(node, monkeypatch):  # 
     """A rebuild under a writer other than the producer's may miss the root:
     the peer does not ask, it fetches the part; a part with no writer named,
     or this platform's, is asked for."""
-    from app import identity
+    from app.store import identity
     from app.bundles import keys as node_keys
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
     asked = []

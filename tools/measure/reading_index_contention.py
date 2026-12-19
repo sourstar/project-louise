@@ -41,7 +41,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="ALSO measure the old in-thread build, after the child's (two lines)")
     a = ap.parse_args(argv)
     os.environ["LOUISE_CACHE_DIR"] = tempfile.mkdtemp(prefix="reading-contention-")
-    from app import collections as collections_mod, reading, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import reading, retrieval
     from tools.measure.reading_summary_eval import ro_connect
     queries = [q["query"] for q in (json.loads(x) for x in jsonl.lines(a.set.read_text(encoding="utf-8")) if x.strip())
                if "qid" in q and not q.get("refused")][: a.n] or ["chi era il mercante"]

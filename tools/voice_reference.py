@@ -39,7 +39,7 @@ THE STANDARDS USED
 - Pauses: a level below a threshold for a minimum duration, the measure
   of ffmpeg's `silencedetect`, with the threshold set from this
   recording's own noise floor and speech level instead of a fixed dB. The
-  node's silero VAD (app/transcribe.py) is not used: it finds speech for a
+  node's silero VAD (app/ask/transcribe.py) is not used: it finds speech for a
   recogniser and merges short pauses, and here the length of each pause
   between words is the thing kept. A forced aligner (Montreal Forced
   Aligner, WhisperX) would time every word. It is not on the node, and the

@@ -36,10 +36,12 @@ from pathlib import Path
 import numpy as np
 import tantivy
 
-from app import collections as collections_mod
-from app import db, embeddings, fts, httpc, retrieval, vector_index
+from app.engines import collections as collections_mod
+from app.store import db, fts, vector_index
+from app.engines import embeddings, httpc
+from app.ask import retrieval
 from app.rage import dispatch
-from app.language_plan import LanguagePlan
+from app.ask.language_plan import LanguagePlan
 
 DEEP_T = 300
 DEEP_V = 800
@@ -56,7 +58,7 @@ _view_idx: dict = {}
 
 
 def _view_index(group, collection=None):
-    real = fts.base_of(collection) / group      # a shared index too (app/text_index.py)
+    real = fts.base_of(collection) / group      # a shared index too (app/hold/text_index.py)
     stamp = (real / "meta.json").stat().st_mtime_ns
     key = (str(real), group)
     with _view_lock:
@@ -140,7 +142,7 @@ def one(col, recipe_rr, q):
     with dispatch.interactive(dispatch.Level.QUERY):
         vec = embeddings.embed_query(col, q["query"], recipe=recipe)
     embed_ms = round((time.time() - t0) * 1000, 1)
-    from app import vector_parts
+    from app.store import vector_parts
     if vector_parts.is_split(col):
         raise SystemExit(f"{col.name}: its vectors are split by {vector_parts.key_of(col)} — this "
                          f"measurement reads one table; tools/measure/one_language_live_search.py "

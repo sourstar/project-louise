@@ -1,8 +1,8 @@
-"""app/parse_journal.py: the document the worker is parsing in its own
+"""app/engines/parse_journal.py: the document the worker is parsing in its own
 process, known to the process that comes after it.
 
 The node, 2026-11-24: a parse that never ended held the worker; with the
-dead-man's switch (app/deadman.py) the worker now leaves by itself — and would
+dead-man's switch (app/format/deadman.py) the worker now leaves by itself — and would
 walk into the same document at its restart, for ever, without this."""
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import parallel, parse_journal, worker
+from app.engines import parallel, parse_journal
+from app.node import worker_shared
 
 ROOT = Path(__file__).resolve().parent.parent
 WHERE = "/data/collections/eurlex/manifest.sqlite"
@@ -209,7 +210,7 @@ def test_a_suspect_that_does_not_come_back_alone_is_an_error_on_it(tmp_path, poo
     got = parallel.compute("fts", _collection(), rows)
     assert got[0] == (True, "e:1") and got[2] == (True, "e:3"), "its neighbours, in order"
     assert got[1][0] is False and got[1][1]["type"] == "ParseNoAnswer"
-    assert not worker._deferred_row(got[1][1]), "an error on the document"
+    assert not worker_shared._deferred_row(got[1][1]), "an error on the document"
     assert "hu:32007L0019" not in pooled
     assert parse_journal.strikes(WHERE, "hu:32007L0019") == 0, "answered for good: no suspect"
     again = parallel.compute("fts", _collection(), [rows[1]])

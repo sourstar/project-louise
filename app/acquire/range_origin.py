@@ -176,7 +176,7 @@ class RangeOrigin:
             return Path(path).as_posix()
 
     def _read_of(self, locator: str):
-        from app import plugin_io
+        from app.engines import plugin_io
         with self._lock:
             got = self._reads.get(locator)
         if got is None:
@@ -200,7 +200,7 @@ class RangeOrigin:
         it (`weigh`), with the files read whole as its shared pieces. A
         record the plugin cannot read here is a unit of its own weighing
         nothing: its comparison says why."""
-        from app.plugin_io import OriginReads
+        from app.engines.plugin_io import OriginReads
         name = str(locator).partition("|")[0]
         with self._lock:
             self._locator_of.setdefault(name, locator)

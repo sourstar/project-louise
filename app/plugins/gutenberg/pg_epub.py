@@ -464,7 +464,7 @@ def _decode(raw: bytes) -> str:
 def _documents(z: zipfile.ZipFile, missing: list[str] | None = None) -> list[tuple[str, _Text]]:
     """Every spine document, parsed, in reading order. `missing`, when
     given, collects what the spine names and the epub does not hold — an
-    inconsistency of the origin (app/issues.py), skipped as before."""
+    inconsistency of the origin (app/store/issues.py), skipped as before."""
     manifest, spine = _manifest_and_spine(z)
     # the classes the book's stylesheets set in italics (`_Text`), and the
     # document's own <style> on top
@@ -523,7 +523,7 @@ def _walk(z: zipfile.ZipFile, issues: list | None = None) -> tuple[str, list[tup
     the type — so no chunk moves.
 
     `issues`, when given, receives the origin's inconsistencies the walk
-    meets (06 §6.1, amended 2026-10-25; app/issues.py) — a BROKEN
+    meets (06 §6.1, amended 2026-10-25; app/store/issues.py) — a BROKEN
     REFERENCE, a spine document the epub lacks — which it drops exactly as
     before, and now says so. Nothing else changes: the text and the figure
     list are the same with or without it.

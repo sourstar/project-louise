@@ -44,7 +44,7 @@ author's) page id in the run-free name of each of the four files its unit
 is read from — `<wiki>/pages-articles-multistream.xml.bz2#<page id>`, then
 the run's page_props, categorylinks and linktarget alike, joined by `|`
 (locate.py; Wikipedia's parser-6 form) — read in the run the snapshot names
-(`origin_key`, app/keyed_origin.py); `extra.pages` lists every page used in
+(`origin_key`, app/engines/keyed_origin.py); `extra.pages` lists every page used in
 reading order with its revision id and the dump's `sha1`; `origin_hash` is
 over those pages as ElementTree writes them (Wikipedia's `page_bytes`), then
 each page's rows of page_props and categorylinks and the linktarget rows
@@ -66,11 +66,11 @@ import json
 import re
 from pathlib import Path
 
-from app import derived
-from app.backend import OriginForm, Template
+from app.store import derived
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
-from app.keyed_origin import KeyedOrigin
-from ... import chunking
+from app.engines.keyed_origin import KeyedOrigin
+from ...format import chunking
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Erasure, Issue, LicenseClass, Modality, Mutability,
                     PROTOCOL_VERSION, PrivacyClass, RawDoc)
 from ..wikipedia import page_props as pp
@@ -201,7 +201,7 @@ class WikisourceSource:
     #: works are books, cut as gutenberg's are
     chunking_profile = "book"
     mutability = Mutability.MUTABLE            # pages are revised in place
-    #: app/backend.py: a page is a member of a bz2 stream; the works index is a
+    #: app/engines/backend.py: a page is a member of a bz2 stream; the works index is a
     #: pack derived from the whole dump in one pass; each of the run's SQL
     #: tables is a gzip read from its pack (tables.py)
     backend = (OriginForm("the pages-articles multistream dump", Template.MEMBER),
@@ -216,7 +216,7 @@ class WikisourceSource:
     #: 06 §6.2: every page's earlier revisions stay fetchable by revision id
     origin_versions = "history"
     #: A RECORD'S ORIGIN NAMES ITS PAGE, resolved in the snapshot's run
-    #: (app/keyed_origin.py; locate.py). The unit — the work's subpages, the
+    #: (app/engines/keyed_origin.py; locate.py). The unit — the work's subpages, the
     #: scan pages it transcludes — is found through the works index the node
     #: builds of the run's dump, as discovery found it: `built`
     origin_key = KeyedOrigin(key="the record's page id (a work's page, an author's)",
@@ -357,13 +357,13 @@ class WikisourceSource:
         data = frame(pages, rows)
         return RawDoc(ref=ref, raw_hash=hashlib.blake2b(data, digest_size=16).hexdigest(), data=data)
 
-    # ---- the record's origin, by page (app/keyed_origin.py; locate.py) ------------
+    # ---- the record's origin, by page (app/engines/keyed_origin.py; locate.py) ------------
 
     def origin_of(self, locator: str, native_id, base) -> str:
         """09 §9.5's `origin` for a manifest row: its page in the run-free
         names of the dump and the run's three tables — a pure function of
         the document's id and its locator's wiki."""
-        from app import plugin_io
+        from app.engines import plugin_io
         if native_id is None:
             raise ValueError("a wikisource origin names its page: the record's native id is needed beside "
                              "its locator")
@@ -407,7 +407,7 @@ class WikisourceSource:
         plugin_io.OriginRanges): the run's three tables whole, and of the
         dump the streams of the pages `_unit` reads — found, when asked, by
         reading them in the copy, through its index of the run."""
-        from app import plugin_io
+        from app.engines import plugin_io
         wiki, pid = locate.read(origin)
         run_ = locate.need_run(run, origin)
         dump = locate.run_file(Path(base), wiki, run_, locate.DUMP_UNIT)

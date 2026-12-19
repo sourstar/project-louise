@@ -1,5 +1,5 @@
-"""The profile's GPU level, applied by the GPU governor (app/gpu_level.py,
-app/gpu_governor.py; docs/notes/node-profiles-design.md "Who applies what",
+"""The profile's GPU level, applied by the GPU governor (app/engines/gpu_level.py,
+app/engines/gpu_governor.py; docs/notes/node-profiles-design.md "Who applies what",
 operator 2026-10-27). Fake sysfs trees under tmp_path, as the governor's
 own tests use: the power limit (hwmon `power1_max`, microwatts), else the
 clock ceiling (`max_freq`), never under the query hold, restored on stop.
@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from app import config, gpu, gpu_governor, gpu_level, node_state
+from app.store import config, node_state
+from app.engines import gpu, gpu_governor, gpu_level
 from app.rage import dispatch
-from app.gpu_clock import Governor
-from app.node_profile import GpuLevel
+from app.engines.gpu_clock import Governor
+from app.store.node_profile import GpuLevel
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "docs" / "notes" / "node-profiles.example.toml"
 W = 1_000_000
@@ -349,7 +350,7 @@ def test_a_card_without_a_profile_is_left_as_it_is(tmp_path, store, monkeypatch)
 
 
 def test_the_system_tab_shows_the_level(isolated_config):
-    from app import web
+    from app.surfaces import web
     body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
         state="unset", url="", governor={
             "state": "running", "pinned": False, "rest_mhz": 400, "max_mhz": 2800,

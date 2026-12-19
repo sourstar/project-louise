@@ -11,8 +11,10 @@ and what was kept is counted (`EmbedCounts`) and logged per call.
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, worker
-from app import layers as layers_mod
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db
+from app.node import worker_embed
+from app.format import layers as layers_mod
 from app.hold.codex import Chunker, Layer
 from tests.hold.conftest import pubmed
 
@@ -255,7 +257,7 @@ def _last_embed_event(con) -> str:
 def test_the_parallel_stage_reuses_a_reset_document_s_vectors(fake_collection, texts):
     con = db.connect(fake_collection)
     recipe = collections_mod.recipe_for(fake_collection)
-    assert worker._embed_parallel(con, fake_collection, recipe) is True
+    assert worker_embed._embed_parallel(con, fake_collection, recipe) is True
     assert len(texts) == 4
     assert "4 chunks embedded, 0 reused" in _last_embed_event(con)
     # the batch's time and rate (operator, 2026-11-15)
@@ -264,7 +266,7 @@ def test_the_parallel_stage_reuses_a_reset_document_s_vectors(fake_collection, t
 
     _reset_by_discovery(con)
     texts.clear()
-    assert worker._embed_parallel(con, fake_collection, recipe) is True
+    assert worker_embed._embed_parallel(con, fake_collection, recipe) is True
     assert texts == [], "every chunk identical: no encoder call at all"
     assert con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1 "
                        "AND embed_version=?", (config.EMBED_VERSION,)).fetchone()[0] == 4
@@ -273,21 +275,21 @@ def test_the_parallel_stage_reuses_a_reset_document_s_vectors(fake_collection, t
 
 
 def test_the_batch_rate_reads_as_time_and_chunks_per_second():
-    assert worker.batch_rate(3965, 12.4) == " in 12.4 s, 319.8 chunks/s"
-    assert worker.batch_rate(3965, 125.0) == " in 2 min 05 s, 31.7 chunks/s"
-    assert worker.batch_rate(0, 3.0) == " in 3.0 s"
+    assert worker_embed.batch_rate(3965, 12.4) == " in 12.4 s, 319.8 chunks/s"
+    assert worker_embed.batch_rate(3965, 125.0) == " in 2 min 05 s, 31.7 chunks/s"
+    assert worker_embed.batch_rate(0, 3.0) == " in 3.0 s"
 
 
 def test_the_parallel_stage_re_embeds_another_version_s_vectors(
         fake_collection, texts, monkeypatch):
     con = db.connect(fake_collection)
     recipe = collections_mod.recipe_for(fake_collection)
-    worker._embed_parallel(con, fake_collection, recipe)
+    worker_embed._embed_parallel(con, fake_collection, recipe)
     texts.clear()
 
     monkeypatch.setattr(config, "EMBED_VERSION", config.EMBED_VERSION + 1)
     _reset_by_discovery(con)
-    worker._embed_parallel(con, fake_collection, recipe)
+    worker_embed._embed_parallel(con, fake_collection, recipe)
     assert len(texts) == 4, "an older version's vectors are made again, never kept"
     assert "4 chunks embedded, 0 reused" in _last_embed_event(con)
 
@@ -295,14 +297,14 @@ def test_the_parallel_stage_re_embeds_another_version_s_vectors(
 def test_stage_embed_reuses_and_says_so(fake_collection, texts):
     con = db.connect(fake_collection)
     row = con.execute("SELECT * FROM documents WHERE uid='fake:1'").fetchone()
-    worker.stage_embed(con, row, fake_collection)
+    worker_embed.stage_embed(con, row, fake_collection)
     assert len(texts) == 1
     assert _last_embed_event(con) == "embedded 1 chunks, reused 0"
 
     _reset_by_discovery(con)
     texts.clear()
     row = con.execute("SELECT * FROM documents WHERE uid='fake:1'").fetchone()
-    worker.stage_embed(con, row, fake_collection)
+    worker_embed.stage_embed(con, row, fake_collection)
     assert texts == []
     assert _last_embed_event(con) == "embedded 0 chunks, reused 1"
     assert con.execute("SELECT embed_done FROM documents WHERE uid='fake:1'").fetchone()[0] == 1
@@ -313,15 +315,15 @@ def test_a_wholly_reused_document_is_not_encoder_throughput(fake_collection, tex
     """`stats.record_fetch` skips adopted files for the same reason: a
     reused chunk is not the encoder's work, and counted as such it would
     report a speed no encoder has."""
-    from app import stats
+    from app.store import stats
     recorded: list = []
     monkeypatch.setattr(stats.recorder(), "record_embed",
                         lambda name, **kw: recorded.append(kw))
     con = db.connect(fake_collection)
     row = con.execute("SELECT * FROM documents WHERE uid='fake:1'").fetchone()
-    worker.stage_embed(con, row, fake_collection)
+    worker_embed.stage_embed(con, row, fake_collection)
     assert [r["chunks"] for r in recorded] == [1]
     _reset_by_discovery(con)
-    worker.stage_embed(con, con.execute(
+    worker_embed.stage_embed(con, con.execute(
         "SELECT * FROM documents WHERE uid='fake:1'").fetchone(), fake_collection)
     assert len(recorded) == 1, "nothing reached the encoder, nothing is recorded"

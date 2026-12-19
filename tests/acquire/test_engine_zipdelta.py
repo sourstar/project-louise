@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine, zipdelta
 from app.acquire.spec import DeltaSpec, Endpoint, RemoteFile, Transport
 

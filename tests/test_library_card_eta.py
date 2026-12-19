@@ -38,15 +38,18 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, web
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)
 def _scan_dated_counts(monkeypatch):
     """These tests date the stage counts by the SCAN (its age, a stored
-    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    sample's clock): the live counts' overlay (app/store/live_counts.py), dated
     now, is tested in tests/test_live_counts.py."""
-    monkeypatch.setattr(web, "_with_live", lambda collection, got: (*got, frozenset()))
+    monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 
 _STAGES = ("fetch", "rdf", "fts", "embed")
 
@@ -83,7 +86,7 @@ def _assert_slot_invariant(shelf, html):
         if eta is None:
             continue
         assert eta and why and why.strip(), f"{k}: an empty slot or reason"
-        assert (eta == web.ETA_UNKNOWN or eta.startswith("~")
+        assert (eta == collection_card.ETA_UNKNOWN or eta.startswith("~")
                 or eta == "waiting for the index"), (
             f"{k}: {eta!r} is not one of the three families")
         if eta == "waiting for the index":
@@ -157,9 +160,9 @@ def test_the_eta_slot_holds_its_invariant_in_every_state(
             if field in rec:
                 rec[field] = now + rec[field]
         web._stage_rate_memo[key] = rec
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    shelf = web._collection_shelf(c, {}, ws)
+    shelf = collection_card._collection_shelf(c, {}, ws)
     _assert_slot_invariant(shelf, _render(shelf, ws))
 
 
@@ -175,8 +178,8 @@ def test_a_document_blocked_at_one_stage_does_not_silence_another(isolated_confi
                + [(1, 1, 0, 0, "fts: boom")] * 2
                + [(1, 0, 0, 0, None)] * 2)
     web._stage_rate_memo.pop(str(c.manifest_path), None)
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["blocked"] == 2, "collection-wide, as the badge reports it"
     # The two blocked documents are stuck at FTS — they passed rdf — so
@@ -195,8 +198,8 @@ def test_a_document_blocked_at_one_stage_does_not_silence_another(isolated_confi
     # thing fts has left IS its blocked pair
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1, embed_done=1 "
                 "WHERE error IS NULL")
-    web.invalidate_counts()
-    quiet = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    quiet = collection_card._collection_shelf(c, {}, "running")
     assert quiet["stage_etas"]["rdf"] is None
     assert quiet["stage_etas"]["fts"] is None, \
         "nothing left but what waits for a human: no placeholder"
@@ -216,14 +219,14 @@ def test_a_stall_still_reads_as_a_stall_on_the_next_render(isolated_config):
         "rdf": 0, "fts": 0, "embed": 0, "fetch": 0,
         "embed_ph": 120, "embed_n": 3,
         "embed_pts": now - 4000, "embed_pc": 0, "ts": now - 600}
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    first = web._collection_shelf(c, {}, "running")
+    first = collection_card._collection_shelf(c, {}, "running")
     assert "30 minutes" in first["stage_eta_why"]["embed"]
 
-    web.invalidate_counts()
-    again = web._collection_shelf(c, {}, "running")
-    assert again["stage_etas"]["embed"] == web.ETA_UNKNOWN
+    collection_card.invalidate_counts()
+    again = collection_card._collection_shelf(c, {}, "running")
+    assert again["stage_etas"]["embed"] == collection_card.ETA_UNKNOWN
     assert "30 minutes" in again["stage_eta_why"]["embed"], \
         "a stage dead for hours does not go back to 'measuring'"
 
@@ -242,8 +245,8 @@ def test_a_stage_slower_than_one_document_an_hour_still_has_a_rate(isolated_conf
         "rdf": 0, "fts": 0, "embed": 0, "fetch": 0,
         "embed_n": 1, "embed_pts": now - 14400, "embed_pc": 0,
         "ts": now - 600}
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["stage_rates"]["embed"] == 0.25, \
         "a rate under one an hour is a rate, not an absence"
@@ -280,8 +283,8 @@ def test_the_fetch_rate_is_measured_in_the_unit_that_moves(isolated_config):
                 (acquire_engine.LISTING_KEY,
                  _json.dumps({"files_total": 130, "bytes_total": 1,
                               "profile": c.profile, "ts": int(time.time())})))
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["stage_targets"]["fetch"] == 130, \
         "the file count the green label is judged on, not a directory count"
@@ -313,8 +316,8 @@ def test_a_leaf_directory_is_one_fetched_document(isolated_config, monkeypatch):
     for rel, done in files:
         con.execute("INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched) "
                     "VALUES('gutenberg',?,?,10)", (rel, done))
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
     f = shelf["fetched"]
     assert (f["docs_done"], f["docs_total"]) == (2, 3), "directories, not files"
     assert (f["done"], f["total"]) == (5, 7) and not f["containers"]
@@ -345,10 +348,10 @@ def test_a_re_baselined_stage_does_not_claim_to_be_stalled(isolated_config):
         "rdf": 0, "fts": 0, "embed": 99999, "fetch": 0,
         "embed_ph": None, "embed_n": 0, "embed_stalled": True,
         "embed_pts": now - 4000, "embed_pc": 99999, "ts": now - 600}
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
-    assert shelf["stage_etas"]["embed"] == web.ETA_UNKNOWN
+    assert shelf["stage_etas"]["embed"] == collection_card.ETA_UNKNOWN
     assert "no rate yet" in shelf["stage_eta_why"]["embed"],         "re-baselined, so measuring again - not stalled"
     _assert_slot_invariant(shelf, _render(shelf))
 
@@ -364,8 +367,8 @@ def test_a_stage_the_node_was_told_not_to_run_says_nothing(isolated_config):
     _seed(con, [(1, 1, 1, 0, None)] * 10)
     db.set_scope(con, {**db.get_scope(con), "embed_mode": "off"})
     web._stage_rate_memo.pop(str(c.manifest_path), None)
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
 
     assert shelf["embed_mode"] == "off"
     assert shelf["stage_etas"]["embed"] is None,         "nothing at all, not a dash and not a stall"
@@ -373,8 +376,8 @@ def test_a_stage_the_node_was_told_not_to_run_says_nothing(isolated_config):
 
     # turned on, the row has something to say again
     db.set_scope(con, {**db.get_scope(con), "embed_mode": "all"})
-    web.invalidate_counts()
-    on = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    on = collection_card._collection_shelf(c, {}, "running")
     assert on["stage_etas"]["embed"] is not None
     _assert_slot_invariant(on, _render(on))
 
@@ -392,8 +395,8 @@ def test_the_rate_and_the_share_are_read_without_a_hover(isolated_config):
     web._stage_rate_memo[str(c.manifest_path)] = {
         **{k: 0 for k in _STAGES}, "embed_ph": 120_000, "embed_n": 2, "ts": now - 600}
     db.set_scope(con, {**db.get_scope(con), "embed_mode": "all"})   # on-demand's current is "-"
-    web.invalidate_counts()
-    shelf = web._collection_shelf(c, {}, "running")
+    collection_card.invalidate_counts()
+    shelf = collection_card._collection_shelf(c, {}, "running")
     html = _render(shelf)
     _assert_slot_invariant(shelf, html)
 
@@ -437,13 +440,13 @@ def test_a_fetch_under_one_percent_still_draws_its_bar(isolated_config, monkeypa
     db.set_control(con, engine.LISTING_KEY, json.dumps(
         {"files_total": 501_032, "docs_total": 501_032, "layout": "one-file-per-doc", "profile": "full"}))
     con.commit()
-    web.invalidate_counts()
-    html = _render(web._collection_shelf(c, {}, "running"))
+    collection_card.invalidate_counts()
+    html = _render(collection_card._collection_shelf(c, {}, "running"))
     assert ">fetched</span>" in html and "/ 501.032" in html
     assert "min-width:3px" not in html, "nothing fetched: no sliver"
     con.execute("INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched) "
                 "VALUES('gutenberg','objects/cl010000/cl010000000/object.json',1,10)")
     con.commit()
-    web.invalidate_counts()
-    html = _render(web._collection_shelf(c, {}, "running"))
+    collection_card.invalidate_counts()
+    html = _render(collection_card._collection_shelf(c, {}, "running"))
     assert "min-width:3px" in html

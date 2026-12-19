@@ -334,7 +334,7 @@ def vram_of(pids: list[int]) -> int:
 
 def card_used_mib() -> int | None:
     try:
-        from app import gpu_memory
+        from app.engines import gpu_memory
         _total, used, _why = gpu_memory.read(PDEV)
         return None if used is None else used // MIB
     except Exception:  # noqa: BLE001
@@ -492,7 +492,7 @@ BOUND_FLOOR_S = 30.0
 def bounds(profile: dict, source: str) -> dict:
     """app/model_loads.json from a profile: per model the slowest cold start
     measured (this profile's, or the earlier first load from disk) and the
-    load bound app/model_load.py gives it."""
+    load bound app/engines/model_load.py gives it."""
     out: dict[str, Any] = {
         "source": source,
         "rule": (f"load_timeout_s = max({BOUND_FLOOR_S:g}, {BOUND_FACTOR:g} x cold_max_s), "

@@ -22,8 +22,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
 from app.plugins.base import DiscoverState, DocRef, ScanStopped
 
 

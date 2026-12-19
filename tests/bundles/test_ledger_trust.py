@@ -81,7 +81,7 @@ def test_rejection_is_recorded_without_a_bundle_id(con):
 
 
 def test_rejection_never_writes_to_documents_error(con, collection):
-    """worker._next_book filters `error IS NULL` for the rdf and fts stages
+    """worker_embed._next_book filters `error IS NULL` for the rdf and fts stages
     too, so an import failure recorded on the document would remove it from
     the ENTIRE pipeline, permanently. This is the regression guard."""
     con.execute(

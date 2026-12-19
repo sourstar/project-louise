@@ -17,9 +17,10 @@ import zipfile
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from app import db, discovery, plugin_io
-from app import collections as collections_mod
-from app.backend import GroupCache
+from app.store import db
+from app.engines import discovery, plugin_io
+from app.engines import collections as collections_mod
+from app.engines.backend import GroupCache
 from app.plugins.normattiva import source as normattiva_source
 from app.plugins.wikipedia import archive
 

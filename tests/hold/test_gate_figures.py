@@ -160,9 +160,9 @@ def test_the_text_gate_is_what_it_was():
 
 
 def test_the_client_puts_the_document_instruction_before_each_image():
-    """`_documents` is the one place a document is prefixed (app/embeddings.py):
+    """`_documents` is the one place a document is prefixed (app/engines/embeddings.py):
     a figure is a document, its input `"passage: "` + the image."""
-    from app import collections as collections_mod, embeddings
+    from app.engines import collections as collections_mod, embeddings
     recipe = collections_mod.EmbedRecipe(url="http://e", api="vega", model="m", dtype="f16",
                                          ctx=512, document_instruction="passage: ")
     png = describer.prepare(FIGURES[0], max_side=560).encoded

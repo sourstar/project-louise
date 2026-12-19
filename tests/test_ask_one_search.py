@@ -6,7 +6,9 @@ answer's [n] are the page's hits by construction."""
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, llm, query_service, web
+from app.surfaces import api, web
+from app.engines import llm
+from app.ask import query_service
 
 
 @pytest.fixture
@@ -69,7 +71,7 @@ def test_the_search_side_loads_a_snapshot_once_per_file():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "app"
-    files = [root / "web.py", root / "query_service.py", *sorted((root / "ask").glob("*.py"))]
+    files = [root / "surfaces" / "web.py", *sorted((root / "ask").glob("*.py"))]   # query_service is one of ask's
     uncached = [f"{f.name}:{i}" for f in files for i, line in enumerate(f.read_text().splitlines(), 1)
                 if re.search(r"\bcurrent_snapshot\(", line)]
     assert uncached == []

@@ -1,0 +1,440 @@
+# THE MANIFEST'S NAMED QUERIES — every statement on the `documents` table
+# that the code binds to a module-level name, what runs it and what its cost
+# follows (docs/notes/architecture-layout.md §5.7, stage 6b).
+#
+# NOTHING OF THE NODE READS THIS FILE: the tests do
+# (tests/test_manifest_queries.py), `python -m tools.sql_cost`, which prints
+# every row's counts, and `python -m tools.sched_report --queries`, which
+# TIMES on a real manifest every statement a round runs and reads with.
+#
+# THE RULE (CLAUDE.md): "A per-round cost scales with the work available,
+# never with the size of a list or the corpus", and "a plan check is not
+# enough". So each row is RUN, on eight manifests that differ only in how much
+# is already done, in error, or waiting for embedding, and the instructions SQLite ran
+# are counted (tools/sql_cost.py): the count is the same on any machine,
+# busy or not. What the count follows is the row's `cost`, and the test
+# fails on a row whose count says otherwise — in either direction.
+#
+# A ROW:
+#   sql     "module:NAME" — where the statement is, under app/. A module-level
+#           name bound to SQL on `documents` with no row here fails the test.
+#   runs    round    a stage, a maintainer or a keeper of the worker: paid
+#                    again and again, whether or not there is work
+#           pass     a verb or a check somebody starts: paid once, and a walk
+#                    of the corpus is its work
+#           page     a reader's or an operator's request
+#           nothing  kept as the record of what is not run; the test holds
+#                    that no code names it
+#           — said by reading the callers, not derived.
+#   cost    work     the count is the same whatever is done or in error
+#           window   the same, GIVEN the rowid window it is handed (`$lo`,
+#                    `$hi`): its caller walks, one window a call
+#           errors   the count grows with the documents in error or out of
+#                    retries waiting at its stage
+#           backlog  the count grows with the documents waiting for
+#                    embedding, more than it returns
+#           corpus   the count grows with the documents already done
+#   params  the statement's parameters; a `$word` is the family's value
+#           (tools/sql_cost.py `bound`), and the node's own where the node
+#           times the row (`python -m tools.sched_report --queries`)
+#   fill    the template's fields: a number is that many `?` — THE SIZE THE
+#           CODE SENDS, never under 50: "an `IN` list of 500 is not planned
+#           like one of 2" (scheduling.md, pitfall 20). `$uids` and `$rowids`
+#           in `params` are that many keys.
+#   plan    words of EXPLAIN QUERY PLAN this row may show, with `why`:
+#           "TEMP B-TREE", "LIST SUBQUERY", and "SCAN" for a walk of the
+#           documents by a row that does not say its cost is the corpus
+#
+# THE DEBT, as numbers that only go down (the test): the rows a round runs
+# whose cost is `errors`; the rows a round or a page runs whose cost is
+# `corpus`.
+
+# ── the round: the pipeline's selections (app/node/worker.py) ───────────────────
+[[query]]
+sql = "node.worker_shared:_RDF_PENDING"
+runs = "round"
+cost = "errors"
+params = ["$retries"]
+
+[[query]]
+sql = "node.worker_rdf:_RDF_BATCH_PEERS"
+runs = "round"
+cost = "errors"
+params = ["$retries", "$uid", "$limit"]
+
+[[query]]
+sql = "node.worker_shared:_RDF_AHEAD"
+runs = "round"
+cost = "errors"
+params = [0, "$retries", 0]
+
+[[query]]
+sql = "node.worker_shared:_FTS_FRESH"
+runs = "round"
+cost = "errors"
+params = ["$retries"]
+
+[[query]]
+sql = "node.worker_fts:_FTS_FRESH_PEERS"
+runs = "round"
+cost = "errors"
+params = ["$retries", "$uid", "$limit"]
+
+[[query]]
+sql = "node.worker_shared:_FTS_AHEAD"
+runs = "round"
+cost = "errors"
+params = [0, "$retries", 0]
+
+[[query]]
+sql = "node.worker_fts:_FTS_NEXT"
+runs = "round"
+cost = "errors"
+params = [0, 0, "$retries", "$limit"]
+
+[[query]]
+sql = "node.worker_fts:_FTS_RECHECK"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$rowids"]
+
+[[query]]
+sql = "node.worker_fts:_MARK_INDEXED"
+runs = "round"
+cost = "work"
+params = [1, 1, 3, 100, "$now", "$rowid", "$uid"]
+
+[[query]]
+sql = "node.worker_embed:_FTS_REINDEX_WINDOWED"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$retries", "$fts_v", "$entity_v"]
+
+[[query]]
+sql = "node.worker_fts:_FTS_REINDEX_PEERS"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$retries", "$fts_v", "$entity_v", "$uid", "$limit"]
+
+[[query]]
+sql = "node.worker:_FTS_REINDEX"
+runs = "nothing"
+cost = "corpus"
+params = ["$retries", "$fts_v", "$entity_v"]
+why = "the selection no index can answer (16.7–127.9 s a round, measured live): the windowed walk replaced it"
+
+[[query]]
+sql = "node.worker_fts:_FTS_BATCH_PEERS"
+runs = "pass"
+cost = "corpus"
+params = ["$retries", "$fts_v", "$entity_v", "$uid", "$limit"]
+why = "only a direct caller that did not come through the windowed selection (a test, a tool): the round takes the two split ones"
+
+# ── the round: the embed selections ────────────────────────────────────────
+[[query]]
+sql = "node.worker_embed:_QUEUE_ELIGIBLE"
+runs = "round"
+cost = "work"
+params = ["$retries", "$embed_v", "$limit"]
+plan = ["TEMP B-TREE"]
+why = "the sort is of the on-demand queue's own rows (a few hundred at most), by priority"
+
+[[query]]
+sql = "node.worker_embed:_QUEUE_CLEANUP"
+runs = "round"
+cost = "work"
+params = ["$retries"]
+
+[[query]]
+sql = "node.worker_embed:_EMBED_BACKLOG"
+runs = "round"
+cost = "errors"
+params = ["$retries", 64]
+
+[[query]]
+sql = "node.worker_embed:_FTS_BACKLOG"
+runs = "round"
+cost = "errors"
+params = ["$retries", 64]
+
+[[query]]
+sql = "node.worker_embed:_BACKFILL_SQL"
+runs = "round"
+cost = "errors"
+fill = { covered = "" }
+params = ["$retries", 0, "$limit"]
+
+[[query]]
+sql = "node.worker_embed:_BACKFILL_WINDOWED"
+runs = "round"
+cost = "window"
+fill = { covered = "" }
+params = ["$lo", "$hi", "$retries", "$limit"]
+
+[[query]]
+sql = "node.worker_embed:_REEMBED_WINDOWED"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$embed_v", "$retries", "$limit"]
+
+[[query]]
+sql = "node.worker:_REEMBED_SQL"
+runs = "nothing"
+cost = "corpus"
+params = ["$embed_v", "$retries", 0, "$limit"]
+why = "the selection that reads the corpus (57.8 s on pubmed): the windowed walk is what runs"
+
+[[query]]
+sql = "node.worker_embed:_RESIDUAL_SQL"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids", "$retries"]
+
+[[query]]
+sql = "engines.embed_select:_LENGTH_PENDING"
+runs = "round"
+cost = "errors"
+params = ["$retries"]
+
+[[query]]
+sql = "bundles.genesis:_CANDIDATES_PAGE_SQL"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi"]
+
+# ── the round: the maintainers and a read-through sister's marks ───────────
+[[query]]
+sql = "store.catalog:_WINDOW_SQL"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi"]
+
+[[query]]
+sql = "ask.work_kind:WINDOW_SQL"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", 1]
+
+[[query]]
+sql = "hold.text_index:_R_WALK"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$fts_v", "$entity_v", "$limit"]
+
+[[query]]
+sql = "hold.text_index:_R_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "hold.text_index:_W_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "hold.text_index:_COPY"
+runs = "round"
+cost = "work"
+params = [1, 1, 3, 100, "$now", "$rowid", "$uid", "$none", "$none", "$none", "$none", "$none"]
+
+# ── passes: a verb, a check, a repair ──────────────────────────────────────
+[[query]]
+sql = "store.embed_marks:UNHELD_WINDOW_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi"]
+
+[[query]]
+sql = "store.embed_marks:UNMARK_WINDOW_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi"]
+
+[[query]]
+sql = "store.embed_marks:_DROPPED_GONE"
+runs = "pass"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.embed_marks:_DROPPED_PART"
+runs = "pass"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "engines.vector_removal:_NOT_DONE"
+runs = "pass"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "hold.carry:SISTER_MARKS_SQL"
+runs = "pass"
+cost = "corpus"
+why = "a sister's reset of every embed mark: the walk is the pass's work"
+
+[[query]]
+sql = "hold.carry:RELAYERED_SQL"
+runs = "pass"
+cost = "corpus"
+why = "a relayered sister's reset of every text mark: the walk is the pass's work"
+
+[[query]]
+sql = "hold.change:_ANY_EMBEDDED"
+runs = "pass"
+cost = "work"
+
+[[query]]
+sql = "hold.change:_LANGS"
+runs = "pass"
+cost = "work"
+
+[[query]]
+sql = "hold.change:_NO_LANG"
+runs = "pass"
+cost = "work"
+
+[[query]]
+sql = "hold.change:_MARKED_OF"
+runs = "pass"
+cost = "work"
+params = ["$lang", 500]
+
+[[query]]
+sql = "hold.drift:ROWS_SQL"
+runs = "pass"
+cost = "work"
+fill = { "" = 900 }
+params = ["$uids"]
+
+[[query]]
+sql = "hold.drift:SERVED_COUNT_SQL"
+runs = "pass"
+cost = "corpus"
+why = "the drift check's count of what is served: once a check"
+
+[[query]]
+sql = "hold.update:EMBED_FIRST_SQL"
+runs = "pass"
+cost = "errors"
+params = [1, 1, 0]
+
+[[query]]
+sql = "hold.update:EMBED_LEFT_SQL"
+runs = "pass"
+cost = "errors"
+params = [1, 1, 0, 64]
+
+[[query]]
+sql = "pack.build:PLAN_PAGE_SQL"
+runs = "pass"
+cost = "work"
+params = [0, "$limit"]
+
+[[query]]
+sql = "pack.build:PLAN_WINDOW_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi"]
+
+[[query]]
+sql = "hold.build_check:CHUNKLESS_SQL"
+runs = "pass"
+cost = "corpus"
+why = "the build check's look for indexed documents with no chunk: once a check"
+
+[[query]]
+sql = "engines.wikipedia_coverage:HELD_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi", "$limit"]
+
+[[query]]
+sql = "engines.wikipedia_titles:SCAN_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi", "$limit"]
+
+[[query]]
+sql = "engines.wikipedia_titles:ROW_SQL"
+runs = "pass"
+cost = "work"
+fill = { "" = 500 }
+params = ["$rowids"]
+
+[[query]]
+sql = "engines.wikipedia_titles:UID_SQL"
+runs = "pass"
+cost = "work"
+fill = { "" = 500 }
+params = ["$uids"]
+
+# ── pages: a reader's or an operator's request ─────────────────────────────
+[[query]]
+sql = "surfaces.api:_LANGS_SQL"
+runs = "page"
+cost = "corpus"
+plan = ["TEMP B-TREE"]
+why = "the stats page's languages: a count of every document in scope, grouped; sorted by the count"
+
+[[query]]
+sql = "ask.pictures:PATH_OF_SQL"
+runs = "page"
+cost = "work"
+fill = { "" = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "ask.works:EDGES_OUT"
+runs = "page"
+cost = "work"
+fill = { us = 500, ts = 1 }
+params = ["$uids", "t"]
+
+[[query]]
+sql = "ask.works:EDGES_IN"
+runs = "page"
+cost = "work"
+fill = { us = 500, ts = 1 }
+params = ["$uids", "t"]
+
+[[query]]
+sql = "ask.reader:READER_ROW_SQL"
+runs = "page"
+cost = "work"
+params = ["$source", "$native"]
+
+[[query]]
+sql = "ask.reader:READER_ROW_INT_SQL"
+runs = "page"
+cost = "work"
+params = [5]
+
+[[query]]
+sql = "hold.text_index:_ANY_MARKED"
+runs = "page"
+cost = "work"
+params = [500]
+
+# ── an operator's verb: `louise dev reindex` (app/surfaces/louise.py) ───────────────
+[[query]]
+sql = "surfaces.louise:_REINDEX_ELIGIBLE"
+runs = "pass"
+cost = "work"
+fill = { marks = 900 }
+params = ["$uids"]
+
+[[query]]
+sql = "surfaces.louise:_REINDEX_QUEUE"
+runs = "pass"
+cost = "work"
+fill = { marks = 900 }
+params = ["$now", "$uids"]

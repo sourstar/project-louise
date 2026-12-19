@@ -12,7 +12,9 @@ import json
 
 import pytest
 
-from app import embeddings, louise, run_check
+from app.engines import embeddings, run_check
+from app.surfaces import louise
+from app.node import node_create
 from app.bundles import keys as node_keys
 from app.hold.codex import CodexError, canonical_json, digest
 from app.hold.embedder import StatedRun
@@ -30,14 +32,14 @@ def a_run(engine=None, weights=WEIGHTS) -> StatedRun:
 
 
 def _recipe(**kw):
-    from app.collections import EmbedRecipe
+    from app.engines.collections import EmbedRecipe
     return EmbedRecipe(url=URL, api="vega", model="vega-m", dtype="f16", ctx=512, dim=768, **kw)
 
 
 def test_the_runs_that_embedded_the_reference_are_the_recipes_engine(monkeypatch):
     run = a_run()
     monkeypatch.setattr(run_check, "describe_run", lambda recipe, rid, **kw: run)
-    louise.check_reference_runs(SPACE, _recipe(), {run.run_id})
+    node_create.check_reference_runs(SPACE, _recipe(), {run.run_id})
 
 
 @pytest.mark.parametrize("what,run", [
@@ -47,14 +49,14 @@ def test_the_runs_that_embedded_the_reference_are_the_recipes_engine(monkeypatch
 def test_another_engine_or_other_weights_are_refused(monkeypatch, what, run):
     monkeypatch.setattr(run_check, "describe_run", lambda recipe, rid, **kw: run)
     with pytest.raises(CodexError, match=f"{what} .*Nothing was created"):
-        louise.check_reference_runs(SPACE, _recipe(), {run.run_id})
+        node_create.check_reference_runs(SPACE, _recipe(), {run.run_id})
 
 
 def test_an_answer_that_stated_no_run_is_refused():
     with pytest.raises(CodexError, match="stated no run"):
-        louise.check_reference_runs(SPACE, _recipe(), {None})
+        node_create.check_reference_runs(SPACE, _recipe(), {None})
     with pytest.raises(CodexError, match="stated no run"):
-        louise.check_reference_runs(SPACE, _recipe(), set())
+        node_create.check_reference_runs(SPACE, _recipe(), set())
 
 
 def test_the_query_side_is_held_to_its_own_weights_on_the_document_sides_engine(monkeypatch):
@@ -62,9 +64,9 @@ def test_the_query_side_is_held_to_its_own_weights_on_the_document_sides_engine(
     side's."""
     run = a_run(weights=Q_WEIGHTS)
     monkeypatch.setattr(run_check, "describe_run", lambda recipe, rid, **kw: run)
-    louise.check_reference_runs(SPACE, _recipe(), {run.run_id}, query=True)
+    node_create.check_reference_runs(SPACE, _recipe(), {run.run_id}, query=True)
     with pytest.raises(CodexError, match="weights"):
-        louise.check_reference_runs(SPACE, _recipe(), {run.run_id})
+        node_create.check_reference_runs(SPACE, _recipe(), {run.run_id})
 
 
 def _create(tmp_path, monkeypatch, run):
@@ -80,7 +82,7 @@ def _create(tmp_path, monkeypatch, run):
                         lambda recipe, rid, **kw: run if rid == run.run_id else None)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
     r = recipe(space={**SPACE, "query": {"encoder": None, "instruction": None}})
-    return seen, lambda: louise.create_from(tmp_path, "gutenberg", r, platform_image=PLATFORM,
+    return seen, lambda: node_create.create_from(tmp_path, "gutenberg", r, platform_image=PLATFORM,
                                             encoder=URL, api="vega", embed_model="vega-m",
                                             name="checked")
 

@@ -5,7 +5,7 @@ operator, 2026-11-17: "a signal to wake up all the annotations relying on
 that collection's updates … once wikipedia has completed its one").
 
 ONE PLACE DECIDES. A round (`keep_round`, the worker's claim index keeper,
-app/worker.py) walks the held collections in Kahn's order (app/hold/
+app/node/worker.py) walks the held collections in Kahn's order (app/hold/
 cascade.py `Declarations.order`) and, for each annotations collection, asks:
 
   woken      a source it declares has PUBLISHED a snapshot newer than the one
@@ -137,7 +137,7 @@ def _publish_newest(root: Path, name: str, codex) -> None:
     """A source's newest signed snapshot has its published marker: a stat,
     and the backfill where it has none."""
     from . import collection as col
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     if codex is None or collections_mod.is_locked(name):
         return                              # a LOCKED source: nothing written for it (07 §7.8 `locked`)
     pub = cascade.listing(col.shard_dir_of(root, name)).newest_signed
@@ -296,7 +296,7 @@ def _one(root: Path, a: str, decl, *, now: datetime, failed: dict, log, run, sto
     from . import snapshot as sn
     from .annotations import CLAIMS_FILE, AnnotationsError, update_snapshot_id
     from . import refit
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     if refit.boot_refusal(root / a / "state"):
         return None                         # mid-refit: not run, as not served (app/hold/refit.py)
     if collections_mod.is_locked(a):
@@ -388,7 +388,7 @@ def _one(root: Path, a: str, decl, *, now: datetime, failed: dict, log, run, sto
         if f["annotations"]:
             up = cascade.woken(root, s)
             if up is not None and up.get("state") in cascade.PENDING:
-                from app import collections as collections_mod
+                from app.engines import collections as collections_mod
                 locked = (", and it is locked: nothing runs for it until it is unlocked"
                           if collections_mod.is_locked(s) else "")
                 waits.append(f"waits for {s}, whose own update is {up.get('state')}"

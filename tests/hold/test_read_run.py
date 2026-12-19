@@ -193,7 +193,7 @@ def test_a_corrupt_figure_is_named_by_show_and_the_rest_are_read(node, monkeypat
 def test_the_read_run_reads_each_picture_once_skipping_a_smaller_rendition(monkeypatch, tmp_path):
     from app.hold import seed
     from app.pack import records
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     shard = SimpleNamespace(slice="all", n=1, path="shards/all/00001.jsonl.zst")
     monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=[shard]))
     monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
@@ -315,7 +315,7 @@ def test_her_slices_are_counted_in_processes_and_offered_on_view_first_then_by_d
     """Counted part by part through `parallel.each_part_unordered`, a
     module-level task that resolves the plugin itself (Architecture's B3):
     one process here, so the fakes below reach it."""
-    from app import parallel
+    from app.engines import parallel
     from app.hold import seed
     from app.pack import records
     parts = [SimpleNamespace(slice="all", n=i, path=f"shards/all/{i:05d}.jsonl.zst") for i in (1, 2)]
@@ -364,8 +364,8 @@ def test_a_source_naming_no_slices_counts_each_object_once(monkeypatch, tmp_path
     "/photo=first" slice counted one)."""
     from app.hold import seed
     from app.pack import records
-    from app import parallel
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines import parallel
+    from app.engines.collections import PLUGIN_REGISTRY
     parts = [SimpleNamespace(slice="all", n=1, path="shards/all/00001.jsonl.zst")]
     recs = [_met_rec("lv:1", "822", "x", n=2), _met_rec("lv:2", "", "y", n=1)]
     monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=parts))
@@ -385,7 +385,7 @@ def test_a_source_naming_no_slices_counts_each_object_once(monkeypatch, tmp_path
 def test_her_slices_come_from_her_own_file_and_its_fault_raises(monkeypatch):
     """Architecture's B1: `collections.by_name` is the resolution; her own
     file's fault, or a load that fails, raises — never a guess."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     monkeypatch.setattr(collections_mod, "by_name", lambda name: SimpleNamespace(slices=["view=on"]))
     assert read_run.held_slices("met-described") == ("view=on",)
     monkeypatch.setattr(collections_mod, "by_name", lambda name: SimpleNamespace(slices="all"))

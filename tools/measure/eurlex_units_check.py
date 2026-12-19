@@ -216,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--list-flagged", default=None, metavar="FILE",
                    help="write every flagged unit, '<path>\\t<reason>[, <reason>…]' a line")
     a = p.parse_args(argv)
-    from app import parallel
+    from app.engines import parallel
     langs = set(a.lang.split(",")) if a.lang else None
     todo = units(Path(a.corpus), langs)[::max(1, a.every)]
     tasks = [(todo[i:i + a.chunk], a.examples) for i in range(0, len(todo), a.chunk)]

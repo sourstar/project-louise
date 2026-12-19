@@ -11,8 +11,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, spaces, stats, web
-from app.api import app
+from app.store import config, db, stats
+from app.engines import spaces
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 
 
 @pytest.fixture(autouse=True)
@@ -137,13 +140,13 @@ def test_etas_are_coarse_and_absent_when_unknown():
     """An ETA from a rolling sample is accurate to a factor, not a minute —
     and an unknowable one is NOTHING on the card, never a placeholder
     (the Stats page is gone; the Library bars carry these)."""
-    assert web._human_eta(None) is None
-    assert web._human_eta(0) is None
-    assert web._human_eta(45) == "~45s"
-    assert web._human_eta(600) == "~10min"
-    assert web._human_eta(3600 * 5) == "~5h"
-    assert web._human_eta(3600 * 24 * 10) == "~10d"
-    assert web._human_eta(3600 * 24 * 900).endswith("y")
+    assert collection_card._human_eta(None) is None
+    assert collection_card._human_eta(0) is None
+    assert collection_card._human_eta(45) == "~45s"
+    assert collection_card._human_eta(600) == "~10min"
+    assert collection_card._human_eta(3600 * 5) == "~5h"
+    assert collection_card._human_eta(3600 * 24 * 10) == "~10d"
+    assert collection_card._human_eta(3600 * 24 * 900).endswith("y")
 
 
 def test_number_grouping_uses_dots():
@@ -178,7 +181,7 @@ def test_unindexed_documents_are_reported_as_uncounted_not_as_zero(
     still to index. `documents.chunks` is written by the fts stage, so a
     document that has not reached it contributes an UNKNOWN amount of work,
     not zero — and zero reads as "nothing to do"."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
@@ -187,9 +190,9 @@ def test_unindexed_documents_are_reported_as_uncounted_not_as_zero(
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks) VALUES"
                 "('g:2','g','2','/x',1,1,1,0,40)")         # counted: 40 chunks
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     assert counts["chunks_pending"] == 40
     assert counts["docs_unindexed"] == 1
 
@@ -198,15 +201,15 @@ def test_blocked_documents_are_named_rather_than_silently_dropped(
         client, isolated_config):
     """genome-sacCer3 showed 0 chunks left with 3,459 chunks known: every
     document carried an error, and embed_ready requires error IS NULL."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks,error) VALUES"
                 "('g:3','g','3','/x',1,1,1,0,99,'embed: FileNotFoundError')")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     assert counts["chunks_pending"] == 0, "blocked work is not pending work"
     assert counts["blocked"] == 1, "but it must still be visible"
 
@@ -218,7 +221,7 @@ def test_counts_are_cached_per_manifest_not_per_name(isolated_config, tmp_path):
     """Two Collections can share a name and point at different files — the
     same trap fts.get_index() documents. A name-keyed cache would serve one
     collection's numbers for another."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     a = collections_mod.Collection(
         name="same", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "a.db",
@@ -227,53 +230,53 @@ def test_counts_are_cached_per_manifest_not_per_name(isolated_config, tmp_path):
         name="same", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "b.db",
         fts_dir=tmp_path / "fb", lance_dir=tmp_path / "lb")
-    assert web._counts_key(a) != web._counts_key(b)
+    assert collection_card._counts_key(a) != collection_card._counts_key(b)
 
     db.connect(a).execute("INSERT INTO documents(uid,source,native_id,path,"
                           "in_scope) VALUES('x','g','1','/p',1)")
     db.connect(b)
-    web.invalidate_counts()
-    assert web._document_counts(a)[0]["total"] == 1
-    assert web._document_counts(b)[0]["total"] == 0, "must not reuse a's entry"
+    collection_card.invalidate_counts()
+    assert collection_card._document_counts(a)[0]["total"] == 1
+    assert collection_card._document_counts(b)[0]["total"] == 0, "must not reuse a's entry"
 
 
 def test_a_cached_value_is_served_without_rescanning(isolated_config, monkeypatch):
     """The whole point: pubmed's scan is 12 seconds, and it must not run on
     every page load."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
     calls = []
-    real = web._document_counts_query
-    monkeypatch.setattr(web, "_document_counts_query",
+    real = collection_card._document_counts_query
+    monkeypatch.setattr(collection_card, "_document_counts_query",
                         lambda c: (calls.append(c.name), real(c))[1])
 
-    web._document_counts(col)
-    web._document_counts(col)
-    web._document_counts(col)
+    collection_card._document_counts(col)
+    collection_card._document_counts(col)
+    collection_card._document_counts(col)
     assert len(calls) == 1, "cold once, cached thereafter"
 
 
 def test_a_reset_invalidates_the_cache(client, isolated_config):
     """A reset is exactly when an operator wants to see change; a cached
     count from before their own click reads as a no-op."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,error,retries) VALUES('g:9','g','9','/x',1,1,'rdf: boom',9)")
-    web.invalidate_counts()
-    assert web._document_counts(col)[0]["blocked"] == 1
+    collection_card.invalidate_counts()
+    assert collection_card._document_counts(col)[0]["blocked"] == 1
 
     r = client.post(f"/admin/library/{col.name}/reset", json={"stage": "errors"})
     assert r.status_code == 200 and r.json()["background"], \
         "the full clear runs in the background: on pubmed it reads 40M rows"
     import time
     deadline = time.monotonic() + 10
-    while web._document_counts(col)[0]["blocked"] and time.monotonic() < deadline:
+    while collection_card._document_counts(col)[0]["blocked"] and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert web._document_counts(col)[0]["blocked"] == 0, "cache must not hide the reset"
+    assert collection_card._document_counts(col)[0]["blocked"] == 0, "cache must not hide the reset"
 
 
 def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
@@ -283,7 +286,9 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
     Recording in stage_embed alone left the Stats page permanently blank for
     exactly the encoders it exists to compare — found live: DNABERT-2 was at
     312% CPU with the page showing "—"."""
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
+    from app.node import worker_embed
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -298,7 +303,7 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
                     "rdf_done,fts_done,embed_done,chunks) "
                     f"VALUES('g:{i}','g','{i}','/x','en',1,1,1,0,3)")
 
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x" * 100, "tokens": 25}] * 3)
     def upsert(*a, counts=None, **k):
         # what the real write reports: three chunks through the encoder
@@ -307,7 +312,7 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
     monkeypatch.setattr(worker.embeddings, "upsert_book", upsert)
     stats.recorder().reset()
 
-    assert worker._embed_parallel(con, col, recipe) is True
+    assert worker_embed._embed_parallel(con, col, recipe) is True
     snapshot = stats.recorder().snapshot()
     assert col.name in snapshot, "parallel embeds must be measured"
     assert snapshot[col.name]["embed"]["totals"]["docs"] == 4
@@ -319,7 +324,9 @@ def test_a_parallel_batch_announces_itself(isolated_config, monkeypatch):
     """A document commits only when all its chunks are done, so a 200-chunk
     chromosome is ~16 minutes of silence. "Slow" and "stuck" are otherwise
     indistinguishable from the log."""
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
+    from app.node import worker_embed
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -330,11 +337,11 @@ def test_a_parallel_batch_announces_itself(isolated_config, monkeypatch):
     con.execute("INSERT INTO documents(uid,source,native_id,path,lang,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks) "
                 "VALUES('g:0','g','0','/x','en',1,1,1,0,200)")
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x", "tokens": 1}])
     monkeypatch.setattr(worker.embeddings, "upsert_book", lambda *a, **k: 200)
 
-    worker._embed_parallel(con, col, recipe)
+    worker_embed._embed_parallel(con, col, recipe)
     msgs = [r["message"] for r in
             con.execute("SELECT message FROM events WHERE stage='embed'")]
     assert any("200 chunks" in m for m in msgs), msgs
@@ -347,7 +354,7 @@ def test_documents_inside_the_encoder_are_not_reported_as_waiting(
     document commits only when all its chunks are done, so on a slow encoder
     several are in flight for many minutes — and calling those "awaiting"
     tells an operator nothing is happening."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     db.set_scope(con, {"embed_mode": "all"})
@@ -355,19 +362,19 @@ def test_documents_inside_the_encoder_are_not_reported_as_waiting(
         con.execute("INSERT INTO documents(uid,source,native_id,path,lang,in_scope,"
                     "rdf_done,fts_done,embed_done,chunks) "
                     f"VALUES('g:{i}','g','{i}','/x','en',1,1,1,0,200)")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
-    shelf = web._collection_shelf(col, {})
+    shelf = collection_card._collection_shelf(col, {})
     assert shelf["embed_ready"] == 17
     assert shelf["embed_in_flight"] == 0
     assert shelf["embed_waiting"] == 17
 
-    shelf = web._collection_shelf(col, {col.name: {"in_flight": 4}})
+    shelf = collection_card._collection_shelf(col, {col.name: {"in_flight": 4}})
     assert shelf["embed_in_flight"] == 4
     assert shelf["embed_waiting"] == 13, "in-flight documents are not waiting"
 
     # and it can never claim more are encoding than are pending
-    shelf = web._collection_shelf(col, {col.name: {"in_flight": 999}})
+    shelf = collection_card._collection_shelf(col, {col.name: {"in_flight": 999}})
     assert shelf["embed_in_flight"] == 17
     assert shelf["embed_waiting"] == 0
 
@@ -391,12 +398,13 @@ def test_telemetry_is_published_by_a_thread_the_work_cannot_block(
     """The main loop blocks inside _embed_parallel for the whole batch — a
     quarter of an hour on a CPU encoder. Publishing from there would make
     in-flight work visible only once it stopped being in flight."""
-    from app import worker
+    from app.node import worker_publish
+    from app.node import worker_shared
 
     stats.recorder().set_in_flight("gutenberg", 3)
-    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_publish, "STATS_PUBLISH_INTERVAL_S", 0.05)
 
-    t = threading.Thread(target=worker._stats_publisher, daemon=True)
+    t = threading.Thread(target=worker_publish._stats_publisher, daemon=True)
     t.start()
     deadline = time.time() + 5
     payload = None
@@ -405,9 +413,9 @@ def test_telemetry_is_published_by_a_thread_the_work_cannot_block(
         if payload:
             break
         time.sleep(0.05)
-    worker._stop.set()
+    worker_shared._stop.set()
     t.join(timeout=5)
-    worker._stop.clear()
+    worker_shared._stop.clear()
 
     assert payload, "the publisher must run without the main loop"
     assert payload["gutenberg"]["in_flight"] == 3

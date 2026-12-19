@@ -4,7 +4,7 @@ os.replace()s it into place on success.
 
 Why a staging path (P0.7 fix): `--inplace` writes directly to the destination,
 so a killed rsync used to leave a torn hybrid at the FINAL path, which
-app/discovery.py's mtime/size->hash gate would happily ingest as a complete
+app/engines/discovery.py's mtime/size->hash gate would happily ingest as a complete
 corpus file. HTTPS and FTP never had this hole because they use `.part` +
 os.replace. Parallelism and a stop event both make an interrupted rsync far
 likelier, so this closes it: `--partial --inplace` against the staging file

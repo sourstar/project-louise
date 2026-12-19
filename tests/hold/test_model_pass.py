@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
-from app import sched as sched_mod
+from app.engines import sched as sched_mod
 from app.hold import model_pass as mp
 
 
@@ -243,7 +243,7 @@ def test_a_turn_is_a_unit_of_a_collection_the_node_runs_registered_then_asked():
     """The round offered a producer while the node ran its collection; a
     pause or a command's lock since left the pass only at the next offer,
     and the retirement waited for nothing of the pass's thread: a reading
-    landed after the lock went (app/at_work.py `unit`, the worker's door)."""
+    landed after the lock went (app/store/at_work.py `unit`, the worker's door)."""
     from contextlib import contextmanager
     runs, at = {"a"}, []
 

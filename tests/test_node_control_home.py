@@ -6,7 +6,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from app import db, node_state
+from app.store import db, node_state
 
 
 def _manifest(path, rows):
@@ -52,18 +52,19 @@ def test_the_worker_s_samples_are_read_from_the_node_s_file(isolated_config):
         assert db.read_worker_stats(ro)[0] == {"gutenberg": {"in_flight": 2}}
     finally:
         ro.close()
-    from app import web
-    assert web._worker_stats() == {"gutenberg": {"in_flight": 2}}
+    from app.surfaces import web
+    from app.node import collection_card
+    assert collection_card._worker_stats() == {"gutenberg": {"in_flight": 2}}
 
 
 def test_a_model_pin_s_line_is_written_to_the_node_s_file_and_opens_no_manifest(isolated_config, monkeypatch):
     """The last writer of node lines that still went through the first
-    collection's manifest (app/model_pins.py `_publish`, until 2026-12-18:
+    collection's manifest (app/engines/model_pins.py `_publish`, until 2026-12-18:
     the pins, and through `node_event` the card's and the resident set's
     lines): it took that collection's write lock for a line about the node,
     and under a root whose first collection held nothing yet it MADE the
     manifest."""
-    from app import collections as collections_mod, model_pins
+    from app.engines import collections as collections_mod, model_pins
     opened: list = []
     real = db.connect
     monkeypatch.setattr(db, "connect", lambda *a, **k: (opened.append(a), real(*a, **k))[1])
@@ -82,7 +83,7 @@ def test_a_model_pin_s_line_is_written_to_the_node_s_file_and_opens_no_manifest(
 def test_the_pin_writer_s_thread_writes_the_node_s_file(isolated_config):
     """Through the queue, as the worker's pins say it (`_queued`)."""
     import time
-    from app import model_pins
+    from app.engines import model_pins
     model_pins._queued("info", "pin: one")
     deadline = time.time() + 5
     while model_pins._writer is not None and time.time() < deadline:

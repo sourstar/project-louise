@@ -12,7 +12,9 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from app import collections as collections_mod, db, query_service
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import query_service
 from app.ask import freshness, results
 from app.hold import records as hold_records
 from app.plugins.base import CanonicalDoc, DocRef, NoCurrentForm, RawDoc

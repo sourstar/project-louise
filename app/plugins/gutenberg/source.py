@@ -36,7 +36,7 @@ import zlib
 from pathlib import Path
 
 from .. import cursor
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
 from ..base import (CanonicalDoc, CorpusSource, DiscoverState, DocRef, Edge, Erasure,
                     Figure, Issue,
@@ -181,7 +181,7 @@ def skipped_epubs(book_dir: Path, book_id: int, read: Path) -> list[Path]:
 
 
 #: Every inconsistency in the origin this plugin's parse reports (06 §6.1,
-#: amended 2026-10-25; app/issues.py). The catalogue entry's three are
+#: amended 2026-10-25; app/store/issues.py). The catalogue entry's three are
 #: rdf.py's, and the worker's rdf stage checks those alone.
 ISSUES = {
     **rdf.ISSUES,
@@ -255,7 +255,7 @@ class GutenbergSource:
     source_id = "gutenberg"
     license_class = LicenseClass.GREEN
     #: the record fields stating its WORK's year, in order, for the historical
-    #: reader (app/reading.py; app/ask/works.py `EditionFacts`; architecture's
+    #: reader (app/ask/reading.py; app/ask/works.py `EditionFacts`; architecture's
     #: ruling, 2026-11-18): the first publication PG's marc520 summary
     #: states, then its authors' lifetime with the summary's century
     #: (operator: "Author's birth/death places the book in time pretty
@@ -278,7 +278,7 @@ class GutenbergSource:
     # Books are published finished. The catalogue grows; a text
     # already in it does not get edited.
     mutability = Mutability.IMMUTABLE
-    #: app/backend.py: a record is a book's directory, its files read where they lie
+    #: app/engines/backend.py: a record is a book's directory, its files read where they lie
     backend = (OriginForm("a book directory (epub, txt, rdf)", Template.MEMBER),)
     protocol_version = PROTOCOL_VERSION
     #: 4 since 2026-09-11: the reading rule became EPUB, then TXT, then RDF

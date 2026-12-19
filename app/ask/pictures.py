@@ -151,7 +151,7 @@ def attribution(plugin: Any, record: dict[str, Any] | None) -> dict[str, Any] | 
         return None
     said = of(record or {})
     if isinstance(said, dict) and said.get("link") is not None:
-        from app.ask_pdf import safe_url
+        from app.ask.ask_pdf import safe_url
         said = {**said, "link": safe_url(str(said["link"]))}
     return said
 
@@ -176,7 +176,7 @@ def attributions(collection: Any, plugin: Any, records: dict[str, dict[str, Any]
     at = getattr(plugin, "extra_at", None)
     if callable(at) and collection is not None:
         try:
-            from app import db
+            from app.store import db
             uids = sorted(records)
             # read-only: no schema script, no write lock on a manifest the
             # worker's writers contend for (db.read_only_connect)
@@ -221,7 +221,7 @@ def attributions_named(name: str | None, uids: list[str]) -> dict[str, dict[str,
     one hidden from the viewer (07 §7.8 `hidden`, as `ask_pdf._names`)."""
     if not name or not uids:
         return {}
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = next((c for c in collections_mod.seen(collections_mod.load_all()) if c.name == name), None)
     return attributions_of(c, uids) if c is not None else {}
 
@@ -337,7 +337,7 @@ def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | Non
     except Exception:   # noqa: BLE001 — no snapshot: the unpublished record below
         snap = None
     got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex)) if snap is not None else None
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask import unpublished
     if got:
         if not unpublished.withheld_in(got[0]):
@@ -379,7 +379,8 @@ def attach_lists(lists: list[dict[str, Any]], source_of: dict[int, Any], *, root
 
 def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] | None,
             name_of) -> None:
-    from app import collections as collections_mod, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     from app.ask import results as ask_results
     from app.hold import codex as cx, collection as col
     root = Path(root) if root is not None else ask_results._root()
@@ -446,5 +447,5 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
 
 
 def _plugin(c: Any) -> Any:
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     return PLUGIN_REGISTRY.get(getattr(c, "plugin", None) or "") if c is not None else None

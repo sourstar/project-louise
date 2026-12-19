@@ -238,8 +238,8 @@ def test_medcpt_unloaded_says_so(tmp_path):
 def test_the_platform_reads_localais_rerank_of_it_as_jina(tmp_path):
     """LocalAI's /v1/rerank answers the backend's results in Jina's shape
     (`core/http/endpoints/jina/rerank.go`), which `api = "jina"` reads."""
-    from app import retrieval
-    from app.collections import RerankRecipe
+    from app.ask import retrieval
+    from app.engines.collections import RerankRecipe
     s = _medcpt(tmp_path)
     s.LoadModel(load_call(_medcpt_dir(tmp_path), context_size=512, batch=4), None)
 
@@ -290,7 +290,7 @@ def test_dar_legal_it_loads_from_the_load_call(tmp_path):
 
 
 def test_dar_legal_it_embeds_one_text_as_sent_and_declares_it_pooled(tmp_path):
-    """Louise prepends the Codex's query instruction itself (app/embeddings.py
+    """Louise prepends the Codex's query instruction itself (app/engines/embeddings.py
     `_asked`); a prefix added here would be a query side no Codex names."""
     seen: list = []
     s = _dar(seen)
@@ -386,11 +386,11 @@ def test_a_prompt_that_is_not_a_request_is_refused_not_translated(tmp_path, prom
 
 
 def test_the_platforms_client_and_the_backend_agree_on_the_one_prompt(tmp_path, monkeypatch):
-    """app/translate.py, through LocalAI's
+    """app/engines/translate.py, through LocalAI's
     /v1/completions as it is at 58830f7 for a model with no template: the
     prompt reaches `Predict` as sent and the reply comes back as the text."""
-    from app import config
-    from app import translate as mt
+    from app.store import config
+    from app.engines import translate as mt
     seen: dict = {"batches": []}
     s = _loaded_madlad(tmp_path, seen, options=("device:cpu",))
     asked = []
@@ -995,7 +995,7 @@ def test_jina_v3_through_the_dispatcher(tmp_path):
 def test_the_cross_device_check_changes_only_the_model():
     """tools/cross_device_check.py: the collection's own encoder recipe with the
     document-side model swapped for its twin on another device — nothing else."""
-    from app.collections import EmbedRecipe
+    from app.engines.collections import EmbedRecipe
     from tools import cross_device_check as xdc
     r = EmbedRecipe(url="http://localai:8080", api="vega", model="vega-dar-legal-it",
                     dtype="f16", ctx=8192, dim=768)

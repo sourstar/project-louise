@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import embeddings, model_evict
+from app.engines import embeddings, model_evict
 from app.vega import tag as vtag
 
 RECIPE = SimpleNamespace(url="http://localai:8080", model="nemotron-figures", api="openai")

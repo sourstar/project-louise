@@ -263,7 +263,7 @@ def test_live_mode_revalidates_against_the_current_lists(pki, tmp_path):
 
 
 def test_the_commands_take_live_and_fetch_revocation():
-    from app import louise
+    from app.surfaces import louise
     p = louise.build_parser()
     assert p.parse_args(["hold", "check", "x", "--live", "D"]).live == "D"
     a = p.parse_args(["hold", "records", "check", "x", "--seal", "--live", "D"])

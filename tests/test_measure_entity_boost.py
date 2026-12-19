@@ -95,7 +95,7 @@ def test_the_restriction_is_the_records_tagged_with_any_or_all_of_the_identifier
 
 
 def test_the_arms_run_through_the_search_and_everything_is_restored(monkeypatch, capsys):
-    from app import query_service, retrieval
+    from app.ask import query_service, retrieval
     real_one = retrieval._search_one_collection
     seen = []
 

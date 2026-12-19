@@ -11,7 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db, louise, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import louise
+from app.node import worker
 from app.acquire import engine
 from app.acquire.specs import ACQUIRE_REGISTRY
 from app.hold import records_fetch
@@ -79,7 +82,7 @@ def test_the_worker_routes_a_hangup_to_its_stop(monkeypatch):
     monkeypatch.setattr(worker.collections_mod, "load_all", load_all)
     with pytest.raises(_Done):
         worker.run_forever()
-    # SIGUSR2 is the uncapped stack dump (app/stack_dump.py), not a stop
+    # SIGUSR2 is the uncapped stack dump (app/format/stack_dump.py), not a stop
     dump = installed.pop(getattr(worker.signal, "SIGUSR2", None), None)
     assert dump is not None or not hasattr(worker.signal, "SIGUSR2")
     assert installed == {s: worker._handle_sigterm for s in _SIGNALS}, installed
@@ -94,7 +97,7 @@ def test_the_worker_dumps_every_threads_stack_on_sigusr1_and_goes_on(monkeypatch
     import faulthandler
     import signal
 
-    from app import worker
+    from app.node import worker
 
     seen = {}
 

@@ -1,0 +1,268 @@
+# THE MOVES of the layout (docs/notes/architecture-layout.md §10), each made
+# by `python -m tools.layout_move <name>` and re-runnable: what a row names is
+# what the script is asked for, and its docstring says what it does with it.
+
+[[move]]
+name = "card"
+source = "app/web.py"
+target = "app/collection_card.py"
+roots = [
+    "_shelves", "_collection_shelf", "_annotations_shelf", "_genesis_state",
+    "_document_counts", "_document_counts_dated", "prewarm_counts", "document_counts_now",
+    "invalidate_counts", "_drop_fetch_ledger", "_drop_aggregates",
+    # what the worker measured, which the card shows: read by `card` itself, for a command as for the page
+    "_worker_stats",
+]
+stay = ["app", "TEMPLATES", "templates", "router"]
+doc = """WHAT A COLLECTION'S CARD SAYS (docs/notes/architecture-layout.md §5.5): the
+whole card from one place, for the command that prints it, the API that
+returns it and the page that renders it. It was assembled by the page itself
+(app/web.py), which nothing but the HTTP app imports, so no command printed
+that part from the same code.
+
+The stages are app/status.py's, as before; the fetch, the archive, the queue,
+the pictures and the descriptions are read here."""
+
+[[move]]
+name = "held-file"
+source = "app/louise.py"
+target = "app/hold/held_file.py"
+roots = ["_write_held_file", "model_keys", "check_api", "check_embed_mode"]
+stay = ["main", "build_parser", "_print", "_say_err", "_said", "_take_write_lock", "_take_lock",
+        "_graceful_stop", "Stopped", "_sub_command", "_defer", "_utc_now", "_default_root"]
+doc = """THE FILE THAT HOLDS A COLLECTION ON THIS NODE (07 §7.8): `collections/<name>.toml`,
+written when a collection is created or taken from a peer — its encoder's
+endpoint and model names, what the node spends on it, whether it shares it —
+and the checks of the words that file may say. Moved out of the command
+module (docs/notes/architecture-layout.md §7, stage 5): a fetch from a peer
+and a job of the worker write the same file and imported the command tree
+upward to do it."""
+
+[[move]]
+name = "create"
+source = "app/louise.py"
+target = "app/node_create.py"
+roots = ["create_from", "create_deposit", "preflight_create", "annotation_targets",
+         "_set_held_selection", "_check_slices"]
+stay = ["main", "build_parser", "_print", "_say_err", "_said", "_take_write_lock", "_take_lock",
+        "_graceful_stop", "Stopped", "_sub_command", "_defer"]
+doc = """CREATING A COLLECTION ON THIS NODE, as a command or a job of the worker runs
+it (07 §7.3 `hold collection create`, `new`; 02 §2.9 a deposit collection):
+the Codex made or read, its calibration reference where it has a space, the
+held file written, the selection of slices checked and set. The clock and
+the collections root are read HERE, above `app/hold/`: nothing under it
+reads either — every signed body takes its `time`, and every function its
+root, from a caller. Moved out of the command module
+(docs/notes/architecture-layout.md §7, stage 5): the worker's jobs imported
+the command tree upward to run these."""
+
+# ---- the worker's module, by what each part does (stage 6c). IN THIS ORDER: a row takes its roots and
+# what they use that is still in the worker, so a later row names an earlier one's module and never the
+# reverse. The loop, the pipeline, the producers, the collections' sync, the stop and the locks stay.
+
+[[move]]
+name = "worker-shared"
+source = "app/worker.py"
+target = "app/worker_shared.py"
+roots = [
+    "_stop", "_batch_log_ts", "_batch_since", "_batch_log", "_batch_key", "_fts_doc_chunks", "_fts_cpd_lock",
+    "fts_sizes", "_PREFETCH_OFFSETS", "_PREFETCH_INTERVAL_S", "_prefetch_last", "_RDF_AHEAD", "_FTS_AHEAD",
+    "_prefetch_ahead", "_committed", "_lead", "_deferred_row", "_reads_shared", "PIN_IDLE_S", "_pins",
+    "_pins_lock", "_release_idle_pins", "_RDF_PENDING", "_FTS_FRESH", "_REINDEX_WINDOW", "_REINDEX_WINDOW_MIN",
+    "_REINDEX_WINDOW_MAX", "_reindex_cursor", "_reindex_key", "_acquire_off_events", "_acquire_off_lock",
+    "_acquire_off_event", "_frozen_names", "_catch_up_owed", "_is_frozen", "_sync_frozen", "_lower_own_priority",
+    "_license_nagged", "_license_allows", "_AnyStop", "_recipe_or_none", "_paused", "_acquire_only", "_ParseHeld",
+    "_parse_held", "_scan_owed_lock", "_live_collections", "_live_lock", "_publish_collections",
+    "_live_collection", "_idle_local", "_idle", "_identity", "_sizing_names", "_remember_label", "_main_loop_live",
+    "_node_line", "_locks",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """WHAT THE WORKER'S RUNNERS SHARE (docs/notes/architecture-layout.md, stage 6c;
+scheduling.md §1): the stop every wait is woken by, the node's mode and the
+collections paused or frozen as each runner reads them, the licence gate
+(invariant 9), the collection locks the node holds and the collections it
+serves now, the pins on the encoder, the batch log, and the selections two
+stages read (rdf's pending and fts's fresh rows, the look-ahead's two
+statements, the reindex cursor). Each was the worker module's own top level,
+used by more than one of the modules its stages, keepers and publishers went
+to; nothing here starts a thread or imports one of them."""
+
+[[move]]
+name = "worker-deferrals"
+source = "app/worker.py"
+target = "app/worker_deferrals.py"
+roots = [
+    "DEFERRED", "WAITS_PLATFORM", "vector_store_contended", "manifest_contended", "endpoint_unavailable",
+    "endpoint_misconfigured", "_set_gate_state", "_pause_embedding", "_endpoint_answered", "_endpoint_pause_holds",
+    "endpoint_timed_out", "_timeout_blame", "_hold_busy", "platform_missing", "_say_origin_missing",
+    "_say_platform_missing", "resources_exhausted", "say_exhausted", "transient_failure", "run_not_validated",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """A DEFERRAL IS NOT A FAILURE (CLAUDE.md; scheduling.md §3): the classifiers
+that tell an encoder that is down, busy, timed out, misconfigured or out of
+memory, a locked manifest, a contended vector store, a missing platform file
+and a run not yet validated from an error of the DOCUMENT — and the pause of
+embedding on an endpoint, with what it says and when it is asked again. A
+step that ends in one of these writes no error to a document."""
+
+[[move]]
+name = "worker-rdf"
+source = "app/worker.py"
+target = "app/worker_rdf.py"
+roots = [
+    "stage_rdf",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE RDF STAGE (07 §7.6): a document parsed into its records and catalogue
+rows — one document, or a batch of peers through the parse pool."""
+
+[[move]]
+name = "worker-fts"
+source = "app/worker.py"
+target = "app/worker_fts.py"
+roots = [
+    "_fts_after_rdf", "drop_fts_ahead", "stage_fts",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE TEXT-INDEX STAGE (07 §7.6): a document's chunks into the text index —
+fresh documents and the reindex after a change of chunker — with its
+look-ahead (app/node/lookahead.py): the batches read and cut while the
+previous one is written."""
+
+[[move]]
+name = "worker-embed"
+source = "app/worker.py"
+target = "app/worker_embed.py"
+roots = [
+    "stage_embed", "reset_reindex_cursors", "_next_reindex", "reset_phase_memo", "_archive_yields",
+    "reset_backfill_cursors", "_next_book", "_next_embed", "_embed_candidates", "batch_rate", "_execute_stream",
+    "_embed_parallel", "_say_idle",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE EMBED STAGE (07 §7.6, scheduling.md §2): what is embedded next — the
+queue, the backfill by coverage, the re-embed after a change of space, the
+lead's walk — and the stream that embeds it: chunks prepared in the pool,
+answers checked against a validated run before any write (invariant 1),
+vectors and the manifest's marks committed together (invariant 2)."""
+
+[[move]]
+name = "worker-models"
+source = "app/worker.py"
+target = "app/worker_models.py"
+roots = [
+    "_sync_model_pass", "_apply_node_mode", "_start_mode_models", "_mode_models",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE MODELS A MODE OF USE KEEPS LOADED (invariant 10; `node mode`, 07 §7.8):
+the runner that brings the node to its mode's chat model and encoders, the
+model pass it starts for the collections that read, and what each says."""
+
+[[move]]
+name = "worker-acquire"
+source = "app/worker.py"
+target = "app/worker_acquire.py"
+roots = [
+    "_apply_fetch_change", "_apply_acquire_switch", "_acquire_worker", "_catch_up_unfrozen", "_say_frozen",
+    "_acquire", "_archive_worker", "_acquire_archive", "_vector_writes_allowed", "_drain_remote_archive",
+    "_finish_completed_acquires", "_retry_refused_fetches", "_ask_again", "_runs_again", "_rearm_paused_aborts",
+    "_drain_bundle_inbox",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """ACQUISITION AS THE WORKER RUNS IT (06, scheduling.md §1): a collection's
+fetch thread and its archive thread, the switches and the freeze that stop
+or re-arm them, the retries of a refused or paused fetch, a fetch asked
+again, and the drains of what a peer or a bundle brought — every byte
+through the transfer manager's budget (invariant 5), nothing before the
+licence is acknowledged (invariant 9). And A DISCOVERY, which is a fetch
+and then a scan of what it brought: the one asked for by another runner,
+and the scan alone that a collection which may not fetch still owes."""
+
+[[move]]
+name = "worker-scan"
+source = "app/worker.py"
+target = "app/worker_scan.py"
+roots = [
+    "_wait_for_slice_scope", "scan_running", "_start_scan", "_scan_worker", "_owe_read_scans",
+    "_request_owed_scans",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE SCAN OF A COLLECTION'S CORPUS as the worker asks for it: the scan
+thread and whether one runs, the scans owed after a pause or a change of
+mode asked again, and the wait of a pipeline for its slices' scope. A
+DISCOVERY is not here: it fetches before it scans, and is with the
+acquisition (app/worker_acquire.py)."""
+
+[[move]]
+name = "worker-maintain"
+source = "app/worker.py"
+target = "app/worker_maintain.py"
+roots = [
+    "_maintain_vector_index", "_maintain_catalog", "_maintain_work_kind", "_poke_claim_index",
+    "_claim_index_keeper", "_update_keeper", "_maintain_ask_indexes", "_index_maintainer", "_maintain_one",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """THE MAINTAINERS AND KEEPERS (scheduling.md §1): the index maintainer (the
+vector index, the catalogue, the work kinds, the ask indexes, the validity
+chain and the amendments), the claim-index keeper and the update keeper with
+its child's memory record."""
+
+[[move]]
+name = "worker-publish"
+source = "app/worker.py"
+target = "app/worker_publish.py"
+roots = [
+    "_log_shares", "_publisher", "_settle_runs_for_search", "_resident_keeper", "_gossip_beat", "_stats_publisher",
+]
+stay = [
+    "run_forever", "main", "_run_step", "_run_one_step", "_pipeline_worker", "_sync_collections",
+    "retire_collection", "_hold_locks", "_embed_producer", "_producer_step", "_execute_step", "STAGES",
+    "_job_runner", "_leave",
+]
+doc = """WHAT THE NODE PUBLISHES AND SETTLES BESIDE THE LOOP (scheduling.md §1): the
+publisher of snapshots, the statistics the pages read, the shares log, the
+gossip beat, the runs settled for search, the resident keeper, and the
+embedder released when nothing holds it."""
+
+# THE LAST ROW, and it stays the last: every module directly under app/ into
+# the package of its layer (tools/layout_modules.py; the table of what moved is
+# app/_moved.py). The rows above name their files as they were directly under
+# app/ — where `main` has them — and are resolved to where they went.
+[[move]]
+name = "packages"
+kind = "modules"

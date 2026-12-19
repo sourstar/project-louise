@@ -10,8 +10,10 @@ from dataclasses import replace
 
 import pytest
 
-from app import chunking, collections as collections_mod, config, embeddings
-from app import layers as layers_mod
+from app.format import chunking
+from app.engines import collections as collections_mod, embeddings
+from app.store import config
+from app.format import layers as layers_mod
 from app.hold import codex as cx, records as rec
 from app.hold.codex import Chunker, CodexError, Layer
 from tests.hold.conftest import PLATFORM, pubmed

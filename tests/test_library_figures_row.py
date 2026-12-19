@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from types import SimpleNamespace
 
-from app import web
+from app.surfaces import web
+from app.node import collection_card
 from app.hold import figure_embed as fe
 
 
@@ -59,17 +60,17 @@ def _codex(figures=None, line=1, weights="sha256:other"):
 
 
 def test_the_view_is_none_where_the_records_carry_no_figures_and_live_with_a_side(tmp_path, monkeypatch):
-    from app import figure_vectors as fv
+    from app.store import figure_vectors as fv
     from app.ask import results as ask_results
     monkeypatch.setattr(ask_results, "_root", lambda: tmp_path)
     monkeypatch.setattr(fv, "count", lambda c: 40)
-    assert web._figures_view(SimpleNamespace(name="wiki", codex=_codex())) is None
-    assert web._figures_view(SimpleNamespace(name="old")) is None
+    assert collection_card._figures_view(SimpleNamespace(name="wiki", codex=_codex())) is None
+    assert collection_card._figures_view(SimpleNamespace(name="old")) is None
     met = SimpleNamespace(name="met", codex=_codex(figures=object(), line=3))
-    v = web._figures_view(met)
+    v = collection_card._figures_view(met)
     assert (v["done"], v["target"], v["side"], v["why"]) == (40, None, True, None)
     fe.write_progress(tmp_path, "met", target=100, faulted=2, at=9.0)
-    v = web._figures_view(met)
+    v = collection_card._figures_view(met)
     assert (v["done"], v["target"], v["faulted"], v["counted_at"]) == (40, 100, 2, 9.0)
 
 
@@ -82,15 +83,15 @@ def test_every_collection_whose_records_carry_figures_has_the_row(tmp_path, monk
     monkeypatch.setattr(ask_results, "_root", lambda: tmp_path)
     nemo = default_space.SPACE["encoder"]["weights"]
     eurlex = SimpleNamespace(name="eurlex", codex=_codex(line=3, weights=nemo))
-    v = web._figures_view(eurlex)
+    v = collection_card._figures_view(eurlex)
     assert v["side"] is False and v["done"] == 0 and v["held"] is None
     assert "re-creation adds it" in v["why"]
     fe.write_held(tmp_path, "eurlex", plates=5421, snapshot_id="2026-12", at=7.0)
-    assert web._figures_view(eurlex)["held"] == 5421
-    html = _render(_card(figures=web._figures_view(eurlex)))
+    assert collection_card._figures_view(eurlex)["held"] == 5421
+    html = _render(_card(figures=collection_card._figures_view(eurlex)))
     assert "data-figures" in html and "5,421" in html.replace(".", ",") and "re-creation adds it" in html
     gutenberg = SimpleNamespace(name="gutenberg", codex=_codex(line=2))
-    v = web._figures_view(gutenberg)
+    v = collection_card._figures_view(gutenberg)
     assert "no image side" in v["why"] and default_space.NAME in v["why"]
     html = _render(_card(figures=v))
     assert "0 / not counted yet" in html and "counted by the next snapshot" in html
@@ -118,7 +119,7 @@ def test_every_snapshot_create_path_counts_its_images():
 def test_only_a_whole_pass_over_the_latest_snapshot_counts_the_target(monkeypatch):
     """München's review of 5f4677f3: `--shard all/00001` would have set the
     Met's target to that part's 15,030 against 186,775 held."""
-    from app import louise
+    from app.surfaces import louise
     latest = SimpleNamespace(snapshot_id="2026-12")
     older = SimpleNamespace(snapshot_id="2026-11")
     monkeypatch.setattr(louise, "_latest_snapshot", lambda root, name, sid=None: latest)
@@ -137,7 +138,7 @@ def test_only_a_whole_pass_over_the_latest_snapshot_counts_the_target(monkeypatc
 def test_the_pass_writes_the_target_only_behind_the_whole_pass_check():
     """The write in cmd_figures_embed is guarded by the check above."""
     import inspect
-    from app import louise
+    from app.surfaces import louise
     src = inspect.getsource(louise.cmd_figures_embed)
     guard = src.index("_figures_pass_is_whole(a, name, snapshot)")
     assert guard < src.index("fe.write_progress(")
@@ -148,7 +149,7 @@ def test_a_dry_run_without_a_figures_side_counts_the_images_held(tmp_path, monke
     """`hold figures embed --dry-run` on gutenberg or EUR-Lex today: nothing
     would embed, and the snapshot's images are counted for the card."""
     import pytest
-    from app import louise
+    from app.surfaces import louise
     from app.hold.codex import CodexError
     snap = SimpleNamespace(snapshot_id="2026-12", figures=(SimpleNamespace(figures=5),))
     monkeypatch.setattr(louise, "_latest_snapshot", lambda root, name, sid=None: snap)

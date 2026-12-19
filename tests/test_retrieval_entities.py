@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, refs, retrieval
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app import refs
+from app.ask import retrieval
 from app.refs import store as refs_store
 from tests.capture_degeneration_golden import QUERIES, _index_gutenberg, _index_pubmed
 
@@ -137,7 +140,7 @@ def test_a_reached_fact_names_the_link_everywhere_it_is_shown(tmp_path, monkeypa
     through". The real hgnc/clinvar-mini fixtures: BRCA2 is named, ClinVar
     55074 is reached through `variant_to_gene` — in the response, in the
     answer's [reference] block, and on the fact card."""
-    from app import web
+    from app.surfaces import web
     _sync_refs(tmp_path, monkeypatch)
     collection = _pubmed_collection(tmp_path)
     _index_pubmed(collection)

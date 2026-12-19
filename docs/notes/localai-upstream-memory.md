@@ -1,7 +1,7 @@
 # A proposal to LocalAI: real use, and room made before a load (draft, 2026-11-29)
 
 The operator, 2026-11-29: "I mean to propose it as an improvement" — Louise's card keeper
-(app/model_evict.py) offered upstream, for LocalAI's own watchdog. Below the line is the issue text,
+(app/engines/model_evict.py) offered upstream, for LocalAI's own watchdog. Below the line is the issue text,
 ready to paste into github.com/mudler/LocalAI. It was written against LocalAI dd5780aa (2026-11-20);
 re-read `pkg/model/watchdog.go` on master before posting.
 
@@ -54,5 +54,5 @@ We can send PRs for 1 and 2: 1 first, as the smallest.
 *Pros of upstreaming:* every client's load benefits (LocalAI's own page included), and our keeper
 could shrink to what only Louise knows (gates, modes, collection pins). *Cons:* the maintainers'
 review is not ours to schedule; until it lands we keep the keeper as it is; a header name and a
-setting are theirs to choose. See also app/model_evict.py's module docstring (THE STANDARD
+setting are theirs to choose. See also app/engines/model_evict.py's module docstring (THE STANDARD
 ALTERNATIVE), which names change 1 as the upstream route.

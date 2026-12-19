@@ -16,7 +16,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 
 RECIPE = collections_mod.RerankRecipe(url="http://reranker/v1/rerank", api="jina", model="")
 
@@ -157,7 +158,7 @@ def test_the_rerank_order_replaces_the_fused_one_or_fused_with_it_by_reciprocal_
     reranker as one more vote, fused with the fused order by RRF — a book
     the fusion ranks first and the reranker fifth is not pushed below four
     books ABOUT it that only the reranker prefers."""
-    from app import retrieval
+    from app.ask import retrieval
     scores = [0.30, 0.90, 0.85, 0.80, 0.75, 0.10]      # the work first in the fused order; four studies of it next
     assert retrieval._rerank_order(scores, fuse=False) == [1, 2, 3, 4, 0, 5]
     fused = retrieval._rerank_order(scores, fuse=True)

@@ -5,7 +5,8 @@ own thread, in the worker's process, whatever its parse holds — EUR-Lex's
 236-chunk act 18 s before the kill. Now one whose declared peak reaches
 IN_PROCESS_PEAK_BYTES is cut by the pool (`parallel.chunks_for_rows`), and
 deferred, never cut here, when the pool has no room for it."""
-from app import embeddings, parallel, worker
+from app.engines import embeddings, parallel
+from app.node import worker_embed
 from tests.test_embed_producers import RECIPE, _collection, _feed_once
 
 
@@ -21,14 +22,14 @@ def _heavy_one(tmp_path, monkeypatch, answer):
     monkeypatch.setattr(parallel, "learn_parse_sizes", lambda collection, rows: 0)
     here: list[str] = []
     pooled: list[list[str]] = []
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
 
     def chunks_for_rows(collection, rows_, **_kw):
         pooled.append([r["uid"] for r in rows_])
         return [answer] * len(rows_)
     monkeypatch.setattr(parallel, "chunks_for_rows", chunks_for_rows)
     monkeypatch.setattr(embeddings, "upsert_book", lambda *a, **k: 1)
-    worker._embed_parallel(con, c, RECIPE, slots=2)
+    worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     return con, heavy_uid, here, pooled
 
 
@@ -54,8 +55,8 @@ def test_a_plugin_that_declares_no_peak_cuts_its_long_documents_here_as_before(t
     con.execute("UPDATE documents SET size = 50000000")
     con.commit()
     here: list[str] = []
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
     monkeypatch.setattr(parallel, "chunks_for_rows", lambda *a: (_ for _ in ()).throw(AssertionError("pooled")))
     monkeypatch.setattr(embeddings, "upsert_book", lambda *a, **k: 1)
-    worker._embed_parallel(con, c, RECIPE, slots=2)
+    worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert len(here) == 3

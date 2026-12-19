@@ -14,8 +14,10 @@ import tomllib
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, spaces, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config
+from app.surfaces import web
+from app.surfaces.api import app
 
 
 @pytest.fixture

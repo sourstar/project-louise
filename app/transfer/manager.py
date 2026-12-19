@@ -33,14 +33,14 @@ from .bucket import DEFAULT_BURST_SECONDS, Priority, TokenBucket
 from .clock import Clock, RealClock
 
 if TYPE_CHECKING:                       # pragma: no cover
-    from .. import platform_config
+    from ..store import platform_config
 
 
 def _load_platform():
-    """Imported lazily: app.platform_config depends on transfer.schedule, so a
+    """Imported lazily: app.store.platform_config depends on transfer.schedule, so a
     module-level import here would close a cycle
     (platform_config -> transfer/__init__ -> manager -> platform_config)."""
-    from .. import platform_config as pc
+    from ..store import platform_config as pc
     return pc.load()
 
 _EWMA_ALPHA = 0.3            # weight on the newest observation
@@ -88,7 +88,7 @@ class TransferManager:
         self._platform = platform if platform is not None else _load_platform()
         bw = self._platform.bandwidth
         self._override_bps: float | None = None      # Tier-3, ephemeral
-        #: the budget of the node's mode (app/node_mode.py), where it sets
+        #: the budget of the node's mode (app/store/node_mode.py), where it sets
         #: one: it stands in `[budget] down_max` / `up_max`'s place
         self._mode_down: int | None = None
         self._mode_up: int | None = None
@@ -534,7 +534,7 @@ _mode_followed = -1e9
 
 def _follow_mode(manager: TransferManager) -> None:
     """The network budget of the node's MODE OF USE (embed or chat,
-    app/node_mode.py), re-read at most every MODE_FOLLOW_S: every process
+    app/store/node_mode.py), re-read at most every MODE_FOLLOW_S: every process
     that moves bytes draws from the mode's budget — the web and an operator
     pass in its own container as well as the worker, whose round applies it
     itself. Never raises: a store or a file that cannot be read leaves the
@@ -545,7 +545,7 @@ def _follow_mode(manager: TransferManager) -> None:
         return
     _mode_followed = now
     try:
-        from .. import node_mode
+        from ..store import node_mode
         node_mode.apply_budget(manager)
     except Exception:   # noqa: BLE001 — bytes still move under the budget in force
         pass

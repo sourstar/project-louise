@@ -39,12 +39,13 @@ def of(root: Path, name: str) -> dict[str, str]:
     """{an id the collection held as `name` had: how that is known}, its own
     id of today left out by the caller (a refit back to an earlier Codex sets
     aside the id it returns to)."""
+    from app.store import collection_files as cf
     from . import collection as col
     from . import pin_run, recreate, refit
     root = Path(root)
     out: dict[str, str] = {}
     for base, rel in ((col.shard_dir_of(root, name) / refit.ASIDE, f"shard/{refit.ASIDE}"),
-                      (root / name / "state" / refit.ASIDE, f"state/{refit.ASIDE}")):
+                      (cf.at(root / name, f"state/{refit.ASIDE}"), f"state/{refit.ASIDE}")):
         try:
             folders = sorted(p.name for p in base.iterdir() if p.is_dir())
         except OSError:
@@ -53,10 +54,10 @@ def of(root: Path, name: str) -> dict[str, str]:
             m = _HEX.fullmatch(folder)
             if m:
                 out.setdefault(f"sha256:{m.group(1)}", f"a refit set it aside ({name}/{rel}/{folder})")
-    pin = _json(root / name / "state" / pin_run.MARKER)
+    pin = _json(cf.at(root / name, f"state/{pin_run.MARKER}"))
     if pin.get("step") == "done" and isinstance(pin.get("from"), str) and pin["from"]:
         out.setdefault(pin["from"], f"a pinned run replaced it ({name}/state/{pin_run.MARKER})")
-    was = recreate.predecessor_of(root / name / "state")
+    was = recreate.predecessor_of(cf.at(root / name, f"state/{recreate.PREDECESSOR_FILE}").parent)
     if was:
         out.setdefault(was, f"{name} re-creates it ({name}/state/{recreate.PREDECESSOR_FILE})")
     return out

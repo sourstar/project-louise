@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app import worker
+from app.node import worker
+from app.node import worker_shared
 
 ROOT = Path(__file__).resolve().parents[1]
 #: what is left between the deadline and Docker's SIGKILL: the stack dump,
@@ -37,7 +38,7 @@ def _seconds(v: str) -> float:
 def test_the_deadline_lands_inside_every_workers_grace(path):
     services = yaml.safe_load((ROOT / path).read_text())["services"]
     workers = {n: s for n, s in services.items()
-               if "app.worker_guard" in " ".join(map(str, s.get("command") or []))}
+               if "-m app.worker_guard" in " ".join(map(str, s.get("command") or []))}
     assert workers, f"no worker service in {path}"
     for name, svc in workers.items():
         grace = _seconds(svc.get("stop_grace_period", "10s"))
@@ -46,7 +47,7 @@ def test_the_deadline_lands_inside_every_workers_grace(path):
 
 def test_the_deadline_leaves_with_the_workers_code_and_says_what_runs(monkeypatch, capsys):
     stop, left = threading.Event(), []
-    monkeypatch.setattr(worker, "_stop", stop)
+    monkeypatch.setattr(worker_shared, "_stop", stop)
     monkeypatch.setattr(worker, "_stop_at", [])
     monkeypatch.setattr(worker, "_stop_requested", threading.Event())
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
@@ -74,7 +75,7 @@ def test_a_stop_asked_by_node_stop_leaves_with_0(monkeypatch):
     stop, left = threading.Event(), []
     requested = threading.Event()
     requested.set()
-    monkeypatch.setattr(worker, "_stop", stop)
+    monkeypatch.setattr(worker_shared, "_stop", stop)
     monkeypatch.setattr(worker, "_stop_at", [])
     monkeypatch.setattr(worker, "_stop_requested", requested)
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
@@ -84,7 +85,7 @@ def test_a_stop_asked_by_node_stop_leaves_with_0(monkeypatch):
 
 
 def test_the_first_signal_dates_the_stop(monkeypatch):
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     at: list[float] = []
     monkeypatch.setattr(worker, "_stop_at", at)
     worker._handle_sigterm(None, None)

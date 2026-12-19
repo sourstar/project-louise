@@ -8,7 +8,9 @@ asserted byte-identical to the pre-refactor golden snapshot.
 import json
 from pathlib import Path
 
-from app import chunking, collections as collections_mod, config, db, discovery, fts
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db, fts
 
 GOLDEN = json.loads(
     (Path(__file__).parent / "fixtures" / "gutenberg-mini" / "golden.json").read_text())

@@ -25,10 +25,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, louise, node_state, slice_scope, spaces, web
+from app.engines import collections as collections_mod, slice_scope, spaces
+from app.store import config, db, node_state
+from app.surfaces import louise, web
+from app.node import collection_card
 from app.acquire.spec import Filter
 from app.acquire.specs import ACQUIRE_REGISTRY
-from app.api import app
+from app.surfaces.api import app
 
 #: a document's family, as the pack's codes would give it
 FAMILY = {1: "person", 2: "work", 3: "taxon", 4: "person", 5: "internal", 6: "work", 7: "taxon"}
@@ -73,7 +76,7 @@ def _worker_embeds(tmp_path, c) -> set[str]:
 ])
 def test_the_card_line_is_what_the_worker_embeds(isolated_config, tmp_path, slices, embed, line, worker):
     c = _wd(tmp_path, slices, embed)
-    view = web._embed_slices_view(c)
+    view = collection_card._embed_slices_view(c)
     assert view["line"] == line
     assert _worker_embeds(tmp_path, c) == worker
     # every family the fixture has documents of: the card's check is the worker's
@@ -83,11 +86,11 @@ def test_the_card_line_is_what_the_worker_embeds(isolated_config, tmp_path, slic
 
 
 def test_one_slice_held_or_none_listed_offers_nothing():
-    assert web._embed_slices_view(SimpleNamespace(name="w", plugin="wikidata", profile=None,
+    assert collection_card._embed_slices_view(SimpleNamespace(name="w", plugin="wikidata", profile=None,
                                                   slices=("family=person",), embed_slices=None,
                                                   embed_select=None)) is None
     # PubMed's years are not delivered apart: "all" of them cannot be listed
-    assert web._embed_slices_view(SimpleNamespace(name="p", plugin="pubmed", profile=None, slices="all",
+    assert collection_card._embed_slices_view(SimpleNamespace(name="p", plugin="pubmed", profile=None, slices="all",
                                                   embed_slices=None, embed_select=None)) is None
 
 
@@ -97,12 +100,12 @@ def test_under_smart_the_line_says_how_the_two_combine():
     ns = SimpleNamespace(name="wikipedia", plugin="wikipedia", profile=None,
                          slices=("lang=en", "lang=it", "lang=de"),
                          embed_slices=("lang=en", "lang=it/pages=3M"), embed_select=None)
-    view = web._embed_slices_view(ns)
+    view = collection_card._embed_slices_view(ns)
     assert view["smart"] is True and view["embedded"] == ["lang=en"]
     assert view["line"] == "Embedded: 1 of 3 languages: en — within them, the smart choice of “Embed which”"
     # without smart the part is embedded where it is, and said
     ns.embed_select = "all"
-    view = web._embed_slices_view(ns)
+    view = collection_card._embed_slices_view(ns)
     assert view["line"] == "Embedded: 1 of 3 languages: en; and part of it"
     assert slice_scope.embed_view(ns)["part"] == {"lang=it": ["lang=it/pages=3M"]}
 
@@ -111,10 +114,10 @@ def test_the_grow_dialogs_header_says_what_a_check_means():
     def ns(plugin, slices):
         return SimpleNamespace(name=plugin, plugin=plugin, profile=None, slices=slices,
                                embed_slices=None, embed_select=None)
-    wp = web._grow_view(ns("wikipedia", ("lang=en", "lang=it")))
+    wp = collection_card._grow_view(ns("wikipedia", ("lang=en", "lang=it")))
     assert wp["tag"] == "download + embed (per Embed which)" and wp["one_archive"] is False
-    assert web._grow_view(ns("embedded", ("lang=en",)))["tag"] == "download + embed"
-    wd = web._grow_view(ns("wikidata", "all"))
+    assert collection_card._grow_view(ns("embedded", ("lang=en",)))["tag"] == "download + embed"
+    wd = collection_card._grow_view(ns("wikidata", "all"))
     assert wd["one_archive"] is True and (wd["held"], wd["total"], wd["nouns"]) == (14, 14, "families")
 
 

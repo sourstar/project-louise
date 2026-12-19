@@ -11,7 +11,9 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import auth, collections as collections_mod, config, query_service, users, viewing
+from app.ask import auth, query_service, users, viewing
+from app.engines import collections as collections_mod
+from app.store import config
 from tests.test_collection_hide import node  # noqa: F401  (the fixture: gutenberg and secret)
 
 BEA = auth.Viewer("bea", "user")
@@ -51,7 +53,7 @@ def test_a_collection_hidden_for_one_reader_is_hidden_for_that_reader_alone(node
     users.add("carlo")
     secret = collections_mod.by_name("secret")
     collections_mod.load_all()      # secret is hidden for all in the fixture: show it to readers first
-    collection_file = __import__("app.collection_file", fromlist=["set_values"])
+    collection_file = __import__("app.engines.collection_file", fromlist=["set_values"])
     collection_file.set_values("secret", {"hidden": "false"})
     gut = collections_mod.by_name("gutenberg")
     users.set_profile("bea", hide_collections=[gut.codex.collection_id])
@@ -115,7 +117,7 @@ def client(isolated_config, monkeypatch):
     _patch_hash(monkeypatch)
     _patch_health_pings(monkeypatch)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
-    with TestClient(__import__("app.api", fromlist=["app"]).app) as c:
+    with TestClient(__import__("app.surfaces.api", fromlist=["app"]).app) as c:
         yield c
 
 

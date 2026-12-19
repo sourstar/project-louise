@@ -353,7 +353,7 @@ def _star_delta(ctx, deltas, out: Path, log=print) -> dict:
 def children_here(monkeypatch):
     """`derive_from_delta`'s children run in this process (a spawned child
     would not see the test's method), with the test's clock and key."""
-    from app import parallel
+    from app.engines import parallel
     from app.hold import annotation_methods as am
     monkeypatch.setattr(parallel, "watch_parent", lambda: None)
     monkeypatch.setattr(am, "_stop_outside_last_writes", lambda: None)

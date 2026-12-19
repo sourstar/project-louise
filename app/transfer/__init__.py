@@ -10,7 +10,7 @@ Public surface is re-exported here; the modules underneath are:
   pool.py      the acquisition worker pool
 
 SCOPE BOUNDARY, stated once so a literal reading of invariant 5 does not
-mislead: app/embeddings.py and app/llm.py move bytes over HTTP without
+mislead: app/engines/embeddings.py and app/engines/llm.py move bytes over HTTP without
 drawing from this budget. They are LAN calls to a model runtime (§5.2 is about
 the WAN link that downloading, delta sync and seeding compete for), and
 throttling them would throttle interactive query latency against hardware that

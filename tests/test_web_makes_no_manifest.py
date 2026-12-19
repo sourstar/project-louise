@@ -6,7 +6,7 @@ manifest from the web. It held that manifest open when her carry came to
 replace it (refused after 34 minutes of seeding), and the worker, whose guard
 leaves alone a paused collection with NO manifest, joined her a second later.
 
-`db.never_make_manifests()` (called by app/web_main.py) makes `connect` raise
+`db.never_make_manifests()` (called by app/surfaces/web_main.py) makes `connect` raise
 `db.NoManifest` for a collection with none, before any directory is made; the
 pages render, she is named as being made, searches leave her out and say so."""
 from __future__ import annotations
@@ -16,7 +16,9 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, db, query_service
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import query_service
 from tests.test_unreadable_manifest_pages import ADMIN, _sweep
 from tests.test_web_pages import _patch_hash, _patch_health_pings
 
@@ -35,7 +37,7 @@ def _nothing_of_hers(c) -> bool:
 
 
 def _web_node(monkeypatch, tmp_path, *, first: bool):
-    from app import config
+    from app.store import config
     _patch_hash(monkeypatch)
     _patch_health_pings(monkeypatch)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
@@ -69,9 +71,11 @@ def test_a_process_that_makes_no_manifest_raises_and_makes_nothing(isolated_conf
 
 
 def test_the_web_s_entry_point_makes_no_manifest(monkeypatch):
-    """Set by app/web_main.py, not at import: a test process makes them."""
+    """Set by app/surfaces/web_main.py, not at import: a test process makes them."""
     import uvicorn
-    from app import log_file, viewing, web_main
+    from app.store import log_file
+    from app.ask import viewing
+    from app.surfaces import web_main
     assert db._MAKES_MANIFESTS, "a process that imported the app still makes manifests"
     monkeypatch.setattr(db, "_MAKES_MANIFESTS", True)
     monkeypatch.setattr(log_file, "tee_std", lambda name: None)
@@ -92,7 +96,7 @@ def test_a_collection_being_made_takes_no_page_down_and_gets_no_manifest(isolate
     """Every GET page and fragment renders (or answers 409 and why) while she
     has no manifest — sorted first, she is `default_collection()` — and none is
     made for her; the Library names her as being made."""
-    from app.api import app
+    from app.surfaces.api import app
     _real, her = _web_node(monkeypatch, tmp_path, first=first)
     with TestClient(app, raise_server_exceptions=False) as client:
         assert not _sweep(client)
@@ -124,7 +128,7 @@ def test_a_search_leaves_her_out_and_says_why(isolated_config, monkeypatch, tmp_
 def test_a_route_that_writes_to_her_answers_409_never_500(isolated_config, monkeypatch, tmp_path):
     """A button pressed on her (the Library's Rescan): 409 and why, never a
     500, and nothing made; a resume's best-effort event line is left out."""
-    from app.api import app
+    from app.surfaces.api import app
     _real, her = _web_node(monkeypatch, tmp_path, first=False)
     monkeypatch.setattr(collections_mod, "by_name", lambda n: her if n == her.name else None)
     with TestClient(app, raise_server_exceptions=False) as client:

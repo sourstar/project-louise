@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
+from app.node import node_create
 from app.acquire import completion
 from app.hold import origin_run
 from tests.hold import wikidata_runs as wr
@@ -143,20 +144,20 @@ def test_c_an_origin_away_is_a_deferral(tmp_path):
 def test_the_run_taken_is_said_on_stderr_and_to_the_library(tmp_path, capsys):
     _run_in(tmp_path / "w" / "origin", ROOT_RUN)
     heard = []
-    assert louise._run_for(tmp_path, "wikidata", None, None, "w", say=heard.append) == ROOT_RUN
+    assert node_create._run_for(tmp_path, "wikidata", None, None, "w", say=heard.append) == ROOT_RUN
     assert heard and heard[0].startswith(f"run: {ROOT_RUN} — the run the corpus holds")
     assert heard[0] in capsys.readouterr().err
-    assert louise._run_for(tmp_path, "wikidata", None, "20261101", "w", say=heard.append) == "20261101"
+    assert node_create._run_for(tmp_path, "wikidata", None, "20261101", "w", say=heard.append) == "20261101"
     assert len(heard) == 1, "--run is the operator's: nothing determined, nothing said"
 
 
 def test_the_librarys_create_carries_the_notice(monkeypatch):
-    from app import jobs
+    from app.node import jobs
 
     def create_from(root, plugin, recipe, *, say=None, **k):
         say("run: 20261012 — the run the corpus holds")
         return type("C", (), {"collection_id": "sha256:" + "aa" * 32})(), Path("/x/w.toml")
-    monkeypatch.setattr(louise, "create_from", create_from)
+    monkeypatch.setattr(node_create, "create_from", create_from)
     out = jobs._create({"recipe": {}, "plugin": "wikidata", "name": "w"})
     assert out["notice"] == "run: 20261012 — the run the corpus holds"
 

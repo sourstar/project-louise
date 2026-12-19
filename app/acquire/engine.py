@@ -2,7 +2,7 @@
 drives resumable, checksum-verified downloads through a pluggable transport.
 See docs/notes/architecture-v2.md §5.1.
 
-fetch() populates collection.corpus_dir; app/discovery.py and every
+fetch() populates collection.corpus_dir; app/engines/discovery.py and every
 CorpusSource stay completely untouched — once files land on disk, the
 existing mtime/size -> hash gate does what it already does. Keeping fetch,
 discover, and `documents` as three separable layers avoids re-opening the
@@ -25,9 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import backoff as _backoff_defaults
-from .. import config
-from .. import db
-from .. import stats
+from ..store import config
+from ..store import db
+from ..store import stats
 from ..plugins.base import LicenseClass
 from ..rage import ask_again
 from ..rage import degraded as rage_degraded
@@ -112,18 +112,18 @@ def _apply_filters(files: list[RemoteFile], spec_filters: tuple[str, ...],
 
 
 def _license_state(spec: AcquisitionSpec, collection) -> str:
-    """THE resolution (app/licensing.py), for the spec this pass fetches by.
+    """THE resolution (app/engines/licensing.py), for the spec this pass fetches by.
     This was a private copy of the check — CLAUDE.md invariant 9: "never
     re-implement the check" — that agreed with licensing only as long as
     nobody changed one of them (audit, 2026-09-13)."""
-    from .. import licensing
+    from ..engines import licensing
     return licensing.state_for(collection, spec)
 
 
 def _require_license_ack(spec: AcquisitionSpec, collection) -> None:
     """Raised before any listing or transport call — CLAUDE.md invariant 9:
     "before the first byte moves"."""
-    from .. import licensing
+    from ..engines import licensing
     licensing.require_ack(collection, spec=spec, use="any byte moves from the origin")
 
 
@@ -177,7 +177,7 @@ def _stop_check(stop, what: str) -> None:
 class ListingDeferred(TransportError):
     """A PASS'S LISTING THE ORIGIN REFUSED, or one asked while the endpoint
     cools down after refusing us: the pass is DEFERRED (deferral is not
-    failure), asked again in `retry_in` seconds (app/worker.py arms it).
+    failure), asked again in `retry_in` seconds (app/node/worker.py arms it).
     München, 2026-12-04 22:00Z: the Met's trial ended on a 403, the restarted
     pass asked the listing five seconds later inside the endpoint's cool-down,
     met Imperva's block page, and was logged "failed" with nothing to ask it
@@ -684,7 +684,7 @@ class _FileResult:
     adopted: bool = False          # already on disk: verified, recorded, not downloaded
     # What this file actually COST: bytes that crossed the network (a resumed
     # file moves less than its size) and the seconds they took. Fed to
-    # app/stats.py so the Stats page reports a measured rate instead of the
+    # app/store/stats.py so the Stats page reports a measured rate instead of the
     # planner's assumed constant.
     moved: int = 0
     seconds: float = 0.0
@@ -1212,7 +1212,7 @@ _trial_passes: dict[str, threading.Event] = {}
 _trial_passes_lock = threading.Lock()
 
 #: what a pass a trial's refusal ended answers its caller, as `restart`: the
-#: worker starts the fetch again (app/worker.py `_acquire_worker`)
+#: worker starts the fetch again (app/node/worker.py `_acquire_worker`)
 TRIAL_ENDED_RESTART = "the fetch trial ended"
 
 
@@ -1713,7 +1713,7 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
         result = {**result, "restart": TRIAL_ENDED_RESTART}
     elif at_cutoff is not None and at_cutoff.passed \
             and not (callers_stop is not None and callers_stop.is_set()):
-        # ENDED BY THE CUTOFF: asked again (app/worker.py), which is held until
+        # ENDED BY THE CUTOFF: asked again (app/node/worker.py), which is held until
         # the period's snapshot is made, and then resumes where this one stopped
         result = {**result, "restart": cutoff_hold.CUTOFF_RESTART}
     return result
@@ -1844,7 +1844,7 @@ class _ClaimKeepalive:
         — and then the pass's own writes fail first and end it (its `_apply`
         renews too), so no stop for a lost claim is needed here; the standard
         alternative, an flock the kernel drops with its holder, is in claim.py."""
-        from .. import db as _db
+        from ..store import db as _db
         con = None
         try:
             last = time.time()
@@ -2244,7 +2244,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             _apply, max_workers=workers, stop=stop)
     except sqlite3.OperationalError as e:
         # the manifest busy mid-pass: the caller retries the fetch; what landed
-        # before is told, so its scan is asked (app/worker.py)
+        # before is told, so its scan is asked (app/node/worker.py)
         e.fetched = counters["fetched"]
         raise
     finally:

@@ -6,7 +6,8 @@ contention into a dead thread.
 """
 import sqlite3
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 
 
 def test_log_event_survives_a_locked_database(isolated_config, tmp_path):

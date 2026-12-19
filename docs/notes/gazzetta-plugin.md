@@ -214,8 +214,8 @@ Read this section before designing anything; each item was verified in the
 tree, not remembered.
 
 1. **`native_id` must be integer-parseable.** Not a convention — a hard
-   dependency. `app/layers.py:120` does `int(row["native_id"])` for every
-   document that gets chunked, `app/worker.py:260,583` pass
+   dependency. `app/format/layers.py:120` does `int(row["native_id"])` for every
+   document that gets chunked, `app/node/worker.py:260,583` pass
    `int(row["native_id"])` into `embeddings.upsert_book`, and the Lance
    `book_id` column is an integer. Selection and browse queries
    `CAST(native_id AS INTEGER)` and the worker builds
@@ -233,7 +233,7 @@ tree, not remembered.
 
    Stable, collision-free (type+date+number is the URN's own key), and
    monotone in time — which the genesis archives' shard-by-id-range and
-   every `BETWEEN` predicate in `app/worker.py:407` want. The type table
+   every `BETWEEN` predicate in `app/node/worker.py:407` want. The type table
    must be append-only and versioned: renumbering it re-keys the corpus.
 
 2. **The chunker enters `space_id`** (invariant 1 as amended, amendment 41).
@@ -241,8 +241,8 @@ tree, not remembered.
    collection — `space repin` exists but it drops every vector, every
    lexical entry and the verification ledger.
 
-3. **Italian is already wired for lexical search.** `app/config.py:220`
-   maps `it → italian` and `app/stemming.py` uses PyStemmer/libstemmer.
+3. **Italian is already wired for lexical search.** `app/store/config.py:220`
+   maps `it → italian` and `app/format/stemming.py` uses PyStemmer/libstemmer.
    Nothing to add; documents just need `language="it"`.
 
 4. **No vector index yet** (STATUS.md, "Known gaps"). Every semantic query
@@ -259,7 +259,7 @@ tree, not remembered.
    space.
 
 6. **The licence gate needs a byte-exact `TERMS.txt`** (invariant 9,
-   `app/licensing.py`). CC BY 4.0's text plus Normattiva's own terms, saved
+   `app/engines/licensing.py`). CC BY 4.0's text plus Normattiva's own terms, saved
    byte-exact, never converted; `.gitattributes` already guards line endings
    for the existing ones and must cover this one.
 
@@ -385,8 +385,8 @@ three questions at once.
 
 ### 4.3 Versioning — and the global-knob trap, again
 
-`SpaceComponents` already carries a `cleaning_version` (`app/spaces.py:38`)
-— and `app/config.py:59` makes it **one global env knob**. Bumping it for a
+`SpaceComponents` already carries a `cleaning_version` (`app/engines/spaces.py:38`)
+— and `app/store/config.py:59` makes it **one global env knob**. Bumping it for a
 Normattiva rendering fix would re-pin every collection on the node, which is
 precisely the mistake CLAUDE.md records for `CHUNK_VERSION` ("a global knob
 that scopes per-thing"), in a second coat.
@@ -452,7 +452,7 @@ both the amendment mechanism and the citation convention use.
 - Acts whose source carries no article structure at all degrade **inside
   the same chunker** to CDC over the flat rendition. Keeping the fallback
   inside `akn_article` rather than declaring a second layer avoids needing
-  a new layer *rule* — `app/layers.py` knows only `default` and
+  a new layer *rule* — `app/format/layers.py` knows only `default` and
   `archive:<id>`, and "has article structure" would be an architecture
   amendment. If the fallback turns out common enough to want separate
   accounting, *that* is when to propose one.
@@ -1006,7 +1006,7 @@ or lost at precision@5 and because the retrieval shape this plugin produces
 is unusually favourable to it: chunks are articles, so a reranker judges a
 self-contained legal unit rather than an arbitrary window.
 
-**What is already wired.** `app/retrieval.py:77` posts
+**What is already wired.** `app/ask/retrieval.py:77` posts
 `{"query", "texts"}` to `RERANK_URL` and reads back TEI's
 `[{"index", "score"}]` — a pointwise cross-encoder contract. It runs over
 `max(k * 4, 40)` candidates after RRF (`retrieval.py:234` single-collection,
@@ -1210,8 +1210,8 @@ Following the existing plugins' shape exactly:
                            synthesis (§3.1); citation-string parsing (§6)
         TERMS.txt          CC BY 4.0 + Normattiva terms, byte-exact
     app/acquire/specs.py   + NORMATTIVA_SPEC, + registry entry
-    app/collections.py     + PLUGIN_REGISTRY["normattiva"]
-    app/chunking.py        + chunk_akn_article, AKN_CHUNK_VERSION
+    app/engines/collections.py     + PLUGIN_REGISTRY["normattiva"]
+    app/format/chunking.py        + chunk_akn_article, AKN_CHUNK_VERSION
     app/refs/normattiva.py phase 2 — the ReferenceSource of §6
     tests/
         test_normattiva_urn.py         URN <-> native_id, round-trip, collisions

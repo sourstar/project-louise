@@ -1,5 +1,5 @@
 """One record per Expression: the version table, the index columns and the
-search window (app/validity.py; docs/notes/normattiva-multivigenza-review.md
+search window (app/engines/validity.py; docs/notes/normattiva-multivigenza-review.md
 §3.2–§3.3; 05 §5.1 and 07 §7.3 as amended 2026-10-12). The version in force
 at a date is chosen by key, never by similarity (invariant 4), and no two
 versions of one Work ever meet in a leg."""
@@ -7,7 +7,13 @@ import zipfile
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, fts, retrieval, validity, worker
+from app.engines import collections as collections_mod, discovery, embeddings, validity
+from app.store import config, db, fts
+from app.ask import retrieval
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_rdf
+from app.node import worker_deferrals
 from app.plugins.normattiva import source as nsrc
 from tests.test_normattiva import (BUILT, RD206_O, RD206_R, RD206_REPEALED, SARD, SARD_MEMBERS,
                                    _nid, _zip)
@@ -63,7 +69,8 @@ def _run(con, c, *stages):
                               f"AND in_scope=1 LIMIT 1").fetchone()
             if row is None:
                 break
-            getattr(worker, f"stage_{stage}")(con, row, c)
+            # the worker's own table of its stages: each is in its own module (worker_rdf.stage_rdf, …)
+            worker.STAGES[stage](con, row, c)
             if con.in_transaction:
                 con.execute("COMMIT")
 
@@ -128,7 +135,7 @@ def test_recording_is_idempotent_and_order_free(versioned):
     c, con, _ = versioned
     rows = con.execute("SELECT * FROM documents ORDER BY CAST(native_id AS INTEGER) DESC").fetchall()
     for row in rows:                       # newest first: the chain is recomputed on every arrival
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
         if con.in_transaction:
             con.execute("COMMIT")
     before = _table(con)
@@ -220,7 +227,7 @@ def test_a_new_version_moves_its_predecessor_through_its_own_stages(versioned):
     discovery.sync_collection(con, c)
     row = con.execute("SELECT * FROM documents WHERE native_id=?", (str(V15_ID),)).fetchone()
     assert row is not None and row["rdf_done"] == 0
-    worker.stage_rdf(con, row, c)
+    worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")
     t = _table(con)
@@ -240,7 +247,7 @@ def test_a_new_version_moves_its_predecessor_through_its_own_stages(versioned):
         embeddings._embed_texts = orig
     assert len(calls) == 0, ("nothing reached the encoder: the moved version reused everything, and the new "
                              "version's text is R.D. 206's original, whose vectors it carries (06 §6.3, amended)")
-    assert embeddings._conn(c).open_table(embeddings.TABLE).count_rows(f"book_id = {V15_ID}") == len(worker._load_chunks(row, c))
+    assert embeddings._conn(c).open_table(embeddings.TABLE).count_rows(f"book_id = {V15_ID}") == len(worker_embed._load_chunks(row, c))
     t = _table(con)
     assert t[V12_ID]["synced"] == 1
     def text_books(day):
@@ -271,7 +278,7 @@ def test_the_maintainers_drain_syncs_what_no_stage_rewrote(versioned):
 
 
 def test_retrieval_applies_the_window_per_collection(versioned):
-    """The search path (app/retrieval.py): `as_of` reaches the legs as a
+    """The search path (app/ask/retrieval.py): `as_of` reaches the legs as a
     window on this collection and the catalog leg is admitted by the table;
     a collection without validity gets no window at all."""
     c, con, _ = versioned
@@ -297,12 +304,12 @@ def test_a_later_version_carries_the_vectors_of_the_articles_it_shares(versioned
         return [[1.0] + [0.0] * 7 for _ in items]
     monkeypatch.setattr(embeddings, "_embed_texts", counting)
     rows = {int(r["native_id"]): r for r in con.execute("SELECT * FROM documents")}
-    texts = {nid: {ch["text"] for ch in worker._load_chunks(rows[nid], c)} for nid in (O_ID, V11_ID, V12_ID)}
+    texts = {nid: {ch["text"] for ch in worker_embed._load_chunks(rows[nid], c)} for nid in (O_ID, V11_ID, V12_ID)}
     assert 0 < len(texts[V11_ID] - texts[O_ID]) < len(texts[V11_ID]) // 2, "most articles are shared"
 
     def embed(nid):
         before = len(calls)
-        worker.stage_embed(con, rows[nid], c)
+        worker_embed.stage_embed(con, rows[nid], c)
         if con.in_transaction:
             con.execute("COMMIT")
         return len(calls) - before
@@ -312,7 +319,7 @@ def test_a_later_version_carries_the_vectors_of_the_articles_it_shares(versioned
     assert embed(V12_ID) == len(texts[V12_ID] - texts[V11_ID] - texts[O_ID])
     tbl = embeddings._conn(c).open_table(embeddings.TABLE)
     for nid in (O_ID, V11_ID, V12_ID):
-        assert tbl.count_rows(f"book_id = {nid}") == len(worker._load_chunks(rows[nid], c)), \
+        assert tbl.count_rows(f"book_id = {nid}") == len(worker_embed._load_chunks(rows[nid], c)), \
             "a carried vector is a row of the new version like any other"
     assert con.execute("SELECT COUNT(*) FROM chunk_hashes").fetchone()[0] >= len(texts[V12_ID])
     last = con.execute("SELECT message FROM events WHERE stage='embed' ORDER BY id DESC LIMIT 1").fetchone()[0]
@@ -337,15 +344,15 @@ def test_a_reembed_carries_a_text_only_from_a_document_already_re_embedded(versi
     assert con.execute("SELECT COUNT(*) FROM documents WHERE embed_version=?",
                        (embeddings.REPLACED_VERSION,)).fetchone()[0] == embedded
     picked = {int(r["native_id"]) for r in con.execute(
-        worker._REEMBED_WINDOWED, (0, 1 << 62, config.EMBED_VERSION, config.MAX_RETRIES, 100))}
+        worker_embed._REEMBED_WINDOWED, (0, 1 << 62, config.EMBED_VERSION, config.MAX_RETRIES, 100))}
     assert {O_ID, V11_ID, V12_ID} <= picked, "the version walk selects them"
     rows = {int(r["native_id"]): r for r in con.execute("SELECT * FROM documents")}
     assert not embeddings.may_reuse(rows[V11_ID])
-    chunks = {nid: worker._load_chunks(rows[nid], c) for nid in (O_ID, V11_ID, V12_ID)}
+    chunks = {nid: worker_embed._load_chunks(rows[nid], c) for nid in (O_ID, V11_ID, V12_ID)}
 
     def embed(nid):
         before = len(calls)
-        worker.stage_embed(con, con.execute("SELECT * FROM documents WHERE native_id=?",
+        worker_embed.stage_embed(con, con.execute("SELECT * FROM documents WHERE native_id=?",
                                             (str(nid),)).fetchone(), c)
         if con.in_transaction:
             con.execute("COMMIT")
@@ -371,7 +378,7 @@ def test_a_holder_rewritten_since_its_hash_stands_for_nothing(versioned):
     c, con, _ = versioned
     _run(con, c, "rdf", "fts", "embed")
     row = con.execute("SELECT * FROM documents WHERE native_id=?", (str(O_ID),)).fetchone()
-    a, b = [ch for ch in worker._load_chunks(row, c)][:2]
+    a, b = [ch for ch in worker_embed._load_chunks(row, c)][:2]
     assert a["text"] != b["text"]
     probe = [{"id": "normattiva:1:0:1", "text": a["text"]}]
     carry: dict = {}
@@ -426,7 +433,7 @@ def closing(tmp_path, isolated_config, monkeypatch):
 
 def _rdf(con, c, native_id):
     row = con.execute("SELECT * FROM documents WHERE uid=?", (f"normattiva:{native_id}",)).fetchone()
-    worker.stage_rdf(con, row, c)
+    worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")
 
@@ -546,11 +553,11 @@ def test_the_batched_embed_path_writes_the_columns_too(versioned):
     that built Normattiva's table without them."""
     c, con, _ = versioned
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     c = replace(c, license_ack=licensing.make_ack(c))   # the producers' selection is gated (invariant 9)
     _run(con, c, "rdf", "fts")
     for _ in range(10):
-        if not worker._embed_parallel(con, c, c.embed, slots=1):
+        if not worker_embed._embed_parallel(con, c, c.embed, slots=1):
             break
     if con.in_transaction:
         con.execute("COMMIT")
@@ -576,7 +583,7 @@ def test_a_table_without_the_columns_is_refused_and_repaired_with_every_vector_k
     # document's rows, no columns
     first = con.execute("SELECT * FROM documents WHERE in_scope=1 ORDER BY rowid LIMIT 1").fetchone()
     nid = int(first["native_id"])
-    embeddings.upsert_book(nid, first["lang"], worker._load_chunks(first, c), c, lock_con=con)
+    embeddings.upsert_book(nid, first["lang"], worker_embed._load_chunks(first, c), c, lock_con=con)
     tbl = embeddings._conn(c).open_table(embeddings.TABLE)
     assert not (set(embeddings.VALIDITY_COLUMNS) & set(tbl.schema.names))
     before = _vectors_of(c)
@@ -584,8 +591,8 @@ def test_a_table_without_the_columns_is_refused_and_repaired_with_every_vector_k
 
     for row in con.execute("SELECT * FROM documents WHERE in_scope=1 AND embed_done=0").fetchall():
         with pytest.raises(embeddings.ValidityColumnsMissing) as e:
-            worker.stage_embed(con, row, c)
-        assert worker.transient_failure(e.value), "the table's state, never the document's"
+            worker_embed.stage_embed(con, row, c)
+        assert worker_deferrals.transient_failure(e.value), "the table's state, never the document's"
         assert "hold vectors validity-columns" in str(e.value)
         if con.in_transaction:
             con.execute("ROLLBACK")
@@ -624,7 +631,7 @@ def test_a_stop_while_the_rebuilt_table_is_swapped_in_keeps_every_vector(version
     _distinct_vectors(monkeypatch)
     _run(con, c, "rdf", "fts")
     first = con.execute("SELECT * FROM documents WHERE in_scope=1 ORDER BY rowid LIMIT 1").fetchone()
-    embeddings.upsert_book(int(first["native_id"]), first["lang"], worker._load_chunks(first, c), c,
+    embeddings.upsert_book(int(first["native_id"]), first["lang"], worker_embed._load_chunks(first, c), c,
                            lock_con=con)
     before = _vectors_of(c)
     real = os.replace

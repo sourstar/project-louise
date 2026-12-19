@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from app import api, ask_pdf, retrieval
+from app.surfaces import api
+from app.ask import ask_pdf, retrieval
 
 NAPOLEON = {"chunk_id": "gutenberg:42:0:1", "book_id": 42, "title": "Il cinque maggio", "authors": "Manzoni",
             "lang": "it", "text": "Ei fu. Siccome immobile…", "first_published": 1821,
@@ -216,7 +217,9 @@ def test_through_the_real_stages_and_search_each_record_says_what_it_is(isolated
     handed in."""
     import shutil
     from pathlib import Path
-    from app import collections as collections_mod, db, discovery, worker
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
+    from app.node import worker_rdf
     corpus = tmp_path / "corpus_real"
     for n in (2600, 5):
         d = corpus / str(n)
@@ -228,7 +231,7 @@ def test_through_the_real_stages_and_search_each_record_says_what_it_is(isolated
     con = db.connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents ORDER BY uid").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     monkeypatch.setattr(retrieval.refs, "get_store", lambda: None)
     monkeypatch.setattr(retrieval.refs.RESOLVER, "resolve", lambda q, s: [])
     hits = [{"book_id": n, "chunk_id": f"gutenberg:{n}:0:1", "uid": f"gutenberg:{n}", "text": "…",
@@ -259,7 +262,7 @@ def test_the_reader_sees_the_verdict_beside_the_source_as_the_model_was_told_it(
     hit = {**WAR_AND_PEACE, "work": retrieval.work_verdict(WAR_AND_PEACE)}
     assert hit["work"] == {"kind": "a literary work", "basis": "by its subject headings"}
     assert api.source_entries([hit])[0]["work"] == hit["work"]
-    from app import web
+    from app.surfaces import web
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(
         result={"hits": [hit], "catalog": [], "facts": [], "timings": {}})
     assert 'data-work="fiction"' in html and "a literary work · by its subject headings" in html
@@ -289,7 +292,7 @@ def test_the_other_answer_path_frames_a_source_alike(monkeypatch):
     def model(messages, tools=None, **kw):
         seen["system"] = messages[0]["content"]
         return {"role": "assistant", "content": "Nel romanzo [1]."}
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "CHAT_URL", "http://chat")
     try:
         chat.ask("Napoleone?", model=model, call=lambda name, args: {"lists": [{"hits": [out]}]}, speed=True)

@@ -7,7 +7,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, collections as collections_mod, config, jobs
+from app.surfaces import api
+from app.engines import collections as collections_mod
+from app.store import config
+from app.node import jobs
 from app.share import catalogue, messages, peers
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 from tests.hold.conftest import pubmed
@@ -131,7 +134,7 @@ def test_the_encoder_is_decided_from_what_the_node_knows(client, monkeypatch):
     the names come from a held collection in the same space. Where the node
     knows nothing, it says what is missing — it never asks a form."""
     from types import SimpleNamespace
-    from app import platform_config
+    from app.store import platform_config
     codex = pubmed()
     announced(codex)
     monkeypatch.setattr(api, "_models_at", lambda url: ["vega-medcpt-article", "vega-medcpt-query", "vega-bge-m3"])

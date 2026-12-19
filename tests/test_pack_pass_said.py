@@ -23,8 +23,12 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
+from app.node import worker_scan
+from app.node import worker_acquire
+from app.node import worker_shared
 from app.pack import slicing
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import pack
@@ -40,8 +44,8 @@ def fresh():
     pack.reset_caches()
     yield
     pack.reset_caches()
-    worker._take_owed_scans()
-    worker._scan_owed_why.clear()
+    worker_scan._take_owed_scans()
+    worker_acquire._scan_owed_why.clear()
 
 
 def _dump(root: Path) -> Path:
@@ -89,7 +93,7 @@ def test_a_pack_stopped_before_its_class_tree_defers_the_slicing_and_raises_no_e
     with pytest.raises(slicing.ContextUnavailable, match="no class tree yet"):
         slicing.context_for(c)
     # the slice scope waits on it as on any deferral: the stages wait, no traceback
-    from app import slice_scope
+    from app.engines import slice_scope
     con = db.connect(c)
     try:
         out = slice_scope.apply(con, replace(c, slices=("family=place",)))
@@ -206,31 +210,31 @@ def test_a_walk_ended_short_on_its_own_is_asked_again_at_the_next_round(gutenber
     con = db.connect(gutenberg)
     monkeypatch.setattr(discovery, "sync_collection",
                         lambda c, coll, stop=None: {"seen": 0, "again": "the pack build of d stopped"})
-    worker._scan_only(con, gutenberg, "interval", stop=worker._AnyStop(worker._stop, threading.Event()))
-    assert worker._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
-    reason, acquire = worker._take_discovery_request("alpha")
+    worker_acquire._scan_only(con, gutenberg, "interval", stop=worker_shared._AnyStop(worker_shared._stop, threading.Event()))
+    assert worker_scan._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
+    reason, acquire = worker_acquire._take_discovery_request("alpha")
     assert reason.startswith("asked again: the pack build of d stopped") and acquire is False
-    assert worker._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == [], "asked once"
+    assert worker_scan._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == [], "asked once"
 
 
 def test_a_walk_its_stop_ended_is_not_asked_again_as_one_that_ended_on_its_own(gutenberg, monkeypatch):
     con = db.connect(gutenberg)
     stopping = threading.Event()
-    monkeypatch.setattr(worker, "_stop", stopping)
+    monkeypatch.setattr(worker_shared, "_stop", stopping)
 
     def scan(c, coll, stop=None):
         stopping.set()                       # the node stops under it
         assert stop.is_set()
         return {"interrupted": True, "again": "x"}
     monkeypatch.setattr(discovery, "sync_collection", scan)
-    worker._scan_only(con, gutenberg, "interval", stop=worker._AnyStop(stopping, threading.Event()))
-    assert worker._take_owed_scans() == set(), "a stopping node owes nothing: the next start scans"
+    worker_acquire._scan_only(con, gutenberg, "interval", stop=worker_shared._AnyStop(stopping, threading.Event()))
+    assert worker_scan._take_owed_scans() == set(), "a stopping node owes nothing: the next start scans"
 
 
 # ---- a pack another process writes: busy, not again (architecture's review of fbedb53) ----
 
 def test_a_pack_another_process_writes_says_busy_and_not_again(tmp_path, monkeypatch):
-    from app import derived
+    from app.store import derived
     _dump(tmp_path / "corpus")
 
     def held(*a, **k):
@@ -257,6 +261,6 @@ def test_the_scan_carries_busy_and_the_worker_does_not_ask_again_on_it(gutenberg
     stats = discovery.sync_collection(con, gutenberg)
     assert stats["busy"] == "pack build deferred: another process writes it" and "again" not in stats
     monkeypatch.setattr(discovery, "sync_collection", lambda c, coll, stop=None: {"seen": 0, "busy": "x"})
-    worker._scan_only(con, gutenberg, "interval", stop=worker._AnyStop(worker._stop, threading.Event()))
-    assert worker._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == [], \
+    worker_acquire._scan_only(con, gutenberg, "interval", stop=worker_shared._AnyStop(worker_shared._stop, threading.Event()))
+    assert worker_scan._request_owed_scans([gutenberg], {"alpha"}, True, {"alpha": con}, {}) == [], \
         "busy waits for the interval: no re-scan each round"

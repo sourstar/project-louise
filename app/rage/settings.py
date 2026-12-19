@@ -41,7 +41,8 @@ def node_cards(*, fetch: Callable[[str], dict] | None = None,
     that is unset or does not answer gives none — and no recommendation —
     and is asked again after CARDS_RETRY_S, never on every call."""
     global _cards, _cards_failed_at
-    from .. import config, gpu
+    from ..store import config
+    from ..engines import gpu
     if _cards is not None:
         return _cards
     if not config.GPU_PROBE_URL:
@@ -90,14 +91,14 @@ def for_collection(collection, *, cards: Iterable[Card] | None = None,
     if not cards:
         return None
     if shard_dir is None:
-        from .. import collections as collections_mod
+        from ..engines import collections as collections_mod
         shard_dir = collections_mod.louise_root() / "collections" / collection.name / "shard"
     d = Path(shard_dir) / DIR
     stamp = _stamp(d)
     if not stamp:
         return None                     # the common case: no file, one listing
     if own is None:
-        from .. import run_check
+        from ..engines import run_check
         own = run_check.signer()
     key = (str(d), codex.collection_id, codex.space_id, cards, own)
     hit = _chosen.get(key)

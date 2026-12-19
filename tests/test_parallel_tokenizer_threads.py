@@ -1,4 +1,4 @@
-"""The tokenizer's own threads, per pool child (app/parallel.py; 2026-11-25).
+"""The tokenizer's own threads, per pool child (app/engines/parallel.py; 2026-11-25).
 
 The legal chunker encodes a text's spans together (`encode_batch`), on the
 tokenizers library's thread pool — by default one thread a core in EVERY
@@ -14,8 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import chunking_legal as cl
-from app import config, cpu_limit, parallel
+from app.format import chunking_legal as cl
+from app.store import config, cpu_limit
+from app.engines import parallel
 from tests.test_parallel_large_lane import BIG, K, _coll, _Pool, _rows, fake_compute  # noqa: F401
 
 

@@ -4,7 +4,7 @@ node key at NODE_KEY_PATH — never appear in what the node writes out: its
 log, its stderr, its stdout, its HTTP answers. Over the paths where a
 leak would happen if it happened anywhere:
 
-- STARTUP, in a fresh process, with the REAL config loading (app/config.py
+- STARTUP, in a fresh process, with the REAL config loading (app/store/config.py
   reads the files at import; nothing is monkeypatched in): the web app's
   lifespan, the worker's identity check, `hold key show`, `hold config
   show`;
@@ -160,7 +160,7 @@ def test_an_unreadable_token_file_at_startup_names_the_path_not_any_value(node, 
     for var in ("ADMIN_TOKEN_FILE", "DEPOSIT_TOKEN_FILE"):
         unreadable = tmp_path / f"{var.lower()}.d"          # a directory: read_text fails
         unreadable.mkdir()
-        r = _run([sys.executable, "-c", "import app.api"],
+        r = _run([sys.executable, "-c", "import app.surfaces.api"],
                  {**env, var: str(unreadable), "ADMIN_TOKEN": legacy})
         assert r.returncode != 0, f"{var} unreadable must stop the start"
         assert str(unreadable) in r.stderr, r.stderr[-2000:]

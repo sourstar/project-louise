@@ -10,7 +10,7 @@ sha256sum in the same image."""
 import re
 from pathlib import Path
 
-from app import config
+from app.store import config
 
 ROOT = Path(__file__).resolve().parent.parent
 # every recipe the repository keeps, not one named file: the legal recipes'

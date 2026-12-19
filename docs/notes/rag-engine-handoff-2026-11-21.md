@@ -13,32 +13,32 @@ land. Until then architecture can review commit by commit.
 
 | Hook | Where the engine reads it | What it answers | Implemented by | Commit |
 |---|---|---|---|---|
-| `superseded_ids(ref) -> list[str]` | app/discovery.py `_apply_batch` | the ids the unit was held under before (a form change moved its id): discovery retires those rows at the same locator — out of every index, validity forgotten, tombstoned with the reason | eurlex | 8c8f03de |
-| `parse_size(row) -> int \| None` | app/plugin_io.py `parse_size`, app/parallel.py `learn_parse_sizes` | the bytes a parse reads, where `size` misleads (a zip: its members unpacked, from the central directory) — the pool's admission estimate | eurlex | 15b5b5c3, 96d4bb01 |
-| `VALIDITY_ENDS_AT_AMENDMENT` (class attribute) | app/validity.py `of_doc`, `rechain` | the base holds originals, not every version: a held amendment ends the text it replaced (chain rule 2) | eurlex | (this branch) |
+| `superseded_ids(ref) -> list[str]` | app/engines/discovery.py `_apply_batch` | the ids the unit was held under before (a form change moved its id): discovery retires those rows at the same locator — out of every index, validity forgotten, tombstoned with the reason | eurlex | 8c8f03de |
+| `parse_size(row) -> int \| None` | app/engines/plugin_io.py `parse_size`, app/engines/parallel.py `learn_parse_sizes` | the bytes a parse reads, where `size` misleads (a zip: its members unpacked, from the central directory) — the pool's admission estimate | eurlex | 15b5b5c3, 96d4bb01 |
+| `VALIDITY_ENDS_AT_AMENDMENT` (class attribute) | app/engines/validity.py `of_doc`, `rechain` | the base holds originals, not every version: a held amendment ends the text it replaced (chain rule 2) | eurlex | (this branch) |
 | `ArticleNotes.changed` (field) | app/ask/articles.py `_ended_note` | the words for "text until {day}; amended since, the amended text is not held" | the four legal refs | d39e62f1 |
 | `UnitFetcher.prepare` may raise `spec.HeldBack` | app/acquire/engine.py | a bulk that must be used first cannot be: the pass ends, said, the per-unit API never asked; `prepare` runs under the pass's listing bound and stop | eurlex (`TreeUnits`) | 0786761f, 49f59827, 8ae7ad00 |
 
 ## 2. Engine behaviour changed (every collection)
 
-- **Validity chains** (app/validity.py; docs/05 amended 2026-11-21):
+- **Validity chains** (app/engines/validity.py; docs/05 amended 2026-11-21):
   - `forget` always recomputes the chain (V1);
   - `record` recomputes the Work a version leaves (V2);
   - CHAIN RULE 2, for a plugin that declares `VALIDITY_ENDS_AT_AMENDMENT` (EUR-Lex: originals only, its consolidations a slice): a Work's last version also ends at the first day a held statement says its text changed (`first_change_detail`). Statements are dated by the FIRST version that states them, and a day from `UNDATED_FROM` (2999-01-01) names none. A collection whose origin dates every version keeps the origin's word: Normattiva's 20,365 and legi_F's 14,382 would otherwise have been ended. The declaration is kept in the manifest (`validity_changes_end`);
   - recorded and forgotten statements recompute the Works they target;
   - held manifests are re-chained once by the index maintainer (`CHAIN_VERSION`, `rechain`, worker `_rechain_validity`);
   - commits 9ca1f22c, d39e62f1, 40ecdee9. Before deploy: `tools/measure/validity_changed_since.py` per manifest. München's first count found the dating defect; the second count is under way.
-- **Parse pool** (app/parallel.py):
+- **Parse pool** (app/engines/parallel.py):
   - P2: a watchdog per part; answers kept; the pool back after 300 s on probation;
   - P7: a stop honoured within 1 s at part boundaries (`controlled`);
   - P3: parse sizes;
   - a `doc` task kind, plain title / sections / extra, for a bounded parse outside the stages (history on request, V5).
-- **Worker** (app/worker.py):
+- **Worker** (app/node/worker.py):
   - P1: a memory deferral is never an error, and the selected row's peers are written;
   - V6: the fts and embed marks are written only where the validity columns did not move since read;
   - #776: a language leaving a group drops the old group's rows at the rdf stage.
 - **Discovery:** P5, a re-scan's language move drops the old group's rows before its commit (8c8f03de).
-- **Text index** (app/fts.py, app/lookahead.py):
+- **Text index** (app/store/fts.py, app/node/lookahead.py):
   - `groups_for_lang` and `stored_by_group`;
   - P6: a `mul` record leaves the groups its chunks no longer reach;
   - P4: an abandoned look-ahead stops its parse.
@@ -47,7 +47,7 @@ land. Until then architecture can review commit by commit.
   - Q3: a failed fetch records the version that failed, so the backoff holds across a moved date;
   - a held file whose newer version fails is not done.
 - **Refs store:** the column check races; it is now done under BEGIN IMMEDIATE (787261aa).
-- **Logs (O1):** app/log_file.py, rotating `/data/logs/worker.log` and `web.log`, 384 MiB at most each; the web runs through app/web_main.py. THE IMAGE MUST BE REBUILT (Dockerfile CMD).
+- **Logs (O1):** app/store/log_file.py, rotating `/data/logs/worker.log` and `web.log`, 384 MiB at most each; the web runs through app/surfaces/web_main.py. THE IMAGE MUST BE REBUILT (Dockerfile CMD).
 
 ## 3. Patterns built for EUR-Lex that belong in the engine (not generic yet)
 

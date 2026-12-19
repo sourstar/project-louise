@@ -26,7 +26,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from app import fetch_identity
+from app.store import fetch_identity
 
 from app.plugins.base import DocRef, NoCurrentForm
 

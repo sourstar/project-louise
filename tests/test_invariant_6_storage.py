@@ -1,7 +1,7 @@
 """Invariant 6 (storage), mechanically.
 
 - NOTHING VACUUMs A MANIFEST. Implicit rowids are load-bearing (the
-  catalog index, app/catalog.py, is keyed on `documents.rowid`) and VACUUM
+  catalog index, app/store/catalog.py, is keyed on `documents.rowid`) and VACUUM
   may renumber them. No SQL string in app/, tools/ or deploy/ says VACUUM
   (`auto_vacuum` / `incremental_vacuum` move pages, not rowids, and are
   not matched).
@@ -11,12 +11,12 @@
   journal manifest blocks every reader while anyone writes. Read-only
   opens (`mode=ro`) are exempt — they cannot create the file.
 - LOUISE_BUILD_DIR (the build area, operator 2026-11-07) is resolved by
-  app/vector_place.py alone, and holds vector tables only: with it set, a
+  app/store/vector_place.py alone, and holds vector tables only: with it set, a
   node's manifests, indexes, corpora and state land outside it, and an
   existing collection's table stays where it is until it is moved.
 - THE ARCHIVE AND THE AUTHORITATIVE STATE ARE NEVER UNDER LOUISE_CACHE_DIR.
-  `config.CACHE_DIR` is read by app/derived.py alone (app/parallel.py
-  hands the knob to its children, app/config.py defines it); everything
+  `config.CACHE_DIR` is read by app/store/derived.py alone (app/engines/parallel.py
+  hands the knob to its children, app/store/config.py defines it); everything
   else reaches the fast drive through `derived.place`, which only
   plugins' derived packs call. And by behaviour: with a cache dir set, a
   node's collection paths and its manifest land outside it.
@@ -129,7 +129,7 @@ def test_every_write_open_of_a_manifest_sets_wal():
             seen.append(where)
             if not sets_wal:
                 offenders.append(where)
-    assert any("app/db.py" in s and "(connect)" in s for s in seen), \
+    assert any("app/store/db.py" in s and "(connect)" in s for s in seen), \
         f"db.connect was not seen opening a manifest — the guard is wrong: {seen}"
     assert offenders == [], (
         "invariant 6: these open a manifest for writing without setting WAL (db.wal(con)); "
@@ -147,7 +147,8 @@ def test_the_wal_guard_tells_the_cases_apart():
 
 
 def test_a_manifest_opened_by_the_node_is_in_wal(isolated_config):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     con = db.connect(collections_mod.default_collection())
     assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
@@ -166,9 +167,9 @@ def test_the_coverage_map_s_opener_makes_a_fresh_manifest_in_wal(tmp_path):
 # ---------------- LOUISE_CACHE_DIR holds derived data only ----------------
 
 _CACHE_READERS = {
-    "app/config.py": "defines it (identity tier, 07 §7.8)",
-    "app/derived.py": "the one place that resolves it: `derived.place(kind, origin)`",
-    "app/parallel.py": "hands the knob to the parse pool's children unchanged",
+    "app/store/config.py": "defines it (identity tier, 07 §7.8)",
+    "app/store/derived.py": "the one place that resolves it: `derived.place(kind, origin)`",
+    "app/engines/parallel.py": "hands the knob to the parse pool's children unchanged",
 }
 
 
@@ -185,11 +186,11 @@ def test_only_derived_resolves_the_cache_dir(name):
     readers = {p.relative_to(ROOT).as_posix() for p in APP.rglob("*.py") if name in _names(p)}
     env_readers = {p.relative_to(ROOT).as_posix() for p in APP.rglob("*.py")
                    if re.search(rf"""getenv\(\s*["']LOUISE_{name}""", p.read_text(encoding="utf-8"))}
-    assert env_readers == {"app/config.py"}, f"LOUISE_{name} read from the env by {env_readers}"
+    assert env_readers == {"app/store/config.py"}, f"LOUISE_{name} read from the env by {env_readers}"
     assert readers - set(_CACHE_READERS) == set(), (
-        f"invariant 6: only app/derived.py resolves LOUISE_{name} (config.{name}); "
+        f"invariant 6: only app/store/derived.py resolves LOUISE_{name} (config.{name}); "
         f"these read it too: {sorted(readers - set(_CACHE_READERS))}")
-    assert "app/derived.py" in readers, "the guard is wrong: derived.py was not seen"
+    assert "app/store/derived.py" in readers, "the guard is wrong: derived.py was not seen"
 
 
 #: Who puts something on the fast drive, and what: each is DERIVED,
@@ -209,8 +210,8 @@ _DERIVED_WRITERS = {
                           "plate held on a miss",
     "app/ask/unpublished.py": "a plate of a record newer than the snapshot, in a container written from "
                               "the origin unit on a miss, never published",
-    "app/speech.py": "synthesized sentences, made again by the speech model on a miss",
-    "app/fillers.py": "the phrases that cover the wait, per voice and language, made again by the speech model "
+    "app/ask/speech.py": "synthesized sentences, made again by the speech model on a miss",
+    "app/ask/fillers.py": "the phrases that cover the wait, per voice and language, made again by the speech model "
                       "when a pool is short",
     "app/hold/claim_index.py": "a large annotations snapshot's claim index, rebuilt from its held parts",
     "app/hold/snapshot.py": "a later snapshot's delta in buckets (scratch), cleared at the delta's start and end",
@@ -219,7 +220,7 @@ _DERIVED_WRITERS = {
                                     "code, derived again from the corpus on a miss",
     "app/acquire/cellar_listing.py": "Cellar's listing windows kept between passes, paged again on a miss",
     "app/acquire/neuris_snapshot.py": "NeuRIS's daily snapshot, a transport downloaded again from the API's link",
-    "app/bz2_blocks.py": "a one-stream bz2 file's block index, rebuilt from the file (records-vs-origin's blocks)",
+    "app/engines/bz2_blocks.py": "a one-stream bz2 file's block index, rebuilt from the file (records-vs-origin's blocks)",
     "app/pack/plate_cache.py": "a records build's plates, kept by the parse for its shards' containers, read "
                                "again from the origin on a miss and removed by the build",
     "app/hold/gate_answers.py": "an exact run's answers to a gate's requests (the gate per embedder), asked "
@@ -244,7 +245,8 @@ def test_the_cache_dir_holds_named_derived_data_only():
 
 def test_with_a_cache_dir_set_the_archive_and_state_land_outside_it(isolated_config, tmp_path,
                                                                     monkeypatch):
-    from app import collections as collections_mod, config, db, derived, node_state
+    from app.engines import collections as collections_mod
+    from app.store import config, db, derived, node_state
     cache, files = tmp_path / "fast-drive", tmp_path / "files-drive"
     cache.mkdir(), files.mkdir()
     monkeypatch.setattr(config, "CACHE_DIR", cache)
@@ -267,8 +269,8 @@ def test_with_a_cache_dir_set_the_archive_and_state_land_outside_it(isolated_con
 # ---------------- LOUISE_BUILD_DIR: vector tables only, one resolver ----------------
 
 _BUILD_READERS = {
-    "app/config.py": "defines it (identity tier, 07 §7.8)",
-    "app/vector_place.py": "the one place that resolves it: `vector_place.area()`",
+    "app/store/config.py": "defines it (identity tier, 07 §7.8)",
+    "app/store/vector_place.py": "the one place that resolves it: `vector_place.area()`",
 }
 
 
@@ -292,17 +294,17 @@ def test_only_vector_place_resolves_the_build_dir():
     env_readers = {p.relative_to(ROOT).as_posix() for p in APP.rglob("*.py")
                    if re.search(r"""(getenv\(|environ(\.get\(|\[))\s*["']LOUISE_BUILD_DIR""",
                                 p.read_text(encoding="utf-8"))}
-    assert env_readers == {"app/config.py"}, f"LOUISE_BUILD_DIR read from the env by {env_readers}"
+    assert env_readers == {"app/store/config.py"}, f"LOUISE_BUILD_DIR read from the env by {env_readers}"
     assert readers - set(_BUILD_READERS) == set(), (
-        "invariant 6: only app/vector_place.py resolves LOUISE_BUILD_DIR (config.BUILD_DIR); "
+        "invariant 6: only app/store/vector_place.py resolves LOUISE_BUILD_DIR (config.BUILD_DIR); "
         f"these read it too: {sorted(readers - set(_BUILD_READERS))}")
-    assert "app/vector_place.py" in readers, "the guard is wrong: vector_place.py was not seen"
+    assert "app/store/vector_place.py" in readers, "the guard is wrong: vector_place.py was not seen"
 
 
 def test_the_build_dir_guard_tells_the_cases_apart():
     assert resolves_build_dir("from app import config\nx = config.BUILD_DIR\n")
     assert resolves_build_dir("from app import config as _config\nx = _config.BUILD_DIR\n")
-    assert resolves_build_dir("from app.config import BUILD_DIR\n")
+    assert resolves_build_dir("from app.store.config import BUILD_DIR\n")
     assert not resolves_build_dir("BUILD_DIR = '.build'\nx = pack_build.BUILD_DIR\n")
 
 
@@ -310,7 +312,8 @@ def test_with_a_build_dir_set_only_vector_tables_go_there(isolated_config, tmp_p
     """Set, nothing moves by itself: every collection's manifest, index,
     corpus and table stay where they are, and the node writes nothing in
     the build area; what goes there is a table `new` places or a move."""
-    from app import collections as collections_mod, config, db, node_state, vector_place
+    from app.engines import collections as collections_mod
+    from app.store import config, db, node_state, vector_place
     build = tmp_path / "build-area"
     build.mkdir()
     monkeypatch.setattr(config, "BUILD_DIR", build)
@@ -338,10 +341,10 @@ def test_only_vector_place_resolves_the_lance_root():
     env_readers = {p.relative_to(ROOT).as_posix() for p in APP.rglob("*.py")
                    if re.search(r"""(getenv\(|environ(\.get\(|\[))\s*["']LOUISE_LANCE_ROOT""",
                                 p.read_text(encoding="utf-8"))}
-    assert env_readers == {"app/config.py"}, f"LOUISE_LANCE_ROOT read from the env by {env_readers}"
-    assert readers == {"app/config.py", "app/vector_place.py"}, (
-        "invariant 6: only app/vector_place.py resolves LOUISE_LANCE_ROOT (config.LANCE_ROOT); "
-        f"these read it too: {sorted(readers - {'app/config.py', 'app/vector_place.py'})}")
+    assert env_readers == {"app/store/config.py"}, f"LOUISE_LANCE_ROOT read from the env by {env_readers}"
+    assert readers == {"app/store/config.py", "app/store/vector_place.py"}, (
+        "invariant 6: only app/store/vector_place.py resolves LOUISE_LANCE_ROOT (config.LANCE_ROOT); "
+        f"these read it too: {sorted(readers - {'app/store/config.py', 'app/store/vector_place.py'})}")
 
 
 def test_with_a_lance_root_set_nothing_moves_and_only_tables_go_there(isolated_config, tmp_path, monkeypatch):
@@ -350,7 +353,8 @@ def test_with_a_lance_root_set_nothing_moves_and_only_tables_go_there(isolated_c
     moved (`hold vectors move --to hot`); what goes there is a table made
     since — a new collection's, or the first of one that had none — and
     nothing else."""
-    from app import collections as collections_mod, config, db, node_state, vector_place
+    from app.engines import collections as collections_mod
+    from app.store import config, db, node_state, vector_place
     lr = tmp_path / "lance-root"
     lr.mkdir()
     collections = collections_mod.load_all()

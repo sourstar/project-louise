@@ -14,7 +14,7 @@ The sources, in reading order:
 (identity), [`gazzetta-plugin.md`](gazzetta-plugin.md) §7 (encoders and the
 pilot), [`STATUS.md`](STATUS.md) at 2026-10-12 and 2026-10-13 (what the first
 discovery found), `app/plugins/eli.py`, `app/plugins/normattiva/`,
-`app/validity.py`, `app/refs/normattiva.py`, `tools/legal_pilot.py`.
+`app/engines/validity.py`, `app/refs/normattiva.py`, `tools/legal_pilot.py`.
 
 ## 1. What a law is, to Louise
 
@@ -30,7 +30,7 @@ construction).
 - `uid = <plugin>:<native_id>`; the identity is in `keys`, the id is a join
   key.
 - The record carries the START of its validity (`vigenza_from`); the END is
-  **derived** by the node (`app/validity.py`), never written into a record:
+  **derived** by the node (`app/engines/validity.py`), never written into a record:
   it is the next version's start, or the day another act repealed this one.
 - The validity window is a **prefilter on both legs by column range**
   (`valid_from`, `valid_to`, `shown`), so exactly one version per act is

@@ -1,5 +1,5 @@
 """records-vs-origin asks a dated one-stream bzip2 dump by its BLOCKS
-(app/acquire/block_origin.py; app/bz2_blocks.py; operator, 2026-11-18: "A"):
+(app/acquire/block_origin.py; app/engines/bz2_blocks.py; operator, 2026-11-18: "A"):
 wikidata's re-creation at parser 3, its run's dump written as ONE bzip2 stream
 of many blocks (compresslevel 1: a block per 100 kB), served with Range by
 the acquisition tests' mock origin on loopback — never the real network
@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from app import bz2_blocks, louise
+from app.engines import bz2_blocks
+from app.surfaces import louise
 from app.acquire import block_origin
 from app.hold import carry as carry_mod
 from app.hold import check as chk
@@ -258,6 +259,7 @@ def test_the_bound_counts_the_bytes_fetched(recreated, origin, monkeypatch):
     assert 0 < o.detail["compared"] < FILLERS + 5, "a share, drawn by the seed"
 
 
+@pytest.mark.own_files("origin.away")
 def test_a_check_by_hand_finds_the_copy_and_builds_the_index_whole(recreated, origin, monkeypatch):
     """`hold check` with no `--origin` and no `--origin-else` (the operator's,
     in its own container): the copy is the collection's own corpus, its index

@@ -12,7 +12,10 @@ blocks a new refresh nor writes what it counted.
 """
 import threading
 
-from app import collections as collections_mod, db, web
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 def _join_refreshes() -> None:
@@ -26,10 +29,10 @@ def test_a_refresh_from_before_an_invalidation_is_discarded(isolated_config, mon
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
                 "rdf_done,error,retries) VALUES('g:9','g','9','/x',1,1,'rdf: boom',9)")
-    web.invalidate_counts()
-    web._counts_refreshing.clear()
+    collection_card.invalidate_counts()
+    collection_card._counts_refreshing.clear()
 
-    real = web._document_counts_query
+    real = collection_card._document_counts_query
     started, release = threading.Event(), threading.Event()
     calls: list[int] = []
 
@@ -40,20 +43,20 @@ def test_a_refresh_from_before_an_invalidation_is_discarded(isolated_config, mon
             started.set()
             release.wait(10)              # …and landing AFTER it
         return counts
-    monkeypatch.setattr(web, "_document_counts_query", stale_first)
+    monkeypatch.setattr(collection_card, "_document_counts_query", stale_first)
 
-    web._refresh_counts_async(col)
+    collection_card._refresh_counts_async(col)
     assert started.wait(10), "the stale refresh is in flight"
     con.execute("UPDATE documents SET error=NULL, retries=0")     # the reset
-    web.invalidate_counts(col)
+    collection_card.invalidate_counts(col)
 
-    counts, _ = web._document_counts(col)
+    counts, _ = collection_card._document_counts(col)
     release.set()
     assert counts is not None and counts["blocked"] == 0, \
         "the refresh in flight must not stand in for a fresh one"
 
     _join_refreshes()
-    assert web._document_counts(col)[0]["blocked"] == 0, \
+    assert collection_card._document_counts(col)[0]["blocked"] == 0, \
         "the stale result must not overwrite the fresh one in the cache"
-    assert web._stored_counts(col)[0]["blocked"] == 0, \
+    assert collection_card._stored_counts(col)[0]["blocked"] == 0, \
         "…nor in the manifest row a cold process reads"

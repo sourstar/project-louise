@@ -29,7 +29,7 @@
 #   undo_init /mnt/…/state/engine-swap      # exit 2 if an earlier swap there was never undone
 #   undo_save_package "$PKG" "$BAK"          # put back IN PLACE, run/ kept (below)
 #   # Ask on hold, never the web stopped (operator, 2026-12-06: TrueNAS read the app
-#   # "crashed" while the web was stopped; app/ask_hold.py): questions wait, pages stay up
+#   # "crashed" while the web was stopped; app/ask/ask_hold.py): questions wait, pages stay up
 #   # (`louise` is not on the web container's PATH: `python -m app.louise`)
 #   docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --minutes 90 --why "the node is measuring an engine"
 #   undo_push "docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --off"

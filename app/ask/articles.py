@@ -22,7 +22,7 @@ collection that declares validity:
 3. the article: that version's chunk whose label names it — within the
    citation's `annexes` where it names some (a code held after its
    decree's own articles) — read from the index stores as the reader reads
-   it (app/reader.py);
+   it (app/ask/reader.py);
 4. a REPEALED article — one its source's `article_repealed` says is
    (Normattiva's "ARTICOLO ABROGATO …"; absent = never) — also the last
    version in which it still had its text, with that version's dates: what
@@ -57,7 +57,7 @@ from app.plugins.base import ArticleCitation, ArticleNotes
 # Normattiva's grammar, moved to its reference source unchanged; the names
 # stay importable here
 from app.refs.normattiva import FORMS, label_token, token  # noqa: F401
-from app.validity import annex_key
+from app.engines.validity import annex_key
 
 #: articles pinned per query, whatever the query cites
 MAX_ARTICLES = 4
@@ -201,7 +201,7 @@ def _read_article(collection, native_id: int, want: Cited | str) -> tuple[dict |
     query's `annex` names (`names_annex`; none held: the cited words
     themselves, which no label and no statement carries). `want` a bare
     token reads labels by Normattiva's grammar."""
-    from app import reader
+    from app.ask import reader
     if isinstance(want, str):
         read, tok, annexes, cited = label_token, want, (), ""
     else:
@@ -243,7 +243,7 @@ def _by_language(found: list[tuple], query_lang: str | None,
 
 
 def _day(n) -> str | None:
-    from app import validity
+    from app.engines import validity
     return validity.day_text(n) if n else None
 
 
@@ -252,7 +252,7 @@ MAX_CHANGES = 12
 
 
 def _changes(con, work: str, tok: str, annexes: tuple[str, ...] = (), holders: set | None = None) -> list[dict]:
-    """What changed the article and its act (app/validity.py `amendments_of`:
+    """What changed the article and its act (app/engines/validity.py `amendments_of`:
     the amending actions each version states, piece 3, operator 2026-11-08)
     — by any canonical id of the Work, the latest MAX_CHANGES, facts as the
     origin states them: the amending act, the day it applies from, the kind.
@@ -274,7 +274,7 @@ def _changes(con, work: str, tok: str, annexes: tuple[str, ...] = (), holders: s
     mark: the decree's fact claims a bare `#1` no more than the code's
     does. A structured code holds one candidate: unmarked, unchanged.
     `holders` None (not read): no row is held to it."""
-    from app import validity
+    from app.engines import validity
     keys = [r[0] for r in con.execute("SELECT key FROM validity_works WHERE work=?", (work,))]
     rows = validity.amendments_of(con, keys, tok, annexes=annexes)
     cited = {annex_key(a) for a in annexes}
@@ -332,7 +332,7 @@ def _capped(text: str) -> str:
 def _today() -> int:
     import datetime as _dt
 
-    from app import validity
+    from app.engines import validity
     return validity.day_int(_dt.datetime.now(_dt.timezone.utc).date())
 
 
@@ -352,7 +352,7 @@ def _ended_note(con, work: str, version: dict, notes: ArticleNotes) -> str:
     """An ended version's words: the text an amendment held here replaced,
     the amended text not held (`validity.changed_at`; 2026-11-21, V3) — or
     the last text in force (a repeal, an expiry)."""
-    from app import validity
+    from app.engines import validity
     try:
         day = validity.changed_at(con, work, version)
     except Exception:   # noqa: BLE001 — the plainer words, never a failed pin
@@ -390,7 +390,8 @@ def pin(query: str, collections: Iterable, facts: Iterable = (), *,
     the grammars that need reference data read (a code's title, a German
     abbreviation); None = only those that need none cite. `query_lang`: the
     language a Work held in several is pinned in (the plan's)."""
-    from app import db, validity
+    from app.store import db
+    from app.engines import validity
     cited = citations(query, facts, store)
     if not cited:
         return []

@@ -38,7 +38,7 @@ The prompt's sha256 is recorded with the run.
 WHAT IS SCORED, DETERMINISTICALLY (no LLM judge):
 - language accuracy:
   - `english`: the summary is in English, by the node's own guess
-    (app.query_language);
+    (app.ask.query_language);
   - chrF (Popović 2015, sacrebleu) of the summary against the English
     reference: `from original` and `from English`, and their gap, which is
     what reading the original costs;
@@ -284,7 +284,7 @@ def _chrf(hyp: str, ref: str) -> float:
 
 
 def _english(text: str) -> bool:
-    from app import query_language
+    from app.ask import query_language
     return query_language.guess(text, query_language.guessable()) == "en"
 
 

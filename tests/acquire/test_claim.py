@@ -8,7 +8,8 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import claim as claim_mod
 
 
@@ -114,7 +115,7 @@ def test_the_same_pid_in_another_container_is_another_process(con, monkeypatch):
     in their own container: the claim names the PID namespace too
     (`model_pins.process_tag`), so the second refuses instead of reading the
     first's claim as its own and fetching the same files beside it."""
-    from app import model_pins
+    from app.engines import model_pins
     db.set_control(con, claim_mod.CLAIM_KEY,
                    json.dumps({"pid": os.getpid(), "holder": f"pid {os.getpid()}@4026530001",
                                "ts": time.time(), "source_id": "test"}))
@@ -131,7 +132,7 @@ def test_the_same_pid_in_another_container_is_another_process(con, monkeypatch):
 def test_a_claim_from_before_the_tag_is_read_by_its_pid(con, monkeypatch):
     """A claim written before the holder field (pid only) still counts as
     this process's where the tag is the pid alone (no namespace readable)."""
-    from app import model_pins
+    from app.engines import model_pins
     monkeypatch.setattr(model_pins, "process_tag", lambda: f"pid {os.getpid()}")
     db.set_control(con, claim_mod.CLAIM_KEY,
                    json.dumps({"pid": os.getpid(), "ts": time.time(), "source_id": "test"}))
@@ -305,7 +306,7 @@ def test_the_claims_keepalive_outlives_a_connection_that_does_not_open(tmp_path,
     from app.acquire import engine
     opens, calls = [], []
 
-    from app import db as app_db
+    from app.store import db as app_db
     real_connect = app_db.connect
 
     def connect(collection, **k):
@@ -420,7 +421,7 @@ def test_another_process_fetching_is_a_deferral_for_the_command_line():
     """THE SEVENTH READ: `hold records fetch` refused by the worker's pass fell
     through to a traceback and exit 1, and `supervise-pass.sh` stopped it as a
     defect."""
-    from app import louise
+    from app.surfaces import louise
     assert louise._is_deferral(claim_mod.AcquisitionBusy("eurlex: acquisition already running in 8@1"))
 
 
@@ -529,7 +530,7 @@ def test_a_staged_part_is_handed_its_passs_lock(tmp_path, monkeypatch):
     every streaming fetch lands its `.part` in the staging area, outside the
     corpus — and was handed no lock. The pass's scope is its corpus and its
     part of the staging area (`engine._writes_under`)."""
-    from app import config
+    from app.store import config
     from app.acquire import engine
     staging = tmp_path / "staging"
     monkeypatch.setattr(config, "ACQUIRE_STAGING_DIR", staging)

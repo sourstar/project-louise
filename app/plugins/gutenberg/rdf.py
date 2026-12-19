@@ -241,7 +241,7 @@ def parse(book_dir: Path, book_id: int) -> dict:
     out["subjects"] = " | ".join(dict.fromkeys(
         v for vals in by_scheme.values() for v in vals))
 
-    # WHAT WORK THIS EDITION IS OF (app/work_dedup.py). The author AGENT
+    # WHAT WORK THIS EDITION IS OF (app/ask/work_dedup.py). The author AGENT
     # id, never the name: PG gives one agent a stable `rdf:about` across
     # every edition and translation, while the display `authors` string
     # carries the translator too — so grouping on the name would put

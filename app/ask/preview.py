@@ -495,14 +495,14 @@ def store(shard_tree: Path) -> Path:
     """Where a collection's previews are kept: the fast drive when the node
     names one, else `<name>/state/figure-preview` beside its SHARD tree —
     derived, re-creatable, never exchanged (invariant 6)."""
-    from app import derived
+    from app.store import derived
     return derived.place(KIND, Path(shard_tree)) or (Path(shard_tree).parent / "state" / KIND)
 
 
 def _slots_dir(shard_tree: Path) -> Path:
     """Where the node's renderers take their turn: one place for every
     collection when a fast drive is named, the collection's own store else."""
-    from app import derived
+    from app.store import derived
     base = derived.root(KIND)
     return base / KIND if base is not None else store(shard_tree)
 

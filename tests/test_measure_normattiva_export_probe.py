@@ -10,7 +10,7 @@ import zipfile
 
 import pytest
 
-from app import fetch_identity
+from app.store import fetch_identity
 from app.acquire import export_job
 from app.acquire.spec import TransportError
 from tools.measure import normattiva_export_probe as probe_mod

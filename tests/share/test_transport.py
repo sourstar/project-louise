@@ -14,7 +14,8 @@ lt = pytest.importorskip("libtorrent")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import api, db  # noqa: E402
+from app.surfaces import api
+from app.store import db  # noqa: E402
 from app.acquire import seeding, transport_torrent as tt  # noqa: E402
 from app.hold import collection as col, snapshot as sn  # noqa: E402
 from app.hold.codex import canonical_json  # noqa: E402
@@ -134,9 +135,10 @@ def test_a_beat_on_a_complete_collection_costs_a_listing_not_a_stat_per_shard(no
     shard every fifteen seconds: once complete at a snapshot and selection,
     a collection is skipped until the snapshot file or the selection
     changes, or an hour passes."""
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.node import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     assert c.slices == "all" and transport.wants_fetching(c)
     monkeypatch.setattr(transport, "_complete", {})
@@ -185,9 +187,10 @@ def test_a_swarm_hint_not_yet_tried_ends_the_backoff(node, monkeypatch):  # noqa
     """Live, 2026-10-07: the second peer's first attempt ran before the
     node's digest named its swarm, found nobody, and then waited fifteen
     minutes beside a swarm that answered in one second."""
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.node import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for p in (d / "records").rglob("*.jsonl.zst"):     # the members are missing here
         p.unlink()
@@ -230,9 +233,10 @@ def test_a_swarm_hint_not_yet_tried_ends_the_backoff(node, monkeypatch):  # noqa
 def test_record_shards_promoted_ask_for_a_scan_at_once(node, monkeypatch):  # noqa: F811
     """9f, live 2026-10-07: the second peer held its records with an empty
     manifest — discovery runs at start, on add and every six hours."""
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.node import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for p in (d / "records").rglob("*.jsonl.zst"):
         p.unlink()
@@ -442,9 +446,10 @@ def test_a_member_no_neighbour_offers_is_deferred_and_said_not_waited_on(node, f
 
 
 def test_the_beat_reads_what_the_digests_offer_writes_a_running_row_and_backs_off_on_nothing(node, monkeypatch):  # noqa: F811
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.node import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for p in (d / "records").rglob("*.jsonl.zst"):
         p.unlink()
@@ -498,9 +503,11 @@ def test_a_paused_collection_takes_nothing_in(node, monkeypatch):  # noqa: F811
     beat — the paused, emptied gutenberg was refilled with twelve bundles
     between the re-pin's carry and its rename. A paused collection takes no
     member and no bundle; the others go on."""
-    from app import collections as collections_mod, louise, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
+    from app.node import node_create
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
-    louise._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
+    node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
     c = collections_mod.by_name(c.name)
     for name in ("_complete", "_next_try", "_tried_hints"):
         monkeypatch.setattr(transport, name, {})

@@ -21,7 +21,7 @@ was wrong is worth keeping.** On 2026-09-10 the switch was made by
 repointing the legacy TOML's `[paths]` at the migrated tree — so the data
 was right, but the collection was still loaded down the legacy path, with
 its plugin and layers taken from the FILE. No TOML on the node had ever
-carried a `codex` key; the bridge in `app/collections.py` was built,
+carried a `codex` key; the bridge in `app/engines/collections.py` was built,
 tested and unused.
 
 The file declared its own layer:
@@ -423,6 +423,6 @@ day of ordinary work, the gates pass through it, and the operator confirms.
 |---|---|
 | the model pool's `admission.py`, `placement.py`, `swap.py`, `swapyaml.py`, `front.py`'s `park` route | the model pool on llama-swap, the way back |
 | the model pool's image build, its model servers, its TrueNAS app file | the same |
-| `TRANSLATE_API="translate"` and its branch in `app/translate.py` | the shape the deployed MADLAD server speaks until 15f |
+| `TRANSLATE_API="translate"` and its branch in `app/engines/translate.py` | the shape the deployed MADLAD server speaks until 15f |
 | the HTTP handlers and `main` of `deploy/madlad-translate/server.py` (`/translate`, `/languages`, `/park`), `deploy/medcpt-rerank/server.py` (TEI `/rerank`) and `deploy/dar-legal-it/server.py` | served by llama-swap's model pool. **Their model code stays**: the LocalAI backends import it |
 | the pool config's lifecycle keys (`memory`, `priority`, `preload`, `park`, `cmd`) | read by the llama-swap front only |

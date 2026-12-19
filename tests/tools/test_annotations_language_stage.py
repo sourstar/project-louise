@@ -6,7 +6,7 @@ at the first part not scanned, a part whose records changed (or a new matcher
 version) scanned again."""
 import json
 
-from app import historical
+from app.ask import historical
 from app.hold import codex as cx
 from tools import annotations_language_stage as ls
 
@@ -44,7 +44,7 @@ def test_the_pass_resumes_and_scans_a_changed_part_again(tmp_path, monkeypatch):
         for path, _contributor in tasks:
             scanned.append(path)
             yield [stage(f"gutenberg:{path}")]
-    from app import parallel
+    from app.engines import parallel
     monkeypatch.setattr(parallel, "each_part", each_part)
     work = tmp_path / "work"
     first = ls.claims_of_target(tmp_path, "gutenberg", work, "x", log=lambda *_: None)

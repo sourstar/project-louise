@@ -1,5 +1,5 @@
-# The GPU probe (app/gpu_probe.py) for a Docker Desktop host, where the card
-# is /dev/dxg and is read through AMD's amdsmi (app/gpu_amdsmi.py). It runs
+# The GPU probe (app/engines/gpu_probe.py) for a Docker Desktop host, where the card
+# is /dev/dxg and is read through AMD's amdsmi (app/engines/gpu_amdsmi.py). It runs
 # on LocalAI's image because that is where ROCm, amdsmi and the WSL bridge
 # (librocdxg) already are; Louise's image does not carry them. The probe
 # needs only the standard library and app/ (no Louise dependency is imported

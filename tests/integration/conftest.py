@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 from nacl import signing
 
-from app import db, spaces
+from app.store import db
+from app.engines import spaces
 from tests.bundles.helpers import DIM, make_collection, seed_document
 
 PRODUCER_KEY = signing.SigningKey(bytes(range(32)))
@@ -46,7 +47,7 @@ def confirmed_space(monkeypatch):
 
 @pytest.fixture
 def producer(tmp_path, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "CORPUS_DIR", tmp_path / "corpus")
     collection = make_collection(tmp_path / "producer", name="gutenberg")

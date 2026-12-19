@@ -1,5 +1,5 @@
 """A collection's own embedding waits for the keeper's preload after a start
-(app/resident.py `holds_embedding`, app/worker.py `_preload_holds`).
+(app/engines/resident.py `holds_embedding`, app/node/worker.py `_preload_holds`).
 
 gutenberg on the node, 2026-11-25 (München): the worker started at 09:40:28,
 its embed producer at :31, the keeper began loading thirteen models at :36,
@@ -13,7 +13,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, resident, worker
+from app.store import db
+from app.engines import resident
+from app.node import worker
+from app.node import worker_publish
+from app.node import worker_acquire
+from app.node import worker_deferrals
 
 
 @pytest.fixture
@@ -110,9 +115,9 @@ def test_the_workers_gate_defers_says_so_once_and_then_that_it_goes_on(isolated_
     con = db.connect()
     asked: list[int] = []
     monkeypatch.setattr(worker, "_integrity_halts", lambda con, c: False)
-    monkeypatch.setattr(worker, "_endpoint_pause_holds", lambda con, c: False)
-    monkeypatch.setattr(worker, "_endpoint_busy_holds", lambda c: False)
-    monkeypatch.setattr(worker, "_quarantine_allows", lambda con, c, what: True)
+    monkeypatch.setattr(worker_deferrals, "_endpoint_pause_holds", lambda con, c: False)
+    monkeypatch.setattr(worker_publish, "_endpoint_busy_holds", lambda c: False)
+    monkeypatch.setattr(worker_acquire, "_quarantine_allows", lambda con, c, what: True)
     monkeypatch.setattr(backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
     why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
@@ -131,14 +136,15 @@ def test_the_workers_gate_defers_says_so_once_and_then_that_it_goes_on(isolated_
 
 
 def test_a_worker_long_started_never_waits(isolated_config):
-    assert worker._BORN < 0, "the suite's worker started long ago (tests/conftest.py)"
-    assert resident.holds_embedding(worker._BORN) is None
+    assert worker_publish._BORN < 0, "the suite's worker started long ago (tests/conftest.py)"
+    assert resident.holds_embedding(worker_publish._BORN) is None
 
 
 def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isolated_config, monkeypatch):
     """`_settle_the_run` gates a version-3 copy at once, with nothing to
     embed: that gate's own load and probes wait for the preload as well."""
-    from app import copy_state, run_check
+    from app.hold import copy_state
+    from app.engines import run_check
     collection = SimpleNamespace(name="legi_F")
     con = db.connect()
     asked: list[int] = []
@@ -148,17 +154,17 @@ def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isola
     monkeypatch.setattr(worker.backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
     why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert asked == []
     why[0] = None
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert asked == [1]
 
 
 def test_the_resume_is_read_from_the_run_modes_own_history(isolated_config):
     """No fixture of this file here: the real `_resumed_at`, on the test's own
     node store."""
-    from app import node_state
+    from app.store import node_state
     resident.reset()
     node_state.set_worker_state("paused", by="an engine swap")
     node_state.set_worker_state("running", by="the swap is done")

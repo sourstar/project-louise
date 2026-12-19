@@ -1,5 +1,5 @@
 """tools/measure/client_per_request.py: the harness that says what a fresh
-HTTP client per request costs a wave of model requests (app/translate.py,
+HTTP client per request costs a wave of model requests (app/engines/translate.py,
 2026-12-18)."""
 import httpx
 

@@ -14,7 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embeddings, layers as layers_mod
+from app.engines import collections as collections_mod, embeddings
+from app.format import layers as layers_mod
 from app.bundles import checks
 from app.hold import admit, calibration as cal, check as chk, collection as col, \
     land as landing, records as rec, snapshot as snap
@@ -163,6 +164,7 @@ def test_the_pair_set_is_drawn_from_the_collection_s_own_records(pair_shard, mon
     assert all(p in {(a, b) for _, a, b in admissible} for p in pairs)
 
 
+@pytest.mark.own_refs("pairs.jsonl", "pairs.sources.json")     # the tool's output, where it was told
 def test_the_tool_writes_the_set_and_its_provenance(pair_shard, tmp_path, monkeypatch, capsys):
     import json
 

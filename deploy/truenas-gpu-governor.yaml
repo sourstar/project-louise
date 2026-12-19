@@ -1,4 +1,4 @@
-# THE GPU GOVERNOR (app/gpu_governor.py, docs/notes/scheduling.md §12): a
+# THE GPU GOVERNOR (app/engines/gpu_governor.py, docs/notes/scheduling.md §12): a
 # TrueNAS app of its OWN, never a service of louise-rag.
 #
 # What it does. It holds the Arc's min_freq at its maximum while the node's
@@ -33,7 +33,7 @@
 # folder, are left for the operator to remove once a deploy has made these.)
 #
 # The profile's GPU level (2026-10-27, docs/notes/node-profiles-design.md;
-# app/gpu_level.py). It reads platform.toml's [schedule] (the config
+# app/engines/gpu_level.py). It reads platform.toml's [schedule] (the config
 # directory, read-only) in the node's local time (TZ, the same as Louise's),
 # and writes the card's power limit, hwmon `power1_max`: the card's
 # `device/hwmon/` is bound writable at /gpuhwmon (hwmonN inside; N changes

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import web
+from app.surfaces import web
 
 
 @pytest.fixture

@@ -57,8 +57,8 @@ def test_the_pilot_tools_pin_their_chunkers_search_and_scoring():
     missed now is."""
     for entry in ("tools/legal_pilot.py", "tools/chunker_mode.py", "tools/chunker_languages.py"):
         got = {p.relative_to(code_pin.ROOT).as_posix() for p in code_pin.closure(ROOT / entry)}
-        assert {"app/chunking.py", "app/chunking_legal.py", "app/layers.py", "app/fts.py",
-                "app/retrieval.py", "tools/legal_pilot.py", "tools/chunker_mode.py", entry} <= got, entry
+        assert {"app/format/chunking.py", "app/format/chunking_legal.py", "app/format/layers.py", "app/store/fts.py",
+                "app/ask/retrieval.py", "tools/legal_pilot.py", "tools/chunker_mode.py", entry} <= got, entry
 
 
 def test_a_retrieval_tag_carries_the_run_code_digest():

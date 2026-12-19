@@ -6,8 +6,10 @@ import tomllib
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, louise
-from app.api import app
+from app.engines import collections as collections_mod
+from app.store import config
+from app.node import node_create
+from app.surfaces.api import app
 from tests.hold.conftest import KEY, PLATFORM, fake_embed
 from tests.hold.test_template import recipe
 
@@ -31,7 +33,7 @@ def client(tmp_path, isolated_config, monkeypatch):
     monkeypatch.setattr(node_keys, "load_signing_key", lambda: KEY)
     # the calibration set is embedded by the recipe's encoder; offline, the
     # hold fixtures' deterministic stand-in (tests/hold/conftest.py)
-    monkeypatch.setattr(louise, "_embed_for_recipe", lambda space, url=None, model=None, **kw: fake_embed)
+    monkeypatch.setattr(node_create, "_embed_for_recipe", lambda space, url=None, model=None, **kw: fake_embed)
     with TestClient(app) as c:
         c.headers["X-Admin-Token"] = "sekrit"
         yield c
@@ -41,7 +43,7 @@ ENC = "http://models:8080/upstream/medcpt-article"
 #: the shared test recipe is a bi-encoder space (09 §9.3's worked example), so
 #: `create` needs the query side's endpoint too
 QENC = "http://models:8080/upstream/medcpt-query"
-_REAL_EMBED_FOR_RECIPE = louise._embed_for_recipe
+_REAL_EMBED_FOR_RECIPE = node_create._embed_for_recipe
 
 
 def c_encoder_url(held: str) -> str:
@@ -52,17 +54,17 @@ def c_encoder_url(held: str) -> str:
 def test_a_create_that_names_no_encoder_is_refused_and_writes_nothing(client, monkeypatch):
     """A collection names its own encoder, and there is no default one
     (operator, 2026-09-18)."""
-    monkeypatch.setattr(louise, "_embed_for_recipe", _REAL_EMBED_FOR_RECIPE)
+    monkeypatch.setattr(node_create, "_embed_for_recipe", _REAL_EMBED_FOR_RECIPE)
     r = client.post(ROUTE, json={"plugin": "gutenberg", "recipe": recipe()})
     assert r.status_code == 409 and "--encoder" in r.json()["detail"]
     assert not collections_mod.config_toml_path("gutenberg").exists()
 
 
 def created(client, body: dict) -> dict:
-    """The route queues; the worker's job thread runs it (app/jobs.py) —
+    """The route queues; the worker's job thread runs it (app/node/jobs.py) —
     here, the same `run_next` it calls, once."""
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     r = client.post(ROUTE, json=body)
     assert r.status_code == 202, r.text
     assert r.json()["state"] == "queued"
@@ -189,7 +191,7 @@ def test_a_url_naming_no_model_without_its_key_is_refused_at_once(client):
 
 def test_a_vega_create_names_api_and_models_and_calibrates_with_them(client, monkeypatch):
     asked = []
-    monkeypatch.setattr(louise, "_embed_for_recipe",
+    monkeypatch.setattr(node_create, "_embed_for_recipe",
                         lambda space, url, model=None, **kw:
                         asked.append((model, kw.get("api"))) or fake_embed)
     j = created(client, {"plugin": "gutenberg", "recipe": recipe(), "encoder": LOCALAI,
@@ -238,7 +240,7 @@ def _target_and_claims(client):
     about two of its records (tests/hold/test_annotations.py's helpers)."""
     from app.hold.annotations import SHARD_RECORDS  # noqa: F401 — the module the route runs
     from tests.hold.test_annotations import TARGET_SNAPSHOT, a_claim, a_target, claims_file
-    root = louise._default_root()
+    root = node_create._default_root()
     root.mkdir(parents=True, exist_ok=True)
     a_target(root)
     return TARGET_SNAPSHOT, claims_file(a_claim(), a_claim("pubmed:3", "pubmed:1", confidence="0.73"))
@@ -270,7 +272,7 @@ def test_the_create_is_checked_then_queued_and_the_worker_writes_it_in_any_mode(
     the first snapshot (the worker's key) and embeds nothing, so unlike
     `collection-create` it does not wait for a mode that embeds."""
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from app.hold import collection as col
     snapshot, claims = _target_and_claims(client)
     r = client.post(ANN_ROUTE, params=_form(snapshot), content=claims)
@@ -291,14 +293,14 @@ def test_the_create_is_checked_then_queued_and_the_worker_writes_it_in_any_mode(
                         "--title 'Same works' --summary 'Claims.'")
     (held,) = collections_mod.load_annotations()
     assert held.name == "pubmed-same-work" and held.codex.collection_id == d["collection_id"]
-    assert col.show(louise._default_root(), "pubmed-same-work")["annotates"]["target"] == "pubmed"
+    assert col.show(node_create._default_root(), "pubmed-same-work")["annotates"]["target"] == "pubmed"
     assert not uploads[0].exists(), "read once, then gone"
     assert collections_mod.load_all() == [] or "pubmed-same-work" not in [c.name for c in collections_mod.load_all()]
 
 
 def test_a_refused_claims_file_is_409_and_queues_nothing(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from tests.hold.test_annotations import a_claim, claims_file
     snapshot, claims = _target_and_claims(client)
     bad = claims_file(a_claim("pubmed:1", "pubmed:99"))
@@ -341,7 +343,7 @@ def test_the_librarys_form_offers_the_annotations_type(client):
 
 def _created(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     snapshot, claims = _target_and_claims(client)
     assert client.post(ANN_ROUTE, params=_form(snapshot), content=claims).status_code == 202
     with closing(jobs.connect()) as con:
@@ -351,7 +353,7 @@ def _created(client):
 
 def test_the_update_is_checked_then_queued_and_the_worker_writes_the_next_snapshot(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from app.hold import snapshot as sn
     from tests.hold.test_annotations import a_claim, claims_file
     held = _created(client)
@@ -380,7 +382,7 @@ def test_the_update_is_checked_then_queued_and_the_worker_writes_the_next_snapsh
 
 def test_an_empty_body_re_checks_and_nothing_to_do_queues_nothing(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from tests.hold.test_annotations import a_claim, claims_file
     _created(client)
     route = "/api/hold/annotations/pubmed-same-work/update"

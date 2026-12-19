@@ -22,7 +22,9 @@ bounded).
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod, db, discovery, retrieval
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.ask import retrieval
 from app.plugins.base import Entity, RefLink
 from app.refs.resolver import Reached
 

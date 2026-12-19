@@ -11,7 +11,7 @@
    cron jobs"
 
 One switch moves the chat model, the run mode and the network budget
-(app/node_mode.py); which mode the node is in is the node's state and
+(app/store/node_mode.py); which mode the node is in is the node's state and
 survives a restart, what each mode means is platform.toml's.
 """
 import json
@@ -22,7 +22,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, louise, node_mode, node_state, platform_config, worker
+from app.store import config, db, node_mode, node_state, platform_config
+from app.surfaces import louise
+from app.node import worker_models
+from app.node import worker_shared
 from app.transfer import schedule as sched
 from app.transfer.clock import FakeClock
 from app.transfer.manager import Direction, TransferManager
@@ -159,7 +162,7 @@ def test_a_switch_to_query_mode_stops_the_processing_whatever_its_network_choice
     assert node_mode.current() == "query" and node_state.worker_state() == "acquire-only"
     assert not node_state.mode_runs(node_state.worker_state(), node_state.EMBED), \
         "query mode never embeds: the system is kept unloaded for a question's models"
-    from app import resident
+    from app.engines import resident
     assert node_state.worker_state() in resident.PRELOADING_MODES, \
         "and it is ALWAYS a mode in which the keeper preloads them, whatever the network choice"
 
@@ -317,18 +320,18 @@ def test_the_round_applies_the_modes_budget_and_follows_the_file_without_a_resta
     m = TransferManager(platform=platform_config.load(), clock=FakeClock())
     started: list = []
     with node_state.connect() as c:
-        assert worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a)) == "embed"
+        assert worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a)) == "embed"
         assert _rates(m) == pytest.approx((8 * MB, 1 * MB))
         said = _lines(capsys)
         assert len(said) == 1 and "node in embed mode (read): chat model chat-9b" in said[0]
         assert "down 8.0 MB/s, up 1.0 MB/s ([budget])" in said[0]
         assert started == [], "the first read is not a switch: no model is unloaded at boot"
 
-        worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
+        worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
         assert _lines(capsys) == [], "ONE line: a round that changes nothing says nothing"
 
         node_mode.switch("query", by="test")
-        assert worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a)) == "query"
+        assert worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a)) == "query"
         assert _rates(m) == pytest.approx((2 * MB, 0.5 * MB))
         assert "node in query mode (embed -> query): chat model chat-35b" in _lines(capsys)[0]
         assert started == [("embed", "query")], "a switch changes the chat model, behind"
@@ -336,7 +339,7 @@ def test_the_round_applies_the_modes_budget_and_follows_the_file_without_a_resta
         # the page's edit of a budget: the next round has it, no restart
         platform('[budget]\ndown_max = "10MB"\nup_max = "1MB"\n[models]\nchat_large = "chat-35b"\n'
                  'chat_small = "chat-9b"\n[modes]\nchat_down_max = "3MB"\n')
-        worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
+        worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
         assert _rates(m) == pytest.approx((3 * MB, 1 * MB))
         assert "node in query mode (budget changed)" in _lines(capsys)[0]
         assert started == [("embed", "query")], "a budget change is not a switch"
@@ -350,16 +353,16 @@ def test_a_switch_made_while_the_worker_was_down_still_changes_the_model_when_it
     m = TransferManager(platform=platform_config.load(), clock=FakeClock())
     started: list = []
     with node_state.connect() as c:
-        worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))     # embed, acted on
+        worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))     # embed, acted on
         assert node_mode.applied(c) == "embed" and started == []
         node_mode.switch("query", by="cron")
-        worker._node_mode_seen[:] = [None, None]                                       # a new worker process
+        worker_models._node_mode_seen[:] = [None, None]                                       # a new worker process
         capsys.readouterr()
-        worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
+        worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
         assert started == [("embed", "query")] and node_mode.applied(c) == "query"
         assert "embed -> query, switched while the worker was down" in _lines(capsys)[0]
-        worker._node_mode_seen[:] = [None, None]                                       # and one more restart
-        worker._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
+        worker_models._node_mode_seen[:] = [None, None]                                       # and one more restart
+        worker_models._apply_node_mode(c, manager=m, start=lambda *a: started.append(a))
         assert started == [("embed", "query")], "a restart in the mode already acted on changes no model"
         assert "(read)" in _lines(capsys)[0]
 
@@ -385,7 +388,7 @@ class _Runner:
     """What a switch asks of the model server: the unload and the load."""
 
     def __init__(self, monkeypatch, loaded=("chat-9b",)):
-        from app import llm, model_load
+        from app.engines import llm, model_load
         self.calls: list = []
         self.loaded = set(loaded)
         monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080/v1/chat/completions")
@@ -407,7 +410,7 @@ def test_a_switch_unloads_the_chat_model_left_and_loads_the_one_entered(platform
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
-    got = worker._mode_models("embed", "query", question=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False)
     assert got == {"old": "chat-9b", "new": "chat-35b", "unloaded": True, "loaded": True}
     assert runner.calls == [("unload", "chat-9b"), ("warm", "chat-35b")], \
         "the memory of the model left is given back BEFORE the one entered is loaded"
@@ -418,7 +421,7 @@ def test_a_switch_between_modes_that_name_one_model_unloads_nothing(platform, mo
     platform('[models]\nchat = "chat-one"\n')
     runner = _Runner(monkeypatch, loaded=("chat-one",))
     node_mode.switch("query", by="test")
-    worker._mode_models("embed", "query", question=lambda: False)
+    worker_models._mode_models("embed", "query", question=lambda: False)
     assert runner.calls == [] and runner.loaded == {"chat-one"}
     assert "both modes name chat-one" in capsys.readouterr().out
 
@@ -432,21 +435,21 @@ def test_a_switch_waits_for_the_answer_in_flight_but_not_for_ever(platform, monk
     def question():                         # an answer streams for two looks, then ends
         asked.append(len(runner.calls))
         return len(asked) < 3
-    worker._mode_models("embed", "query", question=question, sleep=lambda s: None)
+    worker_models._mode_models("embed", "query", question=question, sleep=lambda s: None)
     assert asked == [0, 0, 0], "nothing was unloaded under the answer"
     assert runner.calls[0] == ("unload", "chat-9b")
 
     runner.calls.clear()
-    worker._mode_models("query", "embed", wait_s=0.0, question=lambda: True, sleep=lambda s: None)
+    worker_models._mode_models("query", "embed", wait_s=0.0, question=lambda: True, sleep=lambda s: None)
     assert ("unload", "chat-35b") in runner.calls, "an answer that never ends does not hold the switch"
 
 
 def test_a_model_that_does_not_load_at_the_switch_is_said_and_does_not_raise(platform, monkeypatch, capsys):
-    from app import llm
+    from app.engines import llm
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     monkeypatch.setattr(llm, "warm", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("120 s")))
-    got = worker._mode_models("embed", "query", question=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False)
     assert got["loaded"] is False
     assert "did not load now" in capsys.readouterr().out
 
@@ -494,7 +497,7 @@ def test_node_resume_goes_back_to_what_the_mode_runs(platform, capsys):
 
 @pytest.fixture
 def client(isolated_config, platform, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     with TestClient(app) as c:
@@ -541,7 +544,7 @@ def test_the_control_route_refuses_to_run_everything_in_chat_mode(client):
 def _rooms(monkeypatch, *fits, why="chat-35b needs 21,715 MiB … — vega-bge-m3 pinned by work in flight",
            unloaded=()):
     """The room the switch is made, one answer an ask (the last one for ever)."""
-    from app import model_evict
+    from app.engines import model_evict
     asked: list = []
 
     def room(server, model, *, horizon, protect=(), **kw):
@@ -571,18 +574,18 @@ def test_a_switch_makes_the_room_first_and_waits_for_it(platform, monkeypatch, c
     into the full card and died for device memory 75.2 s later, and the first
     question waited behind it and the reload — 48.9 s to its first word. The
     switch asks again until the room is there, then loads."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False, False, True)
     inside = []
     real_warm = runner.warm
-    monkeypatch.setattr(__import__("app.llm", fromlist=["warm"]), "warm",
+    monkeypatch.setattr(__import__("app.engines.llm", fromlist=["warm"]), "warm",
                         lambda *a, **k: (inside.append(model_evict._room_made.get()), real_warm()))
     slept = []
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=slept.append, busy=lambda: False)
-    assert asked == ["chat-35b"] * 3 and slept == [worker.MODE_ROOM_POLL_S] * 2
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=slept.append, busy=lambda: False)
+    assert asked == ["chat-35b"] * 3 and slept == [worker_models.MODE_ROOM_POLL_S] * 2
     assert got["loaded"] is True and runner.calls == [("unload", "chat-9b"), ("warm", "chat-35b")]
     assert inside == [True], "the room is made: the cold-load hook does not make it again"
 
@@ -592,7 +595,7 @@ def test_a_switch_s_paged_room_ends_its_promise_with_the_warm(platform, monkeypa
     that ended no load of ours (here: a runner whose warm is no `ensure_loaded`; live, a model
     found loaded already, or a warm that raised) left it standing PAGING_HELD_S, refusing every
     other page of the process meanwhile."""
-    from app import model_evict, model_load
+    from app.engines import model_evict, model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -603,7 +606,7 @@ def test_a_switch_s_paged_room_ends_its_promise_with_the_warm(platform, monkeypa
         return model_evict.Outcome(True, why="paged", paged=1 << 30)
     monkeypatch.setattr(model_evict, "make_room_for", room)
     try:
-        got = worker._mode_models("embed", "query", question=lambda: False, busy=lambda: False)
+        got = worker_models._mode_models("embed", "query", question=lambda: False, busy=lambda: False)
         assert got["loaded"] is True and model_evict._paging == {}
     finally:
         model_evict.reset()
@@ -615,10 +618,10 @@ def test_a_switch_whose_room_never_comes_sends_no_load_the_card_cannot_hold(plat
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False)
     clock = _Clock()
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
                               busy=lambda: False)
     assert got["loaded"] is False and ("warm", "chat-35b") not in runner.calls
-    assert len(asked) == int(worker.MODE_ROOM_WAIT_S / worker.MODE_ROOM_POLL_S) + 1, "bounded"
+    assert len(asked) == int(worker_models.MODE_ROOM_WAIT_S / worker_models.MODE_ROOM_POLL_S) + 1, "bounded"
     out = capsys.readouterr().out
     assert "chat-35b not loaded now — no room on the card after 240 s" in out and "pinned by work in flight" in out
     assert "it loads when there is room, or at the first question" in out
@@ -627,7 +630,7 @@ def test_a_switch_whose_room_never_comes_sends_no_load_the_card_cannot_hold(plat
 def test_a_switch_counts_the_room_once_the_driver_shows_the_old_model_gone(platform, monkeypatch):
     """The card's reading lags a process's exit: counted from a reading that
     still holds the 9B, the room would stop models the switch need not stop."""
-    from app import model_evict, model_load, resident
+    from app.engines import model_evict, model_load, resident
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -644,21 +647,21 @@ def test_a_switch_counts_the_room_once_the_driver_shows_the_old_model_gone(platf
     asked_after = []
     monkeypatch.setattr(model_evict, "make_room_for",
                         lambda s, m, **k: asked_after.append(list(seen)) or model_evict.Outcome(True))
-    worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert asked_after == [[20, 20, 19, 14]], "the room asked once the card shows half the 9B given back"
 
 
 def test_a_switch_waiting_for_room_stops_waiting_when_the_model_is_loaded_meanwhile(platform, monkeypatch):
     """The keeper's beat, or a question, may load it while the switch waits:
     counted then, the model's own bytes would read as a card with no room."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False)
     monkeypatch.setattr(model_load, "loaded_models",
                         lambda server, *a, **k: {"chat-35b"} if len(asked) >= 2 else set())
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert len(asked) == 2 and got["loaded"] is True, "it stopped waiting once the model was there"
 
 
@@ -673,7 +676,7 @@ def test_a_switch_asks_no_room_beside_a_call_running_and_never_stops_for_one(pla
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, True)
     calls = iter([True, True, False])                    # a keeper's warm, for two polls
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
                               busy=lambda: next(calls, False))
     assert asked == ["chat-35b"] and got["loaded"] is True, "asked once the call ended, and loaded"
 
@@ -685,7 +688,7 @@ def test_a_call_that_holds_the_card_for_the_whole_wait_leaves_the_load_to_the_fi
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, True)
     clock = _Clock()
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
                               busy=lambda: True)
     assert asked == [] and got["loaded"] is False and ("warm", "chat-35b") not in runner.calls
     assert "a call was still running on the card when the 240 s wait ended" in capsys.readouterr().out
@@ -699,14 +702,14 @@ def test_a_call_is_running_while_its_claim_is_refreshed_and_a_linger_is_none(mon
                           # one row for both hid the call; one a process, the call is seen
                           ([now + 240.0, now + 4.0], True)):
         monkeypatch.setattr(dispatch, "claims", lambda rows=rows: list(rows))
-        assert worker._live_call() is running, rows
+        assert worker_models._live_call() is running, rows
 
 
 def test_one_processs_end_never_erases_anothers_claim(isolated_config, monkeypatch):
     """THE FIFTH READ, run (and the third's #76): one claim row written by every
     process — a keeper's warm in the worker ended and wrote 0 over the web's
     question still running. A row a process; every process's is read."""
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:web")
@@ -714,7 +717,7 @@ def test_one_processs_end_never_erases_anothers_claim(isolated_config, monkeypat
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:worker")
     dispatch._write_claim(0.0)                               # the worker's warm ends
     dispatch._claim_seen.clear()
-    assert dispatch.interactive_active() and worker._live_call(), "the web's call is still seen"
+    assert dispatch.interactive_active() and worker_models._live_call(), "the web's call is still seen"
     assert len(dispatch.claims()) == 3, "a row a process, and the row of before (the seventh read)"
 
 
@@ -722,7 +725,7 @@ def test_a_real_interactive_call_pauses_the_switch_and_a_linger_does_not(platfor
     """The real claim, not a stand-in (the fourth read: every switch test
     stubbed the question)."""
     import threading
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     from app.rage.dispatch import Level
     node_state.connect().close()
@@ -740,14 +743,14 @@ def test_a_real_interactive_call_pauses_the_switch_and_a_linger_does_not(platfor
     t.start()
     assert inside.wait(5)
     try:
-        assert worker._live_call() is True
+        assert worker_models._live_call() is True
     finally:
         release.set()
         t.join(5)
-    assert worker._live_call() is False, "ended: the claim is let go"
+    assert worker_models._live_call() is False, "ended: the claim is let go"
     with dispatch.question(linger=300.0):
         pass
-    assert worker._live_call() is False, "a question's linger is no call running"
+    assert worker_models._live_call() is False, "a question's linger is no call running"
 
 
 def test_a_switch_back_ends_the_first_switchs_wait(platform, monkeypatch, capsys):
@@ -757,27 +760,27 @@ def test_a_switch_back_ends_the_first_switchs_wait(platform, monkeypatch, capsys
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False)
-    gen = worker._mode_gen[0]
+    gen = worker_models._mode_gen[0]
 
     def sleep(s):
-        worker._mode_gen[0] = gen + 1                     # `_start_mode_models` for the switch back
+        worker_models._mode_gen[0] = gen + 1                     # `_start_mode_models` for the switch back
     try:
-        got = worker._mode_models("embed", "query", question=lambda: False, sleep=sleep, busy=lambda: False,
+        got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=sleep, busy=lambda: False,
                                   gen=gen)
     finally:
-        worker._mode_gen[0] = gen
+        worker_models._mode_gen[0] = gen
     assert got["loaded"] is False and len(asked) == 1 and not [c for c in runner.calls if c[0] == "warm"]
     assert "a newer switch owns the models" in capsys.readouterr().out
 
 
 def test_a_switch_joins_a_load_in_flight_and_asks_no_room_for_it(platform, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False)
     monkeypatch.setattr(model_load, "in_flight", lambda server, model: model == "chat-35b")
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert asked == [] and got["loaded"] is True, "the keeper's flight: the warm joins it"
 
 
@@ -785,7 +788,7 @@ def test_a_switch_waits_for_a_load_of_the_old_model_before_it_unloads_it(platfor
     """THE FOURTH READ, run: switched back during the older switch's 75 s load,
     `unload` found the model not listed and did nothing; the load then ended,
     and both chat models were resident in embed mode."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch, loaded=("chat-35b",))
     node_mode.switch("embed", by="test")
@@ -799,7 +802,7 @@ def test_a_switch_waits_for_a_load_of_the_old_model_before_it_unloads_it(platfor
         return False
     monkeypatch.setattr(model_load, "in_flight", in_flight)
     slept = []
-    worker._mode_models("query", "embed", question=lambda: False, sleep=slept.append, busy=lambda: False)
+    worker_models._mode_models("query", "embed", question=lambda: False, sleep=slept.append, busy=lambda: False)
     assert loading[0] == 0 and slept[:3] == [1.0, 1.0, 1.0], "waited for the load to end"
     assert runner.calls[0] == ("unload", "chat-35b"), "then unloaded it"
 
@@ -811,21 +814,21 @@ def test_a_switch_makes_a_partial_room_once(platform, monkeypatch, capsys):
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False, why="chat-35b: 7,023 of 21,715 MiB made", unloaded=("vega-a",))
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert len(asked) == 1 and got["loaded"] is False
     out = capsys.readouterr().out
     assert "chat-35b not loaded now — no room on the card (chat-35b: 7,023 of 21,715 MiB made)" in out
 
 
 def test_a_parked_chat_model_gets_its_room_asked(platform, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, True)
     monkeypatch.setattr(model_load, "loaded_models", lambda server, *a, **k: {"chat-35b"})
     monkeypatch.setattr(model_load, "parked", lambda server: {"chat-35b": (1, 2)})
-    worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert asked == ["chat-35b"], "parked is not loaded: its return needs its room"
 
 
@@ -835,15 +838,15 @@ def test_a_switch_back_during_the_answers_wait_unloads_nothing(platform, monkeyp
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
-    gen = worker._mode_gen[0]
+    gen = worker_models._mode_gen[0]
 
     def sleep(s):
-        worker._mode_gen[0] = gen + 1
+        worker_models._mode_gen[0] = gen + 1
     try:
-        got = worker._mode_models("embed", "query", question=lambda: True, sleep=sleep, busy=lambda: False,
+        got = worker_models._mode_models("embed", "query", question=lambda: True, sleep=sleep, busy=lambda: False,
                                   gen=gen)
     finally:
-        worker._mode_gen[0] = gen
+        worker_models._mode_gen[0] = gen
     assert runner.calls == [] and got["unloaded"] is False and got["loaded"] is False
     assert "a newer switch owns the models" in capsys.readouterr().out
 
@@ -855,7 +858,7 @@ def test_the_rounds_own_switch_thread_stops_if_the_node_switched_back_before_it_
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("embed", by="test")                  # already back when the thread starts
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, expect="query",
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, expect="query",
                               busy=lambda: False)
     assert runner.calls == [] and got["unloaded"] is False and got["loaded"] is False
     assert "the node switched again" in capsys.readouterr().out
@@ -866,13 +869,13 @@ def test_a_switch_makes_its_room_in_every_run_mode(platform, monkeypatch):
     paused, the cold-load hook makes no room for a preload, and the switch's
     load went into embed mode's encoders unsaid. The switch is the operator's
     own act: its room is made whatever the run mode."""
-    from app import node_state
+    from app.store import node_state
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "seed-only")
     asked = _rooms(monkeypatch, True)
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert asked == ["chat-35b"] and got["loaded"] is True
 
 
@@ -880,24 +883,24 @@ def test_into_a_mode_that_does_not_embed_the_old_modes_idle_pins_go_at_once(plat
     """THE SECOND READ: the pins the switch waited for go PIN_IDLE_S after
     their last batch and at the next beat — 120 to 180 s. Into query mode,
     which embeds nothing, they go now (RULE 1)."""
-    from app import model_pins, resident
+    from app.engines import model_pins, resident
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     monkeypatch.setattr(resident, "node_embeds", lambda state=None: False)
     released = []
     monkeypatch.setattr(model_pins, "release", lambda holder, *a, **k: released.append(holder))
-    with worker._pins_lock:
-        worker._pins["worker embed wikipedia"] = [0, time.time()]         # idle: its batch just ended
-        worker._pins["worker embed pubmed"] = [1, time.time()]            # a batch in flight: kept
+    with worker_shared._pins_lock:
+        worker_shared._pins["worker embed wikipedia"] = [0, time.time()]         # idle: its batch just ended
+        worker_shared._pins["worker embed pubmed"] = [1, time.time()]            # a batch in flight: kept
     try:
         _rooms(monkeypatch, True)
-        worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+        worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
         assert released == ["worker embed wikipedia"]
     finally:
-        with worker._pins_lock:
-            worker._pins.pop("worker embed wikipedia", None)
-            worker._pins.pop("worker embed pubmed", None)
+        with worker_shared._pins_lock:
+            worker_shared._pins.pop("worker embed wikipedia", None)
+            worker_shared._pins.pop("worker embed pubmed", None)
 
 
 def test_a_room_made_before_a_call_is_made_again_after_it(platform, monkeypatch):
@@ -905,18 +908,18 @@ def test_a_room_made_before_a_call_is_made_again_after_it(platform, monkeypatch)
     took what the room had freed — and when it ended the load went with the
     cold-load hook off, into a card with no room: the incident's own path. A
     call seen after the room was made sends the room round again."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, True)
     inside = []
     real_warm = runner.warm
-    monkeypatch.setattr(__import__("app.llm", fromlist=["warm"]), "warm",
+    monkeypatch.setattr(__import__("app.engines.llm", fromlist=["warm"]), "warm",
                         lambda *a, **k: (inside.append(model_evict._room_made.get()), real_warm()))
     # top: idle -> room; re-check: a call -> round again; top: idle -> room; re-check: idle -> load
     calls = iter([False, True, False, False])
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
                               busy=lambda: next(calls, False))
     assert asked == ["chat-35b", "chat-35b"], "the room asked again once the call had ended"
     assert got["loaded"] is True and inside == [True]
@@ -925,18 +928,18 @@ def test_a_room_made_before_a_call_is_made_again_after_it(platform, monkeypatch)
 def test_a_call_begun_after_the_room_at_the_bound_sends_no_load(platform, monkeypatch, capsys):
     """THE SIXTH READ, run: the room came late in the wait, a question began
     while it was made, and the bound passed — the load went beside the call."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     clock = _Clock()
 
     def room(server, model, *, horizon, protect=(), **kw):
-        clock.t += worker.MODE_ROOM_WAIT_S                 # the room took the rest of the wait
+        clock.t += worker_models.MODE_ROOM_WAIT_S                 # the room took the rest of the wait
         return model_evict.Outcome(True)
     monkeypatch.setattr(model_evict, "make_room_for", room)
     calls = iter([False, True])                            # idle at the top; a question at the re-check
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
                               busy=lambda: next(calls, True))
     assert got["loaded"] is False and ("warm", "chat-35b") not in runner.calls
     assert "a call was still running on the card when the 240 s wait ended" in capsys.readouterr().out
@@ -945,13 +948,13 @@ def test_a_call_begun_after_the_room_at_the_bound_sends_no_load(platform, monkey
 def test_a_load_the_runner_does_not_list_after_the_warm_is_not_loaded(platform, monkeypatch, capsys):
     """The fifth read, run: a load that failed (HTTP 500, out of device memory)
     raises nothing from the warm. Loaded is what the runner lists after it."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     _rooms(monkeypatch, True)
     monkeypatch.setattr(model_load, "loaded_models", lambda server, *a, **k: set())
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None, busy=lambda: False)
     assert ("warm", "chat-35b") in runner.calls and got["loaded"] is False
     assert "chat-35b not loaded" in capsys.readouterr().out
 
@@ -959,12 +962,12 @@ def test_a_load_the_runner_does_not_list_after_the_warm_is_not_loaded(platform, 
 def test_the_keepers_loads_count_as_a_call_beside_the_room(monkeypatch):
     """The fifth read: the keeper makes its room before it takes the claim, so a
     switch's room made beside one of its loads would count the card twice."""
-    from app import resident
-    monkeypatch.setattr(worker, "_live_call", lambda: False)
+    from app.engines import resident
+    monkeypatch.setattr(worker_models, "_live_call", lambda: False)
     monkeypatch.setattr(resident, "warming", lambda: True)
-    assert worker._busy_for_room() is True
+    assert worker_models._busy_for_room() is True
     monkeypatch.setattr(resident, "warming", lambda: False)
-    assert worker._busy_for_room() is False
+    assert worker_models._busy_for_room() is False
 
 
 def test_a_misread_of_the_store_is_read_again_before_it_ends_the_switch(platform, monkeypatch):
@@ -977,13 +980,13 @@ def test_a_misread_of_the_store_is_read_again_before_it_ends_the_switch(platform
     reads = iter(["embed"])                                 # one misread, then the store as it is
     real = node_mode.current
     monkeypatch.setattr(node_mode, "current", lambda *a, **k: next(reads, None) or real(*a, **k))
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
                               busy=lambda: False, expect="query")
     assert got["loaded"] is True and ("warm", "chat-35b") in runner.calls
 
     runner.calls.clear()
     monkeypatch.setattr(node_mode, "current", lambda *a, **k: "embed")    # switched back for real
-    got = worker._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
+    got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=lambda s: None,
                               busy=lambda: False, expect="query")
     assert got["loaded"] is False and runner.calls == []
 
@@ -994,7 +997,7 @@ def test_the_claim_rows_are_one_a_process_read_with_the_row_of_before_and_pruned
     request paid a second write each time. A range on the key; at a process's
     first write and then hourly; the one row of before read and pruned."""
     import sqlite3
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     con = sqlite3.connect(node_state.path(), isolation_level=None)
@@ -1005,7 +1008,7 @@ def test_the_claim_rows_are_one_a_process_read_with_the_row_of_before_and_pruned
                      ("interactiveXuntil:1", repr(old)),              # another key: never touched
                      ("INTERACTIVE_UNTIL:1", repr(old))])
     dispatch._claim_seen.clear()
-    assert dispatch.interactive_active() and worker._live_call(), "the row of before is read"
+    assert dispatch.interactive_active() and worker_models._live_call(), "the row of before is read"
 
     monkeypatch.setattr(dispatch, "_pruned_at", [])
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:7@5")
@@ -1053,21 +1056,21 @@ def test_a_cold_load_running_in_the_worker_counts_beside_the_room(monkeypatch):
     behind their batches (5–24 s) while the switch counts the 9B's room on a
     card that does not show their bytes yet — both let over the line. A cold
     load in this process is a call beside the room; the chat model's own is not."""
-    from app import model_load, resident
-    monkeypatch.setattr(worker, "_live_call", lambda: False)
+    from app.engines import model_load, resident
+    monkeypatch.setattr(worker_models, "_live_call", lambda: False)
     monkeypatch.setattr(resident, "warming", lambda: False)
     monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080/v1/chat/completions")
     monkeypatch.setattr(model_load, "loading", lambda: [("http://vega:8090", "vega-bge-m3")])
-    assert worker._busy_for_room() is True
+    assert worker_models._busy_for_room() is True
     monkeypatch.setattr(model_load, "loading",
                         lambda: [(model_load.server_of(config.CHAT_URL), config.CHAT_MODEL)])
-    assert worker._busy_for_room() is False
+    assert worker_models._busy_for_room() is False
     monkeypatch.setattr(model_load, "loading", lambda: [])
-    assert worker._busy_for_room() is False
+    assert worker_models._busy_for_room() is False
 
 
 def test_a_switch_that_sends_no_load_leaves_no_room_marked_as_paged(platform, monkeypatch):
-    from app import model_evict, model_load
+    from app.engines import model_evict, model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -1080,7 +1083,7 @@ def test_a_switch_that_sends_no_load_leaves_no_room_marked_as_paged(platform, mo
     clock = _Clock()
     calls = iter([False])                                  # idle at the top; a call from the re-check on
     try:
-        got = worker._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
+        got = worker_models._mode_models("embed", "query", question=lambda: False, sleep=clock.sleep, clock=clock,
                                   busy=lambda: next(calls, True))
         assert got["loaded"] is False and ("warm", "chat-35b") not in runner.calls
         assert key not in model_evict._paged, "the room no load used is forgotten"
@@ -1093,7 +1096,7 @@ def test_the_row_of_before_is_written_for_a_reader_of_the_code_before(isolated_c
     container is made again (deploy stage 8); it reads the one row alone and
     saw no claim. Both are written in one statement."""
     import sqlite3
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:7@5")

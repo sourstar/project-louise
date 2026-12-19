@@ -23,7 +23,7 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 
-from app.backend import read_cache
+from app.engines.backend import read_cache
 from app.rage import scan
 
 from . import ids
@@ -42,7 +42,7 @@ _LOCATOR_SEP = "::"
 _cache_lock = threading.Lock()
 _layouts: OrderedDict = OrderedDict()     # path -> (mtime, [row group start offsets], total)
 #: (path, group) -> (mtime, table), in the process's one read budget
-#: (app/backend.py `READ_CACHE`, config.READ_CACHE_BYTES); it held 8 groups,
+#: (app/engines/backend.py `READ_CACHE`, config.READ_CACHE_BYTES); it held 8 groups,
 #: then 256 MiB of its own
 _groups = read_cache("wikipedia archive")
 _MAX_LAYOUTS = 64
@@ -78,7 +78,7 @@ def _group_table(path: str, g: int):
     def load() -> tuple[tuple, int]:
         table = pq.ParquetFile(path).read_row_group(g, columns=list(READ_COLUMNS))
         return (mtime, table), table.nbytes
-    # one read per group at a time (app/backend.py `get_or_load`); a group of
+    # one read per group at a time (app/engines/backend.py `get_or_load`); a group of
     # a file replaced since is read again
     return _groups.get_or_load((path, g), load, valid=lambda hit: hit[0] == mtime)[1]
 
@@ -204,7 +204,7 @@ def covered_articles(root: Path, state_dir: Path | None, *, write: bool = True):
     no parquet. Independent of the scan cursor on purpose: a shard the
     cursor skips is still coverage. An unreadable shard covers nothing (its
     discovery reports it). `write=False`: the cache is read where it is and
-    never written (a read-only check, app/wikipedia_coverage.py). An entry
+    never written (a read-only check, app/engines/wikipedia_coverage.py). An entry
     under the walked path's key (before 2026-11-17) is read and, writing,
     moved to its physical key: nothing is read again for the change."""
     import numpy as np

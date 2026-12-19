@@ -1,4 +1,4 @@
-"""app/worker.py: round-robin ingestion across ALL configured collections —
+"""app/node/worker.py: round-robin ingestion across ALL configured collections —
 P0.5's fix for a real bug found while reading worker.py's own code: before
 this, run_forever() hardcoded collections[0], so a second configured
 collection was silently, permanently never discovered or ingested.
@@ -6,7 +6,9 @@ collection was silently, permanently never discovered or ingested.
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 

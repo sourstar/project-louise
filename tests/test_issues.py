@@ -1,6 +1,6 @@
 """The origin's inconsistencies, logged and flagged (06 §6.1, amended
 2026-10-25, operator: "Make the parsers such that on a regular basis any
-inconsistency is logged and flagged"; app/issues.py).
+inconsistency is logged and flagged"; app/store/issues.py).
 
 Each wired case produces its issue; a re-parse of a fixed origin clears it;
 a parse that checks fewer codes leaves the others; the build's record lines
@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, issues, plugin_io
+from app.engines import collections as collections_mod, discovery, plugin_io
+from app.store import db, issues
 from app.pack import build as pack_build
 from app.plugins.base import Issue, RawDoc, DocRef
 
@@ -252,7 +253,7 @@ def test_the_rdf_stage_records_the_catalogues_codes_and_leaves_the_epubs(
     """The worker's metadata stage reads the catalogue entry alone
     (`METADATA_ISSUES`): it records `rdf-missing` and never clears what only
     the build's full parse can see."""
-    from app import worker
+    from app.node import worker_rdf
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
     (corpus_dir / "10001" / "pg10001.rdf").unlink()
     con = db.connect(c)
@@ -260,7 +261,7 @@ def test_the_rdf_stage_records_the_catalogues_codes_and_leaves_the_epubs(
     issues.record_many(con, [("gutenberg:10001", [Issue("epub-image-missing", "held from a build")])],
                        codes=issues.declared(c.plugin_instance()))
     row = con.execute("SELECT * FROM documents WHERE uid='gutenberg:10001'").fetchone()
-    worker.stage_rdf(con, row, c)
+    worker_rdf.stage_rdf(con, row, c)
     con.execute("COMMIT")
     assert issues.counts(con) == {"epub-image-missing": 1, "rdf-missing": 1}
 
@@ -339,7 +340,7 @@ def test_every_issue_code_in_the_plugins_is_declared():
     """A literal `Issue("<code>", …)` anywhere under app/plugins/<source>/
     names a code that source declares (`ISSUES`): an undeclared code is
     refused when recorded, and that must be caught here, not on a node."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     plugins = Path(__file__).resolve().parents[1] / "app" / "plugins"
     seen = 0
     for name, plugin in PLUGIN_REGISTRY.items():
@@ -413,7 +414,7 @@ def test_the_build_writes_byte_identical_parts_with_the_mechanism_on(
 def _louise(*argv) -> tuple[int, str, str]:
     import contextlib
     import io
-    from app import louise
+    from app.surfaces import louise
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = louise.main(list(argv))
@@ -456,7 +457,7 @@ def test_hold_check_counts_each_code_by_default(held_gutenberg, monkeypatch):
     collections' parsing consistency checks." The counts were in `hold
     collection show` and `hold issues list` only; the consistency check now
     says them itself, the most frequent first, and they are never a verdict."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import collection as col
     _name, codex = col.resolve(held_gutenberg, "gutenberg")
     line = louise._issues_line(held_gutenberg, "gutenberg", codex)
@@ -478,7 +479,9 @@ def test_collection_show_counts_them(held_gutenberg):
 
 
 def test_node_health_and_the_library_card_flag_them(tmp_path, isolated_config, corpus_dir):
-    from app import health, web
+    from app.node import health
+    from app.surfaces import web
+    from app.node import collection_card
     from tests.pack.test_cutoff import undate
     undate(corpus_dir)
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
@@ -489,7 +492,7 @@ def test_node_health_and_the_library_card_flag_them(tmp_path, isolated_config, c
     assert "origin inconsistencies: cutoff-undated 3 — `louise hold issues list g`" in text
     assert not [b for b in blocking if "issue" in b], "flagged, never blocking"
     con = db.connect(c)
-    assert web._issue_counts(con) == {"cutoff-undated": 3}
+    assert collection_card._issue_counts(con) == {"cutoff-undated": 3}
 
 
 def test_an_old_manifest_gains_the_table_on_open_and_a_reader_never_creates_it(tmp_path):

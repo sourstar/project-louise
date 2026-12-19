@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .. import config
+from ..store import config
 from ..plugins.base import RefLink, RefSchema, RefSyncState, ReferenceSource
 
 
@@ -223,7 +223,7 @@ def held_corpora(collections=None) -> dict[str, tuple[Path, ...]]:
     collections that share one origin (normattiva_old and Normattiva, on
     /corpora/normattiva) give it once. A collection fed from a peer's SHARD
     holds no origin and gives none (`RefSyncState.corpus_roots`)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     held = collections_mod.load_all() if collections is None else collections
     out: dict[str, list[Path]] = {}
     seen: set[tuple[int, int]] = set()

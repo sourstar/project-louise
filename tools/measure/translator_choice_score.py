@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from app.retrieval import _merge_rrf  # noqa: E402
+from app.ask.retrieval import _merge_rrf  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from one_language_rep_score import ALSO, metrics, sign_p  # noqa: E402

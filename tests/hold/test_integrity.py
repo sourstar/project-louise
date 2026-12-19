@@ -6,7 +6,8 @@ answering from the certified rest — saying what it left out."""
 import sqlite3
 from types import SimpleNamespace
 
-from app import query_service, worker
+from app.ask import query_service
+from app.node import worker
 from app.ask import results
 from app.hold import integrity
 from app.share import contribute
@@ -63,7 +64,7 @@ def test_the_listing_is_cached_by_its_stat_and_redone_on_a_clock(node, monkeypat
 
 
 def test_the_shard_is_never_read(tmp_path):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.base import DiscoverState
     from app.plugins.shard import ShardSource
     from tests.test_plugins_shard import a_shard
@@ -90,7 +91,7 @@ def test_embedding_and_contribution_stop_and_show_names_it(node, monkeypatch):  
     assert "INTEGRITY VIOLATED" in events[0][2] and FOREIGN in events[0][2]
     reasons = contribute.preconditions(node, name, codex, snap, own_key=None)
     assert any("integrity violated" in r and "03 §3.8" in r for r in reasons), "no bundle is published"
-    from app import louise
+    from app.surfaces import louise
     assert louise._integrity_violations(node, name, codex) == (FOREIGN,)
     (d / FOREIGN).unlink()
     assert worker._integrity_halts(con, c) is False and events[-1][:2] == ("info", "integrity")
@@ -119,7 +120,7 @@ def test_search_answers_from_the_certified_rest_and_says_so(node, monkeypatch): 
 
 def test_a_hit_is_traced_to_the_shard_its_record_was_read_from(tmp_path):
     from contextlib import closing
-    from app import db
+    from app.store import db
     d = tmp_path / "shard"
     c = SimpleNamespace(name="p", plugin="pubmed", corpus_dir=d, manifest_path=tmp_path / "m.db",
                         fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lance")

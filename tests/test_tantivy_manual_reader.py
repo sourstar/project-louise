@@ -1,5 +1,5 @@
 """The worker's text-index and catalog Index handles reload their reader only
-when asked (app/fts.py `manual_reader`; docs/notes/STATUS.md, 2026-11-08).
+when asked (app/store/fts.py `manual_reader`; docs/notes/STATUS.md, 2026-11-08).
 
 tantivy-py opens an Index with a reader on `OnCommitWithDelay`: a watcher
 thread that opens a new searcher over every segment after each commit. The
@@ -19,8 +19,8 @@ import pytest
 
 tantivy = pytest.importorskip("tantivy")
 
-from app import catalog, fts
-from app import collections as collections_mod
+from app.store import catalog, fts
+from app.engines import collections as collections_mod
 
 
 def _coll(tmp_path: Path) -> collections_mod.Collection:

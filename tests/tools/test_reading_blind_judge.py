@@ -42,8 +42,9 @@ def test_make_writes_the_page_and_the_key_apart_and_refuses_under_30(monkeypatch
     # the commit as the node's archive names it (COMMIT_ENV): never this tree's
     # own .git, which a staged image does not have (staging of 6d3ab6b4)
     monkeypatch.setattr(bj, "commit_of", lambda: ("a" * 40, "env"))
-    from app import collections as collections_mod
-    from app import llm, reading
+    from app.engines import collections as collections_mod
+    from app.engines import llm
+    from app.ask import reading
     from tools.measure import reading_known_items as ki
     from tools.measure import reading_store
     from tools.measure import reading_summary_eval as ev
@@ -85,7 +86,7 @@ def _r(orig, source, lemma="", reg=""):
 def test_off_is_the_shipped_copy_and_on_adds_tlio_alone(monkeypatch):
     """Architecture, 2026-11-18: OFF keeps the year and the Wikisource
     replacements; ON differs by TLIO's glosses only."""
-    from app import reading
+    from app.ask import reading
     found = reading.Lookup()
     found.by_form = {"huomo": [_r("huomo", "wikisource-readings", reg="uomo")], "talpe": [_r("talpe", "tlio", "talpa")]}
     monkeypatch.setattr(reading, "lookup", lambda words, store=None: found)

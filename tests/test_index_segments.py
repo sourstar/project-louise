@@ -1,4 +1,4 @@
-"""A vector index's segments (app/index_segments.py): which of the newest
+"""A vector index's segments (app/store/index_segments.py): which of the newest
 deltas a refresh merges, and when the base is trained again — each a COST
 rule, so each tested by what it rewrites (docs/notes/scheduling.md §6, 7)."""
 from __future__ import annotations
@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-from app import index_segments as seg
+from app.store import index_segments as seg
 
 
 @pytest.mark.parametrize("rows, most, k", [

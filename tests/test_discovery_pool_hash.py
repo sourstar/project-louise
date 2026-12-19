@@ -1,4 +1,4 @@
-"""The scan's fetch-and-hash on the PARSE POOL (app/discovery.py `_hashes`;
+"""The scan's fetch-and-hash on the PARSE POOL (app/engines/discovery.py `_hashes`;
 CLAUDE.md: multi-threading is a must): a dated dump's next run moves every
 page's signature, so its scan is all hashing — of the new run's page and of
 the old run's copy where the row never recorded a hash. The pool and the
@@ -9,12 +9,16 @@ import shutil
 
 import pytest
 
-from app import collections as collections_mod
-from app import config, db, discovery, parallel
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.engines import discovery, parallel
 from app.hold import update_state
 from app.plugins.wikipedia import archive
 from app.plugins.wikipedia import source as wsrc
 from tests.hold import wiki_runs
+
+#: the state folder these tests copy aside to compare two runs
+pytestmark = pytest.mark.own_refs("data/state-after-A/*")
 
 A = [(pid, f"Page {pid}", f"Text of page {pid}. " * (5 + pid % 7)) for pid in range(100, 400)]
 GONE = {p for p, _, _ in A if p % 37 == 0}
@@ -53,7 +57,7 @@ def two_runs(isolated_config, data_dir, config_dir):
 
 
 def _scan(root, seed, processes: int, monkeypatch, *, unindexed=None):
-    from app import unindexable
+    from app.engines import unindexable
     state = root / "wikipedia" / "state"
     shutil.rmtree(state)
     shutil.copytree(seed, state)

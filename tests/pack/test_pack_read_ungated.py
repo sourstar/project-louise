@@ -13,7 +13,8 @@ import json
 
 import pytest
 
-from app import licensing, louise
+from app.engines import licensing
+from app.surfaces import louise
 from tests.test_louise_ported import _uids, built  # noqa: F401  (the fixture)
 
 

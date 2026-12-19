@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     import contextlib
     from types import SimpleNamespace
     import httpx
-    from app import encoder_use
+    from app.engines import encoder_use
     rows = load_rows(args.texts)
     try:
         with contextlib.ExitStack() as stack:

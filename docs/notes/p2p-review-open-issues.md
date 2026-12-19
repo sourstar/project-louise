@@ -91,7 +91,7 @@ from 6934e99, contribute paused, gutenberg complete). Tests: the full
 suite on the branch tip (3137ab4) in the `louise-rag:local` image, run by
 the Perugia session in a separate worktree: 4,660 passed, 3 skipped, 0
 failed (786 s). In the review's own container it had passed but for that
-host's disk floor — 27–29 GiB free under app/disk_guard.py's 32 GiB
+host's disk floor — 27–29 GiB free under app/store/disk_guard.py's 32 GiB
 refused every vector import in tests/bundles and tests/integration — and
 two tests that fail on the base commit there too (no `rsync` binary; the
 web subprocess cannot bind); the image has both.*
@@ -544,7 +544,7 @@ own closure. Consequences: under `all local` the worker embeds them again
 (GPU, and a delete-then-insert of the same bytes); the Library's "7,471
 more would embed" is off by 372; a query's lazy path may re-embed.
 
-Fixed: `app/embed_marks.py` is the one place a document is marked
+Fixed: `app/store/embed_marks.py` is the one place a document is marked
 embedded (`mark_embedded`: `embed_done`, `embed_version`, `updated_at`,
 the imported-provenance rows and the queue entry gone; a versioned
 collection's rows marked synced only when the writer carried the columns)
@@ -690,7 +690,7 @@ copies whose completions are Perugia's. Coverage by union 5,679,122 of
   The worker should run contribute itself, as a stage under its lock —
   a scheduling change: docs/notes/scheduling.md §6 first, with numbers.
   *Built 2026-10-19 night (operator's go): the PUBLISHER,
-  `worker._publisher` — `contribute.once(build=False)` every
+  `worker_publish._publisher` — `contribute.once(build=False)` every
   `PUBLISH_BEAT_S` under `embed = "p2p"` where the mode embeds, bounded by
   `PUBLISH_BUDGET_S`; the embed stage embeds the led parts, the publisher
   bundles and announces them. scheduling-log.md row; to be measured on
@@ -738,7 +738,7 @@ chunks/min. LocalAI showed no reload and the rate held, so nothing
 visible was lost; the statement was still false, and the mechanism is
 wrong for this deployment.
 
-`worker._sweep_unheld_embedders` (every settle beat) unloads a `vega-*`
+`worker_publish._sweep_unheld_embedders` (every settle beat) unloads a `vega-*`
 model named only by collections whose embed mode is not all/p2p once it
 has been idle for two beats, "idle" being LocalAI `/system`'s
 `process.cpu_percent == 0.0` (`model_load.activity`). Two blind spots

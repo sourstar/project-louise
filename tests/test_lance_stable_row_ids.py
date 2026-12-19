@@ -1,5 +1,5 @@
 """Every vector table is created with Lance's STABLE ROW IDS
-(app/embeddings.py NEW_TABLE_STORAGE).
+(app/engines/embeddings.py NEW_TABLE_STORAGE).
 
 Without them a compaction that moves indexed rows re-maps the whole vector
 index into new files: wikipedia's twins repair of 2026-10-30 left eight full
@@ -16,7 +16,7 @@ import pytest
 lancedb = pytest.importorskip("lancedb")
 pytest.importorskip("lance")
 
-from app import embeddings  # noqa: E402
+from app.engines import embeddings  # noqa: E402
 
 APP = Path(__file__).resolve().parent.parent / "app"
 

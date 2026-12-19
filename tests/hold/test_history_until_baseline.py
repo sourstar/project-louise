@@ -234,7 +234,7 @@ def first_origin(path: Path) -> str | None:
 
 @pytest.fixture
 def pubmed_root(tmp_path, isolated_config):
-    from app import louise
+    from app.surfaces import louise
     from app.acquire.specs import ACQUIRE_REGISTRY
     from app.hold import collection as col
     from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
@@ -267,7 +267,8 @@ def _source(root, corpus: Path):
 
 
 def _scan(root, corpus: Path):
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     src = _source(root, corpus)
     con = db.connect(src)
     try:
@@ -279,7 +280,7 @@ def _scan(root, corpus: Path):
 def _index_everything(root, corpus: Path) -> None:
     """What the node's stages would have done since the scan: every record
     in the text index, the catalogue and the vectors."""
-    from app import db
+    from app.store import db
     con = db.connect(_source(root, corpus))
     try:
         con.execute("UPDATE documents SET rdf_done=1, fts_done=1, embed_done=1 WHERE error IS NULL")
@@ -299,7 +300,8 @@ def _lines(path: Path) -> list[bytes]:
 
 def test_a_deleted_citation_leaves_its_part_and_its_year_leaves_at_the_next_baseline(
         tmp_path, pubmed_root, monkeypatch):
-    from app import louise, unindexable
+    from app.surfaces import louise
+    from app.engines import unindexable
     from app.hold import collection as col
     from app.plugins.pubmed.source import UPDATES_SUBDIR
     from tests.test_pubmed_updatefiles import _article, _container, _delete
@@ -339,7 +341,7 @@ def test_a_deleted_citation_leaves_its_part_and_its_year_leaves_at_the_next_base
     # (the review of #799, defect 7: a text-index write in between cannot
     # leave an orphan; idempotent)
     assert withdrawn == [("pubmed:31000002", None), ("pubmed:31000002", "deleted (DeleteCitation)")]
-    from app import db
+    from app.store import db
     con = db.connect(_source(root, corpus))
     try:
         assert con.execute("SELECT error FROM documents WHERE uid='pubmed:31000002'").fetchone()[0] \
@@ -391,7 +393,8 @@ def test_a_deleted_record_errored_at_one_stage_still_leaves_the_index_another_wr
     """met-described, 2026-12-13: a row with `embed: origin missing` was in
     the text index (fts_done); its deletion must withdraw it from there too,
     whatever its error."""
-    from app import db, unindexable
+    from app.store import db
+    from app.engines import unindexable
     from app.plugins.pubmed.source import UPDATES_SUBDIR
     from tests.test_pubmed_updatefiles import _article, _container, _delete
     root, corpus = pubmed_root, tmp_path / "corpus"

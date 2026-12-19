@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, embeddings, spaces, worker
+from app.store import db
+from app.engines import embeddings, spaces
+from app.node import worker_embed
 from app.bundles import export as bundle_export
 from app.bundles import importer, ledger, verify_on_use
 from tests.bundles.helpers import make_collection
@@ -83,7 +85,7 @@ def test_local_reembed_after_quarantine_restores_local_provenance(imported_pair)
                                  embed_fn=lambda batch: [corrupted[t] for t in batch])
 
     for row in consumer_con.execute("SELECT * FROM documents"):
-        worker.stage_embed(consumer_con, row, consumer_col)
+        worker_embed.stage_embed(consumer_con, row, consumer_col)
     hits = [{"chunk_id": r["id"]} for r in rows]
     verify_on_use.annotate(consumer_con, hits)
     assert all(h["verification"] == "local" for h in hits)
@@ -113,7 +115,7 @@ def test_imported_vectors_are_searchable_with_embed_mode_off(producer, consumer,
     two-node flow: the consumer imported everything and then answered dense
     queries with nothing.
     """
-    from app import retrieval
+    from app.ask import retrieval
     producer_con, producer_col = producer
     consumer_con, consumer_col = consumer
     rows = seed_node(producer_con, producer_col, DOCS)
@@ -132,7 +134,7 @@ def test_imported_vectors_are_searchable_with_embed_mode_off(producer, consumer,
     # ...while the worker still refuses to SPEND: embed_mode=off must keep
     # every embedding stage off, exactly as before
     scope = db.get_scope(consumer_con)
-    stage, row = worker._next_book(consumer_con, scope)
+    stage, row = worker_embed._next_book(consumer_con, scope)
     assert stage != "embed"
 
 
@@ -171,7 +173,7 @@ def test_weak_pin_upgrades_when_the_endpoint_comes_up(tmp_path, monkeypatch):
     identity: there is nothing to protect, and upgrading the pin is the only
     behavior that does not punish an innocent startup ordering.
     """
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     collection = make_collection(tmp_path / "n", name="gutenberg")
 

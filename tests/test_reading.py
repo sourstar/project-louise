@@ -1,4 +1,4 @@
-"""The reader of historical forms (app/reading.py; architecture's ruling and
+"""The reader of historical forms (app/ask/reading.py; architecture's ruling and
 the operator's words, 2026-11-18): the record's own year by the plugin's
 declared fields, the work's first publication before the edition's print
 year and never PG's release date; replace with a modern form, gloss with a
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from app import historical, reading
+from app.ask import historical, reading
 from app.ask import works
 from app.plugins.base import RefSyncState
 from app.refs import readings, store as ref_store
@@ -119,7 +119,7 @@ def test_a_warm_past_its_bound_leaves_the_digest_to_the_first_query(tmp_path, mo
 
 def test_a_normattiva_hit_is_never_read_and_never_moved(monkeypatch):
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask import works as works_mod
     col = SimpleNamespace(name="normattiva-it", plugin="normattiva", codex=object())
     monkeypatch.setattr(collections_mod, "by_name", lambda name: col)
@@ -174,7 +174,7 @@ def test_before_the_index_is_complete_the_missing_records_are_read_in_one_batch(
 
 def test_the_collection_is_not_reread_per_rerank(monkeypatch):
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     calls = []
     monkeypatch.setattr(collections_mod, "by_name",
                         lambda n: calls.append(n) or SimpleNamespace(name=n, plugin="pubmed"))
@@ -221,7 +221,7 @@ def test_a_stated_first_publication_wins_and_shows_itself():
 
 
 def test_one_definition_of_a_stated_first_publication_for_both_readers():
-    from app import historical
+    from app.ask import historical
     for text, year in [("first published in 1350", 1350), ("Published in 1605.", 1605),
                        ("originally published in 2005", 2005), ("written in the 14th century", None)]:
         rec = {"extra": {"marc": {"520": [text]}}}
@@ -359,7 +359,7 @@ def test_the_index_from_a_child_is_installed_with_its_years_sources(monkeypatch)
 
 
 def test_a_translation_is_marked_by_its_own_corpus_only():
-    from app import historical
+    from app.ask import historical
     assert historical.is_translation({"extra": {"creators_detail": [{"role": "trl"}]}})
     assert historical.is_translation({"title": "Commentario de le piu notabili cose, in Italiana tradotto"})
     assert historical.is_translation({"title": "Traduzione di Elia Morpurgo de' Discorsi Ebraici"})
@@ -497,7 +497,7 @@ def _book(title, author, front, **extra):
 
 
 def test_the_front_matter_marks_a_translation_about_this_record():
-    from app import historical
+    from app.ask import historical
     caught = [
         _book("La promessa sposa di Lammermoor", "Scott, Walter",
               "LA PROMESSA SPOSA DI LAMMERMOOR, by Sir Walter Scott, Translated by Gaetano Barbieri. "
@@ -517,7 +517,7 @@ def test_the_front_matter_marks_a_translation_about_this_record():
 
 
 def test_a_statement_not_about_this_record_is_not_a_translation():
-    from app import historical
+    from app.ask import historical
     filler = " " + "Testo della prefazione. " * 30 + " "
     not_caught = [
         # 41600: a publisher's list of other books, far from this record's title and author
@@ -544,7 +544,7 @@ def test_a_translation_by_its_front_matter_keeps_its_works_year_and_is_never_rea
 
 
 def test_an_agent_statement_is_about_this_record_by_its_own_line_or_the_one_before():
-    from app import historical
+    from app.ask import historical
     one_line = _book("La promessa sposa di Lammermoor", "Scott, Walter",
                      "ROMANZO STORICO\n\nby Sir Walter Scott, Translated by Gaetano Barbieri\n")
     wrapped = _book("La promessa sposa di Lammermoor", "Scott, Walter",
@@ -571,7 +571,7 @@ def test_a_node_without_reading_tables_says_so_and_what_supplies_them(monkeypatc
 
 def test_node_show_carries_the_reading_line(monkeypatch):
     from types import SimpleNamespace
-    from app import node_show
+    from app.node import node_show
     monkeypatch.setattr(reading, "tables_held", lambda store=None: "")
     assert node_show._reading_status([SimpleNamespace(plugin="gutenberg")]) == reading.NOT_SYNCED
 
@@ -655,6 +655,6 @@ def test_the_readings_carry_their_credits_and_tlio_its_disclaimer():
     assert len(got) == 2 and "Wikisource" in got[0] and "CC BY-SA 3.0" in got[0]
     assert "TLIO" in got[1] and "no explicit licence" in got[1]
     assert reading.sources_in("wikisource-readings 3 a; tlio 3 b") == ["wikisource-readings", "tlio"]
-    from app.historical import Read
+    from app.ask.historical import Read
     b = Read(1, "Italian of 1310", "year", glossary="v", credits=got).badge()
     assert "no explicit licence" in b

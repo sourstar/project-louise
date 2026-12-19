@@ -27,7 +27,13 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, louise, slice_scope, worker
+from app.engines import collections as collections_mod, discovery, slice_scope
+from app.store import db
+from app.surfaces import louise
+from app.node import worker
+from app.node import worker_scan
+from app.node import worker_acquire
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -35,13 +41,13 @@ FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus
 @pytest.fixture(autouse=True)
 def flags():
     yield
-    worker._paused.clear()
-    worker._acquire_only.clear()
-    worker._take_owed_scans()
-    worker._scan_owed_why.clear()
-    with worker._discover_req_lock:
-        worker._discover_requests.clear()
-    worker._said.clear()
+    worker_shared._paused.clear()
+    worker_shared._acquire_only.clear()
+    worker_scan._take_owed_scans()
+    worker_acquire._scan_owed_why.clear()
+    with worker_acquire._discover_req_lock:
+        worker_acquire._discover_requests.clear()
+    worker_acquire._said.clear()
 
 
 @pytest.fixture
@@ -72,46 +78,46 @@ def test_a_scan_cut_short_by_its_collections_pause_is_asked_for_again_at_its_res
     con = db.connect(collection)
     gone = threading.Event()
     _scan_cut_by(monkeypatch, gone)
-    worker._scan_only(con, collection, "interval", stop=worker._AnyStop(worker._stop, gone))
+    worker_acquire._scan_only(con, collection, "interval", stop=worker_shared._AnyStop(worker_shared._stop, gone))
     assert any("the collection is paused; it is asked for again" in m for m in _said(con))
 
     # WHILE IT IS PAUSED it is not run this round: its scan stays owed, round after round
     for _ in range(3):
-        assert worker._request_owed_scans([], {"alpha"}, True, {}, {}) == []
-    assert worker._take_discovery_request("alpha") is None
+        assert worker_scan._request_owed_scans([], {"alpha"}, True, {}, {}) == []
+    assert worker_acquire._take_discovery_request("alpha") is None
 
     # AT ITS RESUME the scan is asked for — a plain scan, with its reason
-    assert worker._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
-    assert worker._take_discovery_request("alpha") == (worker.OWED_BY_PAUSE, False)
-    assert worker._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == [], "asked once"
+    assert worker_scan._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
+    assert worker_acquire._take_discovery_request("alpha") == (worker_acquire.OWED_BY_PAUSE, False)
+    assert worker_scan._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == [], "asked once"
 
 
 def test_a_collection_no_longer_held_owes_nothing(collection, monkeypatch):
     con = db.connect(collection)
     gone = threading.Event()
     _scan_cut_by(monkeypatch, gone)
-    worker._scan_only(con, collection, "interval", stop=worker._AnyStop(worker._stop, gone))
-    assert worker._request_owed_scans([], set(), True, {}, {}) == []        # forgotten meanwhile
-    assert worker._take_owed_scans() == set() and worker._scan_owed_why == {}
+    worker_acquire._scan_only(con, collection, "interval", stop=worker_shared._AnyStop(worker_shared._stop, gone))
+    assert worker_scan._request_owed_scans([], set(), True, {}, {}) == []        # forgotten meanwhile
+    assert worker_scan._take_owed_scans() == set() and worker_acquire._scan_owed_why == {}
 
 
 def test_a_stopping_node_still_owes_nothing(collection, monkeypatch):
     # the next start scans: an owed scan is for a process that goes on
     con = db.connect(collection)
     stopping = threading.Event()
-    monkeypatch.setattr(worker, "_stop", stopping)
+    monkeypatch.setattr(worker_shared, "_stop", stopping)
     _scan_cut_by(monkeypatch, stopping)
-    worker._scan_only(con, collection, "interval", stop=worker._AnyStop(stopping, threading.Event()))
-    assert worker._take_owed_scans() == set()
+    worker_acquire._scan_only(con, collection, "interval", stop=worker_shared._AnyStop(stopping, threading.Event()))
+    assert worker_scan._take_owed_scans() == set()
 
 
 def test_the_modes_owed_scan_keeps_its_own_reason(collection):
     con = db.connect(collection)
-    worker._acquire_only.set()
-    worker._scan_only(con, collection, "background fetch finished")
-    worker._acquire_only.clear()
-    assert worker._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
-    assert worker._take_discovery_request("alpha") == (worker.OWED_BY_MODE, False)
+    worker_shared._acquire_only.set()
+    worker_acquire._scan_only(con, collection, "background fetch finished")
+    worker_shared._acquire_only.clear()
+    assert worker_scan._request_owed_scans([collection], {"alpha"}, True, {"alpha": con}, {}) == ["alpha"]
+    assert worker_acquire._take_discovery_request("alpha") == (worker_scan.OWED_BY_MODE, False)
 
 
 # ---- the stages behind the slice scope say where it stands, and ask for its scan ----------
@@ -124,13 +130,13 @@ def _behind(con, cursor: int) -> None:
 
 def test_the_wait_says_where_the_pass_is_and_asks_for_the_pass_alone(collection, monkeypatch):
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")                 # three documents
+    worker_acquire._scan_only(con, collection, "startup")                 # three documents
     _behind(con, 1)
     assert not slice_scope.ready(con, collection)
     assert slice_scope.waits(con, collection) == "the pass is at row 1 of 3"
 
-    assert worker._wait_for_slice_scope(con, collection) is True, "every wait has its request"
-    assert worker._take_discovery_request("alpha") == (worker.PASS_ONLY, False), \
+    assert worker_scan._wait_for_slice_scope(con, collection) is True, "every wait has its request"
+    assert worker_acquire._take_discovery_request("alpha") == (worker_acquire.PASS_ONLY, False), \
         "the pass ALONE: it reads the manifest, no corpus scan is needed for it"
     line = [m for m in _said(con) if m.startswith("waiting for the slice scope")][-1]
     assert "the pass is at row 1 of 3" in line and "its pass ALONE is asked for now, over the manifest" in line
@@ -140,24 +146,24 @@ def test_the_wait_says_where_the_pass_is_and_asks_for_the_pass_alone(collection,
     # that cannot run (the licence, the mode) must not be started again every few seconds
     before = len(_said(con))
     for _ in range(50):
-        assert worker._wait_for_slice_scope(con, collection) is False
-    assert len(_said(con)) == before and worker._take_discovery_request("alpha") is None
+        assert worker_scan._wait_for_slice_scope(con, collection) is False
+    assert len(_said(con)) == before and worker_acquire._take_discovery_request("alpha") is None
     # the period has passed, and a request still stands: none is added, the line says so
-    worker._request_discovery("alpha", "interval", acquire=True)
-    worker._said.clear()
-    assert worker._wait_for_slice_scope(con, collection) is False
+    worker_acquire._request_discovery("alpha", "interval", acquire=True)
+    worker_acquire._said.clear()
+    assert worker_scan._wait_for_slice_scope(con, collection) is False
     assert "a scan is asked for" in _said(con)[-1]
-    assert worker._take_discovery_request("alpha") == ("interval", True), "its own request, untouched"
-    monkeypatch.setattr(worker, "scan_running", lambda name: True)
-    worker._said.clear()                                          # the period has passed
-    assert worker._wait_for_slice_scope(con, collection) is False, "a scan is running: none is asked for"
+    assert worker_acquire._take_discovery_request("alpha") == ("interval", True), "its own request, untouched"
+    monkeypatch.setattr(worker_scan, "scan_running", lambda name: True)
+    worker_acquire._said.clear()                                          # the period has passed
+    assert worker_scan._wait_for_slice_scope(con, collection) is False, "a scan is running: none is asked for"
     assert "a scan is running" in _said(con)[-1]
-    assert worker._take_discovery_request("alpha") is None
+    assert worker_acquire._take_discovery_request("alpha") is None
 
 
 def test_changed_slices_are_said_as_what_they_are(collection):
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")
+    worker_acquire._scan_only(con, collection, "startup")
     db.set_control(con, slice_scope.KEY, json.dumps(
         {"signature": json.dumps({"slices": ["en"], "embed": None}), "cursor": 3, "done": True}))
     assert "not the ones last applied" in slice_scope.waits(con, collection)
@@ -224,7 +230,7 @@ def test_the_source_is_handed_say_and_a_short_scan_says_nothing(collection, monk
 # ---- "do not fetch" is a key of the file ------------------------------------------------------
 
 def test_do_not_fetch_is_set_by_the_command_and_listed(isolated_config, capsys):
-    from app import collection_file
+    from app.engines import collection_file
     assert "acquire_enabled" in collection_file.accepted()
     path = collections_mod.config_toml_path("gutenberg")
     assert louise.main(["hold", "config", "apply", "gutenberg", "--set", "acquire_enabled=true"]) == 0
@@ -250,9 +256,9 @@ def test_do_not_fetch_is_set_by_the_command_and_listed(isolated_config, capsys):
 # only producer was a scan's end. The pass took fourteen seconds.
 
 def test_the_pass_alone_walks_no_corpus_and_brings_the_scope_up_to_date(collection, monkeypatch):
-    from app import discovery, embed_select
+    from app.engines import discovery, embed_select
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")                 # three documents
+    worker_acquire._scan_only(con, collection, "startup")                 # three documents
     _behind(con, 0)
     assert not slice_scope.ready(con, collection)
     walked: list = []
@@ -260,7 +266,7 @@ def test_the_pass_alone_walks_no_corpus_and_brings_the_scope_up_to_date(collecti
     selected: list = []
     real = embed_select.apply
     monkeypatch.setattr(embed_select, "apply", lambda *a, **k: (selected.append(1), real(*a, **k))[1])
-    worker._scan_only(con, collection, worker.PASS_ONLY)
+    worker_acquire._scan_only(con, collection, worker_acquire.PASS_ONLY)
     assert walked == [], "no corpus scan: the origin's folder has nothing to say about the slices held"
     assert slice_scope.ready(con, collection), "the pass ran over the manifest"
     assert selected == [1], "and the embed selection after it, as after a scan"
@@ -268,31 +274,31 @@ def test_the_pass_alone_walks_no_corpus_and_brings_the_scope_up_to_date(collecti
 
 
 def test_a_real_scan_takes_the_place_of_a_queued_pass_and_is_never_lost_to_one():
-    worker._take_discovery_request("alpha")
-    worker._request_discovery("alpha", worker.PASS_ONLY, acquire=False)
-    worker._request_discovery("alpha", "interval", acquire=True)
-    assert worker._take_discovery_request("alpha") == ("interval", True), \
+    worker_acquire._take_discovery_request("alpha")
+    worker_acquire._request_discovery("alpha", worker_acquire.PASS_ONLY, acquire=False)
+    worker_acquire._request_discovery("alpha", "interval", acquire=True)
+    assert worker_acquire._take_discovery_request("alpha") == ("interval", True), \
         "the scan runs the pass at its end: it must not be dropped for it"
-    worker._request_discovery("alpha", "startup", acquire=True)
-    worker._request_discovery("alpha", worker.PASS_ONLY, acquire=False)
-    assert worker._take_discovery_request("alpha") == ("startup", True), "nor replaced by it"
-    worker._request_discovery("alpha", "startup", acquire=True)
-    worker._request_discovery("alpha", "interval", acquire=True)
-    assert worker._take_discovery_request("alpha") == ("startup", True), "first reason wins, as before"
+    worker_acquire._request_discovery("alpha", "startup", acquire=True)
+    worker_acquire._request_discovery("alpha", worker_acquire.PASS_ONLY, acquire=False)
+    assert worker_acquire._take_discovery_request("alpha") == ("startup", True), "nor replaced by it"
+    worker_acquire._request_discovery("alpha", "startup", acquire=True)
+    worker_acquire._request_discovery("alpha", "interval", acquire=True)
+    assert worker_acquire._take_discovery_request("alpha") == ("startup", True), "first reason wins, as before"
 
 
 def test_the_pass_alone_owes_no_scan_where_the_mode_parses_nothing(collection, monkeypatch):
     con = db.connect(collection)
     owed: list = []
-    monkeypatch.setattr(worker, "_owe_scan", lambda name, why=None: owed.append(name))
-    worker._acquire_only.set()                    # download/seeding only: the mode parses nothing
+    monkeypatch.setattr(worker_acquire, "_owe_scan", lambda name, why=None: owed.append(name))
+    worker_shared._acquire_only.set()                    # download/seeding only: the mode parses nothing
     try:
-        worker._scan_only(con, collection, worker.PASS_ONLY)
+        worker_acquire._scan_only(con, collection, worker_acquire.PASS_ONLY)
         assert owed == [], "it lands nothing: the stages that wait for it ask again when they run"
-        worker._scan_only(con, collection, "interval")
+        worker_acquire._scan_only(con, collection, "interval")
         assert owed == ["alpha"], "a real scan is owed, as before"
     finally:
-        worker._acquire_only.clear()
+        worker_shared._acquire_only.clear()
 
 
 def test_landed_readings_owe_her_a_scan_at_most_once_per_window(monkeypatch):
@@ -300,20 +306,23 @@ def test_landed_readings_owe_her_a_scan_at_most_once_per_window(monkeypatch):
     at DISCOVER_INTERVAL_MIN (operator, 2026-12-14): the first landed reading
     owes a scan; more inside the window owe none until it ends; none landed,
     none owed."""
-    from app import worker
-    monkeypatch.setattr(worker, "_read_landed", {})
-    monkeypatch.setattr(worker, "_read_scanned", {})
+    from app.node import worker
+    from app.node import worker_scan
+    from app.node import worker_acquire
+    from app.node import worker_models
+    monkeypatch.setattr(worker_models, "_read_landed", {})
+    monkeypatch.setattr(worker_scan, "_read_scanned", {})
     owed: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(worker, "_owe_scan", lambda name, why=None: owed.append((name, why)))
+    monkeypatch.setattr(worker_acquire, "_owe_scan", lambda name, why=None: owed.append((name, why)))
     monkeypatch.setattr(worker.time, "time", lambda: 1000.0)
-    worker._reading_landed("louvre-described")
-    assert worker._owe_read_scans(now=1000.0) == ["louvre-described"]
+    worker_models._reading_landed("louvre-described")
+    assert worker_scan._owe_read_scans(now=1000.0) == ["louvre-described"]
     assert owed == [("louvre-described", "her new readings landed")]
-    assert worker._owe_read_scans(now=1001.0) == [], "nothing new landed"
+    assert worker_scan._owe_read_scans(now=1001.0) == [], "nothing new landed"
     monkeypatch.setattr(worker.time, "time", lambda: 1010.0)
-    worker._reading_landed("louvre-described")
-    assert worker._owe_read_scans(now=1010.0) == [], "inside the window"
-    assert worker._owe_read_scans(now=1000.0 + worker.READ_SCAN_EVERY_S) == ["louvre-described"]
+    worker_models._reading_landed("louvre-described")
+    assert worker_scan._owe_read_scans(now=1010.0) == [], "inside the window"
+    assert worker_scan._owe_read_scans(now=1000.0 + worker_scan.READ_SCAN_EVERY_S) == ["louvre-described"]
 
 
 def test_a_scan_line_carries_what_the_batches_did_and_where_their_writes_went(collection):

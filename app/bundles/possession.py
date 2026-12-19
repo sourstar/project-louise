@@ -5,7 +5,7 @@ Shared by export (the producer states its hashes) and import (the consumer
 checks its own against them).
 
 WHY THIS IS COMPUTED ON DEMAND RATHER THAN READ FROM THE MANIFEST:
-app/discovery.py writes `documents.txt_hash` only on a LATER pass, when a
+app/engines/discovery.py writes `documents.txt_hash` only on a LATER pass, when a
 file's mtime/size changed AND the recomputed hash differs. On a freshly
 populated node it is NULL for every document. So the obvious implementation —
 "compare against txt_hash when we have it" — degrades to NO CHECK AT ALL in

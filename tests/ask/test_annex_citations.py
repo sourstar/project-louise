@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, validity
+from app.store import db
+from app.engines import validity
 from app.ask import articles
 from app.plugins.normattiva import source as nsrc
 from app.refs import normattiva as nref
@@ -101,7 +102,7 @@ def _want(article: str, annex: str):
 
 @pytest.fixture
 def doc(monkeypatch):
-    from app import reader
+    from app.ask import reader
     monkeypatch.setattr(reader, "document", lambda c, n: {"chunks": CHUNKS})
 
 
@@ -157,7 +158,7 @@ REG = [{"chapter": "Regolamento-art. 5", "text": "reg 5"},
     ("regolamento 2°", "reg2 5", ("Regolamento 2°",)),
 ])
 def test_the_annex_named_exactly_wins_over_those_it_begins(monkeypatch, annex, text, annexes):
-    from app import reader
+    from app.ask import reader
     monkeypatch.setattr(reader, "document", lambda c, n: {"chunks": REG})
     ch, _held, got = articles._read_article(None, 1, _want("5", annex))
     assert ch["text"] == text and got == annexes

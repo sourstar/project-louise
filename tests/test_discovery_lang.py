@@ -21,7 +21,8 @@ import sqlite3
 
 import pytest
 
-from app import db, discovery
+from app.store import db
+from app.engines import discovery
 from app.pack import slicing
 
 
@@ -41,7 +42,7 @@ def test_the_gutenberg_scan_reports_a_language(corpus_dir):
 
 def test_discovery_writes_it_to_the_manifest(isolated_config, corpus_dir,
                                              data_dir):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.default_collection()
     con = db.connect(c)
     try:
@@ -58,7 +59,7 @@ def test_discovery_writes_it_to_the_manifest(isolated_config, corpus_dir,
 def test_slice_hint_now_answers_without_a_parse(isolated_config, corpus_dir):
     """The point of the whole change. A hint that returns None is a
     document the planning pass parses."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.default_collection()
     con = db.connect(c)
     try:
@@ -76,7 +77,7 @@ def test_slice_hint_now_answers_without_a_parse(isolated_config, corpus_dir):
 def test_a_rescan_does_not_lose_it(isolated_config, corpus_dir):
     """Discovery runs on every scan and the second one takes the
     `unchanged` path. A language written once must stay written."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.default_collection()
     con = db.connect(c)
     try:
@@ -97,7 +98,7 @@ def test_a_plugin_that_supplies_no_language_still_discovers(isolated_config,
     """`lang` is OPTIONAL in the ref: pubmed, wikipedia and embedded supply
     none and answer their hints another way. A missing one must write NULL,
     which is what every row held before this change, and not fail."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.gutenberg.source import GutenbergSource
 
     real = GutenbergSource.discover

@@ -543,7 +543,7 @@ def fresh_contexts(texts: Sequence, embed_fresh, first: Sequence[Sequence[float]
 
     A READING MAY BE THE PAIR `(calls, creations)` — every call the run
     answered, and those it created a context for (the VeGa wrapper's count of
-    the backend's own word, app/run_check.py). Then the round is held to BOTH:
+    the backend's own word, app/engines/run_check.py). Then the round is held to BOTH:
     as many calls as texts, a context created for each. The creations alone
     can add up wrongly: another collection's request has a context created in
     the round while one of the pass's own rides a kept one — the same number
@@ -559,7 +559,7 @@ def fresh_contexts(texts: Sequence, embed_fresh, first: Sequence[Sequence[float]
     A ROUND THAT SOMETHING ELSE TOUCHED IS ASKED AGAIN, NOT COUNTED, where
     the caller says so: `retry(tries)` is called after the `tries`-th such
     round of the same texts and returns True once it has waited for the
-    model to be left to the pass (app/run_check.py: the other collections on
+    model to be left to the pass (app/engines/run_check.py: the other collections on
     the model stand aside while its gate runs), False to defer the pass. Its
     answers are not examined — they were not given on contexts of their own,
     which is all this pass measures — and the same texts are asked again in
@@ -894,7 +894,7 @@ def figure_items(codex: Codex, figures: Sequence[bytes] | None = None) -> list:
     space's `figures.input` (`calibration.figure_inputs`, the stage's own
     rule) as an image input with no text — the client puts
     `space.document.instruction` before it, as before every document
-    (app/embeddings.py `_documents`), so the reference, the gate and the
+    (app/engines/embeddings.py `_documents`), so the reference, the gate and the
     vectors written are one function."""
     from app.vega import tag as vtag
     fi = codex.space.figures
@@ -945,7 +945,7 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
              fresh=None, park=None) -> Run:
     """One pass: embed all 512, draw the quorum, compare.
 
-    `park`: the model's parker (app/run_check.py `Parker`), asked whether
+    `park`: the model's parker (app/engines/run_check.py `Parker`), asked whether
     the model parks once it is loaded; where it does, the sixteen are asked
     again after PARK_CYCLES park-and-return cycles, each counted by the
     engine (`park_cycles`).
@@ -1227,8 +1227,8 @@ STATEMENT_VERSIONS = (1, 2, 3, 4, 5, 6)
 
 def on_demand(engine: Any) -> bool:
     """Does the stated engine create its context per request — its load
-    options list `context_on_demand` (app/model_load.py, the one reading)?"""
-    from app import model_load
+    options list `context_on_demand` (app/engines/model_load.py, the one reading)?"""
+    from app.engines import model_load
     options = engine.get("options") if isinstance(engine, dict) else None
     return isinstance(options, dict) and model_load.options_on_demand(options)
 

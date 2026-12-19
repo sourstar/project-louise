@@ -14,7 +14,7 @@ It lives once in the node's store, `<LOUISE_ROOT>/state/cpu-reference/<key>/`
 
 - `key(codex, role, weights)`: the key, from a Codex alone;
 - `resolve(codex, role, weights, count)`: the reference, or None — the gate
-  (app/run_check.py), the re-check and `hold collection new` (which runs no
+  (app/engines/run_check.py), the re-check and `hold collection new` (which runs no
   `cpu-reference` step for a key already kept: the new collection INHERITS
   it) all ask here, and nothing else does;
 - `store(codex, role, weights)`: the store's directory for that key, where

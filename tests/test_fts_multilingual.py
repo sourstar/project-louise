@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +99,7 @@ def test_a_limited_search_keeps_multilingual_records_in_the_legs_that_filter_by_
     """The catalogue and vector legs filter by the RECORD's language: a `mul`
     record is kept when its plugin writes one of the asked languages
     (wikidata: English), and only then."""
-    from app import retrieval
+    from app.ask import retrieval
     monkeypatch.setitem(collections_mod.PLUGIN_REGISTRY, "wd-test", SimpleNamespace(languages=("en",)))
     wd = SimpleNamespace(plugin="wd-test")
     assert retrieval.limited_langs(wd, ("en",)) == ("en", "mul")

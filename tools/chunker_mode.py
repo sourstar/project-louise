@@ -36,10 +36,10 @@ already holds, with everything else the collection's own:
    never read them (München's review of #621, 2026-11-13).
    The arms cut `[title, sections]` as the embed stage reads them: the
    collection's fresh record where it holds one, the parse otherwise
-   (`stage_doc`, app/parallel.py `_one`).
+   (`stage_doc`, app/engines/parallel.py `_one`).
 3. FOUR READINGS per question, each through the app's own code:
    - `fts`: a throwaway text index of the arm's chunks, written and searched
-     by app/fts.py (its analyzers, stemmers and heading fields);
+     by app/store/fts.py (its analyzers, stemmers and heading fields);
    - `dense`: an exact scan of the arm's vectors, deep enough for the same
      number of RECORDS as the text leg (05 §5.1);
    - `hybrid`: `retrieval._merge_rrf` over the two, the reader's fusion
@@ -106,7 +106,7 @@ MARGIN = 0.02
 @dataclass(frozen=True)
 class Arm:
     name: str
-    layer: Any                     # app.layers.Layer
+    layer: Any                     # app.format.layers.Layer
 
     def manifest(self) -> dict:
         return self.layer.as_manifest()
@@ -114,7 +114,7 @@ class Arm:
 
 def shipped_layer(collection):
     """The ONE layer the collection cuts with: an arm replaces it whole."""
-    from app import layers
+    from app.format import layers
     got = layers.layers_for(collection)
     if len(got) != 1 or got[0].rule != "default":
         raise SystemExit(f"{collection.name} cuts with {len(got)} layers: the chunker mode compares "
@@ -126,7 +126,7 @@ def arm_of(collection, spec: str) -> Arm:
     """`shipped`, `header-off`, `outline-off`, `akn`, or `NAME={"chunker": …,
     "version": …, "params": {…}}` — a layer the platform would accept
     (`layers.check_params`)."""
-    from app import chunking, layers
+    from app.format import chunking, layers
     name, _, body = spec.partition("=")
     name = name.strip()
     if not name:
@@ -220,14 +220,14 @@ def window_cost(name: str, chunks: list[dict], count: Callable[[str], int] | Non
 
 
 def stage_doc(collection, row, doc) -> tuple[str | None, list, bool]:
-    """`[title, sections]` as the EMBED STAGE reads them (app/parallel.py
+    """`[title, sections]` as the EMBED STAGE reads them (app/engines/parallel.py
     `_one`, `record_source.title_sections_and_source`): the collection's
     fresh record where it holds one, the parse otherwise; and whether the
     record was read. Through `record_for` alone — the stage's sampled
     re-parse can mark a collection stopped, and a measurement writes
     nothing. Until 2026-11-13 the arms cut the parse alone (München: a
     record whose title differs gives the same chunk id another text)."""
-    from app import record_source
+    from app.hold import record_source
     rec = record_source.record_for(collection, row)
     if rec is None:
         return doc.title, doc.sections, False
@@ -246,7 +246,8 @@ def record_input(held, uid: str, plugin=None) -> tuple[Any, str | None, list, bo
     arms measured on the records that parser writes (2026-11-15: the pool's
     records were Normattiva parser 8's, and parser 9 rewrites the labels of
     the articles written in their headings)."""
-    from app import plugin_io, record_source
+    from app.engines import plugin_io
+    from app.hold import record_source
     row = held.con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
     if row is None:
         return None
@@ -268,7 +269,7 @@ def cut(arm: Arm, held, native_ids: Iterable[int], *, count: Callable[[str], int
     chunk is counted as the encoder reads it: the longest, and how many
     exceed the window — an arm with any is refused (`OverWindow`), since the
     encoder would truncate it and its vectors would not be the text's."""
-    from app import layers
+    from app.format import layers
     fn = layers._chunker_of(arm.layer)
     plugin = held.collection.plugin
     chunks: list[dict] = []
@@ -316,8 +317,8 @@ def pin_runs(collection, recipe, *, log: Callable[[str], None] = print) -> Runs:
     (`run_check.guard`: one this peer has not tested is gated here, at once;
     one that failed, or an endpoint that states none, stops the measurement
     — 03 §3.3, "a check runs under a validated run")."""
-    from app import collections as collections_mod
-    from app import run_check
+    from app.engines import collections as collections_mod
+    from app.engines import run_check
     from app.hold import embedder as emb
     from app.hold import runs as runs_mod
     if not run_check.applies(collection):
@@ -422,7 +423,7 @@ class VectorCache:
 
 
 def default_embed(recipe, texts: list[str], *, query: bool, runs: set | None = None) -> list[list[float]]:
-    from app import embeddings
+    from app.engines import embeddings
     return embeddings.embed_calibration(recipe, texts, query=query, runs=runs)
 
 
@@ -473,7 +474,7 @@ def embed(texts: list[str], *, cache: VectorCache, recipe, query: bool,
 def default_stored(chunk_ids: list[str], collection) -> dict[str, tuple[str, Any]]:
     """id -> (stored text, stored vector): the text beside the vector, so a
     chunk is seeded only where the collection holds THIS text."""
-    from app import embeddings
+    from app.engines import embeddings
     got: dict[str, tuple[str, Any]] = {}
     for i in range(0, len(chunk_ids), 5000):
         got.update(embeddings._by_chunk_id(chunk_ids[i:i + 5000], collection, with_text=True))
@@ -548,11 +549,11 @@ def seed_stored(chunks: list[dict], collection, *, recipe, stored_fn: Callable |
 
 class ArmSearch:
     """One arm's chunks searched as the reader's search searches a collection:
-    a throwaway text index written by app/fts.py, and an exact scan of the
+    a throwaway text index written by app/store/fts.py, and an exact scan of the
     vectors. The index lives under `workdir`, under the arm's own name."""
 
     def __init__(self, arm: Arm, collection, chunks: list[dict], vectors: np.ndarray, workdir: Path):
-        from app import fts
+        from app.store import fts
         self.chunks = chunks
         root = Path(workdir) / f"fts-{arm.name}"
         self.stub = dataclasses.replace(collection, name=f"{collection.name}~{arm.name}", fts_dir=root)
@@ -572,13 +573,13 @@ class ArmSearch:
             self.matrix /= norms[:, None]
 
     def text_lists(self, question: str, depth: int) -> list[list[dict]]:
-        from app import fts
+        from app.store import fts
         lists = [fts.search_records(g, question, depth, collection=self.stub) for g in self.groups]
         return [x for x in lists if x]
 
     def dense_list(self, qvec: np.ndarray, depth: int) -> list[dict]:
         """The chunks by cosine, best first, until `depth` records are held —
-        the vector leg's depth in records (05 §5.1, app/leg_depth.py)."""
+        the vector leg's depth in records (05 §5.1, app/format/leg_depth.py)."""
         if not len(self.matrix):
             return []
         q = qvec / (np.linalg.norm(qvec) or 1.0)
@@ -597,7 +598,7 @@ class ArmSearch:
     def close(self) -> None:
         import shutil
 
-        from app import fts
+        from app.store import fts
         fts.close_all()
         shutil.rmtree(self.stub.fts_dir, ignore_errors=True)
 
@@ -606,7 +607,7 @@ def readings(search: ArmSearch, question: str, qvec: np.ndarray, *, depth: int,
              rerank_fn: Callable | None) -> dict[str, list[dict]]:
     """The four readings of one question: each leg alone and the two fused,
     as `retrieval` fuses them, and the fused list reranked."""
-    from app import retrieval
+    from app.ask import retrieval
     text = search.text_lists(question, depth)
     dense = search.dense_list(qvec, depth)
     own = set(range(len(text)))                 # the question as typed: every text list
@@ -628,8 +629,8 @@ def default_rerank(held, collection, *, heads: bool = True) -> Callable | None:
     the collection has no reranker (the reading is then not made).
     `heads=False`: the chunks judged bare — for records a manifest does not
     hold (tools/chunker_languages.py, whose record head would be the query)."""
-    from app import collections as collections_mod
-    from app import retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     recipe = collections_mod.reranker_for(collection)
     if recipe is None:
         return None
@@ -653,7 +654,7 @@ def score(held, hits: list[dict], relevant: set[int], by_pair: dict[tuple[str, s
     article) by its chunk's label, the first of each pair kept, the gold by
     key; the label is the arm's own (`chapter`), which the seq of another
     arm's cut could not name."""
-    from app import retrieval
+    from app.ask import retrieval
     from tools import legal_pilot as lp
     ranking: list[int] = []
     seen: list[tuple[str, str]] = []
@@ -687,7 +688,7 @@ def run(held, questions: list[dict[str, Any]], gold: dict, arms: list[Arm], nati
     reading: {"summary", "per_question"}}}`. Arms one after the other, each
     index removed before the next is built (memory is one arm's). Every arm
     is cut and counted before anything is embedded, the questions included."""
-    from app import retrieval
+    from app.ask import retrieval
     depth = max(k, retrieval.RERANK_TOP_N, 20)
     by_pair = {(g.work, g.token): g.node_id for g in gold.values() if g.held}
     wanted = set(only) if only is not None else None

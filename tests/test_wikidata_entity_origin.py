@@ -1,7 +1,7 @@
 """Wikidata parser 3: a record's `origin` names its ENTITY, resolved in the
 snapshot's run through the entity table the node builds of the run's pack
 (09 §9.5 amended 2026-11-17, the operator's "Choice B" and "Do the wikidata
-step as well"; app/plugins/wikidata/entities.py, app/keyed_origin.py).
+step as well"; app/plugins/wikidata/entities.py, app/engines/keyed_origin.py).
 
 The form; both forms resolving to the line discovery names; the table —
 built in one pass from the pack, placed with it by the dump's physical
@@ -17,8 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
-from app import keyed_origin, plugin_io
+from app.engines import collections as collections_mod
+from app.engines import keyed_origin, plugin_io
 from app.hold import line_carry
 from app.pack import build as pack_build
 from app.pack import records as pack_records
@@ -39,7 +39,7 @@ V3, V2 = WikidataSourceV3(), WikidataSourceV2()
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     pack.reset_caches()
     entities.reset()
     yield
@@ -98,7 +98,7 @@ def test_both_forms_resolve_to_the_line_discovery_names(tmp_path):
 
 def test_the_entity_table_is_built_from_the_pack_keyed_on_the_dump_and_rebuilt_when_it_moves(
         tmp_path, monkeypatch):
-    monkeypatch.setattr("app.config.CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr("app.store.config.CACHE_DIR", tmp_path / "cache")
     dump = a_dump(tmp_path / "one")
     other = a_dump(tmp_path / "two", lines=entity_lines()[::-1])
     for root in (tmp_path / "one", tmp_path / "two"):
@@ -109,7 +109,7 @@ def test_the_entity_table_is_built_from_the_pack_keyed_on_the_dump_and_rebuilt_w
     assert entities.index_of(dump, "42") == 0 and entities.index_of(other, "42") == 5
     t1, t2 = entities.path_of(dump), entities.path_of(other)
     assert t1 != t2 and t1.parent == pack.pack_dir(dump), "a side table of the pack, keyed on the dump"
-    assert str(t1).startswith(str(tmp_path / "cache")), "placed by app/derived.py under LOUISE_CACHE_DIR"
+    assert str(t1).startswith(str(tmp_path / "cache")), "placed by app/store/derived.py under LOUISE_CACHE_DIR"
     assert entities.index_of(dump, "33010486") == 2, "every entity of the dump, a pruned one too"
     assert entities.index_of(dump, "999") is None
     assert len(built) == 2

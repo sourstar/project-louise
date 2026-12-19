@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import licensing
+from app.engines import licensing
 from app.hold import codex as cx
 from app.hold.codex import CodexError
 from app.plugins import step
@@ -290,7 +290,8 @@ def test_the_combined_pin_is_acknowledged_by_the_one_hash_rule():
 
 def test_create_step_takes_her_source_and_name_and_nothing_else(tmp_path, monkeypatch):
     import argparse
-    from app import config, louise
+    from app.store import config
+    from app.surfaces import louise
 
     def ns(**k):
         return argparse.Namespace(**({"plugin": "step", "recipe": None, "step_of": "met",
@@ -307,7 +308,7 @@ def test_create_step_takes_her_source_and_name_and_nothing_else(tmp_path, monkey
 
 def test_the_step_plugin_is_registered_with_no_acquisition():
     from app.acquire.specs import ACQUIRE_REGISTRY
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     assert PLUGIN_REGISTRY["step"].source_id == "step"
     assert "step" not in ACQUIRE_REGISTRY, "her origin is her method: nothing is acquired"
 

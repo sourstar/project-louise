@@ -1,4 +1,4 @@
-# la: frequent function words (general knowledge, not drawn from any query set); app/query_language.py
+# la: frequent function words (general knowledge, not drawn from any query set); app/ask/query_language.py
 et
 in
 est

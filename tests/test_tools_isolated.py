@@ -17,7 +17,7 @@ TOOLS = ["tools/encoder_bakeoff.py", "tools/chunker_mode.py", "tools/chunker_lan
 @pytest.mark.parametrize("tool", TOOLS)
 def test_a_tool_finds_the_app_under_isolated_mode_from_anywhere(tool, tmp_path):
     probe = (f"import runpy; runpy.run_path({str(ROOT / tool)!r}, run_name='probe'); "
-             f"import app.collections; print('ok')")
+             f"import app.engines.collections; print('ok')")
     got = subprocess.run([sys.executable, "-I", "-c", probe], cwd=tmp_path, capture_output=True,
                          text=True, timeout=120)
     assert got.returncode == 0 and got.stdout.strip().endswith("ok"), got.stderr[-2000:]

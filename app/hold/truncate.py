@@ -79,7 +79,8 @@ def _rows(coll, books: list[int]) -> dict[int, list[dict]]:
     """Her sister's rows for `books`, every column, the vectors as one numpy
     array per read (`embeddings._held_columns`' reason: no float is boxed),
     halved where one read cannot return them all."""
-    from app import embeddings, vector_parts
+    from app.engines import embeddings
+    from app.store import vector_parts
     if not books:
         return {}
     if vector_parts.is_split(coll):
@@ -116,7 +117,7 @@ def _rows(coll, books: list[int]) -> dict[int, list[dict]]:
 def _window(manifest: Path, coll, lo: int, hi: int) -> dict[str, Any]:
     """One window of her sister's: its documents (rowid, uid, native_id,
     embedded) whose rows may stand, and their rows."""
-    from app import embeddings
+    from app.engines import embeddings
     con = sqlite3.connect(f"file:{manifest.as_posix()}?mode=ro", uri=True, timeout=60)
     try:
         docs = [{"uid": u, "native_id": int(n), "embedded": int(d) == 1}
@@ -147,7 +148,8 @@ def derive_vectors(root, from_ref: str, to_ref: str, *, window: int = WINDOW, ah
     its cursor."""
     import numpy as np
 
-    from app import db, embed_marks, embeddings, validity
+    from app.store import db, embed_marks
+    from app.engines import embeddings, validity
 
     from . import carry as carry_mod, codex as cx, collection as col, records as rec
     root = Path(root)

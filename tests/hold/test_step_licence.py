@@ -17,7 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import licensing, louise
+from app.engines import licensing
+from app.surfaces import louise
 from app.hold import check as chk
 from app.hold import codex as cx
 from app.hold import collection as col

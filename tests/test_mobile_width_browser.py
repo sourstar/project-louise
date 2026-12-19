@@ -18,8 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from app import config, node_state, spaces, web
-from app.api import app
+from app.store import config, node_state
+from app.engines import spaces
+from app.surfaces import web
+from app.surfaces.api import app
 
 SCRIPT = Path(__file__).parent / "browser" / "mobile_width.js"
 NODE = shutil.which("node")

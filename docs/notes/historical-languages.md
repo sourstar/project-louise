@@ -10,7 +10,7 @@ chosen from the source's language and date. Italian first.*
 
 ## Where the chat model reads sources today
 
-| | book summary (`app/summarize.py`) | Ask answer (`app/ask/chat.py`) |
+| | book summary (`app/ask/summarize.py`) | Ask answer (`app/ask/chat.py`) |
 |---|---|---|
 | language and period of the source | not given | language code only, no date |
 | a held human translation | not used | its title only ("other editions held") |
@@ -69,7 +69,7 @@ OCR words of 1200–1800 Italian. Nothing is downloaded or held by Louise yet.
 
 No language model for chat or generation in historical Italian exists
 (searched 2026-11-16). For 1500–1800 the spelling rules in
-`app/historical.py` (ſ, et, -tione, h-) and its marker words are a small
+`app/ask/historical.py` (ſ, et, -tione, h-) and its marker words are a small
 start, written by hand, not a list.
 
 ## Scoring OCR readings by period (2026-11-17, for louise-ocr)
@@ -249,7 +249,7 @@ period: nothing applied.
 
 | source | pairs it gives | period | replace or gloss | licence |
 |---|---|---|---|---|
-| spelling rules (`app/historical.py`: ſ, -tione, h-, u/v, et) | form → modern form (*huomo → uomo*, *vtile → utile*) | 1500–1800 | replace: grammar is kept | ours |
+| spelling rules (`app/ask/historical.py`: ſ, -tione, h-, u/v, et) | form → modern form (*huomo → uomo*, *vtile → utile*) | 1500–1800 | replace: grammar is kept | ours |
 | Wikisource, print-dated scan pages × work-dated pages | a variant and its modern form both attested, joined by the rule that maps one to the other (louise-ocr's `it_old._key`: u/v, i/j, h-, ph, ti+vowel, ct/pt) | 1400–1899, by print century | replace, where the modern form is attested ≥ N times in the 1900s | CC BY-SA 3.0 |
 | TLIO forms (258,015) | form → LEMMA (*abondava → ABBONDARE*), with the definition | < 1400 | GLOSS, not replace: a lemma is a citation form (*abondava* → *abbondare* breaks the sentence); the copy reads *abondava [abbondare: …]* | non-commercial, local: `share = false`, never to peers |
 
@@ -276,7 +276,7 @@ period: nothing applied.
    else the work's; TLIO glosses by the work's year. Coverage follows the
    corpus: no year, no reading.
 4. *Where it runs.* The reranker's copy is built per hit after fusion and
-   before `rerank` (app/retrieval.py), the chat model's in
+   before `rerank` (app/ask/retrieval.py), the chat model's in
    `historical.prepare` (both answer paths). A lookup per word of the
    reranked depth (50 by default): a dictionary, microseconds a hit, so
    no measurable cost — to be timed on the real path before it is claimed.
@@ -298,7 +298,7 @@ Architecture's ruling, the operator's words (all 2026-11-18, through
 München): the reading is two REFERENCE SOURCES (06 §6.5, amended):
 `wikisource-readings` (app/refs/wikisource_readings.py) and `tlio`
 (app/refs/tlio.py), one table each in TEI's orig/reg vocabulary
-(app/refs/readings.py); the reader `app/reading.py`; the reranker's copy in
+(app/refs/readings.py); the reader `app/ask/reading.py`; the reranker's copy in
 `retrieval._rerank_held` (05 §5.6, amended); the chat model's copy in
 `historical.read_sources` (both answer paths).
 
@@ -437,7 +437,7 @@ books may have ancient language quotes, also use the prompt as trigger)".
 Reviewed by the architecture session (through München, the same day):
 design right, five defects fixed, three rulings applied.
 
-`app/historical.py`, on BOTH answer paths when the request's `speed` is
+`app/ask/historical.py`, on BOTH answer paths when the request's `speed` is
 false (Quality, the default): `prepare` from `api._answer_messages`
 (/v1/chat/completions and the Ask page, which now sends `speed` with the
 answer), `read_sources` from `app/ask/chat.py`'s tool results (`ask chat`,
@@ -499,7 +499,7 @@ stay at answer time.
   snapshot, see below), title gaining "and the
   stage of each edition's language". München re-creates and shares on the
   operator's word, after Frankfurt's review.
-- **The matcher** (`app/historical.py` `stage_claim`, run by
+- **The matcher** (`app/ask/historical.py` `stage_claim`, run by
   `tools/annotations_language_stage.py` under supervise-pass, parts on the
   parse pool, resumable per part): the MEDIEVAL markers over the whole
   record — ≥ 2 per 1,000 words, or ≥ 0.5 where PG's summary states a first

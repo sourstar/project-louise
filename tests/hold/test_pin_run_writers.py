@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from app import embeddings, louise
+from app.engines import embeddings
+from app.surfaces import louise
 from app.hold import carry as carry_mod
 from app.hold import check as chk
 from app.hold import collection as col
@@ -36,8 +37,8 @@ def _keyed(monkeypatch):
     from app.plugins.wikidata import chunker, entities, pack
     wr.register_tokenizer()
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
-    # wikidata's vectors split by family (app/vector_parts.py; docs/notes/
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
+    # wikidata's vectors split by family (app/store/vector_parts.py; docs/notes/
     # vector-tables-split.md), as the coordinator's München layout has them
     from app.pack import slicing
     monkeypatch.setitem(slicing.TABLE_KEYS, "wikidata", "family")
@@ -55,8 +56,9 @@ def _family_live(data_dir: Path, config_dir: Path):
     built and frozen, every chunk embedded into its family's vector part."""
     from unittest import mock
 
-    from app import collections as collections_mod
-    from app import db, discovery
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.engines import discovery
     from app.pack import slicing
     from app.plugins.wikidata import pack
     from tests.test_plugins_wikidata_families import CLASSES, _line
@@ -116,10 +118,10 @@ def _munich(data_dir, config_dir, tmp_path, monkeypatch, capsys):
 
 def _every_writer(root: Path, bad, live) -> dict[str, str]:
     """Each file of the table, as its writer writes it, naming the old id."""
-    from app import copy_state
+    from app.hold import copy_state
     from app.hold import rage_settings, runs, update_state
     from app.hold import shard as shard_mod
-    from app.scheduled_checks import STARTED_FILE, STATE_FILE, STDERR_FILE
+    from app.node.scheduled_checks import STARTED_FILE, STATE_FILE, STDERR_FILE
     state, shard = root / NAME / "state", root / NAME / "shard"
     old = bad.collection_id
     att = state / "attestations" / shard_mod._hex(old)
@@ -159,7 +161,7 @@ def _names(base: Path, hexid: bytes) -> list[str]:
 def test_every_writers_file_is_taken_as_the_table_says_and_the_vectors_still_check(
         data_dir, config_dir, isolated_config, tmp_path, monkeypatch, capsys):
     from app.hold import rage_settings, update_state
-    from app.vector_parts import LAYOUT
+    from app.store.vector_parts import LAYOUT
     root, _corpus, live, _ids = _munich(data_dir, config_dir, tmp_path, monkeypatch, capsys)
     bad = col.read(root, NAME)
     lance = root / NAME / "lance"
@@ -194,7 +196,7 @@ def test_every_writers_file_is_taken_as_the_table_says_and_the_vectors_still_che
     # the carried vectors, read through the new Codex, reproduce
     snap = sn.load(root / NAME / "shard" / "snapshots" / f"{SID}.json")
     assert snap.origin_run == RUN
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     local = collections_mod.by_name(NAME)
     o = chk.run(root, NAME, new, snap, seed=b"\0" * 32, checks=["vectors-sample"], sample="1",
                 embed=lambda texts: fake_embed(texts, dim=new.space.dim),

@@ -2,7 +2,7 @@
 before LocalAI's reclaimer has to (operator, 2026-11-16: "some embedders have
 not been used in a long time; those ones shall always be evincted instead of
 the ones that are actively used, either for embedding of for querying";
-app/model_evict.py, app/model_use.py).
+app/engines/model_evict.py, app/engines/model_use.py).
 
 Measured before (München, 12 h of LocalAI's log, 2026-11-16): the reclaimer
 evicted louise-translate-madlad 9 times out of 10, minutes after its use,
@@ -18,7 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import (config, embeddings, gpu, model_evict, model_load, model_pins, model_use, node_state, resident)
+from app.store import config, node_state
+from app.engines import embeddings, gpu, model_evict, model_load, model_pins, model_use, resident
 from app.hold import runs as runs_mod
 from tests.test_resident import _card, _system, node  # noqa: F401 — `node` is a fixture
 
@@ -93,7 +94,7 @@ class Runner:
 
 @pytest.fixture
 def card(monkeypatch, tmp_path, isolated_config):
-    from app import httpc
+    from app.engines import httpc
 
     def make(models_mib, **kw) -> Runner:
         r = Runner(models_mib, **kw)
@@ -293,7 +294,7 @@ def test_warm_and_check_traffic_writes_no_use(card, monkeypatch):
 def test_the_keeper_s_warm_writes_no_use(node, monkeypatch):           # noqa: F811
     """A preload is no use: a warm that writes the row (as a real request's
     call site would) writes nothing inside the keeper's load."""
-    from app import translate
+    from app.engines import translate
     node.held.add("louise-chat")
     node_state.touch_encoder(S, "seed", now=NOW)
     monkeypatch.setattr(translate, "warm", lambda: (model_use.touch(S, "louise-translate"),
@@ -480,12 +481,13 @@ def test_any_other_answer_is_returned_as_it_came(monkeypatch):
 def test_every_model_a_question_or_a_pass_asks_goes_through_it():
     """The chat (and its tools), the reranker, the translator (warm and
     segment), the describer, a reader's spoken sentence: each request passes ask_once_more, as the query
-    encoders' refusal does (app/embeddings.py `_room_made_for`)."""
+    encoders' refusal does (app/engines/embeddings.py `_room_made_for`)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "app"
-    # llm.py's chat and chat_tools both pass it through `_post_with_room`
-    for name, n in (("llm.py", 1), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1),
-                    ("speech.py", 1)):                  # a reader's sentence (engine 0036, 2026-12-08)
+    # the chat and chat_tools of engines/llm.py both pass it through `_post_with_room`
+    for name, n in (("engines/llm.py", 1), ("ask/retrieval.py", 1), ("engines/translate.py", 2),
+                    ("hold/describer.py", 1),
+                    ("ask/speech.py", 1)):              # a reader's sentence (engine 0036, 2026-12-08)
         assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name
 
 
@@ -493,7 +495,7 @@ def test_a_refusal_never_unloads_an_encoder_a_gate_holds(card, monkeypatch):
     """The Image session's check (2026-11-30): the recovery's unload must never
     take an encoder in the middle of its gate — the gate's fresh loads would
     then measure another run. A gate and a re-check pin their encoder for their
-    whole length (app/run_check.py `_pinned`), and a pinned model is no victim,
+    whole length (app/engines/run_check.py `_pinned`), and a pinned model is no victim,
     on the refusal's path too (`unload=True`)."""
     r = card({"vega-nemotron": 4_400, "louise-translate-madlad": 4_850}, extra_mib=23_000)
     _used(vega_nemotron=9, louise_translate_madlad=1)   # the gated encoder is the OLDEST use
@@ -633,7 +635,7 @@ def test_a_spoken_question_on_a_full_card_loads_its_query_encoder_without_a_defe
     by work in flight" and waited ~30 s, its reranker as long. Once the
     transcript is back the question takes those pins (speech.release_idle,
     at dispatch.question): its encoder's room is made of the idle voice."""
-    from app import speech
+    from app.ask import speech
     from app.rage import dispatch
     voice = {"silero-vad": 60, "parakeet-b70": 2_600, "tts-omnivoice": 3_300}
     r = card(dict(voice), extra_mib=25_000)
@@ -662,7 +664,7 @@ def test_a_spoken_question_on_a_full_card_loads_its_query_encoder_without_a_defe
 def test_a_question_keeps_the_pin_of_a_voice_call_running_and_a_sentence_takes_none(card, monkeypatch):
     """A clip or a sentence RUNNING keeps its pin; a sentence read aloud is a
     step of the question (dispatch.question(voice=True)) and takes no pin."""
-    from app import speech
+    from app.ask import speech
     from app.rage import dispatch
     card({"tts-omnivoice": 3_300, "parakeet-b70": 2_600}, extra_mib=1_000)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
@@ -684,10 +686,10 @@ def test_a_question_keeps_the_pin_of_a_voice_call_running_and_a_sentence_takes_n
 
 
 def test_with_a_question_s_chain_only_its_running_and_next_stages_stay(card, monkeypatch):
-    """Item 3 (operator, 2026-12-10; app/question_chain.py): a finished stage's model is no longer the
+    """Item 3 (operator, 2026-12-10; app/ask/question_chain.py): a finished stage's model is no longer the
     question's — it gives way, parked where admitted, else paged, in Belady's order over the chain's
     next use. A model asked outside any chain stays as before."""
-    from app import question_chain
+    from app.ask import question_chain
     from app.rage import dispatch
     got: list[dict] = []
     monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
@@ -717,7 +719,7 @@ def test_the_chain_s_end_reload_keeps_the_voice_an_earlier_question_loaded(card,
     """Architecture's review of 71e8478e: the end's reload is Louise's own load (protect=()), and could stop
     the text-to-speech model an earlier question loaded and this one meets next — a 13.6 s cold load for
     the voice (#60). While a chain is live, a load that is no question's keeps its running and next stages."""
-    from app import question_chain
+    from app.ask import question_chain
     got: list[dict] = []
     monkeypatch.setattr(model_evict, "need_of", lambda server, model: 600 * MIB)
     monkeypatch.setattr(model_evict, "make_room",

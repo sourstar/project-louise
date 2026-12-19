@@ -65,8 +65,8 @@ services:
       retries: 3
       start_period: 60s
 
-  # The System page's GPU panel and the worker's card record (app/gpu_probe.py)
-  # on a WSL2 host: the card through amdsmi (app/gpu_amdsmi.py), its memory
+  # The System page's GPU panel and the worker's card record (app/engines/gpu_probe.py)
+  # on a WSL2 host: the card through amdsmi (app/engines/gpu_amdsmi.py), its memory
   # and busy share — never who holds it. Local only: the node's .env sets
   #   GPU_PROBE_URL=http://host.docker.internal:30291
   # Build: docker build -f deploy/localai-desktop/Dockerfile.gpu-probe -t louise-gpu-probe:wsl .

@@ -97,11 +97,12 @@ control values and coverage rows are read above; a build database holds part
 rows), and binary members (`.safetensors`, `.npy`, `.zst`, `.parquet`). A
 file it cannot read refuses the pin.
 
-WHAT IT PASSES OVER: what a refit left — its journal (it names the id the
-refit GAVE, the very one this pass replaces), what it set aside, a
-discarded snapshot: the refit's own list (`refit._skipped`). They name an
-id the collection had, by design. Until 2026-12-19 the pin had no word for
-them and refused every collection once refit.
+WHAT IT PASSES OVER: what names an id the collection HAD, by design — the
+files table's `past` rows (app/collection_files.toml `id_change`, read
+through app/hold/change.py): a refit's journal (it names the id the refit
+GAVE, the very one this pass replaces), what it set aside, a discarded
+snapshot, the admitted predecessors. Until 2026-12-19 the pin had no word
+for them and refused every collection once refit.
 
 WHAT IT REFUSES (nothing written): a Codex that names a run already; a
 plugin whose origin publishes no dated dumps; a run that is not the one its
@@ -114,7 +115,7 @@ collection naming its id. A digest announces only what the node serves
 (app/share/gossip.py `entries`: `share = true` and in use), so these cover
 it. A collection a peer may hold is superseded, never rewritten (01 promise
 8). And ANOTHER CHANGE LEFT HALF DONE: a refit not finished (its own, or its
-target's), a rename's plan still there (`refit.other_change_under_way`).
+target's), a rename's plan still there (`change.under_way`).
 
 AMENDED (RULE 1, named): 07 §7.8's "a name holds one collection for its
 life" yields here for a `.next`-style collection nothing official was
@@ -183,7 +184,7 @@ def corrected(codex: Codex, run: str) -> Codex:
 def _node_rows(sql: str, args: tuple, what: str) -> list | None:
     """`sql` on node.sqlite, read-only; None where the node database or the
     table does not exist (nothing was ever published from here)."""
-    from app import node_state
+    from app.store import node_state
     db = node_state.path()
     if not db.exists():
         return None
@@ -207,7 +208,7 @@ def _node_rows(sql: str, args: tuple, what: str) -> list | None:
 
 
 def _publisher_ran(name: str) -> str | None:
-    """node.sqlite's `publish:<name>` (app/worker.py PUBLISH_KEY): the
+    """node.sqlite's `publish:<name>` (app/node/worker.py PUBLISH_KEY): the
     publisher made a pass for this name, which it does only for a collection
     whose file says `share = true`. None where it never did."""
     rows = _node_rows("SELECT value FROM control WHERE key=?", (f"publish:{name}",),
@@ -295,7 +296,7 @@ def _run_evidence(root: Path, name: str, codex: Codex, facts: dict[str, Any]) ->
     """The runs that say which run the records were read in: the manifest's
     locators (a sample), the line carry's source as this node resolves it,
     and the collection's own file."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     from . import collection as col
     from . import origin_run
@@ -375,18 +376,16 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     name, codex = col.resolve(root, ref)
     if origin_run.named_run(codex) is not None:
         raise PinRefused(f"pin-run: {name}'s Codex names run {origin_run.named_run(codex)} already")
-    # ANOTHER CHANGE LEFT HALF DONE — a refit (its own, or its target's), a
-    # rename: the pin would re-point a collection another verb is rewriting.
-    # A refit's journal is passed over once it is done (`_known`), so one
-    # still under way is asked here
-    from . import refit
-    busy = refit.other_change_under_way(root, name, but="pin-run")
+    # ANOTHER CHANGE UNDER WAY (app/hold/change.py): its journal is a `past`
+    # row the sweep passes over (`_known`), so it is asked here
+    from . import change
+    busy = change.under_way(root, name, but="pin-run")
     if busy:
         raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     why: list[str] = []
     try:
         import tomllib
@@ -434,6 +433,7 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     # same after the pin. Until this, neither was looked at: the pin dropped a
     # copy out of "in use before", and showed a hidden collection to the
     # readers it was hidden from. A file its writer cannot rewrite refuses here
+    from . import refit
     ids = {codex.collection_id: new.collection_id}
     listed = refit._quarantine_listed(ids)
     hides, unread = refit._hides_of(ids)
@@ -480,14 +480,14 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
             "evidence": {k: v for k, v in evidence.items() if k != "locators"}}
 
 
-#: the state note of a records-vs-origin that could not run (app/copy_state.py
+#: the state note of a records-vs-origin that could not run (app/hold/copy_state.py
 #: ORIGIN_TRIED) — on wikidata.next, the step-6 check's: the defect itself
 _ORIGIN_TRIED = "origin-check.json"
 #: ... and the operator's acknowledgement of one (ORIGIN_ACK)
 _ORIGIN_ACK = "origin-ack.json"
 
 
-#: the scheduled check's own files (app/scheduled_checks.py)
+#: the scheduled check's own files (app/node/scheduled_checks.py)
 _SCHEDULED = ("scheduled-check.json", "scheduled-check.started.json", "scheduled-check.stderr")
 #: what a handling starts with when the pin removes the file
 REMOVED = "removed"
@@ -544,16 +544,15 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
         return (f"{RESIGNED}: this node's RAGE settings for the new id, the entries kept (refused at the pin if "
                 f"another peer signed them)")
-    # WHAT A REFIT LEFT, naming an id the collection HAD by design: its own
-    # journal names the id it GAVE — the very one this pass replaces — and
-    # what it set aside names the one before. The refit's own list of what a
-    # sweep passes over (`refit._skipped`). Until 2026-12-19 the pin had no
-    # word for them and refused every collection once refit ("does not know
-    # what it is"). A refit still under way refuses in `plan`
-    from . import refit
-    if refit._skipped(rel, hexid):
-        return (f"{KEPT}: a refit's journal, what it set aside, or a discarded snapshot — names an id the "
-                f"collection had, by design")
+    # WHAT NAMES AN ID THE COLLECTION HAD, BY DESIGN (the table's `past` rows,
+    # app/collection_files.toml `id_change`): another verb's journal — a
+    # refit's names the id it gave, which is the one the pin replaces — what
+    # a refit set aside, a discarded snapshot, the admitted predecessors.
+    # Until stage 4 the pin refused a collection once refit for that file.
+    # One under way is refused in `plan` (`change.under_way`)
+    from . import change
+    if change.by_design(rel):
+        return f"{KEPT}: names an id the collection had, by design ({change.word(rel)[1]})"
     return None
 
 
@@ -671,7 +670,7 @@ def _repoint_manifest(manifest: Path, old: str, new: str) -> list[str]:
         return []
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     try:
-        from app import db
+        from app.store import db
         db.wal(con)
         con.execute("BEGIN IMMEDIATE")
         moved = []
@@ -691,7 +690,7 @@ def _repoint_manifest(manifest: Path, old: str, new: str) -> list[str]:
 
 def _repoint_file(name: str, old: str, new: str) -> None:
     """The collection file's `codex = "<old>"` line, the only line naming it."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     p = collections_mod.collections_dir() / f"{name}.toml"
     lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
 
@@ -737,31 +736,40 @@ def _sweep(root: Path, name: str, old: str, *, with_skipped: bool = False):
     """Every file of the collection's `shard/` and `state/` naming `old`
     (paths from its folder), whatever its size; a file that cannot be read
     refuses. With `with_skipped`, also {kind: how many} of the files not read
-    (`_NOT_SWEPT`)."""
-    hexid = old.split(":", 1)[-1].encode()
-    out: list[str] = []
-    skipped: dict[str, int] = {}
-    base = root / name
-    for sub in ("shard", "state"):
-        d = base / sub
-        if not d.is_dir():
-            continue
-        for p in d.rglob("*"):
-            if p.is_dir() or p.name == MARKER:
-                continue
-            rel = str(p.relative_to(base))
-            kind = _not_swept(rel)
-            if kind is not None:
-                skipped[kind] = skipped.get(kind, 0) + 1
-                continue
-            try:
-                if _names(p, hexid):
-                    out.append(rel)
-            except OSError as e:
-                raise PinRefused(f"pin-run: {p} could not be read ({type(e).__name__}: {e}), so whether it "
-                                 f"names {old} is not known; nothing written") from None
-    out.sort()
-    return (out, dict(sorted(skipped.items()))) if with_skipped else out
+    (`_NOT_SWEPT`). THE SWEEP IS `change.naming`'s since stage 4 (one read,
+    by threads, for every identity asked); this is its one-identity form and
+    the pinned run's own words for a file that cannot be read."""
+    from . import change
+    try:
+        hits, skipped = change.naming(root, name, [old], with_skipped=True)
+    except change.Unreadable as e:
+        raise PinRefused(f"pin-run: {e.path} could not be read ({e.why}), so whether it "
+                         f"names {old} is not known; nothing written") from None
+    return (hits[old], skipped) if with_skipped else hits[old]
+
+
+class _Journal:
+    """`state/pin-run.json` behind THE ONE STEP's four calls (app/hold/step.py):
+    its format is its own — `step` is the last one done, of STEPS. Written
+    first by `apply`; closed (`step: "done"`, the file kept: it says which
+    run the collection was pinned to) by the frame, once nothing names the
+    old id."""
+
+    def __init__(self, marker: Path, body: dict) -> None:
+        self.marker, self.body = marker, body
+
+    def open(self) -> None:
+        _write_json(self.marker, self.body)
+
+    def done(self, key: str) -> bool | None:
+        return True if STEPS.index(self.body["step"]) >= STEPS.index(key) else None
+
+    def mark(self, key: str, result: Any) -> None:
+        self.body["step"] = key
+        _write_json(self.marker, self.body)
+
+    def close(self) -> None:
+        self.mark("done", None)
 
 
 def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
@@ -802,31 +810,30 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
     sig_p = shard_dir / shard_mod.snapshot_sig_path(sid)
     pinned = shard_dir / "snapshots" / f"{sid}.json.pinned"
 
-    def step(s: str) -> None:
-        body["step"] = s
-        _write_json(marker, body)
-
     new = corrected(old_codex, run) if old_codex is not None else held
     if new.collection_id != body["to"]:
         raise PinRefused(f"pin-run: the corrected Codex is {new.collection_id}, {marker} names {body['to']}")
+
     # 2. THE SNAPSHOT AGAIN, beside the old one until the swap
-    if STEPS.index(body["step"]) < STEPS.index("snapshot"):
+    def snapshot(_d) -> bool:
         h = splice(snap_p, pinned, old_id=old, new_id=new.collection_id, run=run)
         _held_to(root, name, new, pinned, run, body["from_snapshot"])
         body["to_snapshot"] = h
-        step("snapshot")
         log(f"[pin-run] {name}: snapshot {sid} written again for the new Codex, run {run} ({h[:23]}…)")
+        return True
+
     # 3a. THE CODEX AND THE FILE: from here the name holds the new collection
-    if STEPS.index(body["step"]) < STEPS.index("codex"):
+    def codex(_d) -> bool:
         cp = shard_dir / col.CODEX_FILE
         tmp = cp.with_name(cp.name + ".tmp")
         tmp.write_bytes(new.canonical())
         os.replace(tmp, cp)
         _repoint_file(name, old, new.collection_id)
-        step("codex")
         log(f"[pin-run] {name}: codex.json and collections/{name}.toml name {new.collection_id}")
+        return True
+
     # 3b. EVERYTHING THAT NAMED THE OLD ONE
-    if STEPS.index(body["step"]) < STEPS.index("state"):
+    def state_(_d) -> bool:
         if pinned.is_file():
             os.replace(pinned, snap_p)
         sig_p.unlink(missing_ok=True)
@@ -878,11 +885,12 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
             elif action.startswith(RESIGNED) and f.is_file() and _resign_rage(f, old, new.collection_id, key):
                 moved.append(f"{rel} signed again")
         body["moved"], body["attestations_removed"] = moved, gone
-        step("state")
         log(f"[pin-run] {name}: re-pointed {', '.join(moved) or 'nothing'}; {gone} attestation(s) of the "
             f"old id removed (they attest a Codex no longer held)")
+        return True
+
     # 3c. SIGNED, and its published marker beside it (sign_snapshot writes it)
-    if STEPS.index(body["step"]) < STEPS.index("signed"):
+    def signed_(_d) -> bool:
         mine = sn.load(snap_p)
         signed = 0
         if key is not None:
@@ -892,14 +900,20 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         else:
             log(f"[pin-run] {name}: no node key — snapshot {sid} unsigned")
         body["signatures"] = signed
-        step("signed")
-    # 4. NOTHING NAMES THE OLD ONE
+        return True
+
+    # 4. NOTHING NAMES THE OLD ONE, in its folder (`change.whole`: THE
+    # post-condition, app/hold/change.py) nor outside it (app/collection_refs.toml;
+    # `change.outside_left`) — asked by THE ONE STEP (app/hold/step.py) with
+    # what every remake is held to, the journal kept where one does not hold
+    from . import step
     kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
-    left = [rel for rel in _sweep(root, name, old) if rel not in kept]
-    if left:
-        raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
-                         f"({marker} says where) — nothing else names an id this tool does not know")
-    step("done")
+    step.run(step.Plan(
+        verb="pin-run", said=f"pin-run: {name}", root=root, start=(name,), end=(name,),
+        journal=_Journal(marker, body),
+        acts=(step.Act("snapshot", snapshot), step.Act("codex", codex), step.Act("state", state_),
+              step.Act("signed", signed_)),
+        was=(step.Was(name, old, kept=lambda: kept),), ids={old: new.collection_id}, error=PinRefused))
     log(f"[pin-run] {name}: done — {new.collection_id}, snapshot {sid} names run {run}. Before use: "
         f"`hold check {name} --checks roots,records,chunks,records-vs-origin,vectors-sample`")
     return body

@@ -1,7 +1,7 @@
 """Open files (München, 2026-11-11): the worker met its soft limit of 1024
 (hard 524288) twice in six minutes and one normattiva document was written
 an error for it. The soft limit is raised to the hard one at every start
-(app/fdlimit.py; systemd's guidance, Go's runtime since 1.19); running out of
+(app/format/fdlimit.py; systemd's guidance, Go's runtime since 1.19); running out of
 files or space is a deferral, never a document's error (CLAUDE.md), and is
 said with a census of what holds the files."""
 from __future__ import annotations
@@ -11,7 +11,9 @@ import os
 
 import pytest
 
-from app import fdlimit, worker
+from app.format import fdlimit
+from app.node import worker
+from app.node import worker_deferrals
 
 
 class FakeResource:
@@ -69,7 +71,7 @@ def test_the_census_names_what_holds_the_files(tmp_path):
     RuntimeError("lance error: No space left on device (os error 28)"),
 ])
 def test_out_of_files_or_space_is_the_node_s_never_the_document_s(exc):
-    assert worker.resources_exhausted(exc) and worker.transient_failure(exc)
+    assert worker_deferrals.resources_exhausted(exc) and worker_deferrals.transient_failure(exc)
 
 
 def test_it_is_found_down_the_chain_and_nothing_else_is_taken_for_it():
@@ -79,21 +81,21 @@ def test_it_is_found_down_the_chain_and_nothing_else_is_taken_for_it():
         except OSError as inner:
             raise RuntimeError("embed failed") from inner
     except RuntimeError as outer:
-        assert worker.resources_exhausted(outer)
+        assert worker_deferrals.resources_exhausted(outer)
     for exc in (ValueError("a malformed document"), MemoryError(), OSError(errno.ENOENT, "gone"),
                 RuntimeError("os error 2")):
-        assert not worker.resources_exhausted(exc), exc
+        assert not worker_deferrals.resources_exhausted(exc), exc
 
 
 def test_it_is_said_at_most_once_a_minute(monkeypatch):
     said = []
     monkeypatch.setattr(worker.db, "log_event", lambda con, level, stage, msg, *a: said.append(msg))
-    monkeypatch.setattr(worker, "_exhausted_said", [0.0])
+    monkeypatch.setattr(worker_deferrals, "_exhausted_said", [0.0])
     clock = [1000.0]
     monkeypatch.setattr(worker.time, "time", lambda: clock[0])
     e = OSError(errno.EMFILE, "Too many open files")
-    worker.say_exhausted(None, "embed", e)
-    worker.say_exhausted(None, "embed", e)
+    worker_deferrals.say_exhausted(None, "embed", e)
+    worker_deferrals.say_exhausted(None, "embed", e)
     clock[0] += 61
-    worker.say_exhausted(None, "fts", e)
+    worker_deferrals.say_exhausted(None, "fts", e)
     assert len(said) == 2 and "open file(s)" in said[0] and said[1].startswith("fts deferred")

@@ -10,7 +10,9 @@ and gutenberg's demo⊂full ladder is a genuine ladder.
 """
 import pytest
 
-from app import collections as collections_mod, web
+from app.engines import collections as collections_mod
+from app.surfaces import web
+from app.node import collection_card
 from app.acquire.spec import (Filter, estimated_bytes_for, profile_parts,
                                resolve_profile)
 from app.acquire.specs import ACQUIRE_REGISTRY, EMBEDDED_SPEC
@@ -64,7 +66,7 @@ def test_profile_parts_splits_and_trims():
 def test_engine_filters_files_for_a_combined_profile(tmp_path, mock_server):
     """End to end through the engine: a combined profile selects exactly the
     union of its slices and nothing else."""
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec,
                                    Endpoint, RemoteFile, Transport)
@@ -109,7 +111,7 @@ def test_grow_offers_every_slice_for_an_additive_source(isolated_config, tmp_pat
         name="wikivec", plugin="embedded", profile="en", embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
         fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lance")
-    names = [o["name"] for o in web._grow_options(c)]
+    names = [o["name"] for o in collection_card._grow_options(c)]
     assert "tr" in names and "it" in names, \
         "a smaller language must stay addable next to a larger one"
     assert "all" in names
@@ -120,7 +122,7 @@ def test_grow_still_ladders_for_incremental_sources(isolated_config, tmp_path):
         name="g", plugin="gutenberg", profile="starter", embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
         fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lance")
-    names = [o["name"] for o in web._grow_options(c)]
+    names = [o["name"] for o in collection_card._grow_options(c)]
     assert names[0] == "starter" and "demo" not in names
 
 
@@ -135,11 +137,11 @@ def test_grow_offers_nothing_beyond_what_all_names(isolated_config, tmp_path):
     """Operator, 2026-11-01: "Normattiva grow data, the entries are weird".
     `full` is what `slices = "all"` fetches; `archive` is normattiva-archive's
     (2026-10-13) and was offered — preselected — to the live collection."""
-    opts = web._grow_options(_normattiva(tmp_path, "full"))
+    opts = collection_card._grow_options(_normattiva(tmp_path, "full"))
     assert [o["name"] for o in opts] == ["full"]
     assert opts[0]["label"].endswith("— current, re-sync")
-    assert [o["name"] for o in web._grow_options(_normattiva(tmp_path, "starter"))] == ["starter", "full"]
-    daughter = web._grow_options(_normattiva(tmp_path, "archive"))
+    assert [o["name"] for o in collection_card._grow_options(_normattiva(tmp_path, "starter"))] == ["starter", "full"]
+    daughter = collection_card._grow_options(_normattiva(tmp_path, "archive"))
     assert [o["name"] for o in daughter] == ["archive"], "the daughter re-syncs its own"
 
 
@@ -150,10 +152,10 @@ def test_a_profile_without_a_size_shows_none(isolated_config, tmp_path):
         name="wikidata", plugin="wikidata", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
         fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lance")
-    labels = {o["name"]: o["label"] for o in web._grow_options(c)}
+    labels = {o["name"]: o["label"] for o in collection_card._grow_options(c)}
     assert labels["person"] == "person — people"
     assert labels["all"].startswith("all (~") and "?" not in "".join(labels.values())
-    assert web._sized("x", None, files=3) == "x (3 files)"
+    assert collection_card._sized("x", None, files=3) == "x (3 files)"
 
 
 def test_the_additive_dialog_marks_what_the_collection_holds(isolated_config, tmp_path):
@@ -165,8 +167,8 @@ def test_the_additive_dialog_marks_what_the_collection_holds(isolated_config, tm
         name="wikipedia", plugin="wikipedia", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
         fts_dir=tmp_path / "fts", lance_dir=tmp_path / "lance", slices="all")
-    held = web._profile_held(c)
+    held = collection_card._profile_held(c)
     assert {"en", "it", "fa", "all"} <= set(held)
     some = replace(c, slices=("lang=it", "lang=en/pages=3M"))
-    assert web._profile_held(some) == ["it", "en"]
-    assert web._profile_held(replace(c, slices=None, profile="tr,it")) == ["tr", "it"]
+    assert collection_card._profile_held(some) == ["it", "en"]
+    assert collection_card._profile_held(replace(c, slices=None, profile="tr,it")) == ["tr", "it"]

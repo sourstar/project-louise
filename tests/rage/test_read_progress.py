@@ -57,7 +57,7 @@ def test_any_other_collection_has_no_row(her, monkeypatch):
 
 
 def test_the_card_draws_her_row_with_its_own_label_and_her_source_s_total():
-    from app import web
+    from app.surfaces import web
     fetched = {"label": "described (figures of met)", "source": "met", "done": 647,
                "total": 186775, "remote_total": 186775, "records": 470000,
                "docs_done": None, "docs_total": None, "containers": False, "active": False,
@@ -80,7 +80,7 @@ def test_the_card_draws_her_row_with_its_own_label_and_her_source_s_total():
 def test_her_parsed_indexed_and_embedded_rows_count_up_to_her_source_s_figures():
     """The operator, 2026-12-15: the described collection's total matches the
     total she has to read — 788 / 186,775, never 788 / 788."""
-    from app import status
+    from app.hold import status
     counts = {"in_scope": 788, "unindexable": 0, "declined": 0, "rdf_done": 788,
               "fts_done": 788, "embed_done": 780}
     got = status.from_counts(counts, fetched={"done": 788, "remote_total": 186775, "expected": 186775})
@@ -94,7 +94,7 @@ def test_the_show_carries_her_read_row_and_her_targets(monkeypatch):
     """München, 2026-12-17: `hold collection show met-described` had no read
     line and her own count as targets, while the card had her source's."""
     from types import SimpleNamespace
-    from app import status
+    from app.hold import status
     from app.hold import codex as cx
     from app.rage import read_progress
     monkeypatch.setattr(cx, "is_step", lambda c: True)

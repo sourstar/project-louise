@@ -15,8 +15,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, spaces, web
-from app.api import app
+from app.store import config, db
+from app.engines import spaces
+from app.surfaces import web
+from app.surfaces.api import app
 from tests.conftest import codex_collection
 
 
@@ -131,7 +133,7 @@ def test_the_reader_tolerates_a_manifest_that_does_not_exist_yet(isolated_config
                                                                   monkeypatch):
     """A node whose state/node.sqlite has never been written (the worker's
     samples are there since 2026-11-28) must still serve the Network page."""
-    from app import node_state
+    from app.store import node_state
     assert not node_state.path().exists()
     assert db.read_only_control() is None
     payload = web._bandwidth_payload()
@@ -158,7 +160,7 @@ def test_the_page_gets_totals_and_a_download_split_by_collection(isolated_config
     # retired collection used to keep its row — named, at a frozen rate —
     # after it had left the Library. So the two whose stats are published
     # below have to be collections, not just names in a sample.
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     # gutenberg is the test's default collection; wikipedia is a second
     codex_collection("wikipedia", louise_root=config.DATA_DIR,
                      config_dir=collections_mod.collections_dir().parent)

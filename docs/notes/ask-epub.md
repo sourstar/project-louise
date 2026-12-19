@@ -115,13 +115,13 @@ PDF holds, the EPUB holds:
   so stable, which matters because KOReader's sync knows a book by its
   content hash [41].
 - **Every other collection: the document as the reader page assembles it**
-  (`app/reader.py`: its chunks in order from the index stores, its
+  (`app/ask/reader.py`: its chunks in order from the index stores, its
   reference line, its origin link), written as an EPUB with **fixed bytes**:
   - a fixed zip timestamp;
   - the record's uid and snapshot as its identifier.
 
   So the same document downloaded twice is the same book.
-- **The licence travels with it** (invariant 9, through `app/licensing.py`):
+- **The licence travels with it** (invariant 9, through `app/engines/licensing.py`):
   - a yellow collection's book carries its attribution and licence line,
     as the reader page shows it;
   - a red collection, or one without its acknowledgement, lists the hit
@@ -136,7 +136,7 @@ PDF holds, the EPUB holds:
 - Checked by **EPUBCheck** (W3C/DAISY, the standard validator), which needs
   Java in the test image: the operator's word (a new dependency).
 
-**Login.** The gate (`app/auth.py`, `tokens_of`) learns
+**Login.** The gate (`app/ask/auth.py`, `tokens_of`) learns
 `Authorization: Basic` (RFC 7617), the password being the token, for the
 READER paths it already guards.
 - Over plain HTTP the token is as exposed as the bearer token is today.

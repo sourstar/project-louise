@@ -5,7 +5,7 @@ page's strip of 25 ClinVar variants read as all BRCA2 has, and the model
 answered from them as if it were."""
 from __future__ import annotations
 
-from app import retrieval
+from app.ask import retrieval
 from app.ask import chat
 
 GENE = "hgnc:1101"
@@ -37,7 +37,7 @@ def test_the_chat_model_is_told():
 
 
 def test_the_page_says_it_above_the_cards():
-    from app import web
+    from app.surfaces import web
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(
         result={"hits": [], "catalog": [], "facts": [FACT], "facts_withheld": [LEFT], "timings": {}})
     assert "facts-withheld" in html

@@ -32,7 +32,7 @@ def test_a_figures_member_of_an_origin_only_collection_is_never_served():
 
 def test_the_pull_gate_names_it_before_anything_else(monkeypatch):
     monkeypatch.setattr(seeder, "wants_serving", lambda c: True)
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c: "acknowledged")
     c = _collection()
     assert "origin-only" in seeder.refusal(c, "figures-all")
@@ -77,7 +77,7 @@ LOCAL = {
     "app/share/members.py": "it MAKES the member list; every peer path above filters it",
     "app/share/holdings.py": "the fetching side's wanted list and this copy's own summary",
     "app/share/frozen.py": "a frozen collection's alignment, read locally",
-    "app/louise.py": "operator commands on this node's own copy",
+    "app/surfaces/louise.py": "operator commands on this node's own copy",
     "app/hold/integrity.py": "verifies this node's own SHARD",
     "app/hold/anchor.py": "a certifier's anchor names member roots, it moves no byte",
     "app/hold/seed.py": "seeds a new collection from this node's own parts",

@@ -1,11 +1,11 @@
-"""gutenberg-data's book selection (app/gutenberg_data.py): the rule of
+"""gutenberg-data's book selection (app/ask/gutenberg_data.py): the rule of
 docs/notes/wiki-gutenberg-amendments.md ("Which books", 2026-11-08; the
 first wave, 2026-11-30), on the record's own subjects, class and language."""
 from __future__ import annotations
 
 import pytest
 
-from app import gutenberg_data as gd
+from app.ask import gutenberg_data as gd
 
 
 def rec(lcsh=(), lcc=(), lang="en"):

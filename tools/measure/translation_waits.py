@@ -1,5 +1,5 @@
 """Do a question's translations wait for another's? Read from the admin's
-query traces (app/query_trace.py, `state/query-traces/<UTC day>.jsonl`).
+query traces (app/ask/query_trace.py, `state/query-traces/<UTC day>.jsonl`).
 
 THE QUESTION IT ANSWERS (llama-cpp-encoder-decoder.md; docs/notes/localai-bugs.md
 P9, staged and incomplete). MADLAD on our llama.cpp encodes a wave of slots
@@ -12,7 +12,7 @@ this measurement, not before it (the default the operator was given,
 
 WHAT IT READS. Each line's `started` and `timings.languages` (the language plan:
 detection, and the translator's calls when the question is translated;
-app/retrieval.py `plan_ms`). The language stage is taken to begin at the
+app/ask/retrieval.py `plan_ms`). The language stage is taken to begin at the
 question's start: the entity lookup before it takes milliseconds. Two questions
 OVERLAP when their language stages share time. Both overlapped and alone, it
 reports how many there are and the stage's p50, p95 and max. A stage of at least

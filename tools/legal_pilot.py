@@ -175,10 +175,10 @@ class Held:
     """A built collection's acts and articles, read by key from its own
     stores: `validity_works` (every version's canonical ids), `validity` (the
     chain, the shown version), the records themselves for the article labels
-    — cut through app.layers exactly as the stages cut them."""
+    — cut through app.format.layers exactly as the stages cut them."""
 
     def __init__(self, collection, con) -> None:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         self.collection, self.con = collection, con
         self.plugin = collections_mod.PLUGIN_REGISTRY[collection.plugin]
         self._acts: dict[tuple[str, int], list[tuple[str, str]]] | None = None
@@ -227,7 +227,7 @@ class Held:
 
     def _row_and_doc(self, uid: str):
         if uid not in self._records:
-            from app import plugin_io
+            from app.engines import plugin_io
             row = self.con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
             self._records[uid] = (row, plugin_io.canonical_doc(self.plugin, row)) if row else (None, None)
         return self._records[uid]
@@ -237,9 +237,9 @@ class Held:
 
     def articles(self, uid: str) -> tuple[dict[str, list[int]], dict[int, str]]:
         """`({article token: [chunk seq]}, {chunk seq: label})` of one version,
-        cut as the stages cut it (app.layers, never a chunker directly)."""
+        cut as the stages cut it (app.format.layers, never a chunker directly)."""
         if uid not in self._articles:
-            from app import layers
+            from app.format import layers
             by_token: dict[str, list[int]] = {}
             by_seq: dict[int, str] = {}
             row, doc = self._row_and_doc(uid)
@@ -371,7 +371,7 @@ def text_search(question: str, *, collections: list[str], limit: int, as_of: str
     """The search as the reader's, with its legs reduced to the TEXT one:
     the pool's source, so no encoder decides what either collection is
     measured on."""
-    from app import query_service
+    from app.ask import query_service
     from app.ask import results
 
     def fts(names, query, k, mode, translate, **kw):
@@ -394,7 +394,7 @@ def leg_search(mode: str) -> Callable:
         return default_search
 
     def search(question: str, *, collections: list[str], limit: int, as_of: str | None):
-        from app import query_service
+        from app.ask import query_service
         from app.ask import results
 
         def one_leg(names, query, k, _mode, translate, **kw):
@@ -433,7 +433,7 @@ def derived_cut_table(collection, n: int, out: Path, pool: Iterable[int] | None 
     import lancedb
     import numpy as np
     import pyarrow as pa
-    from app import embeddings
+    from app.engines import embeddings
     src_db = lancedb.connect(str(collection.lance_dir))
     if embeddings.TABLE not in src_db.table_names():
         return None
@@ -497,7 +497,7 @@ def dense_dims(n: int | None, out: Path, pool: Iterable[int] | None = None):
     if not n:
         yield
         return
-    from app import embeddings
+    from app.engines import embeddings
     tables: dict[str, object] = {}
 
     def stand_in(collection):
@@ -523,7 +523,7 @@ def exact_vectors(on: bool):
     if not on:
         yield
         return
-    from app import vector_index
+    from app.store import vector_index
     real = vector_index.query
     vector_index.query = lambda q, collection: q.bypass_vector_index()
     try:
@@ -553,7 +553,7 @@ def pool_prefilter(native_ids: set[int] | None):
     §5.2), so a pooled run takes the code path a filter takes. A reader's
     filter, where one is given, still applies (the intersection). In this
     process only; None restricts nothing."""
-    from app import query_service
+    from app.ask import query_service
     if native_ids is None:
         yield
         return
@@ -688,7 +688,7 @@ def pool(held: Held, questions: list[dict[str, Any]], gold: dict[int, Gold], *,
 def pool_state(collection, native_ids: Iterable[int], *, window: int = 500) -> dict[str, int]:
     """The pool's records in `collection`: embedded, waiting, declined (the
     node's choice, -1), absent from its manifest."""
-    from app import db
+    from app.store import db
     ids = sorted(set(native_ids))
     out = {"embedded": 0, "waiting": 0, "declined": 0, "absent": 0}
     con = db.connect(collection)
@@ -713,7 +713,8 @@ def enqueue(collection, native_ids: Iterable[int]) -> dict[str, int]:
     only a document waiting, never a declined one), one BEGIN IMMEDIATE (a
     writer that reads first). Its worker embeds them under any embedding
     mode; under `lazy`, them and nothing else."""
-    from app import db, retrieval
+    from app.store import db
+    from app.ask import retrieval
     before = pool_state(collection, native_ids)
     con = db.connect(collection)
     try:
@@ -934,7 +935,7 @@ def run(held: Held, questions: list[dict[str, Any]], gold: dict[int, Gold], *, k
         per_question.append({"index": i, "question": q["question"], "relevant": sorted(relevant),
                              "ranking": ranking, "missed": missed, "reachable_by_edge": reachable,
                              "hits": shown, "seconds": round(seconds[-1], 3),
-                             # the search's own stages (app/retrieval.py: languages, catalog,
+                             # the search's own stages (app/ask/retrieval.py: languages, catalog,
                              # fts, dense — the query's encoding inside it — rerank, total, ms)
                              "timings": dict(answer.get("timings") or {}) if isinstance(answer, dict) else {},
                              **row})                  # every metric, so two runs pair on any
@@ -965,7 +966,7 @@ def reranker_override(choice: str | None, collection=None):
     every collection reranked by THAT collection's reranker, as the node
     resolves it (its file's `[reranker]`, else RERANK_URL) — the comparison's
     lent reranker. In this process only; nothing is written."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     if choice in (None, "", "configured"):
         # untouched, but NAMED: the run records which reranker served it
         # (München, 2026-11-13: a "configured" run recorded url None, model
@@ -1084,7 +1085,8 @@ def temporal_run(held: Held, items: list[dict[str, Any]], *, k: int = DEFAULT_K,
 # ---- the command --------------------------------------------------------------------
 
 def _open(name: str, root: Path | None):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     for c in collections_mod.load_all():
         if c.name == name:
             return c, db.connect(c)
@@ -1165,7 +1167,7 @@ def _chunker_run(a, held: Held) -> int:
     §12), then the whole run: one file per arm and reading."""
     import contextlib as _cl
 
-    from app import collections as collections_mod, encoder_use
+    from app.engines import collections as collections_mod, encoder_use
     from tools import chunker_mode as cm
     c = held.collection
     corpus, questions = _load_dataset(a.out, a.split)

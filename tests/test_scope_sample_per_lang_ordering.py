@@ -4,7 +4,8 @@ behavior of ordering by the old int `id` column. Without the cast, "100"
 would sort before "3" as a string, silently changing which documents
 sample_per_lang/limit select.
 """
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 
 
 def _insert(con, native_id: str, lang: str):

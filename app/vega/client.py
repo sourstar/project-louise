@@ -28,7 +28,7 @@ embedding client retries (`embeddings._numeric_failure`); it is never
 verified, since a NaN's payload is not something a digest should be asked to
 carry across two languages.
 
-Wired into app/embeddings.py for an encoder declared `api = "vega"`
+Wired into app/engines/embeddings.py for an encoder declared `api = "vega"`
 (`_request_vouched`), which reads receipts from `VEGA_URL`.
 """
 from __future__ import annotations
@@ -234,7 +234,7 @@ def fetch_receipts(base_url: str, ids: Sequence[str], *, timeout: float = 10.0,
     """The receipts VeGa holds for these ids, by id. Unreachable, or an
     answer that is not one, is a Deferral."""
     if get is None:
-        from .. import httpc
+        from ..engines import httpc
         get = httpc.get
     out: dict[str, dict[str, str]] = {}
     for i in range(0, len(ids), READ_IDS):

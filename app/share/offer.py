@@ -19,7 +19,7 @@ the publication. A Codex another catalogue entry `continues` or
 choice is the operator's ("a peer chooses what it fetches").
 
 `louise share offer` prints this; the Library's "Offered by peers" shows
-it and queues `share fetch` for the worker (app/jobs.py SHARE_FETCH) —
+it and queues `share fetch` for the worker (app/node/jobs.py SHARE_FETCH) —
 one resolution, two readers (07 §7.4). Nothing here moves a byte.
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ from app.share import catalogue, messages, peers
 def held_ids() -> set[str]:
     """The collection ids this node holds — Codex collections and
     annotations collections alike."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     ids: set[str] = set()
     # an annotations collection left out mid-refit is HELD all the same: never offered as missing;
     # so is a LOCKED collection (07 §7.8 `locked`), which is kept, not missing
