@@ -93,6 +93,16 @@ def _store(request: Request, store_id: str, *, write: bool = False):
     if c is None or (private and not _depositor(request)) or collections_mod.is_annotations(c) \
             or (collections_mod.hidden_here(c) and not private):
         raise OpenAIError(404, f"No vector store found with id '{store_id}'.", code="not_found")
+    if not private:
+        # 07 §7.4: a store is a collection "a search may use". The listing
+        # leaves a withheld one out and its search answers 403 with why
+        # (`query_service.withheld_reason`: terms not acknowledged, refused at
+        # start, quarantine, no manifest yet); by its id it answered all the
+        # same — itself, its records' ids and sizes — until 2026-12-18
+        from . import query_service
+        why = query_service.withheld_reason(c)
+        if why:
+            raise OpenAIError(403, f"{c.name}: {why}")
     if write:
         if not _depositor(request):
             raise OpenAIError(401, "writing a vector store needs the deposit token or an admin "

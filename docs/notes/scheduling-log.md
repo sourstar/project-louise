@@ -4548,3 +4548,18 @@ card, and the first bundle accepted closes it. **Cost**: one bounded page
 read per round in that state, as under `all`. **After**: with
 p2p-job-batch — gutenberg-nemo chunks/h under p2p against an hour under
 `all`, and zero "embedding idle" lines while candidates remain.
+
+## 2026-12-19 — p2p: every round filled to its limit (p2p-fill-round)
+
+**Before** (7506fd9 live, gutenberg-nemo, 00:00–00:02 CET): the card 25 %
+busy (`gpu_busy.py`, xe fdinfo); rounds of 1–4 documents; "no document waits
+for embedding" while 31,125 documents were through rdf and fts, unembedded,
+retries 0. Two causes: `_lead_walk` returned at the FIRST page holding a
+kept row (one of 512 → one document a round), and the unfiltered top-up of
+p2p-no-idle ran only when `next_batch` could not move the view — a round
+that drained the window embedded nothing. **Change**: the walk fills to
+`limit` within its deadline; a round short of `limit` is topped up from the
+head of the candidates, another peer's parts included, after this peer's own.
+Spec amendment named: 04 §4.5's "left to it" now reads "left to it unless
+this peer would otherwise wait" (operator, 2026-12-18). **After**: to
+measure with the GPU busy share and chunks/h.

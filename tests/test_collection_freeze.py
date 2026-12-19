@@ -274,8 +274,8 @@ def test_a_frozen_collection_embeds_every_pending_document_itself_even_under_p2p
     monkeypatch.setattr(leading, "skip_test", lambda c, con, **k: (lambda row: True))   # all led elsewhere
     monkeypatch.setattr(leading, "widen", lambda c: None)
     monkeypatch.setattr(worker, "_lead_cursor", {})
-    assert worker._backfill_rows(con, collection, 10, mode="p2p") == [], \
-        "not frozen: every part is another peer's under p2p"
+    assert len(worker._backfill_rows(con, collection, 10, mode="p2p")) == 3, \
+        "not frozen, every part another peer's: still no idle card (operator, 2026-12-18)"
     freeze("alpha")
     rows = worker._backfill_rows(con, collection, 10, mode="p2p")
     assert len(rows) == 3, "frozen: every pending document is this node's to embed"
