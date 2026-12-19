@@ -9774,7 +9774,7 @@ def cmd_vectors_archive_retry(a) -> int:
 
 
 def cmd_user(a) -> int:
-    """`louise user add | list | role | expire | voice | voiceprint | reissue | revoke | remove`
+    """`louise user add | list | role | expire | voice | voiceprint | hides | reissue | revoke | remove`
     (07 §7.3, amended 2026-10-22): the users of app/users.py. A token is
     printed by `add` and `reissue` only, once; nothing else ever shows it."""
     from app import users
@@ -9814,10 +9814,49 @@ def cmd_user(a) -> int:
             print(f"{a.name}: removed")
         elif a.verb == "voiceprint":
             return _user_voiceprint(a.name, forget=a.forget)
+        elif a.verb == "hides":
+            return _user_hides(a)
     except users.UserError as e:
         print(f"louise user {a.verb}: {e}", file=sys.stderr)
         return 2
     return 0
+
+
+def _user_hides(a) -> int:
+    """`louise user hides [--repair] [--json]` (07 §7.3, added 2026-12-19;
+    app/hide_lists.py): what each id of the users tab's hide lists is today —
+    held, an id a held collection HAD (its own folder proves it), or gone —
+    and, with --repair, the lost ones re-pointed to the id their collection
+    has now. Read-only without --repair. Exit 1 while a list names an id
+    nothing holds, so a script sees it."""
+    from app import hide_lists
+    changed: list[str] = []
+    if a.repair:
+        changed, rows = hide_lists.repair(a.root)
+        after = hide_lists.report(a.root)
+    else:
+        rows = after = hide_lists.report(a.root)
+    if getattr(a, "json", False):
+        print(json.dumps({"hides": rows, **({"repaired": changed, "after": after} if a.repair else {})}, indent=2))
+    else:
+        if not rows:
+            print("no reader's list hides anything")
+        for r in rows:
+            head = f"{r['reader']:<20} {r['list']:<17} {r['id'][:20]}…  "
+            if r["state"] == "held":
+                print(head + f"held: {r['collection']}")
+            elif r["state"] == "was":
+                print(head + f"LOST: was {r['collection']}'s — {r['how']}; it is {r['now'][:20]}… now"
+                      + (" — re-pointed" if a.repair else " (`--repair` re-points it)"))
+            elif r["state"] == "ambiguous":
+                print(head + f"LOST: {', '.join(r['collections'])} each had it — left; tick the right one in "
+                             f"the users tab")
+            else:
+                print(head + "GONE: nothing held ever had it here (a forgotten collection's); if what replaced "
+                             "it is to be hidden, tick it in the users tab")
+        if a.repair:
+            print(f"re-pointed in the lists of: {', '.join(changed) or 'nobody'}")
+    return 1 if any(r["state"] != "held" for r in after) else 0
 
 
 def _user_voiceprint(name: str, *, forget: bool) -> int:
@@ -11067,6 +11106,14 @@ def build_parser() -> argparse.ArgumentParser:
                                              "when it was made; --forget deletes it. Only the reader enrols")
     p.add_argument("name")
     p.add_argument("--forget", action="store_true", help="delete the voiceprint")
+    p.set_defaults(fn=cmd_user)
+    p = uverbs.add_parser("hides", help="what each id of the users tab's hide lists is today: held, an id a "
+                                        "held collection had (a change of id lost the hide), or gone; "
+                                        "--repair re-points the lost ones. Read-only without it")
+    p.add_argument("--repair", action="store_true", help="re-point every id a held collection had to the id "
+                                                         "it has now (users.toml, through its writer)")
+    p.add_argument("--json", action="store_true")
+    root_arg(p)
     p.set_defaults(fn=cmd_user)
     for verb, what in (("reissue", "a new token, printed once; the old one stops working now"),
                        ("revoke", "the token stops working; the entry and its voiceprint stay (reissue restores it)"),

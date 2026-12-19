@@ -72,8 +72,8 @@ members = [
     "speech", "speech_numbers", "transcribe", "voice", "voice_ping",
     "voice_wake", "synthetic_voice", "speaker", "speaker_enrol",
     "speaker_texts", "voiceprints",
-    # who is asking
-    "users", "auth", "viewing",
+    # who is asking, and what the users tab's lists still find (`user hides`)
+    "users", "auth", "viewing", "hide_lists",
 ]
 
 [[layer]]
