@@ -756,8 +756,8 @@ def _ids_of(folder: Path) -> dict[str, str]:
         from app.hold import codex as cx
         c = cx.loads((folder / "shard" / "codex.json").read_bytes())
         return {"id": c.collection_id, "space": c.space_id}
-    except Exception:  # noqa: BLE001 — a test's broken Codex is that test's matter
-        return {}
+    except (Exception, pytest.fail.Exception):  # noqa: BLE001 — a test's broken Codex, or a reader it
+        return {}                                # patched to fail (the walks run before a patch is undone)
 
 
 @pytest.fixture(autouse=True)
@@ -902,6 +902,12 @@ def _refs_found(base: Path):
                          and not os.path.lexists(os.path.join(d, x, "shard", "codex.json")))
         for f in sorted(files):
             full = Path(d) / f
+            if f.endswith(("-wal", "-shm", "-journal")):
+                continue                            # a SQLite file's own log: read through the file
+            if f.endswith(".toml") and os.path.lexists(os.path.join(d, f[:-5], "shard", "codex.json")):
+                continue                            # a root that is not the node's keeps `<name>.toml` BESIDE
+                                                    # the folder (app/hold/deposit.py `held_file`): the row
+                                                    # `collection file`
             rel = full.relative_to(base).as_posix()
             stem = f.split(".", 1)[0]
             if stem in names or f in names:
@@ -916,8 +922,6 @@ def _refs_found(base: Path):
                 continue
             read += 1
             if head[:15] == b"SQLite format 3":
-                if f.endswith(("-wal", "-shm")):
-                    continue
                 for kind, where in _refs_sqlite(full, names, hexes, paths):
                     yield kind, f"{rel}#{where}", names
             elif any(h.encode() in head for h in hexes):

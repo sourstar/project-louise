@@ -16,6 +16,9 @@ from app.plugins.wikipedia import archive
 from app.plugins.wikipedia import source as wsrc
 from tests.hold import wiki_runs
 
+#: the state folder these tests copy aside to compare two runs
+pytestmark = pytest.mark.own_refs("data/state-after-A/*")
+
 A = [(pid, f"Page {pid}", f"Text of page {pid}. " * (5 + pid % 7)) for pid in range(100, 400)]
 GONE = {p for p, _, _ in A if p % 37 == 0}
 CHANGED = {p for p, _, _ in A if p % 11 == 0} - GONE

@@ -62,6 +62,8 @@ def test_each_verb_has_one_word_its_why_and_what_does_it(r, verb):
 UNDECIDED = [
     ("collection file before a carry", "rename"), ("collection file before a carry", "id_change"),
     ("collection file before a carry", "successor"), ("collection file before a carry", "forget"),
+    ("collection file set aside by a removal", "rename"), ("collection file set aside by a removal", "id_change"),
+    ("collection file set aside by a removal", "successor"), ("collection file set aside by a removal", "forget"),
     ("quarantine list", "successor"),
     ("deposit space", "rename"), ("deposit space", "successor"), ("deposit space", "forget"),
     ("published attestations", "id_change"),

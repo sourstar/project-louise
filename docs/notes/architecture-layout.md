@@ -1335,13 +1335,13 @@ design covers it").
   read-only run of `louise user hides`, 2026-12-19; 729a655 names and
   re-points them, on the operator's word).
 - *The table says it.* `app/collection_refs.toml`: one row for each such
-  thing (20), with how it names the collection (`by`) and ONE WORD FOR
+  thing (26), with how it names the collection (`by`) and ONE WORD FOR
   EACH VERB — `rename` (move, keep, refuse, expire), `id_change` (follow,
   drop, keep, past, refuse, expire), `successor` (carry, new, past,
   expire), `forget` (drop, aside, hand, keep, refuse, past, expire) — each
   with its why. A word that DOES something names the function that does
   it and the tests that fail without it; `tests/test_collection_refs.py`
-  resolves every function and finds every test. 80 cells: 17 are
+  resolves every function and finds every test. 104 cells: 21 are
   `unknown`, named in the test, and only go down.
 - *An upper layer's state is followed by name.* The hide lists are the
   `ask` layer's and the verbs are `hold`: merged as they were fixed on
@@ -1366,8 +1366,22 @@ design covers it").
   (a carry's copy of the file it replaced: named by no verb — four
   `unknown`), the set-aside creation run, and `node.sqlite`'s
   `attestations_published` (the pinned run refuses on it; the two refits
-  do not look: `unknown`). The whole suite is run in its collecting mode
-  (`LOUISE_REFS_COLLECT`) before the table is called whole.
+  do not look: `unknown`).
+- *The net over the whole suite* (its collecting mode,
+  `LOUISE_REFS_COLLECT`; four shards). Six more rows: the collection file
+  the Library's *remove* sets aside (`<name>.toml.removed-<time>`: no
+  loader reads it, and a rename or a forget of the folder it leaves does
+  not look — four `unknown`); the worker's `jobs`; its telemetry by name
+  (`worker_stats`); the development watchdog's checkpoint
+  (`state/working-state.json`: a restore skips a name that no longer
+  holds the id it held at save); what peers said (`peers.digest`,
+  `events_seen`); and exports (a bundle's `header.json`). Five tests'
+  own files are marked. The same run found three slips of this branch,
+  fixed with it: `hold/past_ids.py` joined a collection's folder by hand
+  three times (313 places; 310 again); the fetch door's test counted
+  `node_state.FETCH_TRIAL_KEY` as `node_state.FETCH`; and the walks read
+  a Codex through the app's reader while a test's patch of it was still
+  on (one test patches it to fail).
 - *The post-condition, outside too.* `change.left` asks what still names
   the old id INSIDE the folder; nothing asked it outside, so a verb that
   forgot a thing still said "done". `collection_refs.left(ids, root)`

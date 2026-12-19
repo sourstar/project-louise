@@ -138,6 +138,22 @@ does = "unknown"
 does = "unknown"
 
 [[ref]]
+name = "collection file set aside by a removal"
+where = "CONFIG_DIR/collections/<name>.toml.removed-<time>"
+what = "the collection file the Library's *remove* renamed aside: the collection is no longer held and its folder stays (app/web.py); no loader reads it, and a rename or a forget of the folder it leaves does not look at it"
+writer = "app/web.py"
+by = ["name", "id"]
+files = ["collections/<name>.toml.removed-*"]
+[ref.rename]
+does = "unknown"
+[ref.id_change]
+does = "unknown"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "unknown"
+
+[[ref]]
 name = "hide lists"
 where = "CONFIG_DIR/users.toml: `hide_collections` and `hide_annotations` of [guest] and of each [[user]]"
 what = "what the users tab hides from a reader (07 §7.4)"
@@ -558,6 +574,110 @@ why = "by name, and gone before the swap"
 [ref.forget]
 does = "expire"
 why = "a wake-up for a collection not held is dropped by the worker when it reads it"
+
+[[ref]]
+name = "jobs"
+where = "node.sqlite `jobs`: a queued job's arguments and a finished one's result"
+what = "what the Library or a route asked the worker to do for a collection (a creation, an export, a deposit's write, a command), and what came of it (app/jobs.py)"
+writer = "app/jobs.py"
+by = ["name", "id"]
+tables = ["jobs"]
+expires = "a queued job when the worker takes it; a finished row after seven days (`KEEP_ROWS_S`), a deposit's when its result is read or after ten minutes"
+[ref.rename]
+does = "expire"
+why = "a rename runs with the worker stopped; a job queued before it is taken afterwards under the name it was given"
+[ref.id_change]
+does = "expire"
+why = "a finished job's result says the id it made, as history does"
+[ref.successor]
+does = "expire"
+why = "by name, and each job is its own"
+[ref.forget]
+does = "expire"
+why = "a deposit's row is deleted when read (02 §2.9); the others say what was done and go with their age"
+
+[[ref]]
+name = "worker telemetry"
+where = "node.sqlite control `worker_stats`: throughput by collection name"
+what = "what the worker measured, for the page to show (app/db.py `publish_worker_stats`): a measurement, never desired state"
+writer = "app/db.py"
+by = ["name"]
+keys = ["worker_stats"]
+expires = "the worker's next publish replaces it; unread after fifteen minutes (`WORKER_STATS_MAX_AGE_S`)"
+[ref.rename]
+does = "expire"
+why = "a rename runs with the worker stopped, and the worker's first publish afterwards names what is held"
+[ref.id_change]
+does = "expire"
+why = "by name"
+[ref.successor]
+does = "expire"
+why = "by name: the successor's figures are measured anew"
+[ref.forget]
+does = "expire"
+why = "a measurement by name: the worker's next publish names what it works on"
+
+[[ref]]
+name = "working state"
+where = "LOUISE_ROOT/state/working-state.json: each held name with the id it held (`codex`), its pause and its embed setting"
+what = "the development watchdog's checkpoint: the state a restore puts back when no beat came for two hours (app/working_state.py)"
+writer = "app/working_state.py"
+by = ["name", "id"]
+files = ["state/working-state.json"]
+expires = "the next checkpoint saved; a restore before it skips a name that no longer holds the collection it held at save, and says so"
+[ref.rename]
+does = "expire"
+why = "A NAME IS NOT A COLLECTION (2026-11-10): the old name reads \"held at save, not now\" and the new one \"held now, not at save\"; nothing is restored by name"
+[ref.id_change]
+does = "expire"
+why = "the name holds another id than at save: nothing of it is restored by name"
+[ref.successor]
+does = "expire"
+why = "the same: the successor is another collection under the name"
+[ref.forget]
+does = "expire"
+why = "held at save, not now: nothing of it is restored"
+
+[[ref]]
+name = "what peers said"
+where = "node.sqlite `peers.digest` (a peer's last digest) and `events_seen` (the envelopes already taken)"
+what = "what each peer says it serves, and the events of the wire this node has seen, by collection id (app/share/peers.py)"
+writer = "app/share/peers.py"
+by = ["id"]
+tables = ["peers", "events_seen"]
+expires = "a peer's digest at its next one; an event after seven days (`EVENT_TTL_S`)"
+[ref.rename]
+does = "keep"
+why = "by id"
+[ref.id_change]
+does = "past"
+why = "a peer's own statement: it names the id the PEER serves, which after a change here is another collection (the exchange matches on the id)"
+[ref.successor]
+does = "past"
+why = "the same: the predecessor's id is what the peers still serve"
+[ref.forget]
+does = "keep"
+why = "what this node forgot can be taken again from the peers that serve it"
+
+[[ref]]
+name = "exports"
+where = "a bundle folder (`header.json`, 09 §9.7) wherever `hold bundle export` was told to write it; the Library's export under its job's scratch folder, kept 24 h"
+what = "what left the collection as a copy: a bundle states the collection and the space it was cut from"
+writer = "app/bundles/export.py"
+by = ["id"]
+files = ["header.json"]
+[ref.rename]
+does = "keep"
+why = "by id"
+[ref.id_change]
+does = "past"
+why = "a bundle states what it was cut from: its `collection` is provenance, and admission reads its space and each record's content hash (03 §3.5, tests/hold/test_admit.py)"
+[ref.successor]
+does = "past"
+why = "the same"
+[ref.forget]
+does = "keep"
+why = "a copy the operator asked for; a forget does not reach it"
 
 [[ref]]
 name = "history"
