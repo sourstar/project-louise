@@ -1820,10 +1820,10 @@ move into their packages as the last stage of that note.
 The check is import-linter's `layers` contract, generated from the table
 (`python -m tools.layout`, `tests/test_layout.py`). A new module with no
 row fails it, and so does a new import that points upward. The imports
-that broke the rule on the day it was written — 144 upward, and 15
-between `share` and `ask` — are listed in the table as a DEBT THAT ONLY
-SHRINKS: an entry whose import is gone must be deleted (the check fails
-on it), and none is added without the operator.
+that break the rule — 142 upward, and 15 between `share` and `ask`; 144
+upward on the day it was written, 2026-12-18 — are listed in the table as
+a DEBT THAT ONLY SHRINKS: an entry whose import is gone must be deleted
+(the check fails on it), and none is added without the operator.
 
 `hold.records.build(collection, snapshot)` is what `louise hold records
 build` calls and nothing else; `share.contribute(collection)` builds the
