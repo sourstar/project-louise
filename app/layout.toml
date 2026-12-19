@@ -41,6 +41,8 @@ members = [
     "lookahead", "sizing", "stage_progress", "origin_missing",
     # the node at a glance
     "health", "node_show",
+    # what a collection's card says, whole (§5.5): one function, every surface
+    "collection_card",
     # first boot, and the development watchdog
     "node_init", "working_state", "dev_processes",
 ]
