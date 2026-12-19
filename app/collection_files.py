@@ -8,6 +8,7 @@ docs/notes/architecture-layout.md §5.1).
     walk(folder)            every path under a collection's folder with its row
     unclaimed(folder)       the paths no row claims
     misnamed(folder, ids)   the files holding an id their row does not name
+    pointing(folder, root)  the links and files naming a place outside the folder
 
 READ-ONLY. A link at a row's path IS that row's thing (`origin`, `lance`
 and `state/bundles` may each be one, 07 §7.8) and what it points to is not
@@ -44,6 +45,11 @@ KINDS = ("copy", "origin", "state", "vectors", "derived", "journal", "lock", "lo
 NAMES = ("id", "space")
 #: what a change of the collection's id in place does with a row that names it
 ID_CHANGES = ("rewrite", "rekey", "resign", "keep", "retire", "refuse", "past", "unknown")
+#: where a row's thing may lie, or what it may name, OUTSIDE the collection's
+#: folder (stage 4, architecture-layout.md §5.2): "placed" — the collection's
+#: own, put under another root by a link (07 §7.8); "another" — ANOTHER
+#: collection's, read where it lies
+ELSEWHERE = ("placed", "another")
 #: SQLite's companions of a database file: where the database is a row's, they are.
 COMPANIONS = ("-wal", "-shm")
 #: a file larger than this is not read for an id (a part, a table, a container)
@@ -62,6 +68,8 @@ class Row:
     #: it (`ID_CHANGES`), and why — read by app/hold/change.py
     id_change: str | None = None
     id_change_why: str | None = None
+    elsewhere: str | None = None
+    elsewhere_why: str | None = None
 
     @property
     def whole(self) -> bool:
@@ -85,7 +93,8 @@ def rows() -> tuple[Row, ...]:
     data = tomllib.loads(TABLE.read_text(encoding="utf-8"))
     return tuple(Row(path=r["path"], what=r["what"], writer=r["writer"], kind=r["kind"],
                      names=tuple(r["names"]), spec=r.get("spec"), id_change=r.get("id_change"),
-                     id_change_why=r.get("id_change_why")) for r in data["file"])
+                     id_change_why=r.get("id_change_why"), elsewhere=r.get("elsewhere"),
+                     elsewhere_why=r.get("elsewhere_why")) for r in data["file"])
 
 
 def row_for(rel: str) -> Row | None:
@@ -216,6 +225,78 @@ def misnamed(folder: Path | str, ids: dict[str, str | None], *, files_per_row: i
                 seen += 1
             if seen >= files_per_row:
                 break
+    return out
+
+
+def _strings(value) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+
+
+def _inside(path: Path, top: Path) -> bool:
+    try:
+        path.relative_to(top)
+        return True
+    except ValueError:
+        return False
+
+
+def pointing(folder: Path | str, root: Path | str | None = None) -> list[tuple[str, str]]:
+    """(path, the place it names) for everything under `folder` that names a
+    place OUTSIDE it: a LINK at a row's path, and a small JSON file one of
+    whose strings is a path that exists — absolute, or from `root` (the
+    collections root: `<sister>/index`) — and lies outside the collection's
+    own folder. `shard`, the one link followed (07 §7.8), is not one.
+
+    CHECKED ONE WAY, as `names` is: a file found naming such a place must be
+    in a row that says `elsewhere`. What a row that says so must do is
+    app/hold/change.py's (`claims`): what a collection reads elsewhere is
+    there. SQLite files are not read here: a manifest's paths are its row's
+    to state."""
+    import json
+    folder = Path(folder)
+    root = Path(root) if root is not None else folder.parent
+    here = Path(os.path.realpath(folder))
+    out: list[tuple[str, str]] = []
+    for rel, row in walk(folder):
+        if row is None:
+            continue
+        p = folder / rel.rstrip("/")
+        if p.is_symlink():
+            target = Path(os.path.realpath(p))
+            if not _inside(target, here):
+                out.append((rel, str(target)))
+            continue
+        if rel.endswith("/") or p.suffix != ".json":
+            continue
+        try:
+            if p.stat().st_size > READ_UP_TO:
+                continue
+            body = json.loads(p.read_bytes())
+        except (OSError, ValueError):
+            continue
+        for text in _strings(body):
+            if "/" not in text or len(text) > 4096 or "\n" in text or "://" in text:
+                continue
+            for cand in ((Path(text),) if text.startswith("/") else (root / text,)):
+                try:
+                    there = cand.exists()
+                except OSError:
+                    there = False
+                real = Path(os.path.realpath(cand)) if there else None
+                if real is not None and not _inside(real, here) and real != Path(os.path.realpath(root)):
+                    out.append((rel, text))
+                    break
+            else:
+                continue
+            break
     return out
 
 

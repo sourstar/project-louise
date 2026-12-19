@@ -70,6 +70,8 @@ from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from app import collection_files as cf
+
 #: a collection's placement, under its `state/`
 PLACEMENT = "text-index.json"
 #: the group folders an earlier version made, under the collections root:
@@ -1135,7 +1137,7 @@ def describe(root: Path, name: str) -> dict[str, Any]:
     rs = readers(root, name)
     if pl is None:
         from types import SimpleNamespace
-        nothing = marks_without_index(SimpleNamespace(name=name, fts_dir=Path(root) / name / "index",
+        nothing = marks_without_index(SimpleNamespace(name=name, fts_dir=cf.at(Path(root) / name, "index"),
                                                       manifest_path=_manifest(Path(root), name)))
         if nothing:
             return {"shared": None, "readers": rs, "withheld": nothing, "says": f"NOTHING TO SEARCH: {nothing}"}

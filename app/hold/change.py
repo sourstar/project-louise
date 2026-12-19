@@ -38,6 +38,28 @@ verb, and may only REFUSE where the table says to act, never act otherwise.
 Not a new mechanism: the sweep is the pinned run's (`pin_run._sweep`, which
 the refit already ended on); this names what it may leave.
 
+A MARK IS A CLAIM ABOUT A PLACE (`claims`; the operator, 2026-12-19, after
+gutenberg-nemo: "every path that remakes, swaps, renames or recreates a
+collection must carry the sister's index placement, or re-form it from the
+index identity. Losing it must fail a test"). The manifest says a document
+is indexed and embedded; WHERE is said elsewhere — the vector table by its
+folder or the link at it, the text index by `state/text-index.json`, which
+may name a sister's. The marks travel in the manifest. A verb that carries
+them without what they are about leaves a collection that reads as whole and
+answers nothing: its index stage finds every document marked and does
+nothing, its search walks the groups that exist and finds none. So the
+post-condition is on the RESULT, whatever verb made it — the next verb
+written is held to it without anyone remembering to list it:
+
+    claims(root, name)   what its marks say that is not where it reads it,
+                         and what it reads or keeps elsewhere that is gone
+
+asked by every verb that changes what a collection is at its end (`held_to`),
+by the worker's boot and every search for the text leg
+(app/text_index.py `marks_without_index`), and by every TEST that leaves a
+collection behind (tests/conftest.py). The table says which rows may lie or
+point outside the folder (`elsewhere`), checked as `names` is.
+
 THE STANDARD ALTERNATIVE (CLAUDE.md, "do not reinvent the wheel"). A change
 of identity over a tree of files with a journal is a schema migration:
 Alembic's or Flyway's versioned steps, each with its own up and down. They
@@ -123,3 +145,103 @@ def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
         out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
                    f"to finish it")
     return out
+
+
+# ---- a mark is a claim about a place ------------------------------------------------------
+
+#: is a document marked embedded? `idx_documents_scope` on its four columns,
+#: two seeks (a document is embedded with or without its text indexed)
+_ANY_EMBEDDED = ("SELECT 1 FROM documents WHERE in_scope=1 AND rdf_done=1 AND fts_done IN (0, 1) "
+                 "AND embed_done=1 LIMIT 1")
+
+
+def _one(manifest: Path, sql: str, args: tuple = ()) -> bool | None:
+    """Whether `sql` gives a row in the manifest, read-only; None where it
+    cannot be read (its own refusal elsewhere, nothing said here)."""
+    import sqlite3
+    if not manifest.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True, timeout=30)
+        try:
+            return con.execute(sql, args).fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+
+
+def claims(root: Path, name: str, *, every_group: bool = False) -> list[str]:
+    """What `name`'s marks say that is not where the collection reads it, and
+    what it keeps or reads elsewhere that is not there — in words, read
+    only. Empty for a collection that is whole.
+
+      a link at a row's path that leads nowhere   (the table's `elsewhere`
+                                                   rows: `lance`, `origin`,
+                                                   `state/bundles`)
+      a text index read at a sister's, withheld   `text_index.withheld_at`
+        or gone
+      documents marked indexed, and no language   `text_index.marks_without_index`
+        group where the collection reads them
+      documents marked embedded, and no row in    `spaces.known_lance_rows`
+        its vector table
+
+    Bounded: a directory listing, two index seeks, the table's row count.
+    `every_group` adds the groups the marks NAME against the groups held
+    (`text_index._marked_groups`: a scan of the documents — a pass's to ask,
+    never a search's or a boot's)."""
+    from types import SimpleNamespace
+
+    from app import spaces, text_index
+    root, out = Path(root), []
+    folder = root / name
+    for rel, row in cf.walk(folder):
+        p = folder / rel.rstrip("/")
+        if row is not None and p.is_symlink() and not p.exists():
+            out.append(f"{name}/{rel.rstrip('/')} is a link to {p.readlink()}, which is not there "
+                       f"({row.elsewhere_why or row.what})")
+    manifest = cf.at(folder, "state/manifest.sqlite")
+    index = cf.at(folder, "index")
+    c = SimpleNamespace(name=name, fts_dir=index, manifest_path=manifest)
+    why = text_index.withheld_at(root, name)
+    pl = text_index.placement(root, name) if why is None else None
+    if pl is not None and not (root / pl["dir"]).is_dir():
+        why = f"{pl['dir']}, the index it reads, is gone"
+    if why:
+        out.append(f"{name}'s text index: {why}")
+    else:
+        nothing = text_index.marks_without_index(c)
+        if nothing:
+            out.append(nothing)
+        elif every_group:
+            held = {g.name for g in text_index.group_dirs(text_index.base(index))}
+            missing = sorted(text_index._marked_groups(manifest) - held)
+            if missing:
+                out.append(f"{name}'s manifest marks documents of {', '.join(missing)} indexed and the index "
+                           f"it reads holds no such language group")
+    if _one(manifest, _ANY_EMBEDDED):
+        lance = cf.at(folder, "lance")
+        try:
+            rows = spaces.known_lance_rows(lance)
+        except Exception:   # noqa: BLE001 — a table that cannot be counted is not proven empty
+            rows = None
+        if rows == 0:
+            out.append(f"{name}'s manifest marks documents embedded and its vector table holds no row "
+                       f"({lance}{' → ' + str(lance.readlink()) if lance.is_symlink() else ''})")
+    return out
+
+
+def held_to(root: Path, names, *, verb: str, every_group: bool = True) -> None:
+    """THE END OF A VERB that changes what a collection is: every collection
+    it touched, and every one that reads it, holds what its marks say
+    (`claims`), or the verb ends in words — never silently on a collection
+    that reads as whole and answers nothing. Nothing is undone: the verb's
+    own journal says where it is, and the words say what is missing."""
+    from .codex import CodexError
+    said: list[str] = []
+    for name in dict.fromkeys(names):
+        if (Path(root) / name).exists():
+            said += claims(Path(root), name, every_group=every_group)
+    if said:
+        raise CodexError(f"{verb}: done, and what a collection's marks say is not where it reads it — "
+                         + "; ".join(said))

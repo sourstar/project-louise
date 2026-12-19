@@ -59,6 +59,24 @@
 #                      naming the id; the rows are counted and only go down.
 #           READ BY app/hold/change.py, the one answer both verbs ask.
 #
+#   elsewhere   on a row whose thing may LIE, or NAME A PLACE, OUTSIDE the
+#           collection's folder (stage 4; the operator, 2026-12-19, after
+#           gutenberg-nemo was remade without the note of the sister's index
+#           it read: "a state file that says 'read X elsewhere' must not be
+#           droppable by a remake"). One word, and `elsewhere_why`:
+#             placed   the collection's OWN thing, put under another root by
+#                      a link (07 §7.8): it moves and goes with the
+#                      collection;
+#             another  ANOTHER collection's thing, read where it lies: a verb
+#                      that remakes, swaps, renames or re-creates either
+#                      collection carries it, forms it again, or refuses.
+#           CHECKED ONE WAY, as `names` is: a link, or a small JSON file
+#           holding a path that exists outside the folder, must be in a row
+#           that says so (`pointing`, tests/conftest.py).
+#           READ BY app/hold/change.py `claims`: what a collection's marks
+#           say is where it reads it — the post-condition of every verb that
+#           changes what a collection is, and of every test that leaves one.
+#
 # WHAT READS THIS FILE: the check, and `hold.change` (the `id_change`
 # column). The other verbs come onto it one at a time (stage 4): what a
 # rename, a forget, a carry or the shelf mover does with a row is added here
@@ -207,6 +225,8 @@ writer = "embeddings"
 kind = "vectors"
 names = ["space"]
 spec = "07 §7.8, 09 §9.6"
+elsewhere = "placed"
+elsewhere_why = "a link into the build area or the vector root while the table is there (app/vector_place.py); the table is this collection's wherever it lies"
 
 [[file]]
 path = "origin/"
@@ -215,6 +235,8 @@ writer = "collections"
 kind = "origin"
 names = []
 spec = "07 §7.8, 06 §6.2"
+elsewhere = "another"
+elsewhere_why = "a link under ORIGINS_ROOT, or to the origin directory of the collection it was carried or re-created from, read where it lies (hold/carry.py share_origin; a forget hands it over, a rename refuses)"
 
 # ---- state/: this peer's alone ---------------------------------------------------
 
@@ -467,6 +489,8 @@ names = ["id"]
 id_change = "unknown"
 id_change_why = "whose text index is read, by her path; a refit decides by the index's identity, not by this file"
 spec = "07 §7.8"
+elsewhere = "another"
+elsewhere_why = "names `<sister>/index`, the language groups this collection's marks are about: lost, every document stays marked indexed over an index that holds none"
 
 [[file]]
 path = "state/method.json"
@@ -608,6 +632,8 @@ names = ["id", "space"]
 id_change = "retire"
 id_change_why = "bundles of the old id, the whole folder at once: exported again under the new id"
 spec = "07 §7.8, 09 §9.7"
+elsewhere = "placed"
+elsewhere_why = "a link under BUNDLES_ROOT (07 §7.8); the bundles are this collection's wherever they lie"
 
 [[file]]
 path = "state/bundles.moved-<time>/"
