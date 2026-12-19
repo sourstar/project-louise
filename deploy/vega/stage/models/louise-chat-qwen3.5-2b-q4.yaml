@@ -10,7 +10,7 @@
 # package and the measured SYCL set, parallel 1, a 16k context, seed 0, no
 # drafter, no vision projector, thinking off, the card's instruct sampling.
 # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
-# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/engines/chat_group.py).
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
   "concurrency_groups": ["louise-large-chat"],
   "name": "louise-chat-qwen3.5-2b-q4",

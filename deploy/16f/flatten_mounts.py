@@ -281,7 +281,7 @@ def apply(cfg: dict, shared=SHARED, env=ENV) -> list[str]:
 def main(argv: list[str]) -> int:
     from truenas_api_client import Client
     with Client() as c:
-        cfg = c.call("app.store.config", APP)
+        cfg = c.call("app.config", APP)
         try:
             said = apply(cfg)
         except ValueError as e:

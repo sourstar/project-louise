@@ -5,6 +5,8 @@ excluded its portable stdlib and venv from compileall until 2026-10-12, and
 a new wrapper's engine identity moved over its first loads under the first
 Codex pinned to it (vega-louise-dar-legal-it)."""
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 STAGE = Path(__file__).resolve().parents[1] / "deploy" / "vega" / "stage"
@@ -56,6 +58,36 @@ def test_every_app_module_the_wrapper_imports_is_staged_and_packaged():
     for script in ("stage_src.sh", "build_vega_package.sh"):
         listed = set(re.findall(r"app/[\w/]+\.py", (STAGE / script).read_text(encoding="utf-8")))
         assert not wanted - listed, f"{script} leaves out {sorted(wanted - listed)}"
+
+
+def _packaged() -> list[str]:
+    """The files of app/ the wrapper's package build copies."""
+    text = (STAGE / "build_vega_package.sh").read_text(encoding="utf-8")
+    return sorted(set(re.findall(r"app/[\w/]+\.py", "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")))))
+
+
+def test_the_packaged_modules_import_with_nothing_but_the_package(tmp_path):
+    """Read, the imports of the test above miss what a package's root does
+    when it is imported: `app/__init__.py` reads `app/_moved.py` since the
+    modules moved into their layers' packages (2026-12-19), by a relative
+    import, and a package built without it would start no backend at all.
+    So the package is made here as the build makes it — the listed files,
+    nothing else of the tree — and every module of it imported."""
+    root = STAGE.parents[2]
+    packaged = _packaged()
+    assert "app/__init__.py" in packaged and "app/hold/codex.py" in packaged
+    for rel in packaged:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes((root / rel).read_bytes())
+    modules = [rel[:-3].replace("/", ".").removesuffix(".__init__") for rel in packaged]
+    code = (f"import sys; sys.path.insert(0, {str(tmp_path)!r}); import importlib\n"
+            f"for m in {modules!r}:\n    importlib.import_module(m)\n"
+            "import app\nassert app.__file__.startswith(sys.path[0]), app.__file__\nprint('imported')\n")
+    out = subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0 and out.stdout.strip() == "imported", out.stderr[-600:]
+    staged = (STAGE / "stage_src.sh").read_text(encoding="utf-8")
+    assert not [rel for rel in packaged if rel not in staged], "stage_src.sh must carry what the build copies"
 
 
 def test_a_rebuild_keeps_the_digests_the_wrapper_kept():

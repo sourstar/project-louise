@@ -2221,10 +2221,27 @@ hours before it found — two things of mine, both said to the operator:
   without two changes the operator holds back (the listing windows, the
   describer's slots: 19 files); München's deploy tree is `layout` with
   the same two taken out. The files did not move, so the change applies —
-  and the layout's tables name what is in them. The whole suite is run
-  again ON that tree, with the image's compiled parts built as the image
-  builds them, before the word "confirmed" goes to München; its numbers
-  are in the commit after this one.
+  and the layout's tables name what is in them. The whole suite was run
+  again ON that tree (München's candidate 1ecaa80; its recipe gives the
+  same tree here), with the image's compiled parts built as the image
+  builds them: 18,210 passed, 42 skipped, 2 failed. One is the child's
+  20 s timeout under load, 12 passed alone. The other is the layout's:
+  `WAITS`, the list of every wait written without a bound, exact both
+  ways, named three waits of the two held-back changes — "named in WAITS
+  and no longer written". A list that is exact cannot be true of two
+  trees: the live line has its own, one commit on München's candidate
+  (`layout-live-line` 150e4cb4, three lines of tests/test_stage_rules.py,
+  no code), which goes back when the two changes are released. Every
+  other table holds on the live line as it is. On that exact tree: 1,623
+  passed of the layout's, the tables', the movers' and the held-back
+  files' tests, the command with nothing installed, the three container
+  commands, and the deploy scripts' 200 source checks, none failing.
+  "Confirmed" went to München for that tree and no other, 20:40 UTC.
+- *What this says about the rule lists.* A list pinned both ways is the
+  right check on `main` and a recipe's trap on a line that leaves changes
+  out: whoever builds such a line runs the rule tests on it, and the
+  hunk belongs to the change held back. Written here so the next
+  held-back change does not find it again.
 - *What the suite cannot see, looked at for the first time:* the node's
   three container commands start by the names the node says and stop as
   07 §7.7 says (`python -m app.worker_guard` and under it `python -m
@@ -2232,10 +2249,84 @@ hours before it found — two things of mine, both said to the operator:
   200; `python -m app.gpu_probe`, `/health` 200); the image's two build
   checks pass on this tree (the compiled textifier IDENTICAL on 20,000
   entities, the chunking extension IDENTICAL on 300 texts); no module's
-  name is kept on disk or compared as a string, the two pickles hold
+  name is kept on disk or compared as a string (true of the node's own
+  data, and blind to a name another program owns: the next paragraph),
+  the two pickles hold
   plain data and live as long as their process; a log's tag is a literal
   (`[info:worker]` stays), so the schedule report reads what it read; the
   Dockerfile and the node's app definition changed in comments only.
+
+**The deploy, and what it stopped on** *(2026-12-19, about 21:50 UTC;
+München's report).* The gate passed on the live line's tree (834 test
+files, 13,655 passed, 46 skipped, none failed, 1 h 18 min). The deploy
+then stopped at the first helper its script runs on the host,
+`set_mem_limits.py`: "Method does not exist", at `c.call("app.store.config",
+APP)`. It rolled back, and the node runs the tree it ran. `main` had been
+moved to the layout (bd6a7299) and carried the defect until the commit
+that adds these lines.
+
+- *The cause is the module mover's, and mine.* `app.config` is a method
+  of the TrueNAS middleware — the host's apps service — and it was also
+  the name of a module. The mover re-worded the string wherever a `.py`
+  said it: seven calls in the five scripts of deploy/16f that read the
+  app's configuration, and nine lines of the test that plays the
+  middleware to one of them. Code and test moved together, so every test
+  passed, the gate's too.
+- *Why "confirmed" did not see it.* The line above — no module's name is
+  kept on disk or compared as a string — was true of the node's own data
+  and looked at nothing ANOTHER program owns the name of. And nothing run
+  before a deploy executes what the deploy runs on the host: the suite
+  plays the middleware with a double, re-worded with the script; the 200
+  source checks are greps; the three commands were started, the helpers
+  were not.
+- *The audit München asked for: every string the movers changed.* Read
+  two ways, neither by the mover's own rules: every place the tree says
+  a moved module's new dotted name outside an import (136, one by one),
+  and every code string of `main`'s tree (07a03637) this tree no longer
+  says (75 distinct in app, tools and deploy; 130 in the tests), with
+  every changed line of a file that is not Python. Four kinds of wrong
+  rewrite, the first the only one the node met:
+
+  | Re-worded | Where | What it does |
+  |---|---|---|
+  | the middleware's method `app.config` | 7 calls in 5 deploy scripts; 9 lines of their test | stops the deploy at its first helper, as it did |
+  | the web server's target `app.api:app` | the command `louise node start` gives the web; the list the node's own processes are known by (`dev_processes._NODE`); 7 lines of 5 tests; the package root's own words | a web started under another command line than the container's; and the checkpoint's restore no longer refusing the web's process as "never a development step" |
+  | comments in files whose BYTES are an identity | the VeGa wrapper (2 lines), two backends (1 each), a patches README | the wrapper's code and a backend's tree are an engine's `image`: at the next build, a new run for every encoder, for a comment |
+  | comments in model files | 23 files of deploy/vega/stage/models | a model file changed without the operator's word |
+
+  And one that is not a string: *a wrapper package built from this tree
+  would have started no backend.* The package copies `app/__init__.py`,
+  which since the move reads `app/_moved.py`, and neither list of the
+  package's files carried it; the test of those lists follows absolute
+  imports only. The node's deploy does not build that package, so it was
+  not met.
+
+  Everything else the two readings show names a module, a file of the
+  tree or a table's key. Two are worth a line: a NEW node's platform.toml
+  begins with a comment that names `node_init` by its new path, and the
+  measuring tool `rerank_bench` keys its candidates on two paths that
+  moved (it measures them again).
+- *Fixed, in the tree and in the mover.* The seven calls and the test's
+  nine lines, the two commands and their tests say what they said. The
+  wrapper, the backends and the model files have `main`'s bytes again; a
+  comment there names a file by the path it had until the file changes
+  for its own reason. The package's two lists carry `app/_moved.py`. The
+  mover re-words no dotted name in a file that speaks to the middleware
+  (one that names its client or `midclt`), never the web server's target,
+  and nothing in the files whose bytes stay (`BYTES_STAY`). Run again over
+  the fixed tree, every mover changes nothing.
+- *Held by tests that fail on the tree that was deployed.*
+  tests/test_deploy_middleware.py: the methods deploy/ calls are the six
+  the middleware has answered, both ways (München's request).
+  tests/test_layout_modules.py: the three rules on the toy tree, and on
+  the real one, outside the tests, a string that says a moved module is
+  named with what reads it — one today, seven more on the deployed tree.
+  tests/test_vega_stage_scripts.py: the package made as the build makes
+  it, every module of it imported.
+- *What a "confirmed" is worth.* It names what was RUN. What a deploy
+  runs on the host is run by nothing but a deploy; a test can hold the
+  names it calls, and no more. The rest was München's deploy itself, with
+  its snapshot and its way back, and both worked.
 
 ## Appendix. The table
 

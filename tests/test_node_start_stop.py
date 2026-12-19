@@ -108,7 +108,7 @@ def test_node_start_runs_the_worker_and_stops_the_web(root, monkeypatch):
     monkeypatch.setattr(worker, "main", lambda: 130)
     a = louise.build_parser().parse_args(["node", "start", "--seed-only"])
     assert a.fn(a) == 130
-    assert started and "app.surfaces.api:app" in started[0].argv and started[0].terminated
+    assert started and "app.api:app" in started[0].argv and started[0].terminated
     assert node_state.worker_state() == "seed-only"
 
 

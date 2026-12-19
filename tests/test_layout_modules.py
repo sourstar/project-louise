@@ -7,11 +7,21 @@ split by where each went; a moved module's own relative imports are spelled
 from the package it is in now; a string the tests reach a module by follows;
 a COMMAND does not (`python -m app.worker` is what the node's containers and
 its cron lines say), and the old name still gives the module — one object,
-its own spec, and `-m` running it as `__main__`."""
+its own spec, and `-m` running it as `__main__`.
+
+And what the move must NOT take for a module (2026-12-19, the node's deploy
+stopped on the first): a method of the TrueNAS middleware that is spelled
+like one (`c.call("app.config", APP)`), the web server's target
+(`app.api:app`), and the files whose bytes are an engine's identity or a
+model file."""
 from __future__ import annotations
 
+import ast
+import io
+import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -79,7 +89,23 @@ FILES = {
                         '    said = f"run python -m app.worker, see {db.__name__} in app/db.py"\n'
                         '    static = Path(db.__file__).parent / "static"\n'
                         "    root = Path(worker.__file__).resolve().parents[1]\n"
-                        "    mine = Path(hold.__file__).parent, Path(db.__file__).read_text()\n"),
+                        "    mine = Path(hold.__file__).parent, Path(db.__file__).read_text()\n"
+                        '    target = ("uvicorn", "app.reading:app")\n'),
+    # a script that speaks to the TrueNAS middleware, and the test that plays the middleware to it:
+    # `app.config` is the apps service's method there
+    "deploy/set_x.py": ('"""Sets a limit (app/config.py names it)."""\n'
+                        "from truenas_api_client import Client\n\nAPP = 'x'\n"
+                        "with Client() as c:\n"
+                        '    cfg = c.call("app.config", APP)     # app.config: the method\n'
+                        '    c.call("app.update", APP, cfg)\n'),
+    "tests/test_set_x.py": ("import sys\nimport types\n\nfrom app import config\n\n\n"
+                            "def test_it(monkeypatch):\n    calls = []\n"
+                            "    monkeypatch.setitem(sys.modules, 'truenas_api_client', types.SimpleNamespace())\n"
+                            '    assert config and calls in ([], ["app.config", "app.update"])\n'),
+    # bytes that are an engine's identity, and a model file
+    "deploy/vega/vega_wrapper.py": ('"""Reads the card as app/db.py does (app.db.connect)."""\n'
+                                    "from app.hold import codex\n"),
+    "deploy/vega/stage/models/m.yaml": "# its budget: app/config.py\nname: m\n",
     "docs/n.md": "`app/db.py` holds it; run `python -m app.worker`, or `app.worker.main`.\n",
     "deploy/x.sh": 'grep -q "^def connect(" "$SRC/app/db.py"\ndocker exec w python -m app.worker\n',
 }
@@ -195,6 +221,54 @@ def test_a_file_whose_strings_are_about_another_tree_keeps_them(tree, monkeypatc
     assert lm.left(tree, MOVED) == []
 
 
+def test_a_method_of_the_middleware_spelled_like_a_module_stays(tree):
+    """`c.call("app.config", APP)`: the host's apps service. A file that
+    names the middleware's client has its imports and the files it names
+    re-pointed, and no dotted name of its strings or comments."""
+    _moved(tree)
+    script = (tree / "deploy/set_x.py").read_text()
+    assert script.startswith('"""Sets a limit (app/store/config.py names it)."""\n'), "the file's path follows"
+    assert 'cfg = c.call("app.config", APP)     # app.config: the method\n' in script
+    double = (tree / "tests/test_set_x.py").read_text()
+    assert "from app.store import config\n" in double, "its imports follow"
+    assert 'calls in ([], ["app.config", "app.update"])' in double
+    assert lm.left(tree, MOVED) == []
+    assert lm.run(tree, moved=dict(MOVED))["rewritten"] == []
+
+
+def test_without_the_client_named_the_same_string_is_a_module(tree):
+    """The rule is the file's, not the string's: what tells the two apart is
+    that the file speaks to the middleware."""
+    (tree / "tests/test_set_x.py").write_text(
+        (tree / "tests/test_set_x.py").read_text().replace("truenas_api_client", "another_client"))
+    _moved(tree)
+    assert 'calls in ([], ["app.store.config", "app.update"])' in (tree / "tests/test_set_x.py").read_text()
+
+
+def test_the_web_servers_target_is_a_command_and_stays(tree):
+    """`app.api:app` is what the web container's command says, the code that
+    starts the web says and the code that knows its process by: uvicorn's
+    `module:attribute`. A table's `app.db:connect` is a function, and follows."""
+    _moved(tree)
+    assert 'target = ("uvicorn", "app.reading:app")\n' in (tree / "tests/test_x.py").read_text()
+    assert 'calls = "app.store.db:connect"' in (tree / "app/table.toml").read_text()
+    assert lm.left(tree, MOVED) == []
+
+
+def test_bytes_that_are_an_identity_and_a_model_file_are_not_touched(tree):
+    """The wrapper's code is an engine's `image`, hashed at every load, and a
+    model file is the operator's to change: a path a comment names there
+    keeps its old spelling, and the check still asks that the imports resolve."""
+    stays = ("deploy/vega/vega_wrapper.py", "deploy/vega/stage/models/m.yaml")
+    assert all(lm.bytes_stay(name) for name in stays) and not lm.bytes_stay("deploy/vega/stage/build.sh")
+    before = {name: (tree / name).read_bytes() for name in stays}
+    out = _moved(tree)
+    assert {name: (tree / name).read_bytes() for name in stays} == before
+    assert not set(out["rewritten"]) & set(stays) and lm.left(tree, MOVED) == []
+    (tree / "deploy/vega/vega_wrapper.py").write_text("from app import db\n")
+    assert lm.left(tree, MOVED) == ["deploy/vega/vega_wrapper.py:1: `app` has no `db`"]
+
+
 def test_prose_and_scripts_follow_the_file_and_keep_the_command(tree):
     _moved(tree)
     assert (tree / "docs/n.md").read_text() == (
@@ -289,6 +363,70 @@ KNOWN_BEFORE = ["tests/capture_golden.py:45: `app` has no `pg_text`",
 
 def test_nothing_in_the_tree_says_an_old_name_and_every_import_of_app_resolves():
     assert lm.left(REPO) == KNOWN_BEFORE
+
+
+#: OUTSIDE THE TESTS, every string that says a moved module by its dotted name, and what reads it. A
+#: string is not an import: the move re-words it on sight, and on 2026-12-19 seven of them were a
+#: method of the TrueNAS middleware and two the web server's target. One more here is a decision —
+#: what reads the string? — taken by whoever adds it.
+SAID_IN_A_STRING = {
+    ("app/format/memory_trace.py", "app.engines.parallel"): "sys.modules: the pool's module, if this process has it",
+}
+
+
+def _strings_saying_a_moved_module(root: Path) -> set[tuple[str, str]]:
+    new = sorted(lm.table(root).values(), key=len, reverse=True)
+    said = re.compile(r"(?<![\w./-])app\.(" + "|".join(map(re.escape, new)) + r")(?![\w])")
+    middle = getattr(tokenize, "FSTRING_MIDDLE", -1)
+    out: set[tuple[str, str]] = set()
+    for top in ("app", "tools", "deploy"):
+        for f in sorted((root / top).rglob("*.py")):
+            rel = f.relative_to(root).as_posix()
+            if rel in lm.KEEP or lm.bytes_stay(rel):
+                continue
+            text = f.read_text(encoding="utf-8").lstrip("\ufeff")
+            docs = {n.body[0].value.lineno for n in ast.walk(ast.parse(text))
+                    if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+                    and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)
+                    and isinstance(n.body[0].value.value, str)}
+            for t in tokenize.generate_tokens(io.StringIO(text).readline):
+                if (t.type == tokenize.STRING and t.start[0] not in docs) or t.type == middle:
+                    out.update((rel, "app." + m.group(1)) for m in said.finditer(t.string))
+    return out
+
+
+def test_outside_the_tests_a_string_says_a_moved_module_only_where_named_here():
+    found = _strings_saying_a_moved_module(REPO)
+    assert found == set(SAID_IN_A_STRING), (
+        f"not named here: {sorted(found - set(SAID_IN_A_STRING))}; named and gone: "
+        f"{sorted(set(SAID_IN_A_STRING) - found)} — a string that says a module is read by something: say by what "
+        "(a method of the TrueNAS middleware and a container's command are not modules)")
+
+
+def test_the_commands_and_the_methods_the_first_run_reworded_say_what_they_said():
+    """What the containers run and the host's middleware answers, where the
+    code says it: the web's target in the command `node start` gives and in
+    the list a node's processes are known by, and the method the deploy's
+    scripts read the app's configuration with (tests/test_deploy_middleware.py
+    holds every one of those)."""
+    louise = (REPO / "app/surfaces/louise.py").read_text(encoding="utf-8")
+    assert 'WEB_COMMAND = ("-m", "app.web_main", "app.api:app", "--host", "0.0.0.0")' in louise
+    assert '("app.api:app",)' in (REPO / "app/node/dev_processes.py").read_text(encoding="utf-8")
+    for rel in ("Dockerfile", "deploy/truenas-app.yaml", "deploy/docker/compose.yaml"):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert "app.surfaces." not in text and "app.node." not in text, rel
+
+
+def test_the_files_whose_bytes_stay_are_the_ones_built_into_an_engine_or_given_to_a_model_server():
+    """`BYTES_STAY` against the scripts that build them: what the wrapper's
+    package copies beside its own code, what a backend is built from, and the
+    model files."""
+    assert lm.bytes_stay("deploy/vega/vega_wrapper.py") and lm.bytes_stay("deploy/vega/run.sh")
+    build = (REPO / "deploy/vega/stage/stage_src.sh").read_text(encoding="utf-8")
+    for rel in re.findall(r"deploy/(?:localai/backends|madlad-translate|medcpt-rerank|dar-legal-it)/[\w./-]+", build):
+        assert lm.bytes_stay(rel), rel
+    models = sorted((REPO / "deploy/vega/stage/models").glob("*.yaml"))
+    assert models and all(lm.bytes_stay(m.relative_to(REPO).as_posix()) for m in models)
 
 
 def test_every_module_of_the_table_is_where_the_table_says_and_nowhere_else():
