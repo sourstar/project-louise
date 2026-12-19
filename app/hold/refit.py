@@ -1359,6 +1359,8 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refusals.append((code, why))
     _, old = col.resolve(root, name)
     new = make(old) if make is not None else new_codex(old, layers)
+    for busy in other_change_under_way(root, name):     # a pinned run, a rename: left half done
+        refuse(busy)
     running = worker_runs(root) if dry else None
     if running:
         refuse(f"{running}: the refit is offline only — {STAY_DOWN}", 2)
@@ -1472,6 +1474,32 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
 
 
 # ---- the run ----------------------------------------------------------------------------
+
+def other_change_under_way(root, name: str, *, pin: bool = True) -> list[str]:
+    """ANOTHER change of `name` begun and not finished, in words, by its own
+    journal — read only: a pinned run (`state/pin-run.json`, not done) or a
+    rename (`state/rename.json`, its plan, removed when it is whole). A verb
+    that changes what a collection is asks before its first write and
+    refuses on any: it would rewrite a collection whose Codex is re-pointed
+    and whose state is not, or whose links still say the old name. Until
+    2026-12-19 a refit ran: the sweep skips the pinned run's journal by name
+    (`pin_run._sweep`) and no list knew the rename's. `pin=False` for the
+    pinned run itself, whose journal is its own to resume."""
+    from . import pin_run, rename
+    out: list[str] = []
+    if pin:
+        try:
+            body = pin_run.under_way(root, name)
+        except CodexError:
+            body = None             # a name that does not resolve has no pin under way; the caller says so
+        if body is not None:
+            out.append(f"a pinned run is under way (state/{pin_run.MARKER}: step {body.get('step')!r}): run "
+                       f"`louise dev pin-run {name} --yes` again to finish it")
+    if (Path(root) / name / "state" / rename.MARKER).is_file():
+        out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
+                   f"to finish it")
+    return out
+
 
 def boot_refusal(state_dir: Path) -> str | None:
     """Why the collection whose `state/` is `state_dir` may not be run now, or
