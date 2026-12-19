@@ -75,7 +75,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import quote
 
 from app.store import fetch_identity
@@ -339,37 +339,10 @@ def _window(year: int, languages: tuple[str, ...]) -> str:
 #: work's, its expression's and its manifestations' (2026-11-19: Cellar
 #: replaced 32015D1735's English Formex at 2026-11-19 and left the work's date
 #: at 2026-11-02 — the work's alone never saw it). The held side compares the
-#: same: `Notice.modified`, from the unit's tree (from_tree) or branch notice.
-#:
-#: NO OPTIONAL (architecture, 2026-12-17, asked of Cellar's endpoint from the
-#: architecture container): Virtuoso does not bind `?modified` inside
-#: `OPTIONAL { {…} UNION {…} UNION {…} }`, the form of 2026-11-19 — 0 of 12,709
-#: rows dated (2005 sv, 1990 it, 2021 nl), the fingerprint's `max` unbound. It
-#: never did: München's count of the node's kept windows the same day, every
-#: row dated up to 11-19 (240,776), every row undated from 11-26 (1,473,066,
-#: `last` None in every file). So for a month every unit was listed with no
-#: date and a held window was judged by its count alone. MAX over three plain
-#: OPTIONALs is no better: it came back from other groups (28 of 30 sampled
-#: units wrong against each unit's own dates, asked one by one). A
-#: plain UNION is right (30 of 30; its fingerprint `max` equal to its pages'
-#: on four windows); its fourth branch, NO_DATE, keeps the row of a unit that
-#: has no date at all (the count stays the count of units), read as no date
-#: (`_stated`). Measured at one language: fingerprint 0.7-3.0 s, a page 2-9 s;
-#: at four languages the page answered 500, four times out of four.
-NO_DATE = "1000-01-01T00:00:00Z"
-MODIFIED = ("{ { ?work cmr:lastModificationDate ?modified } UNION "
+#: same: `Notice.modified`, from the unit's tree (from_tree) or branch notice
+MODIFIED = ("OPTIONAL { { ?work cmr:lastModificationDate ?modified } UNION "
             "{ ?expr cmr:lastModificationDate ?modified } UNION "
-            "{ ?manif cmr:lastModificationDate ?modified } UNION "
-            f'{{ BIND("{NO_DATE}"^^xsd:dateTime AS ?modified) }} }}')
-
-
-def _stated(binding: dict | None) -> str | None:
-    """A listing's date as Cellar answered it, NO_DATE (MODIFIED's fourth
-    branch: the unit has none) and an unbound one read as no date."""
-    value = (binding or {}).get("value")
-    if not value or value.startswith(NO_DATE[:10]):
-        return None
-    return value
+            "{ ?manif cmr:lastModificationDate ?modified } }")
 
 
 def count_query(year: int, languages: tuple[str, ...]) -> str:
@@ -529,15 +502,6 @@ def sparql(client: httpx.Client, base: str, query: str, *, what: str = "the SPAR
         if backoff.retryable_status(status):
             r_.episode(f"{status} to {what}", retry_after=asked)
             continue
-        if status == 202:
-            # "ACCEPTED", AND NO ANSWER (München, 2026-12-17: "cellar: 202 to
-            # the 1958 page at offset 0 (hu): b''" ended a complete listing's
-            # pass as a FAILURE, which the worker asks again only at the next
-            # discovery): Cellar took the query and gave nothing — its state,
-            # not the query's fault. Asked again as a 5xx is, and after the
-            # attempts deferred in the words an episode is read by
-            r_.episode(f"{status} to {what} (accepted, no answer)", retry_after=asked)
-            continue
         if status != 200:
             raise TransportError(f"cellar: {status} to {what}: {body[:200]!r}")
         try:
@@ -578,170 +542,46 @@ def _epoch(stamp: str | None) -> int | None:
 
 
 def listing(endpoint: Endpoint, spec: AcquisitionSpec, flt: Filter, *,
-            years: Iterable[int] | None = None, client: httpx.Client | None = None,
+            years: range | None = None, client: httpx.Client | None = None,
             charge: Callable[[int], None] = budget.acquire_bytes,
             place: Callable[[str, str, str | None], bool] | None = None,
-            say: Callable[[str], None] | None = None,
-            slots: int | None = None) -> Iterator[RemoteFile]:
+            say: Callable[[str], None] | None = None) -> Iterator[RemoteFile]:
     """The origin's COMPLETE listing for the profile (the spec's listing
     contract): every window to its count, every page to the end. `place`
     (parser 4): `(celex, lang, in force) → history?`, each work's in-force
-    asked with its page. `say`: one line a year — its languages, units and
-    seconds — so a listing of hours is seen to move (München, 2026-11-16: 31
-    min without a line).
-
-    WINDOW BY WINDOW, IN PARALLEL, A WINDOW'S EPISODE ITS OWN (architecture,
-    2026-12-17). The pass of 2026-12-16 listed one year at a time, all 24
-    languages a window, and ended at 18:43Z on "cellar: 500 to the 1968 page
-    at offset 10000 (24 languages) after 4 attempts"; the next, from 1952
-    again, on Cellar's 202 for the 1958 page in Hungarian. The engine takes the
-    whole listing before it fetches, so one window's episode threw the pass
-    away, and no complete pass had finished since the Data Dump was built
-    (fetch_files: 282 rows). Now each window is ONE language wide (a page of
-    four languages answered 500 four times of four on 2026-12-17, one language
-    2-9 s; the windows prepare's listing phase keeps, `cellar_listing`, are the
-    same files), at most `slots` at once — the endpoint's, at most
-    LISTING_SLOTS, each request on a slot of the endpoint's own pool as
-    prepare's are — and the files come in the listing's order. A window the
-    origin's episode ends (`_episode`: a timeout, a 5xx or a 202 after their
-    attempts, rows moved between pages) is said and left out: its units wait
-    for the next pass, which asks it again (a short listing is safe: nothing
-    reads a unit absent from it as gone from the origin, engine.py). A listing
-    of which NO window answered is the origin's episode, raised as one (the
-    worker asks it again, worker.py `_episode_retry_s`). A stop, a 4xx or our
-    own fault ends the pass, as before.
-
-    THE STANDARD, NOT ADOPTED: Cellar's ATOM notification feeds would give the
-    changes themselves (cellar_listing.py's note)."""
-    import contextvars
-    from concurrent.futures import ThreadPoolExecutor
-
+    asked with its page. `say`: one line a window — its year, languages,
+    rows and seconds, held or asked — so a listing of hours is seen to move
+    (München, 2026-11-16: 31 min without a line)."""
     from ..plugins.eurlex.source import LANGUAGES
-    from ..transfer import pool as transfer_pool
-    from ..transfer.manager import get_manager
     languages = languages_of(flt)
     if not languages:
         return
     code_of = {v: k for k, v in LANGUAGES.items()}
-    # THE NO-YEAR WINDOW TOO (F2): the works Cellar files under no year (16-17
-    # a language, asked from here on 2026-12-17 in 12-19 s each) were listed
-    # by prepare alone, so a held one Cellar changed was never seen again
-    years = list(years) if years is not None else [*range(FIRST_YEAR, time.gmtime().tm_year + 1), NO_YEAR]
-    windows = [(year, (lang,)) for year in years for lang in languages]
-    if not windows:
-        return
-    mgr = get_manager()
-    if slots is None:
-        slots = max(1, min(LISTING_SLOTS, mgr.endpoint_slots(endpoint, spec)))
-    ranked = mgr.rank_endpoints([(endpoint.url, endpoint)])
-    handle = current_handle()
-    stop = getattr(handle, "stop", None)
-    t_all = time.monotonic()
-
-    gave_up: list[str] = []                  # Cellar's wait, once it passed LISTING_COOL_WAIT_S
-
-    def one(year: int, window: tuple[str, ...]):
-        """One window's files, or the episode that ended it."""
-        slot = None
-        while slot is None:
-            _stop_check()
-            # CELLAR ASKED TO WAIT (a 429, a 503, a Retry-After: the endpoint
-            # cooled): waited up to LISTING_COOL_WAIT_S, as prepare's listing
-            # waits; beyond it every window not begun is left to the next
-            # pass at once, never each one waiting the cool-down out in turn
-            cooled = max((mgr.cooled_for(k) for k, _e in ranked), default=0.0)
-            if cooled > LISTING_COOL_WAIT_S and not gave_up:
-                gave_up.append(f"Cellar asked the listing to wait {cooled:.0f} s, more than "
-                               f"{LISTING_COOL_WAIT_S:.0f} s")
-            if gave_up:
-                return None, gave_up[0], 0.0
-            slot = transfer_pool.acquire_endpoint_slot(mgr, ranked, spec, stop=stop, bound_s=5.0,
-                                                       busy_bound_s=5.0)
-            if slot is None:
-                # cooled past the bound, or every slot busy: waited, the
-                # pass's stop asked — never a busy loop (review of f69d4bd9)
-                wait_s = min(max(cooled, 0.05), 1.0)
-                if stop is not None:
-                    stop.wait(wait_s)
-                else:
-                    time.sleep(wait_s)
-        t0 = time.monotonic()
-        try:
-            # each query on a connection of its own all the same (`_thread_client`)
-            files = list(_window_files(asking, endpoint.url, year, window, code_of, charge, place, None))
-        except TransferAborted:
-            raise
-        except TransportError as e:
-            if not _episode(e):
-                raise
-            return None, f"{type(e).__name__}: {str(e)[:200]}", time.monotonic() - t0
-        finally:
-            slot[2].release()
-        return files, None, time.monotonic() - t0
-
-    listed = failed = 0
-    last_failure: str | None = None
-    year_of = {}
-    for year, _w in windows:
-        year_of[year] = year_of.get(year, 0) + 1
-    year_n: dict[int, int] = {}
-    year_s: dict[int, float] = {}
-    year_left = dict(year_of)
-    # the windows asked ahead of the one yielded: the slots kept busy, and at
-    # most this many windows' files held at once (the order is the listing's)
-    lookahead = 2 * slots
-    asking = client if client is not None else httpx.Client(timeout=TIMEOUT_S)
-    pool_ = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="cellar-listing")
-    queue: list = []
-    ahead = iter(windows)
-
-    def submit() -> None:
-        nxt = next(ahead, None)
-        if nxt is not None:
-            queue.append((*nxt, pool_.submit(contextvars.copy_context().run, one, *nxt)))
+    years = years if years is not None else range(FIRST_YEAR, time.gmtime().tm_year + 1)
+    own = client is None
+    client = client or httpx.Client(timeout=TIMEOUT_S)
+    # THE SPLIT, LEARNED (2026-11-16): a count that timed out is split
+    # (`_window_files`), and the years after start at the size that answered
+    # — measured 2026-11-14, 1990's count for 24 languages ran past 900 s
+    # while Italian alone answered in 26-235 s, so asking each year's 24
+    # first spent 900 s a year before any row. Never wider again in a pass.
+    learned = {"group": len(languages)}
     try:
-        for _ in range(lookahead):
-            submit()
-        while queue:
-            year, window, fut = queue.pop(0)
-            submit()
-            files, why, took = fut.result()
-            year_s[year] = year_s.get(year, 0.0) + took
-            if files is None:
-                failed += 1
-                last_failure = why
-                if say is not None:
-                    say(f"cellar: the {_year_name(year)} window ({', '.join(window)}) is not listed ({why}): "
-                        f"its units wait for the next pass")
-            else:
-                listed += 1
-                year_n[year] = year_n.get(year, 0) + len(files)
-                yield from files
-            year_left[year] -= 1
-            if year_left[year] == 0 and say is not None:
-                say(f"cellar: listed {_year_name(year)} ({year_of[year]} language(s), one window each): "
-                    f"{year_n.get(year, 0)} units in {year_s[year]:.0f} s of queries, {slots} at once")
+        for year in years:
+            _stop_check()
+            t0, n = time.monotonic(), 0
+            group = max(1, learned["group"])
+            chunks = [languages[i:i + group] for i in range(0, len(languages), group)]
+            for chunk in chunks:
+                for f in _window_files(client, endpoint.url, year, chunk, code_of, charge, place, learned):
+                    n += 1
+                    yield f
+            if say is not None:
+                say(f"cellar: listed {year} ({len(languages)} language(s), {len(chunks)} window(s)): {n} units "
+                    f"in {time.monotonic() - t0:.0f} s")
     finally:
-        # a stop, or the caller gone: the windows not begun are not asked,
-        # those in flight end at their next request (the pass's stop)
-        for _y, _w, fut in queue:
-            fut.cancel()
-        pool_.shutdown(wait=True, cancel_futures=True)
-        if client is None:
-            asking.close()
-    if say is not None:
-        say(f"cellar: the complete listing: {listed} of {len(windows)} window(s) in "
-            f"{time.monotonic() - t_all:.0f} s" + (f"; {failed} not listed, asked again next pass" if failed else ""))
-    if listed == 0 and failed:
-        from . import backoff
-        # in the words engine.transient reads ("; listed again"): the worker
-        # asks it again on its episode schedule, never as a failed pass
-        raise backoff.Deferred(f"cellar: no window of the complete listing answered ({failed} asked, the last "
-                               f"{last_failure}); listed again in the next pass")
-
-
-def _year_name(year: int) -> str:
-    return "the works of no year" if year == NO_YEAR else str(year)
+        if own:
+            client.close()
 
 
 def versions_query(celex: str, lang: str) -> str:
@@ -779,7 +619,7 @@ def _timed_out(e: TransportError) -> bool:
 #: episode (backoff.retryable_status) — not a verdict on the unit
 _EPISODE = ("timed out", "timeout", "connecterror", "connection", "readerror", "remoteprotocolerror",
             "network")
-_EPISODE_STATUS = re.compile(r"cellar: (?:202|429|5\d\d) to ")
+_EPISODE_STATUS = re.compile(r"cellar: (?:429|5\d\d) to ")
 
 
 def _episode(e: TransportError) -> bool:
@@ -822,7 +662,7 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
         want = int(counted[0]["n"]["value"]) if counted else 0
     except (KeyError, ValueError, IndexError):
         raise TransportError(f"cellar: the count of {year} answered {counted!r:.200}") from None
-    latest = _stated(counted[0].get("max")) if counted else None
+    latest = (counted[0].get("max") or {}).get("value") if counted else None
     force = place is not None
     kept = cellar_listing.held(base, year, languages, want, latest, force=force)
     if kept is not None:
@@ -851,7 +691,7 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
             lang = code_of.get(row.get("language", {}).get("value", "").rsplit("/", 1)[-1])
             if not celex or lang is None:
                 continue
-            mtime = _epoch(_stated(row.get("last")))
+            mtime = _epoch(row.get("last", {}).get("value"))
             if force:
                 inforce = row.get("force", {}).get("value")
                 listed.append([celex, lang, mtime, inforce])
@@ -1172,19 +1012,14 @@ def fetch_unit_from_tree(base: str, celex: str, lang: str, dest: Path, *,
     items of the best form the TREE lists (`form_of` on `from_tree.notice`) —
     no notice (app/plugins/eurlex/from_tree.py: the tree holds every
     assertion about the act). One request for the tree and one per item. The
-    unit the Data Dump builds (eurlex_dump.py) is this one as of the dump's
-    MTD, which lags the dump's `created` (2026-12-17: items identical, the
-    tree Cellar's older state where Cellar re-ingested since — the plugin's
-    note, app/plugins/eurlex/source.py): what `records-vs-origin` re-fetches
-    to check it, a later tree reading as Cellar's change. `listed_mtime`: the
+    unit the Data Dump builds (eurlex_dump.py) is this one, byte for byte:
+    what `records-vs-origin` re-fetches to check it. `listed_mtime`: the
     listing's date of the unit; a tree `trees` kept serves it only where
     that tree dates the unit at least as late (review 2026-11-21, Q1).
     `bulk` (work_trees.BulkTrees): the work's tree from the Data Dump's MTD
     by CELEX, taken FIRST where it dates the unit at least `bulk_not_before`
-    (bulk first, 2026-11-26: the tree landed is the one Cellar served at its
-    own date, München's proof on 20 units; that date against the listing's is
-    the guarantee, never the dump's `created`); never passed by
-    `records-vs-origin`.
+    (bulk first, 2026-11-26: the tree landed is byte for byte the one Cellar
+    serves, München's proof on 20 units); never passed by `records-vs-origin`.
     An item the bulk's tree names that Cellar does not serve as named sends
     the unit back to Cellar's own tree, once, before it counts as failed: the
     two are then not of one moment."""

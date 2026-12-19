@@ -156,9 +156,7 @@ class Cellar:
                     owner.requests.append(("POST", self.path, {"query": query}))
                 if self._failing():
                     return self._send(503)
-                # the no-year window (cellar.NO_YEAR) names none: no unit of the mock is in it
-                named = re.search(r'resource_legal_year "(\d{4})"\^\^xsd:gYear', query)
-                year = named.group(1) if named else None
+                year = re.search(r'resource_legal_year "(\d{4})"\^\^xsd:gYear', query).group(1)
                 langs = {src.notice_mod.CODE_OF[c] for c in re.findall(r"language/([A-Z]{3})>", query)}
                 rows = sorted((c, lg) for (c, lg), u in owner.units.items()
                               if u.get("listed", True) and c[1:5] == year and lg in langs)
@@ -315,9 +313,7 @@ def test_every_page_is_read_to_the_window_s_count(mock, monkeypatch):
     monkeypatch.setattr(cellar, "PAGE", 1)
     spec = _spec(mock)
     got = list(cellar.listing(spec.endpoints[0], spec, Filter(), years=range(2016, 2017)))
-    counts = [q for q in mock.queries() if "COUNT(" in q]
-    assert len(got) == 6 and len(counts) == 24 and len(mock.queries()) == 24 + 6, \
-        "a count for each language's window, and a page for each of the six units"
+    assert len(got) == 6 and len(mock.queries()) == 1 + 6
 
 
 def test_a_window_cut_short_is_the_origin_s_episode(mock):
@@ -537,38 +533,48 @@ def test_the_listing_names_each_query_it_asks(mock):
         list(cellar.listing(spec.endpoints[0], spec, Filter(include=("lang=de/*",)), years=range(2016, 2017)))
 
 
-def test_every_window_is_one_language_wide(mock, monkeypatch):
-    """2026-12-17: the complete listing's windows are prepare's, one language
-    each (a page of four languages answered 500 four times of four; one
-    language 2-9 s). The split learned within a pass is gone with the wide
-    windows it answered."""
-    spec = _spec(mock)
-    got = list(cellar.listing(spec.endpoints[0], spec, Filter(include=("lang=en/*", "lang=fr/*", "lang=de/*")),
-                              years=range(2016, 2018)))
-    assert len(got) == 6
-    widths = {len(re.findall(r"language/[A-Z]{3}>", q)) for q in mock.queries()}
-    assert widths == {1}
-    assert sum(1 for q in mock.queries() if "COUNT(" in q) == 3 * 2, "each language of each year, once"
-
-
-def test_a_window_whose_count_times_out_is_left_out_and_the_others_listed(mock, monkeypatch):
-    """München, 2026-12-16 18:43Z: one window's episode (a 500 to the 1968
-    page) threw the whole complete listing away. Now that window is said and
-    left out, its units wait for the next pass, and every other is listed."""
+def test_a_window_whose_count_times_out_is_split_by_language_not_asked_again(mock, monkeypatch):
+    """The architecture session, 2026-11-14: split a timed-out query rather
+    than repeat it. Measured: 1990's count for all 24 languages ran past
+    900 s, one language answered."""
     real = cellar.sparql
+    asked: list[int] = []
 
-    def slow_for_french(client, base, query, **kw):
-        if "language/FRA>" in query and "COUNT(" in query:
-            raise TransportError("cellar: connection timed out on the count: ReadTimeout after 5 s")
+    def slow_for_many(client, base, query, **kw):
+        n = len(re.findall(r"language/[A-Z]{3}>", query))
+        if "COUNT(" in query:
+            asked.append(n)
+            if n > 1:
+                raise TransportError("cellar: connection timed out on the count: ReadTimeout after 900 s")
         return real(client, base, query, **kw)
-    monkeypatch.setattr(cellar, "sparql", slow_for_french)
-    said: list[str] = []
+    monkeypatch.setattr(cellar, "sparql", slow_for_many)
     spec = _spec(mock)
     got = list(cellar.listing(spec.endpoints[0], spec, Filter(include=("lang=en/*", "lang=fr/*", "lang=de/*")),
-                              years=range(2016, 2017), say=said.append))
-    assert sorted({cellar.unit_of(f)["lang"] for f in got}) == ["de", "en"] and len(got) == 4
-    assert any("the 2016 window (fr) is not listed" in m and "next pass" in m for m in said)
-    assert said[-1].startswith("cellar: the complete listing: 2 of 3 window(s)") and "1 not listed" in said[-1]
+                              years=range(2016, 2017)))
+    assert len(got) == 6, "every language's files, each listed on its own"
+    assert asked == [3, 1, 2, 1, 1], "all three once, then halves down to one language: never the same query again"
+
+
+def test_the_years_after_a_split_start_at_the_size_that_answered(mock, monkeypatch):
+    """2026-11-16: the split is learned. Asking every year's 24 languages
+    first spent 900 s a year before any row; the years after a timeout start
+    at the size that answered, so each level times out at most once a pass."""
+    real = cellar.sparql
+    sizes: list[int] = []
+
+    def slow_for_many(client, base, query, **kw):
+        n = len(re.findall(r"language/[A-Z]{3}>", query))
+        if "COUNT(" in query:
+            sizes.append(n)
+            if n > 1:
+                raise TransportError("cellar: connection timed out on the count: ReadTimeout after 900 s")
+        return real(client, base, query, **kw)
+    monkeypatch.setattr(cellar, "sparql", slow_for_many)
+    spec = _spec(mock)
+    list(cellar.listing(spec.endpoints[0], spec, Filter(include=("lang=en/*", "lang=fr/*", "lang=de/*")),
+                        years=range(2016, 2018)))
+    assert sizes[:5] == [3, 1, 2, 1, 1], "the first year splits as before"
+    assert sizes[5:] == [1, 1, 1], "the next year starts at one language: no timeout spent again"
 
 
 def test_one_language_whose_count_times_out_is_deferred(mock, monkeypatch):
