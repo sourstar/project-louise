@@ -153,7 +153,8 @@ def test_every_other_file_is_re_pointed(tree):
     other = (tree / "pkg" / "other.py").read_text()
     assert other.startswith("from . import web\nfrom . import target\n") and "target.card(\"b\"), web.unrelated()" in other
     deep = (tree / "pkg" / "sub" / "deep.py").read_text()
-    assert "    from .. import web\n    from .. import target\n    return target.card(\"d\")" in deep
+    assert deep == "def deep():\n    from .. import target\n    return target.card(\"d\")\n", \
+        "inside the one function that imported the source for it: the target's import in its place"
     t = (tree / "tests" / "test_toy.py").read_text()
     assert "from pkg import web\nfrom pkg import target\n" in t
     assert "from pkg.web import unrelated\nfrom pkg.target import card\n" in t
@@ -161,13 +162,78 @@ def test_every_other_file_is_re_pointed(tree):
     assert 'monkeypatch.setattr("pkg.target._TTL", 1)' in t and "target._cache.clear()" in t
     assert 'target.card("x") == "h"' in t and "web.unrelated()" in t and "web_again.card" not in t
     assert 'getattr(target, "card") and "target.card(" in "a pattern: target.card("' in t
-    assert "    from pkg import web as w\n    from pkg import target\n    return target.card(\"l\")" in t
+    assert "def local():\n    from pkg import target\n    return target.card(\"l\")" in t
     only = (tree / "tests" / "test_only.py").read_text()
     assert only.startswith("from pkg import target as target_mod\n") and "from pkg import web" not in only, \
         "in the source's place where nothing else of it is used — and under another word where the file has that one"
     assert "return target_mod.card(\"o\")" in only
     for f in ("pkg/other.py", "pkg/sub/deep.py", "tests/test_toy.py", "tests/test_only.py"):
         ast.parse((tree / f).read_text())
+
+
+def test_a_file_that_names_a_moved_name_only_to_patch_it_is_re_pointed(tree):
+    """`monkeypatch.setattr(web, "_helper", …)` and no `web._helper` anywhere
+    in the file: the test that replaced the function the card calls would go
+    on replacing a name the source no longer has (found on the creation
+    helpers: an AttributeError in six tests)."""
+    (tree / "tests" / "test_patch.py").write_text(textwrap.dedent('''\
+        from pkg import web
+
+
+        def test_it(monkeypatch):
+            monkeypatch.setattr(web, "_helper", lambda x: "h")
+            assert web.unrelated()
+        '''))
+    _run(tree)
+    got = (tree / "tests" / "test_patch.py").read_text()
+    assert 'monkeypatch.setattr(target, "_helper", lambda x: "h")' in got
+    assert "from pkg import web\nfrom pkg import target\n" in got and "web.unrelated()" in got
+
+
+def test_an_import_of_the_source_nothing_uses_any_more_goes(tree):
+    """An import left behind unused is still an import — the layers check
+    counts it, and it was the upward one the move was for. One name of
+    several is taken out of its statement; where the function still uses the
+    source for something else, the import stays and the target's stands
+    beside it."""
+    (tree / "pkg" / "jobs.py").write_text(textwrap.dedent('''\
+        def one():
+            from . import db, web
+            return web.card("a") + db.NAME
+
+
+        def two():
+            from . import web
+            return web.card("b"), web.unrelated()
+
+
+        def three():
+            import pkg.web as w
+            return w.card("c")
+        '''))
+    _run(tree)
+    jobs = (tree / "pkg" / "jobs.py").read_text()
+    assert "def one():\n    from . import db\n    from . import target\n    return target.card(\"a\") + db.NAME" in jobs
+    assert ("def two():\n    from . import web\n    from . import target\n"
+            "    return target.card(\"b\"), web.unrelated()") in jobs
+    assert "def three():\n    import pkg.target as target\n    return target.card(\"c\")" in jobs
+    got = subprocess.run([sys.executable, "-c", "from pkg import jobs; print(jobs.one(), jobs.two()[0], jobs.three())"],
+                         cwd=tree, capture_output=True, text=True)
+    assert got.returncode == 0 and got.stdout.count("db") >= 3, got.stderr
+
+
+def test_a_name_the_source_already_left_unbound_is_said_and_a_new_one_refuses(tree):
+    """An annotation never evaluated names a word the module never imported:
+    it was so before the move, in the source or carried with a moved
+    function, and is not the move's doing. A name the MOVE leaves unbound
+    still refuses (`test_what_does_not_hold_together_is_not_written`)."""
+    web = tree / "pkg" / "web.py"
+    web.write_text(web.read_text().replace("def unrelated():", "def unrelated() -> Any:")
+                   .replace("def _helper(x):", "def _helper(x: Mapping):"))
+    out = _run(tree)
+    assert out["unbound_before"] == ["Any", "Mapping"]
+    assert "def _helper(x: Mapping):" in (tree / "pkg" / "target.py").read_text()
+    assert _answers(tree)
 
 
 def test_run_again_it_moves_nothing(tree):

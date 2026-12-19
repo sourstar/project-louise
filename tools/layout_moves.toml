@@ -22,3 +22,36 @@ that part from the same code.
 
 The stages are app/status.py's, as before; the fetch, the archive, the queue,
 the pictures and the descriptions are read here."""
+
+[[move]]
+name = "held-file"
+source = "app/louise.py"
+target = "app/hold/held_file.py"
+roots = ["_write_held_file", "model_keys", "check_api", "check_embed_mode"]
+stay = ["main", "build_parser", "_print", "_say_err", "_said", "_take_write_lock", "_take_lock",
+        "_graceful_stop", "Stopped", "_sub_command", "_defer", "_utc_now", "_default_root"]
+doc = """THE FILE THAT HOLDS A COLLECTION ON THIS NODE (07 §7.8): `collections/<name>.toml`,
+written when a collection is created or taken from a peer — its encoder's
+endpoint and model names, what the node spends on it, whether it shares it —
+and the checks of the words that file may say. Moved out of the command
+module (docs/notes/architecture-layout.md §7, stage 5): a fetch from a peer
+and a job of the worker write the same file and imported the command tree
+upward to do it."""
+
+[[move]]
+name = "create"
+source = "app/louise.py"
+target = "app/node_create.py"
+roots = ["create_from", "create_deposit", "preflight_create", "annotation_targets",
+         "_set_held_selection", "_check_slices"]
+stay = ["main", "build_parser", "_print", "_say_err", "_said", "_take_write_lock", "_take_lock",
+        "_graceful_stop", "Stopped", "_sub_command", "_defer"]
+doc = """CREATING A COLLECTION ON THIS NODE, as a command or a job of the worker runs
+it (07 §7.3 `hold collection create`, `new`; 02 §2.9 a deposit collection):
+the Codex made or read, its calibration reference where it has a space, the
+held file written, the selection of slices checked and set. The clock and
+the collections root are read HERE, above `app/hold/`: nothing under it
+reads either — every signed body takes its `time`, and every function its
+root, from a caller. Moved out of the command module
+(docs/notes/architecture-layout.md §7, stage 5): the worker's jobs imported
+the command tree upward to run these."""

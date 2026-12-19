@@ -23,14 +23,19 @@ that uses in turn (the closure): functions, classes, constants, the caches and
 locks behind them. An IMPORT is not moved, it is carried: the target gets the
 ones its new code names. A name of `stay` reached by the closure refuses the
 move, so does a function left behind that rebinds a moved name (`global`), and
-moved code that names `__file__` or `__name__` (they change meaning).
+moved code that names `__file__` or `__name__` (they change meaning). The
+result is checked before anything is written: every file parses, and the two
+modules name nothing they do not bind — but for a name the source already left
+unbound (an annotation never evaluated), which is said and not the move's.
 
 WHAT IS RE-POINTED. In the source, every use left behind: `name` becomes
 `<target>.name`. In every other file under `also` (app, tests, tools, deploy):
 `<source>.name`, `setattr(<source>, "name", …)` and its kin, `from <source>
 import name`, the dotted string `"app.<source>.name"`, and the same words in
 comments and strings — the import of the target added beside the source's, or
-in its place where nothing else of the source is used. And the two spellings
+in its place where nothing else of the source is used through it, at the top
+of a file or inside the one function that made it (an import left unused is
+still an import to the layers check). And the two spellings
 the tables and the structural tests give a function, in a `.py` or a `.toml`
 there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`).
 
@@ -620,7 +625,10 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
     same_pkg = source.rpartition(".")[0] == target.rpartition(".")[0]
     word = re.compile(rf"(?<![\w.]){re.escape(src_base)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     dotted_word = re.compile(rf"\b{re.escape(source)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
-    if not (word.search(text) or dotted_word.search(text) or source in text):
+    # …or only through `setattr(web, "NAME", …)`: the module's word and the name quoted, apart
+    quoted = re.compile(rf"""["']({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})["']""")
+    if not (word.search(text) or dotted_word.search(text) or source in text
+            or (re.search(rf"\b{re.escape(src_base)}\b", text) and quoted.search(text))):
         return None
     tree = ast.parse(text, filename=str(path))
     lines = text.split("\n")
@@ -669,10 +677,11 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
         return None
     # the import of the target: beside each import of the source that a rewritten use relies on,
     # or in its place where nothing else of the source is used through it
+    left = [(n.id, n.lineno) for n in ast.walk(tree)
+            if isinstance(n, ast.Name) and n.id in aliases and (n.lineno, n.col_offset) not in rewritten]
     remaining: dict[str, int] = {}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Name) and n.id in aliases and (n.lineno, n.col_offset) not in rewritten:
-            remaining[n.id] = remaining.get(n.id, 0) + 1
+    for a, _ln in left:
+        remaining[a] = remaining.get(a, 0) + 1
     added: list[tuple[int, str]] = []
     if edits:
         def holder(stmt: ast.stmt) -> ast.AST | None:
@@ -706,10 +715,22 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
                 sib = f"{indent}import {target} as {alias}"
             if any(a == (stmt.end_lineno or stmt.lineno) and s == sib for a, s in added):
                 continue
-            only = len(getattr(stmt, "names", [])) == 1 and not remaining.get(local) and top \
-                and sum(1 for s in spans if s[2] == local) == 1
-            if only:
+            # NOTHING ELSE OF THE SOURCE IS USED THROUGH THIS IMPORT: the target's takes its place — at
+            # the top of the file, or inside the one function that made it (an import left behind unused
+            # is still an import: the layers check counts it, and it was the upward one the move is for)
+            if top:
+                unused = not remaining.get(local) and sum(1 for s in spans if s[2] == local) == 1
+            else:
+                unused = (not any(a == local and lo <= ln <= hi for a, ln in left)
+                          and sum(1 for s in spans if s[2] == local and (s[4], s[5]) == (lo, hi)) == 1)
+            others = [x for x in getattr(stmt, "names", []) if x is not al]
+            if unused and not others:
                 from_edits.append((stmt.lineno, stmt.end_lineno or stmt.lineno, [sib]))
+            elif unused:
+                kept = ", ".join(x.name + (f" as {x.asname}" if x.asname else "") for x in others)
+                head = (f"{indent}from {'.' * stmt.level}{stmt.module or ''} import {kept}"
+                        if isinstance(stmt, ast.ImportFrom) else f"{indent}import {kept}")
+                from_edits.append((stmt.lineno, stmt.end_lineno or stmt.lineno, [head, sib]))
             else:
                 added.append((stmt.end_lineno or stmt.lineno, sib))
         if need_top and not any(s[3] for s in spans):
@@ -888,9 +909,14 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
             bad.append(f"{f.relative_to(root)}: {e.msg} (line {e.lineno})")
         except tomllib.TOMLDecodeError as e:
             bad.append(f"{f.relative_to(root)}: {e}")
+    # a name the source left unbound BEFORE the move (an annotation never evaluated, say) is not the
+    # move's doing, in the source or carried to the target: said, never a refusal
+    before = {u.split(" (line")[0] for u in undefined(p.source.path, p.source.path.read_text(encoding="utf-8"))}
+    out["unbound_before"] = sorted(before)
     if not bad:
         for f in (p.source.path, p.target_path):
-            bad += [f"{f.relative_to(root)}: names {u}, bound nowhere in it" for u in undefined(f, texts[f])]
+            bad += [f"{f.relative_to(root)}: names {u}, bound nowhere in it" for u in undefined(f, texts[f])
+                    if u.split(" (line")[0] not in before]
     if bad:
         raise Refused(f"{p.name}: the move does not hold together, nothing was written — " + "; ".join(bad[:12]))
     if not dry_run:
@@ -929,6 +955,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(out['rewritten'])} other files re-pointed")
         for t in out["tables"]:
             print(f"a table names a moved name, change it by hand: {t}")
+        if out.get("unbound_before"):
+            print(f"{table[name]['source']} already named, bound nowhere (not the move's): "
+                  f"{', '.join(out['unbound_before'])}")
     return 0
 
 
