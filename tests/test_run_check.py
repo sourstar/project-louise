@@ -563,6 +563,38 @@ def test_the_gate_contributes_with_the_workers_concurrency(node, endpoint, monke
     assert contribute.runs == {R1}
 
 
+def test_the_whole_set_is_timed_on_the_workers_lanes_in_order(node, endpoint, monkeypatch):
+    """The benchmark (the whole set's tokens/s) is measured with as many slices
+    in flight as the worker keeps documents (operator, 2026-12-19: "a benchmark
+    at 50% GPU usage makes no sense"): the same vectors, in order, with more
+    than one request at once."""
+    import threading
+    import time as _time
+    root, collection, codex = node
+    from dataclasses import replace
+    recipe = replace(collections_mod.recipe_for(collection), concurrency=3)
+    texts = [f"text {i}" for i in range(5 * run_check.SLICE + 7)]
+    alone = run_check.answers(replace(recipe, concurrency=1))(texts)
+    real = embeddings.embed_calibration
+    state = {"now": 0, "most": 0}
+    lock = threading.Lock()
+
+    def counted(*a, **k):
+        with lock:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        try:
+            _time.sleep(0.02)
+            return real(*a, **k)
+        finally:
+            with lock:
+                state["now"] -= 1
+
+    monkeypatch.setattr(embeddings, "embed_calibration", counted)
+    assert run_check.answers(recipe)(texts) == alone, "the same vectors, in the set's order"
+    assert 1 < state["most"] <= 3, state
+
+
 # ---- stopping, and a statement nobody signed ------------------------------------------
 
 def test_a_node_that_is_stopping_leaves_the_gate_and_keeps_nothing(node, endpoint):
