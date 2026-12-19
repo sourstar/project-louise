@@ -21,5 +21,4 @@ parameters:
     batch: 8192
     model: weights/llama-embed/nemotron-3.5.1-embed-1b-f16.gguf
     seed: 0
-pinned: true
 threads: 16

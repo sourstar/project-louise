@@ -152,9 +152,15 @@ fi
 BUILDER_TARGET=builder-prebuilt
 ROCM_ARGS=
 if [ -n "${ROCM_STACK:-}" ]; then
-  BASE_IMAGE=rocm/dev-ubuntu-24.04:$ROCM_STACK
+  # ROCM_BASE: an image of our own where AMD publishes none (a nightly: Dockerfile.rocm-nightly)
+  BASE_IMAGE=${ROCM_BASE:-rocm/dev-ubuntu-24.04:$ROCM_STACK}
   BUILDER_TARGET=builder-fromsource
-  ROCM_ARGS="hipblas-dev hipblaslt-dev rocblas-dev"
+  # the package list by release, as LocalAI's install-base-deps.sh names them: 7.x its own names,
+  # 10.x (TheRock packages, image tags like 10.2.0-full) amdrocm-blas-dev<major.minor>
+  case $ROCM_STACK in
+    7.*) ROCM_ARGS="hipblas-dev hipblaslt-dev rocblas-dev" ;;
+    *)   ROCM_ARGS="amdrocm-blas-dev$(echo "${ROCM_STACK%%-*}" | cut -d. -f1,2)" ;;
+  esac
   NAME=$NAME-rocm-$ROCM_STACK
 fi
 TAG=louise-llama-cpp:$NAME

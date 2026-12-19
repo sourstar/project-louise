@@ -6783,7 +6783,8 @@ def system_gpu_fragment(request: Request):
         floor = None
     return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
                                        probed
-                                       | {"governor": gpu.governor(), "cards": cards,
+                                       | {"governor": gpu.governor_shown(probed.get("devices")),
+                                          "cards": cards,
                                           "paging": lambda d: gpu.paging(d, host, floor),
                                           "models": models, "model_bar": gpu_models.bar,
                                           "process_name": lambda p: gpu_models.process_name(

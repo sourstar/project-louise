@@ -8,6 +8,10 @@ embeddings: true
 env:
     # CLAUDE.md invariant 12: rocBLAS without atomics, bit-identical run to run
     ROCBLAS_DEFAULT_ATOMICS_MODE: "0"
+# flash attention ON (Perugia, 2026-12-19): off, the batched KQ/KQV GEMMs were not
+# bit-identical across fresh loads on ROCm 10.4; on, with engine patch 0067 (RDNA4
+# accumulates V*softmax in float), every calibration text is within 0.999995 (the
+# half accumulator put 162 of 512 below it, 2026-12-17)
 flash_attention: "on"
 gpu_layers: 999
 mmap: true
