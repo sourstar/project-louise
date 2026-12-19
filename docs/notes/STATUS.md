@@ -18,6 +18,21 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-19
+
+- **A LIST OF KEYS KEEPS ITS KEY: THE ARCHIVE RESIDUALS AND `dev reindex` (architecture,
+  `key-lists-keep-their-key`).** Pitfall 20 of docs/notes/scheduling.md (2026-11-03: from about 50 uids
+  up SQLite prefers the scope index's equalities to the primary key; 11.8 s per 500 uids on wikipedia)
+  was fixed for the fts lookup and left in two siblings of the same shape: the embed selection's lookup
+  of a local archive's residuals, commented "by primary key … never a walk", read every document waiting
+  for embedding; `louise dev reindex` read every extracted document for each 900 uids of its list, its
+  update under the manifest's write lock. Found by the layout's cost test (stage 6b: the instructions
+  SQLite ran for each named statement, counted on manifests that differ only in how much waits), not on
+  the node. A unary plus on the scope's columns; the rows are the same. Here, on a million waiting
+  documents: 171.8 ms → 2.2 ms per 500 uids, 174.1 ms → 2.5 ms per 900.
+  NOT COUNTED on the node: whether any collection holds residuals now. If none does, this was a cost
+  waiting for the next local archive, not one being paid.
+
 ### 2026-12-18
 
 - **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN

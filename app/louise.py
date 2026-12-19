@@ -4744,6 +4744,18 @@ def cmd_dev_wikidata_regroup(a) -> int:
     return 0
 
 
+#: `dev reindex`'s two statements, by primary key, `_REINDEX_PART` uids each.
+#: The plus keeps the scope's index out of selection (scheduling.md, pitfall
+#: 20): without it, from about 50 uids up, each statement read every document
+#: in scope and extracted — the corpus — and the second did it under the
+#: manifest's write lock: 407,680 instructions for 900 uids of 42,000
+#: documents, 14,420 with it, the rows the same (2026-12-19).
+_REINDEX_PART = 900
+_REINDEX_ELIGIBLE = "SELECT COUNT(*) FROM documents WHERE uid IN ({marks}) AND +in_scope=1 AND +rdf_done=1"
+_REINDEX_QUEUE = ("UPDATE documents SET fts_done=0, updated_at=? WHERE uid IN ({marks}) "
+                  "AND +in_scope=1 AND +rdf_done=1")
+
+
 def cmd_dev_reindex(a) -> int:
     """`louise dev reindex <collection> --ids FILE [--yes]`: the documents
     FILE lists (one uid a line) queued for the text-index stage again —
@@ -4766,22 +4778,20 @@ def cmd_dev_reindex(a) -> int:
     con = db.connect(coll)
     try:
         eligible = 0
-        for i in range(0, len(uids), 900):
-            part = uids[i:i + 900]
-            eligible += con.execute(
-                f"SELECT COUNT(*) FROM documents WHERE uid IN ({','.join('?' * len(part))}) "
-                f"AND in_scope=1 AND rdf_done=1", part).fetchone()[0]
+        for i in range(0, len(uids), _REINDEX_PART):
+            part = uids[i:i + _REINDEX_PART]
+            eligible += con.execute(_REINDEX_ELIGIBLE.format(marks=",".join("?" * len(part))),
+                                    part).fetchone()[0]
         if not a.yes:
             print(f"[reindex] would queue {eligible} of {len(uids)} listed document(s) of {name} for the "
                   f"text-index stage (fts_done = 0; embedding untouched) — --yes", file=sys.stderr)
             return 0
         con.execute("BEGIN IMMEDIATE")
         queued = 0
-        for i in range(0, len(uids), 900):
-            part = uids[i:i + 900]
-            queued += con.execute(
-                f"UPDATE documents SET fts_done=0, updated_at=? WHERE uid IN ({','.join('?' * len(part))}) "
-                f"AND in_scope=1 AND rdf_done=1", [int(time.time()), *part]).rowcount
+        for i in range(0, len(uids), _REINDEX_PART):
+            part = uids[i:i + _REINDEX_PART]
+            queued += con.execute(_REINDEX_QUEUE.format(marks=",".join("?" * len(part))),
+                                  [int(time.time()), *part]).rowcount
         con.execute("COMMIT")
     finally:
         con.close()
