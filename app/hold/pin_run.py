@@ -362,6 +362,12 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     name, codex = col.resolve(root, ref)
     if origin_run.named_run(codex) is not None:
         raise PinRefused(f"pin-run: {name}'s Codex names run {origin_run.named_run(codex)} already")
+    # ANOTHER CHANGE UNDER WAY (app/hold/change.py): its journal is a `past`
+    # row the sweep passes over (`_known`), so it is asked here
+    from . import change
+    busy = change.under_way(root, name, but="pin-run")
+    if busy:
+        raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
@@ -511,6 +517,15 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
         return (f"{RESIGNED}: this node's RAGE settings for the new id, the entries kept (refused at the pin if "
                 f"another peer signed them)")
+    # WHAT NAMES AN ID THE COLLECTION HAD, BY DESIGN (the table's `past` rows,
+    # app/collection_files.toml `id_change`): another verb's journal — a
+    # refit's names the id it gave, which is the one the pin replaces — what
+    # a refit set aside, a discarded snapshot, the admitted predecessors.
+    # Until stage 4 the pin refused a collection once refit for that file.
+    # One under way is refused in `plan` (`change.under_way`)
+    from . import change
+    if change.by_design(rel):
+        return f"{KEPT}: names an id the collection had, by design ({change.word(rel)[1]})"
     return None
 
 
@@ -845,8 +860,9 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         body["signatures"] = signed
         step("signed")
     # 4. NOTHING NAMES THE OLD ONE
+    from . import change
     kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
-    left = [rel for rel in _sweep(root, name, old) if rel not in kept]
+    left = change.left(root, name, old, kept=kept)        # THE post-condition (app/hold/change.py)
     if left:
         raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
                          f"({marker} says where) — nothing else names an id this tool does not know")

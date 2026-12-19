@@ -871,17 +871,22 @@ def _whole_of(rel: str) -> str | None:
 
 
 def _skipped(rel: str, oh: str) -> bool:
-    """What a sweep passes over: what the refit set aside, its own markers
-    and their temporary files (`_write_atomic`, a kill before the rename),
-    and a DISCARDED snapshot (app/hold/discard.py: `<SHARD>/.discarded/<id>/`)
-    — kept as it was discarded, under the id it had; nothing reads it but
-    `records build --records-from-discarded`, which takes its record lines
-    (they name no id) and never its Codex (the Met's, München's dry run of
-    2026-12-14)."""
-    from .discard import DISCARDED
-    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"state/bundles/{ASIDE}/",
-                            f"shard/{DISCARDED}/"))
-            or rel in tuple(f"state/{m}" for m in _OWN) or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
+    """What a sweep passes over: what names an id the collection HAD, by
+    design — the table's `past` rows (app/collection_files.toml `id_change`,
+    read through `change.by_design`). What the refit set aside, its own
+    markers and their temporary files (`_write_atomic`, a kill before the
+    rename), and a DISCARDED snapshot (app/hold/discard.py:
+    `<SHARD>/.discarded/<id>/`) — kept as it was discarded, under the id it
+    had; nothing reads it but `records build --records-from-discarded`, which
+    takes its record lines (they name no id) and never its Codex (the Met's,
+    München's dry run of 2026-12-14). And, since the list is the table's
+    (stage 4), every other `past` row: another verb's journal, a
+    re-creation's `recreated-from.json`, the admitted predecessors. A change
+    by another verb still UNDER WAY is refused in `plan` (`change.under_way`):
+    the sweep skips the pinned run's journal by name, so until stage 4 a
+    refit ran over a pin left half done."""
+    from . import change
+    return change.by_design(rel)
 
 
 def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[str, str]:
@@ -890,7 +895,7 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
     Refused (`RefitRefused`) for a file it cannot rewrite or does not know.
     Decided in `plan`, before any write; `rekey` dispatches on the same
     answer, so the two cannot differ."""
-    from . import carry as carry_mod, line_carry, pin_run, records as rec, update_state
+    from . import change, pin_run, update_state
     from .cascade import PUBLISHED_DIR, WOKEN
     oh = _hex(old_id)
     if rel == "shard/codex.json":
@@ -909,11 +914,12 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
         except CodexError as e:
             raise _refused(f"{name}/{rel}: {str(e).removeprefix('pin-run: ')}") from None
         return RESIGNED, "this node's RAGE settings, its entries kept, signed for the new id"
-    if rel in (f"state/{carry_mod.MARKER}", f"state/{line_carry.MARKER}", f"state/{rec.BUILD}/{rec.STAGING_CLAIM}"):
-        return REKEYED, "re-pointed to the new id"
+    word, _why = change.word(rel)
     if rel == f"state/{WOKEN}":
         return REKEYED, ("the cascade's record of the snapshots it ran against, keyed on the new id: the refit's "
                        "snapshot is not taken for a new publication")
+    if word == change.REKEY:      # the carry's markers, the build area's claim (the table's `rekey` rows)
+        return REKEYED, "re-pointed to the new id"
     if rel.startswith(f"state/attestations/{oh}/"):
         return SET_ASIDE, "an attestation of the old id (this node's own over the latest snapshot signed again)"
     if rel == f"state/{update_state.FILE}":
@@ -931,17 +937,22 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
         return SET_ASIDE, WHOLE[whole]
     if _set_aside_rel(rel, oh):
         return SET_ASIDE, "the old id's checks, gate or fetch: run again for the new one"
-    raise _refused(f"{name}/{rel} names {old_id[:23]}… and the refit does not know what to do with it")
+    raise _refused(f"{name}/{rel} names {old_id[:23]}… and the refit does not know what to do with it"
+                   + {change.UNKNOWN: " (nobody decided what a change of id does with it: app/collection_files.toml)",
+                      change.REFUSE: f" ({_why})",
+                      change.REWRITE: f" (it is written again for the new Codex, which this refit cannot: {_why})",
+                      }.get(word, ""))
 
 
-#: what only the old id's checks, gate, fetch or publication wrote: set aside
 def _set_aside_rel(rel: str, oldhex: str) -> bool:
-    from . import pin_run
-    from .cascade import PUBLISHED_DIR
-    from app.share.fetch import CHAIN
-    return (rel in {f"state/{pin_run._ORIGIN_TRIED}", f"state/{pin_run._ORIGIN_ACK}", "state/calibration.json",
-                    *(f"state/{f}" for f in pin_run._SCHEDULED)}
-            or rel.startswith(("state/calibration/", f"state/{CHAIN}/", f"state/{PUBLISHED_DIR}/")))
+    """What only the old id's checks, gate, fetch or publication wrote: set
+    aside. The table's `retire` rows (app/collection_files.toml `id_change`;
+    until stage 4 a list of its own here) — but the attestations, which are
+    judged one by one under the old id's own folder (`_attestation_fate`),
+    and the update's marker, kept or refused by its step, both above."""
+    from . import change, update_state
+    return (change.word(rel)[0] == change.RETIRE
+            and not rel.startswith("state/attestations/") and rel != f"state/{update_state.FILE}")
 
 
 def _attestation_fate(body: dict | None, old_id: str, *, me: str | None, latest: str | None,
@@ -1359,6 +1370,11 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refusals.append((code, why))
     _, old = col.resolve(root, name)
     new = make(old) if make is not None else new_codex(old, layers)
+    # ANOTHER CHANGE UNDER WAY (app/hold/change.py) — a pinned run, a rename:
+    # its journal is a `past` row the sweep passes over, so it is asked here
+    from . import change
+    for busy in change.under_way(root, name, but="refit"):
+        refuse(busy)
     running = worker_runs(root) if dry else None
     if running:
         refuse(f"{running}: the refit is offline only — {STAY_DOWN}", 2)
@@ -1828,8 +1844,8 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key)
         _aside(base / whole, ta / whole)
     if (base / "state" / "attestations" / oh).exists():
         _aside(base / "state" / "attestations" / oh, ta / "state" / "attestations" / oh)
-    left = [r for r in pin_run._sweep(root, name, old_id)
-            if not _skipped(r, oh) and not (r == ACK and _ack_kept(root, name) is None)]
+    from . import change
+    left = change.left(root, name, old_id, kept={ACK} if _ack_kept(root, name) is None else ())
     if left:
         raise CodexError(f"refit: {', '.join(left[:5])} still name {old_id[:23]}…")
 

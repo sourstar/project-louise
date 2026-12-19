@@ -1770,7 +1770,7 @@ move into their packages as the last stage of that note.
 The check is import-linter's `layers` contract, generated from the table
 (`python -m tools.layout`, `tests/test_layout.py`). A new module with no
 row fails it, and so does a new import that points upward. The imports
-that broke the rule on the day it was written — 145 upward, and 15
+that broke the rule on the day it was written — 144 upward, and 15
 between `share` and `ask` — are listed in the table as a DEBT THAT ONLY
 SHRINKS: an entry whose import is gone must be deleted (the check fails
 on it), and none is added without the operator.

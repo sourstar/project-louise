@@ -1107,6 +1107,79 @@ first, is one table: `app/reader_gives.toml`.**
   for the operator's word; `layout` holds it with the door, and the
   behavioural test stands on it.
 
+### Stage 4 — the one change step (§5.2), on `layout`
+
+Begun. What is built first is the ANSWER the step reads. The step itself
+(one plan, one journal) and the verbs that are not a change of id come
+after it, one at a time.
+
+**1. What a change of id does with each file, said once.**
+
+- *What it was.* Three verbs give a held collection another id in place —
+  a refit of its layers, a refit of its weights, the pinned run — and each
+  kept its own list of the files that name the id and what to do with
+  each (`refit.disposition` with `_set_aside_rel` and `_skipped`,
+  `reweigh._own_fate`, `pin_run._known`). Each list was somebody's reading
+  of the code on the day it was written.
+- *The table says it.* `app/collection_files.toml` has a column,
+  `id_change`, on each of the 48 rows that name the id, of 90 (five rows
+  are new: files the verbs leave that no test had left behind). rewrite
+  3, rekey 5, resign 1, keep 1, retire 14, refuse 2, past 13, unknown 9.
+  `retire` is "true of the old id alone": set aside by a verb that keeps
+  the old copy, removed by one that does not — the manner is the verb's,
+  the fact is the table's. `past` is what names an id the collection HAD,
+  by design: a verb's own journal, what it set aside, its predecessors.
+- *One answer.* `app/hold/change.py`: `word(path)`; `left(...)`, THE
+  post-condition every such verb ends on (nothing in `shard/` or `state/`
+  names the old id but what names it by design); `under_way(...)`, every
+  change begun and not finished, by its own journal. The refit's three
+  lists went into it (what it sets aside, what it passes over, what it
+  re-keys), the pinned run's pass-over rows are the table's, and all
+  three verbs end on `left` and refuse on `under_way`. One upward import
+  went with the refit's list (`hold.refit → share.fetch`): 144 upward.
+- *The verbs are held to it, both ways* (`tests/hold/test_change.py`,
+  89). For every row, what the refit and the pinned run answer is what
+  the table says, or a refusal. Where a verb refuses a row the table says
+  to act on, the row is pinned with its reason: one for the refit (a
+  seal, which only the weights refit writes again), seven for the pinned
+  run (what a published or shared collection leaves, which it refuses
+  whole). A verb may refuse where the table says to act; it may not act
+  otherwise.
+- *What is not decided, counted.* Nine rows are `unknown`, and each verb
+  refuses a collection in which one names the id: the text index and its
+  note (`index/`, `state/text-index.json`), the relations parts, a
+  freeze's buckets, the gate's carried statement, a step-sister's
+  method, and three places bundles pass through (`state/staging/`,
+  `state/bundles.moved-<time>/`, `state/bundle-export-job…/`). Named in
+  the test; the list only goes down. Two rows are `refuse` by rule: a
+  certifier's anchor and pointer.
+- *Found on `main`, fixed there on a branch of its own*
+  (`changes-under-way-refuse`, 283ce7e):
+  - a refit ran over a pinned run left half done — to "done", on a
+    collection whose Codex was re-pointed and whose state was not. The
+    sweep skips the pin's journal by name, so nothing told it;
+  - a refit, a weights refit and the pinned run ran over a rename left
+    half done: its plan, `state/rename.json`, was in no verb's list;
+  - the pinned run refused every collection once refit: the refit's
+    journal names the id it GAVE, and the pin had no word for it.
+  München read the node on 2026-12-19: no `state/rename.json` anywhere,
+  one pin journal (wikidata's, done). Nothing there ever met these.
+- *Found on this branch.* Since `reader-routes-ask-the-terms` was merged
+  the table's own test was red — `licensing.state_on_disk`, written on
+  `main` where the table is not, joined a collection's folder by hand
+  twice — and no selection had run it. And the count's pattern took
+  `cf.at(folder, "state/…")` itself for a join by hand. Both fixed
+  (618b5ef); 310 places in 88 modules now.
+
+**Next in this stage.** The step: plan, refusals, locks, set-aside,
+rewrite by the table, re-key what refers to it, checks, release, with one
+journal. Then rename, re-create's swap and a step-sister's replacement
+onto it, each run on the same fixture against the same post-conditions:
+every check passes, `left` is empty, no file is unclaimed. What refers to
+a collection from OUTSIDE its folder — its collection file,
+platform.toml's lists, the node's store, another collection's Codex — is
+not in a table of a collection's folder and gets its own.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

@@ -179,7 +179,7 @@ members = [
 
 # TODAY'S DEBT, written by `python -m tools.layout --upward`.
 [debt]
-# 145 upward, 15 sideways
+# 144 upward, 15 sideways
 upward = [
     # format -> hold: 2
     "layers -> bundles.genesis",
@@ -320,7 +320,6 @@ upward = [
     "hold.pin_run -> share.fetch",
     "hold.pin_run -> share.seeder",
     "hold.records -> share.seeder",
-    "hold.refit -> share.fetch",
     "hold.reweigh -> share.coverage",
     "hold.trust_file -> share.messages",
     "hold.update -> share.seeder",

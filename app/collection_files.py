@@ -14,9 +14,10 @@ and `state/bundles` may each be one, 07 §7.8) and what it points to is not
 walked. `shard` is the one link followed: the SHARD lies where SHARD_ROOT
 puts it, and its files are this collection's wherever they lie.
 
-NOTHING HERE DECIDES ANYTHING YET: no verb reads the table (stage 4). It is
-the store's statement of what a collection's folder holds, and the check
-that the statement is whole.
+NOTHING HERE DECIDES ANYTHING: it is the store's statement of what a
+collection's folder holds, and the check that the statement is whole. What a
+change of id does with a row (`id_change`) is read by app/hold/change.py,
+the one answer the verbs that change an id ask (stage 4).
 
     python -m app.collection_files <folder> [...]     what no row claims
 
@@ -41,6 +42,8 @@ from typing import Iterator
 TABLE = Path(__file__).with_name("collection_files.toml")
 KINDS = ("copy", "origin", "state", "vectors", "derived", "journal", "lock", "log", "aside")
 NAMES = ("id", "space")
+#: what a change of the collection's id in place does with a row that names it
+ID_CHANGES = ("rewrite", "rekey", "resign", "keep", "retire", "refuse", "past", "unknown")
 #: SQLite's companions of a database file: where the database is a row's, they are.
 COMPANIONS = ("-wal", "-shm")
 #: a file larger than this is not read for an id (a part, a table, a container)
@@ -55,6 +58,10 @@ class Row:
     kind: str
     names: tuple[str, ...]
     spec: str | None
+    #: on a row that names the id: what a change of the id in place does with
+    #: it (`ID_CHANGES`), and why — read by app/hold/change.py
+    id_change: str | None = None
+    id_change_why: str | None = None
 
     @property
     def whole(self) -> bool:
@@ -77,7 +84,8 @@ def _regex(path: str) -> re.Pattern[str]:
 def rows() -> tuple[Row, ...]:
     data = tomllib.loads(TABLE.read_text(encoding="utf-8"))
     return tuple(Row(path=r["path"], what=r["what"], writer=r["writer"], kind=r["kind"],
-                     names=tuple(r["names"]), spec=r.get("spec")) for r in data["file"])
+                     names=tuple(r["names"]), spec=r.get("spec"), id_change=r.get("id_change"),
+                     id_change_why=r.get("id_change_why")) for r in data["file"])
 
 
 def row_for(rel: str) -> Row | None:
