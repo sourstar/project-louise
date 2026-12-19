@@ -355,6 +355,43 @@ def test_this_node_s_rage_settings_follow_the_refit_to_the_new_space(held_gb):
         "its entries and its time as they were")
 
 
+def test_the_old_space_s_gate_statements_are_set_aside_as_the_dry_run_says(held_gb):
+    """A gate statement names its space and its run, never the collection's
+    id (app/hold/runs.py): the sweep for the old id passed over it. The dry
+    run of a node that enforces quarantine says "the calibration statements
+    are the old space's, set aside" (`refit.effects`); after the run they
+    lay where they were, under a collection of another space — ignored by
+    every reader, and not what the dry run said."""
+    from app.hold import refit
+    root, old, _h, _e = held_gb
+    state = root / NAME / "state"
+    stated = {"space_id": old.space_id, "run_id": "sha256:" + "5a" * 32, "verdict": "exact"}
+    (state / "calibration").mkdir(parents=True, exist_ok=True)
+    (state / "calibration" / "document-5a5a.json").write_text(json.dumps(stated), encoding="utf-8")
+    (state / "calibration.json").write_text(json.dumps({"space_id": old.space_id, "tolerance": "0.999"}),
+                                            encoding="utf-8")
+    served = state / "share" / "2026-09" / "calibration-x" / "calibration" / "x.sig.json"
+    served.parent.mkdir(parents=True)
+    served.write_text(json.dumps({"space_id": old.space_id}), encoding="utf-8")
+    other = state / "calibration" / "document-0b0b.json"           # another space's: not this refit's
+    other.write_text(json.dumps({"space_id": "sha256:" + "0b" * 32}), encoding="utf-8")
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.space_id != old.space_id
+    oh = old.space_id.split(":", 1)[1].encode()
+    still = sorted(p.relative_to(root / NAME).as_posix() for p in state.rglob("*")
+                   if p.is_file() and f"/{refit.ASIDE}/" not in p.as_posix() and p.suffix == ".json"
+                   and oh in p.read_bytes())
+    assert still == [], f"still naming the old space in place: {still}"
+    aside = state / refit.ASIDE
+    kept = sorted(p.relative_to(aside).as_posix().split("/", 1)[1] for p in aside.rglob("*")
+                  if p.is_file() and oh in p.read_bytes() and p.name in (
+                      "document-5a5a.json", "calibration.json", "x.sig.json"))
+    assert kept == ["state/calibration.json", "state/calibration/document-5a5a.json",
+                    "state/share/2026-09/calibration-x/calibration/x.sig.json"], kept
+    assert other.is_file(), "a statement of another space is not this refit's to move"
+
+
 def test_a_peers_rage_settings_refuse_in_the_plan(held_gb, capsys):
     from nacl.signing import SigningKey
     from app.hold import rage_settings

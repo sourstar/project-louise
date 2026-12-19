@@ -1819,6 +1819,8 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
     spaces = ((old.space_id, new.space_id)
               if getattr(old, "space", None) is not None and getattr(new, "space", None) is not None else None)
     _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key, spaces=spaces)
+    if spaces is not None and spaces[0] != spaces[1]:
+        out["old_space_set_aside"] = _old_space_aside(root, name, spaces[0], ta)
     _forget_publisher(name)
     log(f"[refit] {name}: the old id replaced everywhere ({out})")
     return out
@@ -1865,6 +1867,48 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
             if not _skipped(r, oh) and not (r == ACK and _ack_kept(root, name) is None)]
     if left:
         raise CodexError(f"refit: {', '.join(left[:5])} still name {old_id[:23]}…")
+
+
+#: where a file names the SPACE and no id, so that the id's sweep never sees
+#: it: the gate's statements (one a run, app/hold/runs.py), the measured
+#: tolerance, and the seeder's served copies — what `disposition` sets aside
+#: for an id, and what the weights refit sets aside for a space
+#: (`reweigh._space_fate`)
+_SPACE_ONLY = ("state/calibration.json", "state/calibration", "state/share")
+#: a statement is a small JSON: a larger file in those places (a served part)
+#: is not one and is not read a second time (the id's sweep read it once)
+_STATEMENT_MAX = 16 * 1024 * 1024
+
+
+def _old_space_aside(root: Path, name: str, old_space: str, ta: Path) -> list[str]:
+    """THE OLD SPACE'S STATEMENTS, SET ASIDE — what the dry run always said
+    (`effects`: "the calibration statements are the old space's, set
+    aside") and the run did not do: a gate statement names its space and its
+    run, never the collection's id, so the sweep for the old id passed over
+    it and it stayed in `state/calibration/` under a collection of another
+    space. Every reader compares the space, so it was ignored, never wrong —
+    and the dry run said something the run did not do (measured 2026-12-19,
+    a layers refit on a fixture: four files named the old space after it).
+
+    Only where such files lie (`_SPACE_ONLY`) and only files the size of a
+    statement, read for the old space's hex — no second sweep of the
+    collection; under `ta`, beside what the old id's checks wrote. `shard/calibration/`
+    is not among them: the signed calibration SET names the space that
+    produced the reference, for provenance, and the Codex's hashes bind it
+    (09 §9.12). Repeatable: what was moved is no longer there."""
+    from . import pin_run
+    base, oh = root / name, _hex(old_space)
+    moved: list[str] = []
+    for top in _SPACE_ONLY:
+        p = base / top
+        for q in ([p] if p.is_file() else sorted(x for x in p.rglob("*") if x.is_file()) if p.is_dir() else []):
+            rel = q.relative_to(base).as_posix()
+            if _skipped(rel, oh) or q.is_symlink() or q.stat().st_size > _STATEMENT_MAX:
+                continue
+            if pin_run._names(q, oh.encode()):
+                _aside(q, ta / rel)
+                moved.append(rel)
+    return moved
 
 
 def _forget_publisher(name: str) -> None:
