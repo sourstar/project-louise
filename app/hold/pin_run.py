@@ -868,9 +868,18 @@ def _resignable(path: Path, key) -> None:
                          f"nothing written")
 
 
-def _resign_rage(path: Path, old: str, new: str, key) -> bool:
+def _resign_rage(path: Path, old: str, new: str, key, *, space: tuple[str, str] | None = None) -> bool:
     """This node's RAGE settings at `path`, its entries and time as they
-    were, signed for `new` (rage_settings.record's body and envelope)."""
+    were, signed for `new` (rage_settings.record's body and envelope).
+
+    `space`: (the old space, the new one) where the change of id moves the
+    space too — a refit of the layers; a pin moves none. 09 §9.19: a file
+    naming another collection OR SPACE is set aside by every reader, so a
+    file signed for the new id with the old space in it is one nobody
+    takes. Until 2026-12-19 a refit wrote exactly that: the card's measured
+    batch and concurrency stopped applying after it. The settings are
+    RAGE's, never the space's (§9.19), and the gate measures them before a
+    batched answer is written: they follow the collection."""
     from . import envelope as env
     from . import rage_settings
     from .codex import canonical_json
@@ -878,7 +887,10 @@ def _resign_rage(path: Path, old: str, new: str, key) -> bool:
     if body["collection_id"] != old:
         return False
     _resignable(path, key)
-    envelope = env.sign(rage_settings.DOMAIN, {**body, "collection_id": new}, key)
+    moved = {"collection_id": new}
+    if space is not None and body["space_id"] == space[0]:
+        moved["space_id"] = space[1]
+    envelope = env.sign(rage_settings.DOMAIN, {**body, **moved}, key)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_bytes(canonical_json(envelope))
     os.replace(tmp, path)
