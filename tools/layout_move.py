@@ -29,15 +29,18 @@ modules name nothing they do not bind — but for a name the source already left
 unbound (an annotation never evaluated), which is said and not the move's.
 
 WHAT IS RE-POINTED. In the source, every use left behind: `name` becomes
-`<target>.name`. In every other file under `also` (app, tests, tools, deploy):
+`<target>.name`, and the target's import stands at the end of the imports the
+source opens with (a name used at its top level is bound before it is read).
+In every other file under `also` (app, tests, tools, deploy):
 `<source>.name`, `setattr(<source>, "name", …)` and its kin, `from <source>
 import name`, the dotted string `"app.<source>.name"`, and the same words in
 comments and strings — the import of the target added beside the source's, or
 in its place where nothing else of the source is used through it, at the top
 of a file or inside the one function that made it (an import left unused is
-still an import to the layers check). And the two spellings
+still an import to the layers check). And the three spellings
 the tables and the structural tests give a function, in a `.py` or a `.toml`
-there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`). And a
+there: `app/<source>.py:name`, `app.<source>:name` and the bare
+`<source>:name` (`exact_forms`). And a
 shell script's line that looks for a moved name in the source's FILE — the
 deploy's check of the tree it stages, `grep -q "^def name(" "…/app/<source>.py"`
 — looks in the target's (`script_checks`).
@@ -91,6 +94,11 @@ _OF_THE_MODULE = ("__file__", "__name__", "__package__", "__spec__", "__loader__
 
 class Refused(Exception):
     """The move may not be made as asked; the words say why and what to change."""
+
+
+class ByHand(Refused):
+    """ONE FILE the move cannot re-point, and the move goes on without it: the
+    file is left as it is and named (`by_hand`)."""
 
 
 # ---- scopes -------------------------------------------------------------------------------------
@@ -595,9 +603,19 @@ def write_source(p: Plan, names: frozenset[str] | None = None) -> str:
     edits = [_name_edit(n, f"{alias}.{n.id}") for u in stays for n in names_of_module([u.node]).module
              if n.id in names]
     lines = apply(src.lines, edits)
-    # the import of the target, after the last top-level import that stays
+    # the import of the target: at the end of the imports the module OPENS with — never after a later
+    # one. A moved name may be used at the top level (a table of functions, `STAGES = {"rdf": stage_rdf}`)
+    # long before an import made late in the file is reached, and the module would not import
     imports = [u for u in stays if u.kind == "import"]
-    at = max((u.end for u in imports), default=0)
+    head: list[Unit] = []
+    for u in src.units:
+        if u.kind == "import":
+            head.append(u)
+        elif head or not (isinstance(u.node, ast.Expr) and isinstance(u.node.value, ast.Constant)
+                          and isinstance(u.node.value.value, str)):
+            break
+    at = max((u.end for u in head if id(u) not in moved_ids),
+             default=max((u.end for u in imports), default=0))
     add = {at: _sibling_import(src, p.target_path, p.root, alias)} if edits and not has else {}
     out: list[str] = []
     gone = sorted((u.start, u.end) for u in p.moved)
@@ -753,7 +771,8 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
         if need_top and not any(s[3] for s in spans):
             # used through an import this file does not make at its top (a star import, a fixture's):
             # nothing to stand beside
-            raise Refused(f"{path}: names {src_base}.<moved> with no import of {source} to stand beside")
+            raise ByHand(f"{path.resolve().relative_to(root.resolve()).as_posix()}: names {src_base}.<moved> through a name it "
+                         f"does not import at its top (a fixture's value, a star import): left as it is")
     lines = apply(lines, edits)
     out: list[str] = []
     replace = {a: (b, new) for a, b, new in from_edits}
@@ -808,19 +827,24 @@ def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.P
 
 
 def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[str]) -> Callable[[str], str]:
-    """THE TABLES' TWO SPELLINGS of a function, re-pointed wherever they are
+    """THE TABLES' THREE SPELLINGS of a function, re-pointed wherever they are
     written — a string of a test, a row of a table under app/ — since they
     can be nothing else: `app/web.py:name` (the file, as the structural tests
-    and the tables of the doors list a call site) and `app.web:name` (the
-    module, as the tables of files and references name a function to call).
+    and the tables of the doors list a call site), `app.web:name` (the
+    module, as the tables of files and references name a function to call)
+    and `web:name` (the module under app/, as the tables of the stages and of
+    the manifest's queries name a runner or a statement, tools/stages.py).
     What follows the name stays: `app/web.py:name: the call made there`."""
     alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     by_path = re.compile(rf"(?<![\w./]){re.escape(row['source'])}:({alt})\b")
     by_module = re.compile(rf"(?<![\w.]){re.escape(source)}:({alt})\b")
+    bare_source, bare_target = source.removeprefix("app."), target.removeprefix("app.")
+    by_bare = re.compile(rf"(?<![\w./]){re.escape(bare_source)}:({alt})\b")
 
     def put(text: str) -> str:
         text = by_path.sub(lambda m: f"{row['target']}:{m.group(1)}", text)
-        return by_module.sub(lambda m: f"{target}:{m.group(1)}", text)
+        text = by_module.sub(lambda m: f"{target}:{m.group(1)}", text)
+        return by_bare.sub(lambda m: f"{bare_target}:{m.group(1)}", text)
     return put
 
 
@@ -916,6 +940,7 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     p = plan(row, root)
     names = p.names | orphans(p, row["roots"])
     out: dict[str, Any] = {"says": p.says(), "moved": sorted(p.names), "replaced": [], "rewritten": [], "unread": [],
+                           "by_hand": [],
                            "tables": [], "statements": [p.source.path.relative_to(root).as_posix() + f":{u.node.lineno}"
                                                         for u in p.moved]}
     nothing = f"{p.name}: nothing to move — {row['source']} defines none of the roots"
@@ -941,6 +966,12 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
             # not Python as it stands — a file the merge of two merge bases left with its markers
             # (tools/layout_merge.py `one_base`): as it is, and said
             out["unread"].append(f.relative_to(root).as_posix())
+            continue
+        except ByHand as e:
+            # the module reached through a name this file never imported: nothing to put the target's
+            # import beside. Left as it is and SAID — a refusal here would stop the merge of a `main`
+            # that wrote such a test, and the file as `main` has it merges under the hand-made one
+            out["by_hand"].append(str(e))
             continue
         if new != text:
             texts[f] = new
@@ -1039,6 +1070,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(out['rewritten'])} other files re-pointed")
         for t in out["tables"]:
             print(f"a table names a moved name, change it by hand: {t}")
+        for t in out.get("by_hand", []):
+            print(f"change it by hand: {t}")
         if out.get("unbound_before"):
             print(f"{table[name]['source']} already named, bound nowhere (not the move's): "
                   f"{', '.join(out['unbound_before'])}")

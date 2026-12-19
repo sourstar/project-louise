@@ -325,6 +325,53 @@ def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_
     assert again["rewritten"] == ["tests/test_listed.py"] and "target.py:card" in listed.read_text()
 
 
+def test_the_bare_spelling_of_the_stage_tables_follows_too(tree):
+    """`web:name`, the module under its package: how the tables of the stages
+    and of the manifest's queries name a runner or a statement
+    (tools/stages.py). Of a moved name it follows; `sub.web:card` is another
+    module's, and `pkg.web:card` is the dotted spelling, re-pointed once."""
+    top = "app"                 # the bare spelling is the module's name under THIS package: the toy is renamed to it
+    row = {**ROW, "source": f"{top}/web.py", "target": f"{top}/target.py"}
+    (tree / "pkg").rename(tree / top)
+    for f in (tree / "tests").glob("*.py"):
+        f.write_text(f.read_text().replace("pkg", top))
+    table = tree / top / "stages.toml"
+    table.write_text('runs = "web:card"\nclear = ["unit web:card handed", "follows web:page"]\n'
+                     f'other = "sub.web:card"\nhow = "{top}.web:card"\n')
+    got = lm.run(row, tree, also=(top, "tests"))
+    assert table.read_text() == ('runs = "target:card"\nclear = ["unit target:card handed", "follows web:page"]\n'
+                                 f'other = "sub.web:card"\nhow = "{top}.target:card"\n')
+    assert f"{top}/stages.toml" in got["rewritten"]
+
+
+def test_the_targets_import_stands_where_the_source_opens_not_after_a_late_one(tree):
+    """A source with an import made late in the file, and a moved name used at
+    its top level before it (the worker's `STAGES = {"rdf": stage_rdf, …}`,
+    two thousand lines above its last import): the target's import goes with
+    the imports the module opens with, or the module does not import."""
+    web = tree / "pkg" / "web.py"
+    web.write_text(web.read_text() + "\n\nTABLE = {\"card\": card}\n\nfrom . import config as late  # noqa: E402\n")
+    _run(tree)
+    text = web.read_text()
+    assert text.index("from . import target") < text.index("TABLE = {\"card\": target.card}") < text.index("as late")
+    assert "page('a')" not in _answers(tree) and _answers(tree)        # it imports, and answers
+
+
+def test_a_file_that_reaches_the_source_through_a_name_it_never_imported_is_left_and_said(tree):
+    """A test that takes the module from a fixture (`web, name = events`) and
+    calls a moved name through it: there is no import to put the target's
+    beside. The move goes on — a refusal would stop every merge of a `main`
+    that holds such a file — and the file is named for a hand."""
+    odd = tree / "tests" / "test_fixture.py"
+    odd.write_text("def events():\n    from pkg import web\n    return web, 'n'\n\n\n"
+                   "def test_it():\n    web, name = events()\n    assert web.card(name)\n")
+    before = odd.read_text()
+    got = _run(tree)
+    assert got["by_hand"] and got["by_hand"][0].startswith("tests/test_fixture.py: names web.<moved> through a name")
+    assert odd.read_text() == before, "left as it is"
+    assert "target.card" in (tree / "tests" / "test_toy.py").read_text(), "and the rest of the move is made"
+
+
 def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
     """The deploy checks the tree it stages, one `grep -q` a line, and a check
     left on the file a definition moved out of stops it (the card's move left

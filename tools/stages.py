@@ -114,6 +114,34 @@ def _literal(node: ast.AST | None) -> str:
     return "{" + ast.unparse(node) + "}"
 
 
+WORKER = "node.worker"
+
+
+@lru_cache(maxsize=None)
+def worker_modules(package_dir: Path = APP) -> tuple[str, ...]:
+    """THE MODULES THE WORKER IS: `node.worker` — the loop, the pipeline, the
+    producers, the stop — and the parts its one module was divided into by
+    script (tools/layout_moves.toml, the rows whose source is the worker;
+    stage 6c): `node.worker_embed`, `node.worker_acquire`, … A rule that was
+    read off the worker's file is read off all of them, or it stops being
+    held to the code that moved. Never `node.worker_guard`, which is the
+    process that watches the worker and was never part of it."""
+    from tools import layout_move
+    own = f"app/{WORKER.replace('.', '/')}.py"
+    # a row names its two files as they were before the modules went to their packages: `here` says
+    # where each is on this tree
+    rows = [layout_move.here(r, REPO) for r in layout_move.rows().values() if "source" in r]
+    out = [WORKER] + [r["target"].removeprefix("app/").removesuffix(".py").replace("/", ".")
+                      for r in rows if r["source"] == own]
+    return tuple(m for m in out if _path(m, package_dir).exists())
+
+
+def worker_source(package_dir: Path = APP) -> str:
+    """The text of every module of `worker_modules`, one after the other: for
+    a test that asks whether the worker SAYS something, wherever."""
+    return "\n".join(source_of(m, package_dir) for m in worker_modules(package_dir))
+
+
 @lru_cache(maxsize=None)
 def starts(package_dir: Path = APP) -> tuple[Start, ...]:
     """Every place something is started that runs on its own."""
