@@ -393,6 +393,9 @@ class ManifestConnection(sqlite3.Connection):
     them, which is useless exactly when one of them is the problem. A
     plain sqlite3.Connection accepts no attributes, hence the subclass."""
     collection_name: str = ""
+    #: the manifest FILE this connection opened (`manifest_id`), None where
+    #: it is not known: what `stale` compares with the file at the path now
+    manifest_file: tuple[int, int] | None = None
 
 
 def wal(con, *, tries: int = 50, pause_s: float = 0.1) -> str:
@@ -424,6 +427,113 @@ class NoManifest(FileNotFoundError):
     for one that is not there: a collection being made, or not yet held by
     the worker. Nothing to read in it, nothing to write to it, nothing
     wrong with it."""
+
+
+class FolderGone(NoManifest):
+    """A COLLECTION'S FOLDER IS MADE BY ITS MAKER, NEVER BY A CONNECTION
+    (07 §7.7). `connect` makes a missing manifest — and `state/`, `index/`
+    — INSIDE a collection's folder; where the folder itself is not there the
+    collection was forgotten or renamed, or is not made yet, and whoever
+    asks is a unit that outran it: a maintainer in the middle of its cycle,
+    a re-check, a fetch asked again. Raised then, with nothing made. Before,
+    `mkdir(parents=True)` made `<root>/<name>/state/` again with an empty
+    manifest in it: a folder by a name no file holds, which the next
+    `create` or `rename` to that name finds in its way (the run check's look
+    after a forget, 2026-12-18; the wake of a renamed annotations
+    collection, 2026-12-19). A deferral, as `NoManifest` is: nothing wrong
+    with the collection, nothing to write an error on."""
+
+
+def manifest_id(collection) -> tuple[int, int] | None:
+    """The manifest FILE's identity now — (device, inode) — or None where
+    there is none. A connection kept across the cycles of a thread is to the
+    file it opened, and while it is open that file's inode is given to no
+    other: a different answer here than when it was opened means the
+    manifest was replaced or made again since (a carry, a swap, a
+    re-creation under the name), and the connection reads and writes the
+    file that left. Identity of an open file, not a judgement of its
+    content."""
+    try:
+        st = Path(collection.manifest_path).stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def stale(con, collection) -> bool:
+    """A KEPT connection that is no longer to its collection's manifest: the
+    file at the manifest's path is another than the one it opened, or there
+    is none. A connection of unknown origin (not made by `connect`) is not
+    called stale. The check is POSIX file identity (st_dev, st_ino), as
+    `os.path.samefile` and `tail --follow=name` use it; sound here because
+    the connection holds its file open, so that inode is given to no other
+    file meanwhile."""
+    was = getattr(con, "manifest_file", None)
+    return was is not None and was != manifest_id(collection)
+
+
+def keep_open(cons: dict, collections, *, key=lambda c: c.name, makes=()) -> list:
+    """THE CONNECTIONS A THREAD KEEPS ACROSS ITS CYCLES, brought to the
+    collections it serves now (2026-12-19). `cons` (key -> connection) is
+    the thread's own. One is closed where its collection left the list or
+    its manifest FILE is no longer the one it opened (`stale`) — a
+    collection forgotten and made again under the name, a manifest a carry
+    or a swap replaced: kept by name alone, it read and wrote the file that
+    left for the life of the process. One is opened where there is none AND
+    A MANIFEST IS THERE: a thread beside the main loop never makes one
+    (`connect(make=False)`) — the main loop does, after asking who holds the
+    collection and whether it is paused unborn (`worker._sync_collections`);
+    made here, an empty manifest stood where a maker was about to put the
+    carried one (2026-10-13, 2026-12-04, the same defect by another door).
+    `makes`: the keys whose manifest this thread makes as it always did (the
+    intake's annotations collections, which the main loop does not open).
+    A collection with no folder or no manifest is left out for this cycle
+    and never ends the cycle of the others. Returns the collections that
+    have a connection."""
+    live = {key(c): c for c in collections}
+    for k in [k for k, con in cons.items() if k not in live or stale(con, live[k])]:
+        try:
+            cons.pop(k).close()
+        except Exception:   # noqa: BLE001 — one bad handle, not the cycle
+            cons.pop(k, None)
+    served = []
+    for c in collections:
+        k = key(c)
+        if k not in cons:
+            try:
+                cons[k] = connect(c, make=k in makes)
+            except NoManifest:
+                continue
+        served.append(c)
+    return served
+
+
+def collection_folder(collection) -> Path | None:
+    """`<root>/<name>`, for a collection laid out as 07 §7.8 says — its
+    manifest at `<root>/<name>/state/…` — else None (a manifest somewhere
+    of its own: the folders above it are whoever's they are, and made as
+    they always were)."""
+    state = Path(collection.manifest_path).parent
+    return state.parent if state.name == "state" else None
+
+
+def _make_under(folder: Path, path: Path, name: str) -> None:
+    """`path` made with what lies between it and `folder` — one `mkdir` a
+    level, none with `parents`, so that a folder that goes meanwhile is
+    found gone by the system call itself and never made again."""
+    try:
+        rel = path.relative_to(folder)
+    except ValueError:                       # kept elsewhere (the fast drive): its own place
+        path.mkdir(parents=True, exist_ok=True)
+        return
+    at = folder
+    for part in rel.parts:
+        at = at / part
+        try:
+            at.mkdir(exist_ok=True)
+        except FileNotFoundError:
+            raise FolderGone(f"{name}: its folder {folder} is not there — forgotten, renamed, or not "
+                             f"made yet; a connection makes no collection's folder") from None
 
 
 #: whether `connect` MAKES a missing manifest in this process (below)
@@ -547,19 +657,29 @@ def node_lines(stage: str, *, since: float | None = None, until: float | None = 
         con.close()
 
 
-def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:
+def connect(collection=None, *, shared: bool = False, make: bool = True) -> sqlite3.Connection:
     """The collection's manifest. `shared`: the connection may be handed from
     one thread to another (never used by two at once) — the embed stage's
     pool lends one to each document in turn instead of opening a new one,
-    schema script included, per document."""
+    schema script included, per document. `make=False`: this caller never
+    makes a manifest — `NoManifest` where there is none (`keep_open`)."""
     if collection is None:
         collection = collections_mod.default_collection()
-    if not _MAKES_MANIFESTS and not collection.manifest_path.exists():
+    if not (make and _MAKES_MANIFESTS) and not collection.manifest_path.exists():
         # before any directory is made: nothing of hers is this process's
         raise NoManifest(f"{collection.name}: no manifest yet — being made (a sister's make carries one "
                          f"in) or not yet held by the worker; nothing to read until it is")
-    collection.manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    collection.fts_dir.mkdir(parents=True, exist_ok=True)
+    folder = collection_folder(collection)
+    if folder is None:
+        collection.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        collection.fts_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        # its folder is its maker's to make (`FolderGone`): asked before anything is made
+        if not folder.is_dir():
+            raise FolderGone(f"{collection.name}: its folder {folder} is not there — forgotten, renamed, "
+                             f"or not made yet; a connection makes no collection's folder")
+        _make_under(folder, Path(collection.manifest_path).parent, collection.name)
+        _make_under(folder, Path(collection.fts_dir), collection.name)
     # a table in the build area that cannot be reached is refused, never
     # replaced by a new empty one (app/vector_place.py)
     from . import vector_place
@@ -567,6 +687,7 @@ def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:
     con = sqlite3.connect(collection.manifest_path, timeout=30, isolation_level=None,
                           factory=ManifestConnection, check_same_thread=not shared)
     con.collection_name = collection.name
+    con.manifest_file = manifest_id(collection)     # the file it opened (`stale`)
     con.row_factory = sqlite3.Row
     wal(con)
     con.execute("PRAGMA synchronous=NORMAL")

@@ -129,6 +129,40 @@ def test_the_workers_pass_builds_a_missing_index_and_skips_a_built_one(tmp_path,
     assert len(said) == 1 and "no space left" in said[0], "a failed build is said once, not retried each pass"
 
 
+def test_the_workers_pass_builds_under_the_collection_s_lock_and_leaves_one_held_to_the_next(tmp_path, monkeypatch):
+    """07 §7.7: one writer per collection. The keeper built beside a forget or
+    an update with only the index's own build lock between them."""
+    import shutil
+    from app.hold import lock as lock_mod
+    from app.share import seeder
+    root = _held_root(tmp_path, monkeypatch)
+    _make(root, claims_file(a_claim(), a_claim("pubmed:3", "pubmed:1"), a_claim("pubmed:2", "pubmed:4")),
+          lambda m: None)
+    tree = col.shard_dir_of(root, "same")
+    snap = seeder.cached_snapshot(tree)
+    shutil.rmtree(claim_index.place(tree, snap.hash))
+    state = lock_mod.state_dir(root, "same")
+    holders, said, failed = [], [], {}
+    real = claim_index.build
+    monkeypatch.setattr(claim_index, "build",
+                        lambda *a, **k: holders.append((lock_mod.holder(state) or {}).get("what")) or real(*a, **k))
+    with lock_mod.take(state, "same", "an update"):
+        assert claim_index.maintain(root, log=said.append, failed=failed) == []
+    assert holders == [] and failed == {} and said == [], "another writer has it: the next pass, nothing failed"
+    (got,) = claim_index.maintain(root, log=said.append, failed=failed)
+    assert holders == ["its claim index"] and got["claims"] == 3
+    lock_mod.take(state, "same", "a command").release()            # let go when the build ended
+    # forgotten since the list was read (and no cache drive: the index lives in
+    # the collection's folder): nothing is built, and no folder made again
+    held = root / "same"
+    gone = root / "same.gone"
+    held.rename(gone)
+    monkeypatch.setattr(claim_index, "place", lambda tree, h: held / ".shard.claims" / h)
+    monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: snap)
+    assert claim_index.maintain(root, log=said.append, failed=failed) == []
+    assert not held.exists() and failed == {}
+
+
 def test_the_parse_pool_builds_the_bytes_one_process_builds(tmp_path, monkeypatch):
     from tests.hold.test_annotations_stream import a_wide_target, star_claims
     from tests.hold.test_annotations_update_stream import create

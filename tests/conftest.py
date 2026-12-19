@@ -997,3 +997,73 @@ def what_names_a_collection_from_outside_is_in_the_table(request):
                 "@pytest.mark.own_refs):\n  " + "\n  ".join(f"{where}: by {kind}" for kind, where in said[:20])
                 + (f"\n  … and {len(said) - 20} more" if len(said) > 20 else ""), pytrace=False)
 
+
+
+# ---- nothing is left under a name taken away (stage 6a; 07 §7.7) ----------------
+#
+# The other half of the column `clear` of app/stages.toml. That column is a
+# reading of the code, and a reading follows only the calls it can see; this
+# looks at the disk. A forget or a rename takes a name away; whatever writes
+# the collection's folder afterwards — a maintainer in its unit, the seeder's
+# served tree, a marker, a lock taken a moment late — leaves `<root>/<name>/`
+# there again with a `state/` and no Codex: a husk the next collection made
+# under the name inherits. Every test that forgets or renames is asked, at
+# its end, whether one is there. A folder a MAKER made again (a Codex in it)
+# is not one.
+
+def husks_left(taken) -> dict[str, list[str]]:
+    """Of the folders a forget or a rename took away, the ones that are there
+    again with no Codex, each with the first files found in it."""
+    out: dict[str, list[str]] = {}
+    for folder in dict.fromkeys(Path(p) for p in taken):
+        if folder.is_dir() and not (folder / "shard" / "codex.json").is_file():
+            out[str(folder)] = sorted(str(f.relative_to(folder)) for f in folder.rglob("*") if f.is_file())[:12]
+    return out
+
+
+@pytest.fixture(autouse=True)
+def nothing_is_left_under_a_name_taken_away(monkeypatch):
+    """`LOUISE_HUSK_NET=0` switches it off; `LOUISE_HUSK_COLLECT=<file>`
+    writes what it finds there instead of failing (a measuring run)."""
+    if os.environ.get("LOUISE_HUSK_NET", "1") == "0":
+        yield
+        return
+    from app.hold import forget as forget_mod, rename as rename_mod
+    taken: list[Path] = []
+    real_forget, real_rename = forget_mod.forget, rename_mod.rename
+
+    def root_of(root) -> Path:
+        if root:
+            return Path(root)
+        from app import collections as collections_mod
+        return collections_mod.louise_root() / "collections"
+
+    def forget(root, name, *a, **k):
+        out = real_forget(root, name, *a, **k)
+        folder = root_of(root) / name
+        if isinstance(out, dict) and str(folder) in {str(r) for r in out.get("removed") or ()}:
+            taken.append(folder)
+        return out
+
+    def rename(root, old, new, *a, **k):
+        out = real_rename(root, old, new, *a, **k)
+        if not k.get("dry_run"):
+            taken.append(root_of(root) / old)
+        return out
+
+    monkeypatch.setattr(forget_mod, "forget", forget)
+    monkeypatch.setattr(rename_mod, "rename", rename)
+    yield
+    left = husks_left(taken)
+    if not left:
+        return
+    collect = os.environ.get("LOUISE_HUSK_COLLECT")
+    if collect:
+        import json
+        with open(collect, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"test": os.environ.get("PYTEST_CURRENT_TEST", ""), "left": left}) + "\n")
+        return
+    pytest.fail("a folder is there again under a name this test forgot or renamed away, with no Codex in it "
+                "— something wrote the collection's folder behind the verb (app/stages.toml `clear`; "
+                "07 §7.7):\n  " + "\n  ".join(f"{folder}: {', '.join(files) or 'empty'}"
+                                               for folder, files in left.items()), pytrace=False)

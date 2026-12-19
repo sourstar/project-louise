@@ -22,6 +22,7 @@ the worker does the rest at its next beat.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -720,6 +721,13 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
             if not still:
                 continue
             live.add(k)
+            if k in _annotation_cons and db.stale(_annotation_cons[k], a):
+                # forgotten and made again at the path, or its manifest
+                # replaced: the handle kept is to the file that left
+                try:
+                    _annotation_cons.pop(k).close()
+                except Exception:   # noqa: BLE001 — one handle, not the beat
+                    _annotation_cons.pop(k, None)
             if k not in _annotation_cons:
                 try:
                     _annotation_cons[k] = db.connect(a)
@@ -740,6 +748,35 @@ def holds(manifest_path) -> bool:
     an offline collection's folder moves (app/shelf_mover.py)."""
     want = os.path.normpath(str(manifest_path))
     return any(os.path.normpath(k[1]) == want for k in list(_annotation_cons))
+
+
+#: the collections whose served tree waits for another writer, said once each
+_deferred: set[str] = set()
+
+
+@contextlib.contextmanager
+def _door(root: Path, name: str, log: Callable[[str], None] | None):
+    """THE SEEDER WRITES A COLLECTION'S FOLDER — its served tree under
+    `state/share/`, its .torrent files, the served record in its manifest —
+    from the stats publisher's thread, for EVERY collection the node holds:
+    the ones it runs, the paused, the offline, the annotations. It asked
+    nobody (2026-12-19): a publish ran beside a `hold` command holding the
+    collection (07 §7.7: one writer), and its `mkdir(parents=True)` made
+    `<root>/<name>/state/share/` again behind a forget. Through
+    `at_work.may_write`: under the node's lock where the node runs the
+    collection (registered, so a retirement waits for it), else under the
+    write lock taken for the time of the write; where another writer holds
+    it or its folder is gone, not now — said once, asked again next beat."""
+    from app import at_work
+    with at_work.may_write(root, name, "its served tree (the seeder)") as mine:
+        if mine:
+            _deferred.discard(name)
+        elif name not in _deferred:
+            _deferred.add(name)
+            if log is not None:
+                log(f"[{name}] share: its served tree is not written now — another writer holds the "
+                    f"collection, or its folder is gone; asked again each beat")
+        yield mine
 
 
 def sync(collections, cons: dict, control_con, worker_state: str, *,
@@ -779,14 +816,20 @@ def sync(collections, cons: dict, control_con, worker_state: str, *,
         except Exception:   # noqa: BLE001 — a gate that fails withholds, never serves
             given = False
         if not given:
-            if served(con) and served(con).get("snapshot_id"):
-                # sharing switched off, the copy left use, or its terms are no
-                # longer acknowledged here: the transfers under way finish,
-                # nothing new starts (operator, 2026-11-01)
-                unpublish(c, state_dir, con, log, graceful=True)
-                out["unpublished"].append(c.name)
-            else:
-                settle_stopped(c, state_dir, con, log)
+            was = served(con) or {}
+            if was.get("snapshot_id") or was.get("stopping"):
+                # WRITTEN THROUGH THE DOOR (`_door`): asked only where there
+                # is something to write, so a collection not shared costs
+                # one read a beat, as before
+                with _door(root, c.name, log) as mine:
+                    if mine and was.get("snapshot_id"):
+                        # sharing switched off, the copy left use, or its terms are no
+                        # longer acknowledged here: the transfers under way finish,
+                        # nothing new starts (operator, 2026-11-01)
+                        unpublish(c, state_dir, con, log, graceful=True)
+                        out["unpublished"].append(c.name)
+                    elif mine:
+                        settle_stopped(c, state_dir, con, log)
             continue
         shard_dir = col.shard_dir_of(root, c.name)
         snap = current_snapshot(shard_dir)
@@ -816,11 +859,19 @@ def sync(collections, cons: dict, control_con, worker_state: str, *,
                 or now_served.get("selection", selection(c)) != selection(c) \
                 or (held_bundles is not None and now_served.get("bundles") != held_bundles) or moved:
             # a narrowing or the held bundles changed while the snapshot did not: served again
-            aligned = frozen_mod.alignment_for(root, c, snap, frozen=frozen) if is_frozen else None
-            publish(c, snap, shard_dir, state_dir, con, log, alignment=aligned)
-            if is_frozen:
-                db.set_control(con, CONTROL_KEY, json.dumps({**(served(con) or {}), "aligned_ref": ref}))
-            out["published"].append(c.name)
+            with _door(root, c.name, log) as mine:
+                if mine:
+                    aligned = frozen_mod.alignment_for(root, c, snap, frozen=frozen) if is_frozen else None
+                    publish(c, snap, shard_dir, state_dir, con, log, alignment=aligned)
+                    if is_frozen:
+                        db.set_control(con, CONTROL_KEY,
+                                       json.dumps({**(served(con) or {}), "aligned_ref": ref}))
+                    out["published"].append(c.name)
+            if not mine:
+                # not published now: what is served is not this snapshot, and
+                # announcing its keys would be announcing what is not served
+                # (04 §4.2). The next beat asks again
+                continue
         if is_frozen and not (served(con) or {}).get("torrents"):
             continue                       # frozen with nothing aligned: nothing to announce (04 §4.2)
         if seeds and session is not None and port:

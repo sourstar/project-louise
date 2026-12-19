@@ -853,16 +853,13 @@ def loop(stop, *, beat_s: float = BEAT_S, log: Callable[[str], None] = print,
         try:
             collections = [c for c in collections_mod.load_all() if getattr(c, "codex", None) is not None]
             # an annotations collection is fetched like any (02 §2.10)
-            collections += collections_mod.load_annotations()
-            live = {c.name for c in collections}
-            for stale in [n for n in cons if n not in live]:
-                try:
-                    cons.pop(stale).close()
-                except Exception:   # noqa: BLE001
-                    cons.pop(stale, None)
-            for c in collections:
-                if c.name not in cons:
-                    cons[c.name] = db.connect(c)
+            annotations = collections_mod.load_annotations()
+            collections += annotations
+            # A CONNECTION IS TO A FILE, and one collection whose folder is not
+            # there never ends the beat of the others (`db.keep_open`). A
+            # collection the main loop runs has its manifest made there, never
+            # here; an annotations collection's, here as it always was
+            collections = db.keep_open(cons, collections, makes={a.name for a in annotations})
             if node_con is None:
                 node_con = node_state.connect()
             beat(collections, cons, node_con, worker_state=node_state.worker_state(node_con),

@@ -415,6 +415,7 @@ def test_the_worker_holding_her_writer_is_waited_for_a_bounded_time(tmp_path, mo
     from app.hold import lock as lock_mod
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "louise"))
     root = tmp_path / "collections"
+    (root / "wd").mkdir(parents=True)                # its maker made its folder: a lock makes none
     held = lock_mod.take(lock_mod.state_dir(root, "wd"), "wd", "the node (worker)")
     try:
         t0 = time.monotonic()
@@ -423,6 +424,7 @@ def test_the_worker_holding_her_writer_is_waited_for_a_bounded_time(tmp_path, mo
         assert "wd" in node_state.paused_collections()
     finally:
         held.release()
+    (root / "x").mkdir()
     other = lock_mod.take(lock_mod.state_dir(root, "x"), "x", "louise hold records build")
     try:
         t0 = time.monotonic()

@@ -1695,6 +1695,181 @@ here. The class — a runner that writes a collection's folder and names
 nothing that excludes a verb — is stage 6's first item: a column of
 `app/stages.toml` for the 37 runners, held to the code.
 
+### Stage 6a — what keeps a verb clear of a runner (§5.6), on `layout`
+
+Stage 6's first item, taken before the loop itself because it needs no
+change to what runs when: 07 §7.7 gives a collection ONE writer, a verb (a
+rename, a forget, a carry) holds the collection's write lock — and the lock
+means something only for a writer that asks it. Read against the 37 threads
+the worker starts, about ten wrote a collection's folder and asked nothing.
+
+**1. The column.** Every runner of `app/stages.toml` says `writes` (what it
+writes under a collection's folder, or "nothing …") and `clear` (what keeps
+a verb clear of it, as "kind module:function"):
+
+| Kind | What it means | Runners |
+|---|---|---|
+| holder | it holds the lock for as long as the node runs the collection | the main loop |
+| joined | a collection's own thread, started under that holding and waited for before the lock is given back | pipeline, embed, scan, acquire, archive |
+| unit | each unit registers, THEN asks whether the node holds the collection; not held, it opens nothing | index maintainer, publisher, model pass, settling of runs, the two fetches asked again |
+| working | registered, so a retirement waits for it; its own switch says whether it goes on | sources, peer intake, a question's fetch, a bundle export |
+| writing | under the node's lock where the node runs the collection, else under the write lock taken for the time of the work | the seeder (stats publisher), deposits, an annotations update, a fetch from a peer, the claim index |
+| lock | it takes the write lock itself | the shelf's mover |
+| child | the work is a child process, the command, which takes its locks as the command line does | queued commands, scheduled checks, the update by cadence |
+| maker | it makes a collection that was not there | a creation, an annotations creation |
+| follows | the connections it keeps across cycles are to the FILE each opened | the main loop, the stats publisher, the resident keeper, the peer intake |
+| none | it writes nothing under a collection's folder | 13: the watches, the card's record, the stop's two threads, … |
+| open | debt: nothing keeps a verb clear of it | **0** |
+
+**2. Held to the code** (`tests/test_stage_rules.py`): a row names a kind the table knows; the function a row names makes
+the call its kind stands for (`at_work.unit`, `lock_mod.take`, a `Popen`, a
+`.join(` on the table the thread is kept in …) AND is reached from what the
+row runs; a row that names nothing to write under reaches no opening of a
+manifest and no lock; the `open` count only goes down. "Reached" is
+`tools/stages.py reach`, a call graph read with `ast`: it follows a call by
+a plain name, through an imported module's name and through `self`, a
+module's function named without being called, and a function handed to a
+call by its name; it does not follow a table of functions or a callback
+handed in from elsewhere (the model pass's door is said to be "handed", and
+the test asks that the runner calls what it was given). Three wrong rows
+were tried, and each fails: a writer said to write nothing, a door of
+another kind, a thread said to be kept in another table.
+
+**3. The net** (`tests/conftest.py`, `nothing_is_left_under_a_name_taken_away`).
+A reading follows only the calls it can see; the net looks at the disk.
+Every test that forgets or renames a collection is asked at its end whether
+`<root>/<name>/` is there again with no Codex in it — what a writer leaves
+when it writes behind the verb. A folder a maker made again is not one.
+`LOUISE_HUSK_NET=0` switches it off, `LOUISE_HUSK_COLLECT` makes it a
+measuring run. On the 691 tests of the forgets, renames, re-creations, steps
+and deposits: nothing left.
+
+**4. What it found on `main`**, fixed from `main` on
+`only-a-maker-makes-the-folder` and merged here, waiting for the operator's
+word like every branch since 2026-12-18:
+
+- *Only a maker makes a collection's folder.* A connection, a lock, the
+  update's marker and the keeper's memory record each made the folder
+  again where it had gone (`db.FolderGone`, `lock.Gone`): the husk the net
+  looks for, by four doors.
+- *The unjoined writers ask.* The index maintainer, the publisher, the
+  settling of runs and the two fetches asked again take a unit; the jobs,
+  the claim index and the seeder's served tree go through `writing`; a
+  retirement takes the name out first, then waits for what is registered,
+  then lets the lock go; a forget run by the worker keeps the lock until
+  the folder is gone.
+- *A kept connection is to the file it opened.* The main loop, the stats
+  publisher, the resident keeper, the peer intake and the seeder's
+  annotations table kept one per collection NAME for the life of the
+  process: a manifest replaced while its collection was paused was read
+  and written through the file that left. `db.stale` (POSIX file identity
+  of an open file) and `db.keep_open`; a thread beside the main loop no
+  longer makes a manifest, which is the defect of 2026-10-13 and
+  2026-12-04 by another door.
+- *The start.* It opened every collection in one statement, so one folder
+  gone stopped the node, and it asked nobody who held a collection, as the
+  add path does.
+
+**5. What is not closed, said.**
+
+- A unit longer than the retirement's 60 s bound (an index build, a
+  publish of a large snapshot) runs on after the lock goes; the worker says
+  it by name. The bound is 07 §7.7's; making the unit smaller is the
+  stage's, not a wait without end.
+- The update keeper writes its child's memory record while the child holds
+  the collection, and the note of its end right after: beside the lock, by
+  the pass's own supervisor; neither makes the folder.
+- A line in a collection's log (`db.log_event`) is written by every runner
+  and is not counted as a write of the folder.
+- The table is the worker's threads. The web process and a command are
+  readers or verbs, and a verb's own exclusion is stage 4's.
+
+### Stage 6b — the manifest's named queries (§5.7), on `layout`
+
+§5.7 asked for every selection and count over the manifest in one place,
+plan-checked and timed in one test. What is built is the table and the
+test, over the statements WHERE THEY ARE; no statement moved and none
+changed here.
+
+**1. The table**, `app/manifest_queries.toml`: one row for every
+module-level name in app/ bound to SQL on `documents` — 61 statements in 21
+modules. A row says what `runs` it (a round of the worker, a pass somebody
+starts, a page, or nothing) and what its `cost` follows:
+
+| Runs it | the work | its window | the documents in error | the corpus |
+|---|---|---|---|---|
+| a round | 8 | 8 | **11** | 0 |
+| a pass | 13 | 5 | 2 | 5 |
+| a page | 6 | — | 0 | **1** |
+| nothing (kept as the record) | — | — | — | 2 |
+
+**2. The test is a cost test that cannot flake on load**
+(`tests/test_manifest_queries.py`, 132 tests; `tools/sql_cost.py`). Timing
+needs a real manifest and a quiet machine. Counting does not: SQLite's
+progress handler counts the instructions a statement ran, the same number
+whatever else the machine does. Each statement is run, filled as the code
+fills it, on eight manifests with the real schema that differ in ONE thing
+— four times the documents done, four times the documents in error, a
+backlog waiting for embedding — each with nothing waiting and with three
+documents waiting behind everything else. A count that more than doubles
+names what the cost follows; the test fails on a row whose count says
+otherwise, in either direction, so the table stays the record of what is
+true. Beside it, per row: no TEMP B-TREE, no LIST SUBQUERY and no walk of
+the documents unless the row allows the word and says why; a list of keys
+is planned at the size the code sends (never under 50: pitfall 20 of
+scheduling.md); a round's statement never follows the corpus or the
+backlog; what the table says nothing runs is named by no code.
+
+The standard alternatives, written in the tool: `sqlite3_stmt_status` is
+the exact counter and names a full scan outright (apsw, a dependency, for
+one number); `EXPLAIN QUERY PLAN` is what the 37 older tests read and is
+read here too; `.scanstats` needs another build of SQLite.
+
+**3. What the first run found.**
+
+- *One statement did not cost what its comment said.* The embed
+  selection's lookup of the documents inside a local archive's range
+  (`worker._RESIDUAL_SQL`), written "by primary key … never a walk", read
+  every document waiting for embedding for each 500 keys: pitfall 20's
+  sibling, left when the pitfall was fixed for the text lookup. `louise dev
+  reindex` had the same shape. Fixed from `main` on
+  `key-lists-keep-their-key` (a unary plus on the scope's columns; here, on
+  a million waiting documents, 171.8 ms → 2.2 ms per 500 keys) and merged
+  here; waiting for the operator's word like the others. Not measured on
+  the node: whether any collection holds such residuals now.
+- *Eleven of a round's statements follow the documents in error.* The
+  scope index has no column for `error` or `retries`, so the documents in
+  error or out of retries at a stage are walked — about ten instructions
+  each — before fresh work is reached, every round. Pinned as a debt that
+  only goes down. Whether it costs anything today is the node's to say (the
+  harness below times them); ending it is an index, which is a schema
+  change, or a cursor, which is what runs when: neither is made here.
+- *One page follows the corpus*: the stats page's languages
+  (`api._LANGS_SQL`), a grouped count of every document in scope. Pinned.
+- *The node's harness kept its list by hand*, and the list lacked most of
+  what a round runs — the residuals lookup among them. `python -m
+  tools.sched_report --queries` now adds every `round` row of the table it
+  does not already time (24 read; a statement that writes is never run
+  from a report), at the node's versions, admitting the plan words a row
+  allows.
+
+**4. What is not closed, said.**
+
+- 211 statements on `documents` are written inside functions, in 61
+  modules (`hold.carry` 30, `discovery` 20, `worker` 17): no row, no cost
+  test. Pinned; each is named and given a row as it is touched.
+- §5.7's own test — the modules outside the store that run SQL on
+  `documents` — is pinned at 61 and has not gone down: the named
+  statements stay in the modules that run them. Moving them into the store
+  is the mover's work (stage 6c), not a rewrite.
+- The count says what a cost FOLLOWS, never how long it takes on forty
+  million rows; and the family has no `sqlite_stat1`, as the node's
+  manifests have none (pitfall 20) — a manifest somebody ran ANALYZE on is
+  planned otherwise.
+- A statement that finds its row early in a walk counts the same on every
+  manifest: the plan check for a walk of the documents is what catches it,
+  and the family carries the browse index the worker builds at its start.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

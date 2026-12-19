@@ -245,6 +245,58 @@ def test_a_copy_in_quarantine_or_not_wanting_it_is_not_served(node, monkeypatch)
     assert seeder.served(con) is None
 
 
+def test_the_served_tree_is_written_through_the_collection_s_door(node, monkeypatch):  # noqa: F811
+    """2026-12-19: the seeder wrote `state/share/`, its .torrent files and the
+    served record from the stats publisher's thread and asked nobody — a
+    publish beside a `hold` command holding the collection (07 §7.7), and a
+    served tree made again behind a forget. While another writer holds the
+    collection nothing is written and nothing announced (what is served is
+    not this snapshot, 04 §4.2), said once; the next beat asks again. Under
+    the node's own holding it goes on, registered for the retirement."""
+    from app import at_work
+    from app.hold import lock as lock_mod
+    c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
+    con = db.connect(c)
+    monkeypatch.setattr(seeder, "_deferred", set())
+    said: list[str] = []
+    share = lock_mod.state_dir(node, c.name) / seeder.SHARE_DIR
+
+    class Session:
+        pass
+    monkeypatch.setattr(seeder, "announce", lambda session, keys, port, now=None: len(keys))
+    monkeypatch.setattr(seeder, "publish_pointer", lambda *a, **k: False)
+    monkeypatch.setattr(seeder, "swarm_port", lambda session, configured: None)
+    with lock_mod.take(lock_mod.state_dir(node, c.name), c.name, "hold collection carry"):
+        for _ in range(2):
+            got = seeder.sync([c], {c.name: con}, con, "running", session=Session(), port=30042, log=said.append)
+            assert got["published"] == [] and got["announced"] == 0
+        assert seeder.served(con) is None and not share.exists(), "nothing written beside the command"
+    assert sum("is not written now" in m for m in said) == 1, said
+    # the command let go: published under the write lock taken for the write, and given back
+    got = seeder.sync([c], {c.name: con}, con, "running", session=Session(), port=30042, log=said.append)
+    assert got["published"] == [c.name] and got["announced"] > 0 and share.is_dir()
+    assert lock_mod.holder(lock_mod.state_dir(node, c.name)) is None and at_work.at(c.name) == []
+    # ...and where the node runs the collection, under the node's holding: no lock of its own
+    monkeypatch.setattr(at_work, "held", lambda name: name == c.name)
+    seen: list[list[str]] = []
+    real_publish = seeder.publish
+    monkeypatch.setattr(seeder, "publish", lambda *a, **k: (seen.append(at_work.at(c.name)),
+                                                            real_publish(*a, **k))[1])
+    con.execute("DELETE FROM control WHERE key = ?", (seeder.CONTROL_KEY,))
+    with lock_mod.take(lock_mod.state_dir(node, c.name), c.name, lock_mod.WORKER):    # the node's own
+        assert seeder.sync([c], {c.name: con}, con, "running")["published"] == [c.name]
+    assert seen == [["its served tree (the seeder)"]], "registered: its retirement waits for it"
+    # a folder that is gone: not written, and not made again
+    import shutil
+    monkeypatch.setattr(at_work, "held", lambda name: False)
+    con.execute("DELETE FROM control WHERE key = ?", (seeder.CONTROL_KEY,))
+    shutil.rmtree(node / c.name)
+    monkeypatch.setattr(seeder, "current_snapshot", lambda shard_dir: snap)    # read before the forget
+    assert seeder.sync([c], {c.name: con}, con, "running", log=said.append)["published"] == []
+    assert not (node / c.name).exists(), "no folder made by the seeder"
+    con.close()
+
+
 def test_a_never_share_codex_is_refused(node, monkeypatch, capsys):  # noqa: F811
     """(`--slices`/`--kinds` narrow serving since 2026-10-07: the narrowing test.)"""
     a_shared_collection(node, monkeypatch)

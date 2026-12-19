@@ -403,3 +403,48 @@ def test_a_paused_collection_with_no_manifest_is_not_opened_until_resumed(isolat
         "SELECT message FROM events WHERE stage='worker'").fetchall()
     assert sum("not opened: paused, and no manifest yet" in e["message"] for e in events) == 1, \
         "said once, not every round"
+
+
+def test_a_manifest_replaced_under_the_name_is_opened_again(isolated_config, config_dir,
+                                                            quiet_discover, monkeypatch):
+    """2026-12-19: the same collection by its id, its manifest replaced while
+    it was paused (a carry, a swap, a remake). The loop kept its connection
+    by name for the life of the process, so it read and logged into the file
+    that left. It leaves and joins again, its handles closed first — and one
+    this node RUNS is retired first, so its lock is given back and taken
+    again on what is there, and its own holding is not read as another
+    writer's by the add."""
+    import sqlite3
+    from pathlib import Path
+    monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
+    _without_the_default(config_dir)
+    _write_toml(config_dir, "a")
+    start = collections_mod.load_all()
+    cons = {c.name: db.connect(c) for c in start}
+    old_con = cons["a"]
+    last_discover = {c.name: 0.0 for c in start}
+
+    same = worker._sync_collections(start, cons, last_discover)
+    assert cons["a"] is old_con and quiet_discover == [], "the same file: nothing leaves"
+
+    manifest = Path(start[0].manifest_path)
+    carried = manifest.with_name("carried.sqlite")
+    sqlite3.connect(carried).close()
+    carried.replace(manifest)                       # as a carry puts its copy in place
+    retired: list[str] = []
+    monkeypatch.setattr(worker, "retire_collection", lambda name, *a, **k: retired.append(name))
+    result = worker._sync_collections(same, cons, last_discover)
+    assert [c.name for c in result] == ["a"]
+    assert cons["a"] is not old_con and not db.stale(cons["a"], result[0])
+    with pytest.raises(Exception):
+        old_con.execute("SELECT 1")
+    assert ("a", "added") in quiet_discover
+    assert retired == [], "not run by this node: nothing to retire"
+
+    # ...and one this node runs: retired (its threads, its lock) before its handles close
+    held_con = cons["a"]
+    sqlite3.connect(carried).close()
+    carried.replace(manifest)
+    monkeypatch.setitem(worker._locks, "a", object())
+    worker._sync_collections(result, cons, last_discover)
+    assert retired == ["a"] and cons["a"] is not held_con

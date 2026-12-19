@@ -3035,7 +3035,16 @@ def cmd_collection_forget(a) -> int:
             raise CodexError("--yes is required when stdin is not a terminal (07 §7.7)")
     if a.here or a.dry_run:
         if not a.dry_run:
-            _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
+            from app.hold import lock as lock_mod
+            try:
+                _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
+            except lock_mod.Gone:
+                # NO FOLDER, so no lock to take (a lock makes none) and nothing
+                # under it to keep another writer from: a forget cut short is
+                # finished on what is left outside the folder, and one already
+                # done answers "gone" — exit 0, as before the lock stopped
+                # making the folder again
+                pass
         out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run,
                                 with_corpus=bool(getattr(a, "with_corpus", False)))
     else:
@@ -4062,6 +4071,18 @@ def cmd_dev_wikidata_regroup(a) -> int:
     return 0
 
 
+#: `dev reindex`'s two statements, by primary key, `_REINDEX_PART` uids each.
+#: The plus keeps the scope's index out of selection (scheduling.md, pitfall
+#: 20): without it, from about 50 uids up, each statement read every document
+#: in scope and extracted — the corpus — and the second did it under the
+#: manifest's write lock: 407,680 instructions for 900 uids of 42,000
+#: documents, 14,420 with it, the rows the same (2026-12-19).
+_REINDEX_PART = 900
+_REINDEX_ELIGIBLE = "SELECT COUNT(*) FROM documents WHERE uid IN ({marks}) AND +in_scope=1 AND +rdf_done=1"
+_REINDEX_QUEUE = ("UPDATE documents SET fts_done=0, updated_at=? WHERE uid IN ({marks}) "
+                  "AND +in_scope=1 AND +rdf_done=1")
+
+
 def cmd_dev_reindex(a) -> int:
     """`louise dev reindex <collection> --ids FILE [--yes]`: the documents
     FILE lists (one uid a line) queued for the text-index stage again —
@@ -4084,22 +4105,20 @@ def cmd_dev_reindex(a) -> int:
     con = db.connect(coll)
     try:
         eligible = 0
-        for i in range(0, len(uids), 900):
-            part = uids[i:i + 900]
-            eligible += con.execute(
-                f"SELECT COUNT(*) FROM documents WHERE uid IN ({','.join('?' * len(part))}) "
-                f"AND in_scope=1 AND rdf_done=1", part).fetchone()[0]
+        for i in range(0, len(uids), _REINDEX_PART):
+            part = uids[i:i + _REINDEX_PART]
+            eligible += con.execute(_REINDEX_ELIGIBLE.format(marks=",".join("?" * len(part))),
+                                    part).fetchone()[0]
         if not a.yes:
             print(f"[reindex] would queue {eligible} of {len(uids)} listed document(s) of {name} for the "
                   f"text-index stage (fts_done = 0; embedding untouched) — --yes", file=sys.stderr)
             return 0
         con.execute("BEGIN IMMEDIATE")
         queued = 0
-        for i in range(0, len(uids), 900):
-            part = uids[i:i + 900]
-            queued += con.execute(
-                f"UPDATE documents SET fts_done=0, updated_at=? WHERE uid IN ({','.join('?' * len(part))}) "
-                f"AND in_scope=1 AND rdf_done=1", [int(time.time()), *part]).rowcount
+        for i in range(0, len(uids), _REINDEX_PART):
+            part = uids[i:i + _REINDEX_PART]
+            queued += con.execute(_REINDEX_QUEUE.format(marks=",".join("?" * len(part))),
+                                  [int(time.time()), *part]).rowcount
         con.execute("COMMIT")
     finally:
         con.close()

@@ -54,6 +54,18 @@ def read_at(p) -> dict[str, Any] | None:
 
 
 def write(root, name: str, doc: dict[str, Any]) -> None:
+    """The marker of collection `name`, INTO its folder and never making it
+    (2026-12-19): the writer below makes its parents, so a marker written
+    after a forget — the keeper's note of a pass that ended, a pass's own
+    step — left `<root>/<name>/state/update.json` under a name no longer
+    held, which the next collection made under that name read as its own
+    step reached. FileNotFoundError where the folder is gone."""
+    folder = Path(root) / name
+    try:
+        path(root, name).parent.mkdir(exist_ok=True)   # one level: never the folder itself
+    except FileNotFoundError:
+        raise FileNotFoundError(f"{name}: its folder {folder} is not there — forgotten or renamed; "
+                                f"no update marker is written") from None
     write_at(path(root, name), doc)
 
 
