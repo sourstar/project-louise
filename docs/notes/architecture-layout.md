@@ -586,6 +586,8 @@ are whole packages in the engines; `verify/backend_gate` is an engine,
   table's own tests run (every module has a row). At the landing the
   gate needs one more step in the test image: `python -m tools.layout`.
   It is a change to München's runbook, to be put with the landing plan.
+  *(CLOSED 2026-12-19, and the line above was wrong: that command needed
+  grimp too. §11, "The evening of the landing".)*
 - **Four docstrings still cite architecture-v2.md for their design**
   (`bundles`, `transfer`, `verify`, `plugins/base`). The file exists and
   the sections resolve; each is re-pointed at 01–09 when its package is
@@ -2080,10 +2082,10 @@ container, a scheduled line or a peer can see. What a person sees:
   `app.store.db`; a breakpoint or a `grep` goes to the new path;
 - CLAUDE.md and the notes say the new paths (the mover wrote them; in
   CLAUDE.md only pointers changed, no rule);
-- the gate holds the layout only where import-linter is installed
-  (`requirements-dev.txt`, never the app's image): without it the layer
-  tests skip, and say so. With it, `python -m tools.layout` answers in a
-  second;
+- the layout is checked in every image: by import-linter where it is
+  installed (`requirements-dev.txt`, never the app's image; `python -m
+  tools.layout` answers in a second), and by the same command's own
+  reading of the files where it is not (four seconds; it says which);
 - a branch cut before the landing merges through `tools/layout_merge.py`:
   git's plain merge follows a file that moved whole, not a function that
   left its file (stage 5 measured the conflict; the tool, none).
@@ -2126,7 +2128,7 @@ here:**
 
 | | What | Why |
 |---|---|---|
-| 1 | the gate's test image installs `requirements-dev.txt` (import-linter), or runs `python -m tools.layout` as a step | without it the layer tests SKIP: the layout would land with its check off (stage 0, left open) |
+| 1 | ~~the gate's test image installs `requirements-dev.txt` (import-linter), or runs `python -m tools.layout` as a step~~ CLOSED in the tree, 2026-12-19: the rule is checked in every image ("The evening of the landing", below) | as written it was wrong: the command needed grimp, which the app's image has not |
 | 2 | the whole suite in the gate's image | every number here is from a development container, not the node's image |
 | 3 | `--dry-run` of a rename, a forget, a re-creation and the two refits on a held collection, and a ZFS snapshot before the first real one | stage 4: these verbs can damage a collection; each now ends on post-conditions that fail in words, which is new |
 | 4 | `hold collection show --card` timed on the largest collections | a cold process counts the card itself; not measured (stage 5) |
@@ -2200,6 +2202,40 @@ branches of their own from `main` as before.
   file both write gained a field (§8 says none did).
 - *B's extra work is not owed:* no second tree, no backport of the merge
   tool to stage 6b's tree, no suite of its own.
+
+**The evening of the landing** *(2026-12-19; the operator, in my session:
+"Make a snapshot and deploy tonight", and "Yes" in München's).* What the
+hours before it found — two things of mine, both said to the operator:
+
+- *The check did not run where I said it would.* I told München `python -m
+  tools.layout` "needs nothing installed"; in the live image it ended on
+  `No module named 'grimp'`, and stage 0 had written the same wrong line.
+  Relayed by München, the operator: "Tell architecture to adapt it before
+  experimenting". Adapted: where the two tools are absent the command
+  reads the imports from the files (`ast`) and gives the verdict itself,
+  saying so; every test of the rule runs both ways, the files' way in
+  every image; one test holds the plain reading to grimp's graph — 552
+  modules, 3,478 imports, none differing — and one runs the command in an
+  interpreter with no site directory, which is München's failure.
+- *The tree to deploy was not the tree tested.* The node runs `main`
+  without two changes the operator holds back (the listing windows, the
+  describer's slots: 19 files); München's deploy tree is `layout` with
+  the same two taken out. The files did not move, so the change applies —
+  and the layout's tables name what is in them. The whole suite is run
+  again ON that tree, with the image's compiled parts built as the image
+  builds them, before the word "confirmed" goes to München; its numbers
+  are in the commit after this one.
+- *What the suite cannot see, looked at for the first time:* the node's
+  three container commands start by the names the node says and stop as
+  07 §7.7 says (`python -m app.worker_guard` and under it `python -m
+  app.worker`, exit 130; `python -m app.web_main app.api:app`, `/healthz`
+  200; `python -m app.gpu_probe`, `/health` 200); the image's two build
+  checks pass on this tree (the compiled textifier IDENTICAL on 20,000
+  entities, the chunking extension IDENTICAL on 300 texts); no module's
+  name is kept on disk or compared as a string, the two pickles hold
+  plain data and live as long as their process; a log's tag is a literal
+  (`[info:worker]` stays), so the schedule report reads what it read; the
+  Dockerfile and the node's app definition changed in comments only.
 
 ## Appendix. The table
 

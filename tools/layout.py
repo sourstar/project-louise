@@ -27,6 +27,22 @@ says `hold` and `hold.codex`; `rows` writes the names out.
 A DEVELOPMENT TOOL: import-linter is in requirements-dev.txt (the test
 image), never in the app's image, and nothing under app/ imports this.
 
+WHERE THE TWO ARE NOT INSTALLED — the app's own image, a deploy tree checked
+before its test image exists — THE RULE IS STILL CHECKED, and the command
+says by what. The imports are read from the files with `ast` (`plain_graph`:
+every `import` and `from … import`, inside functions too, resolved as grimp
+resolves them), and what breaks the rule is this module's own comparison of
+each import's two layers (`breaking_today`), held against the debt both
+ways. It is the same verdict, not a weaker one: with every module in a row,
+a chain from a lower layer to a higher one has a direct upward import in
+it, and the `forbidden` contracts are asked of direct imports only. A test
+holds the plain reading to grimp's graph, module for module, wherever grimp
+is (tests/test_layout.py). The standard tool stays the check where it is
+installed: its report names the line of each import, and ours does not.
+München, 2026-12-19: `python -m tools.layout` on a deploy tree, in the live
+image, ended on `No module named 'grimp'` after being told it needed
+nothing installed.
+
     python -m tools.layout            the check; exit 0 when the layout holds
     python -m tools.layout --upward   today's upward and sideways imports,
                                       as the [debt] block of the table
@@ -35,6 +51,7 @@ image), never in the app's image, and nothing under app/ imports this.
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import io
 import sys
@@ -176,8 +193,72 @@ def rows(layout: Layout, names: Iterable[str], package: str = "app") -> dict[str
     return {k: sorted(v) for k, v in out.items()}
 
 
-# ── the imports (grimp) ────────────────────────────────────────────────────
-def graph_of(package: str = "app") -> Any:
+# ── the imports (grimp; the files themselves where it is not installed) ────
+def installed(name: str) -> bool:
+    """Whether `name` imports here: asked by importing it, so that a name
+    hidden from this process is absent as an uninstalled one is."""
+    try:
+        __import__(name)
+    except ImportError:
+        return False
+    return True
+
+
+class PlainGraph:
+    """The three things this module asks of grimp's graph — the modules, what
+    one imports directly, what imports it directly — read from the files."""
+
+    def __init__(self, imports: dict[str, set[str]]) -> None:
+        self.modules = frozenset(imports)
+        self._imports = imports
+        self._importers: dict[str, set[str]] = {m: set() for m in imports}
+        for module, found in imports.items():
+            for other in found:
+                self._importers[other].add(module)
+
+    def find_modules_directly_imported_by(self, module: str) -> set[str]:
+        return set(self._imports[module])
+
+    def find_modules_that_directly_import(self, module: str) -> set[str]:
+        return set(self._importers[module])
+
+
+def plain_graph(package_dir: Path = ROOT / "app") -> PlainGraph:
+    """The package's own imports, by `ast`: every `import` and `from … import`
+    of a file, wherever it stands in it. `from a import b` is an import of
+    `a.b` where that is a module, of `a` otherwise; what is outside the
+    package is left out. grimp's rules, and a test holds the two equal."""
+    package = package_dir.name
+    paths = {package: package_dir / "__init__.py"}
+    for name in modules(package_dir):
+        at = package_dir.joinpath(*name.split("."))
+        paths[f"{package}.{name}"] = at / "__init__.py" if at.is_dir() else at.with_suffix(".py")
+    imports: dict[str, set[str]] = {}
+    for module, path in paths.items():
+        found: set[str] = set()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    above = module.split(".")
+                    if path.name != "__init__.py":
+                        above = above[:-1]
+                    above = above[:len(above) - (node.level - 1)]
+                    base = ".".join(above + ([node.module] if node.module else []))
+                for alias in node.names:
+                    inside = f"{base}.{alias.name}"
+                    found.add(inside if inside in paths else base)
+        imports[module] = {m for m in found if m in paths}       # itself too, where it names itself: as grimp
+    return PlainGraph(imports)
+
+
+def graph_of(package: str = "app", package_dir: Path | None = None) -> Any:
+    """grimp's graph where grimp is installed, the plain reading where not."""
+    if not installed("grimp"):
+        return plain_graph(package_dir if package_dir is not None else ROOT / package)
     import grimp
     return grimp.build_graph(package, cache_dir=None)
 
@@ -291,13 +372,39 @@ def check(layout: Layout, package_dir: Path = ROOT / "app") -> list[str]:
     faults = table_faults(layout, names)
     if faults:
         return faults                  # a contract cannot be written from a wrong table
-    graph = graph_of(package)
+    graph = graph_of(package, package_dir)
     faults = init_faults(layout, graph, package)
     up, side = breaking_today(layout, graph, package)
     faults += [f"{a} -> {b} is listed as debt and does not break the rule" for a, b in
                sorted((set(layout.upward) - set(up)) | (set(layout.sideways) - set(side)))]
+    if not by_the_standard_tool():
+        return faults + unlisted(layout, up, side, package)
     kept, report = lint(config_text(layout, names, package))
     return faults if kept else faults + [report]
+
+
+def by_the_standard_tool() -> bool:
+    """Whether import-linter gives the verdict here (it needs grimp too)."""
+    return installed("grimp") and installed("importlinter")
+
+
+def unlisted(layout: Layout, up: Iterable[tuple[str, str]], side: Iterable[tuple[str, str]],
+             package: str = "app") -> list[str]:
+    """The imports that break the rule and are not today's debt: what the
+    contracts would name, said by this module where import-linter is not
+    installed."""
+    out = []
+    for a, b in sorted(set(up) - set(layout.upward)):
+        la, lb = layout.owner(a), layout.owner(b)
+        assert la is not None and lb is not None
+        out.append(f"{package}.{a} -> {package}.{b}: {la.name} is below {lb.name}, "
+                   "and the import is not listed as debt")
+    for a, b in sorted(set(side) - set(layout.sideways)):
+        la, lb = layout.owner(a), layout.owner(b)
+        assert la is not None and lb is not None
+        out.append(f"{package}.{a} -> {package}.{b}: {la.name} and {lb.name} stand beside each other, "
+                   "and the import is not listed as debt")
+    return out
 
 
 # ── the command ────────────────────────────────────────────────────────────
@@ -340,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(layout.upward)} upward and {len(layout.sideways)} sideways imports listed as debt")
     for fault in faults:
         print(fault, file=sys.stderr)
+    if not by_the_standard_tool():
+        print("checked by this module's own reading of the files: import-linter and grimp "
+              "are not installed here (requirements-dev.txt)")
     print("the layout holds" if not faults else "THE LAYOUT DOES NOT HOLD")
     return 0 if not faults else 1
 

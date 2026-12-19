@@ -17,11 +17,19 @@ A check that cannot fail has cost thirteen incidents (the note's §2): the
 second half runs the same code over a package made here, with each fault
 put in.
 
-import-linter is a development dependency (requirements-dev.txt): the
-tests that need it are skipped where it is not installed.
+THE RULE IS CHECKED WHERE THE TOOL IS NOT. import-linter is a development
+dependency (requirements-dev.txt), and the app's own image has neither it
+nor grimp: there `tools.layout` reads the imports from the files and gives
+the verdict itself (München, 2026-12-19: the command ended on `No module
+named 'grimp'` in the live image). Every test of the rule runs BOTH ways
+(`by`): by the standard tool, skipped where it is not installed, and by the
+files, with the two hidden from the process — which runs everywhere. One
+test holds the plain reading to grimp's graph, module for module.
 """
 import importlib.util
 import itertools
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -36,9 +44,26 @@ SIDEWAYS_TODAY = 15
 
 LAYERS = ["surfaces", "node", "share", "ask", "hold", "engines", "store", "format"]
 
+TOOLS = ("importlinter", "grimp")
+HAS_TOOLS = all(importlib.util.find_spec(m) for m in TOOLS)
 needs_tool = pytest.mark.skipif(
-    not all(importlib.util.find_spec(m) for m in ("importlinter", "grimp")),
-    reason="import-linter is a development dependency (requirements-dev.txt)")
+    not HAS_TOOLS, reason="import-linter is a development dependency (requirements-dev.txt)")
+
+
+@pytest.fixture(params=["import-linter", "the files"])
+def by(request, monkeypatch) -> str:
+    """Both ways the rule is checked: by the standard tool where it is
+    installed, and by `tools.layout`'s own reading of the files, as in an
+    image that has neither tool — made so here by hiding both from the
+    process, which is how an uninstalled package answers an import."""
+    if request.param == "import-linter":
+        if not HAS_TOOLS:
+            pytest.skip("import-linter is a development dependency (requirements-dev.txt)")
+    else:
+        for name in TOOLS:
+            monkeypatch.setitem(sys.modules, name, None)
+    assert L.by_the_standard_tool() == (request.param == "import-linter")
+    return request.param
 
 
 # ── the table, against the files ───────────────────────────────────────────
@@ -73,22 +98,65 @@ def test_the_debt_is_no_longer_than_it_was():
     assert len(layout.sideways) == SIDEWAYS_TODAY
 
 
-# ── the imports, by import-linter ──────────────────────────────────────────
-@needs_tool
-def test_imports_go_down():
+# ── the imports, by import-linter and by the files ─────────────────────────
+def test_imports_go_down(by):
     faults = L.check(L.load())
     assert faults == [], "\n".join(faults)
 
 
-@needs_tool
-def test_the_debt_is_exactly_the_imports_that_break_the_rule():
+def test_the_debt_is_exactly_the_imports_that_break_the_rule(by):
     layout = L.load()
-    up, side = L.breaking_today(layout, L.graph_of())
+    graph = L.graph_of()
+    assert isinstance(graph, L.PlainGraph) == (by == "the files")
+    up, side = L.breaking_today(layout, graph)
     assert sorted(layout.upward) == up
     assert sorted(layout.sideways) == side
 
 
+def _same_graph(plain: L.PlainGraph, theirs) -> list[str]:
+    """Where the plain reading and grimp's graph differ, in words."""
+    out = [f"{m}: a module to one of them only" for m in sorted(set(plain.modules) ^ set(theirs.modules))]
+    for m in sorted(set(plain.modules) & set(theirs.modules)):
+        for mine, others, what in (
+                (plain.find_modules_directly_imported_by(m), theirs.find_modules_directly_imported_by(m), "imports"),
+                (plain.find_modules_that_directly_import(m), theirs.find_modules_that_directly_import(m), "is imported by")):
+            if mine != set(others):
+                out.append(f"{m} {what} {sorted(mine ^ set(others))} to one of them only")
+    return out
+
+
 @needs_tool
+def test_the_plain_reading_of_the_imports_is_grimp_s_graph():
+    """What stands in for the standard tool is held to it: the same modules,
+    and for each one the same imports and the same importers — on app/ as it
+    is, every day the suite runs where grimp is installed."""
+    import grimp
+    plain = L.plain_graph()
+    assert len(plain.modules) > 500, "the walk found app/"
+    assert sum(len(plain.find_modules_directly_imported_by(m)) for m in plain.modules) > 3000
+    assert _same_graph(plain, grimp.build_graph("app", cache_dir=None)) == []
+
+
+def test_the_command_says_by_what_it_checked(by, capsys):
+    assert L.main([]) == 0
+    said = capsys.readouterr().out
+    assert said.rstrip().endswith("the layout holds")
+    assert ("own reading of the files" in said) == (by == "the files")
+
+
+def test_the_command_runs_in_an_interpreter_that_has_neither_tool():
+    """München, 2026-12-19: `python -m tools.layout` in the live image ended
+    on `ModuleNotFoundError: No module named 'grimp'`. `-S`: no site
+    directory, so nothing installed is there to import — the app's image as
+    far as this command goes."""
+    done = subprocess.run([sys.executable, "-S", "-m", "tools.layout"], cwd=L.ROOT,
+                          capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "own reading of the files" in done.stdout
+    assert done.stdout.rstrip().endswith("the layout holds")
+    assert f"{UPWARD_TODAY} upward and {SIDEWAYS_TODAY} sideways imports listed as debt" in done.stdout
+
+
 def test_the_contract_names_every_module_once():
     layout, names = L.load(), L.modules()
     given = list(itertools.chain.from_iterable(L.rows(layout, names).values()))
@@ -134,9 +202,11 @@ _n = itertools.count()
 
 
 @pytest.fixture
-def probe(tmp_path, monkeypatch):
+def probe(tmp_path, monkeypatch, by):
     """`make(files, upward, sideways, table)` -> the faults `check` finds in
-    a small package: FILES with `files` over them, under TABLE."""
+    a small package: FILES with `files` over them, under TABLE. Each fault
+    is put in twice: for the standard tool, and for the reading of the files
+    that stands in for it (`by`)."""
     monkeypatch.syspath_prepend(str(tmp_path))
 
     def make(files=None, upward="", sideways="", table=TABLE) -> list[str]:
@@ -151,35 +221,29 @@ def probe(tmp_path, monkeypatch):
     return make
 
 
-@needs_tool
 def test_probe_a_layout_that_holds(probe):
     assert probe() == []
 
 
-@needs_tool
 def test_probe_an_upward_import_inside_a_function_fails(probe):
     faults = probe({"low.py": "def f():\n    from . import top\n"})
     assert len(faults) == 1 and ".low -> " in faults[0] and ".top" in faults[0]
 
 
-@needs_tool
 def test_probe_an_upward_import_listed_as_debt_passes(probe):
     assert probe({"low.py": "def f():\n    from . import top\n"}, upward='"low -> top"') == []
 
 
-@needs_tool
 def test_probe_a_debt_whose_import_is_gone_fails(probe):
     faults = probe(upward='"low -> top"')
     assert faults and "low -> top" in "\n".join(faults)
 
 
-@needs_tool
 def test_probe_a_debt_that_no_longer_breaks_the_rule_fails(probe):
     faults = probe(upward='"top -> low"')          # a real import, and it goes down
     assert "top -> low is listed as debt and does not break the rule" in faults
 
 
-@needs_tool
 def test_probe_two_layers_beside_each_other(probe):
     for files in ({"left/a.py": "from .. import right\n"}, {"right.py": "from .left import a\n"}):
         faults = probe(files)
@@ -187,18 +251,44 @@ def test_probe_two_layers_beside_each_other(probe):
     assert probe({"left/a.py": "from .. import right\n"}, sideways='"left.a -> right"') == []
 
 
-@needs_tool
 def test_probe_a_module_of_a_split_package_is_in_its_own_layer(probe):
     faults = probe({"left/fmt.py": "from . import a\n", "left/a.py": ""})
     assert len(faults) == 1 and ".left.fmt -> " in faults[0]
 
 
-@needs_tool
 def test_probe_the_init_of_a_split_package_is_read(probe):
     faults = probe({"left/__init__.py": "from .. import top\n"})
     assert faults == ["left/__init__ (left) imports top (top)"]
     faults = probe({"low.py": "from . import left\n"})
     assert faults == ["low (low) imports left/__init__ (left)"]
+
+
+@needs_tool
+def test_probe_the_plain_reading_is_grimp_s_graph_on_every_form_of_import(tmp_path, monkeypatch):
+    """Each form an import takes, in one package: absolute and relative, a
+    name that is a module and one that is not, two dots, a star, an import
+    inside a function and under an `if`, a module that names itself."""
+    import grimp
+    root = tmp_path / "formsprobe"
+    files = {
+        "__init__.py": "",
+        "a.py": "import formsprobe.pkg.b\nfrom formsprobe import c\nfrom formsprobe.c import name\n",
+        "c.py": "name = 1\nfrom . import c\nimport os\n",
+        "pkg/__init__.py": "from .b import thing\nfrom . import d\n",
+        "pkg/b.py": "thing = 1\nfrom .. import a\nfrom ..c import *\ndef f():\n    from . import d\n",
+        "pkg/d.py": "import typing\nif typing.TYPE_CHECKING:\n    from formsprobe.pkg import b\n",
+        "pkg/deep/__init__.py": "",
+        "pkg/deep/e.py": "from ... import a\nfrom ..b import thing\nfrom .. import deep\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    plain = L.plain_graph(root)
+    assert plain.find_modules_directly_imported_by("formsprobe.pkg.deep.e") == {
+        "formsprobe.a", "formsprobe.pkg.b", "formsprobe.pkg.deep"}
+    assert plain.find_modules_directly_imported_by("formsprobe.c") == {"formsprobe.c"}
+    assert _same_graph(plain, grimp.build_graph("formsprobe", cache_dir=None)) == []
 
 
 def test_probe_a_module_with_no_row_and_a_row_with_no_module(tmp_path):

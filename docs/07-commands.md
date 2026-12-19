@@ -1827,7 +1827,11 @@ and the runbooks say, and no command changes.
 
 The check is import-linter's `layers` contract, generated from the table
 (`python -m tools.layout`, `tests/test_layout.py`). A new module with no
-row fails it, and so does a new import that points upward. The imports
+row fails it, and so does a new import that points upward. *Amended
+2026-12-19:* where import-linter is not installed — the app's own image —
+the same command reads the imports from the files and gives the same
+verdict itself, saying that it did, so the rule is checked in every image;
+a test holds that reading to the tool's own graph. The imports
 that break the rule — 142 upward, and 15 between `share` and `ask`; 144
 upward on the day it was written, 2026-12-18 — are listed in the table as
 a DEBT THAT ONLY SHRINKS: an entry whose import is gone must be deleted
