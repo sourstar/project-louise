@@ -18,6 +18,5 @@ returns it and the page that renders it. It was assembled by the page itself
 (app/web.py), which nothing but the HTTP app imports, so no command printed
 that part from the same code.
 
-Moved here whole by `python -m tools.layout_move card`, with everything it
-uses: the stages are app/status.py's, as before; the fetch, the archive, the
-queue, the pictures and the descriptions are read here."""
+The stages are app/status.py's, as before; the fetch, the archive, the queue,
+the pictures and the descriptions are read here."""

@@ -30,7 +30,9 @@ WHAT IS RE-POINTED. In the source, every use left behind: `name` becomes
 `<source>.name`, `setattr(<source>, "name", …)` and its kin, `from <source>
 import name`, the dotted string `"app.<source>.name"`, and the same words in
 comments and strings — the import of the target added beside the source's, or
-in its place where nothing else of the source is used.
+in its place where nothing else of the source is used. And the two spellings
+the tables and the structural tests give a function, in a `.py` or a `.toml`
+there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`).
 
 RE-RUNNABLE. Run on a tree where the move is done, it finds nothing to move.
 Run after a merge brought a moved definition back into the source (`main`
@@ -67,7 +69,7 @@ import tokenize
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 MOVES = Path(__file__).with_name("layout_moves.toml")
@@ -767,6 +769,23 @@ def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.P
     return "\n".join(lines)
 
 
+def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[str]) -> Callable[[str], str]:
+    """THE TABLES' TWO SPELLINGS of a function, re-pointed wherever they are
+    written — a string of a test, a row of a table under app/ — since they
+    can be nothing else: `app/web.py:name` (the file, as the structural tests
+    and the tables of the doors list a call site) and `app.web:name` (the
+    module, as the tables of files and references name a function to call).
+    What follows the name stays: `app/web.py:name: the call made there`."""
+    alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    by_path = re.compile(rf"(?<![\w./]){re.escape(row['source'])}:({alt})\b")
+    by_module = re.compile(rf"(?<![\w.]){re.escape(source)}:({alt})\b")
+
+    def put(text: str) -> str:
+        text = by_path.sub(lambda m: f"{row['target']}:{m.group(1)}", text)
+        return by_module.sub(lambda m: f"{target}:{m.group(1)}", text)
+    return put
+
+
 # ---- the check ------------------------------------------------------------------------------------
 
 def undefined(path: Path, text: str) -> list[str]:
@@ -819,19 +838,28 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         return out
     source, target = p.source.dotted(root), ".".join(p.target_path.resolve().relative_to(root.resolve())
                                                      .with_suffix("").parts)
-    texts: dict[Path, str] = {p.source.path: write_source(p, names)}
+    exact = exact_forms(row, source, target, names)
+    texts: dict[Path, str] = {p.source.path: exact(write_source(p, names))}
     if p.moved:
         texts[p.target_path], out["replaced"] = write_target(p)
     else:
         texts[p.target_path] = p.target_path.read_text(encoding="utf-8")
+    texts[p.target_path] = exact(texts[p.target_path])
     for f in files(root, also):
         if f.resolve() in (p.source.path.resolve(), p.target_path.resolve()):
             continue
         text = f.read_text(encoding="utf-8")
-        new = rewrite_other(f, text, source=source, target=target, names=names, root=root)
-        if new is not None and new != text:
+        new = exact(rewrite_other(f, text, source=source, target=target, names=names, root=root) or text)
+        if new != text:
             texts[f] = new
             out["rewritten"].append(f.relative_to(root).as_posix())
+    # a table under the same folders: its two exact spellings re-pointed, the rest named for a hand
+    for d in also:
+        for f in sorted((root / d).rglob("*.toml")):
+            text = f.read_text(encoding="utf-8")
+            if exact(text) != text:
+                texts[f] = exact(text)
+                out["rewritten"].append(f.relative_to(root).as_posix())
     changed = {f: text for f, text in texts.items()
                if not f.exists() or f.read_text(encoding="utf-8") != text}
     if not changed:
@@ -852,9 +880,14 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     bad: list[str] = []
     for f, text in changed.items():
         try:
-            compile(text, str(f), "exec", dont_inherit=True)
+            if f.suffix == ".toml":
+                tomllib.loads(text)
+            else:
+                compile(text, str(f), "exec", dont_inherit=True)
         except SyntaxError as e:
             bad.append(f"{f.relative_to(root)}: {e.msg} (line {e.lineno})")
+        except tomllib.TOMLDecodeError as e:
+            bad.append(f"{f.relative_to(root)}: {e}")
     if not bad:
         for f in (p.source.path, p.target_path):
             bad += [f"{f.relative_to(root)}: names {u}, bound nowhere in it" for u in undefined(f, texts[f])]

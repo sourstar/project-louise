@@ -222,6 +222,28 @@ def test_what_named_a_moved_name_through_the_source_since_is_re_pointed_by_a_run
     assert "nothing to move —" in _run(tree)["says"]
 
 
+def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_of_them(tree):
+    """`pkg/web.py:name` (a call site, as the doors' tables and the structural
+    tests list one) and `pkg.web:name` (a function to call, as the tables of
+    files and references name one): of a moved name they follow it, in a table
+    and in a test's list; of a name that stays, and a path alone, nothing."""
+    table = tree / "pkg" / "table.toml"
+    table.write_text('at = ["pkg/web.py:card", "pkg/web.py:page", "pkg/web.py:_helper: json.dumps(x)"]\n'
+                     'how = "pkg.web:card"\nfile = "pkg/web.py"\nwords = "what web.card says"\n')
+    listed = tree / "tests" / "test_listed.py"
+    listed.write_text('ASKED = {"pkg/web.py:card", "pkg/web.py:unrelated", "subpkg/web.py:card"}\n')
+    got = _run(tree)
+    assert table.read_text() == ('at = ["pkg/target.py:card", "pkg/web.py:page", "pkg/target.py:_helper: json.dumps(x)"]\n'
+                                 'how = "pkg.target:card"\nfile = "pkg/web.py"\nwords = "what web.card says"\n')
+    assert listed.read_text() == 'ASKED = {"pkg/target.py:card", "pkg/web.py:unrelated", "subpkg/web.py:card"}\n'
+    assert {"pkg/table.toml", "tests/test_listed.py"} <= set(got["rewritten"])
+    assert got["tables"] == ["pkg/table.toml: web.card"], "its words are a hand's: named"
+    # written since, by a merge: a run again re-points them
+    listed.write_text('ASKED = {"pkg/web.py:card"}\n')
+    again = _run(tree)
+    assert again["rewritten"] == ["tests/test_listed.py"] and "target.py:card" in listed.read_text()
+
+
 def test_a_dry_run_writes_nothing(tree):
     before = {p: p.read_text() for p in tree.rglob("*.py")}
     out = _run(tree, dry_run=True)
