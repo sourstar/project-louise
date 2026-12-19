@@ -717,8 +717,11 @@ def set_aside_run(name: str) -> Path | None:
 
 
 def _release_name(name: str) -> list[str]:
-    """The node's rows kept by `name` that `forget` ends: its pause and its
-    freeze. Never raises: a node whose state does not open has none to end."""
+    """The node's rows kept by `name` that `forget` ends: its pause, its
+    freeze and the publisher's record of its last pass (`publish:<name>`: a
+    collection made later under the name was never published, and `node
+    show` lists no pass of one that is gone). Never raises: a node whose
+    state does not open has none to end."""
     from app import node_state
     done = []
     try:
@@ -728,6 +731,8 @@ def _release_name(name: str) -> list[str]:
         if name in node_state.frozen_collections():
             node_state.set_frozen(name, False, by=f"forget {name}")
             done.append("freeze")
+        if node_state.drop_publisher_record(name):
+            done.append("publisher")
     except Exception:   # noqa: BLE001 — the removal is done; nothing kept to end
         pass
     return done

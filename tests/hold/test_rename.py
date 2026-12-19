@@ -276,6 +276,54 @@ def test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name(node):
     assert "old" not in node_state.paused_collections() and "old" not in node_state.frozen_collections()
 
 
+def _published(name: str, value: str = '{"snapshot": "2026-08", "bundled": 3}') -> None:
+    """The publisher's record of a pass, as the worker writes it (`publish:<name>`)."""
+    from contextlib import closing
+
+    from app import db
+    with closing(node_state.connect()) as c:
+        db.set_control(c, f"{node_state.PUBLISHED_KEY}{name}", value)
+
+
+def test_the_publisher_s_record_follows_the_rename(node):
+    """`publish:<name>` in node.sqlite is the publisher's last pass of the
+    collection, kept BY NAME; `dev pin-run` asks it by name to refuse a
+    collection this node published, and `node show` lists them. Left under
+    the old name, the renamed collection read as never published."""
+    from app import node_show
+    from app.hold import pin_run
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["publisher"] is True
+    assert pin_run._publisher_ran("new") == '{"snapshot": "2026-08", "bundled": 3}'
+    assert pin_run._publisher_ran("old") is None
+    assert node_state.publisher_record("old") is None
+    assert rn.rename(root, "new", "newer")["done"]["publisher"] is True
+    assert pin_run._publisher_ran("newer") and pin_run._publisher_ran("new") is None
+    from contextlib import closing
+    with closing(node_state.connect()) as c:
+        assert set(node_show._publish(c)) == {"newer"}
+
+
+def test_a_rename_of_a_collection_never_published_moves_no_record(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["publisher"] is False
+    assert node_state.publisher_record("new") is None
+
+
+def test_a_forget_ends_the_publisher_s_record_kept_by_its_name(node):
+    """A collection made later under the name was never published: until
+    now `dev pin-run` refused it on its predecessor's record, and `node
+    show` listed the pass of a collection that was gone."""
+    from app.hold import forget as forget_mod, pin_run
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    out = forget_mod.forget(root, "old")
+    assert out["released"] == ["publisher"]
+    assert pin_run._publisher_ran("old") is None
+
+
 def _paths(db):
     con = sqlite3.connect(db)
     try:

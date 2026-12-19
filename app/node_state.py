@@ -915,6 +915,52 @@ GATE_DURATIONS_KEY = "gate_durations"
 GATE_STALE_S = 6 * 3600.0
 
 
+# ---- the publisher's record of a collection, kept by its NAME -------------------------------
+
+#: `publish:<name>`: the summary of the publisher's last pass of a collection
+#: (app/worker.py writes it; `node show` lists them; `dev pin-run` reads it
+#: to refuse a collection this node published)
+PUBLISHED_KEY = "publish:"
+
+
+def publisher_record(name: str, con: sqlite3.Connection | None = None) -> str | None:
+    """The publisher's record under `name`, or None."""
+    def read(c):
+        return db.get_control(c, f"{PUBLISHED_KEY}{name}")
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
+
+
+def move_publisher_record(old: str, new: str) -> bool:
+    """A RENAME: the record is of the collection, under whatever name it has.
+    Left under the old name it said two wrong things — that a later
+    collection made under that name was published (`dev pin-run` refused
+    it), and that the renamed one never was (the pin then ran on a
+    published collection). Repeatable: once moved there is nothing under
+    the old name, and the new one's is kept."""
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            was = db.get_control(c, f"{PUBLISHED_KEY}{old}")
+            if was is not None:
+                db.set_control(c, f"{PUBLISHED_KEY}{new}", was)
+                c.execute("DELETE FROM control WHERE key=?", (f"{PUBLISHED_KEY}{old}",))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return was is not None
+
+
+def drop_publisher_record(name: str) -> bool:
+    """A FORGET: the record goes with the collection, as its pause and its
+    freeze do. Whether there was one."""
+    with closing(connect()) as c:
+        return c.execute("DELETE FROM control WHERE key=?", (f"{PUBLISHED_KEY}{name}",)).rowcount > 0
+
+
 def _json_control(c, key: str, default):
     import json
     raw = db.get_control(c, key, None)
