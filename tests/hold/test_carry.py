@@ -8,6 +8,7 @@ identical records, different spaces.
 """
 import json
 import os
+import shutil
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -2431,3 +2432,53 @@ def test_a_holder_also_takes_the_held_containers_its_snapshot_does_not_list(pair
     assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
                         "--shards-from", f"old:{snap.snapshot_id}"]) == 0
     assert "held figures container" in capsys.readouterr().err, "a rerun finds it in place, and says so"
+
+
+def test_the_successor_of_a_reader_reads_the_sister_index_it_read(pair, monkeypatch):
+    """gutenberg-nemo, 2026-12-17: remade through gutenberg-nemo.next, the
+    carry copied its own `index/` (a catalogue, no language group) and not
+    its placement — its text leg read an empty index while its marks said
+    "indexed". The successor of a reader reads what it read, where the
+    identities agree; where they do not, it holds a copy of the groups."""
+    from app import text_index
+    root, old, _new = pair
+    _seeded(root)
+    _vectors(root, old)
+    # `w` writes the shared index; `old` reads it (its own index: a catalogue)
+    (root / "w" / "state").mkdir(parents=True)
+    shutil.copy2(root / "old" / "state" / "manifest.sqlite", root / "w" / "state" / "manifest.sqlite")
+    group = root / "w" / "index" / "en"
+    group.mkdir(parents=True)
+    (group / "seg.store").write_bytes(b"the words")
+    (group / "meta.json").write_text("{}")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    (root / "old" / "index" / "_catalog" / "c.store").write_bytes(b"cat")
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    monkeypatch.setattr(carry, "_identities", lambda r, a, b: ("id1", "id1"))
+    out = carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert "reads w/index" in out["done"]["index"]
+    assert text_index.placement(root, "new") == {"dir": "w/index", "identity": "id1", "writer": "w"}
+    assert not (root / "new" / "index" / "en").exists(), "read where it lies, never copied"
+    assert (root / "new" / "index" / "_catalog" / "c.store").read_bytes() == b"cat"
+    assert text_index.base(root / "new" / "index") == root / "w" / "index"
+
+
+def test_the_successor_of_a_reader_whose_identity_differs_holds_a_copy_of_the_groups(pair, monkeypatch):
+    from app import text_index
+    root, old, _new = pair
+    _seeded(root)
+    _vectors(root, old)
+    group = root / "w" / "index" / "en"
+    group.mkdir(parents=True)
+    (group / "seg.store").write_bytes(b"the words")
+    (group / "meta.json").write_text("{}")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    monkeypatch.setattr(carry, "_identities", lambda r, a, b: ("id1", "id2"))
+    carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert text_index.placement(root, "new") is None
+    assert (root / "new" / "index" / "en" / "seg.store").read_bytes() == b"the words", \
+        "never an index without its groups under marks that say indexed"
+    assert os.stat(group / "seg.store").st_ino != os.stat(root / "new" / "index" / "en" / "seg.store").st_ino
