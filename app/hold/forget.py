@@ -660,7 +660,10 @@ def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         # this one still reads it — handed over, or said — and what is kept of
         # a forget by kind still holds what its marks say
         from . import change
-        with change.holding(Path(root), f"forget {name}", start=[name], end=[name] if kinds else []):
+        # ... and what named it from outside its folder is gone with it, or
+        # aside (app/collection_refs.toml: the rows that say `drop`, `aside`)
+        with change.holding(Path(root), f"forget {name}", start=[name], end=[name] if kinds else [],
+                            gone=[] if kinds else [name], word="forget"):
             return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
     finally:
         for lk in locks:
@@ -698,6 +701,13 @@ def _run_record(name: str) -> Path | None:
         if isinstance(held, dict) and held.get("case") == "F":
             return None
     return path
+
+
+def run_named(root: Path, name: str) -> list[str]:
+    """The run record a forget of `name` sets aside (`_run_record`), while it
+    is still there: the creation run's reader for app/collection_refs.toml."""
+    path = _run_record(name)
+    return [str(path)] if path is not None else []
 
 
 def set_aside_run(name: str) -> Path | None:

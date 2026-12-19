@@ -333,7 +333,9 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     # THE END OF A REMAKE (app/hold/change.py): under its new name the
     # collection reads what it read, and whoever read it still does
     from . import change
-    with change.holding(root, f"rename {old} → {new}", start=[old], end=[new]):
+    # ... and nothing outside its folder is left naming the old name
+    # (app/collection_refs.toml: the rows that say `move`)
+    with change.holding(root, f"rename {old} → {new}", start=[old], end=[new], gone=[old], word="rename"):
         return _rename(root, old, new, moves)
 
 

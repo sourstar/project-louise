@@ -81,6 +81,8 @@ def test_the_cells_nobody_decided_are_named_and_only_go_down():
 #: app/collection_refs.py and imports none (app/layout.toml).
 BY_NAME = {
     ("collection file", "naming_under"): "app.hold.deposit:files_naming",
+    ("collection file", "named_under"): "app.hold.deposit:file_named",
+    ("creation run", "named_under"): "app.hold.forget:run_named",
     ("hide lists", "naming"): "app.users:hides_naming",
     ("hide lists", "follower"): "app.users:follow",
     ("hide lists", "at"): "app.users:path",
@@ -89,8 +91,8 @@ BY_NAME = {
 
 
 def test_the_calls_by_name_are_these_and_each_resolves():
-    got = {(r.name, k): getattr(r, k) for r in ROWS for k in ("naming", "naming_under", "follower", "at")
-           if getattr(r, k)}
+    got = {(r.name, k): getattr(r, k) for r in ROWS
+           for k in ("naming", "naming_under", "named_under", "follower", "at") if getattr(r, k)}
     assert got == BY_NAME
     for ref in got.values():
         assert callable(refs.resolve(ref))
@@ -126,6 +128,28 @@ def test_no_custody_module_names_the_users_tab_itself():
                      r"from \.\. import (\w+, )*users\b)", p.read_text(encoding="utf-8"), re.M):
             said.append(p.relative_to(ROOT).as_posix())
     assert said == []
+
+
+#: WHAT A RENAME OR A FORGET ACTS ON AND NOTHING READS BACK, with why. The
+#: by-name post-condition (`left_named`) asks every other such row; a cell
+#: leaves this list when its row gets a reader, and none is added.
+NOT_READ_BACK = {
+    ("shared origin", "forget"): "asked by change.holding: the heir's own link (`change.broken`)",
+    ("shared text index", "forget"): "asked by change.holding: the reader's marks against the index it reads",
+    ("acknowledgement through another", "forget"): "no reader; the licence gate withholds the heir's data "
+                                                   "while it is unacknowledged (invariant 9)",
+    ("placed folders", "rename"): "found through the folder's own links, which move with it: afterwards "
+                                  "nothing says which folder under a shared root was this collection's",
+    ("placed folders", "forget"): "the same; and a corpus stays by design",
+    ("derived caches", "rename"): "a cache left behind is made again, and none is read by a stale key",
+}
+
+
+def test_what_a_rename_or_a_forget_acts_on_by_name_can_be_read_back_but_for_these():
+    got = {(r.name, verb) for r in ROWS for verb in refs.MOVED
+           if r.word(verb).does in refs.MOVED[verb]
+           and not ((r.keys and ("name" in r.by or "path" in r.by)) or r.named_under)}
+    assert got == set(NOT_READ_BACK)
 
 
 # ---- the two calls, against a real users file ---------------------------------------------
@@ -205,4 +229,39 @@ def test_a_row_that_does_not_read_is_said_never_passed(isolated_config, tmp_path
     (said,) = change.outside_left(tmp_path, {"sha256:a": "sha256:A"})
     assert "users.toml does not read" in said and "not known" in said
     assert change.outside_left(tmp_path, {}) == []
+
+
+# ---- the post-condition of a rename and of a forget -----------------------------------------
+
+def test_named_is_what_names_a_collection_by_its_name_or_its_path(tmp_path, monkeypatch):
+    import json
+
+    from app import db, node_state
+    monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "louise"))
+    root = tmp_path / "held"
+    (root / "old").mkdir(parents=True)
+    assert refs.named("old", root=root, path=str(root / "old")) == {}, "no store: nothing, and none is made"
+    assert not node_state.path().exists()
+    (root / "old.toml").write_text('codex = "sha256:x"\n', encoding="utf-8")
+    node_state.set_paused("old", True)
+    node_state.set_paused("older", True)
+    node_state.set_frozen("old", True)
+    with node_state.connect() as c:
+        db.set_control(c, "publish:old", "{}")
+        db.set_control(c, "publish:older", "{}")
+        db.set_control(c, f"fetch_trial:{root}/old/state/manifest.sqlite", "{}")
+        db.set_control(c, f"fetch_trial:{root}/older/state/manifest.sqlite", "{}")
+        db.set_control(c, "gates_running", json.dumps({"old document": {}}))
+    got = refs.named("old", root=root, path=str(root / "old"))
+    assert got == {
+        "collection file": [str(root / "old.toml")],
+        "pause": ["paused_collections"], "freeze": ["frozen_collections"],
+        "publisher's record": ["publish:old"],
+        "fetch trial": [f"fetch_trial:{root}/old/state/manifest.sqlite"],
+        "wake-ups and running gates": ["gates_running"],
+    }, "its own, never a sibling's whose name starts with it (history's entries are not read: kept)"
+    assert set(refs.left_named("old", "rename", root=root, path=str(root / "old"))) == {
+        "collection file", "pause", "freeze", "publisher's record", "fetch trial"}
+    assert set(refs.left_named("old", "forget", root=root, path=str(root / "old"))) == {
+        "collection file", "pause", "freeze", "publisher's record"}, "a forget keeps the trial's outcome"
 

@@ -7,6 +7,8 @@ layer owns (app/collection_refs.toml; docs/notes/architecture-layout.md
     row("hide lists")            one row
     naming(ids)                  {row: what of it names an old id} — read only
     left(ids, root=…)            the post-condition: what STILL names an old id
+    named(name, root=…, path=…)  {row: what of it names the collection by name or path}
+    left_named(name, verb, …)    the post-condition of a rename and of a forget
     follow(ids, beside=False)    every followed row re-pointed old id -> new;
                                  {row: what changed}
     path_of("hide lists")        where the row's file is, by its owner's word
@@ -93,6 +95,7 @@ class Row:
     tables: tuple[str, ...] = ()
     naming: str | None = None
     naming_under: str | None = None
+    named_under: str | None = None
     follower: str | None = None
     at: str | None = None
     expires: str | None = None
@@ -116,6 +119,7 @@ def rows() -> tuple[Row, ...]:
         out.append(Row(name=r["name"], where=r["where"], what=r["what"], writer=r["writer"],
                        by=tuple(r["by"]), words=words, files=tuple(r.get("files", ())),
                        keys=tuple(r.get("keys", ())), tables=tuple(r.get("tables", ())), naming=r.get("naming"), naming_under=r.get("naming_under"),
+                       named_under=r.get("named_under"),
                        follower=r.get("follower"),
                        at=r.get("at"), expires=r.get("expires")))
     return tuple(out)
@@ -186,6 +190,44 @@ def left(ids: Mapping[str, str], *, root: Path | str | None = None) -> dict[str,
     `Unreadable` where a row does not read."""
     return {name: got for name, got in naming(ids, root=root).items()
             if "id" in row(name).by and row(name).word("id_change").does in GONE_AFTER}
+
+
+#: the words after which nothing of a row names the collection's NAME, or its
+#: folder's path, any more
+MOVED: dict[str, frozenset[str]] = {"rename": frozenset({"move"}),
+                                    "forget": frozenset({"drop", "aside", "hand"})}
+
+
+def named(name: str, *, root: Path | str | None = None, path: str | None = None) -> dict[str, list[str]]:
+    """{row: what of it names the collection called `name`, or lying at
+    `path`}, read only: a row's keys of the node's `control` table (`keys`,
+    app/node_state.py `control_naming`) and what its own reader finds under
+    a root of collections (`named_under`, `f(root, name)`, asked where `root`
+    is given). `Unreadable` where one does not read."""
+    from app import node_state
+    out: dict[str, list[str]] = {}
+    for r in rows():
+        got: list[str] = []
+        try:
+            if r.keys and ("name" in r.by or "path" in r.by):
+                got += node_state.control_naming(r.keys, name=name if "name" in r.by else None,
+                                                 folder=path if "path" in r.by else None)
+            if r.named_under and root is not None:
+                got += list(resolve(r.named_under)(Path(root), name))
+        except Exception as e:  # noqa: BLE001
+            raise Unreadable(r.name, r.file, str(e)) from None
+        if got:
+            out[r.name] = got
+    return out
+
+
+def left_named(name: str, verb: str, *, root: Path | str | None = None, path: str | None = None
+               ) -> dict[str, list[str]]:
+    """THE POST-CONDITION OUTSIDE THE FOLDER of a rename (`name`: the old one)
+    and of a forget: {row: what still names it}, over the rows whose word for
+    `verb` is one of `MOVED[verb]`. Empty after a verb that is whole."""
+    return {n: got for n, got in named(name, root=root, path=path).items()
+            if row(n).word(verb).does in MOVED[verb]}
 
 
 def follow(ids: Mapping[str, str], *, beside: bool = False) -> dict[str, list[str]]:

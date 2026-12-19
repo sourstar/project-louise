@@ -112,6 +112,14 @@ def held_file(root: Path, name: str) -> Path:
     return Path(root) / f"{name}.toml"
 
 
+def file_named(root: Path, name: str) -> list[str]:
+    """`name`'s held file where it lies, if it is there: the collection
+    files' by-name reader for app/collection_refs.toml — after a rename and
+    after a forget none is left under the name."""
+    path = held_file(Path(root), name)
+    return [str(path)] if path.is_file() else []
+
+
 def files_naming(root: Path, ids) -> list[str]:
     """The collections under `root` whose held file's `codex` line names an id
     of `ids` — read only, by the line itself (`collection_file`'s own

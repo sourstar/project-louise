@@ -961,6 +961,53 @@ def drop_publisher_record(name: str) -> bool:
         return c.execute("DELETE FROM control WHERE key=?", (f"{PUBLISHED_KEY}{name}",)).rowcount > 0
 
 
+class ControlUnread(Exception):
+    """The node's store is there and `control` could not be read."""
+
+
+def control_naming(patterns, *, name: str | None = None, folder: str | None = None) -> list[str]:
+    """THE KEYS OF `control` THAT NAME A COLLECTION, among those matching
+    `patterns` (a row's `keys` in app/collection_refs.toml) — read only,
+    creating nothing (`peek`):
+      `publish:<name>`       the key itself, `<name>` being `name`;
+      `fetch_trial:*`        a key holding `folder`, the collection's own;
+      `paused_collections`   a key whose JSON value names `name`: an element
+                             of its list, or a key of its object (`<name>`,
+                             or `<name> <role>`).
+    [] where there is no store or no table. `ControlUnread` where it cannot
+    be read: never "nothing names it"."""
+    import json
+    patterns = list(patterns)
+
+    def read(c) -> list[str]:
+        out: list[str] = []
+        for pat in patterns:
+            if "<name>" in pat:
+                key = pat.replace("<name>", name or "")
+                if name and db.get_control(c, key, None) is not None:
+                    out.append(key)
+            elif "*" in pat:
+                if folder:
+                    prefix = pat.split("*", 1)[0]
+                    out += [r[0] for r in c.execute("SELECT key FROM control WHERE substr(key, 1, ?) = ? "
+                                                    "ORDER BY key", (len(prefix), prefix))
+                            if f"{folder}/" in f"{r[0]}/"]
+            elif name:
+                try:
+                    body = json.loads(db.get_control(c, pat, None) or "null")
+                except (TypeError, ValueError):
+                    continue
+                keys = body if isinstance(body, (list, dict)) else ()
+                if any(isinstance(k, str) and (k == name or k.startswith(f"{name} ")) for k in keys):
+                    out.append(pat)
+        return out
+    unread = object()
+    got = peek(read, [], error=unread)
+    if got is unread:
+        raise ControlUnread(f"{path()} could not be read")
+    return got
+
+
 #: `fetch_trial:<the collection's manifest path>`: the outcome of a fetch
 #: trial (app/acquire/fetch_settings.py `trial_key`, which writes it) — keyed
 #: on the manifest's PATH, the collection's physical identity, which a

@@ -263,6 +263,23 @@ def outside_left(root: Path, ids) -> list[str]:
     return [f"{refs.row(name).file} ({name}): {', '.join(got[:5])}" for name, got in left.items()]
 
 
+def outside_named(root: Path, name: str, word: str) -> list[str]:
+    """THE POST-CONDITION OUTSIDE THE FOLDER of a rename (`word` "rename":
+    `name` is the OLD name) and of a forget ("forget"), in words: what still
+    names the collection by `name`, or by its folder's path, among the rows
+    of app/collection_refs.toml whose word for that verb is `move`, or `drop`,
+    `aside`, `hand` (`collection_refs.left_named`) — its collection file, its
+    pause and freeze, the publisher's record, a fetch trial's outcome, the
+    run that made it. [] after a verb that is whole (the publisher's record
+    outlived both until 2026-12-19)."""
+    from app import collection_refs as refs
+    try:
+        left = refs.left_named(name, word, root=root, path=str(Path(root) / name))
+    except refs.Unreadable as e:
+        return [f"{e}: whether it still names {name} is not known"]
+    return [f"{row} ({', '.join(got[:3])})" for row, got in left.items()]
+
+
 def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
     """Every change of `name` begun and not finished, in words, by its own
     journal — read only. A verb that changes what a collection is asks
@@ -495,7 +512,8 @@ def pointed_from(root: Path, name: str) -> list[str]:
 
 
 @contextmanager
-def holding(root: Path, verb: str, *, start: Iterable[str], end: Iterable[str]):
+def holding(root: Path, verb: str, *, start: Iterable[str], end: Iterable[str],
+            gone: Iterable[str] = (), word: str | None = None):
     """A verb's body between its two questions: what was broken where it
     STARTS (`start`: the names it reads from; and every collection that
     points into one of them, each for itself), asked before its first
@@ -510,3 +528,10 @@ def holding(root: Path, verb: str, *, start: Iterable[str], end: Iterable[str]):
     held_to(root, end, verb=verb, known=met)
     for other, was in others.items():
         held_to(root, [other], verb=verb, known=was)
+    # `gone`: the names the verb moved the collection away from (`word`:
+    # "rename", "forget") — nothing outside a folder still names one
+    said = [f"{n}: {words}" for n in gone for words in outside_named(root, n, word)] if word else []
+    if said:
+        from .codex import CodexError
+        raise CodexError(f"{verb}: done, and outside the collection's folder something still names what it "
+                         f"was called — {'; '.join(said)}. Nothing is undone: end each by its own command")

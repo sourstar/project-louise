@@ -354,6 +354,33 @@ def test_a_forget_ends_the_publisher_s_record_kept_by_its_name(node):
     assert pin_run._publisher_ran("old") is None
 
 
+def test_a_rename_that_leaves_something_naming_the_old_name_ends_in_words(node, monkeypatch):
+    """THE POST-CONDITION OUTSIDE THE FOLDER (app/collection_refs.toml,
+    `change.outside_named`): the rename as it was until 2026-12-19 — the
+    publisher's record left under the old name — no longer returns done."""
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    node_state.set_paused("old", True)
+    monkeypatch.setattr(node_state, "move_publisher_record", lambda old, new: False)
+    with pytest.raises(CodexError, match=r"rename old → new: done, and outside the collection's folder something "
+                                         r"still names what it was called — old: publisher's record \(publish:old\)"):
+        rn.rename(root, "old", "new")
+    assert "new" in node_state.paused_collections(), "what it did carry is carried"
+
+
+def test_a_forget_that_leaves_something_naming_the_name_ends_in_words(node, monkeypatch):
+    from app.hold import forget as forget_mod
+    _tmp, root, _cfg, _codex = node
+    _published("old")
+    node_state.set_frozen("old", True)
+    monkeypatch.setattr(node_state, "drop_publisher_record", lambda name: False)
+    with pytest.raises(CodexError, match=r"forget old: done, and outside the collection's folder something still "
+                                         r"names what it was called — old: publisher's record \(publish:old\)"):
+        forget_mod.forget(root, "old")
+    assert "old" not in node_state.frozen_collections()
+    assert not (root / "old").exists()
+
+
 def _trial_of(root, name):
     """The collection as the fetch engine sees it: its manifest's path is
     its key in the node store (`fetch_settings.trial_key`)."""

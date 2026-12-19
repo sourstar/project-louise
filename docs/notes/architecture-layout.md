@@ -1368,6 +1368,32 @@ design covers it").
   `attestations_published` (the pinned run refuses on it; the two refits
   do not look: `unknown`). The whole suite is run in its collecting mode
   (`LOUISE_REFS_COLLECT`) before the table is called whole.
+- *The post-condition, outside too.* `change.left` asks what still names
+  the old id INSIDE the folder; nothing asked it outside, so a verb that
+  forgot a thing still said "done". `collection_refs.left(ids, root)`
+  reads back every row that names by id and says `follow` or `drop` —
+  the collection files' `codex` lines, the hide lists, the quarantine
+  list, each by the reader its row names (a test holds that each such row
+  has one) — and the layers refit, the weights refit and the pinned run
+  end on it (`change.outside_left`): not whole, the verb stops in words
+  with every step marked and its journal kept, and ends once what is
+  named is mended. Two tests run a verb whose follower does nothing — the
+  code as it was — and see it refused.
+- *The same for a rename and a forget, by name.* `collection_refs.
+  left_named(name, verb)` reads back every row whose word is `move`
+  (rename) or `drop`, `aside`, `hand` (forget): a row's keys of the node's
+  `control` table by one generic reader (`node_state.control_naming`:
+  `publish:<name>` the key itself, `fetch_trial:*` a key holding the
+  folder's path, `paused_collections` a name in the value — the same
+  patterns the net reads), a file by the reader its row names. `change.
+  holding` asks it for the name the verb moved the collection away from:
+  a rename or a forget that leaves the publisher's record, the pause, the
+  collection file or a fetch trial's outcome under the old name ends in
+  words (two tests, each with the mover of d060709 doing nothing). Six
+  cells act and are not read back, named in the test with why: the heir's
+  origin and the sister's index (asked by `holding` through `broken`),
+  the acknowledgement handed on, the folders under the shared roots, the
+  caches.
 - *Not said by the table yet.* Another collection's Codex naming this
   one's id (an annotations collection's target, a step-sister's mother)
   lies INSIDE that collection's folder: `change.naming` sweeps it (1,

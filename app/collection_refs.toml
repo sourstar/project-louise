@@ -40,6 +40,12 @@
 #           `drop` has one: app/collection_refs.py `left` asks them all after
 #           a change of id — THE POST-CONDITION OUTSIDE THE FOLDER, which the
 #           refit, the weights refit and the pinned run end on.
+#   named_under
+#           WHO SAYS WHETHER IT STILL NAMES A COLLECTION BY ITS NAME,
+#           `f(root, name)`, for a file; a row's `keys` answer for the node's
+#           `control` table (app/node_state.py `control_naming`). A rename
+#           and a forget end on them: app/collection_refs.py `left_named`
+#           asks every row whose word is `move`, or `drop`, `aside`, `hand`.
 #   follower, at
 #           WHO WRITES IT AND WHERE IT IS, by name, where the thing is owned
 #           by a layer ABOVE `hold` (the users tab is `ask`): the verbs call
@@ -88,6 +94,7 @@ writer = "app/collection_file.py"
 by = ["name", "id"]
 files = ["collections/<name>.toml"]
 naming_under = "app.hold.deposit:files_naming"
+named_under = "app.hold.deposit:file_named"
 [ref.rename]
 does = "move"
 why = "the file is found by the collection's name"
@@ -340,6 +347,7 @@ what = "the record of the `hold collection new` run that made the collection: wh
 writer = "app/hold/workflow.py"
 by = ["name"]
 files = ["state/new/<name>.json", "state/new/<name>.json.forgotten-*"]
+named_under = "app.hold.forget:run_named"
 [ref.rename]
 does = "unknown"
 [ref.id_change]
