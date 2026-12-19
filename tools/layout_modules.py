@@ -21,18 +21,22 @@ table, so both sides of the merge are in the same coordinates. A module
 gives it one, and the next run moves it.
 
 WHAT IS RE-POINTED, in every `.py` under app, tests, tools and deploy:
-  - `from app import db`, `from app.store.db import connect`, `import app.store.db`, and
+  - `from app import db`, `from app.db import connect`, `import app.db`, and
     the relative spellings (`from . import db`, `from .. import db`, `from
     ..db import connect`), an import of several names split by where each
     went; a moved module's own relative imports are spelled again from the
     package it is in now;
-  - `app.store.db` in a string or a comment (`monkeypatch.setattr("app.store.db.connect",
-    …)`, a docstring) and `app/store/db.py` anywhere, `"app" / "db.py"` in code.
-In the tables (`.toml` under app and tools): `app.store.db:name`, `app/store/db.py` and
+  - `app.db` in a string or a comment (`monkeypatch.setattr("app.db.connect",
+    …)`, a docstring) and `app/db.py` anywhere, `"app" / "db.py"` in code;
+  - a folder reached from a moved module's file: `Path(db.__file__).parent`
+    meant app/ and becomes `.parents[1]`, `.parents[1]` becomes
+    `.parents[2]` — only in a file whose import of `db` this run re-points,
+    so a run again changes nothing.
+In the tables (`.toml` under app and tools): `app.db:name`, `app/db.py` and
 the bare `db:name` two of them use. In prose and scripts (docs, CLAUDE.md,
 `.md`, `.sh`, `.yaml`, the Dockerfile): the FILE's path only.
 
-WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.surfaces.api:app` are what
+WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.api:app` are what
 the node's containers, its cron lines and the runbooks say; "it changes no
 command" (the note, §8). A name after `-m`, and every dotted name outside a
 `.py` or a table, stays, and `app/__init__.py` makes the old name give the
@@ -70,9 +74,17 @@ ALSO = ("app", "tests", "tools", "deploy")
 PROSE = ("docs",)
 ROOT_FILES = ("CLAUDE.md", "README.md", "Dockerfile", "docker-compose.yaml", "pytest.ini")
 TEXT = {".md", ".toml", ".sh", ".yaml", ".yml", ".txt", ".ini", ".cfg"}
+#: files that say an old name ON PURPOSE: the two movers' own words and the
+#: toy tree of this one's test are about a tree where nothing has moved yet
+#: (the first run on the real tree rewrote them: the toy began half moved)
+SAYS_OLD = ("tools/layout_modules.py", "tools/layout_move.py", "tests/test_layout_modules.py")
+#: files whose STRINGS are about another tree — a toy repository a test builds, whose `app/db.py` is
+#: not ours: the imports follow, the strings and comments stay
+STRINGS_STAY = ("tests/test_git_plugin.py",)
 #: never rewritten: the definitions' manifest stays in the coordinates of a
-#: tree where nothing moved (tools/layout_move.py resolves it), and the table
-KEEP = ("tools/layout_moves.toml", "app/_moved.py")
+#: tree where nothing moved (tools/layout_move.py resolves it), the table, and
+#: what says an old name on purpose
+KEEP = ("tools/layout_moves.toml", "app/_moved.py", *SAYS_OLD)
 #: flat modules that are not moved: the table the package root reads
 STAY = ("_moved",)
 #: the packages a layer's flat modules go to, and the ones made here
@@ -130,9 +142,9 @@ class Names:
     def __init__(self, moved: dict[str, str]) -> None:
         self.moved = moved
         keys = "|".join(sorted(map(re.escape, moved), key=len, reverse=True)) or r"(?!x)x"
-        #: `app.store.db` — never after `-m `: that is a command
+        #: `app.db` — never after `-m `: that is a command
         self.dotted = re.compile(rf"""(?<![\w./-])(?<!-m )(?<!-m", ")(?<!-m', ')app\.({keys})(?![\w])""")
-        #: `app/store/db.py`
+        #: `app/db.py`
         self.path = re.compile(rf"(?<![\w.-])app/({keys})\.py(?![\w])")
         #: `db:name`, the spelling two tables give a function
         self.bare = re.compile(rf"(?<![\w./-])({keys}):(?=[A-Za-z_])")
@@ -184,10 +196,12 @@ def _wrapped(head: str, names: list[str], indent: str) -> str:
 
 # ---- a Python file ----------------------------------------------------------------------------------
 
-def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: str | None = None) -> str:
+def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: str | None = None,
+               strings: bool = True) -> str:
     """`text` with every old name re-pointed. `old_pkg`: the package the file
     was in (None outside app/: its relative imports are not app's); `new_pkg`:
-    the one it is in after this run."""
+    the one it is in after this run. `strings` False: its imports only — the
+    strings and comments are about another tree (`STRINGS_STAY`)."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     src = text[len(bom):]
     moved = names.moved
@@ -210,6 +224,7 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
     new_pkg = new_pkg or old_pkg
     file_moved = old_pkg is not None and new_pkg != old_pkg
     package_named = False                       # `import app…` binds the name `app` to the package here
+    deeper: dict[str, int] = {}                 # a local name this run re-points to a module: how much deeper it lies
 
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom):
@@ -230,6 +245,8 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
             for alias in n.names:
                 if base == "app":
                     add("app." + moved[alias.name].rpartition(".")[0] if alias.name in moved else "app", alias)
+                    if alias.name in moved:
+                        deeper[alias.asname or alias.name] = moved[alias.name].count(".")
                 else:
                     add("app." + moved[base[4:]] if base[4:] in moved else base, alias)
             if all(to == base for to, _ in groups) and not (n.level and file_moved):
@@ -257,12 +274,43 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
                       + (f" as {a.asname}" if a.asname else "") for a in n.names]
             edits.append((s, e, "import " + ", ".join(listed)))
             statements.append((s, e))
+            deeper.update({a.asname: moved[a.name[4:]].count(".") for a in n.names
+                           if a.asname and a.name.startswith("app.") and a.name[4:] in moved})
     if package_named:
         for n in ast.walk(tree):
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "app" \
                     and n.attr in moved:
                 e = at(n.end_lineno, n.end_col_offset)                               # type: ignore[arg-type]
                 edits.append((e - len(n.attr), e, moved[n.attr]))
+
+    # A FOLDER REACHED FROM A MOVED MODULE'S FILE: `Path(web.__file__).parent / "static"` meant app/,
+    # and the module now lies one folder further down. Only where THIS run re-points the name's
+    # import — a file that already names the module where it is said what it means.
+    if deeper:
+        parent_of = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+        for n in ast.walk(tree):
+            if not (isinstance(n, ast.Attribute) and n.attr == "__file__" and isinstance(n.value, ast.Name)
+                    and n.value.id in deeper):
+                continue
+            cur: ast.AST | None = parent_of.get(n)
+            if not (isinstance(cur, ast.Call) and n in cur.args):
+                continue
+            up = parent_of.get(cur)
+            if isinstance(up, ast.Attribute) and up.attr == "resolve" and isinstance(parent_of.get(up), ast.Call):
+                cur = parent_of[up]
+                up = parent_of.get(cur)
+            if not (isinstance(up, ast.Attribute) and up.value is cur):
+                continue
+            k = deeper[n.value.id]
+            e = at(up.end_lineno, up.end_col_offset)                                 # type: ignore[arg-type]
+            index = parent_of.get(up)
+            if up.attr == "parent":
+                edits.append((e - len("parent"), e, f"parents[{k}]"))
+            elif up.attr == "parents" and isinstance(index, ast.Subscript) and index.value is up \
+                    and isinstance(index.slice, ast.Constant) and isinstance(index.slice.value, int):
+                c = index.slice
+                edits.append((at(c.lineno, c.col_offset), at(c.end_lineno, c.end_col_offset),   # type: ignore[arg-type]
+                              str(c.value + k)))
 
     # strings and comments; an f-string as one piece, whatever is inside it
     sig = [t for t in toks if t.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT,
@@ -285,7 +333,7 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
     joined: set[int] = set()
     for i, t in enumerate(sig):
         # `"app" / "db.py"`, `APP / "db.py"`, `os.path.join(root, "app", "db.py")`
-        m = names.file.match(t.string) if t.type == tokenize.STRING else None
+        m = names.file.match(t.string) if t.type == tokenize.STRING and strings else None
         if not m or i < 2 or sig[i - 1].string not in ("/", ","):
             continue
         left = sig[i - 2]
@@ -298,12 +346,15 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
             edits.append((s, e, sep.join(f"{q}{p}{q}" for p in parts[:-1]) + f"{sep}{m.group(1)}{q}{parts[-1]}.py{q}"))
             joined.add(s)
     for i, t in enumerate(sig):
-        # a name after `-m` is a command: it stays
+        # a name after `-m` is a command: it stays — and so does the same name said beside it, on the
+        # line of the command (`label(["python3", "-m", "app.worker"]) == "app.worker"`)
         if t.type == tokenize.STRING and i >= 2 and sig[i - 1].string == "," \
                 and sig[i - 2].type == tokenize.STRING and sig[i - 2].string.strip("rRuUbB")[1:-1] == "-m":
             joined.add(span(t)[0])
+            joined.update(span(o)[0] for o in sig if o.type == tokenize.STRING and o.start[0] == t.start[0]
+                          and o.string.strip("rRuUbB")[1:-1] == t.string.strip("rRuUbB")[1:-1])
     for s, e in pieces:
-        if s in joined or any(a <= s < b for a, b in statements):
+        if s in joined or any(a <= s < b for a, b in statements) or not strings:
             continue
         new = names.text(src[s:e])
         if new != src[s:e]:
@@ -401,7 +452,8 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
                           "merge them by hand, then run again")
     texts: dict[Path, str] = {}
     gone: list[Path] = []
-    out: dict[str, Any] = {"moved": sorted(going), "rewritten": [], "left": []}
+    unread: set[Path] = set()
+    out: dict[str, Any] = {"moved": sorted(going), "rewritten": [], "left": [], "unread": []}
     for f in _py(root, also):
         rel = f.relative_to(root).as_posix()
         text = _read(f)
@@ -414,9 +466,13 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
             dest = root / "app" / (going[f.stem].replace(".", "/") + ".py")
             new_pkg = "app." + going[f.stem].rpartition(".")[0]
         try:
-            new = rewrite_py(text, names, old_pkg=old_pkg, new_pkg=new_pkg)
+            new = rewrite_py(text, names, old_pkg=old_pkg, new_pkg=new_pkg, strings=rel not in STRINGS_STAY)
         except SyntaxError:
-            continue                        # a fixture that is not Python on purpose
+            out["unread"].append(rel)       # a fixture that is not Python on purpose, or a merge's markers
+            if dest == f:
+                continue
+            new = text                      # a module a merge left with its markers: it goes as it is
+            unread.add(dest)
         if dest != f:
             texts[dest] = new
             gone.append(f)
@@ -445,6 +501,8 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
     bad = []
     for f, text in texts.items():
         try:
+            if f in unread:
+                continue
             if f.suffix == ".py":
                 compile(text.lstrip("\ufeff"), str(f), "exec", dont_inherit=True)
             elif f.suffix == ".toml":
@@ -468,8 +526,6 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
 
 # ---- the check --------------------------------------------------------------------------------------
 
-#: files that say an old name on purpose
-SAYS_OLD = ("tests/test_layout_modules.py", "tools/layout_modules.py")
 
 
 def _exists(root: Path, dotted: str) -> bool:
@@ -524,8 +580,10 @@ def left(root: Path = ROOT, moved: dict[str, str] | None = None, also: Iterable[
                 for a in n.names:
                     if a.name.startswith("app.") and not _exists(root, a.name):
                         out.append(f"{rel}:{n.lineno}: `{a.name}` is no module")
+        if rel in STRINGS_STAY:
+            continue
         for i, line in enumerate(text.splitlines(), 1):
-            if names.path.search(line) or names.dotted.search(line):
+            if names.path.search(line) or (names.dotted.search(line) and '"-m"' not in line and "'-m'" not in line):
                 out.append(f"{rel}:{i}: {line.strip()[:120]}")
     for f in _texts(root, also):
         rel = f.relative_to(root).as_posix()

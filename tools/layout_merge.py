@@ -32,6 +32,20 @@ to conflict is what truly does — two edits of the same lines.
 Conflicts are left in the files with git's markers, named, and the exit
 code is 1: resolve them, `git add`, run the checks, `git commit`.
 
+SEVERAL MERGE BASES (2026-12-19). Once main has merged branches this branch
+had merged itself — every fix cut from main and merged here first — the two
+have one merge base PER such branch, and a merge over any single one of
+them reads the others' changes as made twice, by each side: where this
+branch went on changing those lines, a conflict that is nobody's (main at
+8b2d511e, five bases: seventeen files, none of them left over the bases
+merged). Git's own merge answers that by merging the bases into a virtual
+ancestor first (`ort`, as `recursive` before it); `one_base` does the same
+with the same command — `merge-tree`, base after base, each result a
+throwaway commit — and B' is THAT with the moves made. Where the bases
+conflict among themselves git keeps the markers in its virtual ancestor;
+here they are kept too and named (`base_conflicts`), and `--base <commit>`
+names one base by hand where the mover cannot read such a file.
+
 THE STANDARD ALTERNATIVE (CLAUDE.md, "do not reinvent the wheel"). This is
 git's own `merge.renormalize` — every stage of a merge passed through the
 same filter before the three-way merge, made for a repository that adopted
@@ -70,6 +84,24 @@ def git(*args: str, cwd: Path, ok: tuple[int, ...] = (0,)) -> tuple[int, str]:
     return r.returncode, r.stdout.strip()
 
 
+def one_base(repo: Path, head: str, their: str) -> tuple[str, list[str], list[str]]:
+    """THE merge base of the two: (the base, every merge base, the files the
+    bases conflict in among themselves). The commit itself where there is
+    one. Where there are several — a criss-cross: each side merged what the
+    other had — the bases MERGED one after the other, as git's own merge
+    makes its virtual ancestor: a throwaway commit, on no branch."""
+    bases = git("merge-base", "--all", head, their, cwd=repo, ok=(0, 1))[1].split()
+    if not bases:
+        raise Refused(f"{their[:12]} shares no history with this branch")
+    acc, among = bases[0], set()
+    for b in bases[1:]:
+        code, got = git("merge-tree", "--write-tree", "--name-only", "--no-messages", acc, b, cwd=repo, ok=(0, 1))
+        tree, *names = got.splitlines()
+        among |= {n for n in names if n.strip()} if code else set()
+        acc = git("commit-tree", tree, "-p", acc, "-p", b, "-m", "the merge bases, merged", cwd=repo)[1]
+    return acc, bases, sorted(among)
+
+
 def moved(repo: Path, commit: str, rows: Iterable[dict[str, Any]], tmp: Path,
           also: Iterable[str] = layout_move.ALSO) -> tuple[str, list[str]]:
     """`commit` with every move made: (a throwaway commit whose parent it
@@ -77,13 +109,16 @@ def moved(repo: Path, commit: str, rows: Iterable[dict[str, Any]], tmp: Path,
     wt = tmp / commit[:16]
     git("worktree", "add", "--detach", "-q", str(wt), commit, cwd=repo)
     try:
-        said = []
+        said, unread = [], set()
         for row in rows:
             try:
-                said.append(layout_move.run(row, wt, also=also)["says"])
+                made = layout_move.run(row, wt, also=also)
+                said.append(made["says"])
+                unread |= set(made.get("unread", []))
             except layout_move.Refused as e:
                 raise Refused(f"the move may not be made on {commit[:12]}: {e}. Settle that there (the "
                               f"manifest's `stay`, or the code), then merge") from None
+        said += [f"not Python as it stands, left as it is: {f}" for f in sorted(unread)]
         git("add", "-A", cwd=wt)
         if not git("status", "--porcelain", cwd=wt)[1]:
             return commit, said
@@ -95,22 +130,30 @@ def moved(repo: Path, commit: str, rows: Iterable[dict[str, Any]], tmp: Path,
 
 
 def merge(repo: Path, theirs: str, *, rows: Iterable[dict[str, Any]] | None = None, dry_run: bool = False,
-          also: Iterable[str] = layout_move.ALSO) -> dict[str, Any]:
+          also: Iterable[str] = layout_move.ALSO, base: str | None = None) -> dict[str, Any]:
     """`theirs` merged into this checkout across the manifest's moves, left
-    STAGED: {"tree", "conflicts": files left with markers, "base", "theirs",
-    "said": what the mover said on each side, "after": what it re-pointed in
-    the result}. `Refused` where the checkout is not clean, where there is
-    nothing to merge, and where a move does not hold on a side."""
+    STAGED: {"tree", "conflicts": files left with markers, "base", "bases":
+    every merge base, "base_conflicts": the files they conflict in among
+    themselves, "theirs", "said": what the mover said on each side, "after":
+    what it re-pointed in the result}. `base` names the one commit to merge
+    over, in place of the merge bases merged. `Refused` where the checkout
+    is not clean, where there is nothing to merge, and where a move does not
+    hold on a side."""
     repo = Path(repo)
     rows = list(layout_move.rows().values() if rows is None else rows)
     if git("status", "--porcelain", "--untracked-files=no", cwd=repo)[1]:
         raise Refused("this checkout has changes not committed: commit them first (the merge writes the tree)")
     head = git("rev-parse", "HEAD", cwd=repo)[1]
     their = git("rev-parse", f"{theirs}^{{commit}}", cwd=repo)[1]
-    base = git("merge-base", head, their, cwd=repo)[1]
-    if base == their:
+    if git("merge-base", "--is-ancestor", their, head, cwd=repo, ok=(0, 1))[0] == 0:
         raise Refused(f"{theirs} ({their[:12]}) is merged already")
-    out: dict[str, Any] = {"base": base, "theirs": their, "conflicts": [], "after": []}
+    if base is None:
+        base, bases, among = one_base(repo, head, their)
+    else:
+        base = git("rev-parse", f"{base}^{{commit}}", cwd=repo)[1]
+        bases, among = [base], []
+    out: dict[str, Any] = {"base": base, "bases": bases, "base_conflicts": among, "theirs": their,
+                           "conflicts": [], "after": []}
     with tempfile.TemporaryDirectory(prefix="layout-merge-") as t:
         b2, said_b = moved(repo, base, rows, Path(t), also)
         t2, said_t = moved(repo, their, rows, Path(t), also)
@@ -156,7 +199,7 @@ def remade(repo: Path, onto: str, *, old_rows: Iterable[dict[str, Any]] | None =
     if old_rows is None:
         old_rows = tomllib.loads(git("show", f"HEAD:{manifest}", cwd=repo)[1] + "\n").get("move", [])
     new_rows = list(layout_move.rows().values() if new_rows is None else new_rows)
-    x = git("merge-base", "HEAD", f"{onto}^{{commit}}", cwd=repo)[1]
+    x = one_base(repo, git("rev-parse", "HEAD", cwd=repo)[1], git("rev-parse", f"{onto}^{{commit}}", cwd=repo)[1])[0]
     with tempfile.TemporaryDirectory(prefix="layout-merge-") as t:
         b2, said_b = moved(repo, x, list(old_rows), Path(t) / "old", also)
         t2, said_t = moved(repo, x, new_rows, Path(t) / "new", also)
@@ -178,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--remade", action="store_true",
                     help="the manifest changed: re-make the moves whole, over the merge base with `theirs`; "
                          "merges nothing")
+    ap.add_argument("--base", help="merge over this one commit, in place of the merge bases merged")
     ap.add_argument("--repo", default=str(layout_move.ROOT), help="the checkout (default: this one)")
     a = ap.parse_args(argv)
     try:
@@ -189,10 +233,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"re-made, tree {got['tree'][:12]}, staged" + (f"; {len(got['conflicts'])} files hold conflicts: "
                                                                   + ", ".join(got["conflicts"]) if got["conflicts"] else ""))
             return 1 if got["conflicts"] else 0
-        got = merge(Path(a.repo), a.theirs, dry_run=a.dry_run)
+        got = merge(Path(a.repo), a.theirs, dry_run=a.dry_run, base=a.base)
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
+    if len(got["bases"]) > 1:
+        print(f"{len(got['bases'])} merge bases, merged into one as git's own merge does: "
+              + " ".join(b[:12] for b in got["bases"]))
+        for f in got["base_conflicts"]:
+            print(f"  the bases conflict among themselves in {f}")
     for side in ("base", "theirs"):
         for line in got["said"][side]:
             print(f"{side} {got[side][:12]}: {line}")
