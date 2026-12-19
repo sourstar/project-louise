@@ -830,8 +830,21 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
         out["lance"] = {"files": 0, "bytes": 0, "sha256": None, "carried": False}
     for tree in (("lance", "index") if vectors else ("index",)):
         skip = [d.split("/", 1)[1] for d in dropped if d.startswith(f"{tree}/")]
-        a = tree_digest(_tree(root, pred_name, tree), exclude=skip)
-        b = tree_digest(_tree(root, name, tree), exclude=skip)
+        a_dir, b_dir = _tree(root, pred_name, tree), _tree(root, name, tree)
+        if tree == "index" and _read_apart(a_dir, b_dir):
+            # THE INDEX AS EACH ONE READS IT (`text_index.index_digest`, the
+            # sister carry's proof): one of them reads its language groups at
+            # a sister's and the other does not read them there. Their own two
+            # folders byte for byte prove nothing of what a search reads —
+            # gutenberg-nemo, 2026-12-17: the predecessor's `index/` held a
+            # catalogue and no group, its copy was proven identical, and the
+            # copy searched nothing for two days
+            from app import text_index
+            a = text_index.index_digest(root, pred_name, exclude=skip)
+            b = text_index.index_digest(root, name, exclude=skip)
+        else:
+            a = tree_digest(a_dir, exclude=skip)
+            b = tree_digest(b_dir, exclude=skip)
         out[tree] = b
         if a != b:
             bad.append(f"{tree}/ ({a['files']} files {a['sha256']} against {b['files']} files {b['sha256']})")
@@ -839,6 +852,16 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
         raise CopyMismatch(f"carry: {name} is not {pred_name}'s copy: {'; '.join(bad)}. Nothing is "
                            f"recorded; pause both and run the re-creation again")
     return out
+
+
+def _read_apart(a_dir: Path, b_dir: Path) -> bool:
+    """Whether the two collections read their language groups in different
+    places while one of them reads a sister's (app/text_index.py `base`).
+    Both reading the SAME sister's are the same files, and each reading its
+    own is what the two folders' digests compare."""
+    from app import text_index
+    a_at, b_at = text_index.base(a_dir), text_index.base(b_dir)
+    return a_at != b_at and (a_at != a_dir or b_at != b_dir)
 
 
 def _ack_record(root: Path, pred_name: str, name: str, codex: Codex) -> tuple[Path | None, str | None]:

@@ -1001,7 +1001,7 @@ def _why(root: Path, c, pl: dict, by_name: dict) -> str | None:
     return None
 
 
-def index_digest(root: Path, name: str) -> dict[str, Any]:
+def index_digest(root: Path, name: str, *, exclude: Iterable[str] = ()) -> dict[str, Any]:
     """`{files, bytes, sha256}` of a collection's text index AS IT IS READ:
     its own `<name>/index` with its language groups taken from where its
     placement says they are — `recreate.tree_digest`'s lines over that view,
@@ -1016,6 +1016,7 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
     groups_at = base(own)
     group_names = {g.name for g in group_dirs(groups_at)}
     files: list[tuple[str, Path]] = []
+    skip = {str(x) for x in exclude}       # relative paths left out on purpose, as `tree_digest`'s
     roots = [(own, lambda rel: rel.split("/", 1)[0] not in group_names)]
     roots.append((groups_at, lambda rel: rel.split("/", 1)[0] in group_names))
     seen: set[str] = set()
@@ -1027,7 +1028,7 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
             for nm in sorted(names):
                 p = Path(b) / nm
                 rel = p.relative_to(top).as_posix()
-                if (not keep(rel) or rel in seen or nm.endswith(LOCK_SUFFIX) or p.is_symlink()
+                if (not keep(rel) or rel in seen or rel in skip or nm.endswith(LOCK_SUFFIX) or p.is_symlink()
                         or not p.is_file()):
                     continue
                 seen.add(rel)
