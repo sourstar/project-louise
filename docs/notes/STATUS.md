@@ -18,6 +18,39 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-19
+
+- **ONLY A MAKER MAKES A COLLECTION'S FOLDER, AND NO THREAD OF THE NODE WRITES INTO ONE BEHIND ITS
+  RETIREMENT (architecture, `only-a-maker-makes-the-folder`, on top of `annotations-writers-take-the-lock`).**
+  Found by giving each of the worker's 37 runners a column, "what keeps a verb clear of it"
+  (docs/notes/architecture-layout.md, stage 6a): 07 §7.7 gives a collection one writer, and about ten
+  threads wrote a collection's folder asking nobody. Four things, each failing a test on the tree before:
+  - *the folder*: `db.connect`, the write lock, the update's marker and the keeper's memory record each
+    made `<root>/<name>/` again where it had gone — the husk a forget or a rename left behind three times
+    (2026-11-29, 12-18, 12-19), each fixed where it was seen. Now refused at the four doors
+    (`db.FolderGone`, `lock.Gone`), a deferral, nothing written on any document;
+  - *the unjoined writers*: the index maintainer, the publisher, the settling of runs and the two fetches
+    asked again register a unit and THEN ask whether the node holds the collection (`at_work.unit`); the
+    jobs, the claim index and the seeder's served tree write under the node's lock where it is held, else
+    under the write lock they take (`at_work.writing`, `may_write`). A retirement takes the name out,
+    waits for what is registered inside its 60 s, then lets the lock go; a forget the worker runs keeps
+    the lock until the folder is gone;
+  - *kept connections*: the main loop, the stats publisher, the resident keeper, the peer intake and the
+    seeder's annotations table kept one connection per collection NAME for the life of the process, so a
+    manifest replaced while its collection was paused (a carry, a swap, a re-creation under the name) was
+    read and written through the file that had left. A kept connection now knows the file it opened
+    (`db.stale`, `db.keep_open`); the main loop leaves and joins again where it changed. And a thread
+    beside the main loop makes no manifest: the empty manifest in a maker's way of 2026-10-13 and
+    2026-12-04, by another door;
+  - *the start*: it opened every collection in one statement — one folder gone stopped the node — and
+    asked nobody who held one. Each is opened on its own, and one a maker holds is left to its maker.
+  NOT CLOSED, said: a unit longer than the retirement's 60 s (an index build, a large publish) runs on
+  after the lock goes, named in the log; the update keeper writes its child's memory record beside the
+  child that holds the collection; a log line into a manifest is not counted as a write.
+  NOT COUNTED on the node: how often a kept connection outlived its file. It needs a manifest replaced
+  under a paused collection with the worker up — every carry into a `.next` and every swap since October.
+  The whole suite on it: the failures were fixtures that stood for a maker without making the folder.
+
 ### 2026-12-18
 
 - **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN
@@ -109,6 +142,35 @@ measured (published figures disagree).
   not in use, no file naming it; an unreadable share; what the digest names is what a pull answers), all
   failing on the tree before.
 
+- **A COLLECTION THAT LEAVES — PAUSED, FORGOTTEN — IS WAITED FOR AND FETCHED NOTHING MORE, BY EVERY FETCHER
+  (architecture, `fetchers-heed-retirement`, on top of `fetchers-heed-switches`).** Found by filling in the
+  layout's table of which switch holds which fetch (docs/notes/architecture-layout.md §5.8, door 2): the
+  cells "retired while it ran" of two fetchers had never been measured. MEASURED here, on the code:
+  - *a deposit's sources*: a collection forgotten at the first source of a tick had its two sources still
+    due DOWNLOADED and then refused at the write ("no collection 'alice' is held"). Nothing landed; the
+    bytes moved. Now asked before each source (`sources.held`: no longer held);
+  - *history on request*: a collection forgotten after a question's versions were listed had the version
+    landed all the same, and `<root>/<name>/origin/history/…` STOOD AGAIN — the stray folder 2026-12-02's
+    forget found of the Met's fetch, through another fetcher. The request read the worker's stop alone;
+    its log line (`history._log`) and its registration (`discovery.register`) opened the collection's
+    manifest besides. Now the worker hands the request one stop per collection (`worker._history_stop`:
+    its pause, its retirement, the node's mode), asked before each version, the log and the registration.
+  ONE WAIT FOR ALL THREE. The morning's wait of a collection's retirement for the intake's unit
+  (`transport.wait_out`) is now a registry of its own, `app/at_work.py`, where the intake, a question's
+  fetch and a source's refresh each register their unit; `worker.retire_collection` waits for all of it
+  inside its bound and names what is still at work. And the order is fixed in one sentence there: ENTER,
+  THEN ASK. The retirement sets the stop and then waits; a unit that asked first and registered a moment
+  later began behind the wait's back — the morning's intake did exactly that (a check, then `working`),
+  a gap of microseconds I had left. Its fetching units now ask once at work (`transport.unit`), and its
+  two removal steps (a producer's withdrawal, a deprecated copy's expiry) are not begun for a collection
+  that is LEAVING (`transport.left`: the pause and the retirement) while a FROZEN one still applies them
+  (docs/notes/collection-freeze.md §1).
+  MY READING, stated as one: a pause or a retirement holds a question's fetch because the collection is
+  no longer the node's to write into, not because of any rule about readers. The freeze and
+  `acquire_enabled = false` are NOT read by a question's fetch, as before: that is the rule nobody wrote,
+  still the operator's (below).
+  NOT COUNTED on the node: whether either happened there. Both need a forget within a tick or within a
+  question's 90 s, of a deposit with due sources or of EUR-Lex with a history question in flight.
 - **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
   `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
   measurement, read against 07 §7.3 and the freeze note:

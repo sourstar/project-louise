@@ -38,6 +38,7 @@ def _node(monkeypatch, tmp_path):
     db.connect(real).close()
     broken = replace(real, name="EUR-Lex5.next",
                      manifest_path=tmp_path / "EUR-Lex5.next" / "state" / "manifest.sqlite")
+    (tmp_path / "EUR-Lex5.next").mkdir(exist_ok=True)       # her maker's: a connection makes no folder
     db.connect(broken).close()
     for wal in ("-wal", "-shm"):
         p = broken.manifest_path.with_name(broken.manifest_path.name + wal)

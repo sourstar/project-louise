@@ -1562,7 +1562,8 @@ def recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
 
 
 def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
-                   log: Callable[[str], None] | None = None) -> dict[str, str]:
+                   log: Callable[[str], None] | None = None,
+                   because: str = "the collection is paused") -> dict[str, str]:
     """A PAUSED COLLECTION IS STILL SEARCHED (`node pause <collection>` stops
     its work, never its readers): its kept statements are re-checked for
     search, READ ONLY — the run each side's encoder answers from, re-checked
@@ -1578,7 +1579,11 @@ def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
     run is heard (`paused_verdict_due`; München's review of 2893d3dd: a
     verdict asked every beat re-embedded a failing statement's sample for
     nothing). A DEFERRAL is raised (GateDeferred, the encoder away) and
-    asked again at the next beat."""
+    asked again at the next beat.
+
+    The same look serves a collection a `hold` command holds (`because`
+    says which in the line): the worker stood aside for its lock, and a
+    settle would write under it (worker `_settle_runs_for_search`)."""
     name, codex = collection.name, collection.codex
     recipe = collections_mod.recipe_for(collection)
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
@@ -1590,8 +1595,8 @@ def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
         body = runs_mod.statements_for_space(_root(), name, codex, role, signer=signer()).get(run_id)
         if body is None or not runs_mod.passing(body, codex):
             if log is not None:
-                log(f"{role} run {run_id[:23]}…: no passing statement kept; the collection is "
-                    f"paused, so it is not gated: its vector leg waits until it runs again")
+                log(f"{role} run {run_id[:23]}…: no passing statement kept; {because}, "
+                    f"so it is not gated: its vector leg waits until it runs again")
             continue
         recheck(_root(), name, codex, recipe, run_id, role=role, stop=stop, log=log, read_only=True)
     return verdict

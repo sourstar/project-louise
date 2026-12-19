@@ -4517,3 +4517,94 @@ head of the candidates, another peer's parts included, after this peer's own.
 Spec amendment named: 04 §4.5's "left to it" now reads "left to it unless
 this peer would otherwise wait" (operator, 2026-12-18). **After**: to
 measure with the GPU busy share and chunks/h.
+
+## 2026-12-18 — a question's history fetch and a deposit's sources end at their collection's retirement, and are waited for (fetchers-heed-retirement)
+
+**What changed.** No stage, batch, pool or order. Two more of the node's
+own fetchers END for a collection that leaves, and the retirement waits for
+three instead of one:
+- HISTORY ON REQUEST (`ask/history.fetch`, `serve`, `_log`). It read the
+  worker's stop alone. The worker now hands each request one stop per
+  collection (`worker._history_stop`: the process's, the node's mode, the
+  collection's own pause, its retirement — not its freeze, not
+  `acquire_enabled`, which stay a rule nobody wrote), asked before each
+  version, before the log line and before the registration.
+- A DEPOSIT'S SOURCES (`hold/sources.held`): before each source, whether the
+  collection is still held (`collections.by_name`).
+- THE RETIREMENT'S WAIT (`worker.retire_collection`) is for everything
+  registered in `app/at_work.py` — the intake's unit, a question's version,
+  a source's refresh — once, inside its own 60 s, and it names what is still
+  at work. Each registers its unit BEFORE it asks its stop.
+- THE INTAKE's fetching units ask once at work (`transport.unit`); its
+  withdrawal and expiry steps are not begun for a collection paused or
+  retired meanwhile (`transport.left`), and still are for a frozen one.
+
+**Cost, measured** (this container): a unit registered and released 1.44 µs,
+the retirement's wait 0.51 µs with nothing at work, `at_work.at` 0.46 µs.
+A question's version costs one registration and five events more. A due
+source costs one `collections.by_name` more — the call its own write
+(`deposit._collection`) already makes once: 7.8 µs here with no collection
+held, NOT MEASURED on the node's list. THE ONE WAIT THAT IS NEW: a
+collection paused while one of its sources is being refreshed holds the
+round loop until that source ends, inside the retirement's 60 s as its own
+threads always did — before, nothing waited and the refresh landed after
+the pause had answered.
+
+**Scenario owed with the AFTER.** A deposit with due sources, or EUR-Lex
+with a history question in flight, and a pause or a forget of it.
+
+**AFTER owed** (München, at the first such pause or forget): no
+`[warn:sources] <c>: <url>: DepositError: no collection … is held` after a
+forget, and `[info:sources] <c>: no longer held here` once instead; a
+question's answer naming `refused … was paused or retired on this node` for
+the versions not fetched; no `<root>/<c>/` standing after a forget; `node
+pause <c>` answering as fast as before unless a source's refresh or a
+version is in flight, then within that unit (a version: 20 s at most), and
+`[warn:worker] <c>: … is still in a unit after the retirement's bound`
+only for a source's refresh longer than the bound (a clone).
+
+
+## 2026-12-19 — the unjoined threads take a unit, a kept connection follows its file (only-a-maker-makes-the-folder)
+
+**What changed.** No stage, batch, pool or order. Who may write a
+collection's folder, and when a thread lets go of one:
+- THE UNJOINED WRITERS (index maintainer, publisher, settling of runs, the
+  two fetches asked again, the model pass) register a unit and then ask
+  whether the node holds the collection; not held, that collection is
+  skipped for the cycle and nothing of it is opened.
+- THE RETIREMENT (`worker.retire_collection`) takes the name out of the
+  round first, waits for what is registered inside its 60 s, then releases
+  the write lock; a forget run by the worker keeps it until the folder is
+  gone.
+- THE ROUND (`_sync_collections`) asks of each collection whether its
+  manifest FILE is the one its connection opened; where it is not, the
+  collection leaves and joins again by the add path, retired first where
+  the node held it. The stats publisher, the resident keeper and the intake
+  do the same for theirs (`db.keep_open`) and make no manifest.
+- THE START opens each collection on its own; one a maker holds, or whose
+  folder is not there, is not opened and is said, and the node starts.
+- THE SEEDER publishes and unpublishes a collection's served tree under the
+  node's lock where held, else under the write lock for the time of it;
+  refused, it says so once and asks again the next beat, announcing nothing.
+
+**Cost, measured** (this container, beside a running suite): a unit
+registered, asked and released 3.1 µs, `at_work.held` 0.16 µs; `db.stale`
+9.3 µs (one `stat`), once a collection a round; `db.keep_open` with nothing
+to do 10.4 µs per collection a beat. NOT MEASURED on the node's list or on
+its drives. THE WAITS THAT ARE NEW: a verb on a collection the node does
+not run (paused) is refused, naming the seeder, for the time a publish of
+its served tree takes; the retirement's wait now covers the maintainers'
+units, inside the same 60 s.
+
+**Scenario owed with the AFTER.** A forget and a rename of a running
+collection; a carry into a paused `.next` with the worker up; a start while
+a make holds a collection.
+
+**AFTER owed** (München, at the first of each): no `<root>/<name>/` standing
+after a forget or under the old name after a rename; `[info:worker] <c>:
+re-opened: its manifest file is not the one that was open` once after a
+carry or a swap, and the card's counts those of the new manifest without a
+restart; `[info:worker] <c>: not opened at the start: …` for a collection
+being made, and the node up; `[warn:worker] <c>: … is still in a unit after
+the retirement's bound` only for an index build or a publish longer than
+60 s; round times unchanged (`louise dev schedule-report`).

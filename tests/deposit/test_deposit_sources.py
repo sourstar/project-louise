@@ -366,3 +366,50 @@ def test_switches_that_cannot_be_read_fetch_nothing(node, site, accepted, charge
     assert "could not be read (OSError)" in said[0]
     monkeypatch.setattr(node_state, "paused_collections", readable)
     assert sources.tick(log=said.append) == 1
+
+
+def test_a_collection_forgotten_while_a_tick_runs_is_fetched_nothing_more(node, site, accepted,  # noqa: F811
+                                                                         charged, monkeypatch):
+    """Measured before the fix: the collection forgotten at its first source,
+    its two sources still due were DOWNLOADED and then refused at the write
+    ("no collection 'alice' is held") — bytes moved for a collection nobody
+    holds. Nothing landed then either, and nothing must be made again."""
+    import time
+    from app.hold import forget as forget_mod
+    make(node, "alice")
+    for page in ("page.html", "a.html", "b.html"):
+        sources.add("alice", f"{site.base}/{page}", 60)
+    t0 = time.time()
+    assert sources.tick(now=t0) == 3
+    real, done, said = sources.refresh, [], []
+
+    def refresh(name, url, *, now=None):
+        got = real(name, url, now=now)
+        done.append(url)
+        if len(done) == 1:
+            forget_mod.forget(node, "alice")
+        return got
+    monkeypatch.setattr(sources, "refresh", refresh)
+    before = len(charged)
+    assert sources.tick(now=t0 + 61 * 60, log=said.append) == 1
+    assert len(done) == 1 and len(charged) - before == 1, "the two still due moved no byte"
+    assert said == ["[info:sources] alice: no longer held here: nothing more is fetched for it"], said
+    assert not (node / "alice").exists()
+
+
+def test_a_source_being_refreshed_is_at_work_for_its_collection_and_its_switches_are_asked_then(node, site,  # noqa: F811
+                                                                                                accepted, charged,
+                                                                                                monkeypatch):
+    """ENTER, THEN ASK (app/at_work.py): a pause's retirement waits for the
+    source being fetched, and none begins behind the wait's back."""
+    from app import at_work
+    make(node, "alice")
+    sources.add("alice", f"{site.base}/page.html", 60)
+    seen, real_held, real_refresh = [], sources.held, sources.refresh
+    monkeypatch.setattr(sources, "held", lambda name, url: seen.append(("asked", at_work.at(name)))
+                        or real_held(name, url))
+    monkeypatch.setattr(sources, "refresh", lambda name, url, *, now=None:
+                        seen.append(("fetching", at_work.wait_out(name, 0.0))) or real_refresh(name, url, now=now))
+    assert sources.tick(log=lambda m: None) == 1
+    assert seen == [("asked", [sources.AT_WORK]), ("fetching", False)]
+    assert at_work.wait_out("alice", 0.0) is True

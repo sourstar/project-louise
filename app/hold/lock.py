@@ -73,6 +73,21 @@ class Held(CodexError):
                          f"(07 §7.7){tail}")
 
 
+class Gone(Held):
+    """The collection has no folder: forgotten or renamed since the taker
+    learned its name, or not made yet. NOTHING WAS MADE — a lock never makes
+    a collection's folder (2026-12-19): `_take` made its parents, so a taker
+    that lost the race with a forget left `<root>/<name>/state/lock` under a
+    name no longer held (the worker's round, staging of 3217a3cb; the shelf's
+    mover; a wake), each patched by a look before the take, which is the
+    race itself. A `Held`: every taker already answers "not now" to it."""
+
+    def __init__(self, name: str, folder: Path, *, exit_code: int = 3):
+        CodexError.__init__(self, f"{name!r} has no folder at {folder} — forgotten or renamed, or not "
+                                  f"made yet; taking its lock makes none (07 §7.8)")
+        self.holder, self.exit_code, self.waited = {}, exit_code, None
+
+
 def state_dir(root: Path, name: str) -> Path:
     """`<root>/<name>/state`, where 07 §7.8 puts the lock (app/hold/records.py
     lays the directory out the same way)."""
@@ -182,7 +197,13 @@ def _writer_of(state: Path) -> dict[str, Any] | None:
 
 def _take(state: Path, name: str, what: str, *, exit_code: int, file: str) -> Lock:
     p = Path(state) / file
-    p.parent.mkdir(parents=True, exist_ok=True)
+    if file == WORKER_LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)      # the node's own `state/`, not a collection's
+    else:
+        try:
+            p.parent.mkdir(exist_ok=True)                # one level: never the collection's folder
+        except FileNotFoundError:
+            raise Gone(name, p.parent.parent, exit_code=exit_code) from None
     f = open(p, "a+b")            # never truncated by an opener that may lose the race
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -313,6 +334,8 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
     answer — for 07 §7.7's four too, whose 2 says to pause first."""
     try:
         return take(state, name, what, exit_code=exit_code)
+    except Gone:
+        raise                                 # no folder: nobody holds it, and no wait brings it back
     except Held as e:
         # a nameless holder is the worker's hand-over as often as not (NAMELESS_S)
         if wait_s <= 0 or (e.holder and e.holder.get("what") != WORKER) or not still():
@@ -326,6 +349,8 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
         if who is None:
             try:
                 return take(state, name, what, exit_code=exit_code)
+            except Gone:
+                raise                         # forgotten while it was waited for
             except Held as e:
                 if e.holder and e.holder.get("what") != WORKER:
                     raise                     # another writer took it meanwhile: refused as `take` is

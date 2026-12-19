@@ -8,12 +8,22 @@ from types import SimpleNamespace
 from app import run_check, worker
 
 
-def _running(monkeypatch):
-    """The node in a mode that embeds, nothing paused: a settle embeds."""
+class _EveryLock(dict):
+    """The node runs every collection of the test: its write lock is held by
+    this process as the node (`worker._locks`, which a unit asks —
+    app/at_work.py)."""
+    def __contains__(self, name) -> bool:
+        return True
+
+
+def _running(monkeypatch, runs=None):
+    """The node in a mode that embeds, nothing paused, the collections' locks
+    held by it (`runs`: only these): a settle embeds."""
     from app import node_state
     monkeypatch.setattr(node_state, "worker_state", lambda *a: "running")
     monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
     monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
+    monkeypatch.setattr(worker, "_locks", _EveryLock() if runs is None else {n: object() for n in runs})
 
 
 def test_a_collection_holding_vectors_is_settled_once_and_one_without_is_left(tmp_path, monkeypatch):
@@ -97,6 +107,7 @@ def test_a_mode_that_does_not_embed_settles_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "_settled_for_search", set())
     monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
     mode = ["seed-only"]
+    monkeypatch.setattr(worker, "_locks", _EveryLock())      # the node runs them
     monkeypatch.setattr(node_state, "worker_state", lambda *a: mode[0])
     monkeypatch.setattr(node_state, "paused_collections", lambda *a: {"p"})
     settled = []
@@ -178,6 +189,7 @@ def test_query_mode_s_download_only_settles_and_fills_the_record_search_reads(tm
     monkeypatch.setattr(worker, "_release_embedder", lambda *a, **k: None)
     monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
     monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
+    monkeypatch.setattr(worker, "_locks", _EveryLock())      # the node runs it
     codex = SimpleNamespace(space_id="sha256:space")
     body = {"run": "sha256:095dbeec", "verdict": "pass"}
     monkeypatch.setattr(run_check, "_publishing", [])
@@ -226,7 +238,8 @@ def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, m
     heard = {"document": "sha256:r1"}
     monkeypatch.setattr(run_check, "answering", lambda c: dict(heard))
 
-    def read_only(c, *, stop=None, log=None):
+    def read_only(c, *, stop=None, log=None, because=None):
+        assert because == "the collection is paused"
         rechecked.append(c.name)
         a = answers.pop(0)
         if isinstance(a, Exception):
@@ -254,3 +267,54 @@ def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, m
     Stop.n = 0
     worker._settle_runs_for_search()
     assert rechecked == ["p", "p", "p"]
+
+
+def test_a_collection_a_command_holds_is_not_settled_and_nothing_of_it_is_opened(tmp_path, monkeypatch):
+    """The worker stands aside for a `hold` command that holds a collection's
+    write lock, and the collection is not paused. This thread asked only
+    "paused?": it settled the run under the command's lock, and its
+    `db.connect` made the manifest of a collection being made (app/db.py
+    `never_make_manifests` tells the same of the web). A unit asks whether
+    the node runs the collection, after it is registered (app/at_work.py).
+    Its SEARCH is still served: the read-only look of a paused collection,
+    which asks for no lock — or its vector leg would wait out the command."""
+    cols = []
+    for n in ("a", "b"):
+        d = tmp_path / n
+        (d / "lance" / "chunks.lance").mkdir(parents=True)
+        cols.append(SimpleNamespace(name=n, manifest_path=d / "manifest.sqlite", lance_dir=d / "lance"))
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: cols)
+    monkeypatch.setattr(run_check, "applies", lambda c: True)
+    opened = []
+    monkeypatch.setattr(worker.db, "connect", lambda c: opened.append(c.name) or SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(worker, "_settled_for_search", set())
+    monkeypatch.setattr(worker, "SETTLE_BEAT_S", 0.0)
+    _running(monkeypatch, runs=["b"])                # `a`: a command has its lock
+    settled, at, beats = [], [], []
+
+    def fake_allowed(con, collection, *, stop=None):
+        from app import at_work
+        settled.append(collection.name)
+        at.append(at_work.at(collection.name))
+        assert stop() is False
+        return True
+
+    class Stop:
+        def wait(self, s):
+            beats.append(s)
+            return len(beats) > 2
+
+        def is_set(self):
+            return False
+    looked = []
+    monkeypatch.setattr(worker, "_rechecked_paused", {})
+    monkeypatch.setattr(run_check, "answering", lambda c: {"document": "sha256:r1"})
+    monkeypatch.setattr(run_check, "recheck_paused",
+                        lambda c, *, stop=None, log=None, because=None:
+                        looked.append((c.name, because)) or {"document": "sha256:r1"})
+    monkeypatch.setattr(run_check, "embed_allowed", fake_allowed)
+    monkeypatch.setattr(worker, "_stop", Stop())
+    worker._settle_runs_for_search()
+    assert settled == ["b"] and opened == ["b"], "settled, or opened, under a command's lock"
+    assert looked == [("a", "a command holds the collection")], "read only, once: its search is served"
+    assert at == [["its run's settling"]], "a unit the retirement waits for"

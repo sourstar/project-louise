@@ -286,13 +286,109 @@ def test_the_worker_s_intake_stop_is_the_mode_the_pause_the_retirement_and_the_f
 
 def test_a_collection_s_retirement_waits_for_the_intake_s_unit_bounded_and_says_so(isolated_config,
                                                                                     monkeypatch, capsys):
-    from app import worker
+    """One wait for everything that writes into the collection from a thread
+    that is not its own (app/at_work.py), and what is still at work is named."""
+    from app import at_work, worker
     asked: list[tuple[str, float]] = []
-    monkeypatch.setattr(transport, "wait_out", lambda name, timeout: asked.append((name, timeout)) or True)
+    real = at_work.wait_out
+    monkeypatch.setattr(at_work, "wait_out", lambda name, timeout: asked.append((name, timeout)) or real(name, timeout))
     worker.retire_collection("gutenberg", timeout=0.5)
     assert [n for n, _ in asked] == ["gutenberg"] and 0.0 <= asked[0][1] <= 0.5
-    assert "intake" not in capsys.readouterr().out
-    monkeypatch.setattr(transport, "wait_out", lambda name, timeout: False)
-    worker.retire_collection("gutenberg", timeout=0.2)
-    assert "gutenberg: its intake from peers is still in a unit after the retirement's bound" \
-        in capsys.readouterr().out
+    assert "still in a unit" not in capsys.readouterr().out
+    release, entered = threading.Event(), threading.Event()
+
+    def a_long_unit() -> None:
+        with transport.working("gutenberg"):
+            entered.set()
+            release.wait(10)
+    t = threading.Thread(target=a_long_unit, daemon=True)
+    t.start()
+    assert entered.wait(5)
+    try:
+        t0 = time.monotonic()
+        worker.retire_collection("gutenberg", timeout=0.3)
+        assert 0.25 <= time.monotonic() - t0 < 5.0, "waited for, and bounded"
+        assert "gutenberg: its intake from peers is still in a unit after the retirement's bound" \
+            in capsys.readouterr().out
+    finally:
+        release.set()
+        t.join(5)
+    assert at_work.wait_out("gutenberg", 1.0) is True
+
+
+# ---- enter, then ask; and the two switches that say a collection LEAVES --------
+
+def test_a_unit_of_the_intake_is_at_work_before_its_collection_s_stop_is_asked():
+    """The retirement sets the stop and THEN waits for what is at work
+    (app/at_work.py). A unit that asked first and went to work after began
+    behind the wait's back."""
+    from app import at_work
+    seen = []
+
+    class Asked:
+        def is_set(self) -> bool:
+            seen.append(at_work.at("g"))
+            return True
+    with transport.unit(threading.Event(), lambda name: Asked(), "g") as on:
+        assert on is False, "switched off: the caller begins nothing"
+    assert seen and all(s == [transport.INTAKE] for s in seen)
+    with transport.unit(threading.Event(), None, "g") as on:
+        assert on is True and transport.wait_out("g", 0.0) is False
+    assert transport.wait_out("g", 0.0) is True
+
+
+def test_leaving_is_the_pause_and_the_retirement_and_never_the_freeze(monkeypatch):
+    from app import worker
+    name = "intake-leaves"
+    for d in (worker._own_pauses, worker._gone):
+        monkeypatch.setitem(d, name, threading.Event())
+    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker, "_paused", threading.Event())
+    monkeypatch.setattr(worker, "_stop", threading.Event())
+    assert transport.left(worker._intake_stop, name) is False
+    assert transport.left(None, name) is False, "without the worker's word nothing has left"
+    for ev, leaves in ((worker._own_pause_event(name), True), (worker._gone_event(name), True),
+                       (worker._frozen_event(name), False), (worker._paused, False)):
+        ev.set()
+        assert transport.left(worker._intake_stop, name) is leaves
+        assert worker._intake_stop(name).is_set() is True
+        ev.clear()
+
+    def broken(name):
+        raise RuntimeError("no")
+    assert transport.left(broken, name) is False
+
+
+@pytest.mark.parametrize("switch, applied", [("frozen", True), ("left", False)])
+def test_a_withdrawal_is_applied_under_a_freeze_and_not_begun_for_a_collection_that_left(node, quiet,  # noqa: F811
+                                                                                        monkeypatch, switch,
+                                                                                        applied):
+    """A frozen node must not keep serving a bundle its producer disowned
+    (docs/notes/collection-freeze.md §1); a collection being paused or
+    forgotten begins nothing — its retirement waits only for what is
+    already at work."""
+    from app.share import deprecate, withdraw
+    codex, name, d, first = a_shard(node)
+    _events(monkeypatch, codex, 0)
+    begun = []
+    monkeypatch.setattr(withdraw, "drop_withdrawn", lambda *a, **k: begun.append("withdraw")
+                        or {"dropped": [], "not_the_producer": []})
+    monkeypatch.setattr(deprecate, "expire", lambda *a, **k: begun.append("expire") or {"expired": []})
+
+    class Stop:
+        def __init__(self, on: bool, leaves: bool) -> None:
+            self._on = on
+            self.leaves = threading.Event()
+            if leaves:
+                self.leaves.set()
+
+        def is_set(self) -> bool:
+            return self._on
+    stop_for = lambda n: Stop(True, switch == "left")  # noqa: E731
+    ncon = peers.connect()
+    accept.beat([C(name, codex)], {name: object()}, ncon, session_factory=lambda: None, root=node,
+                now=time.time(), stop=threading.Event(),
+                frozen=frozenset({name}) if switch == "frozen" else frozenset(), stop_for=stop_for)
+    ncon.close()
+    assert begun == (["withdraw", "expire"] if applied else [])
+    assert transport.wait_out(name, 0.0) is True

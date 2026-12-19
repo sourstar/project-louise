@@ -174,6 +174,7 @@ def test_a_routed_pause_answers_200_once_applied_and_503_past_its_bound(client, 
     from app.hold import lock as lock_mod
     real_run = ac.run
     state = lock_mod.state_dir(config.louise_root() / "collections", "c")
+    state.parent.mkdir(parents=True, exist_ok=True)                 # its maker made its folder: a lock makes none
     in_its_unit = lock_mod.take(state, "c", lock_mod.WORKER)        # the worker, finishing its unit
     try:
         r = client.post("/api/node/pause", json={"collection": "c", "wait": 0.5})
