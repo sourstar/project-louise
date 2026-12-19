@@ -859,3 +859,75 @@ def test_a_fetch_that_outlives_the_wait_defers_the_swap(held, steps, tmp_path, m
     assert (root / "old.toml").is_file(), "nothing deleted"
     monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: None)
     assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the swap"
+
+
+# ---- a predecessor that READS a sister's text index (app/text_index.py) -------------------
+
+@pytest.fixture
+def reader(held):
+    """`old` reads `w`'s text index, as gutenberg-nemo read gutenberg's: the
+    language groups under `w/index`, `old`'s own `index/` a catalogue, its
+    documents marked indexed."""
+    from app import text_index
+    root, _old, _chunks = held
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    con.execute("UPDATE documents SET rdf_done=1, fts_done=1, chunks=3")
+    con.commit()
+    (root / "w" / "state").mkdir(parents=True)
+    hers = sqlite3.connect(root / "w" / "state" / "manifest.sqlite")
+    con.backup(hers)                                 # `w` marks the same documents: it wrote the index
+    hers.close()
+    con.close()
+    for lang in ("en", "fr"):
+        g = root / "w" / "index" / lang
+        g.mkdir(parents=True)
+        (g / "meta.json").write_text("{}", encoding="utf-8")
+        (g / "seg.store").write_bytes(b"the words")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    (root / "old" / "index" / "_catalog" / "c.store").write_bytes(b"cat")
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    return root
+
+
+def test_a_reader_s_copy_that_holds_the_groups_itself_is_proven_as_each_reads_it(reader, steps, tmp_path, monkeypatch):
+    """Identities unknown or different, the successor holds a copy of the
+    groups (ecbcd9c4): its own folder then holds what its predecessor's
+    never did. The proof compared the two folders and refused this copy
+    ("index/ (1 files … against 5 files)"); it is of the index AS EACH ONE
+    READS IT."""
+    from app import text_index
+    root = reader
+    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("one", "another"))
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
+    assert text_index.placement(root, "old.next") is None
+    assert {g.name for g in text_index.group_dirs(root / "old.next" / "index")} == {"en", "fr"}
+    assert text_index.index_digest(root, "old.next") == text_index.index_digest(root, "old")
+    kept = json.loads(wf.progress_path("old").read_text())["steps"]["carry"]["result"]
+    assert kept["index"] == text_index.index_digest(root, "old.next")
+
+
+def test_a_reader_s_copy_that_joins_the_same_index_is_proven_by_its_own_folder(reader, steps, tmp_path, monkeypatch):
+    from app import text_index
+    root = reader
+    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("id1", "id1"))
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
+    assert text_index.placement(root, "old.next")["dir"] == "w/index"
+    assert not text_index.group_dirs(root / "old.next" / "index"), "the same files: nothing to hash twice"
+
+
+def test_a_copy_that_does_not_read_what_its_predecessor_read_is_refused_by_the_proof(
+        reader, steps, tmp_path, monkeypatch, capsys):
+    """gutenberg-nemo, 2026-12-17, as the carry was then: the two folders
+    are byte for byte the same — a catalogue and no group — and the copy
+    searches nothing. The proof refuses it, and nothing is recorded: the
+    swap cannot follow."""
+    root = reader
+    monkeypatch.setattr(carry_mod, "_reader_join", lambda r, a, b: (False, None))
+    capsys.readouterr()
+    assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
+    err = capsys.readouterr().err
+    assert "old.next is not old's copy" in err and "index/" in err
+    assert recreate.tree_digest(root / "old" / "index") == recreate.tree_digest(root / "old.next" / "index"), \
+        "the folders are the same: it is what they READ that differs"
+    assert "carry" not in json.loads(wf.progress_path("old").read_text())["steps"]
