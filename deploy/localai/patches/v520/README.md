@@ -724,6 +724,8 @@ runs the code it ran on `3f11fb921e1b`; 0059 adds a model; 0064 touches CUDA/HIP
 | `0063` | 1053 | — (IntelLLVM compile flags, integer edge alignment) |
 | `0064` | 1054 | — (`ggml_cuda_unroll` inlined, llama.cpp issue 32178; CUDA/HIP) |
 | `0065` | 1055, refreshed: it applied with fuzz 1 after LocalAI's 0041 | `LOUISE_HIP_FATTN_TILE=1` |
+| `0066` | 1061 | — (an empty KV cache places a task from cell 0) |
+| `0067` | 1062 | — (RDNA4 flash attention accumulates V*softmax in float, not half: every Nemotron calibration text within 0.999995 with FA on, engine `cef7f6bd2bbc`, RX 9060 XT, ROCm 10.4, 2026-12-19; HIP RDNA4 only) |
 
 Inner numbers: 0055–0057 took 1053–1055 on their branches and 0063–0065 took them again on theirs. 0061–0063 are
 inside the deployed engines (`bec12474de55`, `771df3f8b1a0`, `3f11fb921e1b`), whose names are digests of their bytes,
