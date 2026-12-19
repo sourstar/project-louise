@@ -136,8 +136,9 @@ is on disk (07 §7.8), and the only code that opens it. The manifest, the \
 node database, the Lance table, the lexical index, the derived caches, the \
 three configuration tiers."""
 members = [
-    # what a collection's folder holds (app/collection_files.toml)
-    "collection_files",
+    # what a collection's folder holds (app/collection_files.toml), and what
+    # names a collection from outside it (app/collection_refs.toml)
+    "collection_files", "collection_refs",
     # the three tiers, and the node's own state
     "config", "platform_config", "node_profile", "node_state", "node_mode",
     # which switch holds which fetch (app/fetch_switches.toml; a door, §5.8),

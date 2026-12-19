@@ -134,3 +134,66 @@ def test_the_tab_shows_the_dropdown_and_saves_each_value(client):
     assert g.status_code == 200 and g.json()["voices"] == ["v2"]
     assert client.get("/admin/users?u=guests", headers=ADMIN).status_code == 200
     assert client.get("/admin/users", headers={"Authorization": "Bearer nope"}).status_code in (401, 403)
+
+
+# ---- the hides follow a collection through a change of its id (2026-12-19) ---------------
+
+def test_a_reader_s_hides_follow_a_collection_to_its_new_id(isolated_config):
+    """The tab hides by collection id (07 §7.4), and a layers refit, a weights
+    refit and a pinned run change the id of a collection that is the same to
+    its readers. Until 2026-12-19 nothing re-pointed the lists: they named an
+    id nothing held, and the collection was shown again."""
+    users.add("bea")
+    users.add("carlo")
+    users.set_profile("bea", hide_collections=["sha256:a", "sha256:x"], hide_annotations=["sha256:b"])
+    users.set_guest(hide_collections=["sha256:a"], voices=["v1"])
+    users.set_profile("carlo", hide_collections=["sha256:x"])
+    tokens = {u.name: u.token_sha256 for u in users.load()}
+    assert users.hides_naming({"sha256:a": "sha256:A"}) == ["[guest]", "bea"]
+    assert users.hides_naming({"sha256:nobody": "sha256:N"}) == []
+    assert users.follow({"sha256:a": "sha256:A", "sha256:b": "sha256:B"}) == ["[guest]", "bea"]
+    users._cache = None
+    assert users.hidden_ids(BEA) == {"sha256:A", "sha256:x", "sha256:B"}
+    bea = next(u for u in users.load() if u.name == "bea")
+    assert bea.hide_collections == ("sha256:A", "sha256:x") and bea.hide_annotations == ("sha256:B",), (
+        "each at its place, in its own list")
+    assert users.load_guest().hide_collections == ("sha256:A",) and users.load_guest().voices == ("v1",)
+    assert users.hidden_ids(CARLO) == {"sha256:x"}, "a list naming none of them is as it was"
+    assert {u.name: u.token_sha256 for u in users.load()} == tokens, "nothing else of an entry moves"
+
+
+def test_following_is_repeatable_and_writes_nothing_where_no_list_changes(isolated_config):
+    users.add("bea")
+    users.set_profile("bea", hide_collections=["sha256:a"])
+    assert users.follow({"sha256:a": "sha256:A"}) == ["bea"]
+    stat = users.path().stat()
+    raw = users.path().read_bytes()
+    assert users.follow({"sha256:a": "sha256:A"}) == [] and users.follow({}) == []
+    assert users.follow({"sha256:A": "sha256:A"}) == [], "an id that does not change"
+    after = users.path().stat()
+    assert (after.st_ino, after.st_mtime_ns) == (stat.st_ino, stat.st_mtime_ns) and users.path().read_bytes() == raw
+
+
+def test_a_successor_is_hidden_beside_its_predecessor_and_alone_after_the_swap(isolated_config):
+    """A re-creation's successor exists while its predecessor is held: both
+    are hidden, the predecessor's id first; the swap leaves the successor's."""
+    users.add("bea")
+    users.set_profile("bea", hide_collections=["sha256:other", "sha256:pred"])
+    assert users.follow({"sha256:pred": "sha256:next"}, beside=True) == ["bea"]
+    assert users.load()[0].hide_collections == ("sha256:other", "sha256:pred", "sha256:next")
+    assert users.follow({"sha256:pred": "sha256:next"}, beside=True) == [], "repeatable"
+    assert users.follow({"sha256:pred": "sha256:next"}) == ["bea"]
+    assert users.load()[0].hide_collections == ("sha256:other", "sha256:next")
+
+
+def test_no_users_file_is_made_by_following_and_one_that_does_not_read_refuses(isolated_config):
+    assert users.follow({"sha256:a": "sha256:A"}) == [] and not users.path().exists()
+    assert users.hides_naming({"sha256:a": "sha256:A"}) == []
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    with pytest.raises(users.UserError, match="does not read"):
+        users.hides_naming({"sha256:a": "sha256:A"})
+    with pytest.raises(users.UserError, match="does not read"):
+        users.follow({"sha256:a": "sha256:A"})
+    assert users.path().read_text(encoding="utf-8") == "[guest\nhide_collections = [", "left as it is"

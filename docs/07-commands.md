@@ -199,7 +199,8 @@ louise hold
                  coverage rows deleted, this node's attestations of the latest snapshot signed again (others set
                  aside), RAGE settings, carry records, the published marker and the publisher's row — and in every
                  annotations collection naming it, re-keyed in its turn with its cascade record; platform.toml's
-                 quarantine_in_use_before re-keyed through its writer. At restart search is withheld until the
+                 quarantine_in_use_before re-keyed through its writer, and users.toml's hide lists the same
+                 (2026-12-19: what the users tab hides stays hidden). At restart search is withheld until the
                  gate passes for the new space where quarantine enforces (where it reports, search goes on and
                  `show` reads quarantine until then). Resumable by its marker. No rollback in code: the dry run names
                  every dataset it writes by its real path and the host's source and mount point holding it
@@ -821,7 +822,9 @@ louise dev                                                             operator 
                                                                        `publish:<name>` row, coverage rows, a published attestation, a certifier's pointer or anchor,
                                                                        a chain fetched from a peer, a held Codex naming the id; and whatever of these cannot be read
                                                                        (a locked node database, a Codex file, a missing manifest): a doubt refuses. The plan with
-                                                                       --dry-run or without --yes (a pin under way is said so); resumable (`state/pin-run.json`)
+                                                                       --dry-run or without --yes (a pin under way is said so); resumable (`state/pin-run.json`).
+                                                                       Outside its folder (2026-12-19): platform.toml's quarantine_in_use_before and users.toml's
+                                                                       hide lists follow the id, each through its writer
   eurlex-dump <collection> [--dump <dir>] [--languages <codes>] [--carry-from <dir>]
                                                                        every EUR-Lex unit the Data Dump gives, built from it alone into a parser-4 collection's corpus:
                                                                        the MTD tree scoped to each language and the items of the form Cellar would choose; no Cellar
@@ -2063,7 +2066,12 @@ if there is no voice, the read aloud feature is disabled (not shown)";
 "I don't want to keep track of synthetic vs cloned"). `GET /admin/users`,
 one reader at a time; its first entry is the readers with no account. Per
 account in `users.toml`: `first_name`, `last_name`, `hide_collections`
-and `hide_annotations` (collection ids, so a rename keeps them) and
+and `hide_annotations` (collection ids, so a rename keeps them; A CHANGE OF
+ID CARRIES THEM, *amended 2026-12-19*: a refit, a weights refit and a
+pinned run re-point the lists to the new id through their writer, and a
+re-creation's successor is listed beside its predecessor from its create
+and alone after the swap — `users.follow`; a users file that does not read
+refuses each of them before anything is written) and
 `voices` (the voices enabled); `[guest]` holds the same three lists for
 readers with no account. `PATCH /admin/api/users/{name}` and
 `PATCH /admin/api/guest` write them. A collection or annotations
@@ -3078,7 +3086,9 @@ hidden = true                                  # optional (2026-11-28, operator:
                                                # guest) as if it did not exist: not listed, searched or read, its claims (an
                                                # annotations collection's) never attached, shown or walked; named, it is unknown.
                                                # Absent = false. The Library's hide box, `--set hidden=…`
-                                               # (collections.hidden_from, docs/notes/collection-hide.md)
+                                               # (collections.hidden_from, docs/notes/collection-hide.md).
+                                               # A re-creation's interim (`<name>.next`) is created with its
+                                               # predecessor's `hidden = true` (2026-12-19, recreate.predecessor_display)
 state = "ready"                                # optional (2026-11-29, operator; docs/notes/collection-states.md): ONLINE — `ready`
                                                # (its vector table on the fastest disk) or `lazy` (on a slower, bigger one, its
                                                # indexes too) — or OFFLINE — `shelved` (a whole copy on the archive root) or

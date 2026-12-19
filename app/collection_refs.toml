@@ -1,0 +1,565 @@
+# WHAT NAMES A COLLECTION FROM OUTSIDE ITS FOLDER — one row for each thing of
+# the node that names a held collection by its local name, its id, its
+# folder's path or its space, and lies outside `collections/<name>/`
+# (docs/notes/architecture-layout.md §5.2, stage 4; app/collection_files.toml
+# is the same statement for what lies INSIDE the folder).
+#
+# WHY. Four verbs change what such a thing names: a rename (the name and the
+# path), a change of id in place (a layers refit, a weights refit, the pinned
+# run), a re-creation (a successor takes the name) and a forget. Each verb
+# kept its own list of what to re-point, and each list forgot something:
+#   - the users tab's hide lists name ids, and no verb that changes an id
+#     followed them: on the node, 2026-12-19, three readers each hid seven ids
+#     nothing held (the collections were shown to them);
+#   - a rename moved a folder other collections' manifests read through;
+#   - a fetch trial's outcome, kept by the manifest's path, stayed behind a
+#     rename, so a trial a refusal had ended ran again;
+#   - the publisher's record, kept by name, outlived a forget;
+#   - the pinned run did not re-key platform.toml's quarantine list.
+# The operator's ask (2026-12-19, through München): "a state file that says
+# "read X elsewhere" must not be droppable by a remake".
+#
+# A ROW.
+#   name    the row's own short name.
+#   where   the file and key, in plain words.
+#   what    what it is for.
+#   writer  the module of app/ that owns it.
+#   by      how it names the collection: "name" (the local name), "id" (the
+#           collection_id), "path" (the folder's path, or one under it),
+#           "space" (the space_id).
+#   files, keys, tables
+#           where the net finds it (tests/conftest.py): `files` are fnmatch
+#           patterns of a path's tail, `keys` of a key of a node-level SQLite
+#           file's `control` table, `tables` of another of its tables
+#           (`table` or `table.column`). `<name>` is a held collection's
+#           local name.
+#   naming, follower, at
+#           WHO READS IT, WHO WRITES IT AND WHERE IT IS, by name
+#           (`module:attr`), where the thing is owned by a layer ABOVE `hold`
+#           (the users tab is `ask`): the verbs call app/collection_refs.py
+#           `naming`, `follow` and `path_of`, which call these — `hold` never
+#           imports the owner (app/layout.toml).
+#
+# ONE WORD FOR EACH VERB, each in its own table with `why`, and — for a word
+# that DOES something — `how` (the function that does it, `module:attr`) and
+# `test` (the tests that fail without it). tests/test_collection_refs.py
+# holds every word to this file: a `how` that does not resolve, a `test` that
+# does not exist and a doing word with neither fail.
+#
+#   [ref.rename]     the local name and the folder's path change, the id stays
+#       move     re-pointed to the new name or path
+#       keep     names neither the name nor the path: nothing to do
+#       refuse   the rename refuses while it stands, naming the repair
+#       expire   gone on its own within `expires`; nothing is carried
+#       unknown  nobody decided
+#   [ref.id_change]  the id changes in place (refit, weights refit, pinned run)
+#       follow   re-pointed to the new id
+#       drop     true of the old id alone: ended
+#       keep     does not name the id: nothing to do
+#       past     history: names the id it had, by design
+#       refuse | expire | unknown
+#   [ref.successor]  a re-creation: `<name>.next` is made, then swapped onto
+#                    the name (the operator's forget, then a rename)
+#       carry    what the predecessor had is the successor's too
+#       new      the successor starts with its own; the predecessor's goes as
+#                `forget` says
+#       past | expire | unknown
+#   [ref.forget]     the collection is no longer held
+#       drop     ended or removed with it
+#       aside    set aside, named
+#       hand     handed to the collection that still needs it
+#       keep     kept, by design
+#       refuse   the forget refuses while it stands, naming the repair
+#       past | expire | unknown
+#
+# `unknown` IS COUNTED (tests/test_collection_refs.py) and only goes down.
+
+[[ref]]
+name = "collection file"
+where = "CONFIG_DIR/collections/<name>.toml: the file's own name, and its `codex = \"<id>\"` line"
+what = "this node's settings for the collection; holding it IS having the file (07 §7.8)"
+writer = "app/collection_file.py"
+by = ["name", "id"]
+files = ["collections/<name>.toml"]
+[ref.rename]
+does = "move"
+why = "the file is found by the collection's name"
+how = ["app.hold.rename:rename"]
+test = ["tests/hold/test_rename.py::test_a_rename_moves_everything_that_carries_the_name"]
+[ref.id_change]
+does = "follow"
+why = "a file naming the old id holds nothing: the collection would stop being served"
+how = ["app.collection_file:recodex", "app.hold.pin_run:_repoint_file"]
+test = [
+    "tests/hold/test_refit_offline.py::test_the_one_affected_book_is_reset_and_the_identity_replaced_everywhere",
+    "tests/hold/test_refit_offline.py::test_a_collection_file_the_writer_cannot_rewrite_refuses_in_the_plan",
+    "tests/hold/test_reweigh.py::test_the_family_adopts_the_new_weights_in_place",
+    "tests/hold/test_pin_run.py::test_what_names_the_id_from_outside_its_folder_follows_the_pin",
+]
+[ref.successor]
+does = "carry"
+why = "the operator's settings are the collection's, whichever Codex it has: the predecessor's file, its `codex` and `embed` lines the successor's"
+how = ["app.hold.recreate:carried_file"]
+test = ["tests/hold/test_collection_recreate.py::test_the_carried_file_is_the_predecessors_but_its_codex_and_embed"]
+[ref.forget]
+does = "drop"
+why = "not held from then on: no round starts a thread for it (07 §7.3)"
+how = ["app.hold.forget:_forget"]
+test = ["tests/hold/test_forget_exact_name.py::test_the_incident_replayed_forget_finishes_only_its_own_folder"]
+
+[[ref]]
+name = "collection file before a carry"
+where = "CONFIG_DIR/collections/<name>.toml.before-carry"
+what = "the target's own collection file a carry replaced with its predecessor's, kept beside it (app/hold/carry.py `carry_file`); no loader reads it"
+writer = "app/hold/carry.py"
+by = ["name", "id"]
+files = ["collections/<name>.toml.before-carry"]
+[ref.rename]
+does = "unknown"
+[ref.id_change]
+does = "unknown"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "unknown"
+
+[[ref]]
+name = "hide lists"
+where = "CONFIG_DIR/users.toml: `hide_collections` and `hide_annotations` of [guest] and of each [[user]]"
+what = "what the users tab hides from a reader (07 §7.4)"
+writer = "app/users.py"
+by = ["id"]
+files = ["users.toml"]
+naming = "app.users:hides_naming"
+follower = "app.users:follow"
+at = "app.users:path"
+[ref.rename]
+does = "keep"
+why = "the lists name ids, and a rename changes none"
+[ref.id_change]
+does = "follow"
+why = "a list naming an id nothing holds hides nothing: the collection is shown to a reader it was hidden from"
+how = ["app.collection_refs:follow"]
+test = [
+    "tests/hold/test_refit_offline.py::test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through_the_refit",
+    "tests/hold/test_refit_offline.py::test_a_users_file_that_does_not_read_refuses_in_the_plan",
+    "tests/hold/test_refit_offline.py::test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun_finishes",
+    "tests/hold/test_reweigh.py::test_what_the_users_tab_hides_stays_hidden_under_the_new_weights",
+    "tests/hold/test_pin_run.py::test_what_names_the_id_from_outside_its_folder_follows_the_pin",
+]
+[ref.successor]
+does = "carry"
+why = "hidden beside its predecessor from the moment it is made, and alone after the swap: never shown in between"
+how = ["app.hold.recreate:follow_hides", "app.hold.recreate:hides_after_swap"]
+test = [
+    "tests/hold/test_recreate_title.py::test_an_interim_takes_its_predecessor_s_hiding_and_never_its_showing",
+    "tests/hold/test_collection_recreate.py::test_a_re_creation_of_a_hidden_collection_is_hidden_from_its_make_to_after_the_swap",
+    "tests/test_users_tab.py::test_a_successor_is_hidden_beside_its_predecessor_and_alone_after_the_swap",
+]
+[ref.forget]
+does = "keep"
+why = "an id nothing holds hides nothing, and the same collection taken again is hidden again; `louise user hides` names what a list no longer finds"
+
+[[ref]]
+name = "quarantine list"
+where = "CONFIG_DIR/platform.toml [node] quarantine_in_use_before"
+what = "the ids whose copies were in use before the quarantine switch: reported, not withheld (07 §7.8)"
+writer = "app/platform_config.py"
+by = ["id"]
+files = ["platform.toml"]
+[ref.rename]
+does = "keep"
+why = "the list names ids, and a rename changes none"
+[ref.id_change]
+does = "follow"
+why = "a copy that dropped out of the list would be withheld at the next start"
+how = ["app.hold.refit:_rekey_quarantine"]
+test = [
+    "tests/hold/test_refit_offline.py::test_the_one_affected_book_is_reset_and_the_identity_replaced_everywhere",
+    "tests/hold/test_refit_offline.py::test_a_platform_file_its_writer_cannot_rewrite_refuses_in_the_plan",
+    "tests/hold/test_pin_run.py::test_what_names_the_id_from_outside_its_folder_follows_the_pin",
+]
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "keep"
+why = "an id nothing holds excuses nothing; the same copy taken again is the copy the operator listed"
+
+[[ref]]
+name = "deposit space"
+where = "CONFIG_DIR/platform.toml [deposit.collections.<name>] space_from"
+what = "the collection a deposit collection takes its space from"
+writer = "app/platform_config.py"
+by = ["name"]
+files = ["platform.toml"]
+[ref.rename]
+does = "unknown"
+[ref.id_change]
+does = "keep"
+why = "by local name: the id is read when it is used"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "unknown"
+
+[[ref]]
+name = "pause"
+where = "node.sqlite control `paused_collections`"
+what = "the collections an operator paused (`node pause <collection>`; invariant 10: survives a restart)"
+writer = "app/node_state.py"
+by = ["name"]
+keys = ["paused_collections"]
+[ref.rename]
+does = "move"
+why = "a paused collection stays paused under its new name"
+how = ["app.node_state:set_paused"]
+test = ["tests/hold/test_rename.py::test_a_rename_moves_everything_that_carries_the_name"]
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "new"
+why = "the interim's own pause moves onto the name with it; the predecessor's ends with its forget"
+[ref.forget]
+does = "drop"
+why = "a collection made later under the name was never paused"
+how = ["app.hold.forget:_release_name"]
+test = ["tests/hold/test_rename.py::test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name"]
+
+[[ref]]
+name = "freeze"
+where = "node.sqlite control `frozen_collections`"
+what = "the collections frozen: nothing of them is written (`hold collection freeze`)"
+writer = "app/node_state.py"
+by = ["name"]
+keys = ["frozen_collections"]
+[ref.rename]
+does = "move"
+why = "a frozen collection must not thaw by being renamed"
+how = ["app.node_state:set_frozen"]
+test = ["tests/hold/test_rename.py::test_a_rename_carries_the_freeze_as_it_carries_the_pause"]
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "new"
+why = "the interim's own; the predecessor's ends with its forget"
+[ref.forget]
+does = "drop"
+why = "a collection made later under the name was never frozen"
+how = ["app.hold.forget:_release_name"]
+test = ["tests/hold/test_rename.py::test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name"]
+
+[[ref]]
+name = "publisher's record"
+where = "node.sqlite control `publish:<name>`"
+what = "the publisher's last pass over the collection (`node show`)"
+writer = "app/node_state.py"
+by = ["name"]
+keys = ["publish:<name>"]
+[ref.rename]
+does = "move"
+why = "the pass was of this collection, whatever it is called"
+how = ["app.node_state:move_publisher_record"]
+test = ["tests/hold/test_rename.py::test_the_publisher_s_record_follows_the_rename"]
+[ref.id_change]
+does = "drop"
+why = "the new id is published afresh (the two refits); the pinned run refuses a collection the publisher made a pass for"
+how = ["app.hold.refit:_forget_publisher", "app.hold.pin_run:_publisher_ran"]
+test = [
+    "tests/hold/test_refit_offline.py::test_the_one_affected_book_is_reset_and_the_identity_replaced_everywhere",
+    "tests/hold/test_pin_run.py::test_anything_published_or_shared_is_refused",
+]
+[ref.successor]
+does = "new"
+why = "the successor was never published: the predecessor's record ends with its forget"
+[ref.forget]
+does = "drop"
+why = "`node show` lists no pass of a collection that is gone, and one made later under the name was never published"
+how = ["app.node_state:drop_publisher_record"]
+test = ["tests/hold/test_rename.py::test_a_forget_ends_the_publisher_s_record_kept_by_its_name"]
+
+[[ref]]
+name = "published attestations"
+where = "node.sqlite `attestations_published` (collection_id)"
+what = "the attestations this node published about a collection (app/share/attest.py): what is not published twice"
+writer = "app/share/attest.py"
+by = ["id"]
+tables = ["attestations_published"]
+[ref.rename]
+does = "keep"
+why = "by id"
+[ref.id_change]
+does = "unknown"
+[ref.successor]
+does = "past"
+why = "what was published of the predecessor stays said: a forget recalls nothing (07 §7.3)"
+[ref.forget]
+does = "past"
+why = "\"this peer's attestations as published … are untouched\" (app/hold/forget.py; 07 §7.3)"
+
+[[ref]]
+name = "fetch trial"
+where = "node.sqlite control `fetch_trial:<the manifest's path>`"
+what = "the outcome of a fetch's trial of its settings (app/acquire/fetch_settings.py): a trial a refusal ended is not run again"
+writer = "app/acquire/fetch_settings.py"
+by = ["path"]
+keys = ["fetch_trial:*"]
+[ref.rename]
+does = "move"
+why = "left behind, a trial the origin refused runs again under the new path"
+how = ["app.node_state:move_fetch_trial"]
+test = [
+    "tests/hold/test_rename.py::test_a_fetch_trial_a_refusal_ended_stays_ended_under_the_new_name",
+    "tests/hold/test_rename.py::test_a_rename_of_a_collection_that_ran_no_trial_moves_none",
+]
+[ref.id_change]
+does = "keep"
+why = "by the manifest's path, which a change of id in place leaves"
+[ref.successor]
+does = "carry"
+why = "the same origin under the same path: the outcome kept at the name is the successor's once it takes the name"
+how = ["app.node_state:move_fetch_trial"]
+test = ["tests/hold/test_rename.py::test_a_re_creation_s_successor_renamed_onto_the_name_keeps_the_outcome_kept_there"]
+[ref.forget]
+does = "keep"
+why = "the origin's answer to those settings is true of the origin: a collection made again under the path does not ask it twice"
+
+[[ref]]
+name = "creation run"
+where = "LOUISE_ROOT/state/new/<name>.json"
+what = "the record of the `hold collection new` run that made the collection: what a rerun resumes"
+writer = "app/hold/workflow.py"
+by = ["name"]
+files = ["state/new/<name>.json", "state/new/<name>.json.forgotten-*"]
+[ref.rename]
+does = "unknown"
+[ref.id_change]
+does = "unknown"
+[ref.successor]
+does = "new"
+why = "the re-creation's own run, kept by the name it re-creates"
+[ref.forget]
+does = "aside"
+why = "a new run under the name starts afresh, and the old one stays readable"
+how = ["app.hold.forget:set_aside_run"]
+test = [
+    "tests/hold/test_forget_run_record.py::test_forgetting_a_case_a_collection_sets_its_own_run_aside",
+    "tests/hold/test_forget_run_record.py::test_a_new_run_after_it_starts_afresh",
+]
+
+[[ref]]
+name = "vector stores"
+where = "LOUISE_ROOT/state/openai/stores.json"
+what = "the OpenAI-protocol vector stores, each naming the collection it is (app/openai_stores.py)"
+writer = "app/openai_stores.py"
+by = ["name"]
+files = ["state/openai/stores.json"]
+[ref.rename]
+does = "unknown"
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "unknown"
+
+[[ref]]
+name = "read-through corpus"
+where = "ANOTHER collection's state/manifest.sqlite: `documents.path` and `fetch_files.local_path` under this collection's folder"
+what = "a collection reading its corpus through this one's folder (a carry without `--share-origin`)"
+writer = "app/hold/carry.py"
+by = ["path"]
+[ref.rename]
+does = "refuse"
+why = "the rename would move the folder from under every path the reader stores; refused, naming `louise dev carry … --share-origin`"
+how = ["app.hold.forget:read_through"]
+test = ["tests/hold/test_rename.py::test_a_rename_from_under_a_collection_reading_its_corpus_through_it_is_refused"]
+[ref.id_change]
+does = "keep"
+why = "by path"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "refuse"
+why = "forgetting it would cut the reader off and remove the corpus with it"
+how = ["app.hold.forget:read_through"]
+test = ["tests/hold/test_forget_exact_name.py::test_a_forget_cut_short_still_reads_every_manifest"]
+
+[[ref]]
+name = "shared origin"
+where = "ANOTHER collection's `origin` link pointing at this collection's origin folder"
+what = "a corpus several collections read (a sister, a step-sister, a re-creation's successor)"
+writer = "app/hold/forget.py"
+by = ["path"]
+[ref.rename]
+does = "refuse"
+why = "the folder the others' links point at would move from under them"
+how = ["app.hold.forget:origin_heirs"]
+test = [
+    "tests/hold/test_origin_handover.py::test_the_holder_is_not_renamed_from_under_its_reader",
+    "tests/hold/test_rename.py::test_an_origin_another_collection_links_stays_where_it_is",
+]
+[ref.id_change]
+does = "keep"
+why = "by path"
+[ref.successor]
+does = "carry"
+why = "the successor reads the predecessor's corpus, which is handed to it at the forget"
+how = ["app.hold.forget:hand_over_origin"]
+test = ["tests/hold/test_reads_elsewhere.py::test_a_forgotten_owner_hands_its_origin_to_its_heir"]
+[ref.forget]
+does = "hand"
+why = "an origin directory another held collection reads goes to it, never with this one"
+how = ["app.hold.forget:hand_over_origin"]
+test = [
+    "tests/hold/test_origin_handover.py::test_the_holder_s_forget_hands_its_origin_over_and_removes_the_rest",
+    "tests/hold/test_origin_handover.py::test_a_hand_over_killed_at_any_step_is_completed_for_every_heir",
+]
+
+[[ref]]
+name = "shared text index"
+where = "ANOTHER collection's state/text-index.json naming this collection's `index/`"
+what = "a sister reading this collection's lexical index (app/text_index.py)"
+writer = "app/text_index.py"
+by = ["path"]
+[ref.rename]
+does = "refuse"
+why = "the index would move from under the sister's placement"
+how = ["app.text_index:readers"]
+test = ["tests/test_text_index.py::test_a_collection_a_sister_reads_is_not_renamed_from_under_her",
+    "tests/hold/test_reads_elsewhere.py::test_a_writer_read_by_a_sister_is_not_renamed_from_under_her"]
+[ref.id_change]
+does = "refuse"
+why = "the index is the old space's cut: a refit refuses while a sister reads it"
+how = ["app.text_index:readers"]
+test = ["tests/hold/test_refit_offline.py::test_a_shared_text_index_and_an_official_publication_refuse"]
+[ref.successor]
+does = "carry"
+why = "what a collection reads elsewhere survives every remake (the operator, 2026-12-19): the placement is formed again from the index identity"
+how = ["app.hold.change:pointed_from"]
+test = ["tests/hold/test_reads_elsewhere.py::test_a_re_creation_of_a_reader_reads_the_index_it_read_through_the_swap",
+    "tests/hold/test_reads_elsewhere.py::test_a_re_creation_of_the_writer_leaves_its_reader_whole"]
+[ref.forget]
+does = "hand"
+why = "the one sister whose placement holds is given the folder; more than one, and the forget refuses"
+how = ["app.text_index:hand_over"]
+test = ["tests/test_text_index.py::test_a_forget_hands_her_sister_s_index_to_its_one_reader_by_rename",
+    "tests/test_text_index.py::test_a_forget_is_refused_while_two_sisters_read_its_index"]
+
+[[ref]]
+name = "acknowledgement through another"
+where = "ANOTHER collection, pinning the same terms text and holding no state/ack.json of its own"
+what = "a collection acknowledged through this one's record (04 §4.4; licensing.state_for's peer rule)"
+writer = "app/licensing.py"
+by = []
+[ref.rename]
+does = "keep"
+why = "found by the terms' hash over every held collection: no name in it"
+[ref.id_change]
+does = "keep"
+why = "by the terms' hash"
+[ref.successor]
+does = "carry"
+why = "the operator's acknowledgement of that terms text on this peer is the successor's (invariant 9)"
+how = ["app.hold.recreate:carry_ack"]
+test = ["tests/hold/test_collection_recreate.py::test_the_licence_ack_is_carried_before_the_parts_are_seeded"]
+[ref.forget]
+does = "hand"
+why = "nothing is left unacknowledged by a forget (invariant 9; EUR-Lex5 through EUR-Lex4's, 2026-11-19)"
+how = ["app.hold.forget:ack_heirs"]
+test = ["tests/hold/test_collection_ack.py::test_a_forget_hands_its_acknowledgement_to_a_collection_that_relied_on_it"]
+
+[[ref]]
+name = "placed folders"
+where = "SHARD_ROOT/<name>, the origins root's <name>, BUNDLES_ROOT/<name>, the vectors' drive: what the folder's links point at (07 §7.8)"
+what = "the collection's own folders, put under another root"
+writer = "app/hold/collection.py"
+by = ["name"]
+[ref.rename]
+does = "move"
+why = "each is found under its root by the collection's name"
+how = ["app.hold.rename:_move"]
+test = [
+    "tests/hold/test_rename.py::test_a_rename_moves_everything_that_carries_the_name",
+    "tests/hold/test_rename.py::test_the_bundles_folder_under_bundles_root_follows_a_rename_and_a_forget",
+]
+[ref.id_change]
+does = "keep"
+why = "by local name; what is IN them is app/collection_files.toml's"
+[ref.successor]
+does = "new"
+why = "the successor's own, moved onto the name by the swap's rename"
+[ref.forget]
+does = "drop"
+why = "the SHARD, the bundles and the vectors go with the collection; a corpus only with `--with-corpus`"
+how = ["app.hold.forget:shared_folders"]
+test = [
+    "tests/hold/test_rename.py::test_forget_takes_its_shard_folder_and_leaves_a_shared_origin",
+    "tests/hold/test_forget_keeps_the_corpus.py::test_the_forget_keeps_the_corpus_and_removes_the_rest",
+]
+
+[[ref]]
+name = "derived caches"
+where = "LOUISE_CACHE_DIR: a cache keyed on the physical identity of a folder of the collection (app/derived.py; invariant 6)"
+what = "derived, re-creatable data on the fast drive"
+writer = "app/derived.py"
+by = ["path"]
+[ref.rename]
+does = "move"
+why = "left behind, each is made again from nothing: hours for a pack"
+how = ["app.hold.rename:_cache_moves"]
+test = [
+    "tests/hold/test_rename.py::test_a_cache_keyed_on_a_moved_folder_follows_it",
+    "tests/hold/test_rename.py::test_a_rename_carries_the_fast_drives_caches_with_what_it_moves",
+]
+[ref.id_change]
+does = "keep"
+why = "by path"
+[ref.successor]
+does = "unknown"
+[ref.forget]
+does = "unknown"
+
+[[ref]]
+name = "wake-ups and running gates"
+where = "node.sqlite control `ask_again_requested` (a list of names) and `gates_running` (`<name> <role>`)"
+what = "what one process tells the worker is owed, or the worker says is under way, for a collection by name"
+writer = "app/node_state.py"
+by = ["name"]
+keys = ["ask_again_requested", "gates_running"]
+expires = "the worker's next take of the wake-ups; the worker's boot for the gates"
+[ref.rename]
+does = "expire"
+why = "a rename runs with the collection's writers stopped: none is live across it"
+[ref.id_change]
+does = "expire"
+why = "the verbs that change an id run with the node stopped"
+[ref.successor]
+does = "expire"
+why = "by name, and gone before the swap"
+[ref.forget]
+does = "expire"
+why = "a wake-up for a collection not held is dropped by the worker when it reads it"
+
+[[ref]]
+name = "history"
+where = "node.sqlite `query_log`, `events`, `paused_collections_history`, `frozen_collections_history`; the node's logs"
+what = "what was asked and what happened, naming the collection as it was called then"
+writer = "app/node_state.py"
+by = ["name", "id"]
+keys = ["paused_collections_history", "frozen_collections_history"]
+tables = ["query_log", "events"]
+[ref.rename]
+does = "keep"
+why = "history: true when written"
+[ref.id_change]
+does = "past"
+why = "history: names the id it had"
+[ref.successor]
+does = "past"
+why = "history"
+[ref.forget]
+does = "past"
+why = "history: a forget does not rewrite what was asked"

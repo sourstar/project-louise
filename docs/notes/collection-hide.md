@@ -90,7 +90,31 @@ did not apply 07 §7.4's deposit rule. They do now: a deposit collection is
 shut there to anyone but an admin and the operator (`closed_names_here`; 07
 §7.4: searched with the deposit or the admin token).
 
-## 4. Not done
+## 4. Hidden through a change of id, and through a re-creation (2026-12-19)
+
+Found while listing what refers to a collection from outside its folder
+(architecture-layout.md, stage 4). The two ways of hiding are keyed
+differently, and each lost the hiding somewhere:
+
+| hidden by | keyed on | lost at | now |
+|---|---|---|---|
+| `hidden = true` in the collection file | the local name | a re-creation's interim `<name>.next`: created with a file of its own, shown to every reader until the swap carried the predecessor's file | the interim is created with `hidden = true` where its predecessor has it (`recreate.predecessor_display`) |
+| the users tab (`hide_collections`, `hide_annotations`) | the collection id | every change of id: a layers refit, a weights refit (2026-12-14), a pinned run, and a re-creation from its make on — the lists went on naming an id nothing held | `users.follow`: the refits and the pin re-point the lists in their `platform` step (dry run: which readers' lists), a re-creation's create lists the new id beside the old before its file exists, the swap leaves it alone |
+
+A users file that does not read refuses each of these before anything is
+written: whether a reader's hides name the old id is then not known. The
+pinned run also re-keys platform.toml's `quarantine_in_use_before`, which it
+never looked at either.
+
+**Lists already left behind** by a change of id before this are not
+repaired by it: an id in a list that no held collection has hides nothing,
+and says so only to someone reading users.toml. The users tab shows the
+boxes unticked; ticking them again is the repair.
+
+Alternative not adopted: hide by local name in the tab as well (one keying,
+nothing to re-point at a change of id; a rename would re-point instead).
+
+## 5. Not done
 
 - **Display names.** A hidden collection still takes part in the postfix
   rule (`display_names`), so a reader's label for "Project Gutenberg ·

@@ -1310,17 +1310,78 @@ design covers it").
   (`dev pin-run` no longer refused it), a later collection of the old
   name as published. Fixed on `main`'s side
   (`publisher-record-follows-name`, d060709, waiting): the row follows
-  the rename and goes with the forget. The rest of what refers to a
-  collection from outside its folder gets its table: to do.
+  the rename and goes with the forget.
+
+**5. What names a collection from outside its folder, said once.**
+
+- *What it was.* A collection is named from outside `collections/<name>/`
+  by its local name, its id, its folder's path — its collection file, the
+  users tab's hide lists, platform.toml's quarantine list, rows of
+  `node.sqlite`, other collections reading through it. Four verbs change
+  what such a thing names (a rename; a change of id in place; a
+  re-creation's successor; a forget) and each kept its own list of what
+  to re-point. Reading them against each other found five things a list
+  forgot, each fixed on `main`'s side and merged here:
+  | what | named by | which verb forgot it | fixed |
+  |---|---|---|---|
+  | the publisher's record | name | rename, forget | d060709 |
+  | a corpus another collection reads through this folder | path | rename | 71af9b1 |
+  | a fetch trial's outcome | the manifest's path | rename | 71af9b1 |
+  | the users tab's hide lists | id | refit, weights refit, pinned run, re-creation | b95dedf |
+  | platform.toml's quarantine list | id | pinned run | b95dedf |
+  The hide lists were live on the node: three readers each hid seven ids,
+  and four of the seven were collections refit since (EUR-Lex5, NeuRIS,
+  Normattiva, legi_F), shown to them from the day of the refit (München's
+  read-only run of `louise user hides`, 2026-12-19; 729a655 names and
+  re-points them, on the operator's word).
+- *The table says it.* `app/collection_refs.toml`: one row for each such
+  thing (20), with how it names the collection (`by`) and ONE WORD FOR
+  EACH VERB — `rename` (move, keep, refuse, expire), `id_change` (follow,
+  drop, keep, past, refuse, expire), `successor` (carry, new, past,
+  expire), `forget` (drop, aside, hand, keep, refuse, past, expire) — each
+  with its why. A word that DOES something names the function that does
+  it and the tests that fail without it; `tests/test_collection_refs.py`
+  resolves every function and finds every test. 80 cells: 17 are
+  `unknown`, named in the test, and only go down.
+- *An upper layer's state is followed by name.* The hide lists are the
+  `ask` layer's and the verbs are `hold`: merged as they were fixed on
+  `main`, `hold.refit` and `hold.recreate` imported `app.users`, and the
+  layout did not hold. The row names its reader, its writer and its
+  path as `module:attr` (`app.users:hides_naming`, `app.users:follow`,
+  `app.users:path`); `app/collection_refs.py` (store) resolves them, and
+  the verbs call `collection_refs.naming(ids)` and `follow(ids)`. The
+  syntax is Python packaging's entry points; not adopted: installed entry
+  points, which need the app installed as a distribution. A registration
+  at import would not do — a command that never imports `app.users` would
+  follow nothing, silently. The three calls up are named in the test;
+  144 upward imports, as before.
+- *The net.* Every test that leaves a collection behind has what names
+  it from outside looked up (tests/conftest.py): a file under the test's
+  folder holding its id or called by its name, and a value of a
+  node-level SQLite file naming it — a `control` key ending `:<name>` or
+  holding its path, a name in a key's JSON value, its id in any table —
+  must be claimed by a row (`files`, `keys`, `tables`). In its first
+  selection (749 tests) it found four things no list knew: the pause's
+  and the freeze's own histories, `collections/<name>.toml.before-carry`
+  (a carry's copy of the file it replaced: named by no verb — four
+  `unknown`), the set-aside creation run, and `node.sqlite`'s
+  `attestations_published` (the pinned run refuses on it; the two refits
+  do not look: `unknown`). The whole suite is run in its collecting mode
+  (`LOUISE_REFS_COLLECT`) before the table is called whole.
+- *Not said by the table yet.* Another collection's Codex naming this
+  one's id (an annotations collection's target, a step-sister's mother)
+  lies INSIDE that collection's folder: `change.naming` sweeps it (1,
+  above). `state/woken.json`'s `sources` of an annotations collection
+  names the ids of the collections it read (found on the node: an id of
+  a 2026-10 source, in gutenberg-book-editions) — a row of
+  `collection_files.toml` to check against a change of the SOURCE's id.
 
 **Next in this stage.** The step: plan, refusals, locks, set-aside,
-rewrite by the table, re-key what refers to it, checks, release, with one
-journal. Then rename, re-create's swap and a step-sister's replacement
-onto it, each run on the same fixture against the same post-conditions:
-every check passes, `left` is empty, no file is unclaimed. What refers to
-a collection from OUTSIDE its folder — its collection file,
-platform.toml's lists, the node's store, another collection's Codex — is
-not in a table of a collection's folder and gets its own.
+rewrite by the table, re-key what refers to it (`collection_refs`),
+checks, release, with one journal. Then rename, re-create's swap and a
+step-sister's replacement onto it, each run on the same fixture against
+the same post-conditions: every check passes, `left` is empty, no file
+is unclaimed, nothing outside names what the collection no longer is.
 
 ## Appendix. The table
 

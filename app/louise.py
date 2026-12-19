@@ -1191,6 +1191,10 @@ def cmd_collection_new(a) -> int:
             ((kept or {}).get("predecessor") or {}).get("collection_id"))
         if pred_id and pred_id != codex.collection_id:
             recreate.record_predecessor(a.root, name, pred_id)
+            # ... and what the users tab hides of the predecessor (07 §7.4, by
+            # id) hides this one too — here for a predecessor forgotten since,
+            # whose file the create could not read (recreate.follow_hides)
+            recreate.follow_hides(a.root, name, codex.collection_id, say, predecessor_id=pred_id)
 
     # carry (case F): what the predecessor holds that is provably identical
     if re_create:
@@ -1538,10 +1542,20 @@ def cmd_collection_refit_weights(a) -> int:
         print(f"  other       {o} (annotates {', '.join(targets)}) → {pl['others_to'][o][:23]}…")
     if pl["quarantine"] is not None:
         print("  platform    quarantine_in_use_before names the new ids (through its writer)")
+    if pl.get("hides"):
+        print(f"  users       the hide lists of {', '.join(pl['hides'])} name the new ids (through its writer): "
+              f"hidden from them as before")
     print("  first       take a ZFS snapshot of every dataset holding these — that is the rollback:")
     from app import config
     datasets.setdefault(refit_mod.where(os.path.realpath(config.louise_root() / "state" / "cpu-reference")),
                         "the CPU reference store")
+    # the two files outside every collection it writes, each where it is written
+    if pl["quarantine"] is not None:
+        from app import platform_config
+        datasets.setdefault(refit_mod.where(os.path.realpath(platform_config.platform_path())), "platform.toml")
+    if pl.get("hides"):
+        from app import users as users_mod
+        datasets.setdefault(refit_mod.where(os.path.realpath(users_mod.path())), "users.toml")
     for path, what in sorted(datasets.items(), key=lambda kv: kv[1]):
         print(f"                {what}: {path}")
     print(f"  runs        offline: {refit_mod.STAY_DOWN}")
@@ -2897,6 +2911,9 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         tmp = path.with_suffix(".toml.swap")
         tmp.write_text(body, encoding="utf-8")
         os.replace(tmp, path)
+    # the users tab's hide lists named both ids since the make: the forgotten
+    # predecessor's goes (and a hide set on it since follows, 07 §7.4)
+    recreate.hides_after_swap(was.get("collection_id"), codex.collection_id, say)
     moved = _recreate_take_over(root, a.name, codex, say)
     if moved.get("interrupted"):
         return 130
@@ -3156,8 +3173,13 @@ def _write_held_file(root, codex, encoder: str | None = None,
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
     from app.hold import recreate
+    # a re-creation's interim name: hidden from the readers its predecessor is
+    # hidden from by the users tab (07 §7.4), BEFORE its file exists
+    recreate.follow_hides(root, col.name_of(root, codex.collection_id), codex.collection_id,
+                          lambda m: print(f"note: {m}", file=sys.stderr))
     tmp.write_text(f'codex = "{codex.collection_id}"\n'
-                   # a re-creation's interim name: the predecessor's title (07 §7.8)
+                   # a re-creation's interim name: the predecessor's title, and its
+                   # `hidden = true` (07 §7.8)
                    + recreate.display_lines(root, col.name_of(root, codex.collection_id),
                                             lambda m: print(f"note: {m}", file=sys.stderr))
                    # a case-J sister's: her sister's selection (`_sister_selection`)
@@ -5233,7 +5255,9 @@ def cmd_dev_pin_run(a) -> int:
             f"more for a moment), re-signed; {len(out['naming'])} small file(s) naming the old id, each "
             f"known (swept in {out['swept_s']:.1f} s); removed: its sidecar, "
             f"{len(removed['attestations'])} attestation(s) of the old id"
-            f"{', the note of an origin check that could not run' if removed['origin_attempt'] else ''}; "
+            f"{', the note of an origin check that could not run' if removed['origin_attempt'] else ''}"
+            f"{'; platform.toml quarantine_in_use_before re-keyed' if out['quarantine'] else ''}"
+            f"{'; the hide lists of ' + ', '.join(out['hides']) + ' (users.toml) follow' if out['hides'] else ''}; "
             f"the run's files in the corpus: {len(out['dump']['held'])} held, {len(out['dump']['missing'])} "
             f"missing; nothing written (--yes does it)")
         _print({"plan": out})

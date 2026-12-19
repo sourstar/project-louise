@@ -313,6 +313,20 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
             raise CodexError(f"rename {old}: {', '.join(heirs)} reads its origin directory where it "
                              f"lies (a re-creation's link); forget {old} first — its forget hands the "
                              f"directory over — or rename them after; nothing was changed")
+        # ANOTHER COLLECTION'S MANIFEST STORES PATHS UNDER THIS DIRECTORY (a
+        # carry's, a re-creation's successor: it reads its corpus through this
+        # collection's own link). Step 3 rewrites THIS collection's stored
+        # paths and nobody else's, so the rename would leave theirs naming
+        # nothing. The forget refuses for the same reason, with the same
+        # repair (`forget.read_through`, 2026-11-15); the rename never asked.
+        from .forget import read_through
+        through = read_through(root, old)
+        if through:
+            raise CodexError(
+                f"rename {old}: " + ", ".join(sorted(through)) + f" still read their corpus through "
+                f"{root / old}/ (their manifests store paths under it); renaming it would leave those "
+                f"paths naming nothing. Nothing was changed. First, for each: "
+                + "; ".join(f"`louise dev carry {old} {r} --share-origin --yes`" for r in sorted(through)))
     moves = plan(root, old, new)
     if dry_run:
         return {**moves, "caches": [[str(a), str(b)] for a, b in _cache_moves(moves)], "dry_run": True}
@@ -369,6 +383,12 @@ def _rename(root: Path, old: str, new: str, moves: dict[str, Any]) -> dict[str, 
     # it BY NAME to refuse a collection this node published — left behind,
     # the renamed one read as never published
     done["publisher"] = node_state.move_publisher_record(old, new)
+    # 4a3. a fetch trial's outcome, keyed on the manifest's PATH
+    # (`fetch_trial:<path>`): under the new path, or a trial a refusal ended
+    # is tried again on the origin
+    from app import collection_files as cf
+    done["fetch_trial"] = node_state.move_fetch_trial(cf.at(base, "state/manifest.sqlite"),
+                                                      cf.at(dest, "state/manifest.sqlite"))
     # 4b. the derived caches keyed on what moved
     # (a cache already at both keys is left: nothing moved over another, and
     # a cache is re-creatable, so it never stops the rename half-way)

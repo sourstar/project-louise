@@ -640,6 +640,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "own_files(*patterns): files this test writes into a collection's folder itself, "
                    "which no row of app/collection_files.toml claims (fnmatch, from the folder)")
+    config.addinivalue_line(
+        "markers", "own_refs(*patterns): what this test leaves naming a collection from outside its "
+                   "folder itself, which no row of app/collection_refs.toml claims (fnmatch, from the "
+                   "test's folder; `<file>#control:<key>` for a value of a SQLite file)")
 
 
 @pytest.fixture(autouse=True)
@@ -802,4 +806,190 @@ def a_collection_s_folder_holds_what_the_table_says(request):
                     "folder (a new file needs a row; a test's own file needs "
                     "@pytest.mark.own_files):\n  " + "\n  ".join(said[:20])
                     + (f"\n  … and {len(said) - 20} more" if len(said) > 20 else ""), pytrace=False)
+
+
+# ---- what names a collection from OUTSIDE its folder is in the table (app/collection_refs.toml) ----
+
+#: a file larger than this is not read for an id; no more files than this are read for one test
+_REFS_READ_UP_TO, _REFS_FILES = 1 << 20, 4000
+
+
+def _refs_placed(folder: Path) -> list[str]:
+    """Where a collection's own folders lie when a link puts them under another
+    root (07 §7.8): theirs, and app/collection_files.toml's to describe."""
+    out = []
+    for rel in ("shard", "origin", "lance", "index", "state/bundles", "state"):
+        link = folder / rel
+        if link.is_symlink():
+            out.append(os.path.realpath(link))
+    return out
+
+
+def _refs_sqlite(path: Path, names: set[str], hexes: set[str], folders: list[str]):
+    """`(kind, where)` for every value of a node-level SQLite file that names a
+    held collection: its id anywhere in a text value; its name as a `control`
+    key's `:<name>` tail or as a string of the key's JSON value; its folder's
+    path in a `control` key."""
+    import json
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0.2)
+    except sqlite3.Error:
+        return
+    try:
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for table in tables:
+            try:
+                cur = con.execute(f'SELECT * FROM "{table}" LIMIT 5000')
+            except sqlite3.Error:
+                continue
+            cols = [d[0] for d in cur.description]
+            for row in cur:
+                key = row[cols.index("key")] if table == "control" and "key" in cols else None
+                where = f"{table}:{key}" if key is not None else table
+                for col, v in zip(cols, row):
+                    if not isinstance(v, str):
+                        continue
+                    if any(h in v for h in hexes):
+                        yield "id", f"{where}.{col}" if key is None else where
+                    if key is None:
+                        continue
+                    if col == "key":
+                        if any(v.endswith(f":{n}") for n in names):
+                            yield "name", where
+                        if any(f in v for f in folders):
+                            yield "path", where
+                    else:
+                        try:
+                            body = json.loads(v)
+                        except ValueError:
+                            body = v
+                        seen: list[str] = []
+                        todo = [body]
+                        while todo:
+                            x = todo.pop()
+                            if isinstance(x, dict):
+                                seen += [k for k in x if isinstance(k, str)]
+                                todo += list(x.values())
+                            elif isinstance(x, list):
+                                todo += x
+                            elif isinstance(x, str):
+                                seen.append(x)
+                        if any(t == n or t.startswith(f"{n} ") for t in seen for n in names):
+                            yield "name", where
+    except sqlite3.Error:
+        return
+    finally:
+        con.close()
+
+
+def _refs_found(base: Path):
+    """`(kind, where, names)` for everything under a test's folder, outside
+    its collections' own folders, that names one of them."""
+    folders = list(_collection_folders(base))
+    if not folders:
+        return
+    names = {f.name for f in folders}
+    hexes = {i.split(":", 1)[-1] for f in folders for i in [_ids_of(f).get("id")] if i}
+    own = {os.path.realpath(f) for f in folders} | {p for f in folders for p in _refs_placed(f)}
+    paths = sorted(str(f) for f in folders)
+    read = 0
+    for d, dirs, files in os.walk(base):
+        # a collection's folder wherever a test put it (a second root built to
+        # compare with) is that collection's: app/collection_files.toml's
+        dirs[:] = sorted(x for x in dirs if os.path.realpath(os.path.join(d, x)) not in own
+                         and not os.path.islink(os.path.join(d, x))
+                         and not os.path.lexists(os.path.join(d, x, "shard", "codex.json")))
+        for f in sorted(files):
+            full = Path(d) / f
+            rel = full.relative_to(base).as_posix()
+            stem = f.split(".", 1)[0]
+            if stem in names or f in names:
+                yield "name", rel, names
+            if full.is_symlink() or read >= _REFS_FILES:
+                continue
+            try:
+                if full.stat().st_size > _REFS_READ_UP_TO:
+                    continue
+                head = full.read_bytes()
+            except OSError:
+                continue
+            read += 1
+            if head[:15] == b"SQLite format 3":
+                if f.endswith(("-wal", "-shm")):
+                    continue
+                for kind, where in _refs_sqlite(full, names, hexes, paths):
+                    yield kind, f"{rel}#{where}", names
+            elif any(h.encode() in head for h in hexes):
+                yield "id", rel, names
+
+
+def _refs_claimed(where: str, names: set[str]) -> bool:
+    """Does a row of app/collection_refs.toml claim `where` — a file's path
+    from the test's folder, or `<file>#control:<key>` / `<file>#<table>`?"""
+    from fnmatch import fnmatch
+
+    from app import collection_refs as refs
+    path, _, inner = where.partition("#")
+    for r in refs.rows():
+        if not inner:
+            for pat in r.files:
+                q = pat.replace("<name>", "*")      # a held collection's, or one's that is gone
+                if fnmatch(path, q) or fnmatch(path, "*/" + q):
+                    return True
+        elif inner.startswith("control:"):
+            key = inner[len("control:"):]
+            for pat in r.keys:
+                for n in names if "<name>" in pat else {""}:
+                    if fnmatch(key, pat.replace("<name>", n)):
+                        return True
+        elif any(fnmatch(inner, pat) or fnmatch(inner.split(".")[0], pat) for pat in r.tables):
+            return True
+    return False
+
+
+@pytest.fixture(autouse=True)
+def what_names_a_collection_from_outside_is_in_the_table(request):
+    """EVERY TEST THAT LEAVES A COLLECTION BEHIND HAS WHAT NAMES IT FROM
+    OUTSIDE ITS FOLDER LOOKED UP (docs/notes/architecture-layout.md §5.2): a
+    file under the test's folder holding its id or called by its name, and a
+    value of a node-level SQLite file naming it, must be claimed by a row of
+    app/collection_refs.toml — the table a rename, a change of id, a
+    re-creation and a forget are held to. What no row claims is what a verb
+    forgets (the users tab's hide lists, 2026-12-19).
+
+    A test's own file says so: `@pytest.mark.own_refs("notes.txt", "x.sqlite#*")`.
+
+    `LOUISE_REFS_COLLECT=<file>`: nothing fails; every finding no row claims
+    is appended to the file, one JSON line each (how the table was filled)."""
+    yield
+    base = getattr(request.node, "funcargs", {}).get("tmp_path")
+    if base is None:
+        return
+    from fnmatch import fnmatch
+    own = [pat for m in request.node.iter_markers("own_refs") for pat in m.args]
+    said: list[tuple[str, str]] = []
+    try:
+        for kind, where, names in _refs_found(Path(base)):
+            if (kind, where) in said or any(fnmatch(where, pat) for pat in own):
+                continue
+            if not _refs_claimed(where, names):
+                said.append((kind, where))
+    except OSError:
+        return
+    if not said:
+        return
+    collect = os.environ.get("LOUISE_REFS_COLLECT")
+    if collect:
+        import json
+        with open(collect, "a", encoding="utf-8") as f:
+            for kind, where in said:
+                f.write(json.dumps({"test": request.node.nodeid, "kind": kind, "where": where}) + "\n")
+        return
+    if os.environ.get("LOUISE_REFS_NET", "1") == "0":
+        return
+    pytest.fail("app/collection_refs.toml has no row for what this test left naming a collection from "
+                "outside its folder (a new thing needs a row with its four words; a test's own file needs "
+                "@pytest.mark.own_refs):\n  " + "\n  ".join(f"{where}: by {kind}" for kind, where in said[:20])
+                + (f"\n  … and {len(said) - 20} more" if len(said) > 20 else ""), pytrace=False)
 

@@ -87,6 +87,36 @@ def test_an_origin_another_collection_links_stays_where_it_is(node):
     assert (tmp / "corpora" / "old" / "akn").is_dir() and not (tmp / "corpora" / "new").exists()
 
 
+def test_a_rename_from_under_a_collection_reading_its_corpus_through_it_is_refused(node):
+    """A carry's or a re-creation's successor stores, in its own manifest,
+    paths under its predecessor's directory (it reads the corpus through the
+    predecessor's link). The rename rewrites the renamed collection's stored
+    paths and nobody else's: the reader's would name nothing. Refused as the
+    forget refuses, with the same repair; once the reader's paths are its
+    own, the rename goes."""
+    import dataclasses
+    tmp, root, cfg, codex = node
+    re = dataclasses.replace(codex, cleaning_version=codex.cleaning_version + 1)    # another id, the same plugin
+    col.create(root, re, name="re")
+    (cfg / "collections" / "re.toml").write_text(f'codex = "{re.collection_id}"\n', encoding="utf-8")
+    state = root / "re" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(state / "manifest.sqlite")
+    con.execute("CREATE TABLE documents (uid TEXT, path TEXT)")
+    con.execute("INSERT INTO documents VALUES ('a:1', ?)", (f"{root}/old/origin/akn/M/codici.zip::x.xml",))
+    con.commit()
+    for dry in (True, False):
+        with pytest.raises(CodexError, match=r"re still read their corpus through.*Nothing was changed.*"
+                                             r"dev carry old re --share-origin --yes"):
+            rn.rename(root, "old", "new", dry_run=dry)
+    assert (root / "old").is_dir() and not (root / "new").exists()
+    assert (cfg / "collections" / "old.toml").is_file() and not (root / "old" / "state" / rn.MARKER).exists()
+    con.execute("UPDATE documents SET path=?", (f"{root}/re/origin/akn/M/codici.zip::x.xml",))
+    con.commit(); con.close()
+    rn.rename(root, "old", "new")
+    assert (root / "new").is_dir() and not (root / "old").exists()
+
+
 def test_a_taken_name_or_a_bad_one_moves_nothing(node):
     tmp, root, cfg, codex = node
     (cfg / "collections" / "taken.toml").write_text("x", encoding="utf-8")
@@ -322,6 +352,71 @@ def test_a_forget_ends_the_publisher_s_record_kept_by_its_name(node):
     out = forget_mod.forget(root, "old")
     assert out["released"] == ["publisher"]
     assert pin_run._publisher_ran("old") is None
+
+
+def _trial_of(root, name):
+    """The collection as the fetch engine sees it: its manifest's path is
+    its key in the node store (`fetch_settings.trial_key`)."""
+    from types import SimpleNamespace
+
+    from app.acquire import fetch_settings as fs
+    return SimpleNamespace(name=name, manifest_path=root / name / "state" / "manifest.sqlite",
+                           fetch=fs.FetchSettings(connections=3, requests_per_second=12.5, trial=True))
+
+
+def test_a_fetch_trial_a_refusal_ended_stays_ended_under_the_new_name(node):
+    """The trial's outcome is kept in node.sqlite by the manifest's PATH,
+    which a rename changes: under its new name the collection knew no
+    outcome, so the tried rate was applied again and the origin refused it
+    once more (operator, 2026-12-04: "After the first refusal report and
+    revert to the working logic")."""
+    from app.acquire import fetch_settings as fs
+    _tmp, root, _cfg, _codex = node
+    assert fs.TRIAL_KEY == node_state.FETCH_TRIAL_KEY
+    old = _trial_of(root, "old")
+    fs.trial_started(old, old.fetch, now=1000)
+    assert fs.end_trial(old, "origin.example", 403, now=1600)["ran_s"] == 600
+    assert fs.applied(old).requests_per_second is None, "ended: the working logic"
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["fetch_trial"] is True
+    new = _trial_of(root, "new")
+    assert fs.trial_state(new)["ended"] == 1600 and fs.trial_state(new)["status"] == 403
+    after = fs.applied(new)
+    assert after.requests_per_second is None and after.connections is None and not after.trial, (
+        "the rate the origin refused is not tried again under the new name")
+    assert fs.trial_state(old) is None, "nothing is left for a collection made later under the old name"
+    assert rn.rename(root, "new", "newer")["done"]["fetch_trial"] is True
+    assert fs.trial_state(_trial_of(root, "newer"))["ended"] == 1600
+
+
+def test_a_rename_of_a_collection_that_ran_no_trial_moves_none(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["fetch_trial"] is False
+
+
+def test_a_re_creation_s_successor_renamed_onto_the_name_keeps_the_outcome_kept_there(node):
+    """Case F's swap: the predecessor is forgotten, its successor renamed
+    onto its name, carrying its `[fetch]`. The forget keeps the outcome
+    under the name (the node's record that the origin refused that rate),
+    and the rename does not write a successor's own over it nor leave one
+    behind: the rate the origin refused is not tried again."""
+    from app.acquire import fetch_settings as fs
+    from app.hold import forget as forget_mod
+    import shutil
+    tmp, root, cfg, codex = node
+    old = _trial_of(root, "old")
+    fs.trial_started(old, old.fetch, now=1000)
+    fs.end_trial(old, "origin.example", 429, now=1100)
+    forget_mod.forget(root, "old")
+    assert fs.trial_state(old)["ended"] == 1100, "the forget keeps it: the name's `[fetch]` outlives the swap"
+    shutil.rmtree(tmp / "corpora" / "old")          # the corpus the forget kept: the successor has its own here
+    col.create(root, codex, name="old.next")
+    (cfg / "collections" / "old.next.toml").write_text(f'codex = "{codex.collection_id}"\n', encoding="utf-8")
+    nxt = _trial_of(root, "old.next")
+    fs.trial_started(nxt, nxt.fetch, now=2000)                    # a pass of its own, not refused
+    rn.rename(root, "old.next", "old")
+    assert fs.trial_state(old)["ended"] == 1100 and fs.applied(old).requests_per_second is None
+    assert fs.trial_state(nxt) is None
 
 
 def _paths(db):

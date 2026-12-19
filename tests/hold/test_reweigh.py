@@ -276,6 +276,45 @@ def test_the_family_adopts_the_new_weights_in_place(nemo, capsys):
     assert _refit_weights(nemo, "--label", "Nemo 3.5.1") == 2
 
 
+def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsys):
+    """Every member's id changes with the weights, and the users tab hides by
+    id (07 §7.4). The weights refit of 2026-12-14 re-keyed platform.toml's
+    list and not users.toml's: a collection hidden from a reader was shown to
+    them under its new id."""
+    import types
+
+    from app import auth, collections as collections_mod, users
+    root, old, half = nemo["root"], nemo["old"], nemo["half"]
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[half.collection_id])
+    users.set_guest(hide_collections=[old.collection_id, half.collection_id])
+    before = users.path().read_bytes()
+    assert _refit_weights(nemo, "--dry-run") == 0, capsys.readouterr()
+    assert "users       the hide lists of [guest], bea name the new ids" in capsys.readouterr().out
+    assert users.path().read_bytes() == before, "a dry run writes nothing"
+    assert _refit_weights(nemo) == 0, capsys.readouterr()
+    _, new = col.resolve(root, NAME)
+    _, hnew = col.resolve(root, HALF)
+    users._cache = None
+    assert users.hidden_ids(bea) == {hnew.collection_id}
+    assert users.hidden_ids(auth.GUEST) == {new.collection_id, hnew.collection_id}
+    assert collections_mod.hidden_from(bea, types.SimpleNamespace(codex=hnew, hidden=False))
+    assert not collections_mod.hidden_from(bea, types.SimpleNamespace(codex=new, hidden=False)), "hers alone"
+
+
+def test_a_users_file_that_does_not_read_refuses_the_weights_refit_before_anything(nemo, capsys):
+    from app import users
+    root = nemo["root"]
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo) == 2
+    assert "users.toml does not read" in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+
+
 def test_a_crash_after_any_step_is_finished_by_a_rerun(nemo, monkeypatch, capsys):
     root, old = nemo["root"], nemo["old"]
     calls = {"n": 0}
@@ -463,6 +502,7 @@ def test_a_set_aside_across_devices_is_refused_before_any_folder_is_made(tmp_pat
     assert src.is_dir() and not (tmp_path / "near").exists()
 
 
+@pytest.mark.own_refs("third/*")       # the bundles a link puts where the plan refuses to go
 def test_a_bundle_the_walk_cannot_reach_is_refused_by_the_plan(nemo, tmp_path, monkeypatch, capsys):
     """A space directory linked to yet another dataset: its bundles are
     below a link the walk does not follow, and their vectors' rename into
