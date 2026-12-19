@@ -6,7 +6,7 @@ the module that reads them: a module moves into its package
 (docs/notes/architecture-layout.md §10) and what it reads does not.
 
 THE NAME A MODULE HAD BEFORE IT MOVED (`_moved.MOVED`). `python -m
-app.surfaces.louise`, `app.surfaces.api:app` and an operator's `from app import db` are what
+app.louise`, `app.api:app` and an operator's `from app import db` are what
 programs and people OUTSIDE this tree say — container commands, cron lines,
 runbooks — and the layout "changes ... no command" (the note, §8). An old
 name gives THE module, the one object its new name gives, never a second
@@ -18,7 +18,7 @@ THE STANDARD this is: a meta path finder (PEP 302, PEP 451), as setuptools
 aliases its vendored packages (`pkg_resources.extern.VendorImporter`); the
 launch is `runpy.run_module(..., alter_sys=True)`, which is what `-m` does.
 PEP 562's module `__getattr__` would answer `from app import db` alone, not
-`import app.store.db`, `from app.store.db import connect` or `-m`.
+`import app.db`, `from app.db import connect` or `-m`.
 """
 from __future__ import annotations
 

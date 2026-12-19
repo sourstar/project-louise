@@ -8,7 +8,7 @@ THE BATCH TRAVELS IN ONE PROMPT (operator, 2026-10-03). LocalAI's
 is on the node because it translates a whole batch in one pass: a query into
 51 languages in 1.5 s, where one pass per language would cost one each. So the
 prompt is a JSON request and the completion text is its JSON answer — a format
-only Louise's client speaks (app/engines/translate.py):
+only Louise's client speaks (app/translate.py):
 
     POST /v1/completions {"prompt": "{\"items\": [{\"text\": str, \"to\": code}, ...]}"}
       -> choices[0].text = {"translations": [str | null, ...], "ms": int, "peak_mb": int | null}

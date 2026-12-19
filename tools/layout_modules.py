@@ -39,10 +39,33 @@ bare `db:name` two of them use, and the value of a key that names a module
 
 WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.api:app` are what
 the node's containers, its cron lines and the runbooks say; "it changes no
-command" (the note, §8). A name after `-m`, and every dotted name outside a
-`.py` or a table, stays, and `app/__init__.py` makes the old name give the
-module (one object, never a copy). The old names are for the outside: `--check`
-fails on one inside the tree.
+command" (the note, §8). A name after `-m`, the web server's target
+(`app.<module>:app`, wherever it is written: the code that starts the web
+and the code that knows its process by it say what the container says), and
+every dotted name outside a `.py` or a table, stays, and `app/__init__.py`
+makes the old name give the module (one object, never a copy). The old names
+are for the outside: `--check` fails on one inside the tree.
+
+WHAT IS NOT: ANOTHER PROGRAM'S NAME. `app.config` is also a METHOD OF THE
+TRUENAS MIDDLEWARE (`c.call("app.config", APP)`, `midclt call app.update`):
+its `app.` is the apps service of the host, not this package. A file that
+speaks to the middleware (`MIDDLEWARE`: it names the client or `midclt`)
+has its imports and the paths it names re-pointed, and no dotted name in
+its strings or comments — the test that plays the middleware to a script
+is such a file. The first run did not know this and wrote
+`c.call("app.store.config", APP)` into five deploy scripts — the node's
+deploy of 2026-12-19 stopped on it and rolled back — and tests/
+test_deploy_middleware.py holds the methods the deploy calls to the ones
+the middleware has.
+
+WHAT IS NOT: BYTES THAT ARE AN IDENTITY, OR A MODEL FILE (`BYTES_STAY`).
+The wrapper's code and a backend's tree are an engine's `image`, hashed at
+every load (deploy/vega/vega_wrapper.py: "an upgrade is therefore a new
+run"), and a model file changes on the operator's word alone. A comment
+there that names a module's file keeps the path it had: nothing in those
+files is read or written here, and `--check` asks only that their imports
+resolve. The path is corrected when the file next changes for its own
+reason.
 
 RE-RUNNABLE. On a tree where the move is made it finds nothing to move and
 nothing to re-point. After a merge brought an old name back (`main` wrote a
@@ -80,10 +103,19 @@ TEXT = {".md", ".toml", ".sh", ".yaml", ".yml", ".txt", ".ini", ".cfg", ".jsonl"
 #: files that say an old name ON PURPOSE: the two movers' own words and the
 #: toy tree of this one's test are about a tree where nothing has moved yet
 #: (the first run on the real tree rewrote them: the toy began half moved)
-SAYS_OLD = ("tools/layout_modules.py", "tools/layout_move.py", "tests/test_layout_modules.py")
+#: … and the package root, whose words are the old names it answers to
+SAYS_OLD = ("tools/layout_modules.py", "tools/layout_move.py", "tests/test_layout_modules.py", "app/__init__.py")
 #: files whose STRINGS are about another tree — a toy repository a test builds, whose `app/db.py` is
 #: not ours: the imports follow, the strings and comments stay
 STRINGS_STAY = ("tests/test_git_plugin.py", "tests/tools/test_code_encoder_ab.py")
+#: what a file that speaks to the TrueNAS middleware names: there `app.config` is a method of the
+#: host's apps service, so no dotted name of its strings and comments is a module of ours. The test
+#: that plays the middleware to a deploy script names the client too (`if method == "app.config"`)
+MIDDLEWARE = ("truenas_api_client", "midclt")
+#: never read, never written: an engine's `image` is these bytes (the wrapper's code, a backend's
+#: tree: deploy/vega/vega_wrapper.py `engine_manifest`), and a model file is the operator's to change
+BYTES_STAY = ("deploy/vega/vega_wrapper.py", "deploy/vega/run.sh", "deploy/vega/stage/models/", "deploy/localai/",
+              "deploy/madlad-translate/", "deploy/medcpt-rerank/", "deploy/dar-legal-it/")
 #: tests that key a function as the tables do, `"db:connect"`, a whole string: re-pointed there and
 #: nowhere else — `"fts:en"` is a leg and `"archive:arc"` a layer's rule in forty other files
 BARE_STRINGS = ("tests/test_stage_rules.py", "tests/test_manifest_queries.py", "tests/hold/test_aspects.py")
@@ -101,6 +133,16 @@ NEW_PACKAGES = ("format", "store", "engines", "node", "surfaces")
 WIDTH = 118
 #: the names code gives the package's folder, which a file is joined to
 _APP_DIRS = ("APP", "APP_DIR", "app_dir")
+
+
+def bytes_stay(rel: str) -> bool:
+    """`rel` is a file of `BYTES_STAY`: not this move's to re-word."""
+    return any(rel == b or (b.endswith("/") and rel.startswith(b)) for b in BYTES_STAY)
+
+
+def speaks_middleware(text: str) -> bool:
+    """The file talks to the TrueNAS middleware (`MIDDLEWARE`)."""
+    return any(word in text for word in MIDDLEWARE)
 
 
 class Refused(Exception):
@@ -151,8 +193,9 @@ class Names:
     def __init__(self, moved: dict[str, str]) -> None:
         self.moved = moved
         keys = "|".join(sorted(map(re.escape, moved), key=len, reverse=True)) or r"(?!x)x"
-        #: `app.db` — never after `-m `: that is a command
-        self.dotted = re.compile(rf"""(?<![\w./-])(?<!-m )(?<!-m", ")(?<!-m', ')app\.({keys})(?![\w])""")
+        #: `app.db` — never after `-m `: that is a command, and so is `app.api:app`, the target the web
+        #: server is given (uvicorn's `module:attribute`; the attribute is the application, `app`)
+        self.dotted = re.compile(rf"""(?<![\w./-])(?<!-m )(?<!-m", ")(?<!-m', ')app\.({keys})(?![\w])(?!:app(?![\w]))""")
         #: `app/db.py`
         self.path = re.compile(rf"(?<![\w.-])app/({keys})\.py(?![\w])")
         #: `db:name`, the spelling two tables give a function
@@ -208,12 +251,15 @@ def _wrapped(head: str, names: list[str], indent: str) -> str:
 # ---- a Python file ----------------------------------------------------------------------------------
 
 def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: str | None = None,
-               strings: bool = True, keyed: bool = False) -> str:
+               strings: bool = True, keyed: bool = False, dotted: bool = True) -> str:
     """`text` with every old name re-pointed. `old_pkg`: the package the file
     was in (None outside app/: its relative imports are not app's); `new_pkg`:
     the one it is in after this run. `strings` False: its imports only — the
     strings and comments are about another tree (`STRINGS_STAY`). `keyed`:
-    a whole string `"db:connect"` is the tables' spelling (`BARE_STRINGS`)."""
+    a whole string `"db:connect"` is the tables' spelling (`BARE_STRINGS`).
+    `dotted` False: in its strings and comments a file's PATH follows and a
+    dotted name does not — `app.config` there is another program's name
+    (`MIDDLEWARE`)."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     src = text[len(bom):]
     moved = names.moved
@@ -368,7 +414,7 @@ def rewrite_py(text: str, names: Names, *, old_pkg: str | None = None, new_pkg: 
     for s, e in pieces:
         if s in joined or any(a <= s < b for a, b in statements) or not strings:
             continue
-        new = names.text(src[s:e])
+        new = names.text(src[s:e], dotted=dotted)
         k = names.keyed.match(new) if keyed else None
         if k:
             new = f"{k.group(1)}{k.group(2)}{names.moved[k.group(3)]}{k.group(4)}{k.group(2)}"
@@ -472,7 +518,7 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
     for f in _py(root, also):
         rel = f.relative_to(root).as_posix()
         text = _read(f)
-        if rel in KEEP or text is None:
+        if rel in KEEP or text is None or bytes_stay(rel):
             continue
         in_app = rel.startswith("app/")
         old_pkg = ".".join(Path(rel).parent.parts) if in_app else None
@@ -482,7 +528,7 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
             new_pkg = "app." + going[f.stem].rpartition(".")[0]
         try:
             new = rewrite_py(text, names, old_pkg=old_pkg, new_pkg=new_pkg, strings=rel not in STRINGS_STAY,
-                             keyed=rel in BARE_STRINGS)
+                             keyed=rel in BARE_STRINGS, dotted=not speaks_middleware(text))
         except SyntaxError:
             out["unread"].append(rel)       # a fixture that is not Python on purpose, or a merge's markers
             if dest == f:
@@ -498,7 +544,7 @@ def run(root: Path = ROOT, *, dry_run: bool = False, moved: dict[str, str] | Non
     for f in _texts(root, also):
         rel = f.relative_to(root).as_posix()
         text = _read(f)
-        if rel in KEEP or text is None:
+        if rel in KEEP or text is None or bytes_stay(rel):
             continue
         if rel == "app/layout.toml":
             new = rewrite_layout(text, names)
@@ -599,15 +645,17 @@ def left(root: Path = ROOT, moved: dict[str, str] | None = None, also: Iterable[
                 for a in n.names:
                     if a.name.startswith("app.") and not _exists(root, a.name):
                         out.append(f"{rel}:{n.lineno}: `{a.name}` is no module")
-        if rel in STRINGS_STAY:
+        if rel in STRINGS_STAY or bytes_stay(rel):
             continue
+        foreign = speaks_middleware(text)
         for i, line in enumerate(text.splitlines(), 1):
-            if names.path.search(line) or (names.dotted.search(line) and '"-m"' not in line and "'-m'" not in line):
+            if names.path.search(line) or (not foreign and names.dotted.search(line)
+                                           and '"-m"' not in line and "'-m'" not in line):
                 out.append(f"{rel}:{i}: {line.strip()[:120]}")
     for f in _texts(root, also):
         rel = f.relative_to(root).as_posix()
         text = _read(f)
-        if text is None or rel in KEEP:
+        if text is None or rel in KEEP or bytes_stay(rel):
             continue
         for i, line in enumerate(text.splitlines(), 1):
             if names.path.search(line) or (_is_table(rel) and rel != "app/layout.toml"

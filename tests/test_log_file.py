@@ -130,8 +130,8 @@ def test_the_web_entry_opens_its_file_before_uvicorn_configures_its_logging(monk
     monkeypatch.setattr(log_file, "tee_std", lambda name: order.append(("tee", name)))
     monkeypatch.setattr(uvicorn, "main", lambda: order.append(("uvicorn", list(sys.argv))) or 0)
     monkeypatch.setattr(sys, "argv", ["x"])
-    assert web_main.main(["app.surfaces.api:app", "--port", "8742"]) == 0
-    assert order == [("tee", "web"), ("uvicorn", ["uvicorn", "app.surfaces.api:app", "--port", "8742"])]
+    assert web_main.main(["app.api:app", "--port", "8742"]) == 0
+    assert order == [("tee", "web"), ("uvicorn", ["uvicorn", "app.api:app", "--port", "8742"])]
     import signal
     assert signal.getsignal(signal.SIGTERM) is web_main._stopped_while_loading
     signal.signal(signal.SIGTERM, signal.SIG_DFL)

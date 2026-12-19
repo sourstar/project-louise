@@ -96,7 +96,7 @@ def main(argv: list[str]) -> int:
         return 2
     from truenas_api_client import Client
     with Client() as c:
-        cfg = c.call("app.store.config", APP)
+        cfg = c.call("app.config", APP)
         try:
             before = apply(cfg, want)
             carried = carry(cfg)
@@ -123,7 +123,7 @@ def main(argv: list[str]) -> int:
             print(f"set_platform_image: app.update failed ({type(e).__name__}); "
                   f"see /var/log/middlewared.log", file=sys.stderr)
             return 1
-        after = c.call("app.store.config", APP)
+        after = c.call("app.config", APP)
         got = {name: ((after.get("services") or {}).get(name) or {}).get("environment", {}).get(KEY)
                for name in SERVICES}
         if any(v != want for v in got.values()):

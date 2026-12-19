@@ -485,7 +485,7 @@ def test_a_python_server_that_names_its_weights_is_labelled_by_them(tmp_path):
     # a python process that names no weights keeps the label it had
     assert gpu_probe.label(["python3", "-m", "app.worker"], tmp_path) == "app.worker"
     # and `-m` is never read as a model for python: it is the module
-    assert gpu_probe.label(["python", "-m", "uvicorn", "app.surfaces.api:app"], tmp_path) == "uvicorn"
+    assert gpu_probe.label(["python", "-m", "uvicorn", "app.api:app"], tmp_path) == "uvicorn"
 
 
 # ---------------------------------------------------------------- host memory, split

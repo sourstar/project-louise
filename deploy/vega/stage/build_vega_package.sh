@@ -63,7 +63,9 @@ cp /cache/stubs/backend_pb2.py /cache/stubs/backend_pb2_grpc.py /cache/stubs/bac
 cp /cache/common/*.py "$P/"
 cp /src/deploy/vega/run.sh /src/deploy/vega/vega_wrapper.py /src/deploy/vega/requirements.txt "$P/"
 chmod 0755 "$P/run.sh"
-for f in app/__init__.py app/hold/__init__.py app/hold/codex.py \
+# app/_moved.py: what app/__init__.py reads at import (the names modules had before they moved into
+# their layers' packages, docs/07 §7.4) — without it nothing of app/ imports, and no model loads
+for f in app/__init__.py app/_moved.py app/hold/__init__.py app/hold/codex.py \
          app/vega/model.py app/vega/procfs.py app/vega/runs.py app/vega/loadopts.py \
          app/vega/dxg.py app/vega/nvidia.py app/vega/__init__.py app/vega/tag.py; do
   mkdir -p "$P/$(dirname "$f")"

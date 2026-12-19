@@ -2,7 +2,7 @@
 # file — Ask sends none and every chat model runs its file's sampling — so the live
 # model runs as it was measured.
 # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
-# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/engines/chat_group.py).
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
   "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",

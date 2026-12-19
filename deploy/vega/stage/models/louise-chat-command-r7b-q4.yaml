@@ -19,7 +19,7 @@
 #   finish_reason stop either way). With tools, R7B's tool calls are not placed
 #   by the auto-parser (HTTP 500): Ask answers that round without tools (#303).
 # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
-# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/engines/chat_group.py).
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
 {
   "concurrency_groups": ["louise-large-chat"],
   "name": "louise-chat-command-r7b-q4",

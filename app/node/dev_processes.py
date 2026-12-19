@@ -29,7 +29,7 @@ STOP_GRACE_S = 300.0
 #: how long a SIGKILLed process is waited for, to be said gone
 KILL_WAIT_S = 5.0
 #: the node's own processes, by their command line: never a dev step
-_NODE = (("-m", "app.worker"), ("app.surfaces.api:app",), ("node", "start"))
+_NODE = (("-m", "app.worker"), ("app.api:app",), ("node", "start"))
 
 
 class NotAStep(ValueError):
