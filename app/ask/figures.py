@@ -339,7 +339,10 @@ def figure_place(collection: str, uid: str, hash_: str, *,
         raise FigureNotServed(403, f"{name}: a red-class collection's figures are never served (04 §4.4)")
     from app import licensing
     held = collections_mod.by_name(name)
-    if held is not None and licensing.state_for(held) == licensing.MISSING:
+    # judged on disk, so of a collection the loader holds none of as well (a
+    # peer copy whose file it refuses): until 2026-12-18 that one's plates
+    # were served unasked (`licensing.state_on_disk`)
+    if licensing.state_on_disk(root, name, codex) == licensing.MISSING:
         raise FigureNotServed(403, f"{name}: its terms are not acknowledged; nothing of it is used (04 §4.4)")
     shard_tree = col.shard_dir_of(root, name)
     try:
