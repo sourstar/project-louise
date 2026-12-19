@@ -1218,7 +1218,11 @@ design covers it").
   two folders. Where one of the two reads its groups at a sister's and
   the other does not read them there, it now compares the index AS EACH
   READS IT (`text_index.index_digest`, the sister carry's proof since
-  11-28). Alone, that refuses the copy of 12-17.
+  11-28). Alone, that refuses the copy of 12-17 — and it stops refusing
+  a RIGHT one: since ecbcd9c4 a successor whose identity cannot be
+  matched holds a copy of the groups, which the folders' comparison
+  refused ("1 files against 5"). Found by running case F end to end. On
+  `main` as a branch of its own (`copy-proof-reads-the-index`, 6ee54c3).
 - *"A file that says read X elsewhere", in general.* The files table has
   a column, `elsewhere`: `placed` (the collection's own data, kept at
   another path: `lance/`, `state/bundles/`) or `another` (ANOTHER
@@ -1257,10 +1261,13 @@ design covers it").
   compares the space, so they are ignored, not wrong. The weights refit
   sets them aside. One post-condition for the space, both refits held to
   it: to do.
-- After a rename, and after a forget, `node.sqlite` keeps
-  `publish:<old name>`. A later collection of that name meets it, and
-  `dev pin-run` refuses it as published. It belongs to the table of what
-  refers to a collection from outside its folder: to do.
+- After a rename, and after a forget, `node.sqlite` kept
+  `publish:<old name>`: a renamed collection read as never published
+  (`dev pin-run` no longer refused it), a later collection of the old
+  name as published. Fixed on `main`'s side
+  (`publisher-record-follows-name`, d060709, waiting): the row follows
+  the rename and goes with the forget. The rest of what refers to a
+  collection from outside its folder gets its table: to do.
 
 **Next in this stage.** The step: plan, refusals, locks, set-aside,
 rewrite by the table, re-key what refers to it, checks, release, with one

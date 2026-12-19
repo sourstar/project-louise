@@ -204,29 +204,6 @@ def test_a_carry_that_loses_what_the_predecessor_read_ends_in_words_and_records_
     assert "carry" not in kept or not kept["carry"].get("result"), "nothing recorded: the swap cannot follow"
 
 
-def test_the_proof_of_a_copy_is_of_the_index_as_each_reads_it(reader, steps, tmp_path, monkeypatch):
-    """The second net, alone: the two folders are byte for byte the same —
-    a catalogue and no group — and the proof still refuses, because the
-    predecessor reads groups the copy does not."""
-    root, _old, _chunks = reader
-    monkeypatch.setattr(carry_mod, "_reader_join", lambda r, a, b: (False, None))
-    monkeypatch.setattr(change, "held_to", lambda *a, **k: None)
-    seen = {}
-    real = recreate.prove_copy
-
-    def prove(*a, **k):
-        try:
-            return real(*a, **k)
-        except recreate.CopyMismatch as e:
-            seen["refused"] = str(e)
-            raise
-    monkeypatch.setattr(recreate, "prove_copy", prove)
-    assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
-    assert "is not old's copy" in seen["refused"] and "index/" in seen["refused"]
-    assert recreate.tree_digest(root / "old" / "index") == recreate.tree_digest(root / "old.next" / "index"), \
-        "the folders are the same: it is what they READ that differs"
-
-
 def test_a_carry_answers_for_what_it_lost_not_for_what_it_met(held, steps, tmp_path):
     """A predecessor whose marks were already over an empty index (a test's
     fixture, or a collection already in that state) is carried as it is: the

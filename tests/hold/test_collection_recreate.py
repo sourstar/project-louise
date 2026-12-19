@@ -924,6 +924,10 @@ def test_a_copy_that_does_not_read_what_its_predecessor_read_is_refused_by_the_p
     swap cannot follow."""
     root = reader
     monkeypatch.setattr(carry_mod, "_reader_join", lambda r, a, b: (False, None))
+    # the carry's own end says it first (app/hold/change.py `held_to`,
+    # tests/hold/test_reads_elsewhere.py); the proof is the second net, alone here
+    from app.hold import change
+    monkeypatch.setattr(change, "held_to", lambda *a, **k: None)
     capsys.readouterr()
     assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
     err = capsys.readouterr().err

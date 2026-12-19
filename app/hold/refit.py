@@ -1857,16 +1857,10 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
 
 def _forget_publisher(name: str) -> None:
     """node.sqlite's record of the publisher's last pass of `name`: the new
-    id is published afresh."""
+    id is published afresh (`node_state.drop_publisher_record`, the forget's)."""
     from app import node_state
-    if not node_state.path().exists():
-        return
-    con = sqlite3.connect(node_state.path(), timeout=60, isolation_level=None)
-    try:
-        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='control'").fetchone():
-            con.execute("DELETE FROM control WHERE key=?", (f"publish:{name}",))
-    finally:
-        con.close()
+    if node_state.path().exists():
+        node_state.drop_publisher_record(name)
 
 
 def _resign_attestations(root: Path, name: str, old: Codex, new: Codex, key, rewritten: list,
