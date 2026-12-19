@@ -103,10 +103,11 @@ def test_a_figure_run_that_reproduces_the_reference_passes():
     assert set(run.sampled) <= set(range(cal.IMAGE_SIZE))
     assert run.reproducible and run.batch_invariant and run.exactness == "exact"
     assert run.loads == emb.NEAR_LOADS == run_.loads
-    # each fresh load asks the sixteen and nothing more: a figure has no
-    # prefix to sweep, and the set already spans its sizes
-    per_load = [a for a in run_.asked if len(a) == 16]
-    assert len(per_load) >= 2 + emb.NEAR_LOADS
+    # each fresh load asks the sixteen and nothing more, one figure a request so
+    # the pass can stop at its first missed reproduction (2026-12-19): a figure
+    # has no prefix to sweep, and the set already spans its sizes
+    singles = [a for a in run_.asked if len(a) == 1]
+    assert len(singles) == 16 * emb.NEAR_LOADS
     # the batch check carries the largest figures too, as it carries the
     # longest texts
     batched = max(run_.asked, key=len)
