@@ -22,6 +22,7 @@ import shutil
 from pathlib import Path
 
 from app import collections as collections_mod, db, discovery, web, worker
+from app import collection_card
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -47,8 +48,8 @@ def _collection(tmp_path):
 
 
 def _bucket(collection):
-    web.invalidate_counts()
-    counts = web._document_counts_query(collection)
+    collection_card.invalidate_counts()
+    counts = collection_card._document_counts_query(collection)
     return counts["blocked"], counts["unindexable"]
 
 

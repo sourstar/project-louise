@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import collections as collections_mod, config, db, spaces, web
+from app import collection_card
 from app.api import app
 from app.bundles import importer as bundle_importer
 from tests.conftest import codex_collection
@@ -200,14 +201,15 @@ def test_library_page_offers_profile_dropdowns_with_estimates(client):
 
 def test_grow_options_never_offer_a_rollback(client):
     from app import web as web_mod
+    from app import collection_card
     base = collections_mod.default_collection()
     collection = collections_mod.Collection(
         name="pm-recent", plugin="pubmed", profile="recent", embed_mode_default=None,
         corpus_dir=base.corpus_dir, manifest_path=base.manifest_path,
         fts_dir=base.fts_dir, lance_dir=base.lance_dir)
-    names = [o["name"] for o in web_mod._grow_options(collection)]
+    names = [o["name"] for o in collection_card._grow_options(collection)]
     assert names == ["recent", "full"], "smaller profiles must not be offered"
-    assert "current" in web_mod._grow_options(collection)[0]["label"]
+    assert "current" in collection_card._grow_options(collection)[0]["label"]
 
     # a collection whose profile isn't a known preset (hand-populated) gets
     # the full ordered list — nothing to roll back from
@@ -215,7 +217,7 @@ def test_grow_options_never_offer_a_rollback(client):
         name="hand", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=collection.corpus_dir, manifest_path=collection.manifest_path,
         fts_dir=collection.fts_dir, lance_dir=collection.lance_dir)
-    assert [o["name"] for o in web_mod._grow_options(hand)] == \
+    assert [o["name"] for o in collection_card._grow_options(hand)] == \
         ["demo", "starter", "recent", "full"]
 
 
@@ -531,6 +533,7 @@ def test_an_annotations_card_names_a_records_twin_of_its_target(client, monkeypa
     import json
     from types import SimpleNamespace
     from app import web
+    from app import collection_card
     from app.hold import carry
     codex, snap = _an_annotations_collection(monkeypatch)
     old = collections_mod.load_annotations()[0]
@@ -539,10 +542,10 @@ def test_an_annotations_card_names_a_records_twin_of_its_target(client, monkeypa
     twin = SimpleNamespace(name="pubmed-v2", codex=SimpleNamespace(collection_id="sha256:" + "7a" * 32))
     state = root / "pubmed-v2" / "state"
     state.mkdir(parents=True)
-    assert web._annotations_shelf(old, [twin])["targets"][0]["target"] != "pubmed-v2"
+    assert collection_card._annotations_shelf(old, [twin])["targets"][0]["target"] != "pubmed-v2"
     (state / carry.MARKER).write_text(json.dumps(
         {"done": True, "mode": "move", "from": target.collection_id, "to": twin.codex.collection_id}))
-    assert web._annotations_shelf(old, [twin])["targets"][0]["target"] == "pubmed-v2"
+    assert collection_card._annotations_shelf(old, [twin])["targets"][0]["target"] == "pubmed-v2"
 
 
 def test_the_share_box_is_on_every_servable_collection_and_reads_share():
@@ -560,9 +563,9 @@ def test_the_share_box_is_on_every_servable_collection_and_reads_share():
     assert "> shared</label>" not in page
     css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
     assert "label.check{display:inline-flex;align-items:center" in css
-    assert web._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="public")))
-    assert not web._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="private")))
-    assert not web._shareable(SimpleNamespace(codex=None))
+    assert collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="public")))
+    assert not collection_card._shareable(SimpleNamespace(codex=SimpleNamespace(privacy="private")))
+    assert not collection_card._shareable(SimpleNamespace(codex=None))
 
 
 def test_an_annotations_card_offers_update_by_itself_where_a_method_fits(client, monkeypatch):
@@ -637,6 +640,7 @@ def test_a_step_sister_grows_by_what_she_reads_adding_never_removing(client, mon
     two ways. A choice ADDS to her file's `slices`; nothing offered is refused."""
     import re
     from app import web as web_mod
+    from app import collection_card
     from app.hold import codex as cx, read_run
     toml_path = collections_mod.config_toml_path("gutenberg")
     text = re.sub(r'(?m)^slices = .*\n', "", toml_path.read_text(encoding="utf-8"))
@@ -657,7 +661,7 @@ def test_a_step_sister_grows_by_what_she_reads_adding_never_removing(client, mon
         "view=on/photo=first", "view=off/department=Egyptian_Art")
     assert client.post("/admin/library/gutenberg/grow/read",
                        json={"slices": ["view=off/department=Nowhere"]}).status_code == 400
-    view = web_mod._read_grow_view(collections_mod.by_name("gutenberg"))
+    view = collection_card._read_grow_view(collections_mod.by_name("gutenberg"))
     assert [o["label"] for o in view["options"]][2:] == [
         "Not on view: Egyptian Art — 1 photo each", "Not on view: Egyptian Art — all photos"]
     assert view["held"] == ["view=on/photo=first", "view=off/department=Egyptian_Art"]

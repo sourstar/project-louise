@@ -467,7 +467,7 @@ def _shown_of(e: dict[str, Any]) -> dict[str, Any]:
 def warm(entries: Iterable[dict[str, Any]]) -> int:
     """Every entry's `accuracy` computed now, so no ask pays its interval
     (~1 s for 221 units, the 09 §9.3 HMAC stream): the web's start warm
-    (`web.prewarm_counts`). Returns how many entries were warmed."""
+    (`collection_card.prewarm_counts`). Returns how many entries were warmed."""
     n = 0
     for e in entries or ():
         if r(e) is not None:

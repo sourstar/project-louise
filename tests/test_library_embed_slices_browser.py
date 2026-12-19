@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import collections as collections_mod, web
+from app import collection_card
 from tests import browser_support
 
 SCRIPT = Path(__file__).parent / "browser" / "library_embed_slices.js"
@@ -44,15 +45,15 @@ def _ns(name, plugin, slices, embed=None):
 
 def _card(base, ns):
     return {**base, "name": ns.name, "plugin": ns.plugin, "profile_mode": "additive",
-            "profile_parts": web._profile_held(ns), "grow_options": web._profile_order(ns.plugin),
-            "embed_select": web._embed_select_view(ns), "grow": web._grow_view(ns),
-            "embed_slices": web._embed_slices_view(ns, declined=33_876_938),
+            "profile_parts": collection_card._profile_held(ns), "grow_options": collection_card._profile_order(ns.plugin),
+            "embed_select": collection_card._embed_select_view(ns), "grow": collection_card._grow_view(ns),
+            "embed_slices": collection_card._embed_slices_view(ns, declined=33_876_938),
             "extras_offered": [], "extras_held": []}
 
 
 @pytest.fixture
 def got(tmp_path, isolated_config):
-    base = web._collection_shelf(collections_mod.default_collection(), {}, "running")
+    base = collection_card._collection_shelf(collections_mod.default_collection(), {}, "running")
     wikidata = _card(base, _ns("wikidata", "wikidata", "all", tuple(f"family={f}" for f in NINE)))
     # the dump's own count of a family (the pack's family report), where a node keeps it
     for r in wikidata["embed_slices"]["rows"]:

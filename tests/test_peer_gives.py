@@ -233,7 +233,7 @@ def test_the_parts_of_the_resolution_are_asked_apart_only_where_they_were():
         "app/acquire/seeding.py:tick",          # the live set: with the terms beside it (`allowed`)
         "app/collections.py:desired_embed_mode",   # `embed = p2p` needs a share: a file's rule, no peer's
         "app/share/gossip.py:leads",            # digest-benchmarks.gives: open
-        "app/web.py:_share_not_served",         # a card's words
+        "app/collection_card.py:_share_not_served",         # a card's words
         "app/worker.py:_publish_pass",          # bundle-event.gives: open
         "app/worker.py:_publisher_beat",        # which collections the publisher passes over
     }, sorted(asked)

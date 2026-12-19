@@ -20,6 +20,7 @@ from tests.hold.test_update_pass import (  # noqa: F401  (the fixture)
 
 def test_shown_in_plain_words_on_show_and_on_the_card(node, capsys, monkeypatch):  # noqa: F811 — the fixture
     from app import louise, web
+    from app import collection_card
     node.publish(NEW, NEW_PAGES)
     mk = {"collection_id": node.snapshot("2026-10").collection_id, "period": "2026-11", "run": NEW,
           "from": {"snapshot": "2026-10", "run": wiki_runs.FIRST}, "step": "fetch", "moved": False,
@@ -43,6 +44,6 @@ def test_shown_in_plain_words_on_show_and_on_the_card(node, capsys, monkeypatch)
     assert louise.main(["hold", "collection", "show", "wikipedia", "--root", str(node.root)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown["update"]["says"].startswith("update 2026-11: waiting for snapshot 2026-11 to be published")
-    card = web._update_view(collections_mod.by_name("wikipedia"))
+    card = collection_card._update_view(collections_mod.by_name("wikipedia"))
     assert card["says"] == shown["update"]["says"] and card["state"] == "old-run"
-    assert web._update_view(collections_mod.by_name("gutenberg")) is None, "no line where none applies"
+    assert collection_card._update_view(collections_mod.by_name("gutenberg")) is None, "no line where none applies"

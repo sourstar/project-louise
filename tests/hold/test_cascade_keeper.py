@@ -538,9 +538,10 @@ def test_the_lines_say_who_woke_what_in_plain_words(node, monkeypatch, capsys):
         "pubmed": "woke 1 annotations (snapshot 2026-09)", NAME: "woken by pubmed 2026-09 — done 03:41"}
     # the Library's cards: the same lines, and the template draws them
     from app import web
-    assert web._cascade_view(SimpleNamespace(name="pubmed", codex=node.target))["says"] == \
+    from app import collection_card
+    assert collection_card._cascade_view(SimpleNamespace(name="pubmed", codex=node.target))["says"] == \
         "woke 1 annotations (snapshot 2026-09)"
-    card = web._cascade_view(SimpleNamespace(name=NAME, codex=col.resolve(node.root, NAME)[1]))
+    card = collection_card._cascade_view(SimpleNamespace(name=NAME, codex=col.resolve(node.root, NAME)[1]))
     assert (card["says"], card["state"]) == ("woken by pubmed 2026-09 — done 03:41", "done")
     source = web.TEMPLATES.env.loader.get_source(web.TEMPLATES.env, "library.html")[0]
     web.TEMPLATES.env.parse(source)

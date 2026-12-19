@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import collections as collections_mod, config, spaces, web
+from app import collection_card
 from app.api import app
 from tests.conftest import TEST_ENCODER
 
@@ -84,21 +85,21 @@ def test_the_name_is_the_label_s_name_as_its_maker_writes_it(isolated_config):
     from app import display_names
     c = _labelled(collections_mod.default_collection(), NEMOTRON_351)
     recipe = replace(TEST_ENCODER, model="vega-nemotron-3-embed-1b")
-    assert web._embedder_tag(c, recipe)["name"] == display_names.encoder_name(NEMOTRON_351) == \
+    assert collection_card._embedder_tag(c, recipe)["name"] == display_names.encoder_name(NEMOTRON_351) == \
         "Nemotron 3.5.1 Embed 1B"
-    assert web._embedder_tag(_labelled(c, "Qwen/Qwen3-Embedding-8B (abc; Q8_0)"), recipe)["name"] == \
+    assert collection_card._embedder_tag(_labelled(c, "Qwen/Qwen3-Embedding-8B (abc; Q8_0)"), recipe)["name"] == \
         "Qwen3-Embedding-8B", "the organisation and the parenthesis are left out"
     # München, 2026-12-15, the live cards: "bge m3" (case and hyphen lost) and
     # "Qwen3 Embedding 4B Q4 K M · Q4_K_M" (the quantization twice)
-    assert web._embedder_tag(_labelled(c, "BAAI/bge-m3 (x; f16)"), recipe)["name"] == "bge-m3"
+    assert collection_card._embedder_tag(_labelled(c, "BAAI/bge-m3 (x; f16)"), recipe)["name"] == "bge-m3"
     quantised = _with_engine_options(_labelled(c, "Qwen3-Embedding-4B-Q4_K_M (x)"),
                                      {"Model": "Qwen3-Embedding-4B-Q4_K_M.gguf", "ModelFile": "${WEIGHTS}"})
-    assert web._embedder_tag(quantised, recipe) == {
+    assert collection_card._embedder_tag(quantised, recipe) == {
         "name": "Qwen3-Embedding-4B", "quant": "Q4_K_M", "served": "vega-nemotron-3-embed-1b"}
-    assert web._embedder_name(_labelled(c, "Q4_K_M"), "Q4_K_M") == "Q4_K_M", "never emptied"
-    assert web._embedder_tag(_labelled(c, ""), recipe)["name"] == "nemotron-3-embed-1b", \
+    assert collection_card._embedder_name(_labelled(c, "Q4_K_M"), "Q4_K_M") == "Q4_K_M", "never emptied"
+    assert collection_card._embedder_tag(_labelled(c, ""), recipe)["name"] == "nemotron-3-embed-1b", \
         "no label: the served name, without VeGa's prefix"
-    assert web._embedder_tag(replace(c, codex=None), recipe)["name"] == "nemotron-3-embed-1b"
+    assert collection_card._embedder_tag(replace(c, codex=None), recipe)["name"] == "nemotron-3-embed-1b"
 
 
 def test_the_card_names_the_embedder_recipe_for_resolves(client, monkeypatch, unlabelled):
@@ -152,15 +153,15 @@ def test_the_quantization_is_the_codexs_own_statement(isolated_config):
     c = _labelled(collections_mod.default_collection(), "")
     recipe = replace(TEST_ENCODER, model="vega-qwen3-embedding-4b")
     engine = c.codex.space.encoder.engine
-    assert web._embedder_tag(c, recipe)["quant"] is None, "args alone: `${WEIGHTS}` names no file"
+    assert collection_card._embedder_tag(c, recipe)["quant"] is None, "args alone: `${WEIGHTS}` names no file"
     quantised = _with_engine_options(c, {"Model": "Qwen3-Embedding-4B-Q4_K_M.gguf", "ModelFile": "${WEIGHTS}"})
-    assert web._embedder_tag(quantised, recipe) == {
+    assert collection_card._embedder_tag(quantised, recipe) == {
         "name": "qwen3-embedding-4b", "quant": "Q4_K_M", "served": "vega-qwen3-embedding-4b"}
-    assert web._embedder_tag(_with_engine_options(c, {"Model": "bge-m3.gguf"}), recipe)["quant"] is None
+    assert collection_card._embedder_tag(_with_engine_options(c, {"Model": "bge-m3.gguf"}), recipe)["quant"] is None
     assert engine is not None
     # no Codex at all, no space (an annotations collection): nothing stated, nothing raised
-    assert web._embedder_tag(replace(c, codex=None), recipe)["quant"] is None
-    assert web._embedder_tag(c, None) is None
+    assert collection_card._embedder_tag(replace(c, codex=None), recipe)["quant"] is None
+    assert collection_card._embedder_tag(c, None) is None
 
 
 def test_the_card_shows_the_quantization_where_the_codex_states_it(client, monkeypatch):

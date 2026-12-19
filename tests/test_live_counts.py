@@ -73,6 +73,7 @@ def test_a_write_during_the_scan_is_counted_once(tmp_path):
 
 def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
     from app import web
+    from app import collection_card
     c = _collection(tmp_path)
     con = db.connect(c)
     _add(con, 3)
@@ -83,12 +84,12 @@ def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
     con.execute("COMMIT")
     live_counts.rebase(con, scanned, at)
     con.execute("UPDATE documents SET rdf_done=1")
-    monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 3, "rdf_done": 0, "blocked": 7}, 900.0))
-    counts, age = web._document_counts(c)
+    monkeypatch.setattr(collection_card, "_scanned_counts", lambda collection: ({"total": 3, "rdf_done": 0, "blocked": 7}, 900.0))
+    counts, age = collection_card._document_counts(c)
     assert counts["rdf_done"] == 3 and counts["blocked"] == 7 and age == 900.0
     # each count with the time it was true: the live keys beside the counts,
     # never a marker inside them (München's review: it reached /api/status)
-    counts, age, live = web._document_counts_dated(c)
+    counts, age, live = collection_card._document_counts_dated(c)
     assert live == {"total", "in_scope", "rdf_done", "fts_done", "embed_done"} and "live" not in counts
 
 
@@ -96,6 +97,7 @@ def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monke
     """One row on every card of every Library render: `read_only_connect`,
     never `connect` (its schema script and migrations on each call)."""
     from app import web
+    from app import collection_card
     c = _collection(tmp_path)
     con = db.connect(c)
     _add(con, 2)
@@ -111,8 +113,8 @@ def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monke
     def no_connect(*a, **k):
         raise AssertionError("a card's live read ran db.connect")
     monkeypatch.setattr(db, "connect", no_connect)
-    monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 2, "rdf_done": 0}, 5.0))
-    counts, _age = web._document_counts(c)
+    monkeypatch.setattr(collection_card, "_scanned_counts", lambda collection: ({"total": 2, "rdf_done": 0}, 5.0))
+    counts, _age = collection_card._document_counts(c)
     assert counts["rdf_done"] == 2
 
 

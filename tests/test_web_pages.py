@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import collections as collections_mod, config, db, fts, spaces, web
+from app import collection_card
 from app.api import app
 
 
@@ -343,7 +344,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
         "extra_files_total": 0, "extra_bytes_total": 0, "profile": c.profile, "ts": int(time.time())}))
     con.commit()
     con.close()
-    web._fetch_cache.clear()
+    collection_card._fetch_cache.clear()
     text = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"}).text
     assert "fetch stage: off" not in text and ">fetched</span>" in text
     i = text.index(">fetched</span>")
@@ -1854,17 +1855,18 @@ def test_one_unreadable_manifest_never_takes_the_library_down(client, monkeypatc
     import sqlite3
     from dataclasses import replace
     from app import collections as collections_mod, web
+    from app import collection_card
     real = collections_mod.default_collection()
     broken = replace(real, name="EUR-Lex5.next")
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: [real, broken])
     monkeypatch.setattr(collections_mod, "load_public", lambda *a, **k: [real, broken])
-    shelf = web._collection_shelf
+    shelf = collection_card._collection_shelf
 
     def card(c, *a, **kw):
         if c.name == "EUR-Lex5.next":
             raise sqlite3.DatabaseError("file is not a database")
         return shelf(c, *a, **kw)
-    monkeypatch.setattr(web, "_collection_shelf", card)
+    monkeypatch.setattr(collection_card, "_collection_shelf", card)
     r = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"})
     assert r.status_code == 200
     assert f'data-collection="{real.name}"' in r.text, "the other cards render"

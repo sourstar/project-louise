@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
+from . import collection_card
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
 from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
@@ -314,7 +315,7 @@ def status():
     # SQL, a full scan on every request (56 s on pubmed). The shape is as it
     # was; `errors` is blocked plus unindexable (status `api_counts`).
     from . import status as status_mod
-    counts, _age = web.document_counts_now(_collection())
+    counts, _age = collection_card.document_counts_now(_collection())
     queue = con.execute("SELECT COUNT(*) c FROM embed_queue").fetchone()["c"]
     return {
         "worker_state": node_state.worker_state(),
@@ -383,7 +384,7 @@ def _langs_of(collection) -> list:
             hit = _stats_langs.get(key)
             return hit[1] if hit is not None else count()
     # a GROUP BY over every document: counted at most a tenth of the time,
-    # as the Library's counts are (web._COUNTS_MAX_DUTY)
+    # as the Library's counts are (collection_card._COUNTS_MAX_DUTY)
     if time.time() - hit[0] >= max(_STATS_LANGS_TTL_S, (_stats_langs_took.get(key) or 0.0) / 0.1):
         with _stats_langs_lock:
             run = key not in _stats_langs_running
@@ -1060,7 +1061,7 @@ def discover():
     finally:
         # /api/status reads the card's cached counts (one status, 2026-11-07):
         # an action that changes them drops them, as the Library's actions do
-        web.invalidate_counts(collection)
+        collection_card.invalidate_counts(collection)
 
 class ResetBody(BaseModel):
     stage: str  # rdf | fts | embed | errors
@@ -1074,7 +1075,7 @@ def reset(body: ResetBody):
     except ValueError as e:
         raise HTTPException(400, str(e))
     db.log_event(con, "info", "control", f"reset {body.stage} ({len(body.book_ids) or 'all'})")
-    web.invalidate_counts(_collection())
+    collection_card.invalidate_counts(_collection())
     return {"ok": True}
 
 # ---------------- books ----------------
@@ -1124,7 +1125,7 @@ def reindex(book_id: int):
         "UPDATE documents SET rdf_done=0,fts_done=0,embed_done=0,error=NULL,retries=0 "
         "WHERE uid=?", (uid,))
     db.log_event(con, "info", "control", "manual reindex", uid)
-    web.invalidate_counts(_collection())
+    collection_card.invalidate_counts(_collection())
     return {"ok": True}
 
 #: (collection, book_id) -> "running" | error string: a job is its collection's,

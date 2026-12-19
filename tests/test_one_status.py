@@ -38,6 +38,7 @@ from dataclasses import replace
 import pytest
 
 from app import collections as collections_mod, config, db, health, node_show, node_state, web
+from app import collection_card
 
 NAME = "gutenberg"
 
@@ -99,19 +100,19 @@ def node(isolated_config):
     db.set_scope(con, {**scope, "embed_mode": "all"})
     con.close()
     node_state.set_worker_state("running")
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
     yield c
-    web.invalidate_counts()
+    collection_card.invalidate_counts()
 
 
 def _counted(c) -> None:
     """The card's scan, landed and stored, as the web process leaves it."""
-    web.invalidate_counts()
-    assert web._persist_counts(c, web._document_counts_query(c))
+    collection_card.invalidate_counts()
+    assert collection_card._persist_counts(c, collection_card._document_counts_query(c))
 
 
 def _card(c, mode: str) -> tuple[dict, str]:
-    shelf = web._collection_shelf(c, {}, mode)
+    shelf = collection_card._collection_shelf(c, {}, mode)
     html = web.TEMPLATES.env.get_template("library.html").render(
         request=None, active="library", shelves=[shelf], counts_age=0, plugins=[],
         plugin_profiles={}, plugin_extras={}, corpus_mounts=[], corpus_mounts_dir="",
@@ -207,9 +208,9 @@ def test_api_status_follows_the_apis_own_actions(node, monkeypatch):
     assert after["fts_done"] == 0 and after["embed_done"] == before["embed_done"], after
     # a row stored before the scan carried /api/status's counts is not read as 0
     c = node
-    stored = {k: v for k, v in web._document_counts_query(c).items() if k not in ("chunks", "tokens")}
-    web.invalidate_counts()
-    assert web._persist_counts(c, stored)
+    stored = {k: v for k, v in collection_card._document_counts_query(c).items() if k not in ("chunks", "tokens")}
+    collection_card.invalidate_counts()
+    assert collection_card._persist_counts(c, stored)
     assert client.get("/api/status").json()["counts"]["chunks"] == after["chunks"] > 0
 
 
@@ -448,7 +449,7 @@ def test_the_bounded_counts_keep_their_measured_plans(node):
             {"max": config.MAX_RETRIES}))
         assert "USING INDEX idx_documents_scope (in_scope=? AND rdf_done=?" in plan, plan
         assert "TEMP B-TREE" not in plan and "LIST SUBQUERY" not in plan, plan
-    sql, params = web._document_counts_sql([])
+    sql, params = collection_card._document_counts_sql([])
     assert [r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql, params)] == ["SCAN documents"]
 
 

@@ -6,6 +6,7 @@ a ✓ and every green one looked unchecked (operator, 2026-09-15)."""
 import pytest
 
 from app import collections as collections_mod, licensing, web
+from app import collection_card
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def collection(isolated_config, tmp_path):
 def test_the_check_mark_means_nothing_gates_use(collection, monkeypatch, cls, state, ok):
     monkeypatch.setattr(licensing, "license_class_for", lambda c, spec=None: cls)
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: state)
-    shown = web._license_state(collection)
+    shown = collection_card._license_state(collection)
     assert shown["ok"] is ok
     assert shown["ack_recorded"] is False, "a green ✓ is not an acknowledgement"
 
