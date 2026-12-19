@@ -128,8 +128,8 @@ kind = "gives"
 what = "a `bundle` event: a bundle this peer accepted, named with its files so a fetcher computes its torrents (09 §9.9)"
 at = ["app/share/contribute.py:announce"]
 [way.heeds]
-frozen = "app/node/worker.py:_publish_pass: frozen_mod.alignment_for(root, collection,"
-mode = "app/node/worker.py:_publish_pass: node_state.runs(node_state.worker_state(), node_state.SEED)"
+frozen = "app/node/worker_publish.py:_publish_pass: frozen_mod.alignment_for(root, collection,"
+mode = "app/node/worker_publish.py:_publish_pass: node_state.runs(node_state.worker_state(), node_state.SEED)"
 budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
 [way.unheeded]
 gives = "open: `serving` is resolved twice and neither is `seeder.refusal`: the worker asks the file's share and the space's precision (app/node/worker.py `_publish_pass`), the command the file's share alone, read by itself (app/surfaces/louise.py `_serves_here`: not the precision of 2026-12-06); the copy's use is asked by neither there"

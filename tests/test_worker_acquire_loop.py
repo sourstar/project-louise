@@ -14,15 +14,16 @@ import pytest
 from app.engines import collections as collections_mod
 from app.store import config, db
 from app.node import worker
+from app.node import worker_acquire
 
 
 @pytest.fixture(autouse=True)
 def clean_state():
-    worker._acquire_done.clear()
-    worker._discover_requests.clear()
+    worker_acquire._acquire_done.clear()
+    worker_acquire._discover_requests.clear()
     yield
-    worker._acquire_done.clear()
-    worker._discover_requests.clear()
+    worker_acquire._acquire_done.clear()
+    worker_acquire._discover_requests.clear()
 
 
 def _collection(tmp_path):
@@ -36,16 +37,16 @@ def _collection(tmp_path):
 def test_a_no_op_fetch_requests_no_scan(isolated_config, tmp_path):
     """Nothing landed, so there is nothing to rescan — and asking for one
     is what kept the loop alive."""
-    worker._acquire_done["c"] = False
-    worker._finish_completed_acquires({}, [], {}, pipeline=True)
-    assert worker._take_discovery_request("c") is None
+    worker_acquire._acquire_done["c"] = False
+    worker_acquire._finish_completed_acquires({}, [], {}, pipeline=True)
+    assert worker_acquire._take_discovery_request("c") is None
 
 
 def test_a_fetch_that_landed_files_requests_a_SCAN_not_a_fetch(isolated_config,
                                                               tmp_path):
-    worker._acquire_done["c"] = True
-    worker._finish_completed_acquires({}, [_collection(tmp_path)], {}, pipeline=True)
-    request = worker._take_discovery_request("c")
+    worker_acquire._acquire_done["c"] = True
+    worker_acquire._finish_completed_acquires({}, [_collection(tmp_path)], {}, pipeline=True)
+    request = worker_acquire._take_discovery_request("c")
     assert request is not None
     reason, acquire = request
     assert "fetch finished" in reason
@@ -60,14 +61,14 @@ def test_the_pipeline_thread_honours_the_no_acquire_flag(isolated_config,
     collection = _collection(tmp_path)
     db.connect(collection)
     acquired, scanned = [], []
-    # the scan now runs on its own thread (worker._start_scan) and is
+    # the scan now runs on its own thread (worker_scan._start_scan) and is
     # stop-aware — the stand-ins take the same signature
-    monkeypatch.setattr(worker, "_discover",
+    monkeypatch.setattr(worker_acquire, "_discover",
                         lambda con, c, reason, stop=None: acquired.append(reason))
-    monkeypatch.setattr(worker, "_scan_only",
+    monkeypatch.setattr(worker_acquire, "_scan_only",
                         lambda con, c, reason, stop=None: scanned.append(reason))
 
-    worker._request_discovery("c", "background fetch finished", acquire=False)
+    worker_acquire._request_discovery("c", "background fetch finished", acquire=False)
     gone = threading.Event()
     thread = threading.Thread(target=worker._pipeline_worker,
                               args=(collection, gone))
@@ -86,8 +87,8 @@ def test_the_pipeline_thread_honours_the_no_acquire_flag(isolated_config,
 def test_startup_and_interval_still_acquire(isolated_config):
     """The flag is narrow: the scans whose JOB is to start fetching still do."""
     for reason in ("startup", "interval", "config-changed", "added"):
-        worker._request_discovery("c", reason)
-        assert worker._take_discovery_request("c") == (reason, True)
+        worker_acquire._request_discovery("c", reason)
+        assert worker_acquire._take_discovery_request("c") == (reason, True)
 
 
 def test_a_fetch_that_finished_after_removal_requests_nothing(isolated_config,
@@ -98,9 +99,9 @@ def test_a_fetch_that_finished_after_removal_requests_nothing(isolated_config,
     `_sync_pipeline_threads` runs later in the round, so the request could be
     taken and a scan started against a collection just taken out of service.
     """
-    worker._acquire_done["c"] = True
-    worker._finish_completed_acquires({}, [], {}, pipeline=True)
-    assert worker._take_discovery_request("c") is None
+    worker_acquire._acquire_done["c"] = True
+    worker_acquire._finish_completed_acquires({}, [], {}, pipeline=True)
+    assert worker_acquire._take_discovery_request("c") is None
 
 
 def test_acquisition_with_no_profile_refuses_instead_of_fetching_demo(
@@ -123,7 +124,7 @@ def test_acquisition_with_no_profile_refuses_instead_of_fetching_demo(
     monkeypatch.setattr(worker.threading, "Thread",
                         lambda *a, **k: started.append(k.get("args")) or _Dummy())
 
-    worker._acquire(con, c, "test")
+    worker_acquire._acquire(con, c, "test")
     assert started == [], "no fetch may start without a declared profile"
     rows = list(con.execute(
         "SELECT message FROM events WHERE stage='acquire' AND level='warn'"))

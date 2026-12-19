@@ -104,7 +104,7 @@ def test_imported_chunks_are_badged_imported_not_local(collection):
 def test_local_reembed_clears_imported_provenance(collection, monkeypatch):
     """A document later embedded locally must lose the imported badge —
     otherwise stale provenance outlives the vectors it described."""
-    from app.node import worker
+    from app.node import worker_embed
     con = db.connect(collection)
     cache = {
         "embeds_chunk_0.npy": np.stack(
@@ -122,6 +122,6 @@ def test_local_reembed_clears_imported_provenance(collection, monkeypatch):
     monkeypatch.setattr(embeddings, "_embed_texts",
                         lambda texts, **kw: [_unit(t).tolist() for t in texts])
     row = con.execute("SELECT * FROM documents WHERE uid='fake:1'").fetchone()
-    worker.stage_embed(con, row, collection)
+    worker_embed.stage_embed(con, row, collection)
     assert con.execute(
         "SELECT COUNT(*) FROM chunk_verification WHERE uid='fake:1'").fetchone()[0] == 0

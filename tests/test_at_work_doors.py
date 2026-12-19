@@ -13,6 +13,8 @@ import pytest
 
 from app.store import at_work
 from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_shared
 from app.hold import lock as lock_mod
 
 
@@ -28,7 +30,7 @@ class _Lock:
 def node(monkeypatch):
     """This process as the node: its table of the locks it holds, empty."""
     locks: dict[str, _Lock] = {}
-    monkeypatch.setattr(worker, "_locks", locks)
+    monkeypatch.setattr(worker_shared, "_locks", locks)
     monkeypatch.setattr(at_work, "_taken", {})
     monkeypatch.setattr(at_work, "_at_work", {})
     return locks
@@ -50,7 +52,7 @@ def test_the_worker_s_own_table_is_what_is_asked(node, monkeypatch):
     assert not at_work.held("a")
     node["a"] = _Lock()
     assert at_work.held("a")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     assert not at_work.held("a")
     monkeypatch.setattr(at_work, "_holder", None)
     assert not at_work.held("a")
@@ -111,7 +113,7 @@ def test_the_retirement_waits_for_the_collection_s_archive_fetch(node, monkeypat
     leave = threading.Event()
     landing = threading.Thread(target=lambda: leave.wait(10), daemon=True)
     landing.start()
-    monkeypatch.setitem(worker._archive_threads, "a", landing)
+    monkeypatch.setitem(worker_acquire._archive_threads, "a", landing)
     retiring = threading.Thread(target=worker.retire_collection, args=("a", 10.0), daemon=True)
     retiring.start()
     time.sleep(0.3)

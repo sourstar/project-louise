@@ -86,6 +86,7 @@ def test_the_worker_refreshes_a_certified_collection_s_anchor_when_due(node, mon
     from types import SimpleNamespace
     from app.engines import collections as collections_mod
     from app.node import worker
+    from app.node import worker_maintain
     from app.hold import anchor
     codex = certified()
     a_root(node, codex)
@@ -101,10 +102,10 @@ def test_the_worker_refreshes_a_certified_collection_s_anchor_when_due(node, mon
                         {"state": "anchored", "why": "ok"})
     c = SimpleNamespace(name=name, codex=codex)
     monkeypatch.setattr(worker.node_state, "worker_state", lambda: "seed-only")
-    assert worker._refresh_anchor(con, c) is False and calls == [], "seeding only fetches nothing"
+    assert worker_maintain._refresh_anchor(con, c) is False and calls == [], "seeding only fetches nothing"
     monkeypatch.setattr(worker.node_state, "worker_state", lambda: "acquire-only")
-    assert worker._refresh_anchor(con, c) is True and calls == [name]
-    assert worker._refresh_anchor(con, SimpleNamespace(name="g", codex=pubmed())) is False, "open: no anchor"
+    assert worker_maintain._refresh_anchor(con, c) is True and calls == [name]
+    assert worker_maintain._refresh_anchor(con, SimpleNamespace(name="g", codex=pubmed())) is False, "open: no anchor"
 
 
 def test_the_anchor_document_is_served_for_this_node_as_certifier(node, monkeypatch):  # noqa: F811

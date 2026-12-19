@@ -242,7 +242,7 @@ class ReceiptDeferred(vclient.Deferral, ConnectionError):
     a receipt missing, or the wrapper saying it could not deliver one. A
     DEFERRAL, never an error on a document — and a ConnectionError, so every
     path that reads an unreachable encoder as "not now"
-    (`worker.endpoint_unavailable`, a search falling back to its text leg)
+    (`worker_deferrals.endpoint_unavailable`, a search falling back to its text leg)
     reads this one the same way."""
 
 
@@ -260,7 +260,7 @@ class EndpointDeferred(ConnectionError, RuntimeError):
     """The encoder ENDPOINT answered in a way that says nothing about the
     input: the batch is not taken, and nothing is wrong with its documents.
     A ConnectionError, so every path that reads an unreachable encoder as
-    "not now" (`worker.endpoint_unavailable`, a search's dense leg) reads
+    "not now" (`worker_deferrals.endpoint_unavailable`, a search's dense leg) reads
     this one the same way; still a RuntimeError, as the client's HTTP
     failures always were, for a caller that only reports them. Never an
     error on a document, which would take
@@ -394,7 +394,7 @@ class EndpointMisconfigured(EndpointDeferred):
     list): the endpoint is the WRONG one, or refuses us, and waiting does not
     heal it. The worker pauses the collection's embedding with this as its
     reason until the collection's `[encoder]` changes or the endpoint answers
-    again (`worker._pause_embedding`); a search withholds its vector leg and
+    again (`worker_deferrals._pause_embedding`); a search withholds its vector leg and
     says why."""
 
 
@@ -3183,7 +3183,7 @@ def _write_lock(lock_con, collection=None, *, parts=()):
     compaction lost all 13 of its commits from 10-21 to 10-23 to embed
     batches committing underneath it (München, 2026-10-23). Refused, a write
     raises a "retryable commit conflict", which the worker already takes for
-    a deferral (`worker.vector_store_contended`).
+    a deferral (`worker_deferrals.vector_store_contended`).
 
     `parts`: a split collection's write registers for every part it touches
     BEFORE the manifest lock, as a single table's does — a wait for a

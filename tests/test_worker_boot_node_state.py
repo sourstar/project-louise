@@ -12,6 +12,9 @@ import time
 
 from app.store import config, db, node_state
 from app.node import worker
+from app.node import worker_scan
+from app.node import worker_acquire
+from app.node import worker_shared
 
 
 def _wait(predicate, timeout: float = 15.0) -> bool:
@@ -43,7 +46,7 @@ def _stop_the_worker(loop: threading.Thread, before: set[threading.Thread]) -> l
     /data/state/node.sqlite — failing whichever test was running a minute
     later, most often a slow VeGa gRPC test (2026-10-08). Which threads
     outlived the stop."""
-    worker._stop.set()
+    worker_shared._stop.set()
     loop.join(timeout=30)
     left = []
     for t in _app_threads() - before:
@@ -60,7 +63,7 @@ def test_the_main_loop_obeys_the_node_state(isolated_config, monkeypatch):
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.05)
     monkeypatch.setattr(worker.signal, "signal", lambda *a: None)   # not the main thread
     monkeypatch.setattr(worker.spaces, "refuse_boot", lambda collections: [])
-    monkeypatch.setattr(worker, "_last_discover", {})
+    monkeypatch.setattr(worker_scan, "_last_discover", {})
     # where the web wrote the operator's click before node.sqlite
     db.set_worker_state(db.connect(), "seed-only")
 
@@ -68,23 +71,23 @@ def test_the_main_loop_obeys_the_node_state(isolated_config, monkeypatch):
     loop = threading.Thread(target=worker.run_forever, daemon=True)
     loop.start()
     try:
-        assert _wait(worker._paused.is_set), "boot moved seed-only and the loop obeyed it"
+        assert _wait(worker_shared._paused.is_set), "boot moved seed-only and the loop obeyed it"
         assert node_state.worker_state() == "seed-only"
         assert db.get_control(db.connect(), db.WORKER_STATE_KEY) is None, \
             "one home: the manifest copy is gone"
-        assert worker._main_loop_live.is_set()
+        assert worker_shared._main_loop_live.is_set()
 
         node_state.set_worker_state("acquire-only")     # where /api/control writes
-        assert _wait(lambda: not worker._paused.is_set()
-                     and worker._acquire_only.is_set()), \
+        assert _wait(lambda: not worker_shared._paused.is_set()
+                     and worker_shared._acquire_only.is_set()), \
             "a change written to the node file reaches the loop"
     finally:
         left = _stop_the_worker(loop, before)
-        worker._stop.clear()
-        worker._paused.clear()
-        worker._acquire_only.clear()
+        worker_shared._stop.clear()
+        worker_shared._paused.clear()
+        worker_shared._acquire_only.clear()
     assert left == [], f"the loop and every thread it started exit on the stop: {left}"
-    assert not worker._main_loop_live.is_set(), "and says so, so the beat stands down"
+    assert not worker_shared._main_loop_live.is_set(), "and says so, so the beat stands down"
 
 
 def test_a_collection_refused_at_boot_does_not_take_the_node_down(isolated_config,
@@ -101,7 +104,7 @@ def test_a_collection_refused_at_boot_does_not_take_the_node_down(isolated_confi
     monkeypatch.setattr(worker.spaces, "refuse_boot",
                         lambda collections: [(c, "space mismatch (test)") for c in collections])
     monkeypatch.setattr(worker.spaces, "validate_boot", lambda collections: None)
-    monkeypatch.setattr(worker, "_last_discover", {})
+    monkeypatch.setattr(worker_scan, "_last_discover", {})
     db.set_worker_state(db.connect(), "acquire-only")
 
     errors: list[BaseException] = []
@@ -116,15 +119,15 @@ def test_a_collection_refused_at_boot_does_not_take_the_node_down(isolated_confi
     loop = threading.Thread(target=_run, daemon=True)
     loop.start()
     try:
-        assert _wait(worker._main_loop_live.is_set), f"the worker booted: {errors}"
+        assert _wait(worker_shared._main_loop_live.is_set), f"the worker booted: {errors}"
         assert not errors
         assert node_state.worker_state() == "acquire-only", \
             "moved out of the refused collection the web wrote to"
     finally:
         left = _stop_the_worker(loop, before)
-        worker._stop.clear()
-        worker._paused.clear()
-        worker._acquire_only.clear()
+        worker_shared._stop.clear()
+        worker_shared._paused.clear()
+        worker_shared._acquire_only.clear()
     assert not errors, errors
     assert left == [], f"the loop and every thread it started exit on the stop: {left}"
 
@@ -149,8 +152,8 @@ def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_fol
     monkeypatch.setattr(worker.spaces, "refuse_boot", lambda collections: [])
     monkeypatch.setattr(worker.spaces, "validate_boot", lambda collections: None)
     monkeypatch.setattr(worker.spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
-    monkeypatch.setattr(worker, "_discover", lambda con, collection, reason: None)
-    monkeypatch.setattr(worker, "_last_discover", {})
+    monkeypatch.setattr(worker_acquire, "_discover", lambda con, collection, reason: None)
+    monkeypatch.setattr(worker_scan, "_last_discover", {})
     for name in ("sister", "ghost"):
         codex_collection(name, louise_root=config.DATA_DIR, config_dir=config_dir)
     by_name = {c.name: c for c in collections_mod.load_all()}
@@ -178,7 +181,7 @@ def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_fol
     loop = threading.Thread(target=_run, daemon=True)
     loop.start()
     try:
-        assert _wait(worker._main_loop_live.is_set), f"the worker started: {errors}"
+        assert _wait(worker_shared._main_loop_live.is_set), f"the worker started: {errors}"
         time.sleep(0.5)                                  # some rounds
         assert not errors, errors
         assert not sister.exists(), "nothing made where a maker holds the collection"
@@ -191,9 +194,9 @@ def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_fol
         if held is not None:
             held.release()
         left = _stop_the_worker(loop, before)
-        worker._stop.clear()
-        worker._paused.clear()
-        worker._acquire_only.clear()
+        worker_shared._stop.clear()
+        worker_shared._paused.clear()
+        worker_shared._acquire_only.clear()
     assert not errors, errors
     assert left == [], f"the loop and every thread it started exit on the stop: {left}"
     out = capsys.readouterr().out
@@ -204,11 +207,11 @@ def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_fol
 def test_a_signal_exits_130_as_07_says(monkeypatch):
     """docs/07 §7.7: "The node stops every collection at its unit and exits
     130 on a signal" — invariant 2 says the same. The worker exited 0."""
-    monkeypatch.setattr(worker, "run_forever", lambda: worker._stop.set())
+    monkeypatch.setattr(worker, "run_forever", lambda: worker_shared._stop.set())
     try:
         assert worker.main() == 130
     finally:
-        worker._stop.clear()
+        worker_shared._stop.clear()
     monkeypatch.setattr(worker, "run_forever", lambda: None)
     assert worker.main() == 0
 

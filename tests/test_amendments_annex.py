@@ -14,7 +14,8 @@ import pytest
 
 from app.engines import collections as collections_mod, validity
 from app.store import db
-from app.node import worker
+from app.node import worker_maintain
+from app.node import worker_shared
 from app.ask import articles
 from app.plugins.normattiva import source as nsrc
 from app.refs.normattiva import label_token
@@ -298,7 +299,7 @@ def held(tmp_path, isolated_config, monkeypatch):
     version 1, p2 version 2 (each a fake reader of `uid`/`extra`); version 3
     is in no part and holds no stale row. The node runs (its mode allows
     maintenance), as a live node does."""
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda: True)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: True)
     from app.hold import collection as col
     from app.pack import records as pack_records
     from app.share import seeder
@@ -347,15 +348,15 @@ def _rdf(con, nid):
 @pytest.mark.own_files("shard/p*")
 def test_the_rederivation_reads_the_held_records_and_runs_once(held):
     con, c = held.con, held.c
-    assert worker._rederive_amendments(con, c) is True
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert _rows(con) == [("normattiva:1", "CODICE CIVILE|12"), ("normattiva:1", "CODICE CIVILE|2043"),
                           ("normattiva:2", "Norme|227"), ("normattiva:3", "5")]
     assert (_rdf(con, 1), _rdf(con, 2), _rdf(con, 3)) == (1, 1, 1), \
         "rewritten from records; version 3 is in no part but holds no stale row: not re-parsed"
     assert validity.amendments_current(con)
-    assert worker._rederive_amendments(con, c) is False
+    assert worker_maintain._rederive_amendments(con, c) is False
     assert held.reads == ["p1", "p2"], "once"
-    assert db.get_control(con, worker.AMENDMENTS_PARTS_KEY) is None
+    assert db.get_control(con, worker_maintain.AMENDMENTS_PARTS_KEY) is None
 
 
 @pytest.mark.own_files("shard/p*")
@@ -365,14 +366,14 @@ def test_an_unreadable_part_is_left_once_and_the_pass_ends(held):
     hold an old labelled row — the part is logged once, the pass marked."""
     con, c = held.con, held.c
     held.broken.add("p2")
-    assert worker._rederive_amendments(con, c) is True
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert validity.amendments_current(con)
     assert (_rdf(con, 1), _rdf(con, 2), _rdf(con, 3)) == (1, 0, 1)
     assert ("normattiva:2", "norme-art227") in _rows(con), "kept until its rdf stage rewrites it"
     warns = [r[0] for r in con.execute("SELECT message FROM events WHERE level='warn' AND message LIKE "
                                        "'%unreadable%'")]
     assert len(warns) == 1 and "p2" in warns[0]
-    assert worker._rederive_amendments(con, c) is False
+    assert worker_maintain._rederive_amendments(con, c) is False
     assert held.reads == ["p1", "p2"]
 
 
@@ -387,21 +388,21 @@ def test_a_pass_stopped_between_parts_resumes_after_them(held, monkeypatch, why)
         assert kw == {"day": validity.today(c)}, "the pass recomputes on the collection's day (defect 6)"
         n = real(con_, pairs, **kw)
         if why == "stop":
-            worker._stop.set()
+            worker_shared._stop.set()
         else:
             monkeypatch.setattr(node_state, "paused_collections", lambda *a: {"normattiva"})
         return n
     monkeypatch.setattr(validity, "write_amendments", once_then_halt)
     try:
-        assert worker._rederive_amendments(con, c) is True
+        assert worker_maintain._rederive_amendments(con, c) is True
     finally:
-        worker._stop.clear()
+        worker_shared._stop.clear()
     assert not validity.amendments_current(con), "unmarked"
     assert held.reads[:1] == ["p1"]
     monkeypatch.setattr(validity, "write_amendments", real)
     monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
     held.reads.clear()
-    assert worker._rederive_amendments(con, c) is True
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert held.reads == ["p2"], "p1 is not read again"
     assert validity.amendments_current(con)
     assert _rows(con)[:3] == [("normattiva:1", "CODICE CIVILE|12"), ("normattiva:1", "CODICE CIVILE|2043"),
@@ -411,7 +412,7 @@ def test_a_pass_stopped_between_parts_resumes_after_them(held, monkeypatch, why)
 def test_a_plugin_without_the_hook_is_marked_and_nothing_is_copied(tmp_path, isolated_config, monkeypatch):
     """Defect 3: legi, neuris, eurlex — rows from edges, no annex: marked
     current, no part read, the table untouched."""
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda: True)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: True)
     from app.pack import records as pack_records
     _old_manifest(tmp_path / "manifest.db")
     c = _collection(tmp_path, plugin="legi")
@@ -419,7 +420,7 @@ def test_a_plugin_without_the_hook_is_marked_and_nothing_is_copied(tmp_path, iso
     monkeypatch.setattr(validity, "declared", lambda _c: object())
     monkeypatch.setattr(pack_records, "iter_fields", lambda *a: pytest.fail("no part is read"))
     before = _rows(con)
-    assert worker._rederive_amendments(con, c) is True
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert validity.amendments_current(con) and _rows(con) == before
     assert {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {
         "validity_amendments"} and not any(
@@ -432,11 +433,11 @@ def test_the_nodes_mode_holds_the_pass_and_it_resumes_when_running(held, monkeyp
     mode (paused / acquire-only / seed-only, invariant 10) holds it as the
     collection's pause does: it reads nothing and stays unmarked."""
     con, c = held.con, held.c
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda: False)
-    assert worker._rederive_amendments(con, c) is False
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: False)
+    assert worker_maintain._rederive_amendments(con, c) is False
     assert held.reads == [] and not validity.amendments_current(con)
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda: True)
-    assert worker._rederive_amendments(con, c) is True
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: True)
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert validity.amendments_current(con)
 
 
@@ -453,7 +454,7 @@ def test_from_version_2_only_the_versions_in_the_old_form_are_rewritten(held, mo
     real = validity.write_amendments
     monkeypatch.setattr(validity, "write_amendments",
                         lambda cn, pairs, **kw: (written.extend(u for u, _ in pairs), real(cn, pairs, **kw))[1])
-    assert worker._rederive_amendments(con, c) is True
+    assert worker_maintain._rederive_amendments(con, c) is True
     assert written == ["normattiva:2"], "only the version still in the old form"
     assert ("normattiva:2", "Norme|227") in _rows(con) and ("normattiva:1", "CODICE CIVILE|2043") in _rows(con)
     assert validity.amendments_version(con) == validity.AMENDMENTS_VERSION == 3

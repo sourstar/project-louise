@@ -22,6 +22,8 @@ import pytest
 from app.engines import collections as collections_mod, discovery
 from app.store import db
 from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -39,11 +41,11 @@ def _discovered(tmp_path, name="alpha"):
 
 
 def test_predicate_matches_a_lock_and_nothing_else():
-    assert worker.manifest_contended(sqlite3.OperationalError("database is locked"))
-    assert worker.manifest_contended(sqlite3.OperationalError("database table is locked"))
-    assert not worker.manifest_contended(sqlite3.OperationalError("no such table: x"))
-    assert not worker.manifest_contended(ValueError("locked"))   # wrong type
-    assert not worker.manifest_contended(RuntimeError("boom"))
+    assert worker_deferrals.manifest_contended(sqlite3.OperationalError("database is locked"))
+    assert worker_deferrals.manifest_contended(sqlite3.OperationalError("database table is locked"))
+    assert not worker_deferrals.manifest_contended(sqlite3.OperationalError("no such table: x"))
+    assert not worker_deferrals.manifest_contended(ValueError("locked"))   # wrong type
+    assert not worker_deferrals.manifest_contended(RuntimeError("boom"))
 
 
 def test_a_locked_manifest_leaves_the_document_completely_untouched(tmp_path,
@@ -70,14 +72,14 @@ def test_the_document_is_still_selectable_afterwards(tmp_path, monkeypatch):
     with no human intervention."""
     c, con = _discovered(tmp_path)
     scope = db.get_scope(con)
-    stage, row = worker._next_book(con, scope, embed_allowed=False)
+    stage, row = worker_embed._next_book(con, scope, embed_allowed=False)
 
     monkeypatch.setitem(worker.STAGES, stage,
                         lambda *a: (_ for _ in ()).throw(
                             sqlite3.OperationalError("database is locked")))
     worker._execute_step(con, c, stage, row)
 
-    stage2, row2 = worker._next_book(con, scope, embed_allowed=False)
+    stage2, row2 = worker_embed._next_book(con, scope, embed_allowed=False)
     assert row2 is not None and row2["uid"] == row["uid"], \
         "the deferred document must come straight back, not be dropped"
 

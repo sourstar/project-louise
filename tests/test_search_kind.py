@@ -166,9 +166,9 @@ def test_a_row_of_another_rules_version_is_judged_by_the_current_rules(searched,
 
 def test_the_node_in_acquire_only_still_filters(searched, monkeypatch):
     c, con, _ = searched
-    from app.node import worker
+    from app.node import worker_maintain
     _blank(con)
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda *a, **kw: False, raising=False)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda *a, **kw: False, raising=False)
     out = _search(con, c, kind="facts")
     assert out["left_out"]["count"] == 2
 
@@ -672,7 +672,7 @@ def _long_book(tmp_path, name="gutenberg"):
     """War and Peace's real record, with a text that cuts into many chunks:
     paragraph n says "Paragraph n." and words enough to fill chunks."""
     from app.engines import discovery
-    from app.node import worker
+    from app.node import worker_rdf
     import dataclasses
     from tests.test_work_kind import _collection
     c = _collection(tmp_path, ids=(2600,))
@@ -684,7 +684,7 @@ def _long_book(tmp_path, name="gutenberg"):
     con = db_connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")
     from app.format import layers

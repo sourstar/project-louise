@@ -18,6 +18,9 @@ import pytest
 from app.store import at_work, db, node_state
 from app.engines import collections as collections_mod, sched
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_maintain
+from app.node import worker_shared
 from app.acquire import seeding
 
 
@@ -27,12 +30,12 @@ def node_runs(monkeypatch):
     process as the node (`worker._hold_locks` says so to app/store/at_work.py when
     it takes one). A thread that serves every collection asks it before each
     unit; these tests start such a thread without the main loop."""
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(at_work, "_taken", {})
 
     def runs(*names: str) -> None:
         for n in names:
-            worker._locks[n] = _Held()
+            worker_shared._locks[n] = _Held()
             at_work.took(n)
     return runs
 
@@ -52,36 +55,36 @@ def _wait(predicate, timeout: float = 10.0) -> bool:
 
 
 def _halt(thread) -> None:
-    worker._stop.set()
+    worker_shared._stop.set()
     thread.join(timeout=10)
-    worker._stop.clear()
+    worker_shared._stop.clear()
 
 
 def test_the_beat_gates_seeding_and_sees_pauses_from_the_node_state(isolated_config,
                                                                    monkeypatch):
-    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_publish, "STATS_PUBLISH_INTERVAL_S", 0.05)
     gate: list[str] = []
     monkeypatch.setattr(seeding, "tick",
                         lambda collections, cons, control_con, state: gate.append(state))
     assert db.get_control(db.connect(), db.WORKER_STATE_KEY) is None, \
         "the first manifest holds no state, as after the boot move"
     node_state.set_worker_state("running")
-    worker._main_loop_live.set()
-    beat = threading.Thread(target=worker._stats_publisher, daemon=True)
+    worker_shared._main_loop_live.set()
+    beat = threading.Thread(target=worker_publish._stats_publisher, daemon=True)
     beat.start()
     try:
         assert _wait(lambda: len(gate) >= 3), gate
         assert set(gate) == {"running"}, \
             "the seeding gate reads the node, never a manifest (which reads 'paused')"
-        assert not worker._paused.is_set(), "the beat never pauses a running node"
+        assert not worker_shared._paused.is_set(), "the beat never pauses a running node"
 
         node_state.set_worker_state("seed-only")
-        assert _wait(worker._paused.is_set), "a pause reaches the beat within beats"
+        assert _wait(worker_shared._paused.is_set), "a pause reaches the beat within beats"
         assert _wait(lambda: gate[-1] == "seed-only"), gate[-3:]
     finally:
         _halt(beat)
-        worker._paused.clear()
-        worker._main_loop_live.clear()
+        worker_shared._paused.clear()
+        worker_shared._main_loop_live.clear()
 
 
 def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolated_config, config_dir,
@@ -96,7 +99,7 @@ def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolate
 
     from app.store import config
     from tests.conftest import codex_collection
-    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_publish, "STATS_PUBLISH_INTERVAL_S", 0.05)
     seen: list[dict] = []
     monkeypatch.setattr(seeding, "tick",
                         lambda collections, cons, control_con, state: seen.append(dict(cons)))
@@ -106,8 +109,8 @@ def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolate
     manifest = Path(newone.manifest_path)
     assert not manifest.exists()
     node_state.set_worker_state("running")
-    worker._main_loop_live.set()
-    beat = threading.Thread(target=worker._stats_publisher, daemon=True)
+    worker_shared._main_loop_live.set()
+    beat = threading.Thread(target=worker_publish._stats_publisher, daemon=True)
     beat.start()
     try:
         assert _wait(lambda: len(seen) >= 3), seen
@@ -127,15 +130,15 @@ def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolate
         assert not db.stale(seen[-1]["newone"], newone)
     finally:
         _halt(beat)
-        worker._paused.clear()
-        worker._main_loop_live.clear()
+        worker_shared._paused.clear()
+        worker_shared._main_loop_live.clear()
 
 
 def test_the_beat_logs_the_fair_shares(isolated_config, monkeypatch):
     """`_stats_publisher` passed an unbound `all_collections` to
     `_log_shares`: a NameError every beat, swallowed, so the fair-share
     lines — the first benchmark scheduling.md reads — never reached the log."""
-    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_publish, "STATS_PUBLISH_INTERVAL_S", 0.05)
     monkeypatch.setattr(seeding, "tick", lambda *a: None)
     name = collections_mod.load_all()[0].name
     # Its own scheduler, and a flow that HAS work. `declare` alone waits for
@@ -149,7 +152,7 @@ def test_the_beat_logs_the_fair_shares(isolated_config, monkeypatch):
     turn.spent(3.0, units=1)
     turn.release(idle=False)
 
-    beat = threading.Thread(target=worker._stats_publisher, daemon=True)
+    beat = threading.Thread(target=worker_publish._stats_publisher, daemon=True)
     beat.start()
     try:
         con = db.control()          # the node's own log: state/node.sqlite (2026-11-28, A)
@@ -162,9 +165,9 @@ def test_the_beat_logs_the_fair_shares(isolated_config, monkeypatch):
 
 def test_the_index_maintainer_works_while_running_and_idles_when_paused(isolated_config,
                                                                          monkeypatch, node_runs):
-    monkeypatch.setattr(worker, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_maintain, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
     calls: list[str] = []
-    monkeypatch.setattr(worker, "_maintain_vector_index",
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index",
                         lambda con, c: calls.append(c.name) or False)
     assert db.get_control(db.connect(), db.WORKER_STATE_KEY) is None
     name = collections_mod.load_all()[0].name
@@ -173,7 +176,7 @@ def test_the_index_maintainer_works_while_running_and_idles_when_paused(isolated
     # alone waits for the scheduler's stale-readmission interval)
     sched.scheduler().demand(sched.RES_INDEX, name)
     node_runs(name)
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         assert _wait(lambda: len(calls) >= 1), \
@@ -195,7 +198,7 @@ def test_a_pause_mid_cycle_stops_the_maintainer_before_the_next_collection(
     pubmed's for 485 s, then the next — about nine cores on a paused node.
     It is asked before each collection now: the one in flight finishes,
     nothing after it starts."""
-    monkeypatch.setattr(worker, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_maintain, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
     cols = []
     for n in ("a", "b"):
         (tmp_path / n).mkdir()
@@ -214,10 +217,10 @@ def test_a_pause_mid_cycle_stops_the_maintainer_before_the_next_collection(
         calls.append(c.name)
         node_state.set_worker_state("paused")      # the operator pauses mid-cycle
         return True
-    monkeypatch.setattr(worker, "_maintain_vector_index", maintain)
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index", maintain)
     node_state.set_worker_state("running")
     node_runs("a", "b")
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         assert _wait(lambda: len(calls) >= 1)
@@ -232,16 +235,16 @@ def test_the_index_maintainer_leaves_a_paused_collection_alone(isolated_config, 
     derived indexes wait with it. 2026-10-18: pubmed-v8, paused for its carry,
     got facets written into its index/, and the carry refused a target that
     was not empty."""
-    monkeypatch.setattr(worker, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_maintain, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
     calls: list[str] = []
-    monkeypatch.setattr(worker, "_maintain_vector_index",
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index",
                         lambda con, c: calls.append(c.name) or False)
     name = collections_mod.load_all()[0].name
     node_state.set_worker_state("running")
     node_state.set_paused(name, True)
     sched.scheduler().demand(sched.RES_INDEX, name)
     node_runs(name)
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         time.sleep(0.5)
@@ -257,7 +260,7 @@ def test_the_index_maintainer_leaves_a_paused_collection_alone(isolated_config, 
 # ---- a unit into a collection the node runs (app/store/at_work.py, 2026-12-19) -------------------------
 
 def _maintainer_on(monkeypatch, tmp_path, names=("a",)):
-    monkeypatch.setattr(worker, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_maintain, "INDEX_MAINTAINER_INTERVAL_S", 0.05)
     cols = []
     for n in names:
         (tmp_path / n).mkdir()
@@ -281,11 +284,11 @@ def test_a_collection_a_command_holds_is_not_maintained_though_it_is_not_paused(
     manifest of a collection being made. It asks whether the node runs it."""
     cols, s = _maintainer_on(monkeypatch, tmp_path, ("a", "b"))
     calls: list[str] = []
-    monkeypatch.setattr(worker, "_maintain_vector_index", lambda con, c: calls.append(c.name) or True)
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index", lambda con, c: calls.append(c.name) or True)
     node_runs("b")                                   # `a`: a command has its lock
     for c in cols:
         s.demand(sched.RES_INDEX, c.name)
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         assert _wait(lambda: "b" in calls)
@@ -310,10 +313,10 @@ def test_the_retirement_waits_for_the_maintainer_s_unit_and_no_other_begins(
         inside.set()
         leave.wait(10)
         return True
-    monkeypatch.setattr(worker, "_maintain_vector_index", maintain)
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index", maintain)
     node_runs("a")
     s.demand(sched.RES_INDEX, "a")
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         assert inside.wait(10)
@@ -343,17 +346,17 @@ def test_a_connection_the_maintainer_kept_is_good_for_one_holding(
     other's indexes. Held anew, it is opened anew."""
     cols, s = _maintainer_on(monkeypatch, tmp_path)
     seen: list = []                              # the connections themselves: an id is reused
-    monkeypatch.setattr(worker, "_maintain_vector_index", lambda con, c: seen.append(con) or True)
+    monkeypatch.setattr(worker_maintain, "_maintain_vector_index", lambda con, c: seen.append(con) or True)
     node_runs("a")
     s.demand(sched.RES_INDEX, "a")
-    maintainer = threading.Thread(target=worker._index_maintainer, daemon=True)
+    maintainer = threading.Thread(target=worker_maintain._index_maintainer, daemon=True)
     maintainer.start()
     try:
         assert _wait(lambda: len(seen) >= 1)
         s.demand(sched.RES_INDEX, "a")
         assert _wait(lambda: len(seen) >= 2)
         assert seen[0] is seen[1], "one holding: one connection, the schema script run once"
-        held = worker._locks.pop("a")            # a command takes it, replaces its manifest...
+        held = worker_shared._locks.pop("a")            # a command takes it, replaces its manifest...
         time.sleep(0.2)
         n = len(seen)
         node_runs("a")                           # ...and the node holds it again

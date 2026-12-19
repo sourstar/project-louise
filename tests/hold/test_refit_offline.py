@@ -907,7 +907,7 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
     from app.store import db, fts
     from app.engines import embeddings, run_check, spaces
     from app.format import layers
-    from app.node import worker
+    from app.node import worker_embed
     from app.hold import envelope as env, records as rec, runs as hold_runs
     root, _old, held, _e = held_gb
     assert _refit(root, *FIT) == 0
@@ -945,7 +945,7 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
         row = dict(con.execute("SELECT rowid, * FROM documents WHERE uid=?", (fresh[0],)).fetchone())
     finally:
         con.close()
-    chunks = worker._load_chunks(row, coll)
+    chunks = worker_embed._load_chunks(row, coll)
     fresh_root = tmp_path / "fresh"
     fl = [{"rule": "default", "chunker": {"id": "fixed", "version": 1, "params": {
         "tokens": 100, "overlap": 0, "max_tokens": 120, "tokenizer": _SHA}}, "input": {"form": "text"}}]
@@ -960,7 +960,7 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
     finally:
         fcon.close()
     assert [(c["id"], c["text"]) for c in chunks] == \
-        [(c["id"], c["text"]) for c in worker._load_chunks(frow, fcoll)], "cut as a fresh build cuts it"
+        [(c["id"], c["text"]) for c in worker_embed._load_chunks(frow, fcoll)], "cut as a fresh build cuts it"
     assert len(chunks) != len(held[int(row["native_id"])]), "cut otherwise than before"
     native = int(row["native_id"])
     fts.index_book(row["lang"] or "en", native, chunks, coll)
@@ -1138,7 +1138,9 @@ def test_the_worker_s_own_text_index_stage_redoes_the_one_book_at_the_new_layers
     harness that has them, tests/test_run_check.py's `node`, builds another
     collection); its selection and its cut are checked instead."""
     from app.store import db, fts
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_fts
+    from app.node import worker_shared
     from app.hold import records as rec
     root, _old, held, _e = held_gb
     assert _refit(root, *FIT) == 0
@@ -1146,19 +1148,19 @@ def test_the_worker_s_own_text_index_stage_redoes_the_one_book_at_the_new_layers
     coll = rec.local_collection(root, NAME, new)
     con = db.connect(coll)
     try:
-        row = con.execute(worker._FTS_FRESH, (99,)).fetchone()
+        row = con.execute(worker_shared._FTS_FRESH, (99,)).fetchone()
         assert row is not None and row["uid"] == _dense(root), "the reset book is the stage's to redo"
-        worker.stage_fts(con, dict(row), coll)
-        assert con.execute(worker._FTS_FRESH, (99,)).fetchone() is None, "and nothing else"
+        worker_fts.stage_fts(con, dict(row), coll)
+        assert con.execute(worker_shared._FTS_FRESH, (99,)).fetchone() is None, "and nothing else"
         done = dict(con.execute("SELECT fts_done, embed_done FROM documents WHERE uid=?", (row["uid"],)).fetchone())
-        backlog = con.execute(worker._EMBED_BACKLOG, (99, 10)).fetchone()[0]
+        backlog = con.execute(worker_embed._EMBED_BACKLOG, (99, 10)).fetchone()[0]
     finally:
         con.close()
         fts.close_all()
     assert done == {"fts_done": 1, "embed_done": 0} and backlog == 1, "next, the embed stage: the one book"
     native = int(row["native_id"])
     assert _entries(root, native) > 0
-    chunks = worker._load_chunks(dict(row), coll)
+    chunks = worker_embed._load_chunks(dict(row), coll)
     assert len(chunks) != len(held[native]) and all(c["id"].startswith(row["uid"]) for c in chunks)
 
 
@@ -1268,10 +1270,11 @@ def _written_by_the_embed_stage(tmp_path, monkeypatch, status, text):
     answer (`_embed_parallel`, `record_error`), never a typed string."""
     from app.engines import collections as collections_mod, embeddings
     from app.store import config, db
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_deferrals
     from app.verify import backend_gate
     from tests.test_endpoint_classification import _collection
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")
     backend_gate.reset_cache()
     d = tmp_path / "encoder-stage"
@@ -1281,7 +1284,7 @@ def _written_by_the_embed_stage(tmp_path, monkeypatch, status, text):
     monkeypatch.setattr(embeddings.httpc, "post", _Refusing(status, text).post)
     try:
         con = db.connect(c)
-        worker._embed_parallel(con, c, collections_mod.recipe_for(c))
+        worker_embed._embed_parallel(con, c, collections_mod.recipe_for(c))
         error = con.execute("SELECT error FROM documents WHERE uid='fake:2'").fetchone()[0]
         con.close()
     finally:
@@ -1452,10 +1455,11 @@ def _written_by_the_serial_stage(tmp_path, monkeypatch, status, text):
     error writer) for that answer."""
     from app.store import config, db
     from app.node import worker
+    from app.node import worker_deferrals
     from app.engines import embeddings
     from app.verify import backend_gate
     from tests.test_endpoint_classification import _collection
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")
     backend_gate.reset_cache()
     d = tmp_path / "serial-stage"

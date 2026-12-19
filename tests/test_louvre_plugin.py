@@ -363,14 +363,14 @@ def test_a_sitemap_that_lists_no_object_defers_the_pass(monkeypatch):
     a listing of 0 objects planned on."""
     import contextlib
 
-    from app.node import worker
+    from app.node import worker_acquire
     from app.acquire.transport_https import ListingDeferred
     monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: None)
     empty = {k: _part(("https://collections.louvre.fr/", None)) for k in PARTS}
     client = _Client(empty)
     with pytest.raises(ListingDeferred, match="list no object") as got:
         list(al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client)).list(EP, None))
-    assert worker._origins_episode(got.value)
+    assert worker_acquire._origins_episode(got.value)
     with pytest.raises(ListingDeferred, match="names no part"):
         al.parts_of(b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></sitemapindex>')
 

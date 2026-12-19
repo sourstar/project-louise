@@ -219,7 +219,7 @@ def test_through_the_real_stages_and_search_each_record_says_what_it_is(isolated
     from pathlib import Path
     from app.engines import collections as collections_mod, discovery
     from app.store import db
-    from app.node import worker
+    from app.node import worker_rdf
     corpus = tmp_path / "corpus_real"
     for n in (2600, 5):
         d = corpus / str(n)
@@ -231,7 +231,7 @@ def test_through_the_real_stages_and_search_each_record_says_what_it_is(isolated
     con = db.connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents ORDER BY uid").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     monkeypatch.setattr(retrieval.refs, "get_store", lambda: None)
     monkeypatch.setattr(retrieval.refs.RESOLVER, "resolve", lambda q, s: [])
     hits = [{"book_id": n, "chunk_id": f"gutenberg:{n}:0:1", "uid": f"gutenberg:{n}", "text": "…",

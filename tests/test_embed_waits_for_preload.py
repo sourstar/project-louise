@@ -16,6 +16,9 @@ import pytest
 from app.store import db
 from app.engines import resident
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_acquire
+from app.node import worker_deferrals
 
 
 @pytest.fixture
@@ -112,9 +115,9 @@ def test_the_workers_gate_defers_says_so_once_and_then_that_it_goes_on(isolated_
     con = db.connect()
     asked: list[int] = []
     monkeypatch.setattr(worker, "_integrity_halts", lambda con, c: False)
-    monkeypatch.setattr(worker, "_endpoint_pause_holds", lambda con, c: False)
-    monkeypatch.setattr(worker, "_endpoint_busy_holds", lambda c: False)
-    monkeypatch.setattr(worker, "_quarantine_allows", lambda con, c, what: True)
+    monkeypatch.setattr(worker_deferrals, "_endpoint_pause_holds", lambda con, c: False)
+    monkeypatch.setattr(worker_publish, "_endpoint_busy_holds", lambda c: False)
+    monkeypatch.setattr(worker_acquire, "_quarantine_allows", lambda con, c, what: True)
     monkeypatch.setattr(backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
     why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
@@ -133,8 +136,8 @@ def test_the_workers_gate_defers_says_so_once_and_then_that_it_goes_on(isolated_
 
 
 def test_a_worker_long_started_never_waits(isolated_config):
-    assert worker._BORN < 0, "the suite's worker started long ago (tests/conftest.py)"
-    assert resident.holds_embedding(worker._BORN) is None
+    assert worker_publish._BORN < 0, "the suite's worker started long ago (tests/conftest.py)"
+    assert resident.holds_embedding(worker_publish._BORN) is None
 
 
 def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isolated_config, monkeypatch):
@@ -151,10 +154,10 @@ def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isola
     monkeypatch.setattr(worker.backend_gate, "embed_allowed", lambda con, c, stop=None: asked.append(1) or True)
     why = ["the keeper is still loading its resident models after the worker's start (24 s ago)"]
     monkeypatch.setattr(resident, "holds_embedding", lambda started, now=None: why[0])
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert asked == []
     why[0] = None
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert asked == [1]
 
 

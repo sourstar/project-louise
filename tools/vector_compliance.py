@@ -46,7 +46,7 @@ import sys
 
 from app.engines import collections as c_mod, embeddings
 from app.store import db
-from app.node import worker
+from app.node import worker_embed
 from app.verify import backend_gate
 
 
@@ -88,7 +88,7 @@ def check_stored(collection, *, books: int, chunks: int, tau: float) -> dict:
     for r in rows:
         doc = con.execute("SELECT * FROM documents WHERE uid=?",
                           (r["uid"],)).fetchone()
-        local = worker._load_chunks(doc, collection)
+        local = worker_embed._load_chunks(doc, collection)
         tbl = embeddings.table_of_book(collection, int(r["native_id"]))
         if tbl is None:
             continue

@@ -11,6 +11,7 @@ from app.engines import collections as collections_mod, discovery, parallel, plu
 from app.store import config, db
 from app.format import layers
 from app.node import worker
+from app.node import worker_deferrals
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -1329,7 +1330,7 @@ def test_a_batch_whose_child_was_killed_for_memory_is_not_parsed_in_the_worker(i
     """The worker's batch: a child killed for memory used to send its rows to
     `_in_process`, where the same document killed the worker itself. Now the
     handler (the worker's hold) sees the parts still in flight, and the batch
-    is a deferral (MemoryKilled is a MemoryWait, `worker.transient_failure`)."""
+    is a deferral (MemoryKilled is a MemoryWait, `worker_deferrals.transient_failure`)."""
     from concurrent.futures import Future
     from concurrent.futures.process import BrokenProcessPool
     from app.engines import oom_hold
@@ -1355,7 +1356,7 @@ def test_a_batch_whose_child_was_killed_for_memory_is_not_parsed_in_the_worker(i
     monkeypatch.setattr(parallel, "_in_process", lambda *a: pytest.fail("parsed again in the worker"))
     with pytest.raises(parallel.MemoryKilled) as e:
         parallel.compute("chunks", c, rows)
-    assert isinstance(e.value, parallel.MemoryWait) and worker.transient_failure(e.value)
+    assert isinstance(e.value, parallel.MemoryWait) and worker_deferrals.transient_failure(e.value)
     (flight,) = seen
     assert flight and {f["collection"] for f in flight} == {"g"}, "the hold names what was in flight"
     assert parallel.in_flight() == [], "and nothing is left registered"

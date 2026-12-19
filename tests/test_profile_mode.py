@@ -102,9 +102,9 @@ def test_a_create_job_waits_for_the_schedule_and_says_so(monkeypatch):
 
 
 def test_the_workers_gates_follow_the_profile(isolated_config, monkeypatch):
-    from app.node import worker
+    from app.node import worker_maintain
     node_state.set_worker_state("running")
     _profile(monkeypatch, "acquire-only", cores=0)
-    assert worker._maintenance_allowed() is False
+    assert worker_maintain._maintenance_allowed() is False
     _profile(monkeypatch, "running")
-    assert worker._maintenance_allowed() is True
+    assert worker_maintain._maintenance_allowed() is True

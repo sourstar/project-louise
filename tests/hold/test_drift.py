@@ -15,7 +15,8 @@ import pytest
 from app.engines import collections as collections_mod
 from app.store import db, fts
 from app.surfaces import louise
-from app.node import worker
+from app.node import worker_fts
+from app.node import worker_rdf
 from app.hold import drift, records as rec, snapshot as sn
 from app.pack import records as pack_records
 from tests.hold.test_carry import _create, quiet
@@ -28,7 +29,7 @@ def _drain(local) -> None:
     """The worker's extraction and text-index stages, until nothing is pending."""
     con = db.connect(local)
     try:
-        for stage, pending in ((worker.stage_rdf, "rdf_done=0"), (worker.stage_fts, "fts_done=0")):
+        for stage, pending in ((worker_rdf.stage_rdf, "rdf_done=0"), (worker_fts.stage_fts, "fts_done=0")):
             while True:
                 row = con.execute(f"SELECT * FROM documents WHERE in_scope=1 AND error IS NULL "
                                   f"AND {pending} ORDER BY uid LIMIT 1").fetchone()

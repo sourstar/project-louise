@@ -12,6 +12,7 @@ import pytest
 from app.store import fts
 from app.engines import parallel
 from app.node import worker
+from app.node import worker_rdf
 from tests.test_fts_batching import _discovered, _pending
 
 
@@ -81,7 +82,7 @@ def test_a_stop_between_the_delete_and_the_sqlite_commit_is_found_again(tmp_path
     monkeypatch.setattr(worker.catalog, "write", stopped)
     con.execute("BEGIN IMMEDIATE")
     with pytest.raises(RuntimeError, match="between the delete and the commit"):
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     con.execute("ROLLBACK")
     assert fts.books_held("en", [nid], c) == 0, "deleted first"
     assert tuple(_now(con, row["uid"])) == ("en", 0, 1), "the batch rolled back: rdf pending, the old language"

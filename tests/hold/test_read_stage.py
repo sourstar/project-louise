@@ -775,5 +775,5 @@ def test_a_describer_gone_by_the_turn_s_check_is_not_woken_and_nothing_is_writte
 
 def test_the_worker_gives_the_reader_the_node_s_quiet():
     import inspect
-    from app.node import worker
-    assert "quiet=dispatch.question_quiet_s" in inspect.getsource(worker._sync_model_pass)
+    from app.node import worker_models
+    assert "quiet=dispatch.question_quiet_s" in inspect.getsource(worker_models._sync_model_pass)

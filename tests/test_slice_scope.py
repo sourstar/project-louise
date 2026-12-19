@@ -269,7 +269,7 @@ def test_nothing_narrowed_any_more_unwinds_and_forgets(isolated_config, tmp_path
 
 def test_a_declined_document_is_no_embed_candidate_nor_queued_on_demand(isolated_config, tmp_path):
     from app.store import config
-    from app.node import worker
+    from app.node import worker_embed
     c = _col2(tmp_path, "all", ("family=person",))
     con = db.connect(c)
     _rows(con, FAMILY)
@@ -278,7 +278,7 @@ def test_a_declined_document_is_no_embed_candidate_nor_queued_on_demand(isolated
     for nid in FAMILY:
         con.execute("INSERT OR REPLACE INTO embed_queue(uid, priority, ts) VALUES (?,?,?)",
                     (f"wd:{nid}", 100, 0))
-    eligible = {r["uid"] for r in con.execute(worker._QUEUE_ELIGIBLE,
+    eligible = {r["uid"] for r in con.execute(worker_embed._QUEUE_ELIGIBLE,
                                                (config.MAX_RETRIES, config.EMBED_VERSION, 100))}
     assert eligible == {"wd:1", "wd:3"}, "the queue offers only what this node embeds"
 

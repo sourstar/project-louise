@@ -357,7 +357,7 @@ def test_an_imported_bundle_lands_in_its_documents_part(split):
 
 
 def test_the_worker_sees_a_split_store_as_holding_vectors(split):
-    from app.node import worker
-    assert not worker.holds_vectors(split)
+    from app.node import worker_publish
+    assert not worker_publish.holds_vectors(split)
     _fill(split)
-    assert worker.holds_vectors(split)
+    assert worker_publish.holds_vectors(split)

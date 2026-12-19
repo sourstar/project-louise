@@ -9,7 +9,11 @@ be handed back, so these numbers bound B2/B3 in docs/notes/scheduling.md §10.
 import pytest
 
 from app.store import config
-from app.node import sizing, worker
+from app.node import sizing
+from app.node import worker_publish
+from app.node import worker_fts
+from app.node import worker_rdf
+from app.node import worker_shared
 
 
 @pytest.fixture
@@ -118,8 +122,8 @@ def test_the_worker_keys_sizing_per_collection_and_stage(tmp_path):
             fts_dir=tmp_path / "f", lance_dir=tmp_path / "l", embed=None)
 
     a, b = made("books", "one"), made("books", "two")
-    assert worker._batch_key(a, "fts") != worker._batch_key(b, "fts")
-    assert worker._batch_key(a, "fts") != worker._batch_key(a, "rdf")
+    assert worker_shared._batch_key(a, "fts") != worker_shared._batch_key(b, "fts")
+    assert worker_shared._batch_key(a, "fts") != worker_shared._batch_key(a, "rdf")
 
 
 def test_sizing_labels_name_the_collection_not_the_file(tmp_path):
@@ -140,10 +144,10 @@ def test_sizing_labels_name_the_collection_not_the_file(tmp_path):
     # the default collection: its manifest is NOT under a directory of its name
     default = made("gutenberg", tmp_path / "manifest.db")
     normal = made("pubmed", tmp_path / "pubmed" / "manifest.db")
-    assert worker._sizing_label(worker._batch_key(default, "fts")) == "fts gutenberg"
-    assert worker._sizing_label(worker._batch_key(normal, "rdf")) == "rdf pubmed"
+    assert worker_publish._sizing_label(worker_shared._batch_key(default, "fts")) == "fts gutenberg"
+    assert worker_publish._sizing_label(worker_shared._batch_key(normal, "rdf")) == "rdf pubmed"
     # and the path fallback still works for a key nobody registered
-    assert worker._sizing_label("/data/wikivec/manifest.db") == "wikivec"
+    assert worker_publish._sizing_label("/data/wikivec/manifest.db") == "wikivec"
 
 
 def test_the_worker_falls_back_to_the_configured_counts(tmp_path, isolated_config):
@@ -152,8 +156,8 @@ def test_the_worker_falls_back_to_the_configured_counts(tmp_path, isolated_confi
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
         fts_dir=tmp_path / "f", lance_dir=tmp_path / "l", embed=None)
-    assert worker.batch_docs(c, "fts", config.FTS_BATCH_DOCS) == config.FTS_BATCH_DOCS
-    assert worker.batch_docs(c, "rdf", config.RDF_BATCH_DOCS) == config.RDF_BATCH_DOCS
+    assert worker_rdf.batch_docs(c, "fts", config.FTS_BATCH_DOCS) == config.FTS_BATCH_DOCS
+    assert worker_rdf.batch_docs(c, "rdf", config.RDF_BATCH_DOCS) == config.RDF_BATCH_DOCS
 
 
 # ---------------------------------------------- the fixed cost of a batch
@@ -310,7 +314,7 @@ def _fts_collection(tmp_path, name="normattiva-nemo"):
 def fresh_sizer(monkeypatch):
     s = sizing.Sizer()
     monkeypatch.setattr(sizing, "sizer", lambda: s)
-    monkeypatch.setattr(worker, "_fts_doc_chunks", {})
+    monkeypatch.setattr(worker_shared, "_fts_doc_chunks", {})
     return s
 
 
@@ -328,11 +332,11 @@ def test_the_text_index_is_sized_in_chunks_so_long_documents_share_a_commit(
     # documents of ~138 chunks, and now and then one of 5,000
     batches = [[138], [138, 138], [5000], [138] * 3, [138], [5000, 138],
                [138], [138] * 4, [5000], [138, 138]]
-    assert worker.fts_sizes(c) == (config.FTS_BATCH_DOCS, config.FTS_BATCH_CHUNKS), \
+    assert worker_shared.fts_sizes(c) == (config.FTS_BATCH_DOCS, config.FTS_BATCH_CHUNKS), \
         "nothing measured: the configured start, as before"
     for docs in batches:
-        worker._fts_measured(c, docs, cost(sum(docs)))
-    docs, budget = worker.fts_sizes(c)
+        worker_fts._fts_measured(c, docs, cost(sum(docs)))
+    docs, budget = worker_shared.fts_sizes(c)
     assert budget == pytest.approx(2500, rel=0.02)
     assert docs == pytest.approx(2500 / 138, abs=1), "the median, not the long tail's mean"
     # the per-document model on the same batches: what the stage did
@@ -353,7 +357,7 @@ def test_short_documents_fill_a_batch_to_the_chunk_budget(tmp_path, isolated_con
     c = _fts_collection(tmp_path, "pubmed")
     for n in (200, 400, 800, 1600, 3200):
         chunks = [1, 2] * (n // 2)
-        worker._fts_measured(c, chunks, 2.0 + 0.004 * sum(chunks))
-    docs, budget = worker.fts_sizes(c)
+        worker_fts._fts_measured(c, chunks, 2.0 + 0.004 * sum(chunks))
+    docs, budget = worker_shared.fts_sizes(c)
     assert budget == pytest.approx(2500, rel=0.02)
     assert 1000 <= docs <= config.FTS_BATCH_DOCS * 20

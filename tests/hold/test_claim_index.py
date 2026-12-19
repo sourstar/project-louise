@@ -185,7 +185,8 @@ def test_the_parse_pool_builds_the_bytes_one_process_builds(tmp_path, monkeypatc
 def test_the_worker_keeps_them_in_a_thread_that_leaves_at_the_stop(tmp_path, monkeypatch):
     import shutil
     import threading
-    from app.node import worker
+    from app.node import worker_maintain
+    from app.node import worker_shared
     from app.share import seeder
     root = _held_root(tmp_path, monkeypatch)
     _make(root, claims_file(a_claim(), a_claim("pubmed:3", "pubmed:1"), a_claim("pubmed:2", "pubmed:4")),
@@ -194,9 +195,9 @@ def test_the_worker_keeps_them_in_a_thread_that_leaves_at_the_stop(tmp_path, mon
     snap = seeder.cached_snapshot(tree)
     shutil.rmtree(claim_index.place(tree, snap.hash))
     (root / ".annotations-create.stopped").mkdir()            # a create killed mid-pass
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda: not worker._stop.is_set())
-    monkeypatch.setattr(worker, "_lower_own_priority", lambda offset: None)
-    t = threading.Thread(target=worker._claim_index_keeper, daemon=True)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: not worker_shared._stop.is_set())
+    monkeypatch.setattr(worker_shared, "_lower_own_priority", lambda offset: None)
+    t = threading.Thread(target=worker_maintain._claim_index_keeper, daemon=True)
     t.start()
     try:
         for _ in range(400):
@@ -206,9 +207,9 @@ def test_the_worker_keeps_them_in_a_thread_that_leaves_at_the_stop(tmp_path, mon
         assert claim_index.load(tree, snap) is not None, "built at boot"
         assert not (root / ".annotations-create.stopped").exists(), "the stopped create's workspace cleared"
     finally:
-        worker._stop.set()
+        worker_shared._stop.set()
         t.join(timeout=10)
-        worker._stop.clear()
+        worker_shared._stop.clear()
     assert not t.is_alive(), "out at the stop"
 
 

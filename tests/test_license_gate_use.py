@@ -87,21 +87,21 @@ def test_an_explicit_request_reports_no_withholding(tmp_path, monkeypatch):
 def test_the_round_is_withheld_not_only_the_scan(tmp_path, monkeypatch):
     """rdf/fts/embed used to run on whatever was already in the manifest."""
     from app.store import db
-    from app.node import worker
+    from app.node import worker_embed
     c = _yellow(tmp_path, "pm", acked=False)
     con = db.connect(c)
-    stage, row = worker._next_book(con, {"embed_mode": "all"}, collection=c)
+    stage, row = worker_embed._next_book(con, {"embed_mode": "all"}, collection=c)
     assert stage is None and row is None
 
 
 def test_an_acknowledged_collection_still_rounds(tmp_path):
     from app.store import db
-    from app.node import worker
+    from app.node import worker_shared
     c = _yellow(tmp_path, "pm", acked=True)
     con = db.connect(c)
     # nothing to do in an empty manifest, but it must not be REFUSED — the
     # gate has to distinguish "withheld" from "idle"
-    assert worker._license_allows(con, c, "indexing") is True
+    assert worker_shared._license_allows(con, c, "indexing") is True
 
 
 # ---- exchange -----------------------------------------------------------

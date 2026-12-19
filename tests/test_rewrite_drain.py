@@ -12,7 +12,7 @@ import pytest
 
 from app.engines import embeddings
 from app.store import vector_index
-from app.node import worker
+from app.node import worker_deferrals
 
 
 def coll(tmp_path, name="normattiva"):
@@ -29,7 +29,7 @@ def test_a_write_during_a_rewrite_is_a_deferral(tmp_path, monkeypatch):
         with pytest.raises(vector_index.RewriteInProgress) as e:
             with vector_index.writing(c):
                 pass
-    assert worker.vector_store_contended(e.value), "the worker defers it; the document is not errored"
+    assert worker_deferrals.vector_store_contended(e.value), "the worker defers it; the document is not errored"
     with vector_index.writing(c):
         assert vector_index.in_flight(c) == 1, "after the rewrite, writes go through"
     assert vector_index.in_flight(c) == 0

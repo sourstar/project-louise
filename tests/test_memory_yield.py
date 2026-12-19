@@ -298,6 +298,7 @@ def test_the_pipeline_thread_stands_down_while_its_collection_yields(isolated_co
     from app.engines import collections as collections_mod
     from app.store import db
     from app.node import worker
+    from app.node import worker_acquire
     c = collections_mod.by_name("gutenberg")
     steps: list = []
     gone = threading.Event()
@@ -310,7 +311,7 @@ def test_the_pipeline_thread_stands_down_while_its_collection_yields(isolated_co
     monkeypatch.setattr(worker.config, "WORKER_IDLE_SLEEP", 0.01)
     monkeypatch.setattr(worker.slice_scope, "ready", lambda con, coll: True)
     monkeypatch.setattr(worker.embed_select, "ready", lambda con, coll: True)
-    monkeypatch.setattr(worker, "producers_enabled", lambda *a: False)
+    monkeypatch.setattr(worker_acquire, "producers_enabled", lambda *a: False)
     monkeypatch.setattr(worker, "owns_own_embed", lambda coll: True)
     with my._lock:
         my._yielding["gutenberg"] = {"since": 0.0, "anon": 22 * GIB, "limit": LIMIT, "why": "it has the most"}

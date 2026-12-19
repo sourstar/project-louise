@@ -566,18 +566,20 @@ def test_serve_leaves_the_landed_units_of_a_collection_that_left_to_the_next_sca
 def test_the_worker_s_history_stop_is_the_pause_the_retirement_and_the_mode_and_not_the_freeze(monkeypatch):
     import threading
     from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     name = "history-switches"
-    for d in (worker._own_pauses, worker._gone):
+    for d in (worker_acquire._own_pauses, worker_acquire._gone):
         monkeypatch.setitem(d, name, threading.Event())
-    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
-    monkeypatch.setattr(worker, "_paused", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker_shared, "_paused", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     assert worker._history_stop(name).is_set() is False
-    for ev in (worker._own_pause_event(name), worker._gone_event(name), worker._paused, worker._stop):
+    for ev in (worker_acquire._own_pause_event(name), worker_acquire._gone_event(name), worker_shared._paused, worker_shared._stop):
         ev.set()
         assert worker._history_stop(name).is_set() is True
         ev.clear()
-    worker._frozen_event(name).set()
+    worker_acquire._frozen_event(name).set()
     assert worker._history_stop(name).is_set() is False, \
         "whether a question may fetch into a frozen collection is a rule nobody wrote: unchanged"
     import inspect

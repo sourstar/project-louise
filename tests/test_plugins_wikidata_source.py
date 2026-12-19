@@ -520,7 +520,7 @@ def test_reads_stay_beside_the_dump_until_the_adopted_pack_has_landed(tmp_path, 
     a pack file missing where it is read is the node's condition — deferred
     (PlatformMissing), across the parse pool too — never the entity's."""
     from app.engines import parallel
-    from app.node import worker
+    from app.node import worker_deferrals
     from app.format.chunking import PlatformMissing
     dump = a_dump(tmp_path / "origin")
     pack.build(dump, languages=("en",), chunk=2, workers=1)
@@ -539,7 +539,7 @@ def test_reads_stay_beside_the_dump_until_the_adopted_pack_has_landed(tmp_path, 
         src.fetch(ref)
     with pytest.raises(PlatformMissing) as crossed:
         parallel.raise_for({"type": "PlatformMissing", "msg": "the pack cannot be read"})
-    assert worker.platform_missing(crossed.value), "the worker defers what crossed the pool"
+    assert worker_deferrals.platform_missing(crossed.value), "the worker defers what crossed the pool"
 
 
 def _label_rows(path):

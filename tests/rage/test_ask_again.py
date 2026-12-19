@@ -323,27 +323,27 @@ def test_the_met_asks_only_the_images_it_did_not_give_when_the_json_is_the_held_
 
 def test_the_worker_starts_the_fetch_now_or_when_the_running_one_ends(monkeypatch):
     from app.store import node_state
-    from app.node import worker
+    from app.node import worker_acquire
     names = iter([["alpha", "beta", "gone"], [], []])
     monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
-    monkeypatch.setattr(worker, "_ask_again_owed", set())
-    monkeypatch.setattr(worker, "_ask_again_threads", {})
+    monkeypatch.setattr(worker_acquire, "_ask_again_owed", set())
+    monkeypatch.setattr(worker_acquire, "_ask_again_threads", {})
     started: list[str] = []
     done = threading.Event()
-    monkeypatch.setattr(worker, "_ask_again_fetch", lambda c: started.append(c.name) or done.set())
+    monkeypatch.setattr(worker_acquire, "_ask_again_fetch", lambda c: started.append(c.name) or done.set())
     running = threading.Thread(target=threading.Event().wait, args=(5,), daemon=True)
     running.start()
-    monkeypatch.setitem(worker._acquire_threads, "beta", running)
+    monkeypatch.setitem(worker_acquire._acquire_threads, "beta", running)
     active = [types.SimpleNamespace(name="alpha"), types.SimpleNamespace(name="beta")]
 
-    assert worker._ask_again(active) == ["alpha"]
+    assert worker_acquire._ask_again(active) == ["alpha"]
     assert done.wait(5) and started == ["alpha"]
-    assert worker._ask_again_owed == {"beta"}, "beta's fetch runs: owed; a name not run now: its manifest keeps it"
-    assert worker._ask_again(active) == [], "still running"
-    monkeypatch.setitem(worker._acquire_threads, "beta", threading.Thread(target=lambda: None))
+    assert worker_acquire._ask_again_owed == {"beta"}, "beta's fetch runs: owed; a name not run now: its manifest keeps it"
+    assert worker_acquire._ask_again(active) == [], "still running"
+    monkeypatch.setitem(worker_acquire._acquire_threads, "beta", threading.Thread(target=lambda: None))
     done.clear()
-    assert worker._ask_again(active) == ["beta"]
-    assert done.wait(5) and started == ["alpha", "beta"] and worker._ask_again_owed == set()
+    assert worker_acquire._ask_again(active) == ["beta"]
+    assert done.wait(5) and started == ["alpha", "beta"] and worker_acquire._ask_again_owed == set()
 
 
 def test_a_second_press_while_the_first_is_starting_starts_nothing_more(monkeypatch):
@@ -351,31 +351,33 @@ def test_a_second_press_while_the_first_is_starting_starts_nothing_more(monkeypa
     collection's fetch until it ends — a second press meanwhile is owed, not
     a second thread."""
     from app.store import node_state
-    from app.node import worker
+    from app.node import worker_acquire
     names = iter([["alpha"], ["alpha"], []])
     monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
-    monkeypatch.setattr(worker, "_ask_again_owed", set())
-    monkeypatch.setattr(worker, "_ask_again_threads", {})
+    monkeypatch.setattr(worker_acquire, "_ask_again_owed", set())
+    monkeypatch.setattr(worker_acquire, "_ask_again_threads", {})
     release, started = threading.Event(), []
-    monkeypatch.setattr(worker, "_ask_again_fetch", lambda c: started.append(c.name) or release.wait(5))
+    monkeypatch.setattr(worker_acquire, "_ask_again_fetch", lambda c: started.append(c.name) or release.wait(5))
     active = [types.SimpleNamespace(name="alpha")]
-    assert worker._ask_again(active) == ["alpha"]
-    assert worker._ask_again(active) == [], "the first is still starting its fetch"
-    assert worker._ask_again_owed == {"alpha"}
+    assert worker_acquire._ask_again(active) == ["alpha"]
+    assert worker_acquire._ask_again(active) == [], "the first is still starting its fetch"
+    assert worker_acquire._ask_again_owed == {"alpha"}
     release.set()
-    worker._ask_again_threads["alpha"].join(5)
-    assert worker._ask_again(active) == ["alpha"], "owed: asked once the first ended"
-    worker._ask_again_threads["alpha"].join(5)
+    worker_acquire._ask_again_threads["alpha"].join(5)
+    assert worker_acquire._ask_again(active) == ["alpha"], "owed: asked once the first ended"
+    worker_acquire._ask_again_threads["alpha"].join(5)
     assert started == ["alpha", "alpha"]
 
 
 def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp_path, monkeypatch):
     from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     collection = _collection(tmp_path, plugin="fake")
     called: list[str] = []
-    monkeypatch.setattr(worker, "_acquire_retried", lambda c, why: called.append(why))
-    monkeypatch.setitem(worker._locks, collection.name, object())     # the node runs it
-    worker._ask_again_fetch(collection)
+    monkeypatch.setattr(worker_acquire, "_acquire_retried", lambda c, why: called.append(why))
+    monkeypatch.setitem(worker_shared._locks, collection.name, object())     # the node runs it
+    worker_acquire._ask_again_fetch(collection)
     assert called == [], "nothing owed in the manifest: no listing started for nothing"
     con = db.connect(collection)
     ask_again.request(con, by="test")
@@ -383,15 +385,15 @@ def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp
     # the node let it go since the round that started this thread (a pause, a
     # command holding its lock): nothing is opened, its manifest keeps the
     # request for its next pass (app/store/at_work.py `unit`)
-    held = worker._locks.pop(collection.name)
+    held = worker_shared._locks.pop(collection.name)
     monkeypatch.setattr(worker.db, "connect", lambda c: (_ for _ in ()).throw(AssertionError("opened")))
-    worker._ask_again_fetch(collection)
+    worker_acquire._ask_again_fetch(collection)
     assert called == []
     monkeypatch.undo()
-    monkeypatch.setattr(worker, "_acquire_retried", lambda c, why: called.append(why))
-    monkeypatch.setitem(worker._locks, collection.name, held)
-    worker._ask_again_fetch(collection)
-    assert called == [worker.ASK_AGAIN_REASON]
+    monkeypatch.setattr(worker_acquire, "_acquire_retried", lambda c, why: called.append(why))
+    monkeypatch.setitem(worker_shared._locks, collection.name, held)
+    worker_acquire._ask_again_fetch(collection)
+    assert called == [worker_acquire.ASK_AGAIN_REASON]
 
 
 def test_the_main_loop_asks_each_round():

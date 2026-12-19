@@ -5,6 +5,9 @@ and no surprise outbound network access on restart.
 from app.engines import collections as collections_mod
 from app.store import db, node_state
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_acquire
+from app.node import worker_shared
 from app.acquire.spec import AcquisitionSpec, Filter, Transport
 
 
@@ -25,7 +28,7 @@ def test_acquire_noop_when_disabled(tmp_path, monkeypatch):
                          lambda *a, **kw: called.append(1))
     collection = _collection(tmp_path, acquire_enabled=False)
     con = db.connect(collection)
-    worker._acquire(con, collection, "test")
+    worker_acquire._acquire(con, collection, "test")
     assert called == []
 
 
@@ -43,8 +46,8 @@ def test_acquire_runs_when_enabled_and_spec_registered(tmp_path, monkeypatch):
     monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "gutenberg", spec)
     collection = _collection(tmp_path, acquire_enabled=True)
     con = db.connect(collection)
-    worker._acquire(con, collection, "test")
-    worker._acquire_threads[collection.name].join(timeout=10)   # async now
+    worker_acquire._acquire(con, collection, "test")
+    worker_acquire._acquire_threads[collection.name].join(timeout=10)   # async now
     profile, stop = called[0]
     assert profile == "demo"    # the collection's declared profile, passed through
     # P0.7: the worker's stop event must reach acquisition, or a SIGTERM
@@ -52,13 +55,13 @@ def test_acquire_runs_when_enabled_and_spec_registered(tmp_path, monkeypatch):
     # the composite of SIGTERM and this collection's removal signal, so a
     # retired collection stops fetching without waiting for a process exit
     assert stop.is_set() is False
-    worker._gone_event("test").set()
+    worker_acquire._gone_event("test").set()
     assert stop.is_set() is True
-    worker._gone.pop("test", None)
+    worker_acquire._gone.pop("test", None)
     # completion raised the flag the main loop turns into a discovery scan
-    with worker._acquire_lock:
-        assert collection.name in worker._acquire_done
-        worker._acquire_done.pop(collection.name, None)
+    with worker_acquire._acquire_lock:
+        assert collection.name in worker_acquire._acquire_done
+        worker_acquire._acquire_done.pop(collection.name, None)
 
 
 def test_slow_acquisition_does_not_block_the_worker(tmp_path, monkeypatch):
@@ -81,19 +84,19 @@ def test_slow_acquisition_does_not_block_the_worker(tmp_path, monkeypatch):
     con = db.connect(collection)
 
     t0 = time_mod.time()
-    worker._acquire(con, collection, "test")
+    worker_acquire._acquire(con, collection, "test")
     assert time_mod.time() - t0 < 5, "_acquire must return while the fetch runs"
 
     # a second call while one is in flight is a no-op, not a second download
-    worker._acquire(con, collection, "again")
-    alive = [t for t in [worker._acquire_threads[collection.name]] if t.is_alive()]
+    worker_acquire._acquire(con, collection, "again")
+    alive = [t for t in [worker_acquire._acquire_threads[collection.name]] if t.is_alive()]
     assert len(alive) == 1
 
     release.set()
-    worker._acquire_threads[collection.name].join(timeout=10)
-    with worker._acquire_lock:
-        assert collection.name in worker._acquire_done
-        worker._acquire_done.pop(collection.name, None)
+    worker_acquire._acquire_threads[collection.name].join(timeout=10)
+    with worker_acquire._acquire_lock:
+        assert collection.name in worker_acquire._acquire_done
+        worker_acquire._acquire_done.pop(collection.name, None)
 
 
 def test_acquire_noop_when_no_spec_registered(tmp_path, monkeypatch):
@@ -103,7 +106,7 @@ def test_acquire_noop_when_no_spec_registered(tmp_path, monkeypatch):
     monkeypatch.delitem(worker.ACQUIRE_REGISTRY, "gutenberg", raising=False)
     collection = _collection(tmp_path, acquire_enabled=True)
     con = db.connect(collection)
-    worker._acquire(con, collection, "test")
+    worker_acquire._acquire(con, collection, "test")
     assert called == []
 
 
@@ -136,18 +139,18 @@ def _wired(tmp_path, monkeypatch, run):
     collection = _collection(tmp_path, acquire_enabled=True)
     # the node runs it: its write lock is held by this process as the node,
     # which a fetch asked again asks before it connects (app/store/at_work.py `unit`)
-    monkeypatch.setitem(worker._locks, collection.name, _NodesLock())
+    monkeypatch.setitem(worker_shared._locks, collection.name, _NodesLock())
     return collection, db.connect(collection)
 
 
 def _forget(collection):
-    worker._paused.clear()
-    worker._acquire_only.clear()
-    with worker._acquire_lock:
-        worker._acquire_done.pop(collection.name, None)
-        worker._paused_aborts.discard(collection.name)
-    worker._take_discovery_request(collection.name)
-    worker._main_loop_live.clear()
+    worker_shared._paused.clear()
+    worker_shared._acquire_only.clear()
+    with worker_acquire._acquire_lock:
+        worker_acquire._acquire_done.pop(collection.name, None)
+        worker_acquire._paused_aborts.discard(collection.name)
+    worker_acquire._take_discovery_request(collection.name)
+    worker_shared._main_loop_live.clear()
 
 
 def test_the_fetch_stop_includes_the_pause(tmp_path, monkeypatch):
@@ -155,11 +158,11 @@ def test_the_fetch_stop_includes_the_pause(tmp_path, monkeypatch):
     collection, con = _wired(tmp_path, monkeypatch,
                              lambda *a, stop=None, **k: captured.append(stop) or _DONE)
     try:
-        worker._acquire(con, collection, "test")
-        worker._acquire_threads[collection.name].join(timeout=10)
+        worker_acquire._acquire(con, collection, "test")
+        worker_acquire._acquire_threads[collection.name].join(timeout=10)
         stop = captured[0]
         assert stop.is_set() is False
-        worker._paused.set()          # what the main loop does for paused AND seed-only
+        worker_shared._paused.set()          # what the main loop does for paused AND seed-only
         assert stop.is_set() is True, "a pause must reach the fetch's stop"
     finally:
         _forget(collection)
@@ -184,11 +187,11 @@ def test_a_fetch_ALREADY_RUNNING_stops_when_the_node_pauses(tmp_path, monkeypatc
 
     collection, con = _wired(tmp_path, monkeypatch, run)
     try:
-        worker._acquire(con, collection, "test")
+        worker_acquire._acquire(con, collection, "test")
         assert started.wait(10), "the fetch must start while running"
         paused_at = time.time()
-        worker._paused.set()
-        thread = worker._acquire_threads[collection.name]
+        worker_shared._paused.set()
+        thread = worker_acquire._acquire_threads[collection.name]
         thread.join(timeout=10)
         assert not thread.is_alive(), "a paused node must not keep downloading"
         assert seen["stopped_after_s"] is not None
@@ -205,10 +208,10 @@ def test_a_start_refused_by_the_pause_is_remembered(tmp_path, monkeypatch):
     collection, con = _wired(tmp_path, monkeypatch,
                              lambda *a, stop=None, **k: runs.append(1) or _DONE)
     try:
-        worker._paused.set()
-        worker._acquire(con, collection, "while paused")
+        worker_shared._paused.set()
+        worker_acquire._acquire(con, collection, "while paused")
         assert runs == [], "no fetch starts while paused"
-        assert collection.name in worker._paused_aborts, "but it is remembered"
+        assert collection.name in worker_acquire._paused_aborts, "but it is remembered"
     finally:
         _forget(collection)
 
@@ -227,24 +230,24 @@ def test_a_fetch_the_pause_stopped_is_rearmed_WITH_ACQUIRE_on_resume(tmp_path, m
     real wiring never made that call. This one drives the three real
     functions in the order the worker runs them."""
     def run(con, collection, spec, profile, stop=None):
-        worker._paused.set()                  # operator clicks seed-only mid-fetch
+        worker_shared._paused.set()                  # operator clicks seed-only mid-fetch
         assert stop.is_set(), "the fetch sees the pause"
         return {**_DONE, "fetched": 3, "aborted": 1, "total": 10}
 
     collection, con = _wired(tmp_path, monkeypatch, run)
     last_discover = {}
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "test")
-        assert collection.name in worker._paused_aborts
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "test")
+        assert collection.name in worker_acquire._paused_aborts
 
-        worker._finish_completed_acquires({}, [collection], last_discover, pipeline=True)
-        assert worker._take_discovery_request(collection.name) is None, \
+        worker_acquire._finish_completed_acquires({}, [collection], last_discover, pipeline=True)
+        assert worker_acquire._take_discovery_request(collection.name) is None, \
             "a pause-stopped fetch must NOT get the acquire=False post-fetch rescan"
 
-        worker._paused.clear()                # resume
-        assert worker._rearm_paused_aborts([collection], last_discover, True) \
+        worker_shared._paused.clear()                # resume
+        assert worker_acquire._rearm_paused_aborts([collection], last_discover, True) \
             == [collection.name]
-        assert worker._take_discovery_request(collection.name) == \
+        assert worker_acquire._take_discovery_request(collection.name) == \
             ("resume after pause", True), "the resume must FETCH, not only scan"
     finally:
         _forget(collection)
@@ -255,15 +258,15 @@ def test_a_pause_lifted_while_the_fetch_unwinds_still_rearms(tmp_path, monkeypat
     not lose the restart — so WHY the fetch stopped is read from the stop
     itself (`_AnyStop.fired`), never from `_paused` at exit."""
     def run(con, collection, spec, profile, stop=None):
-        worker._paused.set()
+        worker_shared._paused.set()
         assert stop.is_set()
-        worker._paused.clear()                # resumed before the thread exits
+        worker_shared._paused.clear()                # resumed before the thread exits
         return {**_DONE, "fetched": 1, "aborted": 1, "total": 5}
 
     collection, con = _wired(tmp_path, monkeypatch, run)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "test")
-        assert collection.name in worker._paused_aborts
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "test")
+        assert collection.name in worker_acquire._paused_aborts
     finally:
         _forget(collection)
 
@@ -275,10 +278,10 @@ def test_a_normal_completion_behaves_exactly_as_before(tmp_path, monkeypatch):
                              lambda *a, stop=None, **k: {**_DONE, "fetched": 2, "total": 2})
     last_discover = {}
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "test")
-        assert collection.name not in worker._paused_aborts
-        worker._finish_completed_acquires({}, [collection], last_discover, pipeline=True)
-        assert worker._take_discovery_request(collection.name) == \
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "test")
+        assert collection.name not in worker_acquire._paused_aborts
+        worker_acquire._finish_completed_acquires({}, [collection], last_discover, pipeline=True)
+        assert worker_acquire._take_discovery_request(collection.name) == \
             ("background fetch finished", False)
     finally:
         _forget(collection)
@@ -286,27 +289,27 @@ def test_a_normal_completion_behaves_exactly_as_before(tmp_path, monkeypatch):
 
 def test_a_retirement_is_not_mistaken_for_a_pause(tmp_path, monkeypatch):
     def run(con, collection, spec, profile, stop=None):
-        worker._gone_event(collection.name).set()
+        worker_acquire._gone_event(collection.name).set()
         assert stop.is_set()
         return {**_DONE, "aborted": 1, "total": 1}
 
     collection, con = _wired(tmp_path, monkeypatch, run)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "test")
-        assert collection.name not in worker._paused_aborts
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "test")
+        assert collection.name not in worker_acquire._paused_aborts
     finally:
-        worker._gone.pop(collection.name, None)
+        worker_acquire._gone.pop(collection.name, None)
         _forget(collection)
 
 
 def test_a_collection_retired_during_the_pause_is_not_rearmed(tmp_path, monkeypatch):
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, stop=None, **k: _DONE)
     try:
-        with worker._acquire_lock:
-            worker._paused_aborts.add(collection.name)
-        assert worker._rearm_paused_aborts([], {}, True) == [], "not in the live set"
-        assert collection.name not in worker._paused_aborts, "and not kept forever"
-        assert worker._take_discovery_request(collection.name) is None
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.add(collection.name)
+        assert worker_acquire._rearm_paused_aborts([], {}, True) == [], "not in the live set"
+        assert collection.name not in worker_acquire._paused_aborts, "and not kept forever"
+        assert worker_acquire._take_discovery_request(collection.name) is None
     finally:
         _forget(collection)
 
@@ -316,11 +319,11 @@ def test_a_stale_acquire_false_request_cannot_beat_the_resume(tmp_path, monkeypa
     silently keep its place and the resume would only scan."""
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, stop=None, **k: _DONE)
     try:
-        worker._request_discovery(collection.name, "stale", acquire=False)
-        with worker._acquire_lock:
-            worker._paused_aborts.add(collection.name)
-        worker._rearm_paused_aborts([collection], {}, True)
-        assert worker._take_discovery_request(collection.name) == \
+        worker_acquire._request_discovery(collection.name, "stale", acquire=False)
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.add(collection.name)
+        worker_acquire._rearm_paused_aborts([collection], {}, True)
+        assert worker_acquire._take_discovery_request(collection.name) == \
             ("resume after pause", True)
     finally:
         _forget(collection)
@@ -335,13 +338,13 @@ def test_without_pipeline_threads_the_resume_discovers_itself(tmp_path, monkeypa
     from app.store import config
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, stop=None, **k: _DONE)
     discovered = []
-    monkeypatch.setattr(worker, "_discover",
+    monkeypatch.setattr(worker_acquire, "_discover",
                         lambda c, coll, reason, stop=None: discovered.append(reason))
     monkeypatch.setattr(config, "DISCOVER_INTERVAL_MIN", 0)
     try:
-        with worker._acquire_lock:
-            worker._paused_aborts.add(collection.name)
-        worker._rearm_paused_aborts([collection], {}, False, cons={collection.name: con})
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.add(collection.name)
+        worker_acquire._rearm_paused_aborts([collection], {}, False, cons={collection.name: con})
         assert discovered == ["resume after pause"], "even with the interval off"
     finally:
         _forget(collection)
@@ -353,18 +356,18 @@ def test_the_stats_beat_sets_the_pause_but_never_clears_it():
     unbounded bundle-inbox import); the stats beat is every 10 s. It only
     ever sets — so it can never make the node do work it was told not to."""
     try:
-        worker._paused.clear()
-        worker._note_pause_from_state("running")
-        assert not worker._paused.is_set()
+        worker_shared._paused.clear()
+        worker_publish._note_pause_from_state("running")
+        assert not worker_shared._paused.is_set()
         for state in ("paused", "seed-only"):
-            worker._paused.clear()
-            worker._note_pause_from_state(state)
-            assert worker._paused.is_set(), state
+            worker_shared._paused.clear()
+            worker_publish._note_pause_from_state(state)
+            assert worker_shared._paused.is_set(), state
         for state in ("running", "acquire-only"):
-            worker._note_pause_from_state(state)
-            assert worker._paused.is_set(), f"{state}: a resume is the main loop's to make"
+            worker_publish._note_pause_from_state(state)
+            assert worker_shared._paused.is_set(), f"{state}: a resume is the main loop's to make"
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()
 
 
 def test_acquire_only_keeps_fetching(tmp_path, monkeypatch):
@@ -375,9 +378,9 @@ def test_acquire_only_keeps_fetching(tmp_path, monkeypatch):
     collection, con = _wired(tmp_path, monkeypatch,
                              lambda *a, stop=None, **k: captured.append(stop) or _DONE)
     try:
-        worker._acquire_only.set()
-        worker._acquire(con, collection, "test")
-        worker._acquire_threads[collection.name].join(timeout=10)
+        worker_shared._acquire_only.set()
+        worker_acquire._acquire(con, collection, "test")
+        worker_acquire._acquire_threads[collection.name].join(timeout=10)
         assert captured, "acquire-only must still START a fetch"
         assert captured[0].is_set() is False, "and must not stop it"
     finally:
@@ -397,10 +400,10 @@ def test_the_archive_download_honours_the_pause_too(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.bundle_genesis_fetch, "run_fetcher", fetcher)
     collection = _collection(tmp_path, acquire_enabled=True)
     try:
-        worker._archive_worker(collection, "test")
+        worker_acquire._archive_worker(collection, "test")
         stop = captured[0]
         assert stop.is_set() is False
-        worker._paused.set()
+        worker_shared._paused.set()
         assert stop.is_set() is True, "an archive shard must stop on pause too"
     finally:
         _forget(collection)
@@ -425,18 +428,18 @@ def test_a_pending_name_is_kept_while_its_old_fetch_thread_is_alive(tmp_path, mo
     alive = threading.Thread(target=release.wait, args=(10,), daemon=True)
     alive.start()
     try:
-        with worker._acquire_lock:
-            worker._acquire_threads[collection.name] = alive
-            worker._paused_aborts.add(collection.name)
-        assert worker._rearm_paused_aborts([collection], {}, True) == []
-        assert collection.name in worker._paused_aborts, "kept, not lost"
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads[collection.name] = alive
+            worker_acquire._paused_aborts.add(collection.name)
+        assert worker_acquire._rearm_paused_aborts([collection], {}, True) == []
+        assert collection.name in worker_acquire._paused_aborts, "kept, not lost"
         release.set()
         alive.join(timeout=5)
-        assert worker._rearm_paused_aborts([collection], {}, True) == [collection.name]
+        assert worker_acquire._rearm_paused_aborts([collection], {}, True) == [collection.name]
     finally:
         release.set()
-        with worker._acquire_lock:
-            worker._acquire_threads.pop(collection.name, None)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads.pop(collection.name, None)
         _forget(collection)
 
 
@@ -456,7 +459,7 @@ def test_a_resume_during_the_threads_closing_write_does_not_lose_the_restart(
         runs.append(1)
         if len(runs) > 1:
             return _DONE                           # the restarted fetch
-        worker._paused.set()                       # operator: seed-only
+        worker_shared._paused.set()                       # operator: seed-only
         assert stop.is_set()
         return {**_DONE, "fetched": 1, "aborted": 1, "total": 5}
 
@@ -473,31 +476,31 @@ def test_a_resume_during_the_threads_closing_write_does_not_lose_the_restart(
     monkeypatch.setattr(worker.db, "log_event", slow_log)
     last = {}
     try:
-        worker._acquire(con, collection, "start")
-        thread = worker._acquire_threads[collection.name]
+        worker_acquire._acquire(con, collection, "start")
+        thread = worker_acquire._acquire_threads[collection.name]
         deadline = time.time() + 10
-        while time.time() < deadline and not worker._paused.is_set():
+        while time.time() < deadline and not worker_shared._paused.is_set():
             time.sleep(0.01)
         time.sleep(0.1)
         assert thread.is_alive(), "blocked in its closing write"
 
-        worker._paused.clear()                     # resume, inside the window
-        worker._finish_completed_acquires({}, [collection], last, pipeline=True)
-        assert worker._rearm_paused_aborts([collection], last, True) == [], \
+        worker_shared._paused.clear()                     # resume, inside the window
+        worker_acquire._finish_completed_acquires({}, [collection], last, pipeline=True)
+        assert worker_acquire._rearm_paused_aborts([collection], last, True) == [], \
             "nothing may be consumed while the thread is still unwinding"
 
         hold.set()
         thread.join(timeout=10)
-        assert collection.name in worker._paused_aborts, "pending, not lost"
+        assert collection.name in worker_acquire._paused_aborts, "pending, not lost"
 
-        worker._finish_completed_acquires({}, [collection], last, pipeline=True)
-        assert worker._take_discovery_request(collection.name) is None, \
+        worker_acquire._finish_completed_acquires({}, [collection], last, pipeline=True)
+        assert worker_acquire._take_discovery_request(collection.name) is None, \
             "and never the acquire=False post-fetch rescan"
-        assert worker._rearm_paused_aborts([collection], last, True) == [collection.name]
-        assert worker._take_discovery_request(collection.name) == \
+        assert worker_acquire._rearm_paused_aborts([collection], last, True) == [collection.name]
+        assert worker_acquire._take_discovery_request(collection.name) == \
             ("resume after pause", True)
-        worker._acquire(con, collection, "resume after pause")
-        worker._acquire_threads[collection.name].join(timeout=10)
+        worker_acquire._acquire(con, collection, "resume after pause")
+        worker_acquire._acquire_threads[collection.name].join(timeout=10)
         assert runs == [1, 1], "the fetch really starts again"
     finally:
         hold.set()
@@ -516,11 +519,11 @@ def test_the_beat_reads_the_node_state_not_any_collection(isolated_config, tmp_p
     assert db.worker_state(db.connect(first)) == "paused", "no key reads as paused"
     node_state.set_worker_state("running")
     try:
-        worker._main_loop_live.set()
-        assert worker._control_state_for_beat(node_state.connect()) == "running", \
+        worker_shared._main_loop_live.set()
+        assert worker_publish._control_state_for_beat(node_state.connect()) == "running", \
             "the node's state, not the first-sorting collection's"
     finally:
-        worker._main_loop_live.clear()
+        worker_shared._main_loop_live.clear()
 
 
 def test_the_beat_does_nothing_without_a_main_loop(isolated_config, tmp_path):
@@ -528,8 +531,8 @@ def test_the_beat_does_nothing_without_a_main_loop(isolated_config, tmp_path):
     runs a real `_stats_publisher` with no main loop, against a fresh
     config whose state defaults to 'paused'. The beat set `_paused`,
     nothing ever cleared it, and every pipeline thread afterwards idled."""
-    worker._main_loop_live.clear()
-    assert worker._control_state_for_beat(node_state.connect()) is None
+    worker_shared._main_loop_live.clear()
+    assert worker_publish._control_state_for_beat(node_state.connect()) is None
 
 
 def test_a_rearmed_fetch_is_not_also_treated_as_a_normal_completion(tmp_path, monkeypatch):
@@ -544,16 +547,16 @@ def test_a_rearmed_fetch_is_not_also_treated_as_a_normal_completion(tmp_path, mo
     try:
         # the fetch's finally lands AFTER this round's _finish already ran:
         # it publishes done and the pause mark together
-        worker._finish_completed_acquires({}, [collection], last, pipeline=True)
-        with worker._acquire_lock:
-            worker._acquire_done[collection.name] = True
-            worker._paused_aborts.add(collection.name)
-        assert worker._rearm_paused_aborts([collection], last, True) == [collection.name]
-        assert worker._take_discovery_request(collection.name) == \
+        worker_acquire._finish_completed_acquires({}, [collection], last, pipeline=True)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_done[collection.name] = True
+            worker_acquire._paused_aborts.add(collection.name)
+        assert worker_acquire._rearm_paused_aborts([collection], last, True) == [collection.name]
+        assert worker_acquire._take_discovery_request(collection.name) == \
             ("resume after pause", True)
         # the next round
-        worker._finish_completed_acquires({}, [collection], last, pipeline=True)
-        assert worker._take_discovery_request(collection.name) is None, \
+        worker_acquire._finish_completed_acquires({}, [collection], last, pipeline=True)
+        assert worker_acquire._take_discovery_request(collection.name) is None, \
             "no second, acquire=False scan for a fetch the resume already re-armed"
     finally:
         _forget(collection)
@@ -578,20 +581,20 @@ def test_one_collections_failed_resume_scan_does_not_lose_the_others(tmp_path, m
         if coll.name == "c":
             raise OSError(5, "Input/output error")   # the corpus mount fails
 
-    monkeypatch.setattr(worker, "_discover", discover)
+    monkeypatch.setattr(worker_acquire, "_discover", discover)
     try:
-        with worker._acquire_lock:
-            worker._paused_aborts.update({"c", "d"})
-        assert worker._rearm_paused_aborts([c, d], {}, False, cons=cons) == ["d"]
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.update({"c", "d"})
+        assert worker_acquire._rearm_paused_aborts([c, d], {}, False, cons=cons) == ["d"]
         assert calls == ["c", "d"], "d is still discovered after c raised"
-        with worker._acquire_lock:
-            assert worker._paused_aborts == {"c"}, "c is kept for the next round"
-        monkeypatch.setattr(worker, "_discover",           # the mount is back
+        with worker_acquire._acquire_lock:
+            assert worker_acquire._paused_aborts == {"c"}, "c is kept for the next round"
+        monkeypatch.setattr(worker_acquire, "_discover",           # the mount is back
                             lambda con, coll, reason, stop=None: calls.append(coll.name))
-        assert worker._rearm_paused_aborts([c, d], {}, False, cons=cons) == ["c"]
+        assert worker_acquire._rearm_paused_aborts([c, d], {}, False, cons=cons) == ["c"]
     finally:
-        with worker._acquire_lock:
-            worker._paused_aborts.difference_update({"c", "d"})
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.difference_update({"c", "d"})
 
 
 def test_an_idle_round_does_not_walk_the_collection_list(monkeypatch):
@@ -599,15 +602,15 @@ def test_an_idle_round_does_not_walk_the_collection_list(monkeypatch):
     with the size of a list. This runs every round the node is not paused
     and nearly always has nothing to do."""
     touched = []
-    monkeypatch.setattr(worker, "_take_discovery_request", lambda n: touched.append(n))
+    monkeypatch.setattr(worker_acquire, "_take_discovery_request", lambda n: touched.append(n))
 
     class Unwalkable:
         def __iter__(self):
             raise AssertionError("walked the collection list with nothing pending")
 
-    with worker._acquire_lock:
-        worker._paused_aborts.clear()
-    assert worker._rearm_paused_aborts(Unwalkable(), {}, True) == []
+    with worker_acquire._acquire_lock:
+        worker_acquire._paused_aborts.clear()
+    assert worker_acquire._rearm_paused_aborts(Unwalkable(), {}, True) == []
     assert touched == []
 
 
@@ -621,14 +624,14 @@ def _retries_ended(timeout=5.0):
 
 
 def _forget_more(*names):
-    with worker._acquire_lock:
+    with worker_acquire._acquire_lock:
         for n in names:
-            worker._claim_retries.pop(n, None)
-            worker._paused_waiting.discard(n)
-            worker._rearm_reason.pop(n, None)
-            worker._paused_aborts.discard(n)
+            worker_acquire._claim_retries.pop(n, None)
+            worker_acquire._paused_waiting.discard(n)
+            worker_acquire._rearm_reason.pop(n, None)
+            worker_acquire._paused_aborts.discard(n)
     for n in names:
-        worker._own_pauses.pop(n, None)
+        worker_acquire._own_pauses.pop(n, None)
 
 
 def test_a_fetch_refused_by_anothers_claim_is_asked_again_once_and_only_when_it_is_no_longer_held(
@@ -656,32 +659,32 @@ def test_a_fetch_refused_by_anothers_claim_is_asked_again_once_and_only_when_it_
     renewed()
     clock[0] += 179
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
         rows = con.execute("SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id").fetchall()
         assert rows[-1][0] == "warn" and "deferred — another writer holds the acquisition claim " \
             "(8@4026533985, claimed 179 s ago); asked again in 126 s" in rows[-1][1]
         assert not [r for r in rows if r[0] == "error"], "a refusal is a deferral, never a failure"
-        assert worker._claim_retries[collection.name] == clock[0] + 126
+        assert worker_acquire._claim_retries[collection.name] == clock[0] + 126
         fetched, asked = [], []
-        monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append((coll.name, why)))
-        monkeypatch.setattr(worker, "_request_discovery", lambda n, why, acquire=False: asked.append(n))
+        monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: fetched.append((coll.name, why)))
+        monkeypatch.setattr(worker_acquire, "_request_discovery", lambda n, why, acquire=False: asked.append(n))
         cons = {collection.name: con}
         # THE COST: the holder renews for an hour; the retry falls due a dozen times
         for _ in range(12):
             renewed()
             clock[0] += 310
             renewed()                                   # renewed just before the retry reads it
-            assert worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection]) == []
+            assert worker_acquire._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection]) == []
         assert fetched == [] and asked == [], "nothing asked while a live holder renews: no fetch, no scan"
-        assert worker._claim_retries[collection.name] > clock[0], "put off to the claim's next staleness"
+        assert worker_acquire._claim_retries[collection.name] > clock[0], "put off to the claim's next staleness"
         db.set_control(con, claim_mod.CLAIM_KEY, "")    # the holder ends
         clock[0] += 310
-        worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+        worker_acquire._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
         _retries_ended()
         assert fetched == [(collection.name, "the claim that refused it is no longer held")], "THE FETCH, once"
         assert asked == [], "never a discovery: it queues behind the running scan and walks the corpus"
-        assert collection.name not in worker._claim_retries
-        worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+        assert collection.name not in worker_acquire._claim_retries
+        worker_acquire._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
         assert len(fetched) == 1
     finally:
         _forget_more(collection.name)
@@ -695,12 +698,12 @@ def test_a_claim_that_cannot_be_read_is_read_again_later_not_every_round(tmp_pat
     monkeypatch.setattr(claim_mod, "busy_for", lambda c: reads.append(1) or (_ for _ in ()).throw(
         __import__("sqlite3").OperationalError("database is locked")))
     try:
-        with worker._acquire_lock:
-            worker._claim_retries[collection.name] = time.time() - 1
+        with worker_acquire._acquire_lock:
+            worker_acquire._claim_retries[collection.name] = time.time() - 1
         for _ in range(10):
-            worker._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
+            worker_acquire._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
         assert reads == [1], "put off CLAIM_READ_AGAIN_S"
-        assert worker._claim_retries[collection.name] > time.time() + worker.CLAIM_READ_AGAIN_S - 5
+        assert worker_acquire._claim_retries[collection.name] > time.time() + worker_acquire.CLAIM_READ_AGAIN_S - 5
     finally:
         _forget_more(collection.name)
         _forget(collection)
@@ -712,11 +715,11 @@ def test_a_fetch_started_forgets_the_retry_a_claim_left(tmp_path, monkeypatch):
     claim as free and paid a full discovery after a fetch that had run."""
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, stop=None, **k: _DONE)
     try:
-        with worker._acquire_lock:
-            worker._claim_retries[collection.name] = time.time() + 100
-        worker._acquire(con, collection, "toggle")
-        worker._acquire_threads[collection.name].join(timeout=10)
-        assert collection.name not in worker._claim_retries
+        with worker_acquire._acquire_lock:
+            worker_acquire._claim_retries[collection.name] = time.time() + 100
+        worker_acquire._acquire(con, collection, "toggle")
+        worker_acquire._acquire_threads[collection.name].join(timeout=10)
+        assert collection.name not in worker_acquire._claim_retries
     finally:
         _forget_more(collection.name)
         _forget(collection)
@@ -724,7 +727,7 @@ def test_a_fetch_started_forgets_the_retry_a_claim_left(tmp_path, monkeypatch):
 
 def test_the_stop_keeps_the_first_event_that_stopped_it():
     a, b = threading.Event(), threading.Event()
-    stop = worker._AnyStop(a, b)
+    stop = worker_shared._AnyStop(a, b)
     b.set()
     assert stop.is_set() and stop.fired is b
     a.set()
@@ -739,25 +742,25 @@ def test_a_fetch_its_collections_own_pause_stopped_is_asked_again_by_its_resume(
     cleared the pause before its next poll, which read the retirement — no
     re-arm. Only what a pause cut is asked again."""
     def run(con, collection, spec, profile, stop=None):
-        worker._own_pause_event(collection.name).set()     # `node pause <collection>`: `_hold_locks`
-        worker._gone_event(collection.name).set()          # then `retire_collection`
+        worker_acquire._own_pause_event(collection.name).set()     # `node pause <collection>`: `_hold_locks`
+        worker_acquire._gone_event(collection.name).set()          # then `retire_collection`
         assert stop.is_set()
-        worker._own_pauses.pop(collection.name, None)      # resumed while it unwinds (`_hold_locks` takes it)
+        worker_acquire._own_pauses.pop(collection.name, None)      # resumed while it unwinds (`_hold_locks` takes it)
         assert stop.is_set(), "rsync's grace: polled again"
         return _DONE
     collection, con = _wired(tmp_path, monkeypatch, run)
     asked = []
-    monkeypatch.setattr(worker, "_request_discovery", lambda n, why, acquire=False: asked.append((n, why, acquire)))
+    monkeypatch.setattr(worker_acquire, "_request_discovery", lambda n, why, acquire=False: asked.append((n, why, acquire)))
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
-        worker._gone.pop(collection.name, None)            # as `retire_collection` ends
-        assert collection.name in worker._paused_aborts
-        assert worker._rearm_paused_aborts([], {}, True, known=[collection]) == [], "paused: not run"
-        assert collection.name in worker._paused_waiting and asked == []
-        worker._runs_again(collection.name)                # `_hold_locks` holds it again
-        assert worker._rearm_paused_aborts([collection], {}, True, known=[collection]) == [collection.name]
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
+        worker_acquire._gone.pop(collection.name, None)            # as `retire_collection` ends
+        assert collection.name in worker_acquire._paused_aborts
+        assert worker_acquire._rearm_paused_aborts([], {}, True, known=[collection]) == [], "paused: not run"
+        assert collection.name in worker_acquire._paused_waiting and asked == []
+        worker_acquire._runs_again(collection.name)                # `_hold_locks` holds it again
+        assert worker_acquire._rearm_paused_aborts([collection], {}, True, known=[collection]) == [collection.name]
         assert asked == [(collection.name, "the collection resumed", True)], "a FETCH, said as what it is"
-        assert worker._rearm_paused_aborts([collection], {}, True, known=[collection]) == [], "once"
+        assert worker_acquire._rearm_paused_aborts([collection], {}, True, known=[collection]) == [], "once"
         assert len(asked) == 1, "a resume with nothing cut: nothing asked"
     finally:
         _forget_more(collection.name)
@@ -770,23 +773,23 @@ def test_a_re_arm_for_a_collection_not_run_waits_and_one_retired_is_dropped(tmp_
     While it waits, the round walks no list."""
     collection = _collection(tmp_path, acquire_enabled=True)
     gone = "retired-meanwhile"
-    with worker._acquire_lock:
-        worker._paused_aborts.update({collection.name, gone})
-        worker._rearm_reason[gone] = "the collection resumed"
+    with worker_acquire._acquire_lock:
+        worker_acquire._paused_aborts.update({collection.name, gone})
+        worker_acquire._rearm_reason[gone] = "the collection resumed"
 
     class Unwalkable:
         def __iter__(self):
             raise AssertionError("walked a collection list with nothing pending")
     try:
-        assert worker._rearm_paused_aborts([], {}, True, known=[collection]) == []
-        assert collection.name in worker._paused_waiting, "waits while not run"
-        assert gone not in worker._paused_waiting and gone not in worker._rearm_reason, "retired: dropped"
-        assert worker._rearm_paused_aborts(Unwalkable(), {}, True, known=Unwalkable()) == [], \
+        assert worker_acquire._rearm_paused_aborts([], {}, True, known=[collection]) == []
+        assert collection.name in worker_acquire._paused_waiting, "waits while not run"
+        assert gone not in worker_acquire._paused_waiting and gone not in worker_acquire._rearm_reason, "retired: dropped"
+        assert worker_acquire._rearm_paused_aborts(Unwalkable(), {}, True, known=Unwalkable()) == [], \
             "the idle round, a name waiting: no list walked"
-        worker._runs_again(collection.name)
-        assert worker._rearm_paused_aborts([collection], {}, True, known=[collection]) == [collection.name]
-        assert worker._take_discovery_request(collection.name) == ("resume after pause", True)
-        assert not worker._paused_waiting
+        worker_acquire._runs_again(collection.name)
+        assert worker_acquire._rearm_paused_aborts([collection], {}, True, known=[collection]) == [collection.name]
+        assert worker_acquire._take_discovery_request(collection.name) == ("resume after pause", True)
+        assert not worker_acquire._paused_waiting
     finally:
         _forget_more(collection.name, gone)
         _forget(collection)
@@ -795,16 +798,16 @@ def test_a_re_arm_for_a_collection_not_run_waits_and_one_retired_is_dropped(tmp_
 def test_a_claim_retry_for_a_collection_not_run_waits_and_says_why_when_it_comes_back(tmp_path, monkeypatch):
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
     try:
-        with worker._acquire_lock:
-            worker._claim_retries[collection.name] = time.time() - 1
-        worker._rearm_paused_aborts([], {}, True, cons={collection.name: con}, known=[collection])
-        assert collection.name in worker._paused_waiting and collection.name not in worker._claim_retries
-        worker._runs_again(collection.name)
-        assert collection.name not in worker._paused_aborts, "never a discovery (the third read)"
-        assert worker._claim_retries[collection.name] <= time.time(), "the FETCH again, due now"
+        with worker_acquire._acquire_lock:
+            worker_acquire._claim_retries[collection.name] = time.time() - 1
+        worker_acquire._rearm_paused_aborts([], {}, True, cons={collection.name: con}, known=[collection])
+        assert collection.name in worker_acquire._paused_waiting and collection.name not in worker_acquire._claim_retries
+        worker_acquire._runs_again(collection.name)
+        assert collection.name not in worker_acquire._paused_aborts, "never a discovery (the third read)"
+        assert worker_acquire._claim_retries[collection.name] <= time.time(), "the FETCH again, due now"
         fetched = []
-        monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append(why))
-        worker._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
+        monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: fetched.append(why))
+        worker_acquire._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
         _retries_ended()
         assert fetched == ["the claim that refused it is no longer held"]
     finally:
@@ -817,22 +820,22 @@ def test_a_collection_removed_forgets_what_waited_to_fetch_it(tmp_path, monkeypa
     paused stayed for ever — and a collection made again under its name got a
     discovery labelled "the collection resumed"."""
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
-    monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda *a, **k: None)
+    monkeypatch.setattr(worker_publish, "_sweep_unheld_embedders", lambda *a, **k: None)
     name = collection.name
-    with worker._acquire_lock:
-        worker._claim_retries[name] = time.time() + 100
-        worker._paused_waiting.add(name)
-        worker._rearm_reason[name] = "the collection resumed"
-        worker._paused_aborts.add(name)
-    worker._own_pause_event(name).set()
+    with worker_acquire._acquire_lock:
+        worker_acquire._claim_retries[name] = time.time() + 100
+        worker_acquire._paused_waiting.add(name)
+        worker_acquire._rearm_reason[name] = "the collection resumed"
+        worker_acquire._paused_aborts.add(name)
+    worker_acquire._own_pause_event(name).set()
     try:
         worker._leave(name, {name: con}, [], {}, {}, "removed")
-        assert name not in worker._claim_retries and name not in worker._paused_waiting
-        assert name not in worker._rearm_reason and name not in worker._paused_aborts
-        assert name not in worker._own_pauses
+        assert name not in worker_acquire._claim_retries and name not in worker_acquire._paused_waiting
+        assert name not in worker_acquire._rearm_reason and name not in worker_acquire._paused_aborts
+        assert name not in worker_acquire._own_pauses
     finally:
         _forget_more(name)
-        worker._gone.pop(name, None)
+        worker_acquire._gone.pop(name, None)
         _forget(collection)
 
 
@@ -846,21 +849,21 @@ def test_a_collections_own_pause_is_told_before_its_retirement_and_forgotten_onc
         def release(self):
             pass
     monkeypatch.setattr(worker, "retire_collection",
-                        lambda name, **k: seen.append((name, worker._own_pause_event(name).is_set())))
+                        lambda name, **k: seen.append((name, worker_acquire._own_pause_event(name).is_set())))
     monkeypatch.setattr(lock_mod, "take", lambda *a, **k: Lock())
-    monkeypatch.setitem(worker._locks, collection.name, Lock())
+    monkeypatch.setitem(worker_shared._locks, collection.name, Lock())
     try:
         assert worker._hold_locks([collection], {collection.name}) == []
         assert seen == [(collection.name, True)], "told BEFORE its threads are retired"
-        with worker._acquire_lock:
-            worker._paused_waiting.add(collection.name)
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_waiting.add(collection.name)
         assert worker._hold_locks([collection], set()) == [collection]
-        assert not worker._own_pause_event(collection.name).is_set(), "held again: forgotten"
-        assert collection.name in worker._paused_aborts and not worker._paused_waiting, "its re-arm is back"
+        assert not worker_acquire._own_pause_event(collection.name).is_set(), "held again: forgotten"
+        assert collection.name in worker_acquire._paused_aborts and not worker_acquire._paused_waiting, "its re-arm is back"
         worker._hold_locks([], set())                      # removed: a retirement, not a pause
         assert seen[-1] == (collection.name, False)
     finally:
-        worker._locks.pop(collection.name, None)
+        worker_shared._locks.pop(collection.name, None)
         _forget_more(collection.name)
 
 
@@ -873,17 +876,17 @@ def test_a_fetch_asked_again_for_a_collection_let_go_since_opens_nothing_and_kee
     unit: registered, then asked (app/store/at_work.py)."""
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
     try:
-        monkeypatch.delitem(worker._locks, collection.name)        # let go since
+        monkeypatch.delitem(worker_shared._locks, collection.name)        # let go since
         fetched, opened = [], []
-        monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append(why))
+        monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: fetched.append(why))
         monkeypatch.setattr(worker.db, "connect", lambda c: opened.append(c.name))
         before = time.time()
-        worker._acquire_retried(collection, "the claim that refused it is no longer held")
+        worker_acquire._acquire_retried(collection, "the claim that refused it is no longer held")
         assert fetched == [] and opened == []
-        with worker._acquire_lock:
-            assert worker._claim_retries[collection.name] >= before + worker.CLAIM_READ_AGAIN_S - 1, \
+        with worker_acquire._acquire_lock:
+            assert worker_acquire._claim_retries[collection.name] >= before + worker_acquire.CLAIM_READ_AGAIN_S - 1, \
                 "asked again by a later round, which keeps it for one that waits and drops it for one gone"
-            assert worker._retry_reason[collection.name] == "the claim that refused it is no longer held"
+            assert worker_acquire._retry_reason[collection.name] == "the claim that refused it is no longer held"
     finally:
         con.close()
         _forget_more(collection.name)
@@ -899,18 +902,18 @@ def test_a_claim_retry_due_while_the_refused_thread_still_ends_is_kept(tmp_path,
     thread = threading.Thread(target=alive.wait, args=(10,), daemon=True)
     thread.start()
     fetched = []
-    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append(why))
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: fetched.append(why))
     try:
-        with worker._acquire_lock:
-            worker._acquire_threads[collection.name] = thread
-            worker._claim_retries[collection.name] = time.time() - 1
-        worker._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
-        assert fetched == [] and worker._claim_retries[collection.name] > time.time() + 20, "kept"
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads[collection.name] = thread
+            worker_acquire._claim_retries[collection.name] = time.time() - 1
+        worker_acquire._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
+        assert fetched == [] and worker_acquire._claim_retries[collection.name] > time.time() + 20, "kept"
     finally:
         alive.set()
         thread.join(5)
-        with worker._acquire_lock:
-            worker._acquire_threads.pop(collection.name, None)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads.pop(collection.name, None)
         _forget_more(collection.name)
         _forget(collection)
 
@@ -926,15 +929,15 @@ def test_acquisition_turned_on_again_while_the_stopped_fetch_unwinds_asks_it_aga
     thread = threading.Thread(target=alive.wait, args=(10,), daemon=True)
     thread.start()
     try:
-        with worker._acquire_lock:
-            worker._acquire_threads[collection.name] = thread
-        worker._apply_acquire_switch(con, off, collection)
-        assert collection.name in worker._paused_aborts, "asked again once that thread is gone"
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads[collection.name] = thread
+        worker_acquire._apply_acquire_switch(con, off, collection)
+        assert collection.name in worker_acquire._paused_aborts, "asked again once that thread is gone"
     finally:
         alive.set()
         thread.join(5)
-        with worker._acquire_lock:
-            worker._acquire_threads.pop(collection.name, None)
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads.pop(collection.name, None)
         _forget_more(collection.name)
         _forget(collection)
 
@@ -950,8 +953,8 @@ def test_a_fetch_deferred_for_a_busy_manifest_is_asked_again(tmp_path, monkeypat
         raise sqlite3.OperationalError("database is locked")
     collection, con = _wired(tmp_path, monkeypatch, busy)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
-        assert worker._claim_retries[collection.name] > time.time()
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert worker_acquire._claim_retries[collection.name] > time.time()
         rows = con.execute("SELECT message FROM events WHERE stage = 'acquire' ORDER BY id").fetchall()
         assert "manifest busy" in rows[-1][0] and "retrying in 30 s" in rows[-1][0]
     finally:
@@ -970,15 +973,15 @@ def test_the_re_arm_acquisition_turned_on_left_is_forgotten_when_a_fresh_fetch_s
     old = threading.Thread(target=alive.wait, args=(10,), daemon=True)
     old.start()
     try:
-        with worker._acquire_lock:
-            worker._acquire_threads[collection.name] = old
-        worker._apply_acquire_switch(con, off, collection)
-        assert collection.name in worker._paused_aborts
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads[collection.name] = old
+        worker_acquire._apply_acquire_switch(con, off, collection)
+        assert collection.name in worker_acquire._paused_aborts
         alive.set()
         old.join(5)                                        # it ends before the change's discovery comes
-        worker._acquire(con, collection, "config changed")
-        worker._acquire_threads[collection.name].join(timeout=10)
-        assert collection.name not in worker._paused_aborts, "the fresh fetch owes it nothing"
+        worker_acquire._acquire(con, collection, "config changed")
+        worker_acquire._acquire_threads[collection.name].join(timeout=10)
+        assert collection.name not in worker_acquire._paused_aborts, "the fresh fetch owes it nothing"
     finally:
         alive.set()
         _forget_more(collection.name)
@@ -998,16 +1001,16 @@ def test_only_a_busy_manifest_is_a_deferral_retried_and_said_so(tmp_path, monkey
         sub.mkdir()
         collection, con = _wired(sub, monkeypatch, run)
         try:
-            worker._acquire_worker(collection, _SPEC, "demo", "startup")
+            worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
             rows = con.execute("SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id").fetchall()
-            assert (collection.name in worker._claim_retries) is retried, str(err)
+            assert (collection.name in worker_acquire._claim_retries) is retried, str(err)
             if retried:
-                assert rows[-1][0] == "warn" and worker._retry_reason[collection.name] == "the manifest was busy"
+                assert rows[-1][0] == "warn" and worker_acquire._retry_reason[collection.name] == "the manifest was busy"
             else:
                 assert rows[-1][0] == "error" and "the manifest refused it" in rows[-1][1]
         finally:
             _forget_more(collection.name)
-            worker._retry_reason.pop(collection.name, None)
+            worker_acquire._retry_reason.pop(collection.name, None)
             _forget(collection)
 
 
@@ -1022,12 +1025,12 @@ def test_a_retried_fetch_never_holds_the_main_loop_on_a_busy_manifest(tmp_path, 
     started = []
     held = threading.Event()
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
-    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: (held.wait(30), started.append(why)))
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: (held.wait(30), started.append(why)))
     try:
-        with worker._acquire_lock:
-            worker._claim_retries[collection.name] = time.time() - 1
-            worker._retry_reason[collection.name] = "the manifest was busy"
-        worker._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
+        with worker_acquire._acquire_lock:
+            worker_acquire._claim_retries[collection.name] = time.time() - 1
+            worker_acquire._retry_reason[collection.name] = "the manifest was busy"
+        worker_acquire._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
         assert started == [], "the round does not wait for it"
         held.set()
         _retries_ended()
@@ -1060,7 +1063,7 @@ def test_two_asks_at_once_start_one_fetch(tmp_path, monkeypatch):
     try:
         # each thread's own connection, made in it (the seventh read: made here,
         # the courtesy line raised ProgrammingError inside both threads)
-        ts = [threading.Thread(target=lambda why=why: worker._acquire(db.connect(collection), collection, why))
+        ts = [threading.Thread(target=lambda why=why: worker_acquire._acquire(db.connect(collection), collection, why))
               for why in ("retry", "discovery")]
         for t in ts:
             t.start()
@@ -1070,7 +1073,7 @@ def test_two_asks_at_once_start_one_fetch(tmp_path, monkeypatch):
         assert runs == [1], "one pass"
     finally:
         gate.set()
-        t = worker._acquire_threads.get(collection.name)
+        t = worker_acquire._acquire_threads.get(collection.name)
         if t is not None:
             t.join(5)
         _forget_more(collection.name)
@@ -1088,11 +1091,11 @@ def test_files_landed_before_a_busy_write_are_scanned(tmp_path, monkeypatch):
         raise e
     collection, con = _wired(tmp_path, monkeypatch, busy_after_three)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
-        assert worker._acquire_done[collection.name] is True, "what landed asks its scan"
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert worker_acquire._acquire_done[collection.name] is True, "what landed asks its scan"
     finally:
         _forget_more(collection.name)
-        worker._retry_reason.pop(collection.name, None)
+        worker_acquire._retry_reason.pop(collection.name, None)
         _forget(collection)
 
 
@@ -1109,16 +1112,16 @@ def test_a_fetch_begun_before_the_first_take_keeps_its_pause(tmp_path, monkeypat
             pass
     monkeypatch.setattr(lock_mod, "take", lambda *a, **k: Lock())
     try:
-        watched = worker._own_pause_event(collection.name)         # the running fetch's
+        watched = worker_acquire._own_pause_event(collection.name)         # the running fetch's
         assert worker._hold_locks([collection], set()) == [collection]
-        assert worker._own_pause_event(collection.name) is watched, "kept: a pause must reach it"
+        assert worker_acquire._own_pause_event(collection.name) is watched, "kept: a pause must reach it"
         watched.set()
-        worker._locks.pop(collection.name, None)
+        worker_shared._locks.pop(collection.name, None)
         worker._hold_locks([collection], set())                    # taken again after a pause
-        assert worker._own_pause_event(collection.name) is not watched, "a set one is dropped"
+        assert worker_acquire._own_pause_event(collection.name) is not watched, "a set one is dropped"
     finally:
-        worker._locks.pop(collection.name, None)
-        worker._own_pauses.pop(collection.name, None)
+        worker_shared._locks.pop(collection.name, None)
+        worker_acquire._own_pauses.pop(collection.name, None)
         _forget_more(collection.name)
 
 
@@ -1128,10 +1131,10 @@ _CELLAR_500 = "cellar: 500 to the 1968 page at offset 10000 (a listing page) aft
 
 
 def _forget_episodes(*names):
-    with worker._acquire_lock:
+    with worker_acquire._acquire_lock:
         for n in names:
-            worker._episodes.pop(n, None)
-            worker._retry_reason.pop(n, None)
+            worker_acquire._episodes.pop(n, None)
+            worker_acquire._retry_reason.pop(n, None)
     _forget_more(*names)
 
 
@@ -1154,24 +1157,24 @@ def test_a_fetch_the_origins_episode_ended_is_deferred_and_asked_again(tmp_path,
         return _DONE
     collection, con = _wired(tmp_path, monkeypatch, run)
     fetched, asked = [], []
-    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append((coll.name, why)))
-    monkeypatch.setattr(worker, "_request_discovery", lambda n, why, acquire=False: asked.append(n))
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, why: fetched.append((coll.name, why)))
+    monkeypatch.setattr(worker_acquire, "_request_discovery", lambda n, why, acquire=False: asked.append(n))
     cons = {collection.name: con}
     try:
         waits = []
         for k in range(1, 6):
-            worker._acquire_worker(collection, _SPEC, "demo", "startup" if k == 1 else "the origin's episode")
+            worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup" if k == 1 else "the origin's episode")
             if k == 4:
-                assert collection.name not in worker._claim_retries and collection.name not in worker._episodes
+                assert collection.name not in worker_acquire._claim_retries and collection.name not in worker_acquire._episodes
                 continue
-            wait = worker._claim_retries[collection.name] - clock[0]
+            wait = worker_acquire._claim_retries[collection.name] - clock[0]
             waits.append(wait)
             clock[0] += wait - 1
-            worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+            worker_acquire._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
             _retries_ended()
             assert len(fetched) == len(waits) - 1, "not before its time"
             clock[0] += 2
-            worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+            worker_acquire._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
             _retries_ended()
             assert fetched[-1] == (collection.name, "the origin's episode"), "THE FETCH, asked again"
         assert waits == [300.0, 600.0, 1200.0, 300.0], "doubling while they follow; a pass answered resets it"
@@ -1187,7 +1190,7 @@ def test_a_fetch_the_origins_episode_ended_is_deferred_and_asked_again(tmp_path,
 
 
 def test_the_episodes_wait_is_capped_at_an_hour():
-    assert [worker._episode_retry_s(k) for k in (1, 2, 3, 4, 5, 9)] == [300, 600, 1200, 2400, 3600, 3600]
+    assert [worker_acquire._episode_retry_s(k) for k in (1, 2, 3, 4, 5, 9)] == [300, 600, 1200, 2400, 3600, 3600]
 
 
 def test_a_dropped_connection_is_asked_again_too(tmp_path, monkeypatch):
@@ -1197,9 +1200,9 @@ def test_a_dropped_connection_is_asked_again_too(tmp_path, monkeypatch):
         raise httpx.ReadTimeout("timed out")
     collection, _con = _wired(tmp_path, monkeypatch, run)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
-        assert worker._claim_retries[collection.name] > time.time() + 290
-        assert worker._retry_reason[collection.name] == "the origin's episode"
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert worker_acquire._claim_retries[collection.name] > time.time() + 290
+        assert worker_acquire._retry_reason[collection.name] == "the origin's episode"
     finally:
         _forget_episodes(collection.name)
         _forget(collection)
@@ -1212,8 +1215,8 @@ def test_a_fault_of_the_request_is_still_a_failure_and_not_asked_again(tmp_path,
         raise TransportError("cellar: 400 Bad Request to the query: malformed SPARQL")
     collection, con = _wired(tmp_path, monkeypatch, run)
     try:
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
-        assert collection.name not in worker._claim_retries
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert collection.name not in worker_acquire._claim_retries
         level, message = con.execute(
             "SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id DESC LIMIT 1").fetchone()
         assert level == "error" and message.startswith("corpus fetch (startup) failed: TransportError: cellar: 400")

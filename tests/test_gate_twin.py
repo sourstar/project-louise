@@ -117,6 +117,7 @@ def test_the_twin_is_leased_while_its_gate_runs_so_the_sweep_leaves_it(
     gate: the sweep, run meanwhile, leaves it; the lease goes with the gate."""
     from app.engines import model_load
     from app.node import worker
+    from app.node import worker_publish
     monkeypatch.setattr(config, "GATE_TWIN", True)
     monkeypatch.setattr(run_check, "answering_run", lambda recipe, **kw: "sha256:" + "e9" * 32)
     monkeypatch.setattr(run_check, "probe_for", lambda codex, role="document": "probe")
@@ -131,14 +132,14 @@ def test_the_twin_is_leased_while_its_gate_runs_so_the_sweep_leaves_it(
 
     def gate(root, name, codex, recipe, **kw):
         seen["leased"] = node_state.leased_encoders()
-        seen["swept"] = worker._sweep_unheld_embedders([held])
+        seen["swept"] = worker_publish._sweep_unheld_embedders([held])
         return {"run": "sha256:" + "e9" * 32}
     monkeypatch.setattr(run_check, "_validate", gate)
     run_check.validate(tmp_path, "neuris", SimpleNamespace(), _recipe())
     assert (model_load.server_of(SERVER), "vega-nemotron--gate") in seen["leased"]
     assert seen["swept"] == [] and unloaded == [], "the sweep leaves a gate's twin alone"
     assert node_state.leased_encoders() == set(), "the lease goes with the gate"
-    assert worker._sweep_unheld_embedders([held]) == ["vega-nemotron--gate"], \
+    assert worker_publish._sweep_unheld_embedders([held]) == ["vega-nemotron--gate"], \
         "a twin nobody leases is an orphan, unloaded as before"
 
 

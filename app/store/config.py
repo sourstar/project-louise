@@ -394,7 +394,7 @@ BATCH_CEILING_S = float(os.getenv("BATCH_CEILING_S", "12"))
 # on how many rows the window happens to hold. Measured live at 498 ms
 # (pubmed) for a fixed 200k window; the width is now adjusted to hit this.
 REINDEX_PROBE_TARGET_S = float(os.getenv("REINDEX_PROBE_TARGET_S", "0.1"))
-# The embed backfill walks the same kind of windows (worker._cursor_page),
+# The embed backfill walks the same kind of windows (worker_embed._cursor_page),
 # and one CALL stops after this much walking even if the sweep is not
 # finished — the next call carries on from the cursor. Measured live
 # before it existed: 105-153 s per call on pubmed, for nothing found.
@@ -465,7 +465,7 @@ WORKER_EMBED_PRODUCERS = int(os.getenv("WORKER_EMBED_PRODUCERS", "1"))
 # producers and the main loop stay at 0; the parse pool and the index
 # maintainer are at 10.
 BACKGROUND_NICE = int(os.getenv("BACKGROUND_NICE", "5"))
-# The phase controller's low watermark (worker._archive_yields): when fewer
+# The phase controller's low watermark (worker_embed._archive_yields): when fewer
 # than this many documents are waiting for a vector AND fts has work ready,
 # fts takes the collection's thread ahead of an archive pass. Feeding the
 # encoder is never wasted — genesis imports vectors only for fts_done

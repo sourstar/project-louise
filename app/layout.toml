@@ -41,6 +41,10 @@ members = [
     # the package the layer's modules are in (tools/layout_modules.py)
     "node",
     "node.worker", "node.worker_guard", "node.jobs", "node.scheduled_checks",
+    # the worker's parts, each out of its one module by script (tools/layout_moves.toml, stage 6c): what
+    # the runners share, what is a deferral, the three stages, and the runners beside the loop
+    "node.worker_shared", "node.worker_deferrals", "node.worker_rdf", "node.worker_fts", "node.worker_embed",
+    "node.worker_models", "node.worker_acquire", "node.worker_scan", "node.worker_maintain", "node.worker_publish",
     # a round's own tools
     "node.lookahead", "node.sizing", "node.stage_progress", "node.origin_missing",
     # the node at a glance

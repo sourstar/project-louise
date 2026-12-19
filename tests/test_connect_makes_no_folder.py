@@ -94,13 +94,13 @@ def test_an_update_marker_is_written_into_the_folder_and_never_makes_it(tmp_path
 
 def test_the_keeper_s_memory_record_never_makes_a_forgotten_collection_s_folder(tmp_path):
     from types import SimpleNamespace
-    from app.node import worker
+    from app.node import worker_maintain
     root = tmp_path / "collections"
     (root / "held").mkdir(parents=True)
     tracked = SimpleNamespace(expected=2 ** 30)
-    worker._ChildMemory(root, "held", tracked, lambda m: None)
-    assert (root / "held" / "state" / worker.CHILD_MEM_LOG).is_file()
-    worker._ChildMemory(root, "gone", tracked, lambda m: None)
+    worker_maintain._ChildMemory(root, "held", tracked, lambda m: None)
+    assert (root / "held" / "state" / worker_maintain.CHILD_MEM_LOG).is_file()
+    worker_maintain._ChildMemory(root, "gone", tracked, lambda m: None)
     assert not (root / "gone").exists()
 
 

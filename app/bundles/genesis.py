@@ -507,7 +507,7 @@ def residual_uids(collection) -> list[str]:
     """Every document this process found a LOCAL archive cannot cover for
     this collection — straddlers, text that would not load, stale samples.
     They are the local encoder's (amendment 11): the archive's declared
-    range keeps the encoder off everything else (worker._backfill_rows)."""
+    range keeps the encoder off everything else (worker_embed._backfill_rows)."""
     key = str(collection.manifest_path)
     with _residual_lock:
         return sorted({u for (k, _shard), uids in _residual.items() if k == key
@@ -2065,7 +2065,7 @@ def import_shard(con, collection, archive: GenesisArchive, shard: str, *,
         raise
     except Exception as e:      # noqa: BLE001 — narrowed immediately, LAST so the
         # specific handlers above keep their state transitions
-        from ..node.worker import vector_store_contended
+        from app.node.worker_deferrals import vector_store_contended
         if not vector_store_contended(e):
             raise
         # the index maintainer (or another writer) committed first: what

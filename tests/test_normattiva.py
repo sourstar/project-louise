@@ -387,7 +387,8 @@ def test_the_chunker_is_the_plugins_and_nobody_elses():
 
 
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_rdf
     collection = collections_mod.Collection(
         name="normattiva", plugin="normattiva", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -397,19 +398,19 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 12, "every version, since parser 8"
     uid = f"normattiva:{_nid('2003-11-15', '003G0333', '2025-10-02', 'CONSOLIDATED/20251002')}"
     row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
-    worker.stage_rdf(con, row, collection)
+    worker_rdf.stage_rdf(con, row, collection)
     row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
     assert row["rdf_done"] == 1 and row["title"].startswith("LEGGE 31 ottobre 2003, n. 306")
-    chunks = worker._load_chunks(row, collection)
+    chunks = worker_embed._load_chunks(row, collection)
     assert len(chunks) == 27, "25 articles and 2 annexes"
     assert chunks[0]["chapter"].startswith("CAPO I") and chunks[0]["text"].startswith("Art. 1.")
     # the repeal state is a record with no chunk, never an error
     rid = f"normattiva:{_nid('1701-01-01', '6100206R', '2025-05-09', 'CONSOLIDATED/20250509')}"
     row = con.execute("SELECT * FROM documents WHERE uid=?", (rid,)).fetchone()
-    worker.stage_rdf(con, row, collection)
+    worker_rdf.stage_rdf(con, row, collection)
     row = con.execute("SELECT * FROM documents WHERE uid=?", (rid,)).fetchone()
     assert row["rdf_done"] == 1 and row["error"] is None
-    assert worker._load_chunks(row, collection) == []
+    assert worker_embed._load_chunks(row, collection) == []
 
 
 def test_origin_coverage(corpus):
@@ -510,7 +511,7 @@ def test_a_version_older_than_the_republic_is_dated_and_closed(tmp_path, corpus,
     record whose validity the next version closes — so a question as of 1932
     finds the text the act had then, which parser 7's floor never held."""
     from app.engines import validity
-    from app.node import worker
+    from app.node import worker_rdf
     collection = collections_mod.Collection(
         name="normattiva", plugin="normattiva", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -520,7 +521,7 @@ def test_a_version_older_than_the_republic_is_dated_and_closed(tmp_path, corpus,
     rows = con.execute("SELECT * FROM documents WHERE path LIKE '%030U0007%'").fetchall()
     assert len(rows) == 3
     for row in rows:
-        worker.stage_rdf(con, row, collection)
+        worker_rdf.stage_rdf(con, row, collection)
         if con.in_transaction:
             con.execute("COMMIT")
     cols = validity.index_columns(con, [int(r["native_id"]) for r in rows])

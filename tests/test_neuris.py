@@ -596,7 +596,8 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     record) and the chunks the text stages cut, through the worker's own path."""
     from app.store import db
     from app.engines import discovery
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_rdf
     collection = collections_mod.Collection(
         name="neuris", plugin="neuris", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -607,7 +608,7 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     uids = [f"neuris:{nsrc.native_id_of(e)}" for e in ns.S1234]
     for uid in uids + [f"neuris:{nsrc.native_id_of(ns.S1016)}"]:
         row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
-        worker.stage_rdf(con, row, collection)
+        worker_rdf.stage_rdf(con, row, collection)
     rows = con.execute("SELECT uid, valid_from, valid_to, shown FROM validity WHERE work=? ORDER BY valid_from",
                        ("eli/bund/bgbl-1/2020/s1234",)).fetchall()
     assert [(r["valid_from"], r["valid_to"], r["shown"]) for r in rows] == [
@@ -615,7 +616,7 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
         "the end derived from the next version's start; the last open"
     row = con.execute("SELECT * FROM documents WHERE uid=?", (f"neuris:{nsrc.native_id_of(ns.S1016)}",)).fetchone()
     assert row["rdf_done"] == 1 and row["title"].startswith("FrSaftErfrischV")
-    chunks = worker._load_chunks(row, collection)
+    chunks = worker_embed._load_chunks(row, collection)
     assert len(chunks) == 5 and chunks[-1]["chapter"] == "outline", "four articles, then the outline"
     assert chunks[0]["text"].startswith(row["title"]) and "§ 1 — Anwendungsbereich" in chunks[0]["text"]
 

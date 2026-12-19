@@ -25,6 +25,9 @@ from pathlib import Path
 from app.engines import collections as collections_mod, discovery
 from app.store import config, db
 from app.node import worker
+from app.node import worker_embed
+from app.node import worker_fts
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -70,7 +73,7 @@ def test_errored_queued_document_does_not_starve_rdf(tmp_path):
     _enqueue(con, stuck)
 
     scope = db.get_scope(con)                    # default embed_mode=lazy
-    stage, row = worker._next_book(con, scope)
+    stage, row = worker_embed._next_book(con, scope)
     assert stage == "rdf", (
         f"an unservable queued document must be skipped, not re-picked forever "
         f"(got {stage} {row['uid'] if row is not None else None})")
@@ -85,7 +88,7 @@ def test_retry_exhausted_queued_document_does_not_starve_rdf(tmp_path):
     con.commit()
     _enqueue(con, stuck)
 
-    stage, row = worker._next_book(con, db.get_scope(con))
+    stage, row = worker_embed._next_book(con, db.get_scope(con))
     assert stage == "rdf" and row["uid"] != stuck
 
 
@@ -98,7 +101,7 @@ def test_healthy_queued_document_is_still_served_first(tmp_path):
     con.commit()
     _enqueue(con, ready)
 
-    stage, row = worker._next_book(con, db.get_scope(con))
+    stage, row = worker_embed._next_book(con, db.get_scope(con))
     assert stage == "embed" and row["uid"] == ready
 
 
@@ -113,7 +116,7 @@ def test_embed_candidates_applies_the_same_filters(tmp_path):
     _enqueue(con, stuck)
     _enqueue(con, ready)
 
-    got = {r["uid"] for r in worker._embed_candidates(con, db.get_scope(con), 8)}
+    got = {r["uid"] for r in worker_embed._embed_candidates(con, db.get_scope(con), 8)}
     assert ready in got
     assert stuck not in got
 
@@ -131,7 +134,7 @@ def test_queue_cleanup_retires_unservable_rows_and_keeps_pending_ones(tmp_path):
     for uid in (pending, embedded, errored):
         _enqueue(con, uid)
 
-    con.execute(worker._QUEUE_CLEANUP, (config.MAX_RETRIES,))
+    con.execute(worker_embed._QUEUE_CLEANUP, (config.MAX_RETRIES,))
     con.commit()
 
     left = {r["uid"] for r in con.execute("SELECT uid FROM embed_queue")}
@@ -146,7 +149,7 @@ def test_queue_cleanup_survives_a_uid_with_no_document(tmp_path):
     is unambiguous."""
     c, con = _discovered(tmp_path)
     _enqueue(con, "gutenberg:does-not-exist")
-    con.execute(worker._QUEUE_CLEANUP, (config.MAX_RETRIES,))
+    con.execute(worker_embed._QUEUE_CLEANUP, (config.MAX_RETRIES,))
     con.commit()
     assert con.execute("SELECT COUNT(*) FROM embed_queue").fetchone()[0] == 0
 
@@ -157,8 +160,8 @@ def test_hot_path_selections_never_sort_the_candidate_set(tmp_path):
     """`ORDER BY CAST(native_id AS INTEGER)` forced a TEMP B-TREE over every
     candidate row to return one. Nothing in the rdf/fts selections may sort."""
     c, con = _discovered(tmp_path)
-    for sql, params in ((worker._RDF_PENDING, (config.MAX_RETRIES,)),
-                        (worker._FTS_FRESH, (config.MAX_RETRIES,)),
+    for sql, params in ((worker_shared._RDF_PENDING, (config.MAX_RETRIES,)),
+                        (worker_shared._FTS_FRESH, (config.MAX_RETRIES,)),
                         (worker._FTS_REINDEX, (config.MAX_RETRIES,
                                                config.FTS_VERSION,
                                                config.ENTITY_VERSION))):
@@ -172,7 +175,7 @@ def test_fresh_fts_selection_uses_the_scope_index(tmp_path):
     (in_scope, rdf_done, fts_done), not a scan filtered afterwards — it now
     runs before rdf on every single round."""
     c, con = _discovered(tmp_path)
-    plan = _plan(con, worker._FTS_FRESH, (config.MAX_RETRIES,))
+    plan = _plan(con, worker_shared._FTS_FRESH, (config.MAX_RETRIES,))
     assert "idx_documents_scope" in plan, plan
 
 
@@ -181,7 +184,7 @@ def test_queue_cleanup_does_not_materialise_every_uid(tmp_path):
     every not-yet-embedded uid built into a list to test a few queue rows.
     The correlated NOT EXISTS form probes the documents primary key instead."""
     c, con = _discovered(tmp_path)
-    plan = _plan(con, worker._QUEUE_CLEANUP, (config.MAX_RETRIES,)).upper()
+    plan = _plan(con, worker_embed._QUEUE_CLEANUP, (config.MAX_RETRIES,)).upper()
     assert "LIST SUBQUERY" not in plan, \
         f"cleanup materialises the whole uid set: {plan}"
 
@@ -202,7 +205,7 @@ def test_queue_eligible_scans_the_queue_not_the_documents(tmp_path):
     con.commit()
     _enqueue(con, uid)
 
-    plan = _plan(con, worker._QUEUE_ELIGIBLE,
+    plan = _plan(con, worker_embed._QUEUE_ELIGIBLE,
                  (config.MAX_RETRIES, config.EMBED_VERSION, 1))
     d_at = max(plan.find("SEARCH documents"), plan.find("SCAN documents"),
                plan.find("SEARCH d"), plan.find("SCAN d"))
@@ -217,7 +220,7 @@ def test_queue_eligible_scans_the_queue_not_the_documents(tmp_path):
     # correctness unchanged: the queued document is still served first
     scope = db.get_scope(con)
     scope["embed_mode"] = "lazy"
-    stage, row = worker._next_book(con, scope)
+    stage, row = worker_embed._next_book(con, scope)
     assert stage == "embed" and row["uid"] == uid
 
 
@@ -236,7 +239,7 @@ def _archive_collection(tmp_path, monkeypatch):
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1, fts_version=?, entity_version=?",
                 (config.FTS_VERSION, config.ENTITY_VERSION))
     con.commit()
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     return replace(c, genesis_archive="test-arc"), con, archive
 
 
@@ -252,13 +255,13 @@ def test_backfill_under_all_skips_what_the_archive_can_still_cover(tmp_path, mon
     assert covered and beyond, f"fixture must straddle the archive: {ids}"
 
     scope = dict(db.get_scope(con), embed_mode="all")
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)}
     assert picked == set(beyond), "covered documents are the archive's, not the encoder's"
-    stage, row = worker._next_book(con, scope, collection=c)
+    stage, row = worker_embed._next_book(con, scope, collection=c)
     assert stage == "embed" and int(row["native_id"]) in beyond
-    stage, row = worker._next_embed(con, scope, c)
+    stage, row = worker_embed._next_embed(con, scope, c)
     assert stage == "embed" and int(row["native_id"]) in beyond
-    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, 100, c)} == set(beyond)
+    assert {int(r["native_id"]) for r in worker_embed._embed_candidates(con, scope, 100, c)} == set(beyond)
 
     # shard 0 goes FINAL: the documents it left unembedded are released
     con.execute("INSERT INTO genesis_imports(archive,shard,state,updated_at) "
@@ -266,14 +269,14 @@ def test_backfill_under_all_skips_what_the_archive_can_still_cover(tmp_path, mon
     con.commit()
     from app.bundles import genesis
     genesis._bump_coverage_epoch()
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)}
     assert picked == set(beyond) | set(covered)
 
     # a REJECTED archive covers nothing: everything is the encoder's
     con.execute("UPDATE genesis_imports SET state='rejected'")
     con.commit()
     genesis._bump_coverage_epoch()
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)}
     assert picked == set(ids)
 
 
@@ -290,10 +293,10 @@ def test_backfill_cursor_never_rewalks_the_covered_prefix(tmp_path, monkeypatch)
     layer, one document per round, 2026-10-30.)"""
     c, con, archive = _archive_collection(tmp_path, monkeypatch)
     key = (str(c.manifest_path), "new")
-    rows = worker._backfill_rows(con, c, 1)
+    rows = worker_embed._backfill_rows(con, c, 1)
     assert rows, "an uncovered candidate exists"
     first = rows[0]
-    epoch, rid, top, found, idle_since = worker._backfill_cursor[key]
+    epoch, rid, top, found, idle_since = worker_embed._backfill_cursor[key]
     assert rid == int(first["rid"]), "resume AFTER the last returned row"
     assert found and idle_since is None
     # the covered prefix lies below the cursor
@@ -302,24 +305,24 @@ def test_backfill_cursor_never_rewalks_the_covered_prefix(tmp_path, monkeypatch)
     assert below == con.execute("SELECT COUNT(*) FROM documents WHERE rowid<? AND CAST(native_id AS INTEGER)<=10001",
                                 (int(first["rid"]),)).fetchone()[0]
     # the next call moves on; a deferred row comes back with the next sweep
-    nxt = worker._backfill_rows(con, c, 1)
+    nxt = worker_embed._backfill_rows(con, c, 1)
     assert not nxt or nxt[0]["uid"] != first["uid"]
-    again = [r["uid"] for _ in range(50) for r in worker._backfill_rows(con, c, 1)]
+    again = [r["uid"] for _ in range(50) for r in worker_embed._backfill_rows(con, c, 1)]
     assert first["uid"] in again, "a deferred row is selected again by the next sweep"
     # the epoch alone moving (another shard, another archive, applied) keeps
     # the cursor: the coverage it walks against has not changed
     from app.bundles import genesis
-    worker._backfill_rows(con, c, 1)
-    pos = worker._backfill_cursor[key][1]
+    worker_embed._backfill_rows(con, c, 1)
+    pos = worker_embed._backfill_cursor[key][1]
     genesis._bump_coverage_epoch()
-    worker._backfill_rows(con, c, 1)
-    assert worker._backfill_cursor[key][1] >= pos, "not restarted at rowid 0"
-    assert worker._backfill_cursor[key][0] == tuple(tuple(r) for r in worker._covered_ranges(con, c))
+    worker_embed._backfill_rows(con, c, 1)
+    assert worker_embed._backfill_cursor[key][1] >= pos, "not restarted at rowid 0"
+    assert worker_embed._backfill_cursor[key][0] == tuple(tuple(r) for r in worker_embed._covered_ranges(con, c))
     # a shard going final changes the coverage: its released documents,
     # below the cursor, are the encoder's at once
     con.execute("INSERT INTO genesis_imports(archive,shard,state,updated_at) VALUES('test-arc','0','final',0)")
     con.commit()
-    released = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
+    released = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)}
     assert any(i <= 10001 for i in released)
 
 
@@ -330,8 +333,8 @@ def test_backfill_selections_use_the_scope_index_and_never_sort(tmp_path, monkey
     c, con, archive = _archive_collection(tmp_path, monkeypatch)
     covered = "AND NOT (CAST(native_id AS INTEGER) BETWEEN ? AND ?)"
     for sql, params in (
-            (worker._BACKFILL_SQL.format(covered=""), (config.MAX_RETRIES, -1, 1)),
-            (worker._BACKFILL_SQL.format(covered=covered), (config.MAX_RETRIES, -1, 0, 19, 1)),
+            (worker_embed._BACKFILL_SQL.format(covered=""), (config.MAX_RETRIES, -1, 1)),
+            (worker_embed._BACKFILL_SQL.format(covered=covered), (config.MAX_RETRIES, -1, 0, 19, 1)),
             (worker._REEMBED_SQL, (config.EMBED_VERSION, config.MAX_RETRIES, -1, 1))):
         plan = _plan(con, sql, params)
         assert "TEMP B-TREE" not in plan.upper(), f"backfill sorts the candidate set: {plan}"
@@ -341,10 +344,10 @@ def test_backfill_selections_use_the_scope_index_and_never_sort(tmp_path, monkey
     # primary key (its prefix is every embedded document); the new walk on
     # the scope index's full prefix AND the rowid range, its implicit tail —
     # a window reads its candidates, not its rows (2026-10-30)
-    plan = _plan(con, worker._REEMBED_WINDOWED, (-1, 1000, config.EMBED_VERSION, config.MAX_RETRIES, 1))
+    plan = _plan(con, worker_embed._REEMBED_WINDOWED, (-1, 1000, config.EMBED_VERSION, config.MAX_RETRIES, 1))
     assert "TEMP B-TREE" not in plan.upper() and "INTEGER PRIMARY KEY" in plan.upper(), plan
     assert "idx_documents_scope" not in plan, plan
-    plan = _plan(con, worker._BACKFILL_WINDOWED.format(covered=covered),
+    plan = _plan(con, worker_embed._BACKFILL_WINDOWED.format(covered=covered),
                  (-1, 1000, config.MAX_RETRIES, 0, 19, 1))
     assert "TEMP B-TREE" not in plan.upper(), f"window sorts: {plan}"
     assert "idx_documents_scope" in plan and "rowid>?" in plan and "rowid<?" in plan, \
@@ -387,16 +390,16 @@ def test_a_backfill_call_that_finds_nothing_walks_its_budget_not_the_table(tmp_p
     _embedded_bulk(con, 5000)
     _fixed_windows(monkeypatch, 1000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 0.0)
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     seen = _window_queries(con)
-    assert worker._backfill_rows(con, c, 10) == []
+    assert worker_embed._backfill_rows(con, c, 10) == []
     # zero budget: ONE window per walk (new, then ver), not the table
     assert len(seen) == 2, seen
-    new = worker._backfill_cursor[(str(c.manifest_path), "new")]
+    new = worker_embed._backfill_cursor[(str(c.manifest_path), "new")]
     assert new[1] == -1 + 1000 and new[4] is None, "one window on, sweep not over"
     seen.clear()
-    worker._backfill_rows(con, c, 10)
-    assert len(seen) == 2 and worker._backfill_cursor[(str(c.manifest_path), "new")][1] == 1999
+    worker_embed._backfill_rows(con, c, 10)
+    assert len(seen) == 2 and worker_embed._backfill_cursor[(str(c.manifest_path), "new")][1] == 1999
 
 
 def test_an_empty_sweep_waits_its_ttl_from_its_end(tmp_path, monkeypatch):
@@ -407,18 +410,18 @@ def test_an_empty_sweep_waits_its_ttl_from_its_end(tmp_path, monkeypatch):
     _embedded_bulk(con, 5000)
     _fixed_windows(monkeypatch, 1000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     key = (str(c.manifest_path), "new")
-    assert worker._backfill_rows(con, c, 10) == []
-    epoch, pos, top, found, idle_since = worker._backfill_cursor[key]
+    assert worker_embed._backfill_rows(con, c, 10) == []
+    epoch, pos, top, found, idle_since = worker_embed._backfill_cursor[key]
     assert pos >= top and not found and idle_since is not None, "a whole empty sweep"
     seen = _window_queries(con)
-    assert worker._backfill_rows(con, c, 10) == []
+    assert worker_embed._backfill_rows(con, c, 10) == []
     assert seen == [], "inside the TTL an empty sweep is not repeated"
     # the TTL counted from the sweep's end has passed: a new sweep starts
-    worker._backfill_cursor[key] = (epoch, pos, top, found,
-                                    idle_since - worker._BACKFILL_CURSOR_TTL_S - 1)
-    worker._backfill_rows(con, c, 10)
+    worker_embed._backfill_cursor[key] = (epoch, pos, top, found,
+                                    idle_since - worker_embed._BACKFILL_CURSOR_TTL_S - 1)
+    worker_embed._backfill_rows(con, c, 10)
     assert seen, "after the TTL the walk starts again"
 
 
@@ -430,15 +433,15 @@ def test_a_sweep_that_found_work_restarts_for_what_became_eligible_below(tmp_pat
     _embedded_bulk(con, 3000)
     _fixed_windows(monkeypatch, 1000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     late, early = "gutenberg:22500", "gutenberg:20100"
     con.execute("UPDATE documents SET embed_done=0 WHERE uid=?", (late,))
     con.commit()
-    assert [r["uid"] for r in worker._backfill_rows(con, c, 1)] == [late]
+    assert [r["uid"] for r in worker_embed._backfill_rows(con, c, 1)] == [late]
     con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (late,))
     con.execute("UPDATE documents SET embed_done=0 WHERE uid=?", (early,))
     con.commit()
-    assert [r["uid"] for r in worker._backfill_rows(con, c, 1)] == [early]
+    assert [r["uid"] for r in worker_embed._backfill_rows(con, c, 1)] == [early]
 
 
 def test_the_version_walk_is_windowed_with_no_archive_too(tmp_path, monkeypatch):
@@ -459,19 +462,19 @@ def test_the_version_walk_is_windowed_with_no_archive_too(tmp_path, monkeypatch)
                 (config.FTS_VERSION, config.ENTITY_VERSION))
     con.commit()
     _embedded_bulk(con, 5000)
-    assert worker._covered_ranges(con, c) == [], "no archive: the branch under test"
+    assert worker_embed._covered_ranges(con, c) == [], "no archive: the branch under test"
     _fixed_windows(monkeypatch, 1000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 0.0)
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
 
     seen = _window_queries(con)
-    assert worker._backfill_rows(con, c, 10) == []
+    assert worker_embed._backfill_rows(con, c, 10) == []
     assert len(seen) == 1, f"zero budget: ONE window of the version walk, not the table: {seen}"
-    cur = worker._backfill_cursor[(str(c.manifest_path), "ver")]
+    cur = worker_embed._backfill_cursor[(str(c.manifest_path), "ver")]
     assert cur[1] == -1 + 1000 and cur[4] is None, "one window on, sweep not over"
     seen.clear()
-    worker._backfill_rows(con, c, 10)
-    assert len(seen) == 1 and worker._backfill_cursor[(str(c.manifest_path), "ver")][1] == 1999, \
+    worker_embed._backfill_rows(con, c, 10)
+    assert len(seen) == 1 and worker_embed._backfill_cursor[(str(c.manifest_path), "ver")][1] == 1999, \
         "the next call carries the sweep on from the cursor"
 
 
@@ -488,13 +491,13 @@ def test_with_no_archive_a_new_document_is_still_embeddable_in_the_same_round(
     _embedded_bulk(con, 5000)
     _fixed_windows(monkeypatch, 1000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 0.0)
-    worker.reset_backfill_cursors()
-    assert worker._backfill_rows(con, c, 10) == []
+    worker_embed.reset_backfill_cursors()
+    assert worker_embed._backfill_rows(con, c, 10) == []
 
     late = "gutenberg:24900"                    # the far end of the table
     con.execute("UPDATE documents SET embed_done=0 WHERE uid=?", (late,))
     con.commit()
-    assert [r["uid"] for r in worker._backfill_rows(con, c, 1)] == [late], \
+    assert [r["uid"] for r in worker_embed._backfill_rows(con, c, 1)] == [late], \
         "a new document waits for no sweep, even with the version walk out of budget"
 
 
@@ -513,31 +516,31 @@ def test_a_version_sweep_that_found_nothing_waits_far_longer_than_a_new_one(
     _embedded_bulk(con, 2000)
     _fixed_windows(monkeypatch, 10_000)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     key = (str(c.manifest_path), "ver")
 
-    assert worker._backfill_rows(con, c, 10) == []
-    epoch, pos, top, found, idle_since = worker._backfill_cursor[key]
+    assert worker_embed._backfill_rows(con, c, 10) == []
+    epoch, pos, top, found, idle_since = worker_embed._backfill_cursor[key]
     assert pos >= top and not found and idle_since is not None, "a whole empty sweep"
 
     seen = _window_queries(con)
-    worker._backfill_cursor[key] = (epoch, pos, top, found,
-                                    idle_since - worker._BACKFILL_CURSOR_TTL_S - 1)
-    assert worker._backfill_rows(con, c, 10) == []
+    worker_embed._backfill_cursor[key] = (epoch, pos, top, found,
+                                    idle_since - worker_embed._BACKFILL_CURSOR_TTL_S - 1)
+    assert worker_embed._backfill_rows(con, c, 10) == []
     assert seen == [], "the NEW walk's two minutes are not enough to sweep the corpus again"
 
-    worker._backfill_cursor[key] = (epoch, pos, top, found,
-                                    idle_since - worker._REEMBED_IDLE_TTL_S - 1)
-    assert worker._backfill_rows(con, c, 10) == []
+    worker_embed._backfill_cursor[key] = (epoch, pos, top, found,
+                                    idle_since - worker_embed._REEMBED_IDLE_TTL_S - 1)
+    assert worker_embed._backfill_rows(con, c, 10) == []
     assert seen, "after its own wait the version sweep does run again"
-    assert worker._idle_ttl("ver") > worker._idle_ttl("new") == worker._BACKFILL_CURSOR_TTL_S
+    assert worker_embed._idle_ttl("ver") > worker_embed._idle_ttl("new") == worker_embed._BACKFILL_CURSOR_TTL_S
 
 
 def test_the_version_selection_that_reads_the_corpus_is_no_longer_run(tmp_path, monkeypatch):
     """The one that cost 57.8 s. Kept as a constant for the plan checks and
     the scheduling report; if it comes back into the walk, this fails."""
     import inspect
-    source = inspect.getsource(worker._backfill_rows)
+    source = inspect.getsource(worker_embed._backfill_rows)
     assert "_REEMBED_SQL" not in source, "the selection that reads the corpus is not run"
     assert source.count("_REEMBED_WINDOWED") == 2, "the version walk is windowed in BOTH branches"
     # three pages in all: the version walk in each branch, and the new walk in
@@ -561,15 +564,15 @@ def test_the_prefetch_probe_walks_forward_from_the_current_document(tmp_path):
                     "fts_done,embed_done) VALUES(?,'g',?,?,1,?,0,0)",
                     (f"p:{i}", str(i), f"/x{i}", 1 if i < 4000 else 0))
     plan = " ".join(r[3] for r in con.execute(
-        "EXPLAIN QUERY PLAN " + worker._RDF_AHEAD, (0, 3, 10)))
+        "EXPLAIN QUERY PLAN " + worker_shared._RDF_AHEAD, (0, 3, 10)))
     assert "SCAN documents" not in plan, f"a full scan of the corpus per probe: {plan}"
     assert "USE TEMP B-TREE" not in plan, f"a sort of the whole pending set per probe: {plan}"
     anchor = con.execute("SELECT rowid FROM documents WHERE uid='p:4000'").fetchone()[0]
-    got = con.execute(worker._RDF_AHEAD, (anchor, config.MAX_RETRIES, 100)).fetchone()
+    got = con.execute(worker_shared._RDF_AHEAD, (anchor, config.MAX_RETRIES, 100)).fetchone()
     assert got is not None and got["uid"] == "p:4101", dict(got)
     # nothing behind the anchor is ever examined, and a probe past the end
     # of the pending set simply finds nothing
-    assert con.execute(worker._RDF_AHEAD,
+    assert con.execute(worker_shared._RDF_AHEAD,
                        (anchor, config.MAX_RETRIES, 100_000)).fetchone() is None
 
 
@@ -583,12 +586,12 @@ def test_prefetch_ahead_costs_nothing_when_there_is_nothing_to_prepare(tmp_path,
     row = con.execute("SELECT * FROM documents LIMIT 1").fetchone()
     queries = []
     con.set_trace_callback(queries.append)
-    worker._prefetch_last.clear()
-    worker._prefetch_ahead(con, c, "rdf", row)
+    worker_shared._prefetch_last.clear()
+    worker_shared._prefetch_ahead(con, c, "rdf", row)
     assert queries == [], "serial node: not one query"
     monkeypatch.setattr(parallel, "pool", lambda: object())      # a pool exists...
-    worker._prefetch_last.clear()
-    worker._prefetch_ahead(con, c, "rdf", row)
+    worker_shared._prefetch_last.clear()
+    worker_shared._prefetch_ahead(con, c, "rdf", row)
     con.set_trace_callback(None)
     assert queries == [], "...but this plugin has nothing to prepare"
 
@@ -614,17 +617,17 @@ def test_prefetch_ahead_is_anchored_throttled_and_never_fatal(isolated_config, t
     seen = []
     monkeypatch.setattr(parallel, "pool", lambda: object())
     monkeypatch.setattr(parallel, "prefetch", lambda coll, rows: seen.append([r["uid"] for r in rows]))
-    monkeypatch.setattr(worker, "_PREFETCH_OFFSETS", (10, 50))
-    worker._prefetch_last.clear()
-    worker._prefetch_ahead(con, c, "rdf", row)
+    monkeypatch.setattr(worker_shared, "_PREFETCH_OFFSETS", (10, 50))
+    worker_shared._prefetch_last.clear()
+    worker_shared._prefetch_ahead(con, c, "rdf", row)
     assert seen == [["pubmed:11", "pubmed:51"]], seen   # the anchor itself is excluded
-    worker._prefetch_ahead(con, c, "rdf", row)
+    worker_shared._prefetch_ahead(con, c, "rdf", row)
     assert len(seen) == 1, "throttled per collection+stage"
     # a broken probe is silent: the stage goes on
-    worker._prefetch_last.clear()
+    worker_shared._prefetch_last.clear()
     monkeypatch.setattr(parallel, "prefetch",
                         lambda coll, rows: (_ for _ in ()).throw(RuntimeError("pool gone")))
-    worker._prefetch_ahead(con, c, "rdf", row)
+    worker_shared._prefetch_ahead(con, c, "rdf", row)
     con.close()
 
 
@@ -646,25 +649,25 @@ def test_the_reindex_walk_is_windowed_and_then_free(tmp_path, monkeypatch):
     # pin the width: this test is about the WALK (one window per round,
     # terminating, then free). That the width itself adapts to what a probe
     # costs is app/node/sizing.py's job and is tested separately.
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW", 100)
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MIN", 100)
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MAX", 100)
-    worker.reset_reindex_cursors()
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW", 100)
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW_MIN", 100)
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW_MAX", 100)
+    worker_embed.reset_reindex_cursors()
     top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
 
     # nothing to re-index: the walk advances a window per call and stops
     calls = 0
-    while worker._next_reindex(con, c) is None and not worker._reindex_cursor[
+    while worker_embed._next_reindex(con, c) is None and not worker_shared._reindex_cursor[
             str(c.manifest_path)][4]:
         calls += 1
         assert calls < 100, "the walk must terminate"
-    state = worker._reindex_cursor[str(c.manifest_path)]
+    state = worker_shared._reindex_cursor[str(c.manifest_path)]
     assert state[4] is True and state[2] >= top
     assert calls >= top // 100, "one window per round, not the whole corpus"
     # done: no query at all now
     queries = []
     con.set_trace_callback(queries.append)
-    assert worker._next_reindex(con, c) is None
+    assert worker_embed._next_reindex(con, c) is None
     con.set_trace_callback(None)
     assert queries == [], "a caught-up collection pays nothing per round"
 
@@ -672,16 +675,16 @@ def test_the_reindex_walk_is_windowed_and_then_free(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "FTS_VERSION", config.FTS_VERSION + 1)
     found = None
     for _ in range(100):
-        found = worker._next_reindex(con, c)
+        found = worker_embed._next_reindex(con, c)
         if found is not None:
             break
     assert found is not None, "the bump reopens the walk"
     # the batch's peers come from the same window, not the whole corpus
     plan = " ".join(r[3] for r in con.execute(
-        "EXPLAIN QUERY PLAN " + worker._FTS_REINDEX_PEERS,
+        "EXPLAIN QUERY PLAN " + worker_fts._FTS_REINDEX_PEERS,
         (3, 0, 100, config.FTS_VERSION, config.ENTITY_VERSION, "x", 10)))
     assert "TEMP B-TREE" not in plan and "SCAN documents" not in plan, plan
-    peers = worker._fts_peers(con, c, found, 50)
+    peers = worker_fts._fts_peers(con, c, found, 50)
     assert peers and all(p["uid"] != found["uid"] for p in peers)
 
 
@@ -707,11 +710,11 @@ def test_reindex_peers_read_the_width_the_selection_walks(tmp_path, monkeypatch)
                 (config.FTS_VERSION - 1, near, far))
     con.commit()
     top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW", 1000)
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MIN", 10)
-    monkeypatch.setattr(worker, "_REINDEX_WINDOW_MAX", 1000)
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW", 1000)
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW_MIN", 10)
+    monkeypatch.setattr(worker_shared, "_REINDEX_WINDOW_MAX", 1000)
     key = str(c.manifest_path)
-    worker.reset_reindex_cursors()
+    worker_embed.reset_reindex_cursors()
     sizing.sizer().reset()
     try:
         # the sizer narrowed this collection's window after expensive probes
@@ -719,19 +722,19 @@ def test_reindex_peers_read_the_width_the_selection_walks(tmp_path, monkeypatch)
             width = sizing.sizer().note_window(key, seconds=1.0, target_s=0.1,
                                                default=1000, lo=10, hi=1000)
         assert width < 100
-        worker._reindex_cursor[key] = (config.FTS_VERSION, config.ENTITY_VERSION,
+        worker_shared._reindex_cursor[key] = (config.FTS_VERSION, config.ENTITY_VERSION,
                                        start, top, False)
         row = con.execute("SELECT * FROM documents WHERE rowid=?", (near,)).fetchone()
         widths = []
         con.set_trace_callback(widths.append)
-        peers = worker._fts_peers(con, c, row, 50)
+        peers = worker_fts._fts_peers(con, c, row, 50)
         con.set_trace_callback(None)
         assert all(p["rid"] <= start + width for p in peers), "read past the sized window"
         assert far not in {p["rid"] for p in peers}
         assert any(f"rowid<={start + width}" in q for q in widths), widths
     finally:
         sizing.sizer().reset()
-        worker.reset_reindex_cursors()
+        worker_embed.reset_reindex_cursors()
     con.close()
 
 def test_fresh_fts_peers_use_the_index_prefix(tmp_path):
@@ -739,12 +742,12 @@ def test_fresh_fts_peers_use_the_index_prefix(tmp_path):
     19.3 s on a 22M-row collection (measured)."""
     c, con = _discovered(tmp_path)
     plan = " ".join(r[3] for r in con.execute(
-        "EXPLAIN QUERY PLAN " + worker._FTS_FRESH_PEERS, (3, "x", 10)))
+        "EXPLAIN QUERY PLAN " + worker_fts._FTS_FRESH_PEERS, (3, "x", 10)))
     assert "idx_documents_scope (in_scope=? AND rdf_done=? AND fts_done=?)" in plan, plan
     assert "TEMP B-TREE" not in plan and "SCAN documents" not in plan, plan
     row = con.execute("SELECT * FROM documents WHERE fts_done=0 LIMIT 1").fetchone()
     if row is not None:
-        peers = worker._fts_peers(con, c, row, 10)
+        peers = worker_fts._fts_peers(con, c, row, 10)
         assert all(p["uid"] != row["uid"] and not p["fts_done"] for p in peers)
 
 
@@ -757,9 +760,9 @@ def test_the_reindex_window_is_a_rowid_range_not_an_index_walk(tmp_path):
     measured. The `+` prefixes force the integer primary key."""
     c, con = _discovered(tmp_path)
     for sql, params in (
-            (worker._FTS_REINDEX_WINDOWED, (0, 100, config.MAX_RETRIES,
+            (worker_embed._FTS_REINDEX_WINDOWED, (0, 100, config.MAX_RETRIES,
                                             config.FTS_VERSION, config.ENTITY_VERSION)),
-            (worker._FTS_REINDEX_PEERS, (0, 100, config.MAX_RETRIES, config.FTS_VERSION,
+            (worker_fts._FTS_REINDEX_PEERS, (0, 100, config.MAX_RETRIES, config.FTS_VERSION,
                                          config.ENTITY_VERSION, "x", 10))):
         plan = _plan(con, sql, params)
         assert "USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)" in plan, plan
@@ -781,7 +784,7 @@ def _all_ready(tmp_path):
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1, fts_version=?, entity_version=?",
                 (config.FTS_VERSION, config.ENTITY_VERSION))
     con.commit()
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     return c, con
 
 
@@ -800,13 +803,13 @@ def test_backfill_leaves_the_parts_another_peer_leads(tmp_path, monkeypatch):
     _skipping(monkeypatch, {ids[0]})
     scope = _p2p(con)
     n = len(ids) - 1
-    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, n)]
+    picked = [int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, n)]
     assert set(picked) == set(ids[1:]), "this peer's parts first: a full round leaves the other's part"
-    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, n, c)} == set(ids[1:])
+    assert {int(r["native_id"]) for r in worker_embed._embed_candidates(con, scope, n, c)} == set(ids[1:])
     # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): a round this
     # peer's parts cannot fill takes the other's part too, after its own
-    worker.reset_backfill_cursors()
-    picked = [int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)]
+    worker_embed.reset_backfill_cursors()
+    picked = [int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)]
     assert set(picked) == set(ids) and picked[-1] == ids[0], "own parts first, then the rest"
 
 
@@ -817,8 +820,8 @@ def test_all_local_embeds_every_part_whoever_leads_it(tmp_path, monkeypatch):
     ids = sorted(int(r["native_id"]) for r in con.execute("SELECT native_id FROM documents"))
     _skipping(monkeypatch, {ids[0]})
     scope = _p2p(con, "all")
-    assert {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)} == set(ids)
-    assert {int(r["native_id"]) for r in worker._embed_candidates(con, scope, 100, c)} == set(ids)
+    assert {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)} == set(ids)
+    assert {int(r["native_id"]) for r in worker_embed._embed_candidates(con, scope, 100, c)} == set(ids)
 
 
 def test_a_window_whose_candidates_are_all_skipped_does_not_stall_the_walk(tmp_path, monkeypatch):
@@ -838,12 +841,12 @@ def test_a_window_whose_candidates_are_all_skipped_does_not_stall_the_walk(tmp_p
             if int(r["native_id"]) < 32_000}
     _skipping(monkeypatch, skip)
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    rows = worker._backfill_rows(con, c, 5)
+    rows = worker_embed._backfill_rows(con, c, 5)
     assert rows and all(int(r["native_id"]) >= 32_000 for r in rows), \
         "the skipped head is walked past, not returned"
     key = str(c.manifest_path)
-    assert worker._lead_cursor[key][0] == int(rows[0]["rid"]) - 1, "resume FROM the first kept row"
-    again = worker._backfill_rows(con, c, 5)
+    assert worker_embed._lead_cursor[key][0] == int(rows[0]["rid"]) - 1, "resume FROM the first kept row"
+    again = worker_embed._backfill_rows(con, c, 5)
     assert again[0]["uid"] == rows[0]["uid"], "deferred, not embedded: selected again"
 
 
@@ -864,8 +867,8 @@ def test_the_skip_walk_reads_the_candidates_never_the_table(tmp_path, monkeypatc
                              "AND fts_done=1 AND embed_done=0").fetchone()[0]
     _skipping(monkeypatch, set(range(0, 100_000)))  # every candidate is another peer's
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    worker.reset_backfill_cursors()
-    sql = worker._BACKFILL_SQL.format(covered="")
+    worker_embed.reset_backfill_cursors()
+    sql = worker_embed._BACKFILL_SQL.format(covered="")
     plan = _plan(con, sql, (config.MAX_RETRIES, -1, 512))
     assert "idx_documents_scope" in plan and "TEMP B-TREE" not in plan, plan
     read = []
@@ -882,15 +885,15 @@ def test_the_skip_walk_reads_the_candidates_never_the_table(tmp_path, monkeypatc
                 read.append(len(rows))
                 return type("R", (), {"fetchall": lambda self_: rows})()
             return cur
-    got = worker._backfill_rows(Counting(), c, 5)
+    got = worker_embed._backfill_rows(Counting(), c, 5)
     # the sweep read the candidates, never the table; then, this peer's order
     # exhausted, NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18): the
     # head of the candidates, another peer's or not, one bounded page
     assert sum(read[:-1]) == candidates, f"read {sum(read[:-1])} rows for {candidates} candidates"
     assert len(got) == 5 and read[-1] == 5
-    assert worker._lead_cursor[str(c.manifest_path)][2] is not None, "an empty sweep: idle"
+    assert worker_embed._lead_cursor[str(c.manifest_path)][2] is not None, "an empty sweep: idle"
     read.clear()
-    got = worker._backfill_rows(Counting(), c, 5)
+    got = worker_embed._backfill_rows(Counting(), c, 5)
     assert len(got) == 5 and read == [5], \
         "inside the idle TTL the sweep is not repeated; the card still gets work"
 
@@ -903,7 +906,7 @@ def test_the_version_walk_leaves_another_peers_parts_too(tmp_path, monkeypatch):
     ids = sorted(int(r["native_id"]) for r in con.execute("SELECT native_id FROM documents"))
     _skipping(monkeypatch, {ids[0]})
     monkeypatch.setattr(config, "BACKFILL_WALK_BUDGET_S", 60.0)
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, c, 100)}
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, c, 100)}
     assert picked == set(ids[1:]), "a version bump re-embeds only what this peer leads"
 
 
@@ -912,7 +915,7 @@ def test_no_peer_leading_elsewhere_leaves_the_backfill_as_it_was(tmp_path, monke
     c, con = _all_ready(tmp_path)
     monkeypatch.setattr(leading, "skip_test", lambda collection, con, **kw: None)
     seen = _window_queries(con)
-    rows = worker._backfill_rows(con, c, 100)
+    rows = worker_embed._backfill_rows(con, c, 100)
     assert rows and not [s for s in seen if "embed_done=0" in s], \
         "no filter: the plain scope-index walk, no cursor windows for the new walk"
 
@@ -930,16 +933,16 @@ def test_one_call_fills_its_limit_across_sparse_windows(monkeypatch):
     con.executemany("INSERT INTO documents VALUES (?)", [(i,) for i in range(1000)])
     stub = SimpleNamespace(window=lambda *a, **k: 100, note_window=lambda *a, **k: None)
     monkeypatch.setattr(worker.sizing, "sizer", lambda: stub)
-    monkeypatch.setattr(worker, "_backfill_cursor", {})
+    monkeypatch.setattr(worker_embed, "_backfill_cursor", {})
     asked = []
 
     def one_per_window(start, end, n):
         asked.append((start, end))
         return [{"rid": start + 50, "uid": f"u{start + 50}"}][:n]
-    got = worker._cursor_page(con, "k", "new", one_per_window, 5, time.monotonic() + 30)
+    got = worker_embed._cursor_page(con, "k", "new", one_per_window, 5, time.monotonic() + 30)
     assert [r["rid"] for r in got] == [49, 149, 249, 349, 449] and len(asked) == 5
-    assert worker._backfill_cursor[("k", "new")][1] == 449, "resumes after the last row returned"
-    nxt = worker._cursor_page(con, "k", "new", one_per_window, 2, time.monotonic() + 30)
+    assert worker_embed._backfill_cursor[("k", "new")][1] == 449, "resumes after the last row returned"
+    nxt = worker_embed._cursor_page(con, "k", "new", one_per_window, 2, time.monotonic() + 30)
     assert [r["rid"] for r in nxt] == [499, 599]
 
 
@@ -960,7 +963,7 @@ def test_a_residual_no_longer_eligible_is_asked_for_no_more(tmp_path, monkeypatc
     con.commit()
     genesis.reset_revisit_state()
     genesis._add_residual(c, genesis._RELEASED, uids)
-    got = worker._residual_rows(con, c, 10, set())
+    got = worker_embed._residual_rows(con, c, 10, set())
     assert sorted(r["uid"] for r in got) == sorted(uids[half:])
     assert sorted(genesis.residual_uids(c)) == sorted(uids[half:]), "the embedded ones are forgotten"
 
@@ -977,11 +980,11 @@ def test_a_local_archive_s_epoch_never_restarts_the_sweep(tmp_path, monkeypatch)
     c, con, archive = _archive_collection(tmp_path, monkeypatch)
     monkeypatch.setitem(genesis.ARCHIVES, "test-arc", replace(archive, local=True))
     key = (str(c.manifest_path), "new")
-    first = worker._backfill_rows(con, c, 1)[0]
+    first = worker_embed._backfill_rows(con, c, 1)[0]
     genesis._bump_coverage_epoch()
-    nxt = worker._backfill_rows(con, c, 1)
+    nxt = worker_embed._backfill_rows(con, c, 1)
     assert nxt and int(nxt[0]["rid"]) > int(first["rid"]), "the sweep goes on; it did not start over at rowid 0"
-    assert worker._backfill_cursor[key][1] == int(nxt[0]["rid"])
+    assert worker_embed._backfill_cursor[key][1] == int(nxt[0]["rid"])
 
 
 def test_a_window_over_an_embedded_layer_reads_its_candidates_not_its_rows(tmp_path, monkeypatch):
@@ -998,7 +1001,7 @@ def test_a_window_over_an_embedded_layer_reads_its_candidates_not_its_rows(tmp_p
     lo = con.execute("SELECT MIN(rowid) FROM documents WHERE native_id='20000'").fetchone()[0] - 1
     steps = []
     con.set_progress_handler(lambda: steps.append(1) and 0, 100)
-    got = con.execute(worker._BACKFILL_WINDOWED.format(covered=covered),
+    got = con.execute(worker_embed._BACKFILL_WINDOWED.format(covered=covered),
                       (lo, lo + 20_000, config.MAX_RETRIES, 0, 19, 128)).fetchall()
     con.set_progress_handler(None, 0)
     assert got == []
@@ -1047,14 +1050,14 @@ def test_the_residuals_are_read_by_their_key_whatever_waits_for_embedding(tmp_pa
     2026-12-19). Checked AT THE SIZE THE WORKER SENDS, and by what the
     statement costs as more documents wait — the plan alone read as indexed."""
     c, con = _discovered(tmp_path)
-    uids = _more_waiting(con, 2_000)[:worker._RESIDUAL_PART]
-    for n in (2, 50, worker._RESIDUAL_PART):
-        plan = _plan(con, worker._RESIDUAL_SQL.format(marks=",".join("?" * n)), (*uids[:n], config.MAX_RETRIES))
+    uids = _more_waiting(con, 2_000)[:worker_embed._RESIDUAL_PART]
+    for n in (2, 50, worker_embed._RESIDUAL_PART):
+        plan = _plan(con, worker_embed._RESIDUAL_SQL.format(marks=",".join("?" * n)), (*uids[:n], config.MAX_RETRIES))
         assert "USING INDEX sqlite_autoindex_documents_1 (uid=?)" in plan and "idx_documents_scope" not in plan, \
             f"{n} uids: {plan}"
-    sql = worker._RESIDUAL_SQL.format(marks=",".join("?" * len(uids)))
+    sql = worker_embed._RESIDUAL_SQL.format(marks=",".join("?" * len(uids)))
     params = (*uids, config.MAX_RETRIES)
-    assert len(con.execute(sql, params).fetchall()) == len(uids) == worker._RESIDUAL_PART
+    assert len(con.execute(sql, params).fetchall()) == len(uids) == worker_embed._RESIDUAL_PART
     few = _instructions(con, sql, params)
     _more_waiting(con, 6_000)                       # four times as many wait
     many = _instructions(con, sql, params)

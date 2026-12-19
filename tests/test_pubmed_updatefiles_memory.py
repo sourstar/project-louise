@@ -22,6 +22,7 @@ import pytest
 from app.engines import backend, discovery
 from app.store import db
 from app.node import worker
+from app.node import worker_embed
 from tests.test_pubmed_updatefiles import _article, _collection, _container, _delete
 
 #: records a file: 960 since 2026-12-12, so that a per-RECORD leak stands
@@ -69,7 +70,7 @@ def _held_by_the_path(snapshot) -> int:
 def _drain(con, c) -> int:
     steps = 0
     while True:
-        stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
+        stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
         if stage not in ("rdf", "fts"):
             return steps
         worker._execute_step(con, c, stage, row)

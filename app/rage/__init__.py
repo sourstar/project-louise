@@ -41,7 +41,7 @@ is built once, and a second copy is a defect", `scan`):
 
 Named here and living beside the code they call until it next changes
 (wrap, do not rewrite): the feed (`worker._embed_producer`,
-`worker._embed_parallel`), the fill (`embeddings.Coalescer`,
+`worker_embed._embed_parallel`), the fill (`embeddings.Coalescer`,
 `embeddings.coalescing`, `embeddings.batch_size`), the admission
 (`run_check`, `hold.runs`).
 

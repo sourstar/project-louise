@@ -1,5 +1,5 @@
 """P4 of the EUR-Lex review (2026-11-21): the text index's look-ahead
-(`worker._fts_take_ahead`, app/node/lookahead.py `Ahead.abandon`). A take waited
+(`worker_fts._fts_take_ahead`, app/node/lookahead.py `Ahead.abandon`). A take waited
 PARSE_TIMEOUT_S whatever the link held; abandoned, the link only cancelled
 its Future: the compute went on, holding the large lane and its reservation,
 and the stage parsed the same rows AGAIN — doubled large parses, the second
@@ -20,6 +20,8 @@ from tests.test_fts_batching import _discovered
 
 from app.store import config
 from app.node import lookahead, scheduled_checks, worker
+from app.node import worker_fts
+from app.node import worker_shared
 from app.engines import parallel
 
 K = 26
@@ -31,11 +33,11 @@ def overlap(monkeypatch):
     """As on a pipeline thread of a node with a parse pool."""
     monkeypatch.setattr(parallel, "prefetch_allowed", lambda: True)
     monkeypatch.setattr(config, "FTS_OVERLAP", 1)
-    monkeypatch.setattr(worker, "fts_sizes", lambda collection: (1, 10 ** 9))
-    worker._ahead_here.on = True
+    monkeypatch.setattr(worker_shared, "fts_sizes", lambda collection: (1, 10 ** 9))
+    worker_fts._ahead_here.on = True
     yield
-    worker._ahead_here.on = False
-    worker.drop_fts_ahead()
+    worker_fts._ahead_here.on = False
+    worker_fts.drop_fts_ahead()
 
 
 def _computed(monkeypatch) -> list[str]:
@@ -189,7 +191,7 @@ def test_a_link_let_go_of_gives_the_lane_back_at_once(tmp_path, monkeypatch, iso
     assert len(_made(lane)) == 1
     assert parallel.lanes_free() == parallel.LARGE_LANES - 1, "the act holds a lane"
     t0 = time.monotonic()
-    worker.drop_fts_ahead(c)                         # let go of
+    worker_fts.drop_fts_ahead(c)                         # let go of
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and not lane.made[0].cancelled:
         time.sleep(0.02)

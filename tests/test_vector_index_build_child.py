@@ -34,7 +34,7 @@ def _killed(*a, **kw):
 
 
 def test_a_build_killed_for_memory_is_marked_and_the_worker_does_not_try_again(collection, monkeypatch):  # noqa: F811
-    from app.node import worker
+    from app.node import worker_acquire
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 4)
     monkeypatch.setattr(config, "VECTOR_INDEX_TYPE", "ivf_flat")
@@ -46,7 +46,7 @@ def test_a_build_killed_for_memory_is_marked_and_the_worker_does_not_try_again(c
             vector_index.ensure(collection)
     mark = vector_index.killed_mark(collection)
     assert json.loads(mark.read_text())["rows"] == 600
-    assert worker._vector_writes_allowed(collection), "the writers stood down for the build go on after it"
+    assert worker_acquire._vector_writes_allowed(collection), "the writers stood down for the build go on after it"
     said = []
     monkeypatch.setattr(lance_child, "create_index", lambda *a, **kw: pytest.fail("tried again"))
     for _ in range(3):

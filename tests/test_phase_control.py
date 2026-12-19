@@ -14,6 +14,7 @@ import pytest
 from app.engines import collections as collections_mod, discovery, parallel, sched
 from app.store import config, db
 from app.node import worker
+from app.node import worker_embed
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -57,7 +58,7 @@ def test_the_archive_yields_when_the_encoder_would_run_dry(tmp_path, isolated_co
     con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=0")
     _rows(con, 50, rdf_done=1)                      # fts has plenty to do
     con.commit()
-    assert worker._archive_yields(con, c) is True   # embed queue is empty
+    assert worker_embed._archive_yields(con, c) is True   # embed queue is empty
 
 
 def test_the_archive_keeps_the_thread_when_the_encoder_is_fed(tmp_path, isolated_config):
@@ -67,7 +68,7 @@ def test_the_archive_keeps_the_thread_when_the_encoder_is_fed(tmp_path, isolated
     _rows(con, 10, rdf_done=1)                                  # fts work
     _rows(con, config.PHASE_EMBED_LOW + 5, rdf_done=1, fts_done=1)   # embed queue
     con.commit()
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_archive_is_not_yielded_to_an_empty_fts_queue(tmp_path, isolated_config):
@@ -76,14 +77,14 @@ def test_the_archive_is_not_yielded_to_an_empty_fts_queue(tmp_path, isolated_con
     c, con = _discovered(tmp_path)
     con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=1")
     con.commit()
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_rule_can_be_turned_off(tmp_path, isolated_config, monkeypatch):
     c, con = _discovered(tmp_path)
     _rows(con, 50, rdf_done=1)
     monkeypatch.setattr(config, "PHASE_EMBED_LOW", 0)
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_watermark_queries_are_bounded_and_indexed(tmp_path, isolated_config):
@@ -94,7 +95,7 @@ def test_the_watermark_queries_are_bounded_and_indexed(tmp_path, isolated_config
     c, con = _discovered(tmp_path)
     _rows(con, 200, rdf_done=1)
     con.commit()
-    for sql in (worker._FTS_BACKLOG, worker._EMBED_BACKLOG):
+    for sql in (worker_embed._FTS_BACKLOG, worker_embed._EMBED_BACKLOG):
         plan = " | ".join(r[3] for r in con.execute(
             "EXPLAIN QUERY PLAN " + sql, (config.MAX_RETRIES, 10)))
         assert "SCAN documents" not in plan, plan

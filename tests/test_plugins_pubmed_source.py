@@ -23,24 +23,25 @@ FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "pubmed-mini"
 
 
 def test_worker_stages_run_via_the_protocol_fallback(tmp_path, isolated_config):
-    """Regression for the live 30k-article failure: worker.stage_rdf and
+    """Regression for the live 30k-article failure: worker_rdf.stage_rdf and
     _load_chunks assumed gutenberg's read_metadata/read_chapters helpers.
     A protocol-only plugin (pubmed) must flow through fetch→parse from a
     manifest row — including the record index round-tripping through the
     persisted locator."""
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_rdf
     collection = _collection(tmp_path)
     con = db.connect(collection)
     discovery.sync_collection(con, collection)
 
     row = con.execute("SELECT * FROM documents WHERE uid='pubmed:30000006'").fetchone()
     assert row is not None and "::" in row["path"], "locator must carry the record index"
-    worker.stage_rdf(con, row, collection)
+    worker_rdf.stage_rdf(con, row, collection)
     refreshed = con.execute(
         "SELECT * FROM documents WHERE uid='pubmed:30000006'").fetchone()
     assert refreshed["rdf_done"] == 1 and refreshed["title"]
 
-    chunks = worker._load_chunks(refreshed, collection)
+    chunks = worker_embed._load_chunks(refreshed, collection)
     assert chunks and chunks[0]["text"]
     assert chunks[0]["id"].startswith("pubmed:30000006:")
 

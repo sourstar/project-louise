@@ -14,6 +14,9 @@ from pathlib import Path
 from app.engines import collections as collections_mod, discovery
 from app.store import config, db
 from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_embed
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -37,10 +40,10 @@ def _discovered(tmp_path, name):
 def test_next_embed_never_selects_rdf_or_fts(tmp_path):
     c, con = _discovered(tmp_path, "alpha")
     scope = db.get_scope(con)          # default embed_mode=lazy, empty queue
-    assert worker._next_embed(con, scope) == (None, None), \
+    assert worker_embed._next_embed(con, scope) == (None, None), \
         "rdf/fts-pending documents must be invisible to the embed selector"
     # and the pipeline selector sees exactly that pending rdf work
-    stage, row = worker._next_book(con, scope, embed_allowed=False)
+    stage, row = worker_embed._next_book(con, scope, embed_allowed=False)
     assert stage == "rdf" and row is not None
 
 
@@ -107,7 +110,7 @@ def test_two_collections_progress_concurrently(tmp_path, monkeypatch):
 def test_paused_event_holds_the_pipeline(tmp_path, monkeypatch):
     c, con = _discovered(tmp_path, "alpha")
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.05)
-    worker._paused.set()
+    worker_shared._paused.set()
     gone = threading.Event()
     thread = threading.Thread(target=worker._pipeline_worker, args=(c, gone))
     thread.start()
@@ -116,7 +119,7 @@ def test_paused_event_holds_the_pipeline(tmp_path, monkeypatch):
         assert con.execute(
             "SELECT COALESCE(SUM(rdf_done),0) FROM documents").fetchone()[0] == 0, \
             "a paused worker's pipeline threads must not process documents"
-        worker._paused.clear()
+        worker_shared._paused.clear()
         deadline = time.time() + 30
         while time.time() < deadline:
             if con.execute("SELECT SUM(fts_done) FROM documents").fetchone()[0] == 3:
@@ -124,7 +127,7 @@ def test_paused_event_holds_the_pipeline(tmp_path, monkeypatch):
             time.sleep(0.1)
         assert con.execute("SELECT SUM(fts_done) FROM documents").fetchone()[0] == 3
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()
         gone.set()
         thread.join(timeout=10)
 
@@ -138,7 +141,7 @@ def test_startup_discovery_runs_on_the_pipeline_thread(tmp_path, monkeypatch):
     c = _collection(tmp_path, "alpha", corpus)
     con = db.connect(c)                      # schema only — NOT discovered
 
-    worker._request_discovery("alpha", "startup")
+    worker_acquire._request_discovery("alpha", "startup")
     gone = threading.Event()
     thread = threading.Thread(target=worker._pipeline_worker, args=(c, gone))
     thread.start()
@@ -150,19 +153,19 @@ def test_startup_discovery_runs_on_the_pipeline_thread(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert n == 3, "the thread must run its own collection's startup scan"
-        assert worker._take_discovery_request("alpha") is None, "request consumed"
+        assert worker_acquire._take_discovery_request("alpha") is None, "request consumed"
     finally:
         gone.set()
         thread.join(timeout=10)
 
 
 def test_discovery_requests_keep_the_first_reason(tmp_path):
-    worker._take_discovery_request("x")      # clear
-    worker._request_discovery("x", "startup")
-    worker._request_discovery("x", "interval")
+    worker_acquire._take_discovery_request("x")      # clear
+    worker_acquire._request_discovery("x", "startup")
+    worker_acquire._request_discovery("x", "interval")
     # (reason, acquire) — see _request_discovery
-    assert worker._take_discovery_request("x") == ("startup", True)
-    assert worker._take_discovery_request("x") is None
+    assert worker_acquire._take_discovery_request("x") == ("startup", True)
+    assert worker_acquire._take_discovery_request("x") is None
 
 
 def test_removed_collection_drops_its_pending_scan(isolated_config, config_dir,
@@ -171,7 +174,7 @@ def test_removed_collection_drops_its_pending_scan(isolated_config, config_dir,
     its connection is closed and its data is no longer the worker's."""
     from app.engines import collections as collections_mod, spaces
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
-    monkeypatch.setattr(worker, "_discover", lambda con, c, reason: None)
+    monkeypatch.setattr(worker_acquire, "_discover", lambda con, c, reason: None)
     from tests.conftest import codex_collection
     d = config_dir / "collections"
     for name in ("keep", "drop"):
@@ -179,11 +182,11 @@ def test_removed_collection_drops_its_pending_scan(isolated_config, config_dir,
     start = collections_mod.load_all()
     cons = {c.name: db.connect(c) for c in start}
 
-    worker._request_discovery("drop", "interval")
+    worker_acquire._request_discovery("drop", "interval")
     (d / "drop.toml").unlink()
     worker._sync_collections(start, cons, {c.name: 0.0 for c in start}, pipeline=True)
 
-    assert worker._take_discovery_request("drop") is None, \
+    assert worker_acquire._take_discovery_request("drop") is None, \
         "a removed collection's queued scan must be discarded"
 
 

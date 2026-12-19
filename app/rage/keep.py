@@ -670,7 +670,7 @@ def _over(gaps: list[int], ms: int) -> int:
 def lines() -> list[str]:
     """One line a stream that sent anything, cumulative since start: how idle
     its model was when its requests were ready, and its keep where it has
-    one. For the worker's beat to publish (`worker._log_shares`)."""
+    one. For the worker's beat to publish (`worker_publish._log_shares`)."""
     out = []
     for s in snapshot():
         if not s["requests"] or s["level"] == FIXED_LEVEL:

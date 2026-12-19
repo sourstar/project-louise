@@ -533,8 +533,9 @@ def _index(collection, con, uid: str) -> None:
     """The worker's rdf and fts stages, for this document, now. Each stage
     opens its own `BEGIN IMMEDIATE` once its long part is done and leaves
     the commit to its caller (app/node/worker.py) — this is that caller."""
-    from app.node import worker
-    for stage in (worker.stage_rdf, worker.stage_fts):
+    from app.node import worker_fts
+    from app.node import worker_rdf
+    for stage in (worker_rdf.stage_rdf, worker_fts.stage_fts):
         row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
         try:
             stage(con, row, collection)

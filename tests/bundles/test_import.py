@@ -214,7 +214,7 @@ def test_a_rejected_bundle_writes_no_vectors(bundle, con, collection):
 
 def test_a_rejected_bundle_never_touches_documents_error(bundle, con, collection):
     """One malicious bundle must not remove a document from the rdf/fts stages
-    too — worker._next_book filters `error IS NULL` for those as well."""
+    too — worker_embed._next_book filters `error IS NULL` for those as well."""
     path, _, rows = bundle
     _tamper(path / exp.SIGNATURE_NAME, offset=10)
     _import(con, collection, path, rows)

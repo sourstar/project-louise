@@ -112,14 +112,14 @@ def test_a_wait_is_bounded_then_the_caller_loads_itself(monkeypatch):
 
 
 def test_the_stats_line_says_how_many_misses_joined_a_load():
-    from app.node import worker
+    from app.node import worker_publish
     c = GroupCache(1 << 20)
     r = c.reader("records frames")
     def load():
         time.sleep(0.2)
         return "x", 1
     _together(lambda i: r.get_or_load("f", load), n=5)
-    line = worker.read_cache_line(c.stats())
+    line = worker_publish.read_cache_line(c.stats())
     assert "records frames: 0.0 MiB in 1 units, 0 hits / 5 misses since start (4 of them joined a load in flight)" \
         in line
 

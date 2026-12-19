@@ -174,6 +174,7 @@ def test_the_worker_route_retires_the_threads_then_forgets(node, monkeypatch):  
 
 def test_retire_collection_stops_the_collections_threads_and_waits(monkeypatch):
     from app.node import worker
+    from app.node import worker_acquire
     gone, stopped = threading.Event(), threading.Event()
 
     def run():
@@ -185,7 +186,7 @@ def test_retire_collection_stops_the_collections_threads_and_waits(monkeypatch):
     monkeypatch.setitem(worker._pipeline_threads, "zed", (t, gone))
     worker.retire_collection("zed", timeout=5)
     assert stopped.is_set() and not t.is_alive()
-    assert "zed" not in worker._pipeline_threads and "zed" not in worker._gone
+    assert "zed" not in worker._pipeline_threads and "zed" not in worker_acquire._gone
 
 
 # ---- the command ----------------------------------------------------------------

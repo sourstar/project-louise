@@ -22,7 +22,7 @@ from app.hold import build_check as bc
 from app.engines import collections as collections_mod
 from app.store import db
 from app.surfaces import louise
-from app.node import worker
+from app.node import worker_acquire
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def built(isolated_config):
     """The test collection, scanned: three documents in its manifest."""
     c = collections_mod.by_name("gutenberg")
     con = db.connect(c)
-    worker._scan_only(con, c, "startup")
+    worker_acquire._scan_only(con, c, "startup")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] >= 3
     return c, con
 

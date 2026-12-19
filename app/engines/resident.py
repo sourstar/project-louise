@@ -10,8 +10,8 @@ searched — and its document encoder only where it embeds.
 WHY. Two things took the question path's models off the card, and each cost
 the first question after a pause its load: LocalAI's idle watchdog (5 min)
 unloaded the chat model (~6 s), and the worker unloaded the embedders of the
-collections that do not embed everything (`worker._release_embedder`,
-2026-10-14; `worker._sweep_unheld_embedders`' IDLE_BEATS), so the first
+collections that do not embed everything (`worker_publish._release_embedder`,
+2026-10-14; `worker_publish._sweep_unheld_embedders`' IDLE_BEATS), so the first
 search in gutenberg or wikipedia paid its query encoder's load. Those rules
 held because the card did not fit everything; measured by the node
 (München, 2026-11-07, live engine), with every model resident the B70 holds
@@ -667,7 +667,7 @@ def _speech_warm(server: str, model: str, kind: str, role: str) -> Callable[[], 
 
 
 def forget(collection: str) -> list[str]:
-    """`collection` was switched to `off` (`worker._release_embedder`): its
+    """`collection` was switched to `off` (`worker_publish._release_embedder`): its
     DOCUMENT encoder leaves the set now, not at the next beat, so a load
     behind the last beat does not make it — every model of the set only
     encoder roles want. Its query encoder stays: an `off` collection is

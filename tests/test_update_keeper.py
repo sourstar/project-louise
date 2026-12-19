@@ -12,7 +12,8 @@ import pytest
 
 from app.engines import collections as collections_mod
 from app.store import node_state
-from app.node import worker
+from app.node import worker_maintain
+from app.node import worker_shared
 from app.hold import update
 
 
@@ -36,7 +37,7 @@ def keeper(isolated_config, data_dir, monkeypatch):
 
 
 def beat(k):
-    return worker._update_beat(k.rechecked, run_child=k.child)
+    return worker_maintain._update_beat(k.rechecked, run_child=k.child)
 
 
 def test_nothing_runs_outside_the_night(keeper, monkeypatch):
@@ -54,7 +55,7 @@ def test_a_step_that_needs_the_writers_runs_paused_and_the_pause_is_given_back(k
     keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
     beat(keeper)
     (name, pause), = keeper.ran
-    assert name == "wikipedia" and worker.UPDATE_PAUSE_BY in pause["by"]
+    assert name == "wikipedia" and worker_maintain.UPDATE_PAUSE_BY in pause["by"]
     assert node_state.pause_of("wikipedia") is None, "given back once the pass ends"
 
 
@@ -80,7 +81,7 @@ def test_an_operators_pause_taken_while_the_pass_runs_is_kept_when_it_ends(keepe
 
 
 def test_a_pause_a_stopped_worker_left_is_given_back(keeper):
-    node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
+    node_state.set_paused("wikipedia", True, by=worker_maintain.UPDATE_PAUSE_BY)
     keeper.plan["wikipedia"] = update.Next(None, "waits for a human")
     beat(keeper)
     assert node_state.pause_of("wikipedia") is None and keeper.ran == []
@@ -106,7 +107,7 @@ def test_by_day_a_pause_the_keeper_left_is_given_back_while_no_pass_runs(keeper,
     until the next night."""
     from app.hold import lock as lock_mod
     monkeypatch.setattr(update, "window_open", lambda now=None: (False, "profile day"))
-    node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
+    node_state.set_paused("wikipedia", True, by=worker_maintain.UPDATE_PAUSE_BY)
     node_state.set_paused("wikidata", True, by="louise node pause (the operator)")
     root = data_dir / "collections"
     monkeypatch.setattr(collections_mod, "louise_root", lambda: data_dir)
@@ -182,8 +183,8 @@ def test_the_child_is_in_the_workers_budget_for_its_whole_life_and_its_peak_kept
     from app.engines import parallel
     root = _marker()
     keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
-    monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)
-    monkeypatch.setattr(worker, "CHILD_SAMPLE_S", 0.0)
+    monkeypatch.setattr(worker_maintain, "CHILD_STEP_READ_S", 0.0)
+    monkeypatch.setattr(worker_maintain, "CHILD_SAMPLE_S", 0.0)
     monkeypatch.setattr(parallel, "tree_procs", lambda pid: [(pid, "louise", 3 * 2 ** 30)])
     before = parallel.reserved()
     seen = []
@@ -200,7 +201,7 @@ def test_the_child_is_in_the_workers_budget_for_its_whole_life_and_its_peak_kept
     assert update.update_state.read(root, "wikipedia")["child_peaks"] == {"snapshot": 3 * 2 ** 30}
     assert update.child_expected(root, "wikipedia") == 3 * 2 ** 30
     # the child's memory record, as supervise-pass.sh keeps an operator pass's
-    lines = (root / "wikipedia" / "state" / worker.CHILD_MEM_LOG).read_text().splitlines()
+    lines = (root / "wikipedia" / "state" / worker_maintain.CHILD_MEM_LOG).read_text().splitlines()
     assert lines[0].startswith("== ") and "8.0 GiB reserved" in lines[0]
     assert "child 3.00G: louise" in lines[1] and lines[1].endswith("step: snapshot")
 
@@ -212,7 +213,7 @@ def test_a_step_that_states_its_peak_is_reserved_at_it(keeper, monkeypatch):
     from app.engines import parallel
     root = _marker()
     keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
-    monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)
+    monkeypatch.setattr(worker_maintain, "CHILD_STEP_READ_S", 0.0)
     monkeypatch.setattr(parallel, "tree_procs", lambda pid: [(pid, "louise", 2 ** 30)])
     before = parallel.reserved()
     seen = []
@@ -263,7 +264,7 @@ def test_a_frozen_collection_is_not_updated_and_says_so_once(keeper, capsys):
 
 def test_a_pause_a_stopped_worker_left_on_a_frozen_collection_is_given_back(keeper):
     keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
-    node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
+    node_state.set_paused("wikipedia", True, by=worker_maintain.UPDATE_PAUSE_BY)
     node_state.set_frozen("wikipedia", True, by="the test")
     assert beat(keeper) == [] and keeper.ran == []
     assert node_state.pause_of("wikipedia") is None, "frozen is run on the version it holds, not paused"
@@ -283,13 +284,13 @@ def test_a_switch_thrown_while_the_pass_runs_ends_it_at_its_unit(keeper, capsys,
         elif switch == "pause":
             node_state.set_paused(name, True, by="the operator")
         else:
-            worker._acquire_off_event(name).set()
+            worker_shared._acquire_off_event(name).set()
         seen.extend([stop(), stop()])
         return 130, {"says": "stopped at its unit"}
     try:
-        worker._update_beat(keeper.rechecked, run_child=child)
+        worker_maintain._update_beat(keeper.rechecked, run_child=child)
     finally:
-        worker._acquire_off_event("wikipedia").clear()
+        worker_shared._acquire_off_event("wikipedia").clear()
     assert seen == [False, True, True]
     said = [ln for ln in capsys.readouterr().out.splitlines() if "while its update pass runs" in ln]
     assert len(said) == 1 and says in said[0], "said once, with what ended it"
@@ -302,8 +303,8 @@ def test_the_keepers_own_pause_ends_nothing(keeper):
     seen: list[bool] = []
 
     def child(name, *, stop, grace_s, **kw):
-        assert worker.UPDATE_PAUSE_BY in node_state.pause_of(name)["by"]
+        assert worker_maintain.UPDATE_PAUSE_BY in node_state.pause_of(name)["by"]
         seen.append(stop())
         return 0, {"says": "exit 0"}
-    worker._update_beat(keeper.rechecked, run_child=child)
+    worker_maintain._update_beat(keeper.rechecked, run_child=child)
     assert seen == [False]

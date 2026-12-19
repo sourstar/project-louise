@@ -13,7 +13,8 @@ import httpx
 import pytest
 
 from app.store import config
-from app.node import worker
+from app.node import worker_publish
+from app.node import worker_deferrals
 from app.rage import dispatch
 from app.rage.dispatch import Level
 
@@ -146,7 +147,7 @@ def test_standing_aside_is_bounded_and_a_deferral_and_wakes_on_stop(monkeypatch)
     with pytest.raises(dispatch.GateTimeout, match="stood aside for a person's query") as err:
         with g.admit(Level.CORPUS, "normattiva", timeout=0.2):
             pass
-    assert worker.transient_failure(err.value), "a deferral: nothing is written on the document"
+    assert worker_deferrals.transient_failure(err.value), "a deferral: nothing is written on the document"
     got = []
 
     def corpus():
@@ -214,7 +215,7 @@ def test_the_stats_beat_publishes_the_stand_aside_naming_each_collection(
     with dispatch.gate("http://gpu-enc", 1).admit(Level.CORPUS, "wikidata", timeout=5):
         pass
     con = db.connect()
-    worker._log_shares(con)
+    worker_publish._log_shares(con)
     lines = [r[0] for r in con.execute(
         "SELECT message FROM events WHERE stage='sched' AND message LIKE 'stood aside%'")]
     assert len(lines) == 1, lines
@@ -251,7 +252,7 @@ def _held(g):
 def test_a_wait_is_bounded_and_is_a_deferral_not_an_error():
     """CLAUDE.md: a pipeline thread never waits without a bound. The bound
     is the request's own timeout, and running out of it is the endpoint
-    being busy — worker.transient_failure says so, so no error is ever
+    being busy — worker_deferrals.transient_failure says so, so no error is ever
     written onto the document."""
     g = dispatch.gate("http://gpu-enc", 1)
     release = _held(g)
@@ -262,7 +263,7 @@ def test_a_wait_is_bounded_and_is_a_deferral_not_an_error():
     finally:
         release.set()
     assert isinstance(err.value, httpx.ConnectTimeout)
-    assert worker.transient_failure(err.value)
+    assert worker_deferrals.transient_failure(err.value)
     assert g.snapshot()["waiting"] == 0, "a waiter that gave up leaves the queue"
 
 

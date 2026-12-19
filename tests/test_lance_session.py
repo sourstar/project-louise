@@ -23,7 +23,7 @@ lancedb = pytest.importorskip("lancedb")
 from app.engines import collections as collections_mod
 from app.store import config, vector_parts
 from app.engines import embeddings
-from app.node import worker
+from app.node import worker_publish
 
 DIM = 16
 
@@ -232,6 +232,6 @@ def test_the_caches_stay_within_their_budget_whatever_the_commits(tmp_path, fres
 
 def test_the_worker_reports_what_the_caches_hold():
     """Published by the reporter (`_log_shares`), never the working thread."""
-    assert worker.lance_cache_line(None) is None
-    line = worker.lance_cache_line({"bytes": 3 << 20, "items": 41, "budget": 1280 << 20})
+    assert worker_publish.lance_cache_line(None) is None
+    line = worker_publish.lance_cache_line({"bytes": 3 << 20, "items": 41, "budget": 1280 << 20})
     assert line == "vector store caches (this process) — 3.0 of 1280 MiB, 41 items"

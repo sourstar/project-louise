@@ -27,7 +27,7 @@ import pytest
 from app.engines import collections as collections_mod, model_evict, run_check
 from app.hold import copy_state
 from app.store import db
-from app.node import worker
+from app.node import worker_publish
 from app.hold import runs as hold_runs
 from app.verify import backend_gate
 from tests.test_model_load import REAL_FETCH  # taken before conftest's stand-in replaces it
@@ -75,7 +75,7 @@ def test_a_run_a_question_heard_first_is_gated_by_the_worker_with_nothing_to_emb
     with monkeypatch.context() as m:
         m.setattr(run_check, "_shared", lambda: {})
         assert copy_state.of(collection).test("gate").status == copy_state.PASSED
-        worker._settle_the_run(con, collection)
+        worker_publish._settle_the_run(con, collection)
         assert endpoint.texts == gate_cost and [b["run"] for b in statements_kept(root)] == [R1]
 
     # NOW: its next round, with nothing to embed (a copy's state is kept
@@ -85,7 +85,7 @@ def test_a_run_a_question_heard_first_is_gated_by_the_worker_with_nothing_to_emb
     assert run_check.answering(collection)["document"] == R2, "told by the other process, and later than its own"
     gate = copy_state.of(collection).test("gate")
     assert gate.status == copy_state.OPEN and "which this peer has not tested" in gate.detail
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert sorted(b["run"] for b in statements_kept(root)) == sorted([R1, R2]), "gated at once, by itself"
     assert endpoint.texts >= gate_cost + 512
     copy_state._states.clear()
@@ -94,7 +94,7 @@ def test_a_run_a_question_heard_first_is_gated_by_the_worker_with_nothing_to_emb
     assert any(f"run {R2[:23]}… is new to this peer; running the gate against it" in e for e in events), events[-4:]
     # and the round after costs nothing: the verdict is about the run that answers
     cost = endpoint.texts
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert backend_gate.embed_allowed(con, collection) is True and endpoint.texts == cost
 
 
@@ -113,12 +113,12 @@ def test_a_query_run_only_a_question_hears_is_gated_too(node, endpoint):
     assert run_check._answering[((QUERY_URL, "medcpt-query"), "query")] == R1, "this process heard nothing new"
     copy_state._states.clear()
     assert copy_state.of(collection).test("gate").status == copy_state.OPEN
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert sorted(b["run"] for b in statements_kept(root, "query")) == sorted([R1, R2])
     assert [b["run"] for b in statements_kept(root)] == [R1], "the document side was not gated again"
     assert endpoint.texts > cost
     cost = endpoint.texts
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert backend_gate.embed_allowed(con, collection) is True and endpoint.texts == cost
 
 
@@ -338,7 +338,7 @@ def test_a_query_look_that_failed_is_looked_at_again_after_its_bound_not_at_ever
     kept = run_check._verdicts[run_check._where(collection)][5]
     assert kept[0] == run_check.QUERY_UNSETTLED and looks == [1]
     for _ in range(10):                                   # ten idle rounds, ten document steps
-        worker._settle_the_run(con, collection)
+        worker_publish._settle_the_run(con, collection)
         assert backend_gate.embed_allowed(con, collection) is True
     assert looks == [1], "not looked at again within its bound"
     assert not run_check.verdict_outdated(collection)
@@ -355,7 +355,7 @@ def test_a_query_look_that_failed_is_looked_at_again_after_its_bound_not_at_ever
     run_check._verdicts[w] = (*v[:5], (run_check.QUERY_UNSETTLED, v[5][1] - run_check.FAIL_TTL_S - 1, v[5][2]))
     assert run_check.verdict_outdated(collection)
     monkeypatch.setattr(run_check, "answering_run", real)
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert run_check._verdicts[w][5] == R2 and not run_check.verdict_outdated(collection)
 
 
@@ -508,7 +508,7 @@ def test_an_idle_worker_rechecks_a_tested_run_heard_again(node, endpoint):
     assert run_check.verdict_outdated(collection), "but the verdict is about R1"
     body = next(b for b in statements_kept(root) if b["run"] == R2)
     assert not run_check.rechecked(codex, "document", R2, body)
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert run_check.rechecked(codex, "document", R2, body), "re-checked by the idle round itself"
     assert not run_check.verdict_outdated(collection)
 
@@ -548,7 +548,7 @@ def test_a_look_that_took_its_whole_timeout_is_fresh_from_when_it_ended(node, en
     assert backend_gate.embed_allowed(con, collection) is False
     for _ in range(3):
         assert backend_gate.embed_allowed(con, collection) is False
-        worker._settle_the_run(con, collection)
+        worker_publish._settle_the_run(con, collection)
     assert looks == ["d", "q"], "looked at once, not at every step"
     clock[0] += run_check.FAIL_TTL_S + 1
     backend_gate.embed_allowed(con, collection)
@@ -596,15 +596,15 @@ def test_a_document_run_heard_since_a_failed_look_is_looked_at_once(node, endpoi
     run_check._verdicts.clear()
     assert backend_gate.embed_allowed(con, collection) is False
     assert run_check._verdicts[run_check._where(collection)][3] == R1, "the run heard before it"
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert looks == [1] and not run_check.verdict_outdated(collection), "the same run: within its bound"
     time.sleep(0.01)
     _as_another_process(lambda: run_check.heard(_recipe(collection), {R2}))
     assert run_check.verdict_outdated(collection), "another run heard since: looked at now"
-    worker._settle_the_run(con, collection)
+    worker_publish._settle_the_run(con, collection)
     assert looks == [1, 1]
     for _ in range(3):
-        worker._settle_the_run(con, collection)
+        worker_publish._settle_the_run(con, collection)
         backend_gate.embed_allowed(con, collection)
     assert looks == [1, 1], "and no loop: that look failed holding R2, heard before it"
 
@@ -844,10 +844,10 @@ def test_a_settled_collection_is_looked_at_again_on_the_search_beat_when_its_ver
     root, collection, codex = node
     con = db.connect(collection)
     assert backend_gate.embed_allowed(con, collection) is True
-    assert not worker._settle_wanted(collection), "settled and current: nothing to look at"
+    assert not worker_publish._settle_wanted(collection), "settled and current: nothing to look at"
     time.sleep(0.01)
     _as_another_process(lambda: run_check.heard(_recipe(collection), {R2}))
-    assert worker._settle_wanted(collection), "a run heard since: looked at on the beat"
+    assert worker_publish._settle_wanted(collection), "a run heard since: looked at on the beat"
 
 
 # ---- the ninth read (2026-11-26) -------------------------------------------------------

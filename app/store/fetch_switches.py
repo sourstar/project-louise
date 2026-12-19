@@ -14,7 +14,7 @@ is the collection's file's (`acquire_enabled`, which the caller holds and
 passes as `origin_on`), and two are events only the running process has (its
 stop, a collection's retirement). `held` answers for the first four. The
 worker turns ALL SIX into the events a fetch in flight polls, from the same
-row (`worker._fetch_stop`) — it reads the store once a round and a fetch's
+row (`worker_acquire._fetch_stop`) — it reads the store once a round and a fetch's
 stop is asked thousands of times a second.
 
 `node_state.FETCH` is named here and nowhere else in app/ but where the

@@ -13,6 +13,7 @@ import pytest
 from tests.test_worker_memory_deferral import DEFER, _patch, _setup
 
 from app.node import stage_progress as sp, worker
+from app.node import worker_embed
 
 M = 60.0
 
@@ -128,7 +129,7 @@ def test_the_watcher_looks_until_it_is_stopped_and_never_raises(monkeypatch):
 #
 # With the producers on, every document is embedded inside ONE call that
 # selects, embeds and commits for as long as it may go on
-# (`worker._embed_parallel`). Only `_execute_step` was noted: rdf and fts. An
+# (`worker_embed._embed_parallel`). Only `_execute_step` was noted: rdf and fts. An
 # embed stage that stood for hours was said by nobody.
 
 def _stream(collection, stage, *, at):
@@ -217,14 +218,14 @@ def test_the_workers_embed_stream_is_noted_with_its_commits(collection, monkeypa
     monkeypatch.setattr(sp, "committed", lambda *key, **kw: (notes.append(
         (key, sp._flows[key]["in_step"][0])), real(*key, **kw))[1])
     recipe = collections_mod.recipe_for(collection)
-    assert worker._execute_stream(con, collection, recipe) is True
+    assert worker_embed._execute_stream(con, collection, recipe) is True
     assert notes and set(notes) == {((collection.name, "embed"), "fake:1")}, \
         "each batch committed is noted, inside the step that began on the first candidate"
     flow = sp._flows[(collection.name, "embed")]
     assert flow["in_step"] is None and flow["tries"] == 0 and flow["idle_since"] is None
     # nothing left: a call that selects nothing is neither a try nor progress
     before = dict(flow)
-    assert worker._execute_stream(con, collection, recipe) is False
+    assert worker_embed._execute_stream(con, collection, recipe) is False
     assert sp._flows[(collection.name, "embed")] == before
 
 
@@ -235,7 +236,7 @@ def test_the_workers_embed_stream_that_defers_everything_is_a_try(collection, mo
         import httpx
         raise httpx.ConnectError("connection refused")
     monkeypatch.setattr(embeddings, "_embed_texts", down)
-    assert worker._execute_stream(con, collection, collections_mod.recipe_for(collection)) is False
+    assert worker_embed._execute_stream(con, collection, collections_mod.recipe_for(collection)) is False
     flow = sp._flows[(collection.name, "embed")]
     assert flow["tries"] == 1 and flow["last_uid"] and flow["idle_since"] is not None
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0

@@ -7,7 +7,8 @@ import pytest
 
 from app.engines import collections as collections_mod
 from app.store import config, db, disk_guard
-from app.node import health, worker
+from app.node import health
+from app.node import worker_acquire
 
 GIB = 2 ** 30
 Usage = namedtuple("Usage", "total used free")
@@ -53,15 +54,15 @@ def test_below_the_floor_every_vector_writer_defers_and_it_is_said_once(collecti
     _disk(monkeypatch, free_gib=20)
     con = db.connect(collection)
     try:
-        assert worker._vector_writes_allowed(collection, con) is False
-        assert worker._vector_writes_allowed(collection, con) is False
+        assert worker_acquire._vector_writes_allowed(collection, con) is False
+        assert worker_acquire._vector_writes_allowed(collection, con) is False
         events = con.execute("SELECT level, stage, message FROM events WHERE stage='disk'").fetchall()
     finally:
         con.close()
     assert len(events) == 1, "said, and not every round"
     assert events[0]["level"] == "warn" and "20.0 GiB free" in events[0]["message"]
     _disk(monkeypatch, free_gib=900)
-    assert worker._vector_writes_allowed(collection) is True
+    assert worker_acquire._vector_writes_allowed(collection) is True
 
 
 def test_a_gauge_that_cannot_be_read_never_stops_the_work(collection, monkeypatch):
@@ -69,7 +70,7 @@ def test_a_gauge_that_cannot_be_read_never_stops_the_work(collection, monkeypatc
         raise OSError("no such device")
     monkeypatch.setattr(disk_guard.shutil, "disk_usage", broken)
     assert disk_guard.vectors_short(collection) is None
-    assert worker._vector_writes_allowed(collection) is True
+    assert worker_acquire._vector_writes_allowed(collection) is True
 
 
 def test_a_bundle_import_waits_and_nothing_is_held_against_it(collection, monkeypatch, tmp_path):

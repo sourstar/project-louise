@@ -1368,9 +1368,9 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
 def _gate_deferral(exc: BaseException) -> bool:
     """Is this failure the endpoint's state (03 §3.1's "could not run"),
     rather than a fault of the gate's own code? The worker's own reading
-    (`worker.transient_failure`), plus any HTTP failure and a bounded wait
+    (`worker_deferrals.transient_failure`), plus any HTTP failure and a bounded wait
     that ran out, wherever in the cause chain."""
-    from ..node import worker
+    from app.node import worker_deferrals
     from ..vega import client as vclient
     seen: set[int] = set()
     e: BaseException | None = exc
@@ -1379,7 +1379,7 @@ def _gate_deferral(exc: BaseException) -> bool:
         if isinstance(e, (httpx.HTTPError, TimeoutError, ConnectionError, vclient.Deferral)):
             return True
         e = e.__cause__ or e.__context__
-    return worker.transient_failure(exc)
+    return worker_deferrals.transient_failure(exc)
 
 
 def gate_answers_live(one: runs_mod.Answers) -> runs_mod.Answers:
@@ -2162,7 +2162,7 @@ def _flights(collection) -> list[str]:
 #: (endpoint, model) -> the times its engine was seen, in this process, to
 #: discard a context that did not reproduce its canary: by the request that
 #: was refused (embeddings._endpoint_error) and, for every other caller's, by
-#: the worker's beat from the engine's own count (worker._read_engine_counts).
+#: the worker's beat from the engine's own count (worker_publish._read_engine_counts).
 #: ONE DISCARD IS ONE FAILURE, WHOEVER SAW IT (`canary_failed`): the refused
 #: request counts it at once, and the engine's count, read up to thirty
 #: seconds later, CONFIRMS it instead of counting it again.
@@ -2171,7 +2171,7 @@ _canary: dict[tuple[str, str], int] = {}
 #: counted was seen, until the engine's own count has shown it
 _canary_unconfirmed: dict[tuple[str, str], list[float]] = {}
 #: how long a request's failure waits for the engine's count to show it:
-#: three readings (worker.KEEPS_READ_INTERVAL_S). Past it the count was not
+#: three readings (worker_publish.KEEPS_READ_INTERVAL_S). Past it the count was not
 #: read, or showed it first; either way nothing later is taken for it
 CANARY_CONFIRM_S = 90.0
 #: (the collection's place, role) -> `_canary`'s count when its run was last
@@ -2352,7 +2352,7 @@ def check_write(collection, recipe, answered: set) -> None:
 
     It raises `RunUnvalidated` or `RunRefused`. Both DEFER the document — it
     is untouched, keeps no error, and stays selectable — because neither is
-    the document's fault (`worker.transient_failure`). And the verdict is
+    the document's fault (`worker_deferrals.transient_failure`). And the verdict is
     forgotten, so the stage's next `embed_allowed` asks the endpoint again
     and gates the new run at once, or pauses with the reason."""
     if not applies(collection):
@@ -2521,7 +2521,7 @@ def _look(collection, stop: Callable[[], bool] | None,
             return False, str(e), run_id, False
         # ...where it is one: busy, timed out, unreachable. A wrong endpoint
         # (a 404, a model it does not serve) stays PAUSED, as the worker's own
-        # endpoint pause says it (`worker._pause_embedding`)
+        # endpoint pause says it (`worker_deferrals._pause_embedding`)
         _look_state.encoder_away = (
             isinstance(e, (embeddings.EndpointBusy, ConnectionError, TimeoutError, httpx.TransportError))
             and not isinstance(e, embeddings.EndpointMisconfigured))
@@ -2795,7 +2795,7 @@ def _query_kept(collection, kept, heard: str | None, now: float) -> bool:
 def verdict_outdated(collection) -> bool:
     """Is this process's verdict for `collection` about other runs than the
     ones last heard (any process)? The worker's idle round looks again when
-    it is (`worker._settle_the_run`): a run gated before, heard again after a
+    it is (`worker_publish._settle_the_run`): a run gated before, heard again after a
     restart, is re-checked there — not only a run never tested (the second
     review: three idle rounds left a kept statement unchecked while the
     web's vector leg waited for it)."""

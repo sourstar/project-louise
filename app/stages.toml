@@ -86,35 +86,35 @@ clear = ["joined node.worker:retire_collection _embed_producers"]
 
 [[runner]]
 name = "index-maintainer"
-runs = "node.worker:_index_maintainer"
+runs = "node.worker_maintain:_index_maintainer"
 life = "node"
 owns = "every collection's vector index and catalogue backfill, one at a time"
 writes = "the vector index and the catalogue backfill"
-clear = ["unit node.worker:_index_maintainer"]
+clear = ["unit node.worker_maintain:_index_maintainer"]
 
 [[runner]]
 name = "stats-publisher"
-runs = "node.worker:_stats_publisher"
+runs = "node.worker_publish:_stats_publisher"
 life = "node"
 owns = "telemetry and the seeding table"
 writes = "the served tree under state/share/, its .torrent files and the served record in the manifest (the seeder)"
-clear = ["writing share.seeder:_door", "follows node.worker:_stats_publisher"]
+clear = ["writing share.seeder:_door", "follows node.worker_publish:_stats_publisher"]
 
 [[runner]]
 name = "resident"
-runs = "node.worker:_resident_keeper"
+runs = "node.worker_publish:_resident_keeper"
 life = "node"
 owns = "the preload of the models Ask uses, within the card's budget"
 writes = "nothing: it reads the embed mode override through a connection of its own"
-clear = ["follows node.worker:_resident_keeper"]
+clear = ["follows node.worker_publish:_resident_keeper"]
 
 [[runner]]
 name = "publisher"
-runs = "node.worker:_publisher"
+runs = "node.worker_publish:_publisher"
 life = "node"
 owns = "a shared collection's open parts bundled and announced"
 writes = "the open parts bundled: bundle files and the manifest's ledger"
-clear = ["unit node.worker:_publisher_beat"]
+clear = ["unit node.worker_publish:_publisher_beat"]
 
 [[runner]]
 name = "shelf-mover"
@@ -130,7 +130,7 @@ runs = "hold.model_pass:Pass.run"
 life = "node"
 owns = "the derived work that asks a chat-class model, one unit at a time, between a person's questions"
 writes = "a step-sister's records of the figures read, and its manifest"
-clear = ["unit node.worker:_sync_model_pass handed"]
+clear = ["unit node.worker_models:_sync_model_pass handed"]
 
 [[runner]]
 name = "jobs"
@@ -182,7 +182,7 @@ clear = ["working share.transport:working", "follows share.transport:loop"]
 
 [[runner]]
 name = "update-keeper"
-runs = "node.worker:_update_keeper"
+runs = "node.worker_maintain:_update_keeper"
 life = "node"
 owns = "a collection's update by its cadence, in the node's night"
 writes = "the update pass, a child under the collection's lock; itself the child's memory record and the note of its end under state/, neither making the folder"
@@ -190,7 +190,7 @@ clear = ["child hold.update:run_child"]
 
 [[runner]]
 name = "claim-index"
-runs = "node.worker:_claim_index_keeper"
+runs = "node.worker_maintain:_claim_index_keeper"
 life = "node"
 owns = "the derived state of the annotations collections"
 writes = "an annotations collection's claim index (derived; inside the folder where no cache drive is named)"
@@ -206,11 +206,11 @@ clear = ["none"]
 
 [[runner]]
 name = "settle-runs"
-runs = "node.worker:_settle_runs_for_search"
+runs = "node.worker_publish:_settle_runs_for_search"
 life = "node"
 owns = "the re-check of a kept run statement before the vector leg relies on it"
 writes = "a kept run statement's re-check, into the manifest"
-clear = ["unit node.worker:_settle_runs_for_search"]
+clear = ["unit node.worker_publish:_settle_runs_for_search"]
 
 [[runner]]
 name = "card-record"
@@ -295,7 +295,7 @@ clear = ["none"]
 
 [[runner]]
 name = "scan-{collection.name}"
-runs = "node.worker:_scan_worker"
+runs = "node.worker_scan:_scan_worker"
 life = "work"
 owns = "one discovery scan: the corpus into the manifest, in batches"
 writes = "the manifest's documents, in batches"
@@ -303,7 +303,7 @@ clear = ["joined node.worker:retire_collection _scan_threads"]
 
 [[runner]]
 name = "acquire-{collection.name}"
-runs = "node.worker:_acquire_worker"
+runs = "node.worker_acquire:_acquire_worker"
 life = "work"
 owns = "one fetch of corpus bytes, within the budget"
 writes = "corpus files and their checkpoints"
@@ -311,7 +311,7 @@ clear = ["joined node.worker:retire_collection _acquire_threads"]
 
 [[runner]]
 name = "archive-{collection.name}"
-runs = "node.worker:_archive_worker"
+runs = "node.worker_acquire:_archive_worker"
 life = "work"
 owns = "one fetch of archive bytes, within the budget"
 writes = "archive files and their checkpoints"
@@ -319,19 +319,19 @@ clear = ["joined node.worker:retire_collection _archive_threads"]
 
 [[runner]]
 name = "acquire-retry-{n}"
-runs = "node.worker:_acquire_retried"
+runs = "node.worker_acquire:_acquire_retried"
 life = "work"
 owns = "one fetch asked again after a refusal"
 writes = "corpus files, as the fetch it asks again"
-clear = ["unit node.worker:_acquire_retried"]
+clear = ["unit node.worker_acquire:_acquire_retried"]
 
 [[runner]]
 name = "acquire-again-{n}"
-runs = "node.worker:_ask_again_fetch"
+runs = "node.worker_acquire:_ask_again_fetch"
 life = "work"
 owns = "one fetch of what an origin held back"
 writes = "corpus files an origin held back"
-clear = ["unit node.worker:_ask_again_fetch"]
+clear = ["unit node.worker_acquire:_ask_again_fetch"]
 
 [[runner]]
 name = "history-{rid}"
@@ -343,7 +343,7 @@ clear = ["working ask.history:serve"]
 
 [[runner]]
 name = "mode-models"
-runs = "node.worker:_mode_models"
+runs = "node.worker_models:_mode_models"
 life = "work"
 owns = "one switch of the node's mode of use: the model left unloaded, the one entered loaded"
 writes = "nothing of a collection"
@@ -385,21 +385,21 @@ progress = "noted"
 stage = "embed"
 runner = "embed-{name}"
 through = "node.worker:_producer_step"
-noted_by = "node.worker:_execute_stream"
+noted_by = "node.worker_embed:_execute_stream"
 unit = "the batch: the chunks in flight to the encoder"
 progress = "noted"
 
 [[unit]]
 stage = "bundle"
 runner = "pipeline-{name}"
-through = "node.worker:_drain_bundle_inbox"
+through = "node.worker_acquire:_drain_bundle_inbox"
 unit = "the bundle, marked applied in the same transaction as its last row"
 progress = "pass"
 
 [[unit]]
 stage = "genesis"
 runner = "pipeline-{name}"
-through = "node.worker:_drain_remote_archive"
+through = "node.worker_acquire:_drain_remote_archive"
 unit = "the archive shard's rows flushed so far; the rest resumes"
 progress = "pass"
 

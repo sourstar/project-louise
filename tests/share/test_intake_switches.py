@@ -270,20 +270,22 @@ def test_a_collection_frozen_while_its_members_are_fetched_ends_at_its_unit_and_
 
 def test_the_worker_s_intake_stop_is_the_mode_the_pause_the_retirement_and_the_freeze(monkeypatch):
     from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     name = "intake-switches"
-    for d in (worker._own_pauses, worker._gone):
+    for d in (worker_acquire._own_pauses, worker_acquire._gone):
         monkeypatch.setitem(d, name, threading.Event())
-    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
-    monkeypatch.setattr(worker, "_paused", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker_shared, "_paused", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     assert worker._intake_stop(name).is_set() is False
-    for ev in (worker._own_pause_event(name), worker._gone_event(name), worker._frozen_event(name),
-               worker._paused, worker._stop):
+    for ev in (worker_acquire._own_pause_event(name), worker_acquire._gone_event(name), worker_acquire._frozen_event(name),
+               worker_shared._paused, worker_shared._stop):
         ev.set()
         assert worker._intake_stop(name).is_set() is True
-        assert worker._intake_stop("another").is_set() is (ev in (worker._paused, worker._stop))
+        assert worker._intake_stop("another").is_set() is (ev in (worker_shared._paused, worker_shared._stop))
         ev.clear()
-    assert worker._acquire_off_event(name) not in worker._intake_stop(name)._events, \
+    assert worker_shared._acquire_off_event(name) not in worker._intake_stop(name)._events, \
         "`acquire_enabled = false` is of the ORIGIN: peers' members and bundles still arrive (07 §7.3)"
 
 
@@ -343,16 +345,18 @@ def test_a_unit_of_the_intake_is_at_work_before_its_collection_s_stop_is_asked()
 
 def test_leaving_is_the_pause_and_the_retirement_and_never_the_freeze(monkeypatch):
     from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     name = "intake-leaves"
-    for d in (worker._own_pauses, worker._gone):
+    for d in (worker_acquire._own_pauses, worker_acquire._gone):
         monkeypatch.setitem(d, name, threading.Event())
-    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
-    monkeypatch.setattr(worker, "_paused", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker_shared, "_paused", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     assert transport.left(worker._intake_stop, name) is False
     assert transport.left(None, name) is False, "without the worker's word nothing has left"
-    for ev, leaves in ((worker._own_pause_event(name), True), (worker._gone_event(name), True),
-                       (worker._frozen_event(name), False), (worker._paused, False)):
+    for ev, leaves in ((worker_acquire._own_pause_event(name), True), (worker_acquire._gone_event(name), True),
+                       (worker_acquire._frozen_event(name), False), (worker_shared._paused, False)):
         ev.set()
         assert transport.left(worker._intake_stop, name) is leaves
         assert worker._intake_stop(name).is_set() is True

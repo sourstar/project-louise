@@ -13,6 +13,7 @@ import time
 from app.engines import collections as collections_mod
 from app.store import db
 from app.node import worker
+from app.node import worker_embed
 
 
 def _seed(con, n):
@@ -30,7 +31,7 @@ def _setup(monkeypatch, n):
     scope = db.get_scope(con); scope["embed_mode"] = "all"; db.set_scope(con, scope)
     recipe = collections_mod.EmbedRecipe(url="u", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=3)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, col: [{"text": "t", "tokens": 1}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, col: [{"text": "t", "tokens": 1}])
     monkeypatch.setattr(worker.config, "EMBED_STREAM_S", 0.2)
     lock = threading.Lock()
     state = {"upserts": 0}
@@ -64,7 +65,7 @@ def test_the_stream_goes_on_across_its_deadline_while_the_producer_may(isolated_
         asked.append(1)
         return True
     t0 = time.time()
-    assert worker._embed_parallel(con, c, recipe, may_go_on=may_go_on) is True
+    assert worker_embed._embed_parallel(con, c, recipe, may_go_on=may_go_on) is True
     took = time.time() - t0
     assert _done(con) == 150, "one call embeds every candidate, across its deadline"
     assert took > 0.4 and len(asked) >= 2, f"it rolled over ({len(asked)} rollovers in {took:.2f} s)"
@@ -74,7 +75,7 @@ def test_the_stream_goes_on_across_its_deadline_while_the_producer_may(isolated_
 
 def test_the_stream_ends_at_a_rollover_the_producer_refuses(isolated_config, monkeypatch):
     c, con, recipe, state, said = _setup(monkeypatch, 150)
-    assert worker._embed_parallel(con, c, recipe, may_go_on=lambda: False) is True
+    assert worker_embed._embed_parallel(con, c, recipe, may_go_on=lambda: False) is True
     done = _done(con)
     assert 0 < done < 150, f"the deadline ended it ({done} of 150)"
     assert state["upserts"] == done, "what was in flight finished and was marked; nothing half-done"
@@ -82,5 +83,5 @@ def test_the_stream_ends_at_a_rollover_the_producer_refuses(isolated_config, mon
 
 def test_without_may_go_on_the_deadline_ends_the_call_as_before(isolated_config, monkeypatch):
     c, con, recipe, state, said = _setup(monkeypatch, 150)
-    assert worker._embed_parallel(con, c, recipe) is True
+    assert worker_embed._embed_parallel(con, c, recipe) is True
     assert 0 < _done(con) < 150

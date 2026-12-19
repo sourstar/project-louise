@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 import tools.sched_report as sr
-from app.node import worker
+from app.node import worker_shared
 
 
 def _con(delay_s: float):
@@ -26,7 +26,7 @@ def test_a_sized_window_is_judged_per_row(capsys):
 
 def test_a_window_that_misses_the_target_even_at_its_narrowest_is_slow(capsys):
     con = _con(0.15)
-    rows = worker._REINDEX_WINDOW_MIN + worker._REINDEX_WINDOW_MIN // 5     # ~0.125 ms a row
+    rows = worker_shared._REINDEX_WINDOW_MIN + worker_shared._REINDEX_WINDOW_MIN // 5     # ~0.125 ms a row
     assert not sr._check(con, "fts reindex peers", "SELECT slow()", (), sized_rows=rows)
     assert "even at" in capsys.readouterr().out
 

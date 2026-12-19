@@ -25,7 +25,11 @@ from pathlib import Path
 
 from app.engines import collections as c_mod, parallel
 from app.store import config, db
-from app.node import worker
+from app.node import worker_publish
+from app.node import worker_embed
+from app.node import worker_fts
+from app.node import worker_rdf
+from app.node import worker_shared
 from app.rage import bench as rage_bench, card_record
 from app.bundles import genesis
 
@@ -78,8 +82,8 @@ def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None,
     if sized_rows and ms > 0:
         settles = int(sized_rows * SLOW_MS / ms)
         sized = f"sized: ~{min(settles, sized_rows):,} rows a round at {SLOW_MS:.0f} ms"
-        if settles < worker._REINDEX_WINDOW_MIN:
-            bad.append(f"SLOW>{SLOW_MS:.0f}ms even at {worker._REINDEX_WINDOW_MIN:,} rows")
+        if settles < worker_shared._REINDEX_WINDOW_MIN:
+            bad.append(f"SLOW>{SLOW_MS:.0f}ms even at {worker_shared._REINDEX_WINDOW_MIN:,} rows")
     elif ms > SLOW_MS:
         bad.append(f"SLOW>{SLOW_MS:.0f}ms")
     print(f"  {'BAD ' if bad else 'ok  '}{label:36s} {timing}   {plan[:96]}")
@@ -128,26 +132,26 @@ def queries(names) -> bool:
             "AND embed_done=0 LIMIT 1").fetchone()
         top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
         checks = [
-            ("rdf selection", worker._RDF_PENDING, (config.MAX_RETRIES,)),
-            ("fts selection (fresh)", worker._FTS_FRESH, (config.MAX_RETRIES,)),
-            ("fts backlog count", worker._FTS_BACKLOG,
+            ("rdf selection", worker_shared._RDF_PENDING, (config.MAX_RETRIES,)),
+            ("fts selection (fresh)", worker_shared._FTS_FRESH, (config.MAX_RETRIES,)),
+            ("fts backlog count", worker_embed._FTS_BACKLOG,
              (config.MAX_RETRIES, config.FTS_BATCH_DOCS)),
             # the phase controller's second watermark: it runs on the same
             # hot path, so it is checked on the same terms
-            ("embed backlog count", worker._EMBED_BACKLOG,
+            ("embed backlog count", worker_embed._EMBED_BACKLOG,
              (config.MAX_RETRIES, config.PHASE_EMBED_LOW)),
-            ("rdf batch peers", worker._RDF_BATCH_PEERS, (config.MAX_RETRIES, "x", 999)),
-            ("fts batch peers (fresh)", worker._FTS_FRESH_PEERS,
+            ("rdf batch peers", worker_rdf._RDF_BATCH_PEERS, (config.MAX_RETRIES, "x", 999)),
+            ("fts batch peers (fresh)", worker_fts._FTS_FRESH_PEERS,
              (config.MAX_RETRIES, "x", 999)),
             # NOTE: timed at the STATIC default width. The width the worker
             # actually uses is adapted in ITS process (app/node/sizing.py) and is
             # invisible from here, so this row is the "before" number by
             # construction — read `--shares` for the live widths.
-            ("fts reindex window (default width)", worker._FTS_REINDEX_WINDOWED,
-             (0, min(worker._REINDEX_WINDOW, top), config.MAX_RETRIES,
+            ("fts reindex window (default width)", worker_embed._FTS_REINDEX_WINDOWED,
+             (0, min(worker_shared._REINDEX_WINDOW, top), config.MAX_RETRIES,
               config.FTS_VERSION, config.ENTITY_VERSION)),
-            ("fts reindex peers", worker._FTS_REINDEX_PEERS,
-             (0, min(worker._REINDEX_WINDOW, top), config.MAX_RETRIES,
+            ("fts reindex peers", worker_fts._FTS_REINDEX_PEERS,
+             (0, min(worker_shared._REINDEX_WINDOW, top), config.MAX_RETRIES,
               config.FTS_VERSION, config.ENTITY_VERSION, "x", 99)),
             ("archive eligible-in-range", genesis.eligible_in_range_sql(con),
              (1_000_000, 1_999_999)),
@@ -159,26 +163,26 @@ def queries(names) -> bool:
             # of 500 is not planned like one of 2). Uids no manifest holds
             # cost a lookup each, as real ones do — and the whole range of
             # documents waiting for embedding if the scope's index is chosen
-            (f"local-archive residuals ({worker._RESIDUAL_PART} uids)",
-             worker._RESIDUAL_SQL.format(marks=",".join("?" * worker._RESIDUAL_PART)),
-             (*(f"no-such-uid-{i}" for i in range(worker._RESIDUAL_PART)), config.MAX_RETRIES)),
+            (f"local-archive residuals ({worker_embed._RESIDUAL_PART} uids)",
+             worker_embed._RESIDUAL_SQL.format(marks=",".join("?" * worker_embed._RESIDUAL_PART)),
+             (*(f"no-such-uid-{i}" for i in range(worker_embed._RESIDUAL_PART)), config.MAX_RETRIES)),
         ]
         # the encoder's backfill with the archive's range held back — the
         # worker's own predicate, ONE window from the cursor's cold start
         # (-1) at the starting width: what a call pays per window
-        ranges = worker._covered_ranges(con, col)
+        ranges = worker_embed._covered_ranges(con, col)
         if ranges:
             spans_sql, span_params = genesis.in_spans_sql(ranges)
             checks.append(("embed backfill window (archive range held)",
-                           worker._BACKFILL_WINDOWED.format(covered="AND NOT " + spans_sql),
-                           (-1, worker._BACKFILL_WINDOW, config.MAX_RETRIES, *span_params, 64)))
+                           worker_embed._BACKFILL_WINDOWED.format(covered="AND NOT " + spans_sql),
+                           (-1, worker_embed._BACKFILL_WINDOW, config.MAX_RETRIES, *span_params, 64)))
         if anchor is not None:
-            checks.append(("prefetch probe (rdf)", worker._RDF_AHEAD,
+            checks.append(("prefetch probe (rdf)", worker_shared._RDF_AHEAD,
                            (anchor[0], config.MAX_RETRIES, 40_000)))
         if fts_anchor is not None:
-            checks.append(("prefetch probe (fts)", worker._FTS_AHEAD,
+            checks.append(("prefetch probe (fts)", worker_shared._FTS_AHEAD,
                            (fts_anchor[0], config.MAX_RETRIES, 40_000)))
-        reindex_rows = min(worker._REINDEX_WINDOW, top)
+        reindex_rows = min(worker_shared._REINDEX_WINDOW, top)
         for label, sql, params in checks:
             sized = reindex_rows if label.startswith("fts reindex ") else None
             ok = _check(con, label, sql, params, sized_rows=sized) and ok
@@ -317,7 +321,7 @@ def shares(names, limit: int = 12) -> None:
             break            # node-wide state: one collection's log has it all
     if not seen:
         print("  nothing logged yet — the worker publishes every "
-              f"{worker.SHARES_LOG_INTERVAL_S:.0f}s once a rotation has run,"
+              f"{worker_publish.SHARES_LOG_INTERVAL_S:.0f}s once a rotation has run,"
               "\n  and only for resources that had turns. SCHED_FAIR_SHARE=0"
               " disables the rotation entirely.")
 

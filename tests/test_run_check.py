@@ -27,6 +27,9 @@ import pytest
 from app.engines import model_load, collections as collections_mod, embeddings, run_check
 from app.store import config, db
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.hold import collection as col, embedder as emb, runs as hold_runs
 from app.hold.codex import canonical_json, digest
 from app.verify import backend_gate
@@ -221,7 +224,7 @@ def test_the_worker_defers_the_document_and_marks_nothing(node, endpoint, monkey
     root, collection, codex = node
     con = db.connect(collection)
     row = _doc(con)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: chunks(3))
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: chunks(3))
 
     assert worker._execute_step(con, collection, "embed", row) is False, \
         "a deferral is not work"
@@ -238,7 +241,7 @@ def test_the_worker_defers_the_document_and_marks_nothing(node, endpoint, monkey
     emb.GateDeferred("unreachable"),
 ])
 def test_the_runs_state_is_never_the_documents_fault(exc):
-    assert worker.transient_failure(exc) is True
+    assert worker_deferrals.transient_failure(exc) is True
 
 
 # ---- the gate: at once, and once ---------------------------------------------------
@@ -1351,14 +1354,14 @@ def test_a_context_that_fails_its_canary_sends_the_run_back_to_the_gate(node, en
     endpoint.canary_fail = 1
     with pytest.raises(embeddings.EndpointCanaryFailed) as e:
         embeddings.upsert_book(8, "en", chunks(3, book=8), collection)
-    assert isinstance(e.value, embeddings.EndpointBusy) and worker.transient_failure(e.value), \
+    assert isinstance(e.value, embeddings.EndpointBusy) and worker_deferrals.transient_failure(e.value), \
         "for the request: a deferral, no document at fault"
     assert "is gated again before anything more is written" in str(e.value)
 
     # the endpoint answers again — and still nothing is written under the old statement
     with pytest.raises(hold_runs.RunUnvalidated, match="did not reproduce its canary"):
         embeddings.upsert_book(8, "en", chunks(3, book=8), collection)
-    assert stored(collection) == 3 and worker.transient_failure(hold_runs.RunUnvalidated("x", R1))
+    assert stored(collection) == 3 and worker_deferrals.transient_failure(hold_runs.RunUnvalidated("x", R1))
 
     posts = endpoint.posts
     assert backend_gate.embed_allowed(con, collection) is True, "gated from scratch, and it passed"
@@ -1472,8 +1475,8 @@ def test_the_beat_sends_back_the_run_of_a_failure_nobody_here_was_refused(node, 
     monkeypatch.setattr(run_check, "engine_counts", lambda: {who: dict(count)})
 
     def beat():
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
     beat()
     assert run_check._suspect(collection) is False
     count.update(calls=41, told=41, failed=1, canary_failed=1)
@@ -1527,7 +1530,7 @@ def test_a_failure_the_engines_count_never_shows_stops_waiting_and_takes_nothing
 
 
 def test_the_requests_refusal_and_the_beats_reading_write_the_runs_history_once(node, endpoint, monkeypatch):
-    from app.node import worker
+    from app.node import worker_publish
     from app.rage import keep as rage_keep
     root, collection, codex = node
     con = db.connect(collection)
@@ -1539,8 +1542,8 @@ def test_the_requests_refusal_and_the_beats_reading_write_the_runs_history_once(
     monkeypatch.setattr(run_check, "engine_counts", lambda: {who: dict(count)})
 
     def beat():
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
     beat()
     endpoint.canary_fail = 1
     with pytest.raises(embeddings.EndpointCanaryFailed):

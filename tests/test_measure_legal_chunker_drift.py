@@ -11,7 +11,7 @@ import pytest
 
 from app.engines import collections as collections_mod, discovery, parallel
 from app.store import cpu_limit, db
-from app.node import worker
+from app.node import worker_rdf
 from tests.legi_fixtures import REAL, article, member, tarball
 from tools.measure import legal_chunker_drift as drift
 
@@ -53,7 +53,7 @@ def collection(tmp_path, isolated_config):
             row = con.execute("SELECT * FROM documents WHERE rdf_done=0 AND error IS NULL LIMIT 1").fetchone()
             if row is None:
                 break
-            worker.stage_rdf(con, row, c)
+            worker_rdf.stage_rdf(con, row, c)
             if con.in_transaction:
                 con.execute("COMMIT")
         con.execute("UPDATE documents SET lang='el' WHERE path LIKE '%LEGIARTI000000000201%'")

@@ -104,6 +104,12 @@ def fresh_worker_state():
     from app.engines import encoder_timeouts, parallel, sched, translate
     from app.ask import language_plan
     from app.node import sizing, worker
+    from app.node import worker_publish
+    from app.node import worker_maintain
+    from app.node import worker_models
+    from app.node import worker_embed
+    from app.node import worker_fts
+    from app.node import worker_shared
     from app.bundles import genesis
     from app.rage import dispatch
     dispatch.reset()
@@ -112,14 +118,14 @@ def fresh_worker_state():
     translate.reset()
     sched.scheduler().reset()
     sizing.sizer().reset()
-    worker.reset_reindex_cursors()
+    worker_embed.reset_reindex_cursors()
     worker.reset_query_priority_memo()
-    worker.reset_phase_memo()
-    worker._prefetch_last.clear()
+    worker_embed.reset_phase_memo()
+    worker_shared._prefetch_last.clear()
     # a text-index batch parsed ahead belongs to the test that started it
-    worker.drop_fts_ahead()
-    worker._vindex_last.clear()
-    worker._vlight_last.clear()
+    worker_fts.drop_fts_ahead()
+    worker_maintain._vindex_last.clear()
+    worker_maintain._vlight_last.clear()
     genesis.reset_revisit_state()
     parallel.forget_prefetched()
     parallel.forget_users()
@@ -141,11 +147,11 @@ def fresh_worker_state():
     worker._cpu_watches.clear()
     # the beat reaches `_log_shares` now; its 600 s throttle must not carry
     # one test's log into the next
-    worker._last_shares_log = 0.0
-    worker._last_keeps_read = 0.0
+    worker_publish._last_shares_log = 0.0
+    worker_publish._last_keeps_read = 0.0
     # the node's mode of use as the worker last acted on it, and what a
     # reader of it remembers for a second (app/store/node_mode.py)
-    worker._node_mode_seen[:] = [None, None]
+    worker_models._node_mode_seen[:] = [None, None]
     from app.store import node_mode
     node_mode.forget()
     # nor when the voices were last looked at, nor a ping that failed (app/ask/voice_ping.py)
@@ -166,9 +172,14 @@ def fresh_worker_state():
     # nor the worker's start: a test's embedding never waits for the keeper's
     # preload (app/engines/resident.py `holds_embedding`) unless the test says when
     # the worker started
-    from app.node import worker as _worker
-    _worker._BORN = -1e9
-    _worker._preload_said.clear()
+    from app.node import worker_publish
+    from app.node import worker_maintain
+    from app.node import worker_models
+    from app.node import worker_embed
+    from app.node import worker_fts
+    from app.node import worker_shared
+    worker_publish._BORN = -1e9
+    worker_publish._preload_said.clear()
     # the annotations cascade's memos: its graph, its listings, its decisions
     from app.hold import cascade, cascade_keeper
     cascade.reset()

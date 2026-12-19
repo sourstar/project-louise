@@ -416,7 +416,7 @@ def test_the_worker_s_beat_publishes_each_stream_s_line(isolated_config, monkeyp
     that sent the requests — one cumulative line a stream, naming its
     collection."""
     from app.store import db
-    from app.node import worker
+    from app.node import worker_publish
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -425,9 +425,9 @@ def test_the_worker_s_beat_publishes_each_stream_s_line(isolated_config, monkeyp
         sent = keep.KEEPS.send(BGE, clock(), keyed=False)
         clock.ms(5)
         keep.KEEPS.answered(sent)
-    monkeypatch.setattr(worker, "_last_shares_log", 0.0)
+    monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
     con = db.connect()
-    worker._log_shares(con)
+    worker_publish._log_shares(con)
     lines = [r[0] for r in con.execute(
         "SELECT message FROM events WHERE stage='sched' AND message LIKE 'keep (since start)%'")]
     assert len(lines) == 1, lines
@@ -585,7 +585,7 @@ def test_the_worker_s_beat_hands_rage_the_engines_count(isolated_config, monkeyp
     collection's name, in the scheduler's lines."""
     from app.store import db
     from app.engines import run_check
-    from app.node import worker
+    from app.node import worker_publish
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -595,18 +595,18 @@ def test_the_worker_s_beat_hands_rage_the_engines_count(isolated_config, monkeyp
     con = db.connect()
 
     def beat() -> list[str]:
-        monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
-        worker._log_shares(con)
+        monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
+        worker_publish._log_shares(con)
         return [r[0] for r in con.execute(
             "SELECT message FROM events WHERE stage='sched' AND message LIKE 'keep of %'")]
     _once(keep.KEEPS, clock, WIKIDATA)
     assert beat() == [], "a baseline"
     count.update(calls=5, told=5)
-    worker._read_engine_counts(con)
+    worker_publish._read_engine_counts(con)
     assert keep.KEEPS._models[(SERVER, MODEL)].read[0] == 1, "and not read again inside its interval"
-    assert worker.KEEPS_READ_INTERVAL_S == 30.0
+    assert worker_publish.KEEPS_READ_INTERVAL_S == 30.0
     _back_to_back(keep.KEEPS, clock, WIKIDATA, 21)
     count.update(calls=22, told=22, created=8, created_ms=448)
     (line,) = beat()
@@ -655,7 +655,7 @@ def test_a_discarded_context_is_never_left_uncounted_by_a_baseline(keeps, clock)
 def test_the_canarys_record_is_published_with_the_streams_lines(isolated_config, monkeypatch):
     from app.store import db
     from app.engines import run_check
-    from app.node import worker
+    from app.node import worker_publish
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -665,10 +665,10 @@ def test_the_canarys_record_is_published_with_the_streams_lines(isolated_config,
     con = db.connect()
 
     def beat() -> None:
-        monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-        monkeypatch.setattr(worker, "_last_keeps_read", 0.0)
-        worker._read_engine_counts(con)
-        worker._log_shares(con)
+        monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+        monkeypatch.setattr(worker_publish, "_last_keeps_read", 0.0)
+        worker_publish._read_engine_counts(con)
+        worker_publish._log_shares(con)
     _once(keep.KEEPS, clock, WIKIDATA)
     beat()
     _back_to_back(keep.KEEPS, clock, WIKIDATA, 3)

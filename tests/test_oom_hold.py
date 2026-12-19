@@ -195,8 +195,9 @@ def test_the_watcher_samples_which_process_holds_what(tmp_path, monkeypatch):
 def test_the_worker_watcher_writes_the_hold_with_what_was_in_flight(monkeypatch):
     from app.engines import parallel
     from app.node import worker
+    from app.node import worker_shared
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     stopped: list[int] = []
     monkeypatch.setattr(worker, "_handle_sigterm", lambda signum, frame: stopped.append(signum))
 
@@ -333,10 +334,11 @@ def test_the_pool_reads_a_large_parts_exit_code_only_for_a_part_with_its_own_pro
 def test_the_victim_is_read_before_the_handler_runs_and_the_hold_says_it(tmp_path, monkeypatch):
     from app.engines import parallel
     from app.node import worker
+    from app.node import worker_shared
     cg = _cgroup(tmp_path, kills=4)
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     monkeypatch.setattr(worker, "_handle_sigterm", lambda signum, frame: None)
     oom_hold.on_kill(worker._on_oom_kill)
     assert oom_hold.killed() is None and oom_hold.victim_seen() is None

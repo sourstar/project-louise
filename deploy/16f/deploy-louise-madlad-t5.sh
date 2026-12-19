@@ -166,7 +166,7 @@ grep -q '<div class="brand">{{ site_title() }}</div>' "$ROOT/src.new/app/templat
 grep -q 'name="how" value="search"' "$ROOT/src.new/app/templates/ask.html"                  # 1fc7880 (f485cbe): Ask — one button, the Search only / AI summary switch
 grep -q "^def _map_parts(fn, tasks" "$ROOT/src.new/app/hold/check.py"                       # 8f3cf19 (5dd76db): hold check's parts in processes
 grep -q "^def each_part(fn, tasks" "$ROOT/src.new/app/engines/parallel.py"                          # 981e3f1 (1776cc1): later delta and vectors-sample in processes; whole quota
-grep -q "since the last line" "$ROOT/src.new/app/node/worker.py"                                  # 512d99e (7233fe3): the throttled batch line carries every batch
+grep -q "since the last line" "$ROOT/src.new/app/node/worker_shared.py"                                  # 512d99e (7233fe3): the throttled batch line carries every batch
 grep -q "^_codes_by_dump: dict" "$ROOT/src.new/app/plugins/wikidata/pack.py"                # 3785520 (dc2df1c): the pack's place asked once a build
 grep -q "^PLAN_WINDOW = 50_000" "$ROOT/src.new/app/pack/build.py"                            # a599f65 (235d13b): the plan walked in rowid windows by the pool
 grep -q "^def write_tags(con, uid" "$ROOT/src.new/app/engines/entities.py"                          # a599f65: fts tags computed in the children, the worker writes them
@@ -182,7 +182,7 @@ grep -q "mem_limit: 24g" "$ROOT/src.new/deploy/truenas-app.yaml"                
 test -s "$ROOT/src.new/deploy/16f/set_mem_limits.py"
 grep -q "^ROW_GROUP = 64" "$ROOT/src.new/app/plugins/wikidata/pack.py"                      # 009eeaf (c3f7d62): the wikidata pack in row groups of 64
 grep -q "^def cmd_dev_wikidata_regroup" "$ROOT/src.new/app/surfaces/louise.py"                       # 009eeaf: dev wikidata-regroup
-grep -q "bundle_genesis.forget_residuals(collection, stale)" "$ROOT/src.new/app/node/worker.py"  # ddfc36f (8734c2e): the embed backfill fills its limit across windows
+grep -q "bundle_genesis.forget_residuals(collection, stale)" "$ROOT/src.new/app/node/worker_embed.py"  # ddfc36f (8734c2e): the embed backfill fills its limit across windows
 grep -q "^ROWS_AHEAD = 64_000" "$ROOT/src.new/app/engines/parallel.py"                              # 4cafea4 (a840121): the page stream's look-ahead in rows
 grep -q '^WRITER = "writer.lock"' "$ROOT/src.new/app/plugins/wikidata/pack.py"               # a4acc13 (7476af6): one wikidata pack writer across processes
 test -s "$ROOT/src.new/app/engines/backend.py"                                                       # a4acc13: every collection declares its backend template
@@ -193,10 +193,10 @@ grep -q 'replace({column}, ?, ?)' "$ROOT/src.new/app/hold/rename.py"            
 grep -q "confirmLogout" "$ROOT/src.new/app/templates/base.html"                              # #100 (3fecd20): "Log out" with a confirmation; Ask's report above the answer
 grep -q '^PREFIX = "origin missing: "' "$ROOT/src.new/app/node/origin_missing.py"                 # #101 (9afeed9): a missing file, the self-healing error
 grep -q "THE FAST PATH, a str and a dict lookup" "$ROOT/src.new/app/plugins/wikidata/pack.py" # #101: wikidata's pack_dir fast path
-grep -q "THE SWEEP RESTARTS WHEN THE COVERAGE CHANGES" "$ROOT/src.new/app/node/worker.py"         # #102 (3960c64): the backfill cursor keyed on coverage, not the epoch
+grep -q "THE SWEEP RESTARTS WHEN THE COVERAGE CHANGES" "$ROOT/src.new/app/node/worker_embed.py"         # #102 (3960c64): the backfill cursor keyed on coverage, not the epoch
 grep -q "^def light_compact_due(" "$ROOT/src.new/app/store/vector_index.py"                        # #103 (270ff0c): the light compaction (small fragments, book_id index delta)
-grep -q "THE NEW WALK'S WINDOW READS THE CANDIDATES" "$ROOT/src.new/app/node/worker.py"           # #104 (086ef34): the new walk seeks the scope index plus the rowid range
-grep -q "def settle_empty(group_rows, held)" "$ROOT/src.new/app/node/worker.py"                   # #105 (122da4e): a document cut to nothing is marked with its group, never sent
+grep -q "THE NEW WALK'S WINDOW READS THE CANDIDATES" "$ROOT/src.new/app/node/worker_embed.py"           # #104 (086ef34): the new walk seeks the scope index plus the rowid range
+grep -q "def settle_empty(group_rows, held)" "$ROOT/src.new/app/node/worker_embed.py"                   # #105 (122da4e): a document cut to nothing is marked with its group, never sent
 grep -q "^REWRITE_WAIT_S = 1800.0" "$ROOT/src.new/app/store/vector_index.py"                       # #106 (528b2af): writes wait out a rewrite; 60 s -> 30 min, in slices that see the stop (#1280)
 grep -q "with embeddings._write_lock(con, parts=" "$ROOT/src.new/app/bundles/genesis.py"  # #106: genesis's flush through the writer registration (per part since #155)
 grep -q "# THE LIGHT COMPACTION BEFORE EVERYTHING" "$ROOT/src.new/app/store/vector_index.py"        # #107 (e9f345b): the light compaction first in the maintainer's pass

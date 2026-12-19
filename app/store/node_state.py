@@ -47,7 +47,7 @@ _SCHEMA = "CREATE TABLE IF NOT EXISTS control (key TEXT PRIMARY KEY, value TEXT)
 #: ENCODER LEASES (Perugia, 2026-10-19): a process embedding documents with
 #: a runner's model that the worker does not run itself — `share contribute`,
 #: `hold vectors build` — says so here, renewed per batch, so the worker's
-#: sweep of idle embedders (worker._sweep_unheld_embedders) leaves the model
+#: sweep of idle embedders (worker_publish._sweep_unheld_embedders) leaves the model
 #: alone. The sweep judged "idle" by the backend's CPU share, which a
 #: GPU-bound backend shows as 0.0 one sample in four while embedding
 #: non-stop: seven shutdowns in 3.4 h, a 19 s cold start each. A lease
@@ -68,7 +68,7 @@ ENCODER_LEASE_TTL_S = 600.0
 #: one row per (server, model) after a request (rate-limited); the sweep
 #: unloaded what nobody had asked for IDLE_BEATS beats and nobody leased —
 #: until 2026-11-08 (operator: "nothing is evicted only because it's idle,
-#: only if space is claimed"; worker._sweep_unheld_embedders). The rows are
+#: only if space is claimed"; worker_publish._sweep_unheld_embedders). The rows are
 #: still written: when a model was last asked is what a later rule reads.
 #: That rule is the resident budget's recency (app/engines/resident.py, 2026-11-08),
 #: and the translation model writes its row here too (app/engines/translate.py

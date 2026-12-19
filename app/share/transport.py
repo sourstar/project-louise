@@ -605,7 +605,7 @@ def stop_of(stop, stop_for, name: str):
     a collection paused or frozen meanwhile was filled to the end of the
     beat: 07 §7.3 says of a freeze that "a fetch already running ends at
     its unit", and of a pause that it runs nothing. The worker's own fetch
-    has ended so since 2026-11-26 (`worker._AnyStop`); this is the same
+    has ended so since 2026-11-26 (`worker_shared._AnyStop`); this is the same
     stop, handed to the intake."""
     if stop_for is None:
         return stop

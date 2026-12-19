@@ -10,7 +10,7 @@ review of `louise health`, 2026-09-13.
 """
 from app.engines import collections as collections_mod, licensing
 from app.store import db
-from app.node import worker
+from app.node import worker_embed
 
 
 def _collection(tmp_path):
@@ -32,11 +32,11 @@ def test_the_embed_selectors_withhold_an_unacknowledged_collection(isolated_conf
     # the control: with nothing to acknowledge, the queued document IS
     # selected — so what withholds it below is the gate, not an ineligible row
     monkeypatch.setattr(licensing, "state_for", lambda col: licensing.NOT_REQUIRED)
-    stage, row = worker._next_embed(con, scope, c)
+    stage, row = worker_embed._next_embed(con, scope, c)
     assert stage == "embed" and row["uid"] == "g:1"
-    assert [r["uid"] for r in worker._embed_candidates(con, scope, 4, c)] == ["g:1"]
+    assert [r["uid"] for r in worker_embed._embed_candidates(con, scope, 4, c)] == ["g:1"]
 
     monkeypatch.setattr(licensing, "state_for", lambda col: licensing.MISSING)
     monkeypatch.setattr(licensing, "license_class_for", lambda col: "yellow")
-    assert worker._next_embed(con, scope, c) == (None, None)
-    assert worker._embed_candidates(con, scope, 4, c) == []
+    assert worker_embed._next_embed(con, scope, c) == (None, None)
+    assert worker_embed._embed_candidates(con, scope, 4, c) == []

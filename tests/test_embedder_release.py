@@ -1,4 +1,4 @@
-"""What the worker unloads from LocalAI (app/worker._release_embedder,
+"""What the worker unloads from LocalAI (app/worker_publish._release_embedder,
 _sweep_unheld_embedders, model_load.unload).
 
 2026-10-14 (operator): an embedder was held only for a collection that
@@ -18,6 +18,8 @@ import pytest
 from app.engines import collections as collections_mod, embeddings, model_load
 from app.store import db
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_acquire
 from tests.test_config_tiers_embed_mode import _collection
 
 URL = "http://localai:8080"
@@ -66,7 +68,7 @@ def test_a_release_unloads_nothing_whatever_the_mode(tmp_path, runner):
     full = _with(_collection(tmp_path, "normattiva"), "vega-dar", "all")
     off = _with(_collection(tmp_path, "wikipedia"), "vega-bge", "off")
     for c in (lazy, full, off):
-        assert worker._release_embedder(c) == []
+        assert worker_publish._release_embedder(c) == []
     assert held == {"vega-4b", "vega-dar"} and calls == []
 
 
@@ -75,9 +77,9 @@ def test_the_runtime_mode_is_the_one_read(tmp_path, runner):
     c = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy")
     con = db.connect(c)
     scope = db.get_scope(con); scope["embed_mode"] = "all"; db.set_scope(con, scope)
-    assert worker._release_embedder(c, con) == [], "the Library set 'all'"
+    assert worker_publish._release_embedder(c, con) == [], "the Library set 'all'"
     scope["embed_mode"] = "off"; db.set_scope(con, scope)
-    assert worker._release_embedder(c, con, reason="the switch") == [], "no resident pin to give back"
+    assert worker_publish._release_embedder(c, con, reason="the switch") == [], "no resident pin to give back"
     assert held == {"vega-4b", "vega-dar"} and calls == [], "and nothing unloaded"
     con.close()
 
@@ -88,7 +90,7 @@ def test_a_switch_away_from_all_unloads_nothing(tmp_path, runner, monkeypatch):
     con = db.connect(before)
     after = replace(before, embed_mode_default="off")
     monkeypatch.setattr(collections_mod, "load_all", lambda: [after])
-    monkeypatch.setattr(worker, "_discover", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_discover", lambda *a, **k: None)
     worker._sync_collections([before], {before.name: con}, {}, pipeline=False)
     assert calls == [] and "vega-4b" in held
     con.close()
@@ -102,7 +104,7 @@ def test_an_embedder_no_held_collection_names_is_swept(tmp_path, runner):
     held |= {"vega-granite", "louise-chat-qwen3-8b"}
     keep = replace(_with(_collection(tmp_path, "normattiva"), "vega-dar", "all"))
     keep = replace(keep, embed=replace(keep.embed, query_model="vega-4b"))
-    gone = worker._sweep_unheld_embedders([keep])
+    gone = worker_publish._sweep_unheld_embedders([keep])
     assert gone == ["vega-granite"]
     assert held == {"vega-4b", "vega-dar", "louise-chat-qwen3-8b"}, "the query model and chat stay"
 
@@ -113,7 +115,7 @@ def test_a_removed_collection_s_embedder_leaves_with_it(tmp_path, runner, monkey
     stays = _with(_collection(tmp_path, "normattiva"), "vega-dar", "all")
     cons = {gone_c.name: db.connect(gone_c), stays.name: db.connect(stays)}
     monkeypatch.setattr(collections_mod, "load_all", lambda: [stays])
-    monkeypatch.setattr(worker, "_discover", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_discover", lambda *a, **k: None)
     worker._sync_collections([gone_c, stays], cons, {}, pipeline=False)
     assert held == {"vega-dar"} and (URL + "/backend/shutdown", {"model": "vega-4b"}) in calls
     cons[stays.name].close()
@@ -133,7 +135,7 @@ def test_an_idle_embedder_a_held_collection_names_is_never_unloaded(tmp_path, ru
     off = _with(_collection(tmp_path, "wikipedia"), "vega-dar", "off")
     node_state.touch_encoder(URL, "vega-4b", now=time.time() - 86400)
     for _ in range(3):
-        assert worker._sweep_unheld_embedders([lazy, off]) == []
+        assert worker_publish._sweep_unheld_embedders([lazy, off]) == []
     assert held == {"vega-4b", "vega-dar"} and calls == []
 
 
@@ -198,10 +200,10 @@ def test_a_leased_embedder_is_left_alone_until_the_lease_expires(tmp_path, isola
     monkeypatch.setattr(node_state, "leased_encoders", lambda con=None, now=None: real(con, 1300.0))
     # three beats under the lease, no request of its own recorded: nothing goes
     for _ in range(3):
-        assert worker._sweep_unheld_embedders([off]) == [] and calls == []
+        assert worker_publish._sweep_unheld_embedders([off]) == [] and calls == []
     # the lease ran out (the process died without releasing): nobody asks, unloaded
     monkeypatch.setattr(node_state, "leased_encoders", lambda con=None, now=None: real(con, 1700.0))
-    assert worker._sweep_unheld_embedders([off]) == ["vega-4b"] and calls == [{"model": "vega-4b"}]
+    assert worker_publish._sweep_unheld_embedders([off]) == ["vega-4b"] and calls == [{"model": "vega-4b"}]
     model_load.reset()
 
 

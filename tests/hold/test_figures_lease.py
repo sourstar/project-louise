@@ -16,6 +16,7 @@ from app.engines import collections as collections_mod
 from app.surfaces import louise
 from app.hold import shelf_mover
 from app.node import worker
+from app.node import worker_shared
 from app.hold import deposit, lock as lock_mod
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
 
@@ -142,7 +143,7 @@ def test_a_wait_for_a_paused_collections_worker_does_not_wait_for_a_figures_pass
 def test_the_worker_runs_a_collection_whose_figures_are_being_embedded(node, monkeypatch):  # noqa: F811
     make(node, "alice")
     c = collections_mod.by_name("alice")
-    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker_shared, "_locks", {})
     monkeypatch.setattr(worker, "_lock_nagged", {})
     with _lease(lock_mod.state_dir(node, "alice"), "alice"):
         assert [x.name for x in worker._hold_locks([c], set())] == ["alice"]

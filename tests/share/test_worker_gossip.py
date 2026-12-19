@@ -4,7 +4,7 @@ that holds nothing (04 §4.2). A fresh second peer stayed silent
 held, so its digest never left and nobody heard of it."""
 import inspect
 
-from app.node import worker
+from app.node import worker_publish
 from app.share import gossip
 
 
@@ -16,13 +16,13 @@ def test_a_node_that_holds_nothing_still_beats_and_logs_to_stdout(monkeypatch, c
         log("digest sent to 1 recipient(s)")
         return {}
     monkeypatch.setattr(gossip, "beat", fake_beat)
-    worker._gossip_beat([], None)
+    worker_publish._gossip_beat([], None)
     assert seen == [[]]
     assert "[node info:share] digest sent to 1 recipient(s)" in capsys.readouterr().out
 
 
 def test_the_stats_beat_gossips_before_its_empty_guard():
-    src = inspect.getsource(worker._stats_publisher)
+    src = inspect.getsource(worker_publish._stats_publisher)
     guard = src.index("if not collections:")
     assert "_gossip_beat([], None)" in src[guard:guard + 600], \
         "the empty guard beats first, then continues"
@@ -30,4 +30,4 @@ def test_the_stats_beat_gossips_before_its_empty_guard():
 
 def test_a_failing_beat_never_kills_the_worker(monkeypatch):
     monkeypatch.setattr(gossip, "beat", lambda *a, **k: 1 / 0)
-    worker._gossip_beat([], None)
+    worker_publish._gossip_beat([], None)

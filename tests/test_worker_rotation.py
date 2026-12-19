@@ -11,6 +11,7 @@ import pytest
 
 from app.engines import sched
 from app.node import worker
+from app.node import worker_shared
 
 
 class FakeCollection:
@@ -173,11 +174,11 @@ def test_stop_ends_the_pass_without_holding_a_slot(monkeypatch, clock, s):
     leave a flow holding a resource it will never release."""
     a = FakeCollection("a")
     steps(monkeypatch, clock, {"a": 0.1})
-    worker._stop.set()
+    worker_shared._stop.set()
     try:
         rotate([a])
     finally:
-        worker._stop.clear()
+        worker_shared._stop.clear()
     assert s.snapshot() == {} or \
         all(not e["in_rotation"] for e in
             s.snapshot().get(worker.embed_resource(a), {}).values())

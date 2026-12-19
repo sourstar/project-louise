@@ -23,7 +23,9 @@ import pytest
 
 from app.store import config
 from app.engines import parallel
-from app.node import scheduled_checks, worker
+from app.node import scheduled_checks
+from app.node import worker_deferrals
+from app.node import worker_shared
 
 K = 26
 MID = 60 * 2 ** 20                                   # a 60 MB act: ~1.5 GB at 26x
@@ -179,7 +181,7 @@ def test_a_document_that_does_not_come_back_alone_is_an_error_on_it(here, own, m
     got = parallel.compute("fts", _coll(k=False), rows)
     assert [g for i, g in enumerate(got) if i != 3] == [(True, r["uid"]) for i, r in enumerate(rows) if i != 3]
     assert got[3][0] is False and got[3][1]["type"] == "ParseNoAnswer", got[3]
-    assert not worker._deferred_row(got[3][1]), "an error on the document, not a deferral"
+    assert not worker_shared._deferred_row(got[3][1]), "an error on the document, not a deferral"
     assert here == [], f"nothing computed in this process: {here}"
     assert own.ran == [["e:2", "e:3"], ["e:2"], ["e:3"]], "its part, then each of its rows alone"
     assert own.ended == [["e:2", "e:3"], ["e:3"]], "the processes that did not come back, terminated"
@@ -217,7 +219,7 @@ def test_where_no_process_can_be_started_the_rows_wait_and_are_not_parsed_here(h
     pool.submit = submit
     got = parallel.compute("fts", _coll(k=False), _rows([1, 1, 1]))
     assert got[0] == (True, "e:0") and got[2] == (True, "e:2")
-    assert got[1][0] is False and worker._deferred_row(got[1][1]), "deferred: asked again, the document untouched"
+    assert got[1][0] is False and worker_shared._deferred_row(got[1][1]), "deferred: asked again, the document untouched"
     assert here == []
 
 
@@ -377,7 +379,7 @@ def test_a_stop_ends_a_batch_at_its_next_part_boundary(here, monkeypatch):
     assert beats, "the wait said it was alive"
     with pytest.raises(parallel.Stopped):
         parallel.raise_for(got[1][1])
-    assert worker.transient_failure(parallel.Stopped("x")), "a deferral, never an error"
+    assert worker_deferrals.transient_failure(parallel.Stopped("x")), "a deferral, never an error"
 
 
 def test_a_stop_set_before_a_batch_computes_nothing(here):

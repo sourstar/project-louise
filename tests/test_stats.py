@@ -288,6 +288,7 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
     312% CPU with the page showing "—"."""
     from app.engines import collections as collections_mod
     from app.node import worker
+    from app.node import worker_embed
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -302,7 +303,7 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
                     "rdf_done,fts_done,embed_done,chunks) "
                     f"VALUES('g:{i}','g','{i}','/x','en',1,1,1,0,3)")
 
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x" * 100, "tokens": 25}] * 3)
     def upsert(*a, counts=None, **k):
         # what the real write reports: three chunks through the encoder
@@ -311,7 +312,7 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
     monkeypatch.setattr(worker.embeddings, "upsert_book", upsert)
     stats.recorder().reset()
 
-    assert worker._embed_parallel(con, col, recipe) is True
+    assert worker_embed._embed_parallel(con, col, recipe) is True
     snapshot = stats.recorder().snapshot()
     assert col.name in snapshot, "parallel embeds must be measured"
     assert snapshot[col.name]["embed"]["totals"]["docs"] == 4
@@ -325,6 +326,7 @@ def test_a_parallel_batch_announces_itself(isolated_config, monkeypatch):
     indistinguishable from the log."""
     from app.engines import collections as collections_mod
     from app.node import worker
+    from app.node import worker_embed
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -335,11 +337,11 @@ def test_a_parallel_batch_announces_itself(isolated_config, monkeypatch):
     con.execute("INSERT INTO documents(uid,source,native_id,path,lang,in_scope,"
                 "rdf_done,fts_done,embed_done,chunks) "
                 "VALUES('g:0','g','0','/x','en',1,1,1,0,200)")
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, c: [{"text": "x", "tokens": 1}])
     monkeypatch.setattr(worker.embeddings, "upsert_book", lambda *a, **k: 200)
 
-    worker._embed_parallel(con, col, recipe)
+    worker_embed._embed_parallel(con, col, recipe)
     msgs = [r["message"] for r in
             con.execute("SELECT message FROM events WHERE stage='embed'")]
     assert any("200 chunks" in m for m in msgs), msgs
@@ -396,12 +398,13 @@ def test_telemetry_is_published_by_a_thread_the_work_cannot_block(
     """The main loop blocks inside _embed_parallel for the whole batch — a
     quarter of an hour on a CPU encoder. Publishing from there would make
     in-flight work visible only once it stopped being in flight."""
-    from app.node import worker
+    from app.node import worker_publish
+    from app.node import worker_shared
 
     stats.recorder().set_in_flight("gutenberg", 3)
-    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    monkeypatch.setattr(worker_publish, "STATS_PUBLISH_INTERVAL_S", 0.05)
 
-    t = threading.Thread(target=worker._stats_publisher, daemon=True)
+    t = threading.Thread(target=worker_publish._stats_publisher, daemon=True)
     t.start()
     deadline = time.time() + 5
     payload = None
@@ -410,9 +413,9 @@ def test_telemetry_is_published_by_a_thread_the_work_cannot_block(
         if payload:
             break
         time.sleep(0.05)
-    worker._stop.set()
+    worker_shared._stop.set()
     t.join(timeout=5)
-    worker._stop.clear()
+    worker_shared._stop.clear()
 
     assert payload, "the publisher must run without the main loop"
     assert payload["gutenberg"]["in_flight"] == 3

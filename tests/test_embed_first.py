@@ -9,7 +9,7 @@ import pytest
 
 from app.engines import collections as collections_mod, embed_first, licensing
 from app.store import db
-from app.node import worker
+from app.node import worker_embed
 
 
 def _collection(tmp_path):
@@ -59,7 +59,7 @@ def test_the_properties_are_queued_and_the_worker_embeds_them_first(isolated_con
 
     # the worker's own selection: the queue first, then the rowid order
     monkeypatch.setattr(licensing, "state_for", lambda col: licensing.NOT_REQUIRED)
-    first = [r["uid"] for r in worker._embed_candidates(con, {"embed_mode": "all"}, 4, c)]
+    first = [r["uid"] for r in worker_embed._embed_candidates(con, {"embed_mode": "all"}, 4, c)]
     assert set(first[:3]) == set(queued) and first[3] == "wikidata:42"
 
 

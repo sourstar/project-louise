@@ -87,7 +87,7 @@ class maintenance:
 
 #: Lance dirs whose fragments are being REWRITTEN right now (a compaction).
 #: Writers of that collection stand down for these and only these — see
-#: `rewrite` and worker._vector_writes_allowed.
+#: `rewrite` and worker_acquire._vector_writes_allowed.
 _rewriting: set[str] = set()
 
 

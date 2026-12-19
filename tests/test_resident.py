@@ -28,6 +28,8 @@ from app.engines import (
 from app.store import config, cpu_limit, db, node_state
 from app.ask import retrieval
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_shared
 from tests.test_config_tiers_embed_mode import _collection
 from tests.test_model_pins import REAL_APPLIES, Runner
 
@@ -208,11 +210,11 @@ def test_served_is_neither_refused_nor_paused(tmp_path, node, monkeypatch):
     a = _with(_collection(tmp_path, "a"), "vega-a", "lazy")
     b = _with(_collection(tmp_path, "b"), "vega-b", "lazy")
     refused = _with(_collection(tmp_path, "r"), "vega-r", "lazy")
-    monkeypatch.setattr(worker, "_live_collections", {"a": a, "b": b})     # the boot check refused r
+    monkeypatch.setattr(worker_shared, "_live_collections", {"a": a, "b": b})     # the boot check refused r
     node_state.set_paused("b", True)
-    assert [c.name for c in worker._served_now([a, b, refused])] == ["a"]
+    assert [c.name for c in worker_publish._served_now([a, b, refused])] == ["a"]
     node_state.set_paused("b", False)
-    assert [c.name for c in worker._served_now([a, b, refused])] == ["a", "b"]
+    assert [c.name for c in worker_publish._served_now([a, b, refused])] == ["a", "b"]
 
 
 # ---- preloading -------------------------------------------------------------------
@@ -540,9 +542,9 @@ def test_neither_unload_path_unloads_a_model_a_held_collection_names(tmp_path, n
     off = _with(_collection(tmp_path, "wikipedia"), "vega-bge-m3", "off")
     node.held |= {"vega-4b", "vega-bge-m3", "vega-granite"}
     _beat([lazy, off])
-    assert worker._release_embedder(lazy) == [], "on-demand: preloaded, nothing dropped"
-    assert worker._release_embedder(off) == [], "off: its query encoder stays in the set"
-    assert worker._sweep_unheld_embedders([lazy, off]) == ["vega-granite"]
+    assert worker_publish._release_embedder(lazy) == [], "on-demand: preloaded, nothing dropped"
+    assert worker_publish._release_embedder(off) == [], "off: its query encoder stays in the set"
+    assert worker_publish._sweep_unheld_embedders([lazy, off]) == ["vega-granite"]
     assert {"vega-4b", "vega-bge-m3"} <= node.held and node.unloads == ["vega-granite"]
     assert node.runner.puts() == []
 
@@ -559,7 +561,7 @@ def test_a_switch_to_off_drops_it_from_the_set_at_once_and_unloads_nothing(tmp_p
     scope = db.get_scope(con)
     scope["embed_mode"] = "off"                                    # the Library's switch
     db.set_scope(con, scope)
-    assert worker._release_embedder(c, con, reason="the switch") == ["vega-4b"]
+    assert worker_publish._release_embedder(c, con, reason="the switch") == ["vega-4b"]
     assert (SERVER, "vega-4b") not in resident._last, "dropped now, not at the next beat"
     assert (SERVER, "vega-4b-query") in resident._last, "its query encoder: searched still (2026-11-09)"
     assert resident.forget("gutenberg-plates") == [], "a symmetric space's one encoder is its query encoder"
@@ -586,7 +588,7 @@ def test_with_the_node_paused_nothing_is_preloaded_and_nothing_unloaded(tmp_path
     _beat([lazy, full])
     node_state.set_worker_state("paused")
     assert _beat([lazy, full])["set"] == []
-    assert worker._sweep_unheld_embedders([lazy, full]) == ["vega-granite"]
+    assert worker_publish._sweep_unheld_embedders([lazy, full]) == ["vega-granite"]
     assert {"vega-4b", "vega-nemotron"} <= node.held
 
 
@@ -596,7 +598,7 @@ def test_switched_off_nothing_is_preloaded_and_nothing_unloaded(tmp_path, node):
     node.held.add("vega-4b")
     _beat([lazy])
     assert node.runner.puts() == [] and node.warmed == []
-    assert worker._release_embedder(lazy) == [] and worker._sweep_unheld_embedders([lazy]) == []
+    assert worker_publish._release_embedder(lazy) == [] and worker_publish._sweep_unheld_embedders([lazy]) == []
     assert node.unloads == [] and "vega-4b" in node.held
 
 
@@ -609,7 +611,7 @@ def test_the_keeper_beats_at_once_reads_the_library_s_mode_and_forgets_at_stop(t
     db.set_scope(con, scope)
     con.close()
     monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [c])
-    monkeypatch.setattr(worker, "_live_collections", {"gutenberg": c})
+    monkeypatch.setattr(worker_shared, "_live_collections", {"gutenberg": c})
     beats: list[float] = []
     set_at_beat: list[set] = []
 
@@ -621,8 +623,8 @@ def test_the_keeper_beats_at_once_reads_the_library_s_mode_and_forgets_at_stop(t
 
         def is_set(self):
             return bool(beats)
-    monkeypatch.setattr(worker, "_stop", Stop())
-    worker._resident_keeper()
+    monkeypatch.setattr(worker_shared, "_stop", Stop())
+    worker_publish._resident_keeper()
     resident.wait_warm(5)
     assert (SERVER, "vega-4b") not in set_at_beat[0], "the Library's off, not the file's all"
     assert (SERVER, "vega-4b-query") in set_at_beat[0], "off: its query encoder, searched still"

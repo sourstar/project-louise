@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.store import db
 from app.engines import embeddings, spaces
-from app.node import worker
+from app.node import worker_embed
 from app.bundles import export as bundle_export
 from app.bundles import importer, ledger, verify_on_use
 from tests.bundles.helpers import make_collection
@@ -85,7 +85,7 @@ def test_local_reembed_after_quarantine_restores_local_provenance(imported_pair)
                                  embed_fn=lambda batch: [corrupted[t] for t in batch])
 
     for row in consumer_con.execute("SELECT * FROM documents"):
-        worker.stage_embed(consumer_con, row, consumer_col)
+        worker_embed.stage_embed(consumer_con, row, consumer_col)
     hits = [{"chunk_id": r["id"]} for r in rows]
     verify_on_use.annotate(consumer_con, hits)
     assert all(h["verification"] == "local" for h in hits)
@@ -134,7 +134,7 @@ def test_imported_vectors_are_searchable_with_embed_mode_off(producer, consumer,
     # ...while the worker still refuses to SPEND: embed_mode=off must keep
     # every embedding stage off, exactly as before
     scope = db.get_scope(consumer_con)
-    stage, row = worker._next_book(consumer_con, scope)
+    stage, row = worker_embed._next_book(consumer_con, scope)
     assert stage != "embed"
 
 

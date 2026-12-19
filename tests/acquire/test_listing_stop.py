@@ -402,57 +402,60 @@ def _events(collection):
 
 def test_a_pause_during_the_listing_stops_the_fetch_and_rearms_it(
         isolated_config, tmp_path, monkeypatch):
-    from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     fake = _ListsUntilStopped()
     monkeypatch.setitem(REGISTRY, Transport.RSYNC, fake)
     collection = _collection(tmp_path)
-    t = threading.Thread(target=worker._acquire_worker,
+    t = threading.Thread(target=worker_acquire._acquire_worker,
                          args=(collection, _spec("host::mod"), "demo", "test"),
                          daemon=True)
     t.start()
     try:
         assert fake.started.wait(5), "the listing began"
-        worker._paused.set()
+        worker_shared._paused.set()
         t.join(timeout=10)
         assert not t.is_alive(), "the pause ended the listing"
-        with worker._acquire_lock:
-            assert collection.name in worker._paused_aborts, \
+        with worker_acquire._acquire_lock:
+            assert collection.name in worker_acquire._paused_aborts, \
                 "a fetch the pause stopped is re-armed by the resume"
         events = _events(collection)
         assert not [m for level, m in events if level == "error"], events
         assert any("stopped" in m for _, m in events), events
     finally:
-        worker._paused.clear()
-        with worker._acquire_lock:
-            worker._paused_aborts.discard(collection.name)
-            worker._acquire_done.pop(collection.name, None)
+        worker_shared._paused.clear()
+        with worker_acquire._acquire_lock:
+            worker_acquire._paused_aborts.discard(collection.name)
+            worker_acquire._acquire_done.pop(collection.name, None)
 
 
 def test_shutdown_waits_for_a_listing_to_stop(isolated_config, tmp_path, monkeypatch):
     """SIGTERM used to abandon the fetch thread at exit — listing and all,
     its claim row left for the next boot to wait out."""
     from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     fake = _ListsUntilStopped()
     monkeypatch.setitem(REGISTRY, Transport.RSYNC, fake)
     collection = _collection(tmp_path)
-    t = threading.Thread(target=worker._acquire_worker,
+    t = threading.Thread(target=worker_acquire._acquire_worker,
                          args=(collection, _spec("host::mod"), "demo", "test"),
                          daemon=True)
-    with worker._acquire_lock:
-        worker._acquire_threads[collection.name] = t
+    with worker_acquire._acquire_lock:
+        worker_acquire._acquire_threads[collection.name] = t
     t.start()
     try:
         assert fake.started.wait(5)
-        worker._stop.set()
+        worker_shared._stop.set()
         worker._join_pipeline_threads(timeout=10)
         assert not t.is_alive(), "shutdown joined the fetch instead of abandoning it"
         assert db.get_control(db.connect(collection), claim_mod.CLAIM_KEY) in (None, ""), \
             "and its claim was released"
-        with worker._acquire_lock:
-            assert collection.name not in worker._paused_aborts, \
+        with worker_acquire._acquire_lock:
+            assert collection.name not in worker_acquire._paused_aborts, \
                 "SIGTERM is not a pause: nothing to re-arm"
     finally:
-        worker._stop.clear()
-        with worker._acquire_lock:
-            worker._acquire_threads.pop(collection.name, None)
-            worker._acquire_done.pop(collection.name, None)
+        worker_shared._stop.clear()
+        with worker_acquire._acquire_lock:
+            worker_acquire._acquire_threads.pop(collection.name, None)
+            worker_acquire._acquire_done.pop(collection.name, None)

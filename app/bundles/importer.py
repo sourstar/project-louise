@@ -25,7 +25,7 @@ aims for idempotent-redo instead:
 Step 2 is what closes a hole that predates this module: if a crash lands
 between Lance's delete and add, the document must not still look embedded.
 With embed_done cleared first, any interruption leaves it un-embedded and
-worker._next_book re-queues it.
+worker_embed._next_book re-queues it.
 """
 import hashlib
 import time
@@ -383,8 +383,8 @@ def import_bundle(con, collection, bundle_dir, *, embed_fn=None,
                 "error_class": type(e).__name__}
     except RuntimeError as e:   # after BundleError, its subclass
         # a compaction holding the table, or another writer committing
-        # first: the store's moment, never the bundle's (worker.vector_store_contended)
-        from ..node.worker import vector_store_contended
+        # first: the store's moment, never the bundle's (worker_deferrals.vector_store_contended)
+        from app.node.worker_deferrals import vector_store_contended
         if not vector_store_contended(e):
             raise
         return {"ok": False, "retryable": True, "error": f"vector store busy: {e}",

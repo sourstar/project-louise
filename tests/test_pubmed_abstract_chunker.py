@@ -17,7 +17,8 @@ import pytest
 from app.format import chunking
 from app.engines import collections as collections_mod, discovery, spaces
 from app.store import config, db
-from app.node import worker
+from app.node import worker_embed
+from app.node import worker_rdf
 from app.plugins.base import DiscoverState
 from app.plugins.pubmed import SOURCE
 
@@ -59,8 +60,8 @@ def test_every_fixture_article_yields_exactly_one_chunk_through_the_worker(isola
     rows = con.execute("SELECT * FROM documents WHERE error IS NULL").fetchall()
     assert rows
     for row in rows:
-        worker.stage_rdf(con, row, collection)
-        chunks = worker._load_chunks(con.execute("SELECT * FROM documents WHERE uid=?",
+        worker_rdf.stage_rdf(con, row, collection)
+        chunks = worker_embed._load_chunks(con.execute("SELECT * FROM documents WHERE uid=?",
                                                  (row["uid"],)).fetchone(), collection)
         assert len(chunks) == 1, (row["uid"], [c["id"] for c in chunks])
         assert chunks[0]["id"].endswith(f":0:{chunking.ABSTRACT_CHUNK_VERSION}")

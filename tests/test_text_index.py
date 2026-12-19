@@ -14,6 +14,7 @@ from app.engines import collections as collections_mod, discovery
 from app.store import config, db, fts
 from app.hold import text_index
 from app.node import worker
+from app.node import worker_embed
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -138,7 +139,7 @@ def test_the_writer_indexes_once_and_the_reader_copies_its_marks_and_writes_noth
                         lambda entries, collection=None: writes.append(collection.name)
                         or real(list(entries), collection))
     # the reader selects no index work at all while its writer has none indexed
-    assert worker._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] != "fts"
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] != "fts"
     assert worker._fts_copy_round(bcon, b) is False          # deferred, not an error
     assert bcon.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
     # the writer indexes into the shared directory, once
@@ -434,7 +435,7 @@ def test_the_reader_never_writes_her_sister_s_index(tmp_path):
     root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
     _share(root, ["alpha", "beta"], "alpha")
     assert not text_index.writes(b) and text_index.writes(a)
-    assert worker._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] != "fts"
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] != "fts"
     for call in (lambda: fts.index_books([("en", 1, [])], b), lambda: fts.rewrite_without("en", b)):
         with pytest.raises(fts.ReaderWrite):
             call()

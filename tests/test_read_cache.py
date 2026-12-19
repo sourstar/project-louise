@@ -189,21 +189,21 @@ def test_the_beat_logs_this_process_s_read_cache(monkeypatch):
     thread (CLAUDE.md: telemetry is published by someone other than the
     thread doing the work)."""
     from app.store import db
-    from app.node import worker
+    from app.node import worker_publish
     c = GroupCache(256 << 20)
     monkeypatch.setattr(backend, "READ_CACHE", c)
     lines = []
     monkeypatch.setattr(db, "log_event", lambda con, level, stage, msg, *a, **k: lines.append((stage, msg)))
-    monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-    worker._log_shares(None)
+    monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+    worker_publish._log_shares(None)
     assert not [m for _s, m in lines if m.startswith("read cache")], "nothing read, nothing to say"
 
     archive, frames = c.reader("wikipedia archive"), c.reader("records frames")
     archive.put(("shard", 0), "table", 49 << 20)
     archive.get(("shard", 0))
     frames.get(("part", 3))
-    monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-    worker._log_shares(None)
+    monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+    worker_publish._log_shares(None)
     got = [(s, m) for s, m in lines if m.startswith("read cache")]
     assert len(got) == 1 and got[0][0] == "sched"
     msg = got[0][1]

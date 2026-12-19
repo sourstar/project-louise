@@ -18,7 +18,8 @@ import pytest
 
 from app.engines import collections as collections_mod
 from app.store import db
-from app.node import health, worker
+from app.node import health
+from app.node import worker_embed
 from app.surfaces import web
 from app.node import collection_card
 from app.bundles import genesis
@@ -307,10 +308,10 @@ def test_the_card_the_worker_and_health_share_one_range(pubmed):
     con = db.connect(pubmed)
     con.execute("DELETE FROM genesis_imports")
     assert genesis.declared_spans(genesis.MEDCPT_PUBMED) \
-        == worker._covered_ranges(con, pubmed) == [(0, HI)]
+        == worker_embed._covered_ranges(con, pubmed) == [(0, HI)]
     con.execute("INSERT INTO genesis_imports(archive,shard,state,docs,updated_at) "
                 "VALUES('medcpt-pubmed','3','final',5,0)")
-    assert worker._covered_ranges(con, pubmed) \
+    assert worker_embed._covered_ranges(con, pubmed) \
         == genesis.declared_spans(genesis.MEDCPT_PUBMED, exclude={"3"}) \
         == [(0, 2_999_999), (4_000_000, HI)]
     assert genesis.declared_spans(genesis.UPSTASH_WIKIPEDIA) == [(0, 11 * 10 ** 10 - 1)]

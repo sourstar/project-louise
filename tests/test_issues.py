@@ -253,7 +253,7 @@ def test_the_rdf_stage_records_the_catalogues_codes_and_leaves_the_epubs(
     """The worker's metadata stage reads the catalogue entry alone
     (`METADATA_ISSUES`): it records `rdf-missing` and never clears what only
     the build's full parse can see."""
-    from app.node import worker
+    from app.node import worker_rdf
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
     (corpus_dir / "10001" / "pg10001.rdf").unlink()
     con = db.connect(c)
@@ -261,7 +261,7 @@ def test_the_rdf_stage_records_the_catalogues_codes_and_leaves_the_epubs(
     issues.record_many(con, [("gutenberg:10001", [Issue("epub-image-missing", "held from a build")])],
                        codes=issues.declared(c.plugin_instance()))
     row = con.execute("SELECT * FROM documents WHERE uid='gutenberg:10001'").fetchone()
-    worker.stage_rdf(con, row, c)
+    worker_rdf.stage_rdf(con, row, c)
     con.execute("COMMIT")
     assert issues.counts(con) == {"epub-image-missing": 1, "rdf-missing": 1}
 

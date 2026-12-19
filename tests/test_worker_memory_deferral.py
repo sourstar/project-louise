@@ -15,6 +15,11 @@ from tests.test_fts_batching import _discovered
 
 from app.engines import parallel
 from app.node import worker
+from app.node import worker_embed
+from app.node import worker_fts
+from app.node import worker_rdf
+from app.node import worker_deferrals
+from app.node import worker_shared
 
 DEFER = (False, {"type": "MemoryWait", "msg": "no room for a 3.9 GB parse within 120 s"})
 STOPPED = (False, {"type": "Stopped", "msg": "its batch was stopped"})
@@ -107,13 +112,13 @@ def test_the_leads_failure_is_recorded_on_the_lead_never_on_the_deferred_row(sta
             got = real(collection, rows)
             return [DEFER if r["uid"] == row["uid"] else g for r, g in zip(rows, got)]
         monkeypatch.setattr(parallel, "metadata_for_rows", meta)
-        real_one = worker._rdf_one
+        real_one = worker_rdf._rdf_one
 
         def rdf_one(con_, r, *a, **kw):
             if r["uid"] == batch[1]:
                 raise RuntimeError("lead's own failure")
             return real_one(con_, r, *a, **kw)
-        monkeypatch.setattr(worker, "_rdf_one", rdf_one)
+        monkeypatch.setattr(worker_rdf, "_rdf_one", rdf_one)
     else:
         real = parallel.fts_for_rows
 
@@ -128,7 +133,7 @@ def test_the_leads_failure_is_recorded_on_the_lead_never_on_the_deferred_row(sta
         if where == "index_books":
             monkeypatch.setattr(worker.fts, "index_books", fail)
         else:
-            monkeypatch.setattr(worker, "_mark_indexed_many", fail)
+            monkeypatch.setattr(worker_fts, "_mark_indexed_many", fail)
     assert worker._execute_step(con, c, stage, row) is True, "an attempt: its failure recorded"
     lead = batch[1]
     assert lead != row["uid"]
@@ -166,8 +171,8 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: None)
     monkeypatch.setattr(parallel, "LARGE_WAIT_S", 0.5)
     monkeypatch.setattr(parallel, "WAIT_SLICE_S", 0.02)
-    monkeypatch.setattr(worker, "batch_docs", lambda collection, stage_, default: 2)
-    monkeypatch.setattr(worker, "fts_sizes", lambda collection: (2, 10 ** 9))
+    monkeypatch.setattr(worker_rdf, "batch_docs", lambda collection, stage_, default: 2)
+    monkeypatch.setattr(worker_shared, "fts_sizes", lambda collection: (2, 10 ** 9))
     asked: list = []
     real = parallel._take_lane
 
@@ -178,7 +183,7 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
         return got
     monkeypatch.setattr(parallel, "_take_lane", take)
     scope = db.get_scope(con)
-    selected, head = worker._next_book(con, scope, embed_allowed=False, collection=c)
+    selected, head = worker_embed._next_book(con, scope, embed_allowed=False, collection=c)
     assert selected == stage
     con.execute("UPDATE documents SET size=? WHERE uid=?", (BIG, head["uid"]))
     con.commit()
@@ -186,7 +191,7 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     col = 2 if stage == "rdf" else 3
     with parallel.all_lanes_held():                  # other collections' large parses hold every lane
         for n in (1, 2):
-            selected, row = worker._next_book(con, scope, embed_allowed=False, collection=c)
+            selected, row = worker_embed._next_book(con, scope, embed_allowed=False, collection=c)
             assert (selected, row["uid"]) == (stage, head["uid"]), "still pending, untouched: selected again"
             assert worker._execute_step(con, c, stage, row) is True, "its peer led and was written"
             assert len(asked) == n
@@ -235,7 +240,7 @@ def test_a_memory_kill_is_held_and_never_written_on_the_document(tmp_path, monke
     monkeypatch.setattr(parallel, "fts_for_rows", killed)
     assert worker._execute_step(con, c, "fts", row) is False
     assert _state(con, row["uid"]) == before
-    assert worker.transient_failure(parallel.MemoryKilled(3, 4, "x"))
+    assert worker_deferrals.transient_failure(parallel.MemoryKilled(3, 4, "x"))
 
 
 def test_a_rows_deferral_after_a_kill_says_first_what_the_row_was_to_it(tmp_path, monkeypatch, isolated_config):
@@ -285,7 +290,7 @@ def test_the_rounds_parse_stops_with_the_worker_and_a_direct_call_does_not(why, 
     event.set()
     assert worker._execute_step(con, c, "fts", row) is False
     assert _state(con, row["uid"]) == before, "stopped before it parsed: nothing written"
-    worker.stage_fts(con, row, c)                      # a deposit's call, the event still set
+    worker_fts.stage_fts(con, row, c)                      # a deposit's call, the event still set
     if con.in_transaction:
         con.execute("COMMIT")
     assert _state(con, row["uid"])[3] == 1, "a direct call is not stopped"

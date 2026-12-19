@@ -17,6 +17,7 @@ from pathlib import Path
 from app.store import catalog, config, db
 from app.engines import collections as collections_mod, discovery, plugin_io
 from app.node import worker
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -94,7 +95,7 @@ def test_batch_is_all_or_nothing(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("post-batch failure")
 
-    monkeypatch.setattr(worker, "_batch_log", boom)   # runs after all peers
+    monkeypatch.setattr(worker_shared, "_batch_log", boom)   # runs after all peers
     assert worker._execute_step(con, c, "rdf", _pending(con)) is True
 
     done = con.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=1").fetchone()[0]

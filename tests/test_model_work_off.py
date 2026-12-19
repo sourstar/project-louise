@@ -75,8 +75,8 @@ def test_every_model_path_asks_it():
     the text embed stage's own mode all go through the one rule; a fourth
     model path must be added here."""
     from app.surfaces import louise
-    from app.node import worker
-    assert "db.model_work_off(" in inspect.getsource(worker._reader_stands_down)
+    from app.node import worker_models
+    assert "db.model_work_off(" in inspect.getsource(worker_models._reader_stands_down)
     src = inspect.getsource(louise.cmd_figures_embed)
     assert "model_work_off(" in src and "_ModeStop(" in src
     assert "model_work_off(" in inspect.getsource(louise._ModeStop)

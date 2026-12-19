@@ -30,12 +30,12 @@ def _collection(tmp_path, ids=(2600, 5, 151)):
 
 
 def _staged(tmp_path, ids=(2600, 5, 151)):
-    from app.node import worker
+    from app.node import worker_rdf
     c = _collection(tmp_path, ids)
     con = db.connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents ORDER BY uid").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")                # as the worker commits around its stage
     return c, con

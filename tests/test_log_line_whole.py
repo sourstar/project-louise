@@ -10,6 +10,7 @@ import sys
 
 from app.store import db
 from app.node import worker
+from app.node import worker_shared
 
 
 class _Writes:
@@ -29,7 +30,7 @@ def test_a_log_line_and_its_newline_are_one_write(isolated_config, monkeypatch):
     out = _Writes()
     monkeypatch.setattr(sys, "stdout", out)
     db.log_event(con, "info", "embed", "embedding goes on: the keeper's preload after the start has ended")
-    worker._node_line("pool")("EUR-Lex5.next fts: 1 part in the parse pool")
+    worker_shared._node_line("pool")("EUR-Lex5.next fts: 1 part in the parse pool")
     assert len(out.calls) == 2, out.calls
     assert all(c.endswith("\n") and c.count("\n") == 1 for c in out.calls), \
         "the text and its newline in two writes are what two threads interleave"

@@ -32,7 +32,7 @@ rule fired; the worker does not (operator, 2026-11-25, asked which: "keep
 report only").
 
 A LONG STEP COMMITS AS IT GOES (2026-12-18). The embed stream
-(`worker._embed_parallel`) is one call that selects, embeds and commits for
+(`worker_embed._embed_parallel`) is one call that selects, embeds and commits for
 as long as it may go on, and it is where every document of the node as
 configured is embedded: noted as a step from the moment it has candidates
 (`begin` — a call that selects nothing is not a try), each batch it commits

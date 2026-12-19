@@ -355,19 +355,20 @@ def test_the_end_of_a_call_does_not_pin_again_what_was_released(runner):
 
 
 def test_the_worker_releases_an_embed_stage_at_its_idle_boundary(runner, monkeypatch):
-    from app.node import worker
-    worker._pins.clear()
+    from app.node import worker_embed
+    from app.node import worker_shared
+    worker_shared._pins.clear()
     c = SimpleNamespace(name="gutenberg")
     recipe = SimpleNamespace(url=URL, model=M)
-    pin = worker._pin_begin(c, recipe)
+    pin = worker_embed._pin_begin(c, recipe)
     assert runner.pinned[M] is True
     import time
     # still in use: never released, however long the document takes
-    assert worker._release_idle_pins(now=time.time() + 10_000) == []
-    worker._pin_end(pin)
-    assert worker._release_idle_pins(now=time.time() + 1) == []
-    assert worker._release_idle_pins(now=time.time() + worker.PIN_IDLE_S + 1) == [pin]
-    assert runner.pinned[M] is False and worker._pins == {}
+    assert worker_shared._release_idle_pins(now=time.time() + 10_000) == []
+    worker_embed._pin_end(pin)
+    assert worker_shared._release_idle_pins(now=time.time() + 1) == []
+    assert worker_shared._release_idle_pins(now=time.time() + worker_shared.PIN_IDLE_S + 1) == [pin]
+    assert runner.pinned[M] is False and worker_shared._pins == {}
 
 
 def test_the_log_writer_ends_once_its_lines_are_written(monkeypatch):

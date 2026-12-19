@@ -18,7 +18,7 @@ import pytest
 from app.format import chunking, layers
 from app.engines import collections as collections_mod, discovery, embeddings, licensing
 from app.store import db
-from app.node import worker
+from app.node import worker_embed
 from app.bundles import genesis
 from app.plugins.wikipedia import SOURCE
 from app.plugins.wikipedia import archive as warchive
@@ -123,7 +123,7 @@ def collection(isolated_config, tmp_path, monkeypatch):
     assert {r[0] for r in con.execute("SELECT uid FROM documents")} == \
         {MOON, SUN, MARS, CHEESE}, "the dump's Moon is the archive's: no twin"
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1 WHERE error IS NULL")
-    worker.reset_backfill_cursors()
+    worker_embed.reset_backfill_cursors()
     return c
 
 
@@ -161,9 +161,9 @@ def test_the_encoder_holds_off_the_archive_range_but_for_what_no_read_covers(col
     supplies. Before any read only the dump page is its; after the walk,
     the straddler — which no single shard read can cover — is too."""
     con = db.connect(collection)
-    assert {r["uid"] for r in worker._backfill_rows(con, collection, 100)} == {CHEESE}
+    assert {r["uid"] for r in worker_embed._backfill_rows(con, collection, 100)} == {CHEESE}
     _drain(con, collection)
-    assert {r["uid"] for r in worker._backfill_rows(con, collection, 100)} == {CHEESE, SUN}
+    assert {r["uid"] for r in worker_embed._backfill_rows(con, collection, 100)} == {CHEESE, SUN}
 
 
 def test_a_rejected_shard_releases_its_own_documents_and_is_not_reread(collection, reads):
@@ -176,8 +176,8 @@ def test_a_rejected_shard_releases_its_own_documents_and_is_not_reread(collectio
                 "VALUES(?,?,'rejected',0)", (ARCHIVE, "data/en/001.parquet"))
     assert genesis.drain_next_shard(con, collection) is None
     assert reads == ["data/en/000.parquet"]
-    assert worker._covered_ranges(con, collection) == [(0, 11 * 10 ** 10 - 1)]
-    assert {r["uid"] for r in worker._backfill_rows(con, collection, 100)} == \
+    assert worker_embed._covered_ranges(con, collection) == [(0, 11 * 10 ** 10 - 1)]
+    assert {r["uid"] for r in worker_embed._backfill_rows(con, collection, 100)} == \
         {CHEESE, SUN, MARS}
 
 

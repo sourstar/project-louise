@@ -141,7 +141,8 @@ def test_redirects_yield_no_sections(corpus):
 
 
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_rdf
     collection = collections_mod.Collection(
         name="wikipedia", plugin="wikipedia", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -152,11 +153,11 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
 
     uid = f"wikipedia:{nid(1)}"
     row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
-    worker.stage_rdf(con, row, collection)
+    worker_rdf.stage_rdf(con, row, collection)
     refreshed = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
     assert refreshed["title"] == "The Moon" and refreshed["rdf_done"] == 1
 
-    chunks = worker._load_chunks(refreshed, collection)
+    chunks = worker_embed._load_chunks(refreshed, collection)
     assert chunks and "natural satellite" in chunks[0]["text"]
 
 

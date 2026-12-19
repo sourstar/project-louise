@@ -25,6 +25,11 @@ import pytest
 from app.engines import collections as collections_mod, discovery
 from app.store import db, node_state
 from app.node import health, worker
+from app.node import worker_maintain
+from app.node import worker_scan
+from app.node import worker_acquire
+from app.node import worker_embed
+from app.node import worker_shared
 from app.acquire import seeding
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -36,9 +41,9 @@ F, S, P, I, E = (node_state.FETCH, node_state.SEED, node_state.PARSE,
 def flags():
     """The worker's mode flags are process-wide: leave them as found."""
     yield
-    worker._paused.clear()
-    worker._acquire_only.clear()
-    worker._take_owed_scans()
+    worker_shared._paused.clear()
+    worker_shared._acquire_only.clear()
+    worker_scan._take_owed_scans()
 
 
 @pytest.fixture
@@ -103,7 +108,7 @@ def test_index_maintenance_runs_only_where_indexing_does(isolated_config, state,
     """It ran in "download/seeding only" until 2026-09-19: twelve Lance threads
     are neither downloading nor seeding."""
     node_state.set_worker_state(state)
-    assert worker._maintenance_allowed() is allowed
+    assert worker_maintain._maintenance_allowed() is allowed
 
 
 def test_health_holds_back_what_the_mode_does_not_run():
@@ -120,22 +125,22 @@ def test_health_holds_back_what_the_mode_does_not_run():
 def test_download_only_fetches_and_does_not_scan(collection, monkeypatch):
     con = db.connect(collection)
     fetched, scanned = [], []
-    monkeypatch.setattr(worker, "_acquire", lambda c, coll, reason: fetched.append("corpus"))
-    monkeypatch.setattr(worker, "_acquire_archive",
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda c, coll, reason: fetched.append("corpus"))
+    monkeypatch.setattr(worker_acquire, "_acquire_archive",
                         lambda c, coll, reason, force=False: fetched.append("archive"))
     monkeypatch.setattr(discovery, "sync_collection",
                         lambda c, coll, stop=None: scanned.append(coll.name) or {})
 
-    worker._acquire_only.set()
-    worker._discover(con, collection, "interval")
+    worker_shared._acquire_only.set()
+    worker_acquire._discover(con, collection, "interval")
     assert fetched == ["corpus", "archive"], "the download goes on"
     assert scanned == [], "a scan is parsing, and this mode parses nothing"
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
 
     # it is OWED, not dropped: scanned when everything runs again
-    assert worker._take_owed_scans() == {"alpha"}
-    worker._acquire_only.clear()
-    worker._discover(con, collection, "landed while the node parsed nothing")
+    assert worker_scan._take_owed_scans() == {"alpha"}
+    worker_shared._acquire_only.clear()
+    worker_acquire._discover(con, collection, "landed while the node parsed nothing")
     assert scanned == ["alpha"]
 
 
@@ -143,10 +148,10 @@ def test_download_only_fetches_and_does_not_scan(collection, monkeypatch):
 def test_a_plain_scan_is_owed_in_every_mode_that_parses_nothing(collection, monkeypatch, flag):
     con = db.connect(collection)
     getattr(worker, flag).set()
-    worker._scan_only(con, collection, "background fetch finished")
+    worker_acquire._scan_only(con, collection, "background fetch finished")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
-    assert worker._take_owed_scans() == {"alpha"}
-    assert worker._take_owed_scans() == set(), "taken once"
+    assert worker_scan._take_owed_scans() == {"alpha"}
+    assert worker_scan._take_owed_scans() == set(), "taken once"
 
 
 def test_a_running_scan_stops_when_the_mode_changes_and_the_rest_is_owed(collection,
@@ -158,14 +163,14 @@ def test_a_running_scan_stops_when_the_mode_changes_and_the_rest_is_owed(collect
 
     def a_long_scan(c, coll, stop=None):
         asked.append(stop.is_set())           # running: nothing holds it
-        worker._acquire_only.set()            # the operator presses the button
+        worker_shared._acquire_only.set()            # the operator presses the button
         asked.append(stop.is_set())           # ...and the scan sees it at its next ref
         return {"added": 1}
 
     monkeypatch.setattr(discovery, "sync_collection", a_long_scan)
-    worker._scan_only(con, collection, "interval")
+    worker_acquire._scan_only(con, collection, "interval")
     assert asked == [False, True]
-    assert worker._take_owed_scans() == {"alpha"}
+    assert worker_scan._take_owed_scans() == {"alpha"}
     said = [r["message"] for r in con.execute("SELECT message FROM events")]
     assert any("runs no parsing now" in m for m in said)
 
@@ -181,15 +186,15 @@ def test_sigterm_still_stops_a_scan_and_owes_nothing(collection, monkeypatch):
 
     stop_outer = stop
     monkeypatch.setattr(discovery, "sync_collection", scan)
-    worker._scan_only(con, collection, "interval", stop=stop)
-    assert worker._take_owed_scans() == set(), "a stopping node owes the next boot's scan, not this"
+    worker_acquire._scan_only(con, collection, "interval", stop=stop)
+    assert worker_scan._take_owed_scans() == set(), "a stopping node owes the next boot's scan, not this"
 
 
 def test_the_real_scan_still_runs_where_everything_runs(collection):
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")
+    worker_acquire._scan_only(con, collection, "startup")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 3
-    assert worker._take_owed_scans() == set()
+    assert worker_scan._take_owed_scans() == set()
 
 
 # ---- embedding stops with the mode, at the unit SIGTERM already has ----------------------------
@@ -212,26 +217,26 @@ def test_a_document_in_flight_stops_at_its_next_slice_when_the_mode_changes(coll
     def embed(texts, **kw):
         slices.append(len(texts))
         if len(slices) == 2:
-            worker._acquire_only.set()          # the operator presses the button
+            worker_shared._acquire_only.set()          # the operator presses the button
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
 
     monkeypatch.setattr(embeddings, "_embed_texts", embed)
     chunks = [{"id": f"g:1:{i}", "seq": i, "chapter": "", "text": f"chunk {i}"}
               for i in range(8)]
-    assert worker._embed_stop.is_set() is False
+    assert worker_embed._embed_stop.is_set() is False
     with pytest.raises(embeddings.EmbedInterrupted):
-        embeddings.upsert_book(1, "en", chunks, collection, stop=worker._embed_stop)
+        embeddings.upsert_book(1, "en", chunks, collection, stop=worker_embed._embed_stop)
     assert slices == [2, 2], "it went on embedding after the mode stopped running it"
 
     # ...and it resumes from what is written when everything runs again
-    worker._acquire_only.clear()
-    assert embeddings.upsert_book(1, "en", chunks, collection, stop=worker._embed_stop) == 8
+    worker_shared._acquire_only.clear()
+    assert embeddings.upsert_book(1, "en", chunks, collection, stop=worker_embed._embed_stop) == 8
     assert slices == [2, 2, 2, 2], "the four chunks already written were embedded again"
 
 
 def test_both_embed_paths_hand_the_mode_aware_stop_to_the_write():
     import inspect
-    for fn in (worker.stage_embed, worker._embed_parallel):
+    for fn in (worker_embed.stage_embed, worker_embed._embed_parallel):
         source = inspect.getsource(fn)
         assert "stop=_embed_stop" in source, fn.__name__
         assert "stop=_stop" not in source, fn.__name__
@@ -239,9 +244,9 @@ def test_both_embed_paths_hand_the_mode_aware_stop_to_the_write():
 
 @pytest.mark.parametrize("flag", ["_paused", "_acquire_only"])
 def test_the_embed_stop_follows_every_mode_that_embeds_nothing(flag):
-    assert worker._embed_stop.is_set() is False
+    assert worker_embed._embed_stop.is_set() is False
     getattr(worker, flag).set()
-    assert worker._embed_stop.is_set() is True
+    assert worker_embed._embed_stop.is_set() is True
 
 
 def test_an_archive_pass_in_flight_ends_at_its_next_row_when_the_mode_changes(collection,
@@ -254,15 +259,15 @@ def test_an_archive_pass_in_flight_ends_at_its_next_row_when_the_mode_changes(co
 
     def drain(con, coll, *, stop=None, eager=True):
         seen["before"] = stop.is_set()
-        worker._paused.set()                  # the operator presses pause
+        worker_shared._paused.set()                  # the operator presses pause
         seen["after"] = stop.is_set()
         return None
 
     monkeypatch.setattr(worker.bundle_genesis, "drain_next_shard", drain)
-    monkeypatch.setattr(worker, "_acquire_archive", lambda *a, **k: None)
-    monkeypatch.setattr(worker, "_vector_writes_allowed", lambda c, con=None: True)
-    monkeypatch.setattr(worker, "_license_allows", lambda *a: True)
-    monkeypatch.setattr(worker, "_quarantine_allows", lambda *a: True)
-    monkeypatch.setattr(worker, "_ingest_pending", lambda con, collection=None: False)
-    worker._drain_remote_archive(db.connect(collection), archived, threading.Event())
+    monkeypatch.setattr(worker_acquire, "_acquire_archive", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_vector_writes_allowed", lambda c, con=None: True)
+    monkeypatch.setattr(worker_shared, "_license_allows", lambda *a: True)
+    monkeypatch.setattr(worker_acquire, "_quarantine_allows", lambda *a: True)
+    monkeypatch.setattr(worker_acquire, "_ingest_pending", lambda con, collection=None: False)
+    worker_acquire._drain_remote_archive(db.connect(collection), archived, threading.Event())
     assert seen == {"before": False, "after": True}

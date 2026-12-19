@@ -580,7 +580,7 @@ class _Stood:
 
 #: WHAT STANDING ASIDE COST CORPUS WORK, per plugin, since the process
 #: started. Counted here, by the waiting thread; published by the worker's
-#: stats beat (`stood_aside`, worker._log_shares), never logged from here —
+#: stats beat (`stood_aside`, worker_publish._log_shares), never logged from here —
 #: telemetry is published by someone other than the thread doing the work.
 #: Until 2026-11-07 nothing counted it: München found no line saying whether
 #: wikidata's embedding stood aside at all while a person searched.

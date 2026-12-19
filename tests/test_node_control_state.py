@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient
 from app.engines import collections as collections_mod
 from app.store import config, db, node_state
 from app.node import worker
+from app.node import worker_publish
+from app.node import worker_shared
 
 
 def _collection(tmp_path, name):
@@ -316,7 +318,7 @@ def test_the_api_writes_the_row_the_worker_reads(isolated_config, monkeypatch):
         assert client.post("/api/control", json={"state": "seed-only"}).status_code == 200
         assert client.get("/api/status").json()["worker_state"] == "seed-only"
     try:
-        worker._main_loop_live.set()
-        assert worker._control_state_for_beat(node_state.connect()) == "seed-only"
+        worker_shared._main_loop_live.set()
+        assert worker_publish._control_state_for_beat(node_state.connect()) == "seed-only"
     finally:
-        worker._main_loop_live.clear()
+        worker_shared._main_loop_live.clear()

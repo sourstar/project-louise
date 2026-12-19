@@ -15,7 +15,7 @@ import pytest
 
 from app.engines import collections as collections_mod, embeddings
 from app.store import config
-from app.node import worker
+from app.node import worker_embed
 
 RECIPE = collections_mod.EmbedRecipe(url="http://enc", api="openai", model="m",
                                      dtype="f16", ctx=512, batch=4)
@@ -198,7 +198,7 @@ def test_a_streams_short_documents_share_requests(tmp_path, monkeypatch, encoder
     enc = encoder(slow=0.3)
     recipe = replace(RECIPE, batch=16)
     monkeypatch.setattr(config, "EMBED_PLUGIN_SLOTS", 1)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": row["uid"]}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": row["uid"]}])
     inside = {"n": 0, "max": 0}
     lock = threading.Lock()
 
@@ -213,7 +213,7 @@ def test_a_streams_short_documents_share_requests(tmp_path, monkeypatch, encoder
                 inside["n"] -= 1
         return len(chunks)
     monkeypatch.setattr(embeddings, "upsert_book", upsert)
-    assert worker._embed_parallel(con, c, recipe, slots=1)
+    assert worker_embed._embed_parallel(con, c, recipe, slots=1)
     assert inside["max"] == len(rows), "every short document submitted at once (up to 16 here)"
     assert max(len(r) for r in enc.requests) >= 2, "a request carried several documents' texts"
     assert sum(len(r) for r in enc.requests) == len(rows)
@@ -228,9 +228,9 @@ def test_a_batch_of_one_changes_nothing(tmp_path, monkeypatch, encoder):
     _feed_once(monkeypatch, con)
     made = []
     monkeypatch.setattr(embeddings, "Coalescer", lambda *a, **k: made.append(1))
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": "x"}])
     monkeypatch.setattr(embeddings, "upsert_book", lambda *a, **k: 1)
-    worker._embed_parallel(con, c, ONE, slots=2)
+    worker_embed._embed_parallel(con, c, ONE, slots=2)
     assert made == []
 
 

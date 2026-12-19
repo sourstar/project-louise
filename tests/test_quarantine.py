@@ -35,6 +35,8 @@ from app.engines import collections as collections_mod, embeddings, run_check
 from app.hold import copy_state
 from app.store import db, platform_config
 from app.node import health, worker
+from app.node import worker_publish
+from app.node import worker_acquire
 from app.surfaces import louise
 from app.ask import query_service
 from app.hold import collection as col, shard as shard_mod, envelope as env, runs as hold_runs
@@ -55,7 +57,7 @@ OTHER_URL = f"{ENDPOINT}/upstream/another-encoder"
 def fresh():
     copy_state.reset_cache()
     copy_state._switch.clear()
-    worker._quarantine_nagged.clear()
+    worker_acquire._quarantine_nagged.clear()
     yield
     copy_state.reset_cache()
 
@@ -296,7 +298,7 @@ def test_a_changed_run_requarantines_every_collection_of_that_encoder_and_only_t
 
     # the gate runs AT ONCE, with nothing to embed and nobody asking
     con = db.connect(loaded["sister"])
-    worker._settle_the_run(con, loaded["sister"])
+    worker_publish._settle_the_run(con, loaded["sister"])
     assert R2 in hold_runs.statements(root, "sister", made["sister"], signer=ME)
     for name in ("gutenberg", "sister"):
         assert state_of(loaded[name]).state == "in-use", \
@@ -308,12 +310,12 @@ def test_a_copy_that_arrived_whole_is_gated_without_any_embed_work(node, endpoin
     attest(root, codex, "roots"); attest(root, codex, "chunks")
     attest(root, codex, "records-vs-origin")
     assert state_of(collection).test("gate").status == "open"
-    worker._settle_the_run(db.connect(collection), collection)
+    worker_publish._settle_the_run(db.connect(collection), collection)
     assert state_of(collection).state == "in-use"
 
     cost = endpoint.texts
     for _ in range(10):
-        worker._settle_the_run(db.connect(collection), collection)
+        worker_publish._settle_the_run(db.connect(collection), collection)
     assert endpoint.texts == cost, "settling a settled run costs the encoder nothing"
 
 
@@ -396,7 +398,7 @@ def test_in_the_reporting_deploy_nothing_is_withheld(node, endpoint):
     assert collection in query_service.resolve_collections(None)
 
     con = db.connect(collection)
-    assert worker._quarantine_allows(con, collection, "embedding") is True
+    assert worker_acquire._quarantine_allows(con, collection, "embedding") is True
     said = [r["message"] for r in con.execute(
         "SELECT message FROM events WHERE stage='control'")]
     assert any("REPORT ONLY" in m and "quarantine" in m for m in said), \
@@ -420,7 +422,7 @@ def test_enforced_a_quarantined_copy_enters_no_list_and_is_named(node, endpoint,
 
     con = db.connect(collection)
     for use in ("embedding", "bundle import", "archive import"):
-        assert worker._quarantine_allows(con, collection, use) is False
+        assert worker_acquire._quarantine_allows(con, collection, use) is False
     assert health._copy_state(collection)[0].startswith("withheld: quarantine")
 
 
@@ -672,7 +674,7 @@ def test_a_copy_in_use_before_enforcement_stays_in_use_and_says_by_whose_decisio
 
     assert copy_state.withholds(collection) is None
     assert collection in query_service.resolve_collections(None)
-    assert worker._quarantine_allows(db.connect(collection), collection, "embedding") is True
+    assert worker_acquire._quarantine_allows(db.connect(collection), collection, "embedding") is True
     assert health._copy_state(collection) == ("", "")
     held = copy_state.held(root, "gutenberg", codex)
     assert (held.state, held.reasons) == (s.state, s.reasons), "the command reads the same"

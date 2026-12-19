@@ -16,7 +16,7 @@ import pytest
 
 from app.rage import card_record as cr
 from app.store import stats
-from app.node import worker
+from app.node import worker_embed
 from app.rage import dispatch
 from app.rage.dispatch import Level
 
@@ -103,16 +103,16 @@ def test_a_stream_with_candidates_left_has_work_waiting_and_one_run_dry_has_none
     c, con = _collection(tmp_path)
     _feed_once(monkeypatch, con)
     seen = []
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": "x"}])
 
     def upsert(*a, **k):
         seen.append(stats.recorder().feeders().get(c.name, {}).get("backlog"))
         return 1
     monkeypatch.setattr(embeddings, "upsert_book", upsert)
-    assert worker._embed_parallel(con, c, RECIPE, slots=2)
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert seen and seen[0] is True, "while its candidates are sent, work is waiting"
     assert c.name not in stats.recorder().feeders(), "the selection ran dry: nothing waits"
-    assert not worker._embed_parallel(con, c, RECIPE, slots=2)
+    assert not worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert c.name not in stats.recorder().feeders()
 
 
@@ -122,12 +122,12 @@ def test_a_stream_that_ends_at_its_deadline_still_has_work_waiting(tmp_path, mon
     from app.engines import embeddings
     c, con = _collection(tmp_path)
     rows = con.execute("SELECT rowid AS rid, * FROM documents").fetchall()
-    monkeypatch.setattr(worker, "_embed_candidates", lambda *a: rows)   # never runs dry
+    monkeypatch.setattr(worker_embed, "_embed_candidates", lambda *a: rows)   # never runs dry
     monkeypatch.setattr(embeddings, "held_chunks", lambda *a, **k: None)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": "x"}])
     monkeypatch.setattr(embeddings, "upsert_book", lambda *a, **k: 1)
     monkeypatch.setattr(config, "EMBED_STREAM_S", 0.0)
-    worker._embed_parallel(con, c, RECIPE, slots=2)
+    worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert stats.recorder().feeders()[c.name]["backlog"] is True, \
         "the gap until the next stream is the engine's"
 

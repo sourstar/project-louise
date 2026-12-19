@@ -505,42 +505,43 @@ def test_worker_starts_the_archive_fetcher_beside_the_corpus_fetch(collection, m
     went final (a cache slot freed)."""
     import threading
     from dataclasses import replace
-    from app.node import worker
+    from app.node import worker_acquire
+    from app.node import worker_shared
     started = []
-    monkeypatch.setattr(worker, "_archive_worker",
+    monkeypatch.setattr(worker_acquire, "_archive_worker",
                         lambda c, reason: started.append((c.name, reason)))
     monkeypatch.setitem(genesis.ARCHIVES, "test-arc", _declared_archive(["0"]))
-    worker._archive_threads.clear()
-    worker._archive_last_kick.clear()
-    worker._paused.clear()
+    worker_acquire._archive_threads.clear()
+    worker_acquire._archive_last_kick.clear()
+    worker_shared._paused.clear()
     con = db.connect(collection)
 
     remote = replace(collection, genesis_archive="test-arc", acquire_enabled=True)
-    worker._acquire_archive(con, remote, "startup")
-    for t in list(worker._archive_threads.values()):
+    worker_acquire._acquire_archive(con, remote, "startup")
+    for t in list(worker_acquire._archive_threads.values()):
         t.join(2)
     assert started == [("fake", "startup")]
 
     # throttled: the round-by-round kick does not restart it for a while
-    worker._acquire_archive(con, remote, "round")
+    worker_acquire._acquire_archive(con, remote, "round")
     assert len(started) == 1
     # ...unless a shard went final and freed a cache slot
-    worker._acquire_archive(con, remote, "shard final", force=True)
-    for t in list(worker._archive_threads.values()):
+    worker_acquire._acquire_archive(con, remote, "shard final", force=True)
+    for t in list(worker_acquire._archive_threads.values()):
         t.join(2)
     assert len(started) == 2
 
     # opt-in and state gates
-    worker._archive_last_kick.clear()
-    worker._acquire_archive(con, replace(remote, acquire_enabled=False), "startup")
-    worker._acquire_archive(con, replace(remote, genesis_archive=None), "startup")
-    worker._acquire_archive(con, replace(remote, genesis_archive="upstash-wikipedia-2024-06"),
+    worker_acquire._archive_last_kick.clear()
+    worker_acquire._acquire_archive(con, replace(remote, acquire_enabled=False), "startup")
+    worker_acquire._acquire_archive(con, replace(remote, genesis_archive=None), "startup")
+    worker_acquire._acquire_archive(con, replace(remote, genesis_archive="upstash-wikipedia-2024-06"),
                             "startup")
-    worker._paused.set()
+    worker_shared._paused.set()
     try:
-        worker._acquire_archive(con, remote, "startup")
+        worker_acquire._acquire_archive(con, remote, "startup")
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()
     assert len(started) == 2, "acquisition off / no archive / local archive / paused start nothing"
 
 
@@ -747,7 +748,7 @@ def test_a_proven_archive_survives_one_rejected_shard(collection, monkeypatch):
     to the local encoder. With NOTHING proven, a rejection still stops
     the archive (36 more downloads must not re-prove the same mismatch)."""
     from dataclasses import replace
-    from app.node import worker
+    from app.node import worker_embed
     con = db.connect(collection)
     cache = {}
     _write_medcpt_shard(cache, "0", range(1, 10))
@@ -773,13 +774,13 @@ def test_a_proven_archive_survives_one_rejected_shard(collection, monkeypatch):
     # coverage: shard 1's range (rejected) is the encoder's now, like the
     # final shards' — pretend shards 0 and 1 were never embedded
     con.execute("UPDATE documents SET embed_done=0 WHERE CAST(native_id AS INTEGER) < 20")
-    worker.reset_backfill_cursors()
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, declared, 100)}
+    worker_embed.reset_backfill_cursors()
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, declared, 100)}
     assert picked == set(range(1, 20)), picked
     # ...whereas a rejected shard beside an UNAPPLIED one keeps the latter covered
     con.execute("UPDATE genesis_imports SET state='fetched', pending=NULL WHERE shard='0'")
-    worker.reset_backfill_cursors()
-    picked = {int(r["native_id"]) for r in worker._backfill_rows(con, declared, 100)}
+    worker_embed.reset_backfill_cursors()
+    picked = {int(r["native_id"]) for r in worker_embed._backfill_rows(con, declared, 100)}
     assert picked == set(range(10, 20)), picked
 
     # nothing proven + a rejection = the archive stops, and covers nothing
@@ -787,8 +788,8 @@ def test_a_proven_archive_survives_one_rejected_shard(collection, monkeypatch):
     assert genesis.archive_stopped(con.execute("SELECT state FROM genesis_imports"))
     assert genesis.drain_next_shard(con, declared) is None
     assert genesis_fetch.next_shard_to_fetch(con, archive) is None
-    worker.reset_backfill_cursors()
-    assert {int(r["native_id"]) for r in worker._backfill_rows(con, declared, 100)} == set(range(1, 20))
+    worker_embed.reset_backfill_cursors()
+    assert {int(r["native_id"]) for r in worker_embed._backfill_rows(con, declared, 100)} == set(range(1, 20))
 
 
 # --- the proof is per ARCHIVE and persists; a small failing sample is never a verdict ---
@@ -968,12 +969,13 @@ def test_a_remote_archive_is_drained_on_the_pipeline_thread_not_the_gpu_loop(
     drained wherever the collection's pipeline runs."""
     from dataclasses import replace
     from app.node import worker
+    from app.node import worker_acquire
     con = db.connect(collection)
     drained = []
     monkeypatch.setattr(genesis, "drain_next_shard",
                         lambda con, c, stop=None, eager=True: (drained.append(c.genesis_archive), None)[1])
-    monkeypatch.setattr(worker, "_drain_bundle_inbox", lambda con, c: 0)
-    monkeypatch.setattr(worker, "_acquire_archive", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_drain_bundle_inbox", lambda con, c: 0)
+    monkeypatch.setattr(worker_acquire, "_acquire_archive", lambda *a, **k: None)
     monkeypatch.setitem(genesis.ARCHIVES, "test-arc", _declared_archive(["0"]))
 
     remote = replace(collection, genesis_archive="test-arc")
@@ -982,7 +984,7 @@ def test_a_remote_archive_is_drained_on_the_pipeline_thread_not_the_gpu_loop(
     assert drained == [], "the GPU loop must not run a remote archive's pass"
     worker._run_one_step(con, local, {}, pipeline_active=True)
     assert drained == ["upstash-wikipedia-2024-06"], "a local archive is still drained there"
-    assert worker._drain_remote_archive(con, remote, None) is False
+    assert worker_acquire._drain_remote_archive(con, remote, None) is False
     assert drained[-1] == "test-arc", "the pipeline thread's round drains the remote archive"
     # a collection running its whole pipeline on one thread drains both
     worker._run_one_step(con, remote, {}, pipeline_active=False)

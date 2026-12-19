@@ -234,8 +234,8 @@ def test_the_parts_of_the_resolution_are_asked_apart_only_where_they_were():
         "app/engines/collections.py:desired_embed_mode",   # `embed = p2p` needs a share: a file's rule, no peer's
         "app/share/gossip.py:leads",            # digest-benchmarks.gives: open
         "app/node/collection_card.py:_share_not_served",         # a card's words
-        "app/node/worker.py:_publish_pass",          # bundle-event.gives: open
-        "app/node/worker.py:_publisher_beat",        # which collections the publisher passes over
+        "app/node/worker_publish.py:_publish_pass",          # bundle-event.gives: open
+        "app/node/worker_publish.py:_publisher_beat",        # which collections the publisher passes over
     }, sorted(asked)
 
 

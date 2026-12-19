@@ -278,9 +278,9 @@ WAITS: dict[str, tuple[int, str]] = {
     "transfer.pool:run_pool:result": (1, "done"),
     "store.vector_place:_copy:result": (1, "threads"),
     "node.worker:_leave_at_stop_deadline:wait": (1, "stop"),
-    "node.worker:_embed_parallel.collect_write:result": (1, "threads"),
-    "node.worker:_embed_parallel:wait": (1, "threads"),
-    "node.worker:_embed_parallel:result": (1, "done"),
+    "node.worker_embed:_embed_parallel.collect_write:result": (1, "threads"),
+    "node.worker_embed:_embed_parallel:wait": (1, "threads"),
+    "node.worker_embed:_embed_parallel:result": (1, "done"),
     "node.worker_guard:_loop:wait": (1, "life"),
     "node.working_state:run:wait": (1, "life"),
 }
@@ -506,12 +506,12 @@ def test_the_reach_follows_a_call_through_a_module_s_name_and_through_self():
     """The reading the rules above stand on, held to three chains of the
     code as it is: through an imported module's name, through a function
     imported by name, through `self`."""
-    worker = stages.reach("node.worker:_stats_publisher", depth=4)
-    assert worker.get("share.seeder:sync") == "node.worker:_stats_publisher"
+    worker = stages.reach("node.worker_publish:_stats_publisher", depth=4)
+    assert worker.get("share.seeder:sync") == "node.worker_publish:_stats_publisher"
     assert "share.seeder:_door" in worker and "store.at_work:may_write" in worker
     assert "hold.model_pass:run_turn" in stages.reach("hold.model_pass:Pass.run", depth=2)
     assert "node.scheduled_checks:run_one" in stages.reach("node.scheduled_checks:loop", depth=4), "handed to a call by name"
-    assert "hold.update:run_child" in stages.reach("node.worker:_update_keeper", depth=4), "named without being called"
+    assert "hold.update:run_child" in stages.reach("node.worker_maintain:_update_keeper", depth=4), "named without being called"
     assert not OPENS & set(stages.reach("node.worker:_watch_stop_request", depth=4))
 
 

@@ -578,7 +578,7 @@ def index_books(entries, collection=None) -> None:
     Still idempotent per document: `delete_documents(book_id)` stays keyed on
     the individual book, so re-running a batch — in whole or in part — cannot
     duplicate anything. The caller must mark the documents done only AFTER
-    this returns (see worker.stage_fts): a crash between the commit here and
+    this returns (see worker_fts.stage_fts): a crash between the commit here and
     that mark simply re-indexes them, which is a no-op by construction.
     """
     if collection is not None and not text_index.writes(collection):

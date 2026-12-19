@@ -11,7 +11,7 @@ writers stop first, while there is still room to stop cleanly.
 THE FLOOR is the larger of `VECTORS_MIN_FREE_GB` and `VECTORS_MIN_FREE_FRACTION`
 of the filesystem (a ZFS pool slows down long before it is full). Below it:
 
-- the worker's vector writers defer (`worker._vector_writes_allowed`) — a
+- the worker's vector writers defer (`worker_acquire._vector_writes_allowed`) — a
   deferral, never an error on a document: the documents are fine, the disk is
   not — and say so in the event log, once per `SIGNAL_EVERY` per collection;
 - `bundles.importer.import_bundle` answers retryable, nothing written;

@@ -69,7 +69,7 @@ def record_rejected(con, *, bundle_id: str | None, producer_pubkey: str | None,
                     collection: str | None = None) -> None:
     """A rejection is recorded here and NEVER in documents.error.
 
-    worker._next_book filters `error IS NULL` for the rdf and fts stages too,
+    worker_embed._next_book filters `error IS NULL` for the rdf and fts stages too,
     so writing an import failure onto the document would let one malicious
     bundle remove that document from the ENTIRE pipeline, permanently.
     """

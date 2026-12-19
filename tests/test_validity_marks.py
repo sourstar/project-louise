@@ -14,7 +14,8 @@ from tests.test_validity import V12_ID, _run, _table, versioned  # noqa: F401 â€
 
 from app.store import db, fts
 from app.engines import embeddings, validity
-from app.node import worker
+from app.node import worker_embed
+from app.node import worker_fts
 
 
 def _the_roll_meanwhile(c, native_id: int):
@@ -48,7 +49,7 @@ def test_a_roll_during_the_text_index_keeps_its_reset(versioned, monkeypatch):
             fired.append(1)
             _the_roll_meanwhile(c, V12_ID)
     monkeypatch.setattr(fts, "index_books", index_then_roll)
-    worker.stage_fts(con, _doc(con, V12_ID), c)
+    worker_fts.stage_fts(con, _doc(con, V12_ID), c)
     if con.in_transaction:
         con.execute("COMMIT")
     assert fired
@@ -75,13 +76,13 @@ def test_a_roll_during_an_embed_keeps_its_reset(versioned, monkeypatch):
             _the_roll_meanwhile(c, V12_ID)
         return got
     monkeypatch.setattr(embeddings, "upsert_book", embed_then_roll)
-    worker.stage_embed(con, _doc(con, V12_ID), c)
+    worker_embed.stage_embed(con, _doc(con, V12_ID), c)
     assert fired
     t = _table(con)[V12_ID]
     assert (_doc(con, V12_ID)["embed_done"], t["synced"]) == (0, 0), \
         "the reset survives: neither embedded nor synced from the old columns"
     monkeypatch.setattr(embeddings, "upsert_book", real)
-    worker.stage_embed(con, _doc(con, V12_ID), c)            # its turn again
+    worker_embed.stage_embed(con, _doc(con, V12_ID), c)            # its turn again
     assert (_doc(con, V12_ID)["embed_done"], _table(con)[V12_ID]["synced"]) == (1, 1)
     rows = embeddings._conn(c).open_table(embeddings.TABLE).search().where(
         f"book_id = {V12_ID}", prefilter=True).limit(500).to_list()
@@ -106,7 +107,7 @@ def test_a_roll_during_the_batched_embed_keeps_its_reset(versioned, monkeypatch)
             _the_roll_meanwhile(c, V12_ID)
         return got
     monkeypatch.setattr(embeddings, "upsert_book", embed_then_roll)
-    worker._embed_parallel(con, c, c.embed, slots=1)
+    worker_embed._embed_parallel(con, c, c.embed, slots=1)
     if con.in_transaction:
         con.execute("COMMIT")
     assert fired

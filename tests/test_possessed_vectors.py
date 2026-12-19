@@ -15,7 +15,8 @@ import pytest
 
 from app.engines import collections as collections_mod, discovery, embeddings
 from app.store import db
-from app.node import worker
+from app.node import worker_maintain
+from app.node import worker_embed
 from app.share import contribute, possession
 
 
@@ -38,7 +39,7 @@ def _multi_chunk(con, collection):
     found the fixture corpus in (a Windows bind mount lists 10002 — one
     chunk — first; München's gate, 2026-10-23)."""
     for row in con.execute("SELECT * FROM documents ORDER BY uid"):
-        chunks = worker._load_chunks(row, collection)
+        chunks = worker_embed._load_chunks(row, collection)
         if len(chunks) >= 2:
             return row, chunks
     raise AssertionError("the fixture corpus holds no document of two chunks")
@@ -124,15 +125,15 @@ def test_the_worker_asks_possession_with_the_row_s_content_hash(collection, monk
                         (held, part_hash[0]) if uid in held else None)
     c = collection
     monkeypatch.setattr(type(c), "codex", property(lambda self: object()), raising=False)
-    got = worker._possessed_vectors(con, c, row, [{"id": "a"}, {"id": "b"}])
+    got = worker_embed._possessed_vectors(con, c, row, [{"id": "a"}, {"id": "b"}])
     assert got == {"x": [1.0]} and seen == {"uid": row["uid"], "h": "h1", "n": 2}
     # Perugia, 2026-10-23: the manifest's column NULL on every row — the
     # record's hash comes from the part that holds it
     con.execute("UPDATE documents SET content_hash=NULL")
     row = con.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()
-    assert worker._possessed_vectors(con, c, row, [{"id": "a"}]) == {"x": [1.0]} and seen["h"] == "h-snap"
+    assert worker_embed._possessed_vectors(con, c, row, [{"id": "a"}]) == {"x": [1.0]} and seen["h"] == "h-snap"
     part_hash[0] = None
-    assert worker._possessed_vectors(con, c, row, [{"id": "a"}]) == {}, "no hash anywhere, no claim: embedded"
+    assert worker_embed._possessed_vectors(con, c, row, [{"id": "a"}]) == {}, "no hash anywhere, no claim: embedded"
 
 
 def test_a_record_no_bundle_holds_looks_up_no_hash(collection, monkeypatch):
@@ -150,7 +151,7 @@ def test_a_record_no_bundle_holds_looks_up_no_hash(collection, monkeypatch):
     con.execute("UPDATE documents SET content_hash=NULL")
     row = con.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()
     monkeypatch.setattr(type(collection), "codex", property(lambda self: object()), raising=False)
-    assert worker._possessed_vectors(con, collection, row, [{"id": "a"}]) == {}
+    assert worker_embed._possessed_vectors(con, collection, row, [{"id": "a"}]) == {}
 
 
 def test_a_held_record_s_hash_is_read_from_its_bundle_s_part_only(tmp_path, monkeypatch):
@@ -203,12 +204,12 @@ def test_a_fetched_shard_s_hashes_fill_the_manifest_s_empty_column(collection, m
     monkeypatch.setattr(possession, "part_records",
                         lambda root, name, snap, s: [(u, f"snap-{u}") for u in
                                                      (uids[:half] if s.n == 1 else uids[half:-1])])
-    n = worker._fill_content_hashes(con, collection)
+    n = worker_maintain._fill_content_hashes(con, collection)
     got = dict(con.execute("SELECT uid, content_hash FROM documents"))
     assert got[uids[0]] == "built-newer", "never overwritten"
     assert all(got[u] == f"snap-{u}" for u in uids[1:-1]) and got[uids[-1]] is None
     assert n == len(uids) - 2
-    assert worker._fill_content_hashes(con, collection) == 0, "once filled, nothing to do"
+    assert worker_maintain._fill_content_hashes(con, collection) == 0, "once filled, nothing to do"
 
 
 def test_the_index_is_built_once_however_many_threads_ask(tmp_path, monkeypatch):
@@ -247,13 +248,13 @@ def test_a_document_its_table_already_holds_asks_no_bundle(collection, monkeypat
     bundle — and so builds no possession index."""
     def never(*a, **k):
         raise AssertionError("possession asked for a document its own table holds whole")
-    monkeypatch.setattr(worker, "_given", never)
+    monkeypatch.setattr(worker_embed, "_given", never)
     con = db.connect(collection)
     row, chunks = _multi_chunk(con, collection)
     nid = int(row["native_id"])
     held = embeddings.HeldRead({nid: {c["id"]: {"text": c["text"], "vector": [0.0]} for c in chunks}}, 1)
-    assert worker._holds_all(held, nid, chunks)
-    assert not worker._holds_all(held, nid, chunks + [{"id": "x:9", "text": "new"}])
-    assert not worker._holds_all(None, nid, chunks)
+    assert worker_embed._holds_all(held, nid, chunks)
+    assert not worker_embed._holds_all(held, nid, chunks + [{"id": "x:9", "text": "new"}])
+    assert not worker_embed._holds_all(None, nid, chunks)
     changed = embeddings.HeldRead({nid: {c["id"]: {"text": "older", "vector": [0.0]} for c in chunks}}, 1)
-    assert not worker._holds_all(changed, nid, chunks), "a changed text is embedded, and may be given"
+    assert not worker_embed._holds_all(changed, nid, chunks), "a changed text is embedded, and may be given"

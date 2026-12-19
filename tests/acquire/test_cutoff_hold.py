@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.node import worker
+from app.node import worker_acquire
 from app.acquire import cutoff_hold, engine
 from app.hold import template as tpl
 from tests.hold.conftest import PLATFORM, pubmed
@@ -148,15 +148,15 @@ def test_the_worker_asks_a_held_fetch_again_and_says_why_without_an_error(tmp_pa
     collection, con = _wired(tmp_path, monkeypatch, held)
     try:
         before = time.time()
-        worker._acquire_worker(collection, _SPEC, "demo", "startup")
+        worker_acquire._acquire_worker(collection, _SPEC, "demo", "startup")
         rows = con.execute("SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id").fetchall()
         assert rows[-1][0] == "info" and "held — met: the fetch waits for snapshot 2026-12" in rows[-1][1]
         assert not [r for r in rows if r[0] in ("error", "warn")], "a hold is neither a failure nor a refusal"
-        assert worker._claim_retries[collection.name] >= before + cutoff_hold.RETRY_S - 1
-        assert worker._retry_reason[collection.name] == "snapshot 2026-12"
+        assert worker_acquire._claim_retries[collection.name] >= before + cutoff_hold.RETRY_S - 1
+        assert worker_acquire._retry_reason[collection.name] == "snapshot 2026-12"
     finally:
         _forget_more(collection.name)
-        worker._retry_reason.pop(collection.name, None)
+        worker_acquire._retry_reason.pop(collection.name, None)
         con.close()
 
 

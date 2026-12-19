@@ -8,7 +8,7 @@ rdf (tests/test_worker_lock_deferral.py), an encoder away in embed
 (tests/test_embed_deferral.py), the large lane (tests/
 test_worker_memory_deferral.py). It lives in TWO places — the ladder of
 `worker._run_step`, which every single-document stage goes through, and
-`worker.transient_failure`, which the embed stream asks
+`worker_deferrals.transient_failure`, which the embed stream asks
 (`_embed_parallel`) — and the two had come apart: the stream deferred a
 vector table without its validity columns (2026-10-13) and the step wrote
 it on the document as an error. Found 2026-12-18 by writing this table
@@ -44,6 +44,8 @@ from app.store import catalog, db
 from app.format import chunking
 from app.engines import collections as collections_mod, discovery, embeddings, parallel
 from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.bundles.writer_lock import VectorWriteBusy
 from app.hold import runs as hold_runs
 
@@ -133,7 +135,7 @@ def test_a_deferral_leaves_the_document_as_it_was_and_says_so(stage, kind, tmp_p
         raise kind.make()
 
     monkeypatch.setitem(worker.STAGES, stage, meets_it)
-    monkeypatch.setattr(worker, "_exhausted_said", [0.0])       # said once a minute, per process
+    monkeypatch.setattr(worker_deferrals, "_exhausted_said", [0.0])       # said once a minute, per process
     assert worker._execute_step(con, c, stage, row) is False, "a deferral does not count as work done"
 
     after = dict(con.execute("SELECT * FROM documents WHERE uid=?", (before["uid"],)).fetchone())
@@ -152,10 +154,10 @@ def test_the_stream_defers_what_the_step_defers(kind):
     it decides first: an interruption, and a timeout (which may be the
     document's own after BLAME_AFTER)."""
     if set(kind.known_as) & STREAM_OWN:
-        source = inspect.getsource(worker._embed_parallel)
+        source = inspect.getsource(worker_embed._embed_parallel)
         assert "except embeddings.EmbedInterrupted" in source and "endpoint_timed_out(e)" in source
         return
-    assert worker.transient_failure(kind.make())
+    assert worker_deferrals.transient_failure(kind.make())
 
 
 def test_a_document_that_keeps_timing_out_alone_is_blamed(tmp_path, monkeypatch):

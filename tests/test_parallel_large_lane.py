@@ -15,7 +15,7 @@ import pytest
 
 from app.store import config
 from app.engines import parallel
-from app.node import worker
+from app.node import worker_deferrals
 
 K = 26
 BIG = parallel.LARGE_PEAK_BYTES // K + 1           # one byte past the lane's threshold
@@ -212,7 +212,7 @@ def test_a_row_deferred_before_is_asked_never_waited_for(fake_compute, monkeypat
 def test_the_worker_defers_a_memory_wait_and_never_errors_the_document():
     with pytest.raises(parallel.MemoryWait):
         parallel.raise_for({"type": "MemoryWait", "msg": "a large document waits"})
-    assert worker.transient_failure(parallel.MemoryWait("a large document waits"))
+    assert worker_deferrals.transient_failure(parallel.MemoryWait("a large document waits"))
 
 
 def test_eurlex_declares_its_measured_peak():
@@ -236,7 +236,7 @@ def test_a_document_that_can_never_fit_is_its_error_not_an_endless_deferral(fake
     assert got[0][0] is False and got[0][1]["type"] == "TooLarge"
     assert "67% of the worker's whole memory limit (24.0 GB)" in got[0][1]["msg"]
     assert got[1] == (True, "e:1") and pool.max_large == 1, "only the one that fits was submitted"
-    assert not worker.transient_failure(RuntimeError("TooLarge: " + got[0][1]["msg"])), \
+    assert not worker_deferrals.transient_failure(RuntimeError("TooLarge: " + got[0][1]["msg"])), \
         "an error a person sees, not a deferral"
 
 
@@ -309,7 +309,7 @@ def test_a_part_the_budget_cannot_take_is_deferred_never_parsed_here(fake_comput
     assert [ok for ok, _ in got] == [False, False] and {v["type"] for _, v in got} == {"MemoryWait"}
     with pytest.raises(parallel.MemoryWait):
         parallel.raise_for(got[0][1])
-    assert worker.transient_failure(parallel.MemoryWait("x")) and parallel.reserved() == 0
+    assert worker_deferrals.transient_failure(parallel.MemoryWait("x")) and parallel.reserved() == 0
 
 
 def test_a_failed_batch_gives_its_reservations_back(fake_compute, monkeypatch):

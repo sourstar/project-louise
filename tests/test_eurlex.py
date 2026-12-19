@@ -466,7 +466,8 @@ def test_the_origin_is_the_unit_relative_to_the_corpus(corpus):
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     from app.store import db
     from app.engines import discovery
-    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_rdf
     collection = collections_mod.Collection(
         name="eurlex", plugin="eurlex", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -476,10 +477,10 @@ def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 3
     uid = f"eurlex:{_nid('2016-06-30', ACT, 'en', 'ORIGINAL')}"
     row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
-    worker.stage_rdf(con, row, collection)
+    worker_rdf.stage_rdf(con, row, collection)
     row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
     assert row["rdf_done"] == 1 and row["error"] is None
-    chunks = worker._load_chunks(row, collection)
+    chunks = worker_embed._load_chunks(row, collection)
     assert len(chunks) >= 59 and chunks[0]["text"].startswith(row["title"])
     assert "(1) Council Regulation (EC) No 1225/2009" in chunks[0]["text"], "the header, then the recital"
 

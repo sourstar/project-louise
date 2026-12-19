@@ -1093,7 +1093,7 @@ def raise_for(err: dict):
     if err.get("type") == "UnindexableDocument":
         raise UnindexableDocument(err.get("msg", ""))
     if err.get("type") in ("PlatformMissing", "TokenizerMissing"):
-        # the node's condition, deferred by the worker (`worker.platform_missing`
+        # the node's condition, deferred by the worker (`worker_deferrals.platform_missing`
         # keys on the CLASS): a RuntimeError naming it in its message was an
         # error on every document that crossed the pool (2026-10-20)
         from ..format.chunking import PlatformMissing
@@ -1108,7 +1108,7 @@ def raise_for(err: dict):
 # pool in the last 30 s. That is wrong in the one way that matters — it hands
 # half the machine to a collection that has no work for the pool at all.
 # Live on the node, 2026-09-23: gutenberg only EMBEDS, and the embed path
-# chunks IN-PROCESS on its own thread (worker._load_chunks) and never enters
+# chunks IN-PROCESS on its own thread (worker_embed._load_chunks) and never enters
 # the pool; wikipedia is the only collection parsing and indexing, and it was
 # sized for half the children anyway, so six of twelve cores had nothing to
 # run on them.

@@ -608,7 +608,7 @@ _R_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, s
 _R_ROW = (f"SELECT {_R_COLS} FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=1 "
           f"AND error IS NULL")
 #: a walk window: a rowid RANGE on the integer key (the `+`s keep the scope
-#: index out of the plan, as worker._FTS_REINDEX_WINDOWED's)
+#: index out of the plan, as worker_embed._FTS_REINDEX_WINDOWED's)
 _R_WALK = (f"SELECT {_R_COLS} FROM documents WHERE rowid>? AND rowid<=? AND +in_scope=1 "
            f"AND +rdf_done=1 AND error IS NULL AND (fts_done=0 OR fts_version<? OR entity_version<?) "
            f"ORDER BY rowid LIMIT ?")

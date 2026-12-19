@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from app.engines import collections as collections_mod, licensing, spaces
 from app.store import config, db
-from app.node import health, worker
+from app.node import health
+from app.node import worker_shared
 from app.surfaces import web
 from app.acquire.spec import LicenseAckRequiredError
 
@@ -62,7 +63,7 @@ def test_health_search_and_the_worker_agree_when_the_gate_itself_fails(isolated_
     c = collections_mod.load_all()[0]
     assert query_service.withheld_reason(c), "search withholds"
     assert "cannot be judged" in health._withheld(c), "health says so"
-    assert worker._license_allows(db.connect(c), c, "indexing") is False, \
+    assert worker_shared._license_allows(db.connect(c), c, "indexing") is False, \
         "the worker withholds, rather than raising into its round"
 
 

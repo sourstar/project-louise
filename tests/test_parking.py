@@ -902,7 +902,7 @@ def test_for_the_document_path_it_is_busy_never_an_inputs_own_refusal(message):
     text's: not over the context, not a numeric failure, not the wrong
     endpoint — the batch is deferred and no document carries an error."""
     from app.engines import collections as collections_mod, embeddings
-    from app.node import worker
+    from app.node import worker_deferrals
     recipe = collections_mod.EmbedRecipe(url="http://enc:1", api="openai", model="m", dtype="f16", ctx=512)
     r = _no_room(message)
     assert not embeddings._over_budget(r) and not embeddings._numeric_failure(r)
@@ -910,7 +910,7 @@ def test_for_the_document_path_it_is_busy_never_an_inputs_own_refusal(message):
     # its own kind since 2026-11-29 (a question makes room and asks once more), still a busy answer
     assert isinstance(e, embeddings.EndpointNoRoom) and isinstance(e, embeddings.EndpointBusy) and e.status == 503
     assert not isinstance(e, (embeddings.EndpointRunRefused, embeddings.EndpointCanaryFailed))
-    assert worker.transient_failure(e), "deferred: no error is written to a document"
+    assert worker_deferrals.transient_failure(e), "deferred: no error is written to a document"
 
 
 def test_for_a_question_the_reranker_keeps_the_fused_order(monkeypatch):

@@ -7,7 +7,7 @@ the months a 40M-document corpus takes to index, the archive that had
 shards, 44 documents embedded, 8.25M indexed).
 
 This module is the archive's own acquisition stream. It runs on its own
-thread beside the corpus fetch (worker._acquire_archive), walks the
+thread beside the corpus fetch (worker_acquire._acquire_archive), walks the
 declared shards in order and lands each one in the collection's genesis
 cache, so that the importer (genesis.drain_next_shard) finds shards ON
 DISK and applies them for whatever is indexed so far.
