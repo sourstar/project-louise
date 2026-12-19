@@ -9,7 +9,7 @@ import collections
 import gzip
 from pathlib import Path
 
-from app import licensing
+from app.engines import licensing
 from app.plugins.base import RefSyncState
 from app.refs import readings, store as ref_store, tlio, wikisource_readings as wr
 

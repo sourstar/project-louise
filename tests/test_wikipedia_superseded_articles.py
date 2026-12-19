@@ -14,12 +14,13 @@ import bz2
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import SOURCE, archive, stream_index
 from app.plugins.wikipedia import source as wsrc
 from app.plugins.wikipedia.ids import DUMP_BASE, native_id_of
-from app.superseded import SERVED_WHY
+from app.ask.superseded import SERVED_WHY
 from tests.test_wikipedia_two_sources import DUMP, _rows
 from tools import wikipedia_supersede as tool
 
@@ -257,7 +258,7 @@ def test_a_stopped_retire_takes_nothing_read_ahead_and_says_so(held):
 
 
 def test_the_readers_follow_the_node_profile(monkeypatch):
-    from app import cpu_limit
+    from app.store import cpu_limit
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(cores=2))
     assert tool.readers() == min(2, tool.os.cpu_count() or 1)
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(cores=0))

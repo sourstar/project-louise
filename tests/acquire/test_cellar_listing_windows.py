@@ -135,7 +135,7 @@ def test_a_202_is_asked_again(no_backoff):
 
 
 def test_a_202_after_the_attempts_is_the_origin_s_episode_never_a_verdict(no_backoff):
-    from app import worker
+    from app.node import worker
     client = _Client([])
     with pytest.raises(TransportError) as e:
         cellar.sparql(client, "http://x", "SELECT 1", what="the 1958 page at offset 0 (hu)", charge=lambda n: None)
@@ -223,7 +223,7 @@ def test_a_window_s_episode_is_said_and_the_others_listed(mock, monkeypatch):
 
 
 def test_no_window_answering_is_the_origin_s_episode(mock, monkeypatch):
-    from app import worker
+    from app.node import worker
 
     def fail(year, languages):
         raise backoff.Deferred(f"cellar: the {year} window ({languages[0]}) answered 3 of the 4 rows its count "

@@ -6,7 +6,7 @@ import tomllib
 
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tools import migrate_model_keys as mig
 
 CODEX = 'codex = "sha256:' + "ab" * 32 + '"\n'

@@ -9,7 +9,8 @@ import types
 
 import pytest
 
-from app import sched, worker
+from app.engines import sched
+from app.node import worker
 
 
 class FakeCollection:

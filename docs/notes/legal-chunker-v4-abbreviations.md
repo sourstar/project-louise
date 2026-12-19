@@ -1,7 +1,7 @@
 # legal_article v4's abbreviations, checked (2026-11-21)
 
 **Status:** the per-language lists of v4 (`ABBREVIATIONS_V4`,
-`ABBREVIATIONS_V4_BEFORE_NUMBER`, app/chunking_legal.py) were written from memory
+`ABBREVIATIONS_V4_BEFORE_NUMBER`, app/format/chunking_legal.py) were written from memory
 (legal-chunker-v4.md §2). They are now checked against the Interinstitutional Style
 Guide and real EUR-Lex text, and corrected. v1–v3 are untouched (their golden digests
 pass), `CHUNK_VERSION` stays 3, nothing on the node moves. Of the 210 forms the 24

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app import plugin_io
+from app.engines import plugin_io
 
 
 def test_a_directory_unit_weighs_its_files(tmp_path):

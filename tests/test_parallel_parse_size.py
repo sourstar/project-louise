@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import parallel
+from app.engines import parallel
 from app.plugins.eurlex import formex
 from app.plugins.eurlex.source import FIGURE_SHARE, EurlexSource
 
@@ -116,7 +116,7 @@ def test_the_estimate_takes_what_the_parse_reads(monkeypatch):
     # a plugin that declares no peak, or answers nothing, is never asked
     other = SimpleNamespace(name="g", plugin_instance=lambda: object())
     assert parallel.learn_parse_sizes(other, [{"uid": "g:1", "path": "/g/1", "size": 1}]) == 0
-    # a task without a size (a discovery hash, app/discovery.py `_hashes`) is
+    # a task without a size (a discovery hash, app/engines/discovery.py `_hashes`) is
     # neither asked nor estimated: 0, as before — never sent to the lane
     task = {"uid": "e:9", "native_id": "9", "path": "/u/1", "ref": None, "held": None}
     assert parallel.learn_parse_sizes(coll, [task]) == 0 and parallel.peak_of(K, task) == 0
@@ -126,7 +126,8 @@ def test_compute_sends_an_unpacked_package_to_the_large_lane(monkeypatch):
     """Through `compute`: the row that is large only unpacked runs as a part
     of its own in the lane, its bound the time its unpacked bytes take."""
     monkeypatch.setattr(parallel, "_parse_sizes", type(parallel._parse_sizes)())
-    from app import config, scheduled_checks
+    from app.store import config
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: None)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
     monkeypatch.setattr(parallel, "_compute", lambda kind, c, part: [(True, r["uid"]) for r in part])

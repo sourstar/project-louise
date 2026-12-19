@@ -292,7 +292,7 @@ def test_the_judgement_keeps_no_history(keeps, clock):
 
 
 def test_the_request_s_body_and_the_reasons_a_model_gets_none(monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     from app.rage import dispatch
     keep.reset()
     assert keep.metadata(None) == {}
@@ -319,7 +319,7 @@ def test_the_request_s_body_and_the_reasons_a_model_gets_none(monkeypatch):
 
 
 def test_a_request_that_raises_or_fails_is_not_an_answer():
-    from app import model_load
+    from app.engines import model_load
     keep.reset()
     real = model_load.context_on_demand
     model_load.context_on_demand = lambda url, model: True          # type: ignore[assignment]
@@ -385,7 +385,7 @@ def test_a_request_sent_while_the_model_works_has_no_gap_and_a_held_one_is_count
 
 
 def test_the_line_the_worker_publishes(monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -415,7 +415,8 @@ def test_the_worker_s_beat_publishes_each_stream_s_line(isolated_config, monkeyp
     """Published by the worker's beat (`_log_shares`), never by the thread
     that sent the requests — one cumulative line a stream, naming its
     collection."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -582,7 +583,9 @@ def test_the_worker_s_beat_hands_rage_the_engines_count(isolated_config, monkeyp
     and gives it to the keeps: the first reading is a baseline, the second
     raises the keep this clock judged long enough — and says so with the
     collection's name, in the scheduler's lines."""
-    from app import db, run_check, worker
+    from app.store import db
+    from app.engines import run_check
+    from app.node import worker
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)
@@ -650,7 +653,9 @@ def test_a_discarded_context_is_never_left_uncounted_by_a_baseline(keeps, clock)
 
 
 def test_the_canarys_record_is_published_with_the_streams_lines(isolated_config, monkeypatch):
-    from app import db, run_check, worker
+    from app.store import db
+    from app.engines import run_check
+    from app.node import worker
     keep.reset()
     clock = Clock()
     monkeypatch.setattr(keep.KEEPS, "_clock", clock)

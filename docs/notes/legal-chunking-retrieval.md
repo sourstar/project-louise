@@ -10,7 +10,7 @@
   and the retrieval of the information (search by article code, tags to
   group articles by status and category, and so on…)."
 
-**Status:** the chunker is BUILT (`legal_article`, app/chunking_legal.py,
+**Status:** the chunker is BUILT (`legal_article`, app/format/chunking_legal.py,
 tests/test_chunking_legal.py); it is not wired into any plugin yet. The
 decisions below are the operator's. Every create (legi, neuris, eurlex,
 normattiva-nemo) waits for them: the chunker and its parameters are inside
@@ -77,7 +77,7 @@ Anthology are not reachable from the agent's network.
   - EU: "1." → "(a)" → "(i)" (Joint Practical Guide);
   - IT: comma "1.", "1-bis." → "a)" → "1)" (Circolare 20 aprile 2001).
 
-## 3. The chunker built: `legal_article` (app/chunking_legal.py)
+## 3. The chunker built: `legal_article` (app/format/chunking_legal.py)
 
 - One chunk per article (per section the plugin emits: article, annex,
   recital).
@@ -284,7 +284,7 @@ none parsed.
 | neuris | `extra.legal_force` (InForce, NotInForce, PartiallyInForce), `extra.in_force` | `extra.eli_type_document` (regtxt:typ) | `extra.abbreviation` (Jurabk) | `date` | — |
 
 "Not yet in force" is no record field in any of the four: it is a date,
-answered by `--as-of` over the validity index (app/validity.py). LEGI's
+answered by `--as-of` over the validity index (app/engines/validity.py). LEGI's
 ETAT (VIGUEUR_DIFF, MODIFIE) is nested in `meta_article`, which 09 §9.3's
 `extra.<key>` does not reach.
 
@@ -331,7 +331,7 @@ inside `space_id`, so measuring arms as collections would mean a new space and i
   (bytes in an exact space, the tolerance in a near one); seeds are never cached.
 - **The cut reads what the embed stage reads**: `[title, sections]` from the collection's fresh record,
   the parse only where there is none (a stale record could otherwise give one chunk id two texts).
-- **Readings**: `fts` (a throwaway index written by app/fts.py), `dense` (an exact scan, as deep in
+- **Readings**: `fts` (a throwaway index written by app/store/fts.py), `dense` (an exact scan, as deep in
   records as the text leg), `hybrid` (`retrieval._merge_rrf`) and `reranked` (`retrieval._reranked`,
   the collection's reranker). A rerank that falls back stops the run, and nothing is written.
 - **Scoring** is `run`'s: (act, article) by the chunk's label, the gold by key. There is one file per arm

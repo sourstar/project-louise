@@ -9,7 +9,9 @@ A sliding window hands a freed worker the next document immediately.
 import threading
 import time
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 
 
 def _seed(con, n):
@@ -93,7 +95,9 @@ def test_short_documents_are_cut_by_the_parse_pool_and_connections_are_lent(isol
     encoder answered in 5–36 ms. Short candidates are cut by the parse
     pool's children for the whole group; connections are lent, one per
     document in flight. The chunks are the ones the thread would cut."""
-    from app import config, discovery, layers, parallel, plugin_io
+    from app.store import config
+    from app.engines import discovery, parallel, plugin_io
+    from app.format import layers
     d = tmp_path / "g"
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None, corpus_dir=corpus_dir,

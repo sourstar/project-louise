@@ -1,5 +1,5 @@
 """The Lance calls that keep the index files they read open run in a child
-process that ends with them (app/lance_child.py; München, 2026-11-12: the
+process that ends with them (app/store/lance_child.py; München, 2026-11-12: the
 worker pinned 52 index files, 38 of them deleted, 4.5 GiB on ssd3, more at
 every refresh)."""
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app import config, lance_child, vector_index
+from app.store import config, lance_child, vector_index
 from tests.test_vector_index import _fill, collection  # noqa: F401 — the fixture
 
 

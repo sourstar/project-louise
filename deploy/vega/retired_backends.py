@@ -109,7 +109,7 @@ NODE_MODELS = Path("/mnt/ssd5/apps/localai/models")
 NODE_CONTAINER_BACKENDS = "/backends"
 PROC = Path("/proc")
 #: The worker's `<LOUISE_ROOT>/collections` (LOUISE_ROOT unset, so DATA_DIR,
-#: `/data`: app/config.py louise_root) as the host sees it: `<the source of the
+#: `/data`: app/store/config.py louise_root) as the host sees it: `<the source of the
 #: worker container's /data bind>/collections`, asked of docker each run
 #: (`worker_collections`), never a path written here — /data moved off ssd4
 #: (storage-tiering.md §12, 2026-11-23), and a stale copy read would name too

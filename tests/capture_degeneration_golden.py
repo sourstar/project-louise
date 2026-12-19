@@ -19,8 +19,13 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from app import chunking, collections as collections_mod, fts
-from app import db, discovery, retrieval, worker
+from app.format import chunking
+from app.engines import collections as collections_mod
+from app.store import fts
+from app.store import db
+from app.engines import discovery
+from app.ask import retrieval
+from app.node import worker
 from app.plugins.base import DiscoverState
 
 FIXTURES = Path(__file__).parent / "fixtures"

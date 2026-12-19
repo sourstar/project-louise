@@ -2,7 +2,7 @@
 Docker's log died with each container — every deploy and the 01:56Z panic
 erased the evidence of 2026-11-19/20. Now the worker's lines (written by
 its guard, its children's included) and the web's go to rotated files under
-the node's data as well (app/log_file.py, the standard library's
+the node's data as well (app/store/log_file.py, the standard library's
 RotatingFileHandler), bounded in size."""
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import config, log_file
+from app.store import config, log_file
 
 ROOT = Path(__file__).resolve().parent.parent
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ")
@@ -125,15 +125,15 @@ def test_the_guard_files_the_workers_lines_and_its_own(tmp_path):
 def test_the_web_entry_opens_its_file_before_uvicorn_configures_its_logging(monkeypatch):
     import uvicorn
 
-    from app import web_main
+    from app.surfaces import web_main
     order: list = []
     monkeypatch.setattr(log_file, "tee_std", lambda name: order.append(("tee", name)))
     monkeypatch.setattr(uvicorn, "main", lambda: order.append(("uvicorn", list(sys.argv))) or 0)
     monkeypatch.setattr(sys, "argv", ["x"])
-    assert web_main.main(["app.api:app", "--port", "8742"]) == 0
-    assert order == [("tee", "web"), ("uvicorn", ["uvicorn", "app.api:app", "--port", "8742"])]
+    assert web_main.main(["app.surfaces.api:app", "--port", "8742"]) == 0
+    assert order == [("tee", "web"), ("uvicorn", ["uvicorn", "app.surfaces.api:app", "--port", "8742"])]
     import signal
     assert signal.getsignal(signal.SIGTERM) is web_main._stopped_while_loading
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    from app import louise
+    from app.surfaces import louise
     assert louise.WEB_COMMAND[:2] == ("-m", "app.web_main"), "node start runs the image's own command"

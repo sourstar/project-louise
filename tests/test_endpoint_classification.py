@@ -14,7 +14,10 @@ import threading
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, retrieval, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db
+from app.ask import retrieval
+from app.node import worker
 from app.verify import backend_gate
 
 
@@ -314,7 +317,7 @@ def test_a_busy_query_encoder_still_degrades_quietly(serial, server):
     httpx.RemoteProtocolError("Server disconnected without sending a response."),
 ])
 def test_a_batch_cut_short_by_a_question_s_unload_is_a_deferral(serial, monkeypatch, answer):
-    """A person's question unloads the corpus encoders (app/question_card.py,
+    """A person's question unloads the corpus encoders (app/ask/question_card.py,
     LocalAI's backend shutdown); the batch on the card when it lands comes
     back as LocalAI's gRPC 500 or a dropped connection. The endpoint's state,
     never the documents': untouched, no pause, embedding allowed."""

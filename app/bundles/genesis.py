@@ -35,9 +35,10 @@ from typing import Callable, Iterator
 
 import numpy as np
 
-from .. import (chunking, config, db, embeddings, licensing, parallel,
-                plugin_io)
-from ..collections import recipe_for
+from ..format import chunking
+from ..store import config, db
+from ..engines import embeddings, licensing, parallel, plugin_io
+from ..engines.collections import recipe_for
 from . import ledger
 from .checks import check_degenerate, check_structural
 
@@ -1513,7 +1514,7 @@ def _local_chunk_texts(collection, row) -> list[tuple[str, str]]:
     batch through the parse pool (`parallel.chunks_for_rows`), which is the
     same computation and eleven times the cores. Kept because it IS that
     computation for one document, and tools and tests read it as such."""
-    from .. import layers as layers_mod
+    from ..format import layers as layers_mod
     plugin = collection.plugin_instance()
     title, sections = plugin_io.title_and_sections(plugin, row, collection)
     return [(c["id"], c["text"])
@@ -1780,9 +1781,9 @@ def import_shard(con, collection, archive: GenesisArchive, shard: str, *,
         # concurrent transaction Delete", München 2026-10-30) — normattiva's
         # lesson of 10-23 on the genesis path. Refused, it is a retryable
         # commit conflict: the pass defers (`vector_store_contended`, below)
-        # A split collection (app/vector_parts.py): each document to its
+        # A split collection (app/store/vector_parts.py): each document to its
         # part, every part the batch touches registered before the lock
-        from .. import vector_parts
+        from ..store import vector_parts
         targets = [(collection, batch_rows, batch_native)]
         if vector_parts.ensure_split(collection):
             by_book: dict[int, list] = {}
@@ -2064,7 +2065,7 @@ def import_shard(con, collection, archive: GenesisArchive, shard: str, *,
         raise
     except Exception as e:      # noqa: BLE001 — narrowed immediately, LAST so the
         # specific handlers above keep their state transitions
-        from ..worker import vector_store_contended
+        from ..node.worker import vector_store_contended
         if not vector_store_contended(e):
             raise
         # the index maintainer (or another writer) committed first: what

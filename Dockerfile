@@ -1,4 +1,4 @@
-# THE CDC EXTENSION (docs/notes/python-hot-spots.md, "D"): app/chunking.py's
+# THE CDC EXTENSION (docs/notes/python-hot-spots.md, "D"): app/format/chunking.py's
 # content-defined boundary loop, compiled — Rust through PyO3, built into a
 # wheel by maturin, the standard pair for a Python extension. Its own stage:
 # the toolchain never reaches the node, only the wheel. Every version pinned:
@@ -22,7 +22,7 @@ FROM python:3.12-slim AS base
 # lbzip2: the Wikidata dump's one bz2 stream decompressed on every core
 # (app/plugins/wikidata/pack.py; operator's yes 2026-10-20): measured on the
 # node 195 MB/s against 68.5 with the standard library's bz2, the same bytes.
-# The Ask page's "save pdf" (app/ask_pdf.py, WeasyPrint): Pango and HarfBuzz
+# The Ask page's "save pdf" (app/ask/ask_pdf.py, WeasyPrint): Pango and HarfBuzz
 # lay the text out, and the Noto fonts cover every script a collection holds
 # (core: Latin, Greek, Cyrillic, Arabic, Hebrew, Devanagari…; cjk: Chinese,
 # Japanese, Korean) — a PDF is drawn in the fonts installed, never fetched.
@@ -32,7 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl git rsync 
         libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
         fonts-noto-core fonts-noto-cjk fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
-# The GPU's name on the System page (app/gpu_probe.py): pci.ids, pinned by
+# The GPU's name on the System page (app/engines/gpu_probe.py): pci.ids, pinned by
 # commit and checksum. A distribution's copy lags the cards — the node's own
 # calls its Arc Pro B70 (8086:e223) "Battlemage G21 [Intel Graphics]".
 ADD https://raw.githubusercontent.com/pciutils/pciids/7bdf1c772c2a2253c8eba2fefaa5681e2f145ba1/pci.ids /usr/share/louise/pci.ids
@@ -59,7 +59,7 @@ WORKDIR /srv
 COPY requirements.txt constraints.txt ./
 RUN pip install --no-cache-dir -c constraints.txt -r requirements.txt
 # the cdc extension's wheel, from the stage above: not on PyPI and not in
-# requirements.txt (app/chunking.py runs its own loop without it); its
+# requirements.txt (app/format/chunking.py runs its own loop without it); its
 # version is checked against constraints.txt
 COPY --from=cdc-build /wheels /tmp/wheels
 RUN pip install --no-cache-dir -c constraints.txt /tmp/wheels/louise_cdc-*.whl && rm -rf /tmp/wheels
@@ -74,7 +74,7 @@ COPY tools ./tools
 # already. A source tree bind-mounted over /srv hides these, as it hides the
 # rest of the image.
 RUN python -m compileall -q -j 0 app tools
-# The image does not build unless app/chunking.py cuts through the extension
+# The image does not build unless app/format/chunking.py cuts through the extension
 # AND the extension cuts where the Python loop does, on 300 seeded texts
 # (exit 0 is IDENTICAL; without the extension the tool says INCOMPLETE, exit
 # 2). The proof that deploys is the same tool on the node's records.
@@ -89,7 +89,7 @@ COPY calibration ./calibration
 # a step-sister's read set (03 §3.2 read-gate): its figures and their list
 COPY describe ./describe
 EXPOSE 8742
-# uvicorn's command line behind the web's log file (app/web_main.py: its lines
+# uvicorn's command line behind the web's log file (app/surfaces/web_main.py: its lines
 # also to /data/logs/web.log, rotated; O1 of the 2026-11-21 review)
 CMD ["python", "-m", "app.web_main", "app.api:app", "--host", "0.0.0.0", "--port", "8742"]
 

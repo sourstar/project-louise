@@ -1,5 +1,5 @@
 """The plates in the Ask page's "save pdf" (operator, 2026-11-16: "the results
-pdf is not showing the pictures shown in the results"; app/ask_pdf.py). A
+pdf is not showing the pictures shown in the results"; app/ask/ask_pdf.py). A
 plate the page drew is drawn from this node's own bytes by the figure
 route's own function and display rule, as a `data:` image the fetcher serves
 from the page itself; anything it cannot draw is listed with the reason; no
@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import ask_pdf
+from app.ask import ask_pdf
 from app.ask import figures as figures_mod
-from app.ask_pdf import AskPdf, PdfPlate, PdfReference
+from app.ask.ask_pdf import AskPdf, PdfPlate, PdfReference
 
 WHEN = datetime(2026, 11, 16, 17, 0, tzinfo=timezone.utc)
 

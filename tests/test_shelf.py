@@ -3,7 +3,7 @@ docs/notes/collection-states.md): its whole folder on the archive root
 (LOUISE_ARCHIVE_ROOT), behind a link that takes its name, and back. The
 vector table's rows and nearest neighbours, the manifest's rows and the
 folder's links are the same after each way; a kill at any step leaves one
-valid folder and a run again finishes (app/shelf.py)."""
+valid folder and a run again finishes (app/hold/shelf.py)."""
 from __future__ import annotations
 
 import os
@@ -11,7 +11,8 @@ import sqlite3
 
 import pytest
 
-from app import config, shelf, vector_place
+from app.store import config, vector_place
+from app.hold import shelf
 from tests.test_vector_place import (  # noqa: F401
     Killed,
     _kill_at,
@@ -182,7 +183,8 @@ def test_rename_moves_the_archive_folder_and_relinks(shelvable):
 
 def test_the_state_command_refuses_shelving_while_the_worker_runs(monkeypatch, capsys, isolated_config,
                                                                  tmp_path):
-    from app import collection_lock, louise
+    from app.hold import collection_lock
+    from app.surfaces import louise
     from app.hold import lock as lock_mod
     tank = tmp_path / "tank1"
     tank.mkdir()
@@ -258,7 +260,7 @@ def test_boxed_prunes_every_derived_index_and_keeps_the_rest(shelvable):
 
 
 def test_a_reader_of_a_sister_s_index_keeps_her_marks(shelvable, monkeypatch):
-    from app import text_index
+    from app.hold import text_index
     n = shelvable
     _indexed(n)
     monkeypatch.setattr(text_index, "placement", lambda root, name: {"dir": "sister/index", "writer": "sister"})
@@ -267,7 +269,8 @@ def test_a_reader_of_a_sister_s_index_keeps_her_marks(shelvable, monkeypatch):
 
 
 def test_boxed_apply_prunes_before_it_shelves(monkeypatch, capsys, isolated_config, tmp_path):
-    from app import collection_lock, louise
+    from app.hold import collection_lock
+    from app.surfaces import louise
     from app.hold import lock as lock_mod
     tank = tmp_path / "tank1"
     tank.mkdir()

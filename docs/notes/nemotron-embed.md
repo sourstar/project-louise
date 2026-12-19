@@ -630,7 +630,7 @@ The chat model's jobs in Louise:
 - Ask's answers, streamed;
 - Ask's tool loop (`app/ask/chat.py`: `louise_search`, `louise_lookup`,
   `louise_traverse`);
-- document summaries, map then reduce (`app/summarize.py`).
+- document summaries, map then reduce (`app/ask/summarize.py`).
 
 | | model | Artificial Analysis Intelligence Index | size on the card | languages (card) |
 |---|---|---|---|---|

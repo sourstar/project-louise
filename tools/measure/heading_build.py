@@ -4,7 +4,9 @@
 # heading-weight table on it. Prepended: K, OUT, DATA.
 import copy, json, time
 from pathlib import Path
-from app import collections as cm, db, fts, worker
+from app.engines import collections as cm
+from app.store import db, fts
+from app.node import worker
 
 fts.HEADING_IN_BODY = K  # noqa: F821
 c = [x for x in cm.load_all() if x.name == "gutenberg"][0]

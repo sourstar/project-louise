@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from app import chunking, collections as collections_mod, plugin_io
+from app.format import chunking
+from app.engines import collections as collections_mod, plugin_io
 from app.pack import slicing
 from app.plugins import eli
 from app.plugins.base import DiscoverState, Mutability, UnindexableDocument
@@ -179,7 +180,7 @@ def test_the_consolidation_is_another_version_of_the_same_work(corpus):
 
 
 def test_validity_takes_one_version_per_work_and_language(corpus):
-    from app import validity
+    from app.engines import validity
     v = validity.from_plugin(SOURCE)
     a, c = (validity.of_doc(_doc(corpus, x), v, SOURCE) for x in (ACT, CONS))
     assert a["work"] == c["work"] == f"{ACT}/en" and a["from"] == 20160630 and c["from"] == 20180608
@@ -304,7 +305,7 @@ def test_an_article_carries_its_partition(corpus):
 
 def test_one_chunk_per_section_with_the_shared_space_s_chunker(corpus):
     doc = _doc(corpus, ACT)
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert SOURCE.chunking_profile == "legal_article"
     assert chunking.chunker_name(SOURCE.chunking_profile, Mutability.MUTABLE) == chunking.LEGAL_ARTICLE
     chunks = list(chunking_legal.chunk_legal_article(doc.uid, 1, doc.sections, params=chunking_legal.SHARED_LAYER[
@@ -432,7 +433,7 @@ def test_registered_with_its_declarations():
     assert s.default_profile["eli"]["jurisdiction"] == "EU"
     from app.hold import template
     assert template.default_slicing(s)["keys"] == ["lang", "type", "year"]
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert template.default_layers(s)[0].to_dict() == chunking_legal.SHARED_LAYER
 
 
@@ -463,7 +464,9 @@ def test_the_origin_is_the_unit_relative_to_the_corpus(corpus):
 
 
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
-    from app import db, discovery, worker
+    from app.store import db
+    from app.engines import discovery
+    from app.node import worker
     collection = collections_mod.Collection(
         name="eurlex", plugin="eurlex", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",

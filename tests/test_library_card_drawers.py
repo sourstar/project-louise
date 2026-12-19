@@ -21,9 +21,11 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, node_state, spaces, web
-from app import collection_card
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db, node_state
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 
 
 @pytest.fixture
@@ -323,10 +325,10 @@ def _details_text(html: str, name: str) -> str:
 
 def test_a_frozen_collection_shows_its_badge_since_when_by_whom_and_unfreeze_under_options(client):
     """docs/notes/collection-freeze.md §11: the badge in sight, who froze it
-    and when in the Details line — app/status.py's sentence, not the
+    and when in the Details line — app/hold/status.py's sentence, not the
     template's — and Unfreeze behind the card's warning. Freeze itself is
     the operator's command-line choice: the card never offers it."""
-    from app import status
+    from app.hold import status
     html = client.get("/admin/library").text
     card = _cards(html)["gutenberg"]
     assert "data-frozen" not in html and "frozen" not in _in_sight_text(html, "gutenberg")
@@ -402,7 +404,7 @@ def test_a_running_encoder_check_is_shown_on_its_card_and_on_the_cards_that_wait
     collection says the check runs, its run, since when and its expected end
     (from the last check on the model); another collection on the same model
     says it waits for it — or, with a gate twin, that it keeps embedding."""
-    from app import run_check
+    from app.engines import run_check
     html = client.get("/admin/library").text
     assert "data-gate-running" not in html and "data-gate-waiting" not in html
     recipe = collections_mod.recipe_for(next(c for c in collections_mod.load_all()

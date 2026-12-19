@@ -442,14 +442,14 @@ A run is a model pass over the collection on the large chat model: the read stag
 (step-read-stage.md R1–R6), one stage with two producers. Its cost is measured on ten books before the
 whole run.
 
-`app/summarize.py`'s book summaries are not these. They are cached in the target collection's own
+`app/ask/summarize.py`'s book summaries are not these. They are cached in the target collection's own
 manifest (`summaries`), which "never written into the collection it was made from" (CLAUDE.md, #1071)
 no longer allows: their fate is the operator's.
 
 ## The mention method, designed (architecture, 2026-11-30)
 
 The first of the four methods. Built next; nothing here runs yet. The selection is built
-(`app/gutenberg_data.py`, #1099), and its counts on the node come first
+(`app/ask/gutenberg_data.py`, #1099), and its counts on the node come first
 (`tools/measure/gutenberg_data_selection.py`, against München's table of 2026-11-08).
 
 **Per chunk of a selected book.** Each chunk is cut through `layers.chunks_for_document` (invariant 1),

@@ -99,7 +99,7 @@ def test_pairs_and_texts_are_other_requests(tmp_path):
 
 
 def test_the_answers_are_derived_data_beside_the_collections(tmp_path, monkeypatch):
-    from app import derived
+    from app.store import derived
     monkeypatch.delenv("LOUISE_CACHE_DIR", raising=False)
     assert ga.where(tmp_path) == tmp_path / derived.BESIDE / ga.KIND
     assert ga.current() is None

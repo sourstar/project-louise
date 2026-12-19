@@ -1201,10 +1201,10 @@ the live deployment:
     for gutenberg, pubmed, wikipedia); `tools/pack_convert.py` for a
     corpus without a collection; `torrent publish --per-slice` (member =
     slice, rooted at the pack, plus a manifest member, under the torrent
-    collection); chunker LAYERS per amendment 41 (`app/layers.py`,
+    collection); chunker LAYERS per amendment 41 (`app/format/layers.py`,
     `[[layers]]` in the TOML, `chunks_for_document` in every stage, the
     ordered layers in the space id only when more than one); and the
-    LOCAL VECTOR INDEX (`app/vector_index.py`: Lance IVF-PQ by default —
+    LOCAL VECTOR INDEX (`app/store/vector_index.py`: Lance IVF-PQ by default —
     IVF-FLAT by knob — built by the worker off the GPU loop once a table
     reaches `VECTOR_INDEX_MIN_ROWS`, new rows folded in when
     `VECTOR_INDEX_REFRESH_ROWS` accumulate — by `optimize_indices` since
@@ -1286,7 +1286,7 @@ the live deployment:
     pre-embeddings applies to the pack").** The acquisition gate covered
     only plugins with an AcquisitionSpec; a `packed` collection had no
     gate at all, and amendment 36's ingestion gate was designed, not
-    built. Amended: `app/licensing.py` is THE resolution — the class from
+    built. Amended: `app/engines/licensing.py` is THE resolution — the class from
     the spec or the pack's manifest, the terms text from the spec's file
     or the pack's byte-exact `TERMS.txt` (the origin's, so the SAME
     sha256 and one ack is valid for both), `state_for` = not_required |
@@ -1308,7 +1308,7 @@ the live deployment:
     pipeline held the interpreter lock — and eleven idle cores; the CPU
     encoders at ~1 % because the archives cover everything indexed so far
     (correct, so they cannot absorb the idle cores either). Amended
-    process model: `app/parallel.py` runs fetch/parse/chunk (fts),
+    process model: `app/engines/parallel.py` runs fetch/parse/chunk (fts),
     metadata (rdf) and pack records (`pack build`) for a batch in
     `PARSE_PROCESSES` SPAWNED children (never forked — the worker holds
     SQLite connections and threads) at `nice 10`, so encoders, queries and
@@ -1444,7 +1444,7 @@ the live deployment:
     collection consumed and nothing reacted to it, so requirement B had no
     implementation at all. Observed live: six collections with unfinished
     embedding, two of them consuming everything (pubmed 70.6 embeds/s,
-    wikivec 174.7/s, the other four exactly 0). `app/sched.py` is now DRR
+    wikivec 174.7/s, the other four exactly 0). `app/engines/sched.py` is now DRR
     per named resource — `encoder:<url>`, named per ENDPOINT so two
     collections on one GPU contend and two on different containers do not.
     Three operator refinements fixed its shape: a plugin owns its budget
@@ -1481,7 +1481,7 @@ the live deployment:
     and query priority across processes (2026-08-27).** Amendment 53
     decided which collection gets a resource; this decides what a
     collection does with its slot and who may interrupt it.
-    `app/sizing.py` replaces fixed batch counts with a target duration —
+    `app/node/sizing.py` replaces fixed batch counts with a target duration —
     `FTS_BATCH_DOCS=200` was 0.4 s of work for pubmed and 14–37 s for
     gutenberg, one setting buying two different things — and adjusts the
     re-index window multiplicatively from what the last probe cost (AIMD;

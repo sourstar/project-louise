@@ -15,7 +15,9 @@ import errno
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, worker
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.node import worker
 
 
 @pytest.fixture
@@ -122,7 +124,7 @@ def test_a_context_that_failed_its_canary_leaves_the_document_untouched(collecti
     client makes a deferral (`embeddings._endpoint_error`) — and the document
     it was embedding carries no error, burns no retry, and is embedded at the
     next attempt, on a context that reproduced it."""
-    from app import embeddings
+    from app.engines import embeddings
     con = db.connect(collection)
     row = _doc(con)
     recipe = collections_mod.EmbedRecipe(url="http://localai:8080", api="openai",
@@ -297,7 +299,7 @@ def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(coll
     other half, which needed no pack, was never embedded. A document waiting
     for a platform file says nothing about the encoder: it stays untouched,
     the others are embedded, and one line names the missing file."""
-    from app.chunking import PlatformMissing
+    from app.format.chunking import PlatformMissing
     worker._platform_said.clear()
     con = db.connect(collection)
     db.set_scope(con, {"embed_mode": "all"})
@@ -333,7 +335,7 @@ def test_the_parallel_path_embeds_the_rest_while_some_wait_for_the_platform(coll
 def test_the_parallel_path_stops_when_every_document_waits_for_the_platform(collection, monkeypatch):
     """...and when nothing can be embedded, the round is not work, and the
     corpus is not walked past a group's worth."""
-    from app.chunking import PlatformMissing
+    from app.format.chunking import PlatformMissing
     worker._platform_said.clear()
     con = db.connect(collection)
     db.set_scope(con, {"embed_mode": "all"})

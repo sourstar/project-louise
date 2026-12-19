@@ -331,7 +331,7 @@ The staged stage 1 (P9, `0006`) turned out incomplete: two of its files were nev
 committed (localai-bugs.md P9). Before anyone re-implements it, the default put to the
 operator is to MEASURE whether a translation waits for another question's wave at all.
 `tools/measure/translation_waits.py` reads the admin's query traces
-(`state/query-traces/<day>.jsonl`, app/query_trace.py): each question's language stage
+(`state/query-traces/<day>.jsonl`, app/ask/query_trace.py): each question's language stage
 (`timings.languages`, the translator's calls included), whether it overlapped another
 question's, and the stage's p50/p95/max alone and overlapped:
 

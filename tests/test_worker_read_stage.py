@@ -1,4 +1,4 @@
-"""The worker's half of the read stage (app/worker.py `_sync_model_pass`,
+"""The worker's half of the read stage (app/node/worker.py `_sync_model_pass`,
 `_reader_stands_down`, `_say_read`; docs/notes/step-read-stage.md): a
 step-sister the node runs is offered to the model pass, one that leaves is
 taken out, and what holds her reading is said once."""
@@ -9,7 +9,9 @@ from typing import ClassVar
 
 import pytest
 
-from app import licensing, node_state, worker
+from app.engines import licensing
+from app.store import node_state
+from app.node import worker
 from app.hold import codex as cx
 from app.hold import model_pass, read_stage
 

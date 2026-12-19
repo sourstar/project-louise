@@ -79,7 +79,7 @@ def qrels(questions: list[dict], held: set[str]) -> dict[int, list[str]]:
 
 def chunks(out: Path, corpus: Path, commit: str | None, ctx: int,
            questions: Path = QUESTIONS) -> dict:
-    from app import layers
+    from app.format import layers
     from app.plugins.base import DiscoverState
     from app.plugins.deposit.source import fixed_layer
     from app.plugins.git import SOURCE
@@ -108,7 +108,7 @@ def chunks(out: Path, corpus: Path, commit: str | None, ctx: int,
 # embed (the node)
 
 def _recipe(collection: str):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.by_name(collection)
     if c is None:
         raise SystemExit(f"no collection {collection!r} here: its recipe embeds this encoder")
@@ -123,7 +123,7 @@ def embed(out: Path, encoder: str, recipe_from: str, *, encode=None) -> dict:
     questions = [q["question"] for q in load_questions()]
     lease = contextlib.nullcontext()
     if encode is None:
-        from app import embeddings, encoder_use
+        from app.engines import embeddings, encoder_use
         recipe = _recipe(recipe_from)
         lease = encoder_use.held(recipe, holder=encoder_use.holder(f"code_encoder_ab {encoder}"))
         encode = lambda batch, query: embeddings.embed_calibration(   # noqa: E731

@@ -28,7 +28,7 @@ holds it, so a rename recomputes nothing. What carries it, and moves:
    collection stays paused under its new name — and what the shelf's mover
    keeps by the name (`state/shelf/<old>.back`, `.said`: owed its way back
    online, its last word), so one still coming back stays so (2026-12-19);
-7. the fast drive's derived caches (app/derived.py) keyed on a folder under
+7. the fast drive's derived caches (app/store/derived.py) keyed on a folder under
    anything that moved — wikidata's pack under its dump, pubmed's under its
    containers, a part cache under the SHARD tree — renamed to the new
    path's key. A cache is keyed on its origin's resolved path, so a moved
@@ -81,7 +81,7 @@ def cut_short_from(root: Path, name: str) -> str | None:
     under the new name with the rest of the rename not done: the manifest's
     paths, the pause, the collection file. Whoever began that rename finishes
     it: `rename(root, <this>, name)`."""
-    from app import collection_files as cf
+    from app.store import collection_files as cf
     marker = cf.at(Path(root) / name, f"state/{MARKER}")
     try:
         m = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else None
@@ -137,18 +137,18 @@ def plan(root: Path, old: str, new: str) -> dict[str, Any]:
     if bundles and t is not None and t.name == old and Path(os.path.normpath(t.parent)) == \
             Path(os.path.normpath(bundles)):
         moves["bundles"] = [str(t), str(t.with_name(new))]
-    # the vector table built in the build area (app/vector_place.py): its
+    # the vector table built in the build area (app/store/vector_place.py): its
     # folder there follows the name, a folder per collection, as the SHARD's
-    from app import vector_place
+    from app.store import vector_place
     if not resuming and vector_place.begun(base / "state"):
         raise CodexError(f"rename: a move of {old}'s vector table is begun (`hold vectors move`): finish "
                          f"it first, then rename")
     t = _link_target(src / vector_place.TABLE_DIR)
     if t is not None and (vector_place.in_area(t) or vector_place.in_hot_root(t)) and t.name == old:
         moves["lance"] = [str(t), str(t.with_name(new))]
-    # SHELVED (app/shelf.py): the folder is a link into the archive root, a
+    # SHELVED (app/hold/shelf.py): the folder is a link into the archive root, a
     # folder per name there too; a begun shelving is finished first
-    from app import shelf
+    from app.hold import shelf
     if shelf.begun(root, old):
         raise CodexError(f"rename: a move of {old}'s folder (shelving) is begun: finish it first, then rename")
     if base.is_symlink() and shelf.where(root, old) == shelf.ARCHIVE:
@@ -232,7 +232,7 @@ def _rewrite_paths(manifest: Path, old_prefix: str, new_prefix: str, *,
         return counts
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     try:
-        from app import db
+        from app.store import db
         db.wal(con)                                     # invariant 6: a manifest is WAL
         tables = {r[0]: (r[1] or "") for r in
                   con.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")}
@@ -306,7 +306,7 @@ def _cache_moves(moves: dict[str, Any]) -> list[tuple[Path, Path]]:
     against the caches the fast drive holds: one resolve per moved root, a
     hash per entry (an origin of a million files, gutenberg's, is a walk,
     not a million resolves)."""
-    from app import derived
+    from app.store import derived
     held = derived.held()
     if not held:
         return []
@@ -337,7 +337,7 @@ def _reads_where_it_lies(root: Path, old: str) -> str | None:
     if not (root / old).is_dir():
         return None
     from .forget import origin_heirs, read_through
-    from app import text_index
+    from app.hold import text_index
     reads = text_index.readers(root, old)
     if reads:
         return (f"rename {old}: {', '.join(reads)} reads its text index where it lies "
@@ -380,7 +380,7 @@ class _Journal:
         self._done: dict[str, Any] = {}
 
     def _file(self) -> Path:
-        from app import collection_files as cf
+        from app.store import collection_files as cf
         base, dest = Path(self.moves["directory"][0]), Path(self.moves["directory"][1])
         return cf.at(dest if dest.exists() else base, f"state/{MARKER}")
 
@@ -418,7 +418,8 @@ def _acts(root: Path, old: str, new: str, moves: dict[str, Any]):
     finds itself done on a rerun."""
     from . import collection as col
     from .step import Act
-    from app import collection_files as cf, node_state, shelf_mover
+    from app.store import collection_files as cf, node_state
+    from app.hold import shelf_mover
     base, dest = Path(moves["directory"][0]), Path(moves["directory"][1])
     by = f"rename {old} -> {new}"
 
@@ -478,7 +479,7 @@ def _acts(root: Path, old: str, new: str, moves: dict[str, Any]):
         # 4. the pause and the freeze, if any (07 §7.3)
         Act("paused", paused),
         Act("frozen", frozen),
-        # 4a'. what the worker's mover keeps by the name (app/shelf_mover.py):
+        # 4a'. what the worker's mover keeps by the name (app/hold/shelf_mover.py):
         # a collection owed its way back online stays owed it under its new name
         Act("shelf", lambda _d: shelf_mover.renamed(root, old, new)),
         # 4a2. the publisher's record of its last pass (`publish:<name>` in
@@ -523,7 +524,7 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     # a table that stays in the build area under its new name: said, with what
     # moves it (Normattiva, 2026-11-13: renamed onto the searched name, read
     # from ssd3 for a day, nothing saying so)
-    from app import vector_place
+    from app.store import vector_place
     if "lance" in moves and vector_place.in_area(moves["lance"][1]):
         out["vector_table"] = (
             f"still in the build area ({vector_place.physical(vector_place.table_dir(root, new))}): the "

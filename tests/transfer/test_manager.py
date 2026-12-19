@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.transfer import schedule as sched
 from app.transfer.bucket import Priority
 from app.transfer.clock import FakeClock

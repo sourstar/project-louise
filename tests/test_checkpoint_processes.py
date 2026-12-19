@@ -1,5 +1,5 @@
 """A checkpoint's development PROCESSES (München, 2026-11-07: "stopping the
-systemd unit does NOT stop a docker exec'd fetch"; app/dev_processes.py).
+systemd unit does NOT stop a docker exec'd fetch"; app/node/dev_processes.py).
 
 `node checkpoint run -- <command…>` starts a step as a child recorded in the
 open checkpoint — pid, command line, start time — and forwards SIGTERM to
@@ -19,8 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from app import dev_processes, louise, node_state
-from app import working_state as ws
+from app.node import dev_processes
+from app.surfaces import louise
+from app.store import node_state
+from app.node import working_state as ws
 
 #: a Louise pass, as far as a signal goes: SIGTERM -> its unit ends, exit 130
 STEP = ("import signal, sys, time\n"

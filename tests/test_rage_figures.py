@@ -94,7 +94,7 @@ def test_the_spool_refuses_a_plate_that_is_not_its_name(tmp_path):
 
 
 def test_the_container_pass_takes_a_plugins_plates_one_at_a_time(tmp_path):
-    from app import plugin_io
+    from app.engines import plugin_io
 
     class OneAtATime:
         source_id = "x"

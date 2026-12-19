@@ -18,7 +18,7 @@ from xml.etree import ElementTree as ET
 import pyarrow.parquet as pq
 import pytest
 
-from app import config
+from app.store import config
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.pubmed import SOURCE, pack
 from app.plugins.pubmed.source import DELETE_MARKER

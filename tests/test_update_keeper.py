@@ -1,4 +1,4 @@
-"""The worker's update keeper (app/worker.py `_update_beat`; app/hold/update.py):
+"""The worker's update keeper (app/node/worker.py `_update_beat`; app/hold/update.py):
 at night only, one collection at a time, each pass in a process of its own;
 the steps that need the collection's writers run with the collection PAUSED
 by the keeper (RULE 1: a tool that needs the worker's writers asks for a
@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
-from app import node_state, worker
+from app.engines import collections as collections_mod
+from app.store import node_state
+from app.node import worker
 from app.hold import update
 
 
@@ -153,7 +154,7 @@ def test_a_child_a_memory_kill_ended_is_held_and_never_run_again_until_released(
 
 
 def test_a_cgroup_oom_kill_during_the_child_holds_it_too(keeper, monkeypatch):
-    from app import oom_hold
+    from app.engines import oom_hold
     root = _marker()
     keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
     kills = iter([3, 4])
@@ -178,7 +179,7 @@ def test_the_child_is_in_the_workers_budget_for_its_whole_life_and_its_peak_kept
     expected to reach, then as it grows; each step's peak is kept for the next
     run's admission."""
     import os
-    from app import parallel
+    from app.engines import parallel
     root = _marker()
     keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
     monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)
@@ -208,7 +209,7 @@ def test_a_step_that_states_its_peak_is_reserved_at_it(keeper, monkeypatch):
     """The snapshot step states its delta's peak before it starts (D3): the
     keeper's next poll reserves it for the child."""
     import os
-    from app import parallel
+    from app.engines import parallel
     root = _marker()
     keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
     monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)

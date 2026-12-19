@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from app import embeddings
+from app.engines import embeddings
 from app.hold import envelope as env, export as exp, land as landing, vectors_build as vb
 from app.share import accept, attest, contribute, coverage as cov, members as mem, peers, rendezvous, withdraw
 from tests.share.test_contribute import attested, ready  # noqa: F401
@@ -106,7 +106,7 @@ def test_publish_writes_one_attestation_publishes_it_and_drops_the_bundles_here(
     assert withdraw.drop_withdrawn(root, "gutenberg", codex, kw["con"], delete_chunks=lambda ids: 0) == \
         {"dropped": 0, "vectors": 0, "not_the_producer": 0, "documents_reset": 0}
     # copy state and trust ignore it: a withdraw is neither a pass nor a fail
-    from app import copy_state
+    from app.hold import copy_state
     bodies = copy_state.attestations(root, "gutenberg", codex)
     assert bodies.of(OUR_KEY, "withdraw") == (None, None) or bodies.of(OUR_KEY, "withdraw")[1] is None
 
@@ -172,7 +172,7 @@ def test_a_withdrawn_bundle_s_documents_are_not_embedded_once_their_vectors_go(r
     After the delete, a document left with no row: embed_done 0, version 0;
     one keeping a row the bundle did not carry: embed_done 0, its version
     kept (still held and searched — the card's grey); no other touched."""
-    from app import config
+    from app.store import config
     from app.hold import records as rec
     root, snapshot, codex, kw = ready
     first = _alone(root, codex, snapshot, kw)

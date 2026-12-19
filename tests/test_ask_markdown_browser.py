@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import app
+from app.surfaces.api import app
 from tests import browser_support
 
 SCRIPT = Path(__file__).parent / "browser" / "ask_markdown.js"

@@ -9,7 +9,8 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from tests.test_normattiva import BUILT, L306, M306, SARD_MEMBERS, _nid, _zip
 from tests.test_validity import _run
 from tools import legal_pilot as lp
@@ -218,7 +219,7 @@ def test_the_reranker_is_the_node_s_none_or_one_lent_and_only_inside_the_run(mon
     """Piece 5's quality half: the same questions with the node's reranker,
     with none, and with another collection's lent — in this process only."""
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     lent = collections_mod.RerankRecipe(url="http://localai:8080/v1/rerank", api="jina", model="louise-rerank-bge")
     donor = SimpleNamespace(name="gutenberg", reranker=lent)
     monkeypatch.setattr(collections_mod, "load_all", lambda: [donor])
@@ -268,7 +269,7 @@ def test_a_pilot_tag_names_another_split_and_validation_keeps_its_tags():
 
 
 def test_the_text_search_takes_the_text_leg_alone(monkeypatch):
-    from app import query_service
+    from app.ask import query_service
     from app.ask import results
     modes = []
     monkeypatch.setattr(query_service, "run_search",
@@ -279,7 +280,7 @@ def test_the_text_search_takes_the_text_leg_alone(monkeypatch):
 
 
 def test_the_pool_prefilter_restricts_every_leg_through_the_filters_path_and_only_inside(monkeypatch):
-    from app import query_service
+    from app.ask import query_service
     monkeypatch.setattr(query_service, "book_ids_for", lambda f: (lambda c: {2, 9}) if f else None)
     stand_in = query_service.book_ids_for
     with lp.pool_prefilter({1, 2, 3}):
@@ -291,7 +292,7 @@ def test_the_pool_prefilter_restricts_every_leg_through_the_filters_path_and_onl
 
 
 def test_enqueue_queues_only_what_waits_and_the_state_counts_the_pool(built):
-    from app import db
+    from app.store import db
     c = built.collection
     con = db.connect(c)
     ids = [int(r[0]) for r in con.execute("SELECT native_id FROM documents ORDER BY rowid")]
@@ -424,7 +425,7 @@ def test_the_pilot_report_marks_gold_only_for_its_own_question(tmp_path):
 # ---- the chunker measurement (the architecture session, 2026-11-14) -----------------------------
 
 def test_a_run_restricted_to_one_leg_asks_the_reader_s_search_for_that_leg(monkeypatch):
-    from app import query_service
+    from app.ask import query_service
     from app.ask import results
     asked = []
     monkeypatch.setattr(query_service, "run_search", lambda names, q, k, mode, tr, **kw: asked.append(mode) or {})
@@ -439,7 +440,7 @@ def test_a_run_restricted_to_one_leg_asks_the_reader_s_search_for_that_leg(monke
 
 
 def test_exact_bypasses_the_vector_index_inside_the_run_only():
-    from app import vector_index
+    from app.store import vector_index
     real = vector_index.query
 
     class Q:
@@ -490,7 +491,7 @@ def test_the_pool_reranks_only_where_the_search_cuts(built):
     """Measured 2026-11-28 on 50 Normattiva questions: identical at depth 100
     (the cut never bit), 43 of 46 gold at depth 20 without the reranker. So a
     question is reranked only where the text leg finds more than `depth`."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     cov = lp.coverage(built, CORPUS, QUESTIONS)
     gold = {int(k): lp.gold_from(v) for k, v in cov["gold"].items()}
     real = collections_mod.reranker_for(built.collection)
@@ -519,7 +520,7 @@ def test_the_pool_reranks_only_where_the_search_cuts(built):
 def test_a_record_with_two_hits_at_the_cut_is_reranked(built):
     """Architecture's read of 6f0be24f: depth+1 hits of which two are one
     record read as <= depth records, while the search DID cut."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     cov = lp.coverage(built, CORPUS, QUESTIONS)
     gold = {int(k): lp.gold_from(v) for k, v in cov["gold"].items()}
     calls = []
@@ -544,7 +545,7 @@ def test_dense_dims_searches_the_cut_vectors_and_only_reads_the_node_s_table(tmp
     import numpy as np
     import pyarrow as pa
 
-    from app import embeddings
+    from app.engines import embeddings
     from tools import legal_pilot as lp
     lance_dir = tmp_path / "lance"
     db = lancedb.connect(str(lance_dir))
@@ -589,7 +590,7 @@ def test_a_pooled_cut_table_holds_the_pool_s_rows_only_and_ranks_them_alike(tmp_
     import numpy as np
     import pyarrow as pa
 
-    from app import embeddings
+    from app.engines import embeddings
     from tools import legal_pilot as lp
     lance_dir = tmp_path / "lance"
     db = lancedb.connect(str(lance_dir))

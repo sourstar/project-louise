@@ -114,7 +114,7 @@ def _file_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """`louise_pdf`'s result: a line that says what it is, and the PDF as an
     embedded resource (MCP's `resource` content with a base64 `blob`)."""
     import base64
-    from app import ask_pdf
+    from app.ask import ask_pdf
     paper = str(args.get("paper") or "a4")
     if paper not in ask_pdf.PAPER:
         raise ValueError(f"paper is one of {', '.join(ask_pdf.PAPER)}")
@@ -152,8 +152,8 @@ def _call_tool(name: str, args: dict[str, Any]) -> Any:
 
 def traced(who: str, admin: bool) -> Callable[[str, dict[str, Any]], Any]:
     """`_call_tool`, an admin's calls traced for timing and quality
-    (app/query_trace.py): one line per tool call, its result kept."""
-    from app import query_trace
+    (app/ask/query_trace.py): one line per tool call, its result kept."""
+    from app.ask import query_trace
 
     def call(name: str, args: dict[str, Any]) -> Any:
         q = str(args.get("query") or args.get("id") or args.get("question") or json.dumps(args, default=str))
@@ -239,7 +239,7 @@ def serve_stdio(inp=None, out=None, *, call: Callable[[str, dict[str, Any]], Any
             out.flush()
     # the last calls' traces written before the process ends (their samplers
     # are daemon threads)
-    from app import query_trace
+    from app.ask import query_trace
     query_trace.flush()
     return 0
 

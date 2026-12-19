@@ -1,8 +1,10 @@
-"""app/worker.py's _acquire() — gated by Collection.acquire_enabled, off by
+"""app/node/worker.py's _acquire() — gated by Collection.acquire_enabled, off by
 default so an existing hand-populated deployment sees zero behavior change
 and no surprise outbound network access on restart.
 """
-from app import collections as collections_mod, db, node_state, worker
+from app.engines import collections as collections_mod
+from app.store import db, node_state
+from app.node import worker
 from app.acquire.spec import AcquisitionSpec, Filter, Transport
 
 
@@ -133,7 +135,7 @@ def _wired(tmp_path, monkeypatch, run):
     monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "gutenberg", _SPEC)
     collection = _collection(tmp_path, acquire_enabled=True)
     # the node runs it: its write lock is held by this process as the node,
-    # which a fetch asked again asks before it connects (app/at_work.py `unit`)
+    # which a fetch asked again asks before it connects (app/store/at_work.py `unit`)
     monkeypatch.setitem(worker._locks, collection.name, _NodesLock())
     return collection, db.connect(collection)
 
@@ -330,7 +332,7 @@ def test_without_pipeline_threads_the_resume_discovers_itself(tmp_path, monkeypa
     run `_discover` — and with DISCOVER_INTERVAL_MIN=0 ("startup only") that
     check never runs, so the fetch was lost until a restart. Second review,
     2026-09-13. The re-arm now runs `_discover` itself."""
-    from app import config
+    from app.store import config
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, stop=None, **k: _DONE)
     discovered = []
     monkeypatch.setattr(worker, "_discover",
@@ -868,7 +870,7 @@ def test_a_fetch_asked_again_for_a_collection_let_go_since_opens_nothing_and_kee
     time it runs the node may have let it go — a pause, a forget, a `hold`
     command holding its lock. It connected all the same (and a connection
     made a forgotten collection's folder again) and started its fetch. A
-    unit: registered, then asked (app/at_work.py)."""
+    unit: registered, then asked (app/store/at_work.py)."""
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
     try:
         monkeypatch.delitem(worker._locks, collection.name)        # let go since

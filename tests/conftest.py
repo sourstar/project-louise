@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-# the web's background warm of the question path's models (app/warmup.py)
+# the web's background warm of the question path's models (app/ask/warmup.py)
 # is off in tests: a test that starts the app talks to no model server
 os.environ["LOUISE_WARMUP"] = "0"
 # nor does the worker's resident keeper run in a test's worker
-# (app/resident.py): the tests of it call its beat themselves
+# (app/engines/resident.py): the tests of it call its beat themselves
 os.environ["LOUISE_RESIDENT"] = "0"
 # nor is the dead-man's switch armed in the test process by a worker or a web
-# started inside it (app/deadman.py): its own tests arm it in a child
+# started inside it (app/format/deadman.py): its own tests arm it in a child
 os.environ["LOUISE_DEADMAN_S"] = "0"
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -31,10 +31,10 @@ _STOP_SIGNALS = tuple(getattr(__import__("signal"), n) for n in ("SIGTERM", "SIG
 @pytest.fixture(autouse=True)
 def the_process_default_viewer_is_restored():
     """The web's lifespan (`with TestClient(api.app)`) makes this process one
-    that answers readers (app/viewing.py `serve_readers`: outside a request,
+    that answers readers (app/ask/viewing.py `serve_readers`: outside a request,
     nobody is looking). Each test ends with the default it began with, so a
     test after it is not shown less by the order the suite runs in."""
-    from app import viewing
+    from app.ask import viewing
     saved = viewing._default
     yield
     viewing._default = saved
@@ -42,12 +42,12 @@ def the_process_default_viewer_is_restored():
 
 @pytest.fixture(autouse=True)
 def the_process_makes_manifests_again():
-    """The web's entry point (app/web_main.py) makes this process one that
+    """The web's entry point (app/surfaces/web_main.py) makes this process one that
     never makes a manifest (`db.never_make_manifests`). A test that runs it
     in the suite (tests/test_log_file.py) left every later test unable to
     open a fresh collection (2026-12-16: tests/test_catalog_index.py, 12
     errors, only after it). Each test ends with the setting it began with."""
-    from app import db
+    from app.store import db
     saved = db._MAKES_MANIFESTS
     yield
     db._MAKES_MANIFESTS = saved
@@ -100,16 +100,10 @@ def fresh_worker_state():
     """Module-level cursors and memos are per PROCESS, so one test's
     completed walk must not decide the next test's selection (that leak
     is exactly the bug the re-index cursor's key had in production)."""
-    from app import (
-        cpu_limit,
-        encoder_timeouts,
-        language_plan,
-        parallel,
-        sched,
-        sizing,
-        translate,
-        worker,
-    )
+    from app.store import cpu_limit
+    from app.engines import encoder_timeouts, parallel, sched, translate
+    from app.ask import language_plan
+    from app.node import sizing, worker
     from app.bundles import genesis
     from app.rage import dispatch
     dispatch.reset()
@@ -136,7 +130,7 @@ def fresh_worker_state():
     # nor the rows that did not come back alone from a process of their own
     parallel.forget_gone_alone()
     # nor a journal of what this process parses, nor a suspect of one before it
-    from app import parse_journal
+    from app.engines import parse_journal
     parse_journal.reset()
     # the give-back threshold is raised by a part whose heap is held: in a
     # whole-suite process an earlier in-process part left it past the heap a
@@ -150,47 +144,47 @@ def fresh_worker_state():
     worker._last_shares_log = 0.0
     worker._last_keeps_read = 0.0
     # the node's mode of use as the worker last acted on it, and what a
-    # reader of it remembers for a second (app/node_mode.py)
+    # reader of it remembers for a second (app/store/node_mode.py)
     worker._node_mode_seen[:] = [None, None]
-    from app import node_mode
+    from app.store import node_mode
     node_mode.forget()
-    # nor when the voices were last looked at, nor a ping that failed (app/voice_ping.py)
-    from app import voice_ping
+    # nor when the voices were last looked at, nor a ping that failed (app/ask/voice_ping.py)
+    from app.ask import voice_ping
     voice_ping.reset()
-    # nor the phrases that cover the wait: their worker, its queue, its failures (app/fillers.py)
-    from app import fillers
+    # nor the phrases that cover the wait: their worker, its queue, its failures (app/ask/fillers.py)
+    from app.ask import fillers
     fillers.reset()
-    # nor a collection yielding to the worker's memory (app/memory_yield.py)
-    from app import memory_yield
+    # nor a collection yielding to the worker's memory (app/engines/memory_yield.py)
+    from app.engines import memory_yield
     memory_yield.reset()
-    # nor what the pool's progress watcher has said (app/pool_progress.py)
-    from app import pool_progress
+    # nor what the pool's progress watcher has said (app/engines/pool_progress.py)
+    from app.engines import pool_progress
     pool_progress.reset()
-    # nor what a stage noted of its steps (app/stage_progress.py)
-    from app import stage_progress
+    # nor what a stage noted of its steps (app/node/stage_progress.py)
+    from app.node import stage_progress
     stage_progress.reset()
     # nor the worker's start: a test's embedding never waits for the keeper's
-    # preload (app/resident.py `holds_embedding`) unless the test says when
+    # preload (app/engines/resident.py `holds_embedding`) unless the test says when
     # the worker started
-    from app import worker as _worker
+    from app.node import worker as _worker
     _worker._BORN = -1e9
     _worker._preload_said.clear()
     # the annotations cascade's memos: its graph, its listings, its decisions
     from app.hold import cascade, cascade_keeper
     cascade.reset()
     cascade_keeper.reset()
-    # nor a voice pin's idle timer (app/speech.py `pinned`): armed by one test, a
+    # nor a voice pin's idle timer (app/ask/speech.py `pinned`): armed by one test, a
     # later test's question released it and logged it in that test's events
     # (test_translate_model's page log, 2026-12-10, after 71c55f81)
-    from app import speech
+    from app.ask import speech
     with speech._lock:
         for t in speech._timers.values():
             t.cancel()
         speech._timers.clear()
         speech._in_flight.clear()
-    # nor a person's question's chain (app/question_chain.py): one test's relay answer
+    # nor a person's question's chain (app/ask/question_chain.py): one test's relay answer
     # left live would narrow the next test's question protection to its stages
-    from app import question_chain
+    from app.ask import question_chain
     question_chain.reset()
     yield
 
@@ -198,13 +192,13 @@ def fresh_worker_state():
 @pytest.fixture(autouse=True)
 def query_traces_stay_in_tmp(monkeypatch, tmp_path_factory):
     """An admin's question is traced into `<LOUISE_ROOT>/state/query-traces`
-    (app/query_trace.py), and a test that asks as the admin without
+    (app/ask/query_trace.py), and a test that asks as the admin without
     isolated_config resolved that root to the machine's real /data
     (architecture's test machine, 2026-11-26: a /v1/chat/completions test's
     line landed in /data/state/query-traces and tripped other branches' /data
     guard). Every test's traces go to a temporary directory of its own; a
     test that reads them patches `trace_dir` itself."""
-    from app import query_trace
+    from app.ask import query_trace
     d = tmp_path_factory.mktemp("query-traces")
     monkeypatch.setattr(query_trace, "trace_dir", lambda: d)
     yield d
@@ -212,13 +206,13 @@ def query_traces_stay_in_tmp(monkeypatch, tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def no_runner_says_what_it_holds(monkeypatch):
-    """app/model_load.py asks a model's runner (`GET <server>/system`) whether
+    """app/engines/model_load.py asks a model's runner (`GET <server>/system`) whether
     the model is loaded before a request. No test's fake encoder, reranker or
     chat server has that route, and the hosts they name do not exist: every
     test runs as against a runner that cannot say — exactly the behaviour
     before the warm existed — unless it fakes a runner itself
     (tests/test_model_load.py)."""
-    from app import model_load, resident
+    from app.engines import model_load, resident
     model_load.reset()
     # what the keeper noted of a model at rest comes from those readings, and
     # is per process too: one test's must not be the next one's weights
@@ -237,7 +231,7 @@ def no_park_is_remembered_from_another_test():
     tests/test_parking.py had parked the same model on the same address
     before it in the run (found 2026-11-26, the day Tensor's ordered suite
     found two of the same kind)."""
-    from app import model_evict
+    from app.engines import model_evict
     model_evict._park_took.clear()
     yield
     model_evict._park_took.clear()
@@ -245,9 +239,9 @@ def no_park_is_remembered_from_another_test():
 
 @pytest.fixture(autouse=True)
 def no_served_weights_are_remembered():
-    """app/encoder_resolve.py caches, per process, the weights each model on
+    """app/engines/encoder_resolve.py caches, per process, the weights each model on
     a server states. A test's fake server must not answer for the next."""
-    from app import encoder_resolve
+    from app.engines import encoder_resolve
     encoder_resolve.reset_cache()
     yield
     encoder_resolve.reset_cache()
@@ -266,10 +260,10 @@ def no_origin_is_asked_for_a_run(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_model_is_pinned(monkeypatch):
-    """app/model_pins.py pins a LocalAI model while it processes. No test's
+    """app/engines/model_pins.py pins a LocalAI model while it processes. No test's
     runner has LocalAI's pin API and its hosts do not exist, so nothing is
     pinned unless a test fakes the runner itself (tests/test_model_pins.py)."""
-    from app import model_pins
+    from app.engines import model_pins
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: False)
     model_pins._retry_after.clear()
     yield
@@ -277,12 +271,12 @@ def no_model_is_pinned(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_disk_floor(monkeypatch):
-    """The vector store's free-space floor (app/disk_guard.py, 32 GiB) is the
+    """The vector store's free-space floor (app/store/disk_guard.py, 32 GiB) is the
     HOST's business: a runner with less free disk deferred every vector
     import in three unrelated tests (test_accept's survivor 2026-10-19,
     test_deprecate and test_bundle_worker 2026-10-23, at 19.5 GiB free). The
     tests of the floor set their own values (tests/test_disk_guard.py)."""
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_GB", 0.0)
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_FRACTION", 0.0)
 
@@ -321,14 +315,14 @@ def no_real_root_between_tests(tmp_path_factory):
     """BETWEEN two tests too, the environment names no real root. Each test
     gets its own stand-in (`no_real_data_dir`, below), but its monkeypatch is
     undone at teardown, and a daemon thread that outlives its test — a cold
-    start's publisher (app/model_load.py), a load behind its caller, a beat —
+    start's publisher (app/engines/model_load.py), a load behind its caller, a beat —
     reads LOUISE_ROOT at CALL time: in that window it resolved the CONTAINER's
     root. Staging of f616b5e, 2026-11-29: /data/state/node.sqlite went from
     4,096 to 45,056 bytes during two tests of tests/test_model_load.py that
     touch no store. For the whole session the environment, and config's
     import-time DATA_DIR, point at an empty stand-in; the guard below still
     stamps the real paths (`_REAL_ROOT`, read at import)."""
-    from app import config
+    from app.store import config
     empty = tmp_path_factory.mktemp("session-root")
     mp = pytest.MonkeyPatch()
     mp.setenv("LOUISE_ROOT", str(empty))
@@ -345,7 +339,7 @@ def no_real_data_dir(tmp_path_factory, monkeypatch):
     elsewhere. Tests that build a collection from `tmp_path` alone ran fts,
     whose reference store sits beside DATA_DIR, and created the real
     /data/refs.db (2026-10-08)."""
-    from app import config
+    from app.store import config
     empty = tmp_path_factory.mktemp("no-data")
     monkeypatch.setattr(config, "DATA_DIR", empty)
     # AND the environment, which `config.louise_root()` reads at call time: a
@@ -359,7 +353,7 @@ def no_real_data_dir(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_memory_counter(tmp_path_factory, monkeypatch):
-    """No test reads the cgroup the suite runs in (app/oom_hold.py): a pool
+    """No test reads the cgroup the suite runs in (app/engines/oom_hold.py): a pool
     test whose child dies would otherwise ask the real `memory.events`, and a
     kill the kernel made elsewhere in the container would read as its own.
     The baseline, the handler and the kill seen are per test. Nor the
@@ -367,7 +361,8 @@ def no_real_memory_counter(tmp_path_factory, monkeypatch):
     reserves (2026-12-03, `parallel.UNDECLARED_PART_PEAK_BYTES`), a suite run
     in a full container would defer a test's parts; a test of the room sets
     its own reading."""
-    from app import oom_hold, scheduled_checks
+    from app.engines import oom_hold
+    from app.node import scheduled_checks
     absent = str(tmp_path_factory.mktemp("no-cgroup") / "absent")
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", absent)
     monkeypatch.setattr(scheduled_checks, "CGROUP_DIR", absent)
@@ -378,7 +373,7 @@ def no_real_memory_counter(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def the_real_node_store_is_never_touched():
-    """app/node_state.py resolves `<LOUISE_ROOT or DATA_DIR>/state/node.sqlite`
+    """app/store/node_state.py resolves `<LOUISE_ROOT or DATA_DIR>/state/node.sqlite`
     — on a node's volume, that node's LIVE mode. Two tests without
     `isolated_config` once wrote `worker_state=running` there (review,
     2026-09-13): run with a node's /data mounted, the suite would resume a
@@ -430,22 +425,22 @@ def the_real_node_store_is_never_touched():
 
 @pytest.fixture(autouse=True)
 def serial_parse_pool(monkeypatch):
-    """Every test runs the in-process parse path (app/parallel.py): a
+    """Every test runs the in-process parse path (app/engines/parallel.py): a
     monkeypatch cannot reach a spawned child, and the pool's own tests opt
     back in explicitly (PARSE_PROCESSES=2)."""
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
     monkeypatch.setattr(config, "BUILD_WHOLE_QUOTA", False)
-    # Lance's leaking calls in-process (app/lance_child.py): a monkeypatch or
+    # Lance's leaking calls in-process (app/store/lance_child.py): a monkeypatch or
     # a stand-in dataset cannot reach a spawned child; its own tests opt in
     monkeypatch.setattr(config, "LANCE_CHILD", False)
-    # the gate on its own load (app/gate_twin.py) asks the model server's
+    # the gate on its own load (app/engines/gate_twin.py) asks the model server's
     # config API, which no stand-in serves; its own tests opt in
     monkeypatch.setattr(config, "GATE_TWIN", False)
-    # the web's idle trim (app/idle_trim.py) starts no timer thread per
+    # the web's idle trim (app/engines/idle_trim.py) starts no timer thread per
     # TestClient; its own tests drive it. And the process's Lance role is the
     # test's: a web started by one test does not share its Session with the next
-    from app import embeddings, idle_trim
+    from app.engines import embeddings, idle_trim
     monkeypatch.setattr(idle_trim, "_started", True)
     monkeypatch.setattr(embeddings, "_shared", None)
     monkeypatch.setattr(embeddings, "_session", None)
@@ -530,8 +525,8 @@ def config_dir(tmp_path) -> Path:
 
 @pytest.fixture
 def isolated_config(request, monkeypatch, corpus_dir, data_dir, config_dir):
-    """Point app.config at temp dirs for the duration of one test."""
-    from app import config
+    """Point app.store.config at temp dirs for the duration of one test."""
+    from app.store import config
 
     monkeypatch.setattr(config, "CORPUS_DIR", corpus_dir)
     monkeypatch.setattr(config, "DATA_DIR", data_dir)
@@ -547,7 +542,7 @@ def isolated_config(request, monkeypatch, corpus_dir, data_dir, config_dir):
     # a build area in the environment running the suite must not place the
     # tests' vector tables there; the tests that want one set their own
     monkeypatch.setattr(config, "BUILD_DIR", None)
-    # the parse pool (app/parallel.py) is exercised by its own tests; every
+    # the parse pool (app/engines/parallel.py) is exercised by its own tests; every
     # other test runs the in-process serial path — same results, no children
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
     monkeypatch.setenv("CONFIG_DIR", str(config_dir))
@@ -659,7 +654,7 @@ def test_collection_files_name_an_encoder(request, monkeypatch):
         return
     import dataclasses
 
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     real = collections_mod._load_one
 
     def load(path, **at):
@@ -690,7 +685,7 @@ def test_collection_files_name_an_encoder(request, monkeypatch):
 
 
 def _test_encoder():
-    from app.collections import EmbedRecipe
+    from app.engines.collections import EmbedRecipe
     return EmbedRecipe(url="http://host.docker.internal:11434", api="ollama",
                        model="qwen3-embedding-8k:latest", dtype="f32", ctx=8192)
 
@@ -700,10 +695,10 @@ TEST_ENCODER = _test_encoder()
 
 @pytest.fixture(autouse=True)
 def _catalog_writers_closed():
-    """app/catalog.py keeps one writer per collection for the worker's life;
+    """app/store/catalog.py keeps one writer per collection for the worker's life;
     a test's collection lives for one test."""
     yield
-    from app import catalog, fts
+    from app.store import catalog, fts
     catalog.close_all()
     fts.close_all()       # the same: one writer per index, kept for the worker's life
 
@@ -711,12 +706,12 @@ def _catalog_writers_closed():
 @pytest.fixture(autouse=True)
 def _legal_tokenizer():
     """The shared legal layer's pinned tokenizer (Nemotron-3-Embed-1B's, by
-    sha256; app/chunking_legal.py) stood in for by one token per word, so a
+    sha256; app/format/chunking_legal.py) stood in for by one token per word, so a
     test that cuts a legi / neuris / eurlex record runs without the 17 MB
     file — the window is then a count of words."""
     from tokenizers import Tokenizer, models, pre_tokenizers
 
-    from app import chunking_legal
+    from app.format import chunking_legal
     from app.plugins.wikidata import chunker as wd
     had = wd._tokenizers.get(chunking_legal.NEMOTRON_TOKENIZER)
     if had is None:
@@ -783,7 +778,7 @@ def a_collection_s_folder_holds_what_the_table_says(request):
         return
     from fnmatch import fnmatch
 
-    from app import collection_files as cf
+    from app.store import collection_files as cf
     own = [pat for m in request.node.iter_markers("own_files") for pat in m.args]
     said: list[str] = []
     for folder in _collection_folders(Path(base)):
@@ -933,7 +928,7 @@ def _refs_claimed(where: str, names: set[str]) -> bool:
     from the test's folder, or `<file>#control:<key>` / `<file>#<table>`?"""
     from fnmatch import fnmatch
 
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     path, _, inner = where.partition("#")
     for r in refs.rows():
         if not inner:
@@ -1035,7 +1030,7 @@ def nothing_is_left_under_a_name_taken_away(monkeypatch):
     def root_of(root) -> Path:
         if root:
             return Path(root)
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         return collections_mod.louise_root() / "collections"
 
     def forget(root, name, *a, **k):

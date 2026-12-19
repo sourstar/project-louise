@@ -17,7 +17,7 @@ This audit covers every stage, maintainer and pass that walks a whole corpus or 
 
 ### Worker stages (continuous; scheduling change → docs/notes/scheduling.md §6 checklist)
 
-1. **rdf / fts** — `app/worker.py` 235–307 and 425–538; `app/parallel.py` 649–723. **D1 D2 D6.**
+1. **rdf / fts** — `app/node/worker.py` 235–307 and 425–538; `app/engines/parallel.py` 649–723. **D1 D2 D6.**
    - What runs in the parent:
      - inside `BEGIN IMMEDIATE`, `entities.tag_document` for every document (worker.py 505–516): a regex over the title and every chunk, then a Python loop over the tokens;
      - one tantivy `Document` per chunk, built in Python (fts.py 236–246);
@@ -37,7 +37,7 @@ This audit covers every stage, maintainer and pass that walks a whole corpus or 
    - Measured: a 150 s wikivec pass = 6.3 s reading, 51.7 s chunking, about 91 s writing (scheduling.md 163–170).
    - Bounds: `vector_write_lock` (Lance has one writer).
 
-3. **Embedding** — `app/worker.py` 1455–1690. **D1 D2.**
+3. **Embedding** — `app/node/worker.py` 1455–1690. **D1 D2.**
    - `_load_chunks` re-parses and re-chunks in the embed threads, under the GIL (1464).
    - Each document opens a new SQLite connection (1465) and runs a `columns_for` query and a possession lookup.
    - Measured:
@@ -58,7 +58,7 @@ This audit covers every stage, maintainer and pass that walks a whole corpus or 
    - One maintainer thread serves every collection, so this pass delays every other collection's vector-index refresh.
    - The fields are independent reads.
 
-6. **Discovery** (cold scans only) — `app/discovery.py` 250–353. **D2:** one SELECT per ref (286–288); files are hashed one at a time (307). Bounds: arrival order is the last-write-wins rule.
+6. **Discovery** (cold scans only) — `app/engines/discovery.py` 250–353. **D2:** one SELECT per ref (286–288); files are hashed one at a time (307). Bounds: arrival order is the last-write-wins rule.
 
 7. **Wikidata pack, publisher** — the pack pool is sized quota − 1 (D5) and writes through one thread; contribute bundles parts one after another (D1).
 

@@ -33,7 +33,7 @@ holds (`licensing.web_source_refusal`); the SSH key is a path
 fetched when it is ADDED — LocalRecall stores a new source without putting
 it on its running ticker, so it is first fetched at the next restart.
 
-Everything here that writes runs in the worker (app/jobs.py DEPOSIT, and
+Everything here that writes runs in the worker (app/node/jobs.py DEPOSIT, and
 `serve`, the worker's sources thread).
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ import tomllib
 from contextlib import closing
 from pathlib import Path
 
-from app import fetch_identity
+from app.store import fetch_identity
 from typing import Any
 from xml.etree import ElementTree
 
@@ -128,7 +128,7 @@ def source_key(collection: str, url: str) -> str:
 # the subscriptions, in the collection's file
 
 def _held_file(name: str) -> Path:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return deposit.held_file(collections_mod.louise_root() / "collections", name)
 
 
@@ -179,7 +179,7 @@ def last_update(name: str, url: str) -> str:
     """When the source was last fetched with something to keep — runtime
     state, in the manifest, never desired state (invariant 10). "" before
     its first fetch."""
-    from app import db
+    from app.store import db
     c = _collection(name, locked_ok=True)
     with closing(deposit._connect(c, write=False)) as con:
         return db.get_control(con, _last_key(url)) or ""
@@ -193,7 +193,7 @@ def listing(name: str) -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# add and erase — the worker's (app/jobs.py DEPOSIT)
+# add and erase — the worker's (app/node/jobs.py DEPOSIT)
 
 _wake = threading.Event()
 
@@ -202,7 +202,7 @@ def add(name: str, url: str, interval: int = DEFAULT_INTERVAL_MIN) -> dict[str, 
     """`hold source add`: the subscription recorded, refused before that if
     04 §4.4's rule does not hold. The fetch is the sources thread's, which
     is woken to do it now rather than at the next tick."""
-    from app import licensing
+    from app.engines import licensing
     _collection(name)
     url = (url or "").strip()
     if not url:
@@ -223,7 +223,7 @@ def add(name: str, url: str, interval: int = DEFAULT_INTERVAL_MIN) -> dict[str, 
 def erase(name: str, url: str) -> dict[str, Any]:
     """`hold source erase`: the subscription dropped and its deposit erased,
     leaving no trace (02 §2.9). An entry never fetched is not an error."""
-    from app import db
+    from app.store import db
     c = _collection(name)
     subs = subscriptions(name)
     if not any(s["url"] == url for s in subs):
@@ -295,7 +295,7 @@ def fetch_git(url: str) -> str:
     The page's pay-after rule (`_get`), at the granularity a subprocess
     allows; bounded by CLONE_TIMEOUT_S and MAX_CLONE_BYTES."""
     import os
-    from app import config
+    from app.store import config
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if config.GIT_PRIVATE_KEY_FILE:
         env["GIT_SSH_COMMAND"] = ("ssh -i " + _shell_quote(config.GIT_PRIVATE_KEY_FILE)
@@ -407,7 +407,8 @@ def refresh(name: str, url: str, *, now: float | None = None) -> bool:
     """Fetch `url` and replace its deposit whole; True if there was
     something to keep. Refused, failed or empty: the deposit it had stays
     (LocalRecall's rule), and the next tick tries again."""
-    from app import db, licensing
+    from app.store import db
+    from app.engines import licensing
     refusal = licensing.web_source_refusal(url)
     if refusal:
         return False
@@ -458,8 +459,8 @@ def _mode_fetches() -> bool:
     """A URL fetched is a DOWNLOAD and its text is PARSED: a node the operator
     has paused, or set to seeding or downloading only, fetches nothing here
     — its due sources wait (07 §7.8's modes). An agent's own writes are not
-    this: they run in every mode (app/jobs.py DEPOSIT)."""
-    from app import fetch_switches, node_state
+    this: they run in every mode (app/node/jobs.py DEPOSIT)."""
+    from app.store import fetch_switches, node_state
     mode = node_state.worker_state()
     return fetch_switches.mode_fetches(mode) and node_state.runs(mode, node_state.PARSE)
 
@@ -485,7 +486,8 @@ def held(name: str, url: str) -> str | None:
     Until 2026-12-18 only the node's mode was read, once a tick: a paused or
     frozen deposit collection went on being refreshed at every interval.
     Unreadable switches hold the source: a deferral, asked at the next tick."""
-    from app import collections as collections_mod, fetch_switches as fs
+    from app.engines import collections as collections_mod
+    from app.store import fetch_switches as fs
     try:
         if collections_mod.by_name(name) is None:
             return "no longer held here: nothing more is fetched for it"
@@ -515,7 +517,8 @@ def tick(now: float | None = None, log=print, stop=None) -> int:
     refreshed. A source's failure is logged and never stops the others.
     Before each source: the process's `stop`, the node's mode and the
     collection's own switches (`held`), said once per collection and reason."""
-    from app import at_work, collections as collections_mod
+    from app.store import at_work
+    from app.engines import collections as collections_mod
     if not _mode_fetches():
         return 0
     now = time.time() if now is None else now
@@ -529,7 +532,7 @@ def tick(now: float | None = None, log=print, stop=None) -> int:
                 return n
             if not _mode_fetches():
                 return n                                    # the mode changed while the tick ran
-            # ENTER, THEN ASK (app/at_work.py): the source is at work for its
+            # ENTER, THEN ASK (app/store/at_work.py): the source is at work for its
             # collection before the collection's switches are read, so a
             # pause waits for the one being fetched and none begins behind it
             with at_work.working(c.name, AT_WORK):

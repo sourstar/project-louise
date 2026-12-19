@@ -1,5 +1,5 @@
 """One record per Expression: the version table, the index columns and the
-search window (app/validity.py; docs/notes/normattiva-multivigenza-review.md
+search window (app/engines/validity.py; docs/notes/normattiva-multivigenza-review.md
 §3.2–§3.3; 05 §5.1 and 07 §7.3 as amended 2026-10-12). The version in force
 at a date is chosen by key, never by similarity (invariant 4), and no two
 versions of one Work ever meet in a leg."""
@@ -7,7 +7,10 @@ import zipfile
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, fts, retrieval, validity, worker
+from app.engines import collections as collections_mod, discovery, embeddings, validity
+from app.store import config, db, fts
+from app.ask import retrieval
+from app.node import worker
 from app.plugins.normattiva import source as nsrc
 from tests.test_normattiva import (BUILT, RD206_O, RD206_R, RD206_REPEALED, SARD, SARD_MEMBERS,
                                    _nid, _zip)
@@ -271,7 +274,7 @@ def test_the_maintainers_drain_syncs_what_no_stage_rewrote(versioned):
 
 
 def test_retrieval_applies_the_window_per_collection(versioned):
-    """The search path (app/retrieval.py): `as_of` reaches the legs as a
+    """The search path (app/ask/retrieval.py): `as_of` reaches the legs as a
     window on this collection and the catalog leg is admitted by the table;
     a collection without validity gets no window at all."""
     c, con, _ = versioned
@@ -546,7 +549,7 @@ def test_the_batched_embed_path_writes_the_columns_too(versioned):
     that built Normattiva's table without them."""
     c, con, _ = versioned
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     c = replace(c, license_ack=licensing.make_ack(c))   # the producers' selection is gated (invariant 9)
     _run(con, c, "rdf", "fts")
     for _ in range(10):

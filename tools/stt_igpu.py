@@ -4,7 +4,7 @@ run on it the STT model currently running in CPU, and see how fast it is").
 
 THE SPEECH PROCESSING IS NOT CHANGED (operator, 2026-11-11: "without
 changing the speech processing logic: do it at the end of the speech"). The
-Ask page still records the whole question, and app/transcribe.py still runs
+Ask page still records the whole question, and app/ask/transcribe.py still runs
 the VAD and then the STT on the whole clip once the reader stops. Only the
 ENGINE under the STT model moves: the same weights on `vulkan-parakeet-cpp`
 (or `rocm-parakeet-cpp`) in the node's own LocalAI. The note's §7 designs

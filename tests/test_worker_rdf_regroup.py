@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from app import fts, parallel, worker
+from app.store import fts
+from app.engines import parallel
+from app.node import worker
 from tests.test_fts_batching import _discovered, _pending
 
 

@@ -4,7 +4,7 @@ call, do some logging of only augusto and admin to collect some evidence and
 decide in some days"): an admin's question line carries `models_used`, one
 entry per model it asked — the state the model was met in (resident, paged,
 parked, cold), how it got there, the time to its first useful output and the
-bytes its process took back on the card (app/query_trace.py). From model_load's
+bytes its process took back on the card (app/ask/query_trace.py). From model_load's
 cache and the trace's own samples: no request of its own, nothing for anyone
 but an admin."""
 from __future__ import annotations
@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from app import cancel, config, model_load, model_use, query_trace
+from app.ask import cancel, query_trace
+from app.store import config
+from app.engines import model_load, model_use
 
 URL = "http://localai:8080"
 GIB = 1 << 30
@@ -215,7 +217,7 @@ def test_each_room_a_load_meets_is_noted_with_the_host_beside_it(traced, monkeyp
     """The room's decision before a question's load (model_evict.before_load):
     the outcome's own fields, deferred or not, the seconds it took and the
     host's MemAvailable — whatever fields the outcome grows, they come along."""
-    from app import model_evict
+    from app.engines import model_evict
     monkeypatch.setattr(query_trace, "_gpus", lambda: _card())
     monkeypatch.setattr(query_trace, "_meminfo", lambda: {"MemAvailable": 17_088 << 20})
     t = query_trace.start("search", "j8", "admin:augusto", "q")
@@ -235,7 +237,7 @@ def test_each_room_a_load_meets_is_noted_with_the_host_beside_it(traced, monkeyp
 def test_the_rest_is_the_one_the_eviction_judges_against(monkeypatch):
     """`_rest_of` is `resident.rest_known` over the keeper's memory: the same
     figure `model_evict.host_leftovers` judges "in host memory" against."""
-    from app import resident
+    from app.engines import resident
     seen = []
     monkeypatch.setattr(resident, "_memory_now", lambda: "mem")
     monkeypatch.setattr(resident, "rest_known",

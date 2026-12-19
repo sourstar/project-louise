@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import cellar, engine, specs
 from app.acquire.spec import Endpoint, Filter, TransportError, Transport
 from app.plugins.eurlex import source as src

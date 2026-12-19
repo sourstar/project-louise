@@ -223,7 +223,7 @@ Statements that are stale today, to be corrected with stage 0 (§7):
   `verify` and that note still plan for a coordinator that 01's promise 6
   excludes.
 - "The template" names two things that do not refer to each other: the
-  storage templates of collection-backend.md (`app/backend.py`) and the
+  storage templates of collection-backend.md (`app/engines/backend.py`) and the
   ten layers of collection-template.md.
 - scheduling.md §8 cites `docs/architecture-v2.md` and `docs/STATUS.md`;
   both are under `docs/notes/`.
@@ -604,7 +604,7 @@ No code moved. Two tests failed on the code as it was, and each named a
 defect: both are fixed on branches of their own from `main`, because the
 node does not have to wait for January for them.
 
-- `app/stages.toml`, the table: every thread `app/worker.py` starts (36
+- `app/stages.toml`, the table: every thread `app/node/worker.py` starts (36
   kinds, and the main loop), what each runs, whether it lives with the
   node, a collection or one piece of work; and the six units of work of a
   collection's two threads, with the unit a stop lets each finish (07
@@ -619,7 +619,7 @@ node does not have to wait for January for them.
 |---|---|---|
 | A deferral writes no error on a document | 17 kinds of deferral × the stages that can meet each | **A defect.** A vector table without its validity columns was a deferral in the embed stream and an error written on the document in the one-document path (`WORKER_EMBED_PRODUCERS=0`). The rule was in two places. Branch `deferral-one-rule`. |
 | A stage that makes no progress is said | the six units | **A defect.** `stage_progress` was told of rdf and fts only. The embed stream, where the node as configured embeds every document, was noted by nobody: wikidata stood 3.4 h on 2026-12-08, read off the card. Branch `embed-stream-noted`. Three bounded passes (a bundle import, an archive pass, a reader's copy of index marks) stay not noted: a count that only goes down. |
-| A runner with no row, a row with no runner | every thread of `app/worker.py` | scheduling.md §1 listed thirteen runners; the worker starts thirty-six kinds of thread. §1 now names each, and the test holds it to the table. |
+| A runner with no row, a row with no runner | every thread of `app/node/worker.py` | scheduling.md §1 listed thirteen runners; the worker starts thirty-six kinds of thread. §1 now names each, and the test holds it to the table. |
 | A stop never waits for a thread | the 97 threads of app/ | Holds: each is a daemon (two `Timer`s set it after they are made), the three processes started by hand are polled and ended at a stop. |
 | A runner learns of the stop in its loop | the 29 runners that live with the node or a collection | Holds: each waits on the stop for a bounded time, or asks for it between two bounded sleeps. |
 | No wait without a bound | every wait of app/ | 66 are written without one, in 60 places. 57 are not open: the future is done, the child was killed on the line above, the work is this process's own thread, the wait is the stop itself. Each is named with its kind, and four kinds are checked against the code. **9 wait for ANOTHER PROCESS with no bound** (`parallel.each_part` and `each_part_unordered`, `lance_child` twice, the part writer's answer, wikisource's count twice, two `cp`): a child the kernel kills ends the wait, a child that hangs does not. A count that only goes down. |
@@ -778,7 +778,7 @@ is for.
 ### Stage 3 — the doors (§5.8), on `layout`
 
 **Door 1. A document's vectors are removed in one place:
-`app/vector_removal.py` (engines).** `remove(con, collection, uids=…,
+`app/engines/vector_removal.py` (engines).** `remove(con, collection, uids=…,
 chunk_ids=…)`.
 
 - *What was there.* Rows were deleted from twelve places in five modules,
@@ -830,7 +830,7 @@ chunk_ids=…)`.
   same result written into the three paths.
 
 **Door 2. Which switch holds which fetch is one table:
-`app/fetch_switches.toml`, read by `app/fetch_switches.py` (store).**
+`app/fetch_switches.toml`, read by `app/store/fetch_switches.py` (store).**
 
 - *What was there.* Six things say "not now" to a download — the process
   stopping, the collection's pause, its retirement, the node's mode, its
@@ -898,7 +898,7 @@ chunk_ids=…)`.
   folder again. Its fix is the second half of this door: what is at work
   for a collection registers BEFORE it asks its stop, and the retirement
   sets the stop and then waits for what is registered
-  (`app/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
+  (`app/store/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
   wait for the operator's word; `layout` holds them with the door.
 
 **Door 3. Who calls a model server, and which rules its call keeps, is
@@ -1062,7 +1062,7 @@ first, is one table: `app/reader_gives.toml`.**
   and the routes that give nothing of a collection (8 rows) are listed,
   so that every route is somebody's.
 - *The net.* Every HTTP route the web mounts — 166 in five modules, and
-  the seven routers `app/api.py` includes, pinned — is behind the admin
+  the seven routers `app/surfaces/api.py` includes, pinned — is behind the admin
   gate (66), a peer's (2, door 4), or one of the 98 that belong to
   exactly one row.
 - *The way there.* A cell names the function that keeps the rule, which
@@ -1350,7 +1350,7 @@ design covers it").
   `main`, `hold.refit` and `hold.recreate` imported `app.users`, and the
   layout did not hold. The row names its reader, its writer and its
   path as `module:attr` (`app.users:hides_naming`, `app.users:follow`,
-  `app.users:path`); `app/collection_refs.py` (store) resolves them, and
+  `app.users:path`); `app/store/collection_refs.py` (store) resolves them, and
   the verbs call `collection_refs.naming(ids)` and `follow(ids)`. The
   syntax is Python packaging's entry points; not adopted: installed entry
   points, which need the app installed as a distribution. A registration
@@ -1589,19 +1589,19 @@ longer has to be last.
   and on `main` in throwaway worktrees, then git's own three-way merge of
   the three moved trees. Measured on the real tree with a branch that
   edited the card where it used to be: git's plain merge conflicts in
-  `app/web.py`; the helper, 17 s, no conflict, the edit lands in the moved
+  `app/surfaces/web.py`; the helper, 17 s, no conflict, the edit lands in the moved
   module. `--remade` re-makes a move whose row changed.
 - *What it found in itself, on the second move.* A file that names a moved
   name ONLY to patch it (`monkeypatch.setattr(louise, "name", …)`) was
   passed over — six tests failed on an AttributeError; an import of the
   source that nothing uses any more stayed inside its function, where the
   layers check still counts it; and a name the source already left unbound
-  (three annotations of `app/louise.py` name `Any`, never imported:
+  (three annotations of `app/surfaces/louise.py` name `Any`, never imported:
   harmless under deferred annotations) refused the move. All three fixed,
   each with its test (`tests/test_layout_move.py`, 17; the merge's, 7).
 - *What the whole suite found.* The deploy checks the tree it stages one
   `grep -q` a line, and its check of `_profile_held` still looked in
-  `app/web.py`: a deploy of the layout would have stopped at its first
+  `app/surfaces/web.py`: a deploy of the layout would have stopped at its first
   stage (`tests/test_deploy_stage1_checks.py`; the selections run until
   then did not hold that test). The mover re-points such a line now — a
   script's line that looks for a moved name in the source's FILE looks in
@@ -1618,7 +1618,7 @@ longer has to be last.
 
 **2. The card, whole, from one function.**
 
-- *The move.* `app/web.py` → `app/collection_card.py` (node layer), by the
+- *The move.* `app/surfaces/web.py` → `app/node/collection_card.py` (node layer), by the
   mover: 127 names, 2,165 lines; the page 6,807 → 4,467 lines. The first
   run (126 names, 39 other files re-pointed) is the script's output on its
   parent commit, tree for tree; the 127th name (`_worker_stats`) came by
@@ -1642,8 +1642,8 @@ longer has to be last.
   card the page renders, key for key; a command's card opens no manifest
   for writing, begins no thread and changes no file or control row; the
   pages call the one function. §5.5's own — "the page and the API may not
-  query" — as a list that only goes down: 7 functions of `app/web.py` and
-  7 of `app/api.py` still run SQL, none of it the card.
+  query" — as a list that only goes down: 7 functions of `app/surfaces/web.py` and
+  7 of `app/surfaces/api.py` still run SQL, none of it the card.
 - *One exception to §8, for the operator's word at the landing.* §8 says
   the layout changes no command; §5.5 says the command prints the card.
   The flag is the smallest reading of the second.
@@ -1658,7 +1658,7 @@ longer has to be last.
   collections: a cold process counts the fetch ledger and the card's
   aggregates itself. To be timed on the node before the landing (January).
 
-**3. The command module's helpers.** `app/louise.py` has 291 top-level
+**3. The command module's helpers.** `app/surfaces/louise.py` has 291 top-level
 functions, counted by what a move of each would carry: 136 commands
 (5,064 lines), 106 helpers free of the surface (2,032 lines) and 49 bound
 to it (3,736: they take the parsed arguments, print, or exit — the parser
@@ -1668,7 +1668,7 @@ alone is 1,623).
   that holds a collection (`_write_held_file`, `model_keys`, the checks of
   its words → `app/hold/held_file.py`, 10 names, 249 lines) and creating a
   collection as a command or a job runs it (`create_from`,
-  `create_deposit`, the selection → `app/node_create.py`, node layer, 19
+  `create_deposit`, the selection → `app/node/node_create.py`, node layer, 19
   names, 500 lines). `jobs → louise` and `share.fetch → louise` are off
   the debt list: 144 upward imports → 142. The command module 11,745 →
   10,941 lines. The clock and the collections root are read in

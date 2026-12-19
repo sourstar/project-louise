@@ -16,9 +16,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 from tests.test_library_counts_survive_restart import (  # noqa: F401 — the fixture
     _cold,
     _settle,
@@ -145,7 +146,7 @@ def test_the_fetch_ledger_is_counted_at_most_a_tenth_of_the_time(monkeypatch, tm
 
 
 def test_the_languages_are_counted_at_most_a_tenth_of_the_time(monkeypatch, tmp_path):
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(api, "_stats_langs", {})
     monkeypatch.setattr(api, "_stats_langs_took", {})
     calls = []

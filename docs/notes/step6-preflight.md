@@ -150,7 +150,7 @@ carry over. Nothing in the legacy path moved.
 06 §6.3, immediately above its registry table: **"a chunker reads no node
 configuration."**
 
-`app/chunking.py` reads `config.CHUNK_TOKENS` (default 1000) and
+`app/format/chunking.py` reads `config.CHUNK_TOKENS` (default 1000) and
 `config.CHUNK_OVERLAP` (default 120) **from the environment**.
 
 So two nodes agree on a `space_id` and disagree on chunks. That is
@@ -161,13 +161,13 @@ document prescribes and both are honest.
 
 There are TWO `Layer` types and only one is right:
 
-* `app/layers.py`'s — `{chunker: str, version: int, rule: str}`, **no
+* `app/format/layers.py`'s — `{chunker: str, version: int, rule: str}`, **no
   params field at all**, which is why the parameters have nowhere to live
   and end up in the environment.
 * `app/hold/codex.py`'s — `Chunker(id, version, params)`, which is 09
   §9.3's shape and carries them.
 
-RESOLVED (`4e1e559`). `app/layers.py`'s Layer gained `params`, the
+RESOLVED (`4e1e559`). `app/format/layers.py`'s Layer gained `params`, the
 dispatch passes them, and `fixed` refuses a layer that does not say.
 `space_payload` was checked and does NOT carry params, so the legacy
 space id every existing vector is keyed to did not move; `as_manifest`
@@ -178,7 +178,7 @@ Both are pinned by tests.
 
 They are not variants. They hash different things:
 
-* `app/spaces.py:compute_space_id` — BLAKE2b over
+* `app/engines/spaces.py:compute_space_id` — BLAKE2b over
   `{embed_model_hash, dtype, normalization, pooling, chunk_version,
   cleaning_version, truncation_policy, …}`
 * `app/hold/codex.py:space_id` — SHA-256 over
@@ -543,7 +543,7 @@ documents the Upstash archive covers; layer 2 is the default chunker over
 everything past that coverage — the post-snapshot articles this node
 embeds itself, which is the entire point of two layers. The rule is read
 from the Codex's `credits`, never from the platform's build (`9b98012`,
-`app/layers.py`, `tests/test_layers_archive_rule.py`).
+`app/format/layers.py`, `tests/test_layers_archive_rule.py`).
 
 **8. Credits: the recipe names the archive whose vectors the collection
 carries, and the archive's entry names the corpus its vectors were

@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from app import config
+from app.store import config
 from tools.measure import chat_eval as ev
 from tools.measure import sampling_probe as sp
 

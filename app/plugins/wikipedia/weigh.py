@@ -37,7 +37,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from app.plugin_io import OriginReads
+from app.engines.plugin_io import OriginReads
 
 from . import archive, locate, stream_index
 

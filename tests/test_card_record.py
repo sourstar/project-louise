@@ -1,6 +1,6 @@
 """The worker's record of the card (app/rage/card_record.py) and what feeds it:
 the gates' held time (I2, app/rage/dispatch.py), the feeders' backlog (I3,
-app/stats.py, app/worker.py), the probe's busy samples (I1).
+app/store/stats.py, app/node/worker.py), the probe's busy samples (I1).
 
 docs/notes/gpu-saturation-plan.md: a second is a GAP when the card was idle
 while a collection had work it could send and no query held the claim.
@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 from app.rage import card_record as cr
-from app import stats, worker
+from app.store import stats
+from app.node import worker
 from app.rage import dispatch
 from app.rage.dispatch import Level
 
@@ -98,7 +99,7 @@ def test_the_recorder_says_which_feeders_have_work_waiting():
 def test_a_stream_with_candidates_left_has_work_waiting_and_one_run_dry_has_none(
         tmp_path, monkeypatch):
     from tests.test_embed_producers import RECIPE, _collection, _feed_once
-    from app import embeddings
+    from app.engines import embeddings
     c, con = _collection(tmp_path)
     _feed_once(monkeypatch, con)
     seen = []
@@ -117,7 +118,8 @@ def test_a_stream_with_candidates_left_has_work_waiting_and_one_run_dry_has_none
 
 def test_a_stream_that_ends_at_its_deadline_still_has_work_waiting(tmp_path, monkeypatch):
     from tests.test_embed_producers import RECIPE, _collection
-    from app import config, embeddings
+    from app.store import config
+    from app.engines import embeddings
     c, con = _collection(tmp_path)
     rows = con.execute("SELECT rowid AS rid, * FROM documents").fetchall()
     monkeypatch.setattr(worker, "_embed_candidates", lambda *a: rows)   # never runs dry

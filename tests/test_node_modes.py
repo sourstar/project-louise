@@ -9,7 +9,7 @@ Operator, 2026-09-19: "I want to redefine the behavior."
     run everything          everything; embedding is set per collection by its
                             own drop-down, and no mode changes that setting
 
-ONE TABLE says it (app/node_state.py: MODE_RUNS) and every gate reads it: the
+ONE TABLE says it (app/store/node_state.py: MODE_RUNS) and every gate reads it: the
 worker's main loop, its scans, its index maintainer, the seeder, `louise
 health`, the Library. Before this, "download/seeding only" went on scanning
 what it downloaded into the manifest and kept the vector-index maintainer
@@ -22,7 +22,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, health, node_state, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import db, node_state
+from app.node import health, worker
 from app.acquire import seeding
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -199,7 +201,8 @@ def test_a_document_in_flight_stops_at_its_next_slice_when_the_mode_changes(coll
     embedding requests in the next 100 s, and the largest book is 5.3 hours.
     "Pause: nothing is running" cannot wait for that. The slice is the unit
     (invariant 2): what is written stays, the document is deferred untouched."""
-    from app import config, embeddings
+    from app.store import config
+    from app.engines import embeddings
     monkeypatch.setattr(config, "EMBED_SLICE_CHUNKS", 2)
     recipe = collections_mod.EmbedRecipe(url="http://enc", api="openai", model="m",
                                          dtype="f32", ctx=512, dim=4)

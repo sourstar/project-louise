@@ -10,7 +10,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, config, fts, retrieval
+from app.engines import collections as collections_mod
+from app.store import config, fts
+from app.ask import retrieval
 from app.hold import annotations as ann, claim_index
 from tests.ask.test_annotation_facts import setup
 from tools.measure import works_walk

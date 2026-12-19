@@ -105,7 +105,7 @@ shown on every hit and every picture.**
 
 - The plugin declares them (the Louvre: `extra.modified`, the picture's credit
   and the notice's permalink). The hit and the picture view show them.
-- Today only the Codex `credits` reach a hit (`app/credits.py`). The Louvre
+- Today only the Codex `credits` reach a hit (`app/ask/credits.py`). The Louvre
   case is D2 (§4).
 
 ### 1.5 Record line 3 for every new collection made from a source
@@ -129,7 +129,7 @@ on the content, and its R is measured by a campaign, never set by hand.
 | Step-sister, per record | `extra.method` (step-sister-authors-amendment.md §2) | the same index, keyed on the tag | drafted, **not built** (#141) |
 | Annotations claim | `claim.method`; its key is `claim_author` (a model's weights and prompts; a matcher's id and version) | Codex `reliability` | author enforced (tests/test_reliability_rule.py); R at version 14 **refused until built** |
 | Source or person's claim | `wikidata`, `human` | 1.0 by rule | built |
-| Node-made, outside any collection | book summaries (`app/summarize.py`); historical markers' 0.8/0.9 | none | **non-compliant**: the audit in reliability-index.md §10, build order there |
+| Node-made, outside any collection | book summaries (`app/ask/summarize.py`); historical markers' 0.8/0.9 | none | **non-compliant**: the audit in reliability-index.md §10, build order there |
 
 Two more mandatory fields follow from R:
 
@@ -309,7 +309,7 @@ Each is fixed before the next step, once the report is approved.
   - **Fix:** §1.4, before the Louvre is served.
 - **D3. A record's own `keys` never reach the `keys` filter.**
   - The filter table (`doc_keys`) holds only the ids that a document's TEXT
-    mentions (`app/entities.py`; its docstring says `CanonicalDoc.keys` is
+    mentions (`app/engines/entities.py`; its docstring says `CanonicalDoc.keys` is
     unused).
   - So filtering on an act's CELEX admits the documents that cite it, and the
     act itself only when its own title happens to resolve to it.

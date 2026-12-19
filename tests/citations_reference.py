@@ -60,7 +60,7 @@ _CITE_SHORT = re.compile(
 #: citation — and it costs a third of the dated pattern's scan (2 M characters
 #: of gutenberg text: 0.22 s against 0.67 s; the whole `citations` 1.12 s).
 #: The text-index stage runs this over every chunk of every book (the parse
-#: pool's children, app/entities.py `entity_ids_of`; München 2026-10-30: the
+#: pool's children, app/engines/entities.py `entity_ids_of`; München 2026-10-30: the
 #: children of an fts batch of big books all in `citations`).
 _MONTH_ANY = re.compile(_MONTH_RE, re.I)
 

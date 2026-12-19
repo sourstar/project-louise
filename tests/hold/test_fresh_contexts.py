@@ -29,7 +29,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, model_load, run_check
+from app.engines import collections as collections_mod, model_load, run_check
 from app.hold import embedder as emb, runs as hold_runs
 from app.rage import keep
 from tests.hold.conftest import fake_embed
@@ -431,7 +431,8 @@ def test_the_pass_is_recorded_where_the_operator_can_read_it(tmp_path, monkeypat
 def test_the_gate_report_says_the_count(tmp_path, monkeypatch, capsys):
     import contextlib
     from types import SimpleNamespace
-    from app import encoder_use, louise
+    from app.engines import encoder_use
+    from app.surfaces import louise
     model = OnDemand()
     codex, run = _gate(model)
     now = {"run": run, "body": emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"]}
@@ -525,7 +526,8 @@ def test_the_report_reads_a_stub_pass_without_the_count(tmp_path, monkeypatch, c
     an AttributeError."""
     import contextlib
     from types import SimpleNamespace
-    from app import encoder_use, louise
+    from app.engines import encoder_use
+    from app.surfaces import louise
     codex, run = _gate(OnDemand())
     body = {k: v for k, v in emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"].items()
             if k not in emb.CONTEXTS_KEYS}

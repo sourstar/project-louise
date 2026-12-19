@@ -1,5 +1,5 @@
 """tests/test_wikipedia_titles.py — a Wikipedia title answered from the node's
-own wikipedia (app/wikipedia_titles.py), and "no page" only on proof
+own wikipedia (app/engines/wikipedia_titles.py), and "no page" only on proof
 (2026-11-17, the node's dry run: 83 claims withdrawn). A title the manifest
 misses is looked up in the RUN's own multistream index: a redirect the
 manifest holds no row for is read from the run's dump and followed; an
@@ -25,9 +25,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import db
-from app import gutenberg_editions as ge
-from app import wikipedia_titles as wt
+from app.store import db
+from app.hold import gutenberg_editions as ge
+from app.engines import wikipedia_titles as wt
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import archive
 # PARSER 6's layers: every page the archive covers is read from the archive
@@ -350,7 +350,7 @@ def test_an_index_of_several_streams_is_read_whole(tmp_path, monkeypatch):
 
 
 def test_the_index_pass_on_the_pool_finds_what_it_finds_here(wiki, monkeypatch):
-    from app import config
+    from app.store import config
     titles = ["Journey to the Centre of the Earth", "Bouvard and Pécuchet", "Nowhere at all", "Hop 2", "Nowhere yet"]
     here = resolve(wiki, titles)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)

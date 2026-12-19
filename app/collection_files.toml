@@ -244,7 +244,7 @@ space_change = "keep"
 space_change_why = "the table states no space: it is the space's by the manifest's pin. A refit keeps the vectors it proved are the new space's too (the windows that fit cut byte for byte, or the same tensors under other weights' bytes) and re-pins; the documents cut otherwise are reset first"
 spec = "07 §7.8, 09 §9.6"
 elsewhere = "placed"
-elsewhere_why = "a link into the build area or the vector root while the table is there (app/vector_place.py); the table is this collection's wherever it lies"
+elsewhere_why = "a link into the build area or the vector root while the table is there (app/store/vector_place.py); the table is this collection's wherever it lies"
 
 [[file]]
 path = "origin/"
@@ -260,7 +260,7 @@ elsewhere_why = "a link under ORIGINS_ROOT, or to the origin directory of the co
 
 [[file]]
 path = "state/manifest.sqlite"
-what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues (app/db.py is the only code that opens it)"
+what = "the manifest: every document and how far each stage took it, the space's pin, coverage, the queues (app/store/db.py is the only code that opens it)"
 writer = "collections"
 kind = "state"
 names = ["id", "space"]

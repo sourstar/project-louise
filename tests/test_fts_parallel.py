@@ -9,7 +9,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, fts, language_plan, llm, retrieval
+from app.engines import collections as collections_mod, llm
+from app.store import db, fts
+from app.ask import language_plan, retrieval
 
 GROUPS = ["de", "en", "fr", "it"]
 
@@ -62,7 +64,8 @@ def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_con
     after the text leg's, so the merged list is the serial one — whichever
     leg answers first (invariant 4 (5): the same query and data, the same
     order; staging of f616b5e, 2026-11-29, saw the vector leg ask first)."""
-    from app import copy_state, embeddings
+    from app.hold import copy_state
+    from app.engines import embeddings
     c = collections_mod.default_collection()
     monkeypatch.setattr(retrieval, "FTS_THREADS", 8)
     monkeypatch.setattr(fts, "existing_groups", lambda collection=None: ["en"])

@@ -1,4 +1,4 @@
-"""The Ask page's relay (app/relay.py; operator, 2026-10-28): a question is a
+"""The Ask page's relay (app/ask/relay.py; operator, 2026-10-28): a question is a
 job that outlives the page's connection. A listener that comes back gets
 what it missed; a job nobody listens to is cancelled after a grace; a job
 that makes no progress is SAID to be stuck; a finished job is kept a while
@@ -12,7 +12,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cancel, relay, web
+from app.ask import cancel, relay
+from app.surfaces import web
 
 
 @pytest.fixture(autouse=True)
@@ -145,7 +146,7 @@ def _events(text: str) -> list[tuple[str | None, str, dict]]:
 
 
 def test_the_page_starts_a_search_and_reads_it_back_after_a_drop(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(web, "_ask_result", lambda body: {"hits": [], "timings": {"fts": 1}})
     c = TestClient(app)
     r = c.post("/ask/relay", json={"kind": "search", "search": {"query": "whales"}})
@@ -166,14 +167,14 @@ def test_the_page_starts_a_search_and_reads_it_back_after_a_drop(isolated_config
 
 
 def test_an_unknown_job_is_a_404_that_says_why(isolated_config):
-    from app.api import app
+    from app.surfaces.api import app
     c = TestClient(app)
     r = c.get("/ask/relay/nope/events")
     assert r.status_code == 404 and "restarted" in r.json()["detail"]
 
 
 def test_the_reader_cancels_a_question(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     gate = threading.Event()
 
     def slow(body):
@@ -193,8 +194,9 @@ def test_the_reader_cancels_a_question(isolated_config, monkeypatch):
 
 def test_an_answer_job_relays_the_models_words(isolated_config, monkeypatch):
     """The answer through the same `answer_parts` as /v1/chat/completions."""
-    from app import api, llm
-    from app.api import app
+    from app.surfaces import api
+    from app.engines import llm
+    from app.surfaces.api import app
 
     class End:
         whole = True
@@ -226,8 +228,9 @@ def test_the_translation_model_translates_under_speed_and_quality(isolated_confi
     """Operator, 2026-11-09, choice B: Speed translated with the chat model;
     2026-12-12: "The translation model is faster than the chat model's
     translation thus it shall be used in both profiles"."""
-    from app import config, llm, translate as mt
-    from app.api import app
+    from app.store import config
+    from app.engines import llm, translate as mt
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://mt")
     asked = []
     monkeypatch.setattr(mt, "translate", lambda items: asked.append(len(items)) or ["tradotto"] * len(items))
@@ -252,8 +255,8 @@ def test_a_search_frees_the_card_around_itself_and_the_page_s_activity_keeps_the
     (Speed: no translation model); the results' translation and the page's
     activity ping (audio, microphone) each hold the question's claim."""
     from contextlib import contextmanager
-    from app import question_card
-    from app.api import app
+    from app.ask import question_card
+    from app.surfaces.api import app
     from app.rage import dispatch
     steps = []
     monkeypatch.setattr(web, "_question_collections", lambda names: ["gutenberg"])
@@ -295,7 +298,7 @@ def test_a_search_frees_the_card_around_itself_and_the_page_s_activity_keeps_the
 def test_quick_text_search_reaches_the_language_plan(isolated_config, monkeypatch):
     """The page's Quick / Quality (operator, 2026-11-09): `quick` in the
     search body is the plan's Quick for that search only."""
-    from app import language_plan, query_service
+    from app.ask import language_plan, query_service
     seen = []
     monkeypatch.setattr(query_service, "run_search",
                         lambda *a, **k: seen.append(language_plan._quick.get()) or {"hits": [], "timings": {}})
@@ -310,7 +313,7 @@ def test_a_probe_holds_the_claim_while_it_runs_and_does_not_linger(isolated_conf
     collection's embedding stood aside for those 5 min after every deploy. A
     probe is held as a question while it runs, and lingers 0."""
     from contextlib import contextmanager
-    from app.api import app
+    from app.surfaces.api import app
     from app.rage import dispatch
     monkeypatch.setattr(web, "_ask_result", lambda body: {"hits": [], "timings": {}})
     held: list = []

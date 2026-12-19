@@ -1,5 +1,5 @@
 """What a collection's folder holds: the table and its walk
-(app/collection_files.toml, app/collection_files.py; docs/07 §7.8;
+(app/collection_files.toml, app/store/collection_files.py; docs/07 §7.8;
 docs/notes/architecture-layout.md §5.1).
 
 THREE NETS, each catching what the others cannot:
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_files as cf
+from app.store import collection_files as cf
 
 APP = Path(cf.__file__).parent
 ROOT = APP.parent

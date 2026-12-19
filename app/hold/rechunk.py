@@ -111,7 +111,10 @@ def cut_window(source, target, lo: int, hi: int) -> dict:
     it (parallel.py's "chunks" kind). Per document its manifest row's fields
     the pass needs and, per chunk, `(id, seq, chapter, text hash, pair)`.
     Module-level, so it pickles; reads the source's manifest read-only."""
-    from app import db, embeddings, layers, record_source
+    from app.store import db
+    from app.engines import embeddings
+    from app.format import layers
+    from app.hold import record_source
     con = db.read_only_connect(source)
     if con is None:
         return {"docs": [], "skipped": {"no manifest": 1}, "errors": {}}
@@ -155,7 +158,7 @@ def cut_window(source, target, lo: int, hi: int) -> dict:
 def _held(coll, books: list[int]):
     """`embeddings.held_chunks` for `books`, halved where one read cannot
     return a group's rows (it refuses rather than answer short)."""
-    from app import embeddings
+    from app.engines import embeddings
     try:
         return embeddings.held_chunks(coll, books).by_book
     except RuntimeError as e:
@@ -185,7 +188,7 @@ def _reusable(d: dict) -> bool:
     """May the source document's rows stand for its chunks? Embedded or
     begun (not declined), at the current EMBED_VERSION or never completed —
     the embed stage's own rule (`embeddings.may_reuse`)."""
-    from app import embeddings
+    from app.engines import embeddings
     return d["embed_done"] in (0, 1) and embeddings.may_reuse({"embed_version": d["embed_version"]})
 
 
@@ -194,7 +197,7 @@ def _carry_group(group: list[dict], held: dict, dtype, columns: dict, per: dict)
     counters updated. A row is the embed stage's (`embeddings._rows_for`)."""
     import numpy as np
 
-    from app import embeddings
+    from app.engines import embeddings
     pending, complete = [], []
     for d in group:
         c = per.setdefault(d["lang"] or "?", Counter())
@@ -240,7 +243,8 @@ def _seen_of(coll, books) -> dict[int, int]:
     writer's check of a foreign write (`_unexplained_since`) passes without a
     read of the table — which, on a column no index covers yet, would cost
     the whole table each window."""
-    from app import embeddings, vector_parts
+    from app.engines import embeddings
+    from app.store import vector_parts
     if vector_parts.ensure_split(coll):
         out: dict[int, int] = {}
         for value, part_books in vector_parts.route(coll, books).items():
@@ -254,9 +258,9 @@ def _seen_of(coll, books) -> dict[int, int]:
 # ---- the pass ---------------------------------------------------------------
 
 def _processes(asked: int | None) -> tuple[int | None, str]:
-    """The pool's bound: the node profile's cores (app/cpu_limit.py), `asked`
+    """The pool's bound: the node profile's cores (app/store/cpu_limit.py), `asked`
     when fewer; None is the pool's own size."""
-    from app import cpu_limit
+    from app.store import cpu_limit
     lim = cpu_limit.current()
     cores = lim.cores
     if asked is not None:
@@ -305,7 +309,8 @@ def rekey(root, from_ref: str, to_ref: str, *, apply: bool = False, window: int 
     """The A1k pass (module docstring). `apply=False`: the refusals and the
     whole pass, nothing written. `apply=True`: after `carry --rechunked`,
     with both write locks held by this process; resumable from its cursor."""
-    from app import db, embed_marks, embeddings, parallel, validity
+    from app.store import db, embed_marks
+    from app.engines import embeddings, parallel, validity
 
     from . import carry as carry_mod, collection as col, records as rec
     root = Path(root)
@@ -467,7 +472,8 @@ def _purge(con, t_coll, state: dict, *, log, name: str) -> None:
     documents may hold in the target's table deleted (invariant 2's
     delete-then-insert, keyed on the document), then `pending` cleared, so the
     window is cut and written again from nothing."""
-    from app import db, embeddings
+    from app.store import db
+    from app.engines import embeddings
     lo, hi = state["pending"]
     books = [int(r[0]) for r in con.execute(
         "SELECT native_id FROM documents WHERE rowid > ? AND rowid <= ?", (int(lo), int(hi)))]

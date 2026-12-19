@@ -27,19 +27,19 @@ the part that prevents the seventh.
 |---|---|---|
 | **main loop** (`run_forever`) | node control state, discovery requests, telemetry publish, and keeping the embed producers matched to the collections (§12; with `WORKER_EMBED_PRODUCERS=0`, the old encoder rotation and bundles) | run a long CPU or IO job |
 | **embed producer**, one per collection (`_embed_producer`, nice 0) | that collection's embedding: selection, chunks, held rows, the commit; its requests pass the encoder's gate (§12) | drain bundles or archives, or do anything that does not feed its encoder |
-| **pipeline thread**, one per collection (`_pipeline_worker`) | that collection's rdf/fts (rdf also commits each batch's catalog-index entries, app/catalog.py, before the marks), its archive passes, and — when the collection `owns_own_embed` (its encoder is its own container) — its embed step | touch another collection's manifest, index or Lance table |
-| **fts look-ahead** (a chain of links, a daemon thread per link, `app/lookahead.py`; only under a pipeline thread with a parse pool and no binding profile, `FTS_OVERLAP=0` turns it off; a chain walks one class of pending rows, not yet embedded or embedded — a carried collection's — since 2026-11-24, pitfall 22) | waiting on the pool for the NEXT fts batches while the pipeline thread commits and marks this one (2026-11-07), up to two batches of rows: a batch's carry and the rows after it, and the rows each rdf commit makes pending, the moment it commits | write anything — the pipeline thread takes whole links, re-reads their rows, and writes; or abandons them, and the results are dropped |
-| **index maintainer** (one thread, `_index_maintainer`, at `nice 10` like the parse pool — and the pylance runtime it creates with it) | the vector index and the `book_id` index of every collection, one at a time; and each collection's catalog-index BACKFILL (app/catalog.py) until it is complete, in rowid windows, `CATALOG_BACKFILL_BUDGET_S` per turn | run on a pipeline thread (a refresh took 41 minutes and idled wikivec), hold a manifest write transaction while it works |
+| **pipeline thread**, one per collection (`_pipeline_worker`) | that collection's rdf/fts (rdf also commits each batch's catalog-index entries, app/store/catalog.py, before the marks), its archive passes, and — when the collection `owns_own_embed` (its encoder is its own container) — its embed step | touch another collection's manifest, index or Lance table |
+| **fts look-ahead** (a chain of links, a daemon thread per link, `app/node/lookahead.py`; only under a pipeline thread with a parse pool and no binding profile, `FTS_OVERLAP=0` turns it off; a chain walks one class of pending rows, not yet embedded or embedded — a carried collection's — since 2026-11-24, pitfall 22) | waiting on the pool for the NEXT fts batches while the pipeline thread commits and marks this one (2026-11-07), up to two batches of rows: a batch's carry and the rows after it, and the rows each rdf commit makes pending, the moment it commits | write anything — the pipeline thread takes whole links, re-reads their rows, and writes; or abandons them, and the results are dropped |
+| **index maintainer** (one thread, `_index_maintainer`, at `nice 10` like the parse pool — and the pylance runtime it creates with it) | the vector index and the `book_id` index of every collection, one at a time; and each collection's catalog-index BACKFILL (app/store/catalog.py) until it is complete, in rowid windows, `CATALOG_BACKFILL_BUDGET_S` per turn | run on a pipeline thread (a refresh took 41 minutes and idled wikivec), hold a manifest write transaction while it works |
 | **stats publisher** (`_stats_publisher`) | telemetry, the seeding table | do any pipeline work |
-| **resident keeper** (`_resident_keeper`, one thread, every `SETTLE_BEAT_S`; its loads on one `resident-warm` thread at a time; a trial, 2026-11-08) | the preload of the models Ask uses (app/resident.py): a model of the set not loaded, loaded through its caller's own bounded warm when it is in the BUDGET (threshold × total − the working margin, the growth over the at-rest sizes measured over 6 h, − an AIMD penalty for the reclaimer's evictions; filled at rest by priority: chat, rerankers, speech; query encoders; document encoders; MADLAD; the loads in that order — amended 2026-11-08, the set itself overran the card) and the card has room for it under the reclaimer's line; backing off 10 min … 2 h after a repeat eviction. Per beat: the probe once, LocalAI's settings once and `/system` three times per server, whatever the set's size | pin anything (the reclaimer must be able to evict it when space is claimed), unload anything (the budget only decides what is preloaded), wait on the settle thread (a run check can embed a whole set), load two models at once, or load inside a transaction |
+| **resident keeper** (`_resident_keeper`, one thread, every `SETTLE_BEAT_S`; its loads on one `resident-warm` thread at a time; a trial, 2026-11-08) | the preload of the models Ask uses (app/engines/resident.py): a model of the set not loaded, loaded through its caller's own bounded warm when it is in the BUDGET (threshold × total − the working margin, the growth over the at-rest sizes measured over 6 h, − an AIMD penalty for the reclaimer's evictions; filled at rest by priority: chat, rerankers, speech; query encoders; document encoders; MADLAD; the loads in that order — amended 2026-11-08, the set itself overran the card) and the card has room for it under the reclaimer's line; backing off 10 min … 2 h after a repeat eviction. Per beat: the probe once, LocalAI's settings once and `/system` three times per server, whatever the set's size | pin anything (the reclaimer must be able to evict it when space is claimed), unload anything (the budget only decides what is preloaded), wait on the settle thread (a run check can embed a whole set), load two models at once, or load inside a transaction |
 | **publisher** (one thread, `_publisher`, every `PUBLISH_BEAT_S`) | for every SHARED collection, where the mode embeds: the open parts whose vectors the node holds, bundled, laddered, recorded and announced (`contribute.once(build=False)`), one collection at a time, each pass bounded by `PUBLISH_BUDGET_S` and resumable; `embed = "p2p"` adds the build, which is the embed stage's | embed anything beyond a bundle's sixteen challenge rows; run on a pipeline thread (a pass is minutes of part reads and hashing) |
-| **shelf mover** (one thread, `shelf_mover.loop`, every `BEAT_S` = 60 s; operator 2026-12-07, "C") | an offline collection's folder to the archive root and an online one's back, a box's index deletions first, the table to the Lance root where `ready` puts it (app/shelf_mover.py, docs/notes/collection-states.md §5), one collection at a time, under the collection's own lock, the seeder let go of its manifest (`LET_GO_S` = 120 s bound); idle: one TOML read and about three stats per collection file a beat | move a folder an open SQLite file of this process is under (`open_here`), run a collection that is coming back (it is kept until its folder is back), wait for a stop longer than a block of the copy |
+| **shelf mover** (one thread, `shelf_mover.loop`, every `BEAT_S` = 60 s; operator 2026-12-07, "C") | an offline collection's folder to the archive root and an online one's back, a box's index deletions first, the table to the Lance root where `ready` puts it (app/hold/shelf_mover.py, docs/notes/collection-states.md §5), one collection at a time, under the collection's own lock, the seeder let go of its manifest (`LET_GO_S` = 120 s bound); idle: one TOML read and about three stats per collection file a beat | move a folder an open SQLite file of this process is under (`open_here`), run a collection that is coming back (it is kept until its folder is back), wait for a stop longer than a block of the copy |
 | **discovery scan** (one thread per collection, on demand) | enumerating the corpus into the manifest in batches | hold the write lock across a whole scan |
 | **acquisition** (background, budgeted) | fetching corpus and archive bytes | bypass the transfer manager's budget |
-| **parse pool** (`app/parallel.py`, spawned children at `nice 10`) | fetch/parse/chunk per document, metadata, SHARD record lines, `prepare` prefetches | write ANYTHING — every writer stays in the worker |
+| **parse pool** (`app/engines/parallel.py`, spawned children at `nice 10`) | fetch/parse/chunk per document, metadata, SHARD record lines, `prepare` prefetches | write ANYTHING — every writer stays in the worker |
 | **encoders** (separate containers) | embeddings | — |
 
-**The table above is the runners that own pipeline work. The worker starts 36 kinds of thread in all** (*added 2026-12-18*; until then this section listed thirteen runners and `app/worker.py` started thirty-six). The list is data, `app/stages.toml` — every thread `app/worker.py` starts, what it runs, whether it lives with the node, with a collection or with one piece of work — and `tests/test_stage_rules.py` holds it to the code and this section to it: a thread started with no row fails, a runner not named here fails, a loop that neither waits on the stop nor asks for it fails. The others, each one thread for the node:
+**The table above is the runners that own pipeline work. The worker starts 36 kinds of thread in all** (*added 2026-12-18*; until then this section listed thirteen runners and `app/node/worker.py` started thirty-six). The list is data, `app/stages.toml` — every thread `app/node/worker.py` starts, what it runs, whether it lives with the node, with a collection or with one piece of work — and `tests/test_stage_rules.py` holds it to the code and this section to it: a thread started with no row fails, a runner not named here fails, a loop that neither waits on the stop nor asks for it fails. The others, each one thread for the node:
 
 | thread | runs | owns |
 |---|---|---|
@@ -398,7 +398,7 @@ ref — and each asked only SIGTERM.
 → Whatever a thing stops at for SIGTERM, it stops at for the mode: one
 stop object carries both (`_embed_stop`, `_parse_held`), and what it
 interrupts is DEFERRED or OWED (`_scan_owed`), never marked and never
-dropped. What a mode runs is one table, `app/node_state.py`: `MODE_RUNS`
+dropped. What a mode runs is one table, `app/store/node_state.py`: `MODE_RUNS`
 — ask `node_state.runs(state, activity)`, never the mode's name. And
 WATCH A MODE ON THE NODE after deploying it: 153 requests per 30 s
 running, 31 in the 40 s after the switch, 0 after that, 108 a minute
@@ -471,7 +471,7 @@ machine you measured on is a function of the allocator on another, and
 open: the cut still runs in the intake thread under the GIL — a few
 seconds per part now; if Perugia's AFTER still shows the embed producer
 starved while a bundle lands, the cut moves to the parse pool
-(`app/parallel.py`, children at nice 10), as the embed stage's own
+(`app/engines/parallel.py`, children at nice 10), as the embed stage's own
 chunking did in amendment 50.
 
 **19. A pool that runs out of children, and an exit that waits for it.**
@@ -570,14 +570,14 @@ GIL with it. Rule 2's own remedy had turned a hung child into a hung worker.
   light row, the pool off, the embed path's own chunking) has no child to
   hang in, and nothing in a process can stop a C call. Operator, 2026-11-24:
   "Do everything". Two things, built the same day:
-  * a DEAD-MAN'S SWITCH (app/deadman.py): the interval timer sends SIGALRM
+  * a DEAD-MAN'S SWITCH (app/format/deadman.py): the interval timer sends SIGALRM
     after `LOUISE_DEADMAN_S` (600 s; the web 120 s), the standard library's
     fault handler prints every thread's stack and the signal ends the
     process (exit 142), and a thread that needs the GIL sets the timer again
     every sixth of it. While anything can run it never fires. The restart
     policy starts the process again;
   * a JOURNAL of what the worker parses in its own process
-    (app/parse_journal.py: a slot per thread, one `pwrite` before and after,
+    (app/engines/parse_journal.py: a slot per thread, one `pwrite` before and after,
     no fsync). At a start, what the process before left in progress is a
     SUSPECT: `parallel.compute` parses it alone in a process of its own,
     never here, and what comes back decides. Where it cannot be parsed
@@ -648,7 +648,7 @@ away was München's monitor: the worker cgroup's `anon` read every ten seconds,
 the collection paused over 21,500 MiB and resumed under 18,000. An agent
 standing guard — and a rule nobody could test, find or inherit: a collection
 built from scratch on another node would not have it.
-→ `app/memory_yield.py`: the same rule in the worker (87.5 % and 73 % of
+→ `app/engines/memory_yield.py`: the same rule in the worker (87.5 % and 73 % of
 the cgroup's limit), the yielding collection chosen by what it holds of the
 parse pool in flight, its pipeline thread standing down after its unit
 (`_pipeline_worker`), bounded at ten minutes where the memory is not the
@@ -770,7 +770,7 @@ pays it per call (EUR-Lex's scandir and stats, an SQLite step, an encoder's
 HTTP wait), so a cost per unit that looks like I/O can be the interval.
 wikipedia_titles found the same on its own pass (`SWITCH_S`, 1e-4) and kept
 the cure to itself. → The worker sets `GIL_SWITCH_S` (0.5 ms) at start
-(app/worker.py); two CPU-bound threads ran no slower at it. The cost test is
+(app/node/worker.py); two CPU-bound threads ran no slower at it. The cost test is
 `tests/test_worker_gil_switch.py`. The rule: BEFORE READING A SCAN'S TIME AS
 DISK, MULTIPLY ITS SYSCALLS BY THE SWITCH INTERVAL; where a sweep still costs
 after that, it belongs in a child process (RAGE's scan, rage-scan.md B).
@@ -863,18 +863,18 @@ metadata too.
 
 | concern | file |
 |---|---|
-| the round, stage selection, batching, pipeline threads, prefetch, embed producers | `app/worker.py` |
+| the round, stage selection, batching, pipeline threads, prefetch, embed producers | `app/node/worker.py` |
 | model requests by priority: levels, gates, the interactive claim (§12) | `app/rage/dispatch.py` |
-| the parse pool | `app/parallel.py` |
-| the next fts batches parsed while this one is written, and as rdf commits their rows (a chain of look-aheads) | `app/lookahead.py` (`Chain`), `app/worker.py` (`_fts_start_ahead`, `_fts_take_ahead`, `_fts_after_rdf`) |
+| the parse pool | `app/engines/parallel.py` |
+| the next fts batches parsed while this one is written, and as rdf commits their rows (a chain of look-aheads) | `app/node/lookahead.py` (`Chain`), `app/node/worker.py` (`_fts_start_ahead`, `_fts_take_ahead`, `_fts_after_rdf`) |
 | archive passes, the same-function proof, coverage | `app/bundles/genesis.py`, `genesis_fetch.py` |
-| vector + `book_id` indexes, maintenance | `app/vector_index.py` |
-| the embedder sweep and the encoder leases that hold it off | `app/worker.py` (`_sweep_unheld_embedders`), `app/node_state.py` (`encoder_leases`), `app/encoder_use.py` |
-| the publisher: finished led parts bundled and announced under "all p2p" | `app/worker.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
-| the shelf mover: offline folders to the archive root and back, in the background | `app/shelf_mover.py` (`beat`, `converge`, `_out`, `_in`), `app/shelf.py` (`move`, `abort`, `prune`), `app/worker.py` (the thread) |
+| vector + `book_id` indexes, maintenance | `app/store/vector_index.py` |
+| the embedder sweep and the encoder leases that hold it off | `app/node/worker.py` (`_sweep_unheld_embedders`), `app/store/node_state.py` (`encoder_leases`), `app/engines/encoder_use.py` |
+| the publisher: finished led parts bundled and announced under "all p2p" | `app/node/worker.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
+| the shelf mover: offline folders to the archive root and back, in the background | `app/hold/shelf_mover.py` (`beat`, `converge`, `_out`, `_in`), `app/hold/shelf.py` (`move`, `abort`, `prune`), `app/node/worker.py` (the thread) |
 | every thread the worker starts and the units of work of a collection's two threads, as data; each rule of §3 run over every row | `app/stages.toml`, `tools/stages.py` (`python -m tools.stages [--starts] [--waits]`), `tests/test_stage_rules.py`, `tests/test_deferral_matrix.py` |
-| a stage that commits nothing for thirty minutes, said: rdf and fts through `_execute_step`, the embed stream through `_execute_stream` | `app/stage_progress.py`, `app/worker.py` |
-| the knobs | `app/config.py` (`WORKER_*`, `FTS_BATCH_*`, `RDF_BATCH_DOCS`, `GENESIS_*`, `PARSE_*`, `VECTOR_INDEX_*`) |
+| a stage that commits nothing for thirty minutes, said: rdf and fts through `_execute_step`, the embed stream through `_execute_stream` | `app/node/stage_progress.py`, `app/node/worker.py` |
+| the knobs | `app/store/config.py` (`WORKER_*`, `FTS_BATCH_*`, `RDF_BATCH_DOCS`, `GENESIS_*`, `PARSE_*`, `VECTOR_INDEX_*`) |
 | the history and the incidents | `docs/notes/architecture-v2.md` §17 amendments 37, 38, 42, 45, 47–51; `docs/notes/STATUS.md` |
 
 ## 9. What happens when everything fires at once
@@ -987,7 +987,7 @@ useful alone and in this order:
 (one per endpoint, GPU or CPU), `fetch` (already the token bucket),
 `store` (vector writes), `disk:<pool>`. Every unit of work declares which
 resource it consumes and for how long it ran — the recorder in
-`app/stats.py` already measures most of this; it becomes the scheduler's
+`app/store/stats.py` already measures most of this; it becomes the scheduler's
 input rather than a display.
 
 **2. Deficit round-robin per resource (requirement B).** For each
@@ -1100,11 +1100,11 @@ happened to be busy.
 
 ## 11. The scheduler as built
 
-`app/sched.py`, wired into the encoder rotation in `app/worker.py`. This
+`app/engines/sched.py`, wired into the encoder rotation in `app/node/worker.py`. This
 section is what EXISTS; §10's proposal list is what it was measured
 against, and the parts still outstanding are named at the end.
 
-### The core (`app/sched.py`)
+### The core (`app/engines/sched.py`)
 
 Deficit round-robin per named resource. A resource is a contended thing —
 `encoder:<url>` (per ENDPOINT: two collections on one GPU contend, two on
@@ -1141,7 +1141,7 @@ Three things are deliberate and each rules out a plausible wrong version:
    collection with work holds the rotation open indefinitely. That is a
    regression test now (`test_a_stranded_flow_is_readmitted_while_the_others_stay_busy`).
 
-### The wiring (`app/worker.py`)
+### The wiring (`app/node/worker.py`)
 
 `_serve_rotation` replaces "a fixed budget per collection, in list order,
 whether or not it had work". Per pass each flow gets at most one turn and
@@ -1170,7 +1170,7 @@ after a worker start, in 36 idle turns.
 The four items §10 listed after the rotation, and the one thing that is
 deliberately not ours to build.
 
-**Units sized by duration (`app/sizing.py`, A3).** Fixed counts were the
+**Units sized by duration (`app/node/sizing.py`, A3).** Fixed counts were the
 wrong unit: `FTS_BATCH_DOCS=200` is 0.4 s of work for pubmed and 14–37 s
 for gutenberg, so one setting bought two different things and neither was
 chosen. A batch is now sized from that collection's own measured cost per
@@ -1289,7 +1289,7 @@ Neither of these touches the GPU feed: the embed thread does not use the
 pool, and children sit at the worker's nice + 10, so feeding the encoder
 outranks parsing by construction (§12).
 
-**The node profile's cores (2026-10-27, `app/cpu_limit.py`).** Admission
+**The node profile's cores (2026-10-27, `app/store/cpu_limit.py`).** Admission
 has a second ceiling: the profile's `cpu_cores`
 (node-profiles-design.md). The pool keeps its children; what is capped is
 the parts in flight, `min(window, cores)`, and the page stream now submits
@@ -1477,7 +1477,7 @@ and translation when TRANSLATE_URL is unset.
   another user's minute-long chat answer.
 - **What costs chat is the clock, not corpus work.** The claim stays: the
   web holds it while any interactive call runs, and the **GPU governor**
-  (`app/gpu_governor.py`, its own container) holds the card's `min_freq`
+  (`app/engines/gpu_governor.py`, its own container) holds the card's `min_freq`
   at its maximum for the claim's lifetime. Absent, the System tab says so
   (operator: "it will cost only a performance degradation").
 
@@ -1502,7 +1502,7 @@ and translation when TRANSLATE_URL is unset.
 So the gate always has a successor waiting, and the GPU sees
 back-to-back requests. Across collections on one endpoint the fair
 share comes from the gate's service-time order, which replaces the
-main loop's per-turn rotation for embedding. `app/sched.py` still
+main loop's per-turn rotation for embedding. `app/engines/sched.py` still
 orders the index maintainer.
 
 **Feeders only feed.** Bundle inboxes and archive drains leave the
@@ -1539,7 +1539,7 @@ claim is live, which was its behaviour before any of this.
 | nice | `worker._background_priority` (pipeline, acquisition, archive fetch, discovery) | the same |
 | the gates in the log | `[sched] gate <url> — level: admitted, waited, served` | — |
 | corpus's stand-aside in the log (2026-11-07) | `[sched] stood aside for a person's query (since start) — <collection>: N requests, S s[, D deferred]`, from `dispatch.stood_aside` by the worker's beat | `tests/test_dispatch.py` |
-| the clock held while a person waits | `app/gpu_governor.py`, its own TrueNAS app (`deploy/truenas-gpu-governor.yaml`); the System tab's GPU panel | `tests/test_gpu_governor.py` |
+| the clock held while a person waits | `app/engines/gpu_governor.py`, its own TrueNAS app (`deploy/truenas-gpu-governor.yaml`); the System tab's GPU panel | `tests/test_gpu_governor.py` |
 | the keep of a model that creates its context per request (2026-11-11; nothing on the node is loaded so yet) | `app/rage/keep.py`: per job type — a collection's one level of work on one model — 50 ms to start (operator, 2026-11-11: "Start at 50 ms"; 20 ms at first, now the floor), raised to a per-model floor when the engine's own count shows contexts created that RAGE's clock did not expect (`Keeps.observe`, read by the beat every 30 s: one bounded read of VeGa, none while no run was heard), doubled when its context expired just before its next request was READY, an expiry behind a stand-aside, a gate wait or a deferral excused, a tenth less after a clean minute; sent in the request's `metadata` by `embeddings._request_vectors` only to a model LocalAI lists with `context_on_demand` ([idle-context-brief.md](idle-context-brief.md)) | `tests/test_rage_keep.py`, `tests/test_context_on_demand.py` |
 
 ### What to measure after deploying

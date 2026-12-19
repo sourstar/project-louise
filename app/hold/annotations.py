@@ -588,7 +588,7 @@ def chunks_of(codex: Codex, record: dict[str, Any]) -> dict[str, str]:
     way a stage cuts a document (`layers.chunks_for_document`, invariant 1),
     a pure function of the text (invariant 3), so a chunk end is checked
     against the text this peer holds and never against a vectors table."""
-    from app import layers
+    from app.format import layers
     row = {"uid": record["uid"], "native_id": record["native_id"]}
     sections = [tuple(x) for x in record.get("sections") or []]
     return {c["id"]: c["text"] for c in layers.chunks_for_document(codex, row, sections, title=record.get("title"))}
@@ -1131,7 +1131,7 @@ def targets_of_claims(root: Path, claims: bytes | Path) -> list[tuple[str, str]]
         example = ends.first
         # a directory whose file is gone is retired, not held (07 §7.8: the
         # file existing IS the collection existing) — where any has its file
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         filed = [t for t in cands if collections_mod.config_toml_path(t[0]).exists()]
         cands = filed or cands
         if not cands:
@@ -1743,7 +1743,7 @@ def update(root: Path, name: str, *, claims: bytes | Path | None = None,
     STREAMED (2026-11-10, as `create`; app/hold/annotations_stream.py):
     `claims` — the file's bytes or its path — is copied once into a
     workspace (the claims held, re-checked, are read where they lie, and a
-    method's output is moved there: never a hard link, app/file_copy.py)
+    method's output is moved there: never a hard link, app/format/file_copy.py)
     and read pass by pass on the parse pool; the previous snapshot's claims
     are kept as their identity digests, numbers and hashes (~40 bytes a
     claim), never as records. Every byte written, and the `Update` returned,
@@ -1758,7 +1758,7 @@ def update(root: Path, name: str, *, claims: bytes | Path | None = None,
     `hand_over=True` says the file is the caller's own and this update
     consumes it (a method's output, in the method's workspace): it is MOVED
     into the update's workspace, not copied (RULE 1; wikipedia's is 4.2 GB)
-    and never hard-linked (operator, 2026-11-27, app/file_copy.py). `guard`, a context manager, is held around the snapshot's write
+    and never hard-linked (operator, 2026-11-27, app/format/file_copy.py). `guard`, a context manager, is held around the snapshot's write
     and its signature, so that a stop never leaves one written and unsigned
     (the method's child defers a stop until it ends).
 
@@ -1984,7 +1984,7 @@ def _update_stream(plan: _UpdatePlan, src, work: Path, *, recheck: bool, key, no
         form = {"targets": served.form, "pinned": 0, "read": 0}
     # a source read WHERE IT LIES (`linked_source`) is checked to be the
     # file it opened before each pass over it and at the end (never a hard
-    # link: operator, 2026-11-27, app/file_copy.py)
+    # link: operator, 2026-11-27, app/format/file_copy.py)
     what = f"{plan.name}'s update"
     src.still(what)
     sv = st.survey(src, plugins=tuple(by_plugin), keep_idents=True,
@@ -2192,7 +2192,7 @@ class ClaimIndex:
         #: docs/notes/wiki-gutenberg-amendments.md
         self.graph: dict[str, list[Claim]] = {}
         #: target record uid -> its language-stage claims (2026-11-16), what
-        #: the answer reads as a fact (app/historical.py)
+        #: the answer reads as a fact (app/ask/historical.py)
         self.stages: dict[str, list[Claim]] = {}
         for c in self.claims:
             t = c.claim["type"]

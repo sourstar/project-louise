@@ -1,5 +1,5 @@
 """THE VERSION SHOWN IS THE ONE IN FORCE TODAY (operator, 2026-11-16, "It
-should", amending 05 §5.1's "the latest text"; app/validity.py). München's
+should", amending 05 §5.1's "the latest text"; app/engines/validity.py). München's
 case: L. 232/2016 showed its 2027-01-01 version while 2026-08-08→2027-01-01
 was in force — 147 Normattiva works so. Of a Work's versions with text:
 the one in force today; else the latest started before today (a repealed
@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, validity
+from app.store import db
+from app.engines import validity
 
 WORK = "eli/it/legge/2016/232"
 PROFILE = {"validity": {"kind": "versions-per-work", "from": "extra.valid_from", "work": "extra.work"}}

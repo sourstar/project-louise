@@ -1,4 +1,4 @@
-"""app/parallel.py `compute` after the EUR-Lex review of 2026-11-21.
+"""app/engines/parallel.py `compute` after the EUR-Lex review of 2026-11-21.
 
 P2: one deadline for the whole batch; a timeout threw the pool away and
 computed the WHOLE batch again in the main process (the rows already answered
@@ -21,7 +21,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import config, parallel, scheduled_checks, worker
+from app.store import config
+from app.engines import parallel
+from app.node import scheduled_checks, worker
 
 K = 26
 MID = 60 * 2 ** 20                                   # a 60 MB act: ~1.5 GB at 26x

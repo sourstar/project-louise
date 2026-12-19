@@ -6,8 +6,8 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import web
-from app import collection_card
+from app.surfaces import web
+from app.node import collection_card
 
 
 def _spec():
@@ -96,7 +96,7 @@ def test_a_count_begun_before_an_action_is_not_kept(monkeypatch, tmp_path):
 def test_api_stats_languages_are_counted_once_and_refreshed_behind(monkeypatch, tmp_path):
     """München's py-spy: /api/stats's GROUP BY over every document was
     ~6.5 s of the route, on every request."""
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(api, "_stats_langs", {})
     calls = []
 
@@ -138,7 +138,7 @@ def test_the_pages_counts_are_counted_once_at_the_start(monkeypatch, tmp_path):
 
 
 def test_a_cold_language_count_waits_for_the_one_running(monkeypatch, tmp_path):
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(api, "_stats_langs", {})
     started, release, counted = threading.Event(), threading.Event(), []
 

@@ -10,11 +10,11 @@ import time
 
 import pytest
 
-from app import db, platform_config
+from app.store import db, platform_config
 from app.acquire import engine
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint,
                                Filter, RemoteFile, Transport)
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.plugins.base import LicenseClass
 from app.transfer import schedule as sched
 from app.transfer.manager import TransferManager, set_manager

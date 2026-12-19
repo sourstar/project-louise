@@ -6,7 +6,9 @@ answer's [n] are the page's hits by construction."""
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, llm, query_service, web
+from app.surfaces import api, web
+from app.engines import llm
+from app.ask import query_service
 
 
 @pytest.fixture

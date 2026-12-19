@@ -28,7 +28,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("parts", nargs="+", help="as the snapshot names them: lang=de/00030")
     p.add_argument("--root", type=Path, default=None, help="the collections root (default: the node's)")
     a = p.parse_args(argv)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     from app.share import coverage as cov, possession
     root = a.root or collections_mod.louise_root() / "collections"

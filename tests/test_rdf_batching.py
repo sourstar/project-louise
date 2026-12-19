@@ -14,7 +14,9 @@ uid (invariant 2).
 import shutil
 from pathlib import Path
 
-from app import catalog, collections as collections_mod, config, db, discovery, plugin_io, worker
+from app.store import catalog, config, db
+from app.engines import collections as collections_mod, discovery, plugin_io
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 

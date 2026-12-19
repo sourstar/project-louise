@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import config, gate_twin, node_state, run_check
+from app.store import config, node_state
+from app.engines import gate_twin, run_check
 
 SERVER = "http://localai:8080"
 MAIN = {"name": "vega-nemotron", "backend": "vega-louise-llama-cpp", "embeddings": True,
@@ -74,7 +75,7 @@ def test_no_config_is_no_twin_and_says_why(server, monkeypatch):
 
 
 def _recipe():
-    from app.collections import EmbedRecipe
+    from app.engines.collections import EmbedRecipe
     import dataclasses
     fields = {f.name: None for f in dataclasses.fields(EmbedRecipe)}
     return dataclasses.replace(EmbedRecipe(**fields), url=SERVER, model="vega-nemotron",
@@ -114,7 +115,8 @@ def test_the_twin_is_leased_while_its_gate_runs_so_the_sweep_leaves_it(
     worker's sweep of unheld embedders unloaded the twin every minute under
     the gate — ten runs deferred in three hours. The twin is leased for the
     gate: the sweep, run meanwhile, leaves it; the lease goes with the gate."""
-    from app import model_load, worker
+    from app.engines import model_load
+    from app.node import worker
     monkeypatch.setattr(config, "GATE_TWIN", True)
     monkeypatch.setattr(run_check, "answering_run", lambda recipe, **kw: "sha256:" + "e9" * 32)
     monkeypatch.setattr(run_check, "probe_for", lambda codex, role="document": "probe")
@@ -174,7 +176,7 @@ def test_a_collection_on_the_shared_load_is_not_turned_away_by_a_twin_gate(node,
     whole length, and a collection whose verdict expired meanwhile met it
     and had no embedding that round — the monopoly again by another door.
     While the gate measures on its twin, the lock turns nobody away."""
-    from app import db
+    from app.store import db
     from app.verify import backend_gate
     root, collection, codex = node
     con = db.connect(collection)
@@ -270,7 +272,7 @@ MIB = 1 << 20
 @pytest.fixture
 def card(monkeypatch):
     """A 32,656 MiB card, its residents and their sizes, as the probe reads them."""
-    from app import model_load, model_pins, resident
+    from app.engines import model_load, model_pins, resident
     state = {"used": 30_000 * MIB, "unloaded": [], "busy": {}, "pinned": set()}
     sizes = {"vega-nemotron": 2_390 * MIB, "vega-bge-m3": 1_180 * MIB, "vega-qwen3": 5_089 * MIB,
              "vega-medcpt-query": 359 * MIB, "louise-chat": 5_791 * MIB}
@@ -303,7 +305,7 @@ def test_a_twin_that_fits_unloads_nothing(card):
 
 def test_a_card_that_cannot_hold_the_twin_defers_the_gate_never_the_shared_load(
         card, server, monkeypatch, tmp_path, isolated_config):
-    from app import model_evict
+    from app.engines import model_evict
     card["used"] = 32_000 * MIB
     monkeypatch.setattr(model_evict, "make_room", lambda *a, **k: model_evict.Outcome(
         False, why="the models that may give way to it hold 0 MiB"))
@@ -319,7 +321,7 @@ def test_a_card_that_cannot_hold_the_twin_defers_the_gate_never_the_shared_load(
 
 
 def test_the_twins_room_is_held_from_the_keepers_budget_while_the_gate_runs():
-    from app import resident
+    from app.engines import resident
     mem = resident.Memory()
     mem.total = 32_656 * MIB
     want = [resident.Resident(SERVER, "vega-bge-m3", ("encoder",))]
@@ -333,7 +335,7 @@ def test_the_twin_waits_for_the_driver_to_show_an_idle_twin_stopped_bounded(card
     twin is stopped, the room is judged only once the card SHOWS it — read
     too early, the platform's step would give back what the twin already
     did. A reading that never shows it goes on to that step, bounded."""
-    from app import model_evict, model_load, resident
+    from app.engines import model_evict, model_load, resident
     other = gate_twin.name_of("vega-qwen3")
     monkeypatch.setattr(model_load, "held_sizes", lambda server, **k: {other: (9, 5_089 * MIB)})
     card["used"] = 29_900 * MIB

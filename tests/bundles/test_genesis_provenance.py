@@ -8,7 +8,8 @@ quarantine and §6's proof-of-forgery rest on.
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, db, embeddings
+from app.engines import collections as collections_mod, embeddings
+from app.store import db
 from app.bundles import genesis, ledger
 from app.bundles.genesis import GenesisArchive
 
@@ -103,7 +104,7 @@ def test_imported_chunks_are_badged_imported_not_local(collection):
 def test_local_reembed_clears_imported_provenance(collection, monkeypatch):
     """A document later embedded locally must lose the imported badge —
     otherwise stale provenance outlives the vectors it described."""
-    from app import worker
+    from app.node import worker
     con = db.connect(collection)
     cache = {
         "embeds_chunk_0.npy": np.stack(

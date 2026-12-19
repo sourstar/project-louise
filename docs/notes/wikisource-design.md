@@ -28,7 +28,7 @@ meet only at ask time, through a two-target annotations collection.
 
 | option | pros | cons |
 |---|---|---|
-| **A. The dump's wikitext**: the main namespace, `Page:` (it: ns 108, *Pagina*) and `Index:` (it: ns 110, *Indice*), with the `<pages index=… from=… to=…/>` transclusion expanded by our parser from pages of the same dump | dated and re-fetchable (the run is pinned in the Codex, 09 §9.17, as wikidata's); keeps everything the origin states, including each page's proofreading level and the header template's fields; the parser and its dump reader exist (Wikipedia's multistream reader, `app/bz2_blocks.py`'s block origin; `app/refs/wikisource_readings.py` already reads ns 108/110) | the transclusion expansion is our code, versioned as the parser; templates are not rendered, so text a template generates is kept as its call, not as rendered words |
+| **A. The dump's wikitext**: the main namespace, `Page:` (it: ns 108, *Pagina*) and `Index:` (it: ns 110, *Indice*), with the `<pages index=… from=… to=…/>` transclusion expanded by our parser from pages of the same dump | dated and re-fetchable (the run is pinned in the Codex, 09 §9.17, as wikidata's); keeps everything the origin states, including each page's proofreading level and the header template's fields; the parser and its dump reader exist (Wikipedia's multistream reader, `app/engines/bz2_blocks.py`'s block origin; `app/refs/wikisource_readings.py` already reads ns 108/110) | the transclusion expansion is our code, versioned as the parser; templates are not rendered, so text a template generates is kept as its call, not as rendered words |
 | B. The rendered text (HTML dumps or the API's parse) | what a reader sees, templates rendered | Wikimedia's HTML dumps are pre-rendered and lossy (Wikipedia's origin form rejected them for that reason); the API has no dated form a verifier can re-fetch |
 | C. The scans with our own OCR | independent of the wiki's transcription | throws away the proofreading, which is the point of Wikisource; GPU and disk for text the origin already gives; our OCR is not what the origin states |
 
@@ -46,7 +46,7 @@ a `Page:` its proofreading level. `origin_hash` is taken over those
 revisions' texts in that order, then their rows of the three tables.
 
 *Built 2026-11-24*: the keyed origin (`origin_key`, the five hooks of
-app/keyed_origin.py). `records-vs-origin` resolves a record in the
+app/engines/keyed_origin.py). `records-vs-origin` resolves a record in the
 snapshot's run under an origin base (`local_of`), fetches and parses it
 again and compares the whole line. The base is a download of the run
 (`hold check --origin DIR`), as Wikipedia's is.
@@ -159,7 +159,7 @@ Neither collection reads the other's records.
 
 | what | class | gate |
 |---|---|---|
-| the text | **yellow**, as Wikipedia: CC BY-SA, "attribution + share-alike" | the Wikimedia terms text, laid byte-exact as the collection's terms; one acknowledgement before the first byte moves (acquisition) and before discovery or exchange (ingestion), through `app/licensing.py` |
+| the text | **yellow**, as Wikipedia: CC BY-SA, "attribution + share-alike" | the Wikimedia terms text, laid byte-exact as the collection's terms; one acknowledgement before the first byte moves (acquisition) and before discovery or exchange (ingestion), through `app/engines/licensing.py` |
 | attribution | per page history | each record names its pages' revision ids, so the history URL of every page is derivable; the credit shown beside a Wikisource hit (as #762 does for the readings) is "<lang>.wikisource.org, its contributors, CC BY-SA", with the link |
 | scans (the optional kind) | per file, as Commons states it (`extra.scans[].licence`) | the `scans` kind takes only files whose Commons licence is a free one (PD or CC); any other is named and not fetched |
 

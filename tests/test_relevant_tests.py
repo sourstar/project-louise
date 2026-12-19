@@ -25,8 +25,8 @@ def tree(tmp_path):
         "app/__init__.py": "",
         "app/a.py": "A = 1\n",
         "app/b.py": "B = 1\n",
-        "app/config.py": "X = 1\nY = 2\n\ndef f():\n    return 0\n",
-        "app/reader.py": "from . import config\n\ndef g():\n    return config.X\n",
+        "app/store/config.py": "X = 1\nY = 2\n\ndef f():\n    return 0\n",
+        "app/ask/reader.py": "from . import config\n\ndef g():\n    return config.X\n",
         "app/pkg/__init__.py": "from .inner import thing\n",
         "app/pkg/inner.py": "thing = 1\n",
         "app/pkg/other.py": "",
@@ -34,7 +34,7 @@ def tree(tmp_path):
         "app/pkg/lazy.py": "def f():\n    from . import wire\n",
         "app/pkg/wire.py": "",
         "app/top.py": "from . import a\n",
-        "app/web.py": ("import fastapi\napp = fastapi.FastAPI()\n\n@app.get('/admin/page')\n"
+        "app/surfaces/web.py": ("import fastapi\napp = fastapi.FastAPI()\n\n@app.get('/admin/page')\n"
                        "def page():\n    return render('page.html')\n"),
         "app/templates/page.html": "{% include \"_fragments/frag.html\" %}\n",
         "app/templates/_fragments/frag.html": "<b>x</b>\n",
@@ -106,18 +106,18 @@ def test_a_change_to_every_test_s_ground_is_the_full_suite(tree, ground):
 
 
 def test_a_hub_counts_by_the_names_the_change_touched(tree):
-    sel = rt.select(["app/config.py"], tree, names={"app/config.py": {"X"}})
-    assert sel.tests["tests/test_reader.py"] == ["imports app.reader, which reads X (app.config, changed)"]
+    sel = rt.select(["app/store/config.py"], tree, names={"app/store/config.py": {"X"}})
+    assert sel.tests["tests/test_reader.py"] == ["imports app.ask.reader, which reads X (app.store.config, changed)"]
     assert "tests/test_config_only.py" not in sel.tests, "importing the hub is not reading the name"
-    sel = rt.select(["app/config.py"], tree, names={"app/config.py": {"Y"}})
-    assert sel.tests["tests/test_names_y.py"] == ["names app.config's Y (changed)"]
+    sel = rt.select(["app/store/config.py"], tree, names={"app/store/config.py": {"Y"}})
+    assert sel.tests["tests/test_names_y.py"] == ["names app.store.config's Y (changed)"]
     assert "tests/test_reader.py" not in sel.tests
 
 
 def test_a_hub_whose_names_are_not_known_falls_back_to_its_importers(tree):
-    sel = rt.select(["app/config.py"], tree)
+    sel = rt.select(["app/store/config.py"], tree)
     assert {"tests/test_config_only.py", "tests/test_names_y.py", "tests/test_reader.py"} - {
-        t for t in sel.tests if "imports app.config" in sel.tests[t]} == {"tests/test_reader.py"}
+        t for t in sel.tests if "imports app.store.config" in sel.tests[t]} == {"tests/test_reader.py"}
 
 
 def test_what_no_rule_covers_is_said(tree):
@@ -142,13 +142,13 @@ def test_the_names_a_hub_change_touches_are_read_off_its_diff(tree):
     _git(tree, "init", "-q")
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "base")
-    (tree / "app/config.py").write_text("X = 1\nY = 3\n\ndef f():\n    return 0\n", encoding="utf-8")
+    (tree / "app/store/config.py").write_text("X = 1\nY = 3\n\ndef f():\n    return 0\n", encoding="utf-8")
     _git(tree, "commit", "-qam", "Y")
-    assert rt.changed_names("app/config.py", "HEAD~1", "HEAD", tree) == {"Y"}
-    assert rt.changed_files("HEAD~1", "HEAD", tree) == ["app/config.py"]
-    (tree / "app/config.py").write_text("X = 1\nY = 3\n\ndef f():\n    return 1\n", encoding="utf-8")
+    assert rt.changed_names("app/store/config.py", "HEAD~1", "HEAD", tree) == {"Y"}
+    assert rt.changed_files("HEAD~1", "HEAD", tree) == ["app/store/config.py"]
+    (tree / "app/store/config.py").write_text("X = 1\nY = 3\n\ndef f():\n    return 1\n", encoding="utf-8")
     _git(tree, "commit", "-qam", "f")
-    assert rt.changed_names("app/config.py", "HEAD~1", "HEAD", tree) is None, "a function: more than names"
+    assert rt.changed_names("app/store/config.py", "HEAD~1", "HEAD", tree) is None, "a function: more than names"
 
 
 def test_a_subpackage_module_that_imports_the_change_at_module_level_is_one_hop(tree):
@@ -161,7 +161,7 @@ def test_a_subpackage_module_that_imports_the_change_at_module_level_is_one_hop(
 
 def test_the_top_level_package_takes_no_hop(tree):
     """The top-level app/ is the application: a hop there reaches most of it
-    (+86 to +236 files through app.web and app.api, measured)."""
+    (+86 to +236 files through app.surfaces.web and app.surfaces.api, measured)."""
     sel = rt.select(["app/a.py"], tree)
     assert "tests/test_top.py" not in sel.tests
 
@@ -220,22 +220,22 @@ def test_a_plugin_change_picks_a_test_that_names_its_key_and_pins_a_digest(tmp_p
 
 
 def test_a_file_the_deploy_s_stage_one_checks_read_picks_their_test(tmp_path):
-    """2026-12-07: #1280 changed `REWRITE_WAIT_S = 60.0` in app/vector_index.py,
+    """2026-12-07: #1280 changed `REWRITE_WAIT_S = 60.0` in app/store/vector_index.py,
     which a stage-1 check of the deploy script greps for; no test names the
     module's path, the gate left test_deploy_stage1_checks out, and
     ac9337aa's deploy stopped at staging."""
     _write(tmp_path, {
         "app/__init__.py": "",
-        "app/vector_index.py": "REWRITE_WAIT_S = 1800.0\n",
+        "app/store/vector_index.py": "REWRITE_WAIT_S = 1800.0\n",
         "app/other.py": "X = 1\n",
-        rt.DEPLOY_SCRIPT: 'grep -q "^REWRITE_WAIT_S = 60.0" "$ROOT/src.new/app/vector_index.py"   # #106\n'
+        rt.DEPLOY_SCRIPT: 'grep -q "^REWRITE_WAIT_S = 60.0" "$ROOT/src.new/app/store/vector_index.py"   # #106\n'
                           'test -s "$ROOT/src.new/tools/measure/x.py"\n',
         rt.STAGE1_TEST: "def test_x():\n    pass\n",
     })
-    sel = rt.select(["app/vector_index.py"], tmp_path)
+    sel = rt.select(["app/store/vector_index.py"], tmp_path)
     assert rt.STAGE1_TEST in _picked(sel)
-    assert "stage-1 checks read app/vector_index.py" in "; ".join(sel.tests[rt.STAGE1_TEST])
-    assert "app/vector_index.py" not in sel.uncovered
+    assert "stage-1 checks read app/store/vector_index.py" in "; ".join(sel.tests[rt.STAGE1_TEST])
+    assert "app/store/vector_index.py" not in sel.uncovered
     assert rt.STAGE1_TEST not in _picked(rt.select(["app/other.py"], tmp_path)), "a file no check reads"
 
 
@@ -243,4 +243,4 @@ def test_the_real_deploy_script_s_checks_are_read_as_paths():
     """The pattern reads the real script: the file #1280 moved is among its paths."""
     script = (rt.ROOT / rt.DEPLOY_SCRIPT).read_text(encoding="utf-8")
     paths = set(rt._STAGED_PATH.findall(script))
-    assert "app/vector_index.py" in paths and len(paths) > 50
+    assert "app/store/vector_index.py" in paths and len(paths) > 50

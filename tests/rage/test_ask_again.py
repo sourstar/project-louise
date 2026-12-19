@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine
 from app.acquire.spec import RemoteFile
 from app.rage import ask_again, degraded
@@ -322,7 +322,8 @@ def test_the_met_asks_only_the_images_it_did_not_give_when_the_json_is_the_held_
 # ---- the worker: the fetch starts now, or when the running one ends -----------------------
 
 def test_the_worker_starts_the_fetch_now_or_when_the_running_one_ends(monkeypatch):
-    from app import node_state, worker
+    from app.store import node_state
+    from app.node import worker
     names = iter([["alpha", "beta", "gone"], [], []])
     monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
     monkeypatch.setattr(worker, "_ask_again_owed", set())
@@ -349,7 +350,8 @@ def test_a_second_press_while_the_first_is_starting_starts_nothing_more(monkeypa
     """Review of 44a0ec9c, 4: the thread `_ask_again` started counts as the
     collection's fetch until it ends — a second press meanwhile is owed, not
     a second thread."""
-    from app import node_state, worker
+    from app.store import node_state
+    from app.node import worker
     names = iter([["alpha"], ["alpha"], []])
     monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
     monkeypatch.setattr(worker, "_ask_again_owed", set())
@@ -368,7 +370,7 @@ def test_a_second_press_while_the_first_is_starting_starts_nothing_more(monkeypa
 
 
 def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp_path, monkeypatch):
-    from app import worker
+    from app.node import worker
     collection = _collection(tmp_path, plugin="fake")
     called: list[str] = []
     monkeypatch.setattr(worker, "_acquire_retried", lambda c, why: called.append(why))
@@ -380,7 +382,7 @@ def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp
     con.close()
     # the node let it go since the round that started this thread (a pause, a
     # command holding its lock): nothing is opened, its manifest keeps the
-    # request for its next pass (app/at_work.py `unit`)
+    # request for its next pass (app/store/at_work.py `unit`)
     held = worker._locks.pop(collection.name)
     monkeypatch.setattr(worker.db, "connect", lambda c: (_ for _ in ()).throw(AssertionError("opened")))
     worker._ask_again_fetch(collection)
@@ -393,13 +395,13 @@ def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp
 
 
 def test_the_main_loop_asks_each_round():
-    src = (Path(__file__).resolve().parents[2] / "app/worker.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[2] / "app/node/worker.py").read_text(encoding="utf-8")
     i = src.index("_catch_up_unfrozen(active, last_discover, pipeline, cons=cons)\n")
     assert "_ask_again(active, node_con)" in src[i:i + 400]
 
 
 def test_node_state_wakes_the_worker_once_per_request(isolated_config):
-    from app import node_state
+    from app.store import node_state
     assert node_state.take_ask_again() == []
     assert node_state.request_ask_again("beta") == ["beta"]
     assert node_state.request_ask_again("alpha") == ["alpha", "beta"]
@@ -414,8 +416,10 @@ def test_node_state_wakes_the_worker_once_per_request(isolated_config):
 def client(isolated_config, monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
-    from app import config, spaces, web
-    from app.api import app
+    from app.store import config
+    from app.engines import spaces
+    from app.surfaces import web
+    from app.surfaces.api import app
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
@@ -425,7 +429,8 @@ def client(isolated_config, monkeypatch, tmp_path):
 
 
 def test_the_options_button_records_the_request_and_wakes_the_worker(client, monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     collection = collections_mod.by_name("gutenberg")
     monkeypatch.setattr(ask_again, "refusal", lambda c: None)
     token = client.headers.pop("X-Admin-Token")
@@ -442,7 +447,8 @@ def test_the_options_button_records_the_request_and_wakes_the_worker(client, mon
 
 
 def test_the_route_refuses_in_plain_words_where_the_node_does_not_fetch(client, monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     monkeypatch.setattr(ask_again, "refusal",
                         lambda c: ("fetch-off", "gutenberg's fetch is off on this node: turn it on"))
     r = client.post("/admin/library/gutenberg/ask-again")
@@ -474,7 +480,8 @@ def test_the_card_offers_the_button_where_the_node_fetches_and_says_a_request_wa
 
 
 def test_the_command_records_the_request_or_refuses(isolated_config, monkeypatch, capsys):
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     monkeypatch.setattr(ask_again, "refusal", lambda c: None)
     assert louise.main(["hold", "collection", "ask-again", "gutenberg"]) == 0
     text = capsys.readouterr().out           # the event's own log line comes first

@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, parallel, sched, worker
+from app.engines import collections as collections_mod, discovery, parallel, sched
+from app.store import config, db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -189,7 +191,7 @@ def test_a_collection_that_finished_its_batch_holds_nothing():
 
 def _node_store():
     """The worker makes the node store at boot; a claim never does."""
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     dispatch.reset()
@@ -250,7 +252,7 @@ def test_a_search_claims_before_the_encoder_is_used(tmp_path, isolated_config):
     nobody makes is not a reservation."""
     import inspect
 
-    from app import retrieval
+    from app.ask import retrieval
     lines = [ln.split("#")[0] for ln in
              inspect.getsource(retrieval._search_one_collection).splitlines()]
     claim = next(i for i, ln in enumerate(lines)

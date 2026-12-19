@@ -7,7 +7,8 @@ retrieval surfaces it; at that moment we know exactly which chunks to check.
 import numpy as np
 import pytest
 
-from app import embeddings, worker
+from app.engines import embeddings
+from app.node import worker
 from app.bundles import export as exp, importer, ledger, trust, verify_on_use
 from tests.bundles.helpers import seed_document, unit_vectors
 
@@ -174,7 +175,7 @@ def test_annotate_reflects_a_verified_chunk(imported, con, collection):
 def test_a_search_cites_its_imported_chunks_for_the_worker(imported, con, collection):
     """Every chunk a search returns is queued — the imported ones: a local
     chunk has nothing to verify."""
-    from app import retrieval
+    from app.ask import retrieval
     rows, _ = imported
     local = seed_document(con, collection, "gutenberg:9", 9, n_chunks=2, seed=2)
     hits = [{"chunk_id": r["id"], "book_id": 1} for r in rows[:2]] + [{"chunk_id": local[0]["id"], "book_id": 9}]
@@ -260,7 +261,7 @@ def test_the_worker_verifies_cited_chunks_only_in_a_mode_that_embeds(imported, c
 
 def test_a_reproduced_miss_burns_the_key_in_the_trust_file(imported, con, collection, producer_key, monkeypatch,
                                                             tmp_path):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import trust_file
     rows, by_text = imported
     bad = unit_vectors(1, seed=99)[0]

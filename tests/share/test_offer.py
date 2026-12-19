@@ -4,7 +4,7 @@ words and the live neighbours serving it; superseded entries last; the
 same list for `share offer` and the Library."""
 import time
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import envelope as env
 from app.share import catalogue, messages, offer, peers
 from tests.deposit.test_deposit_identity import node  # noqa: F401

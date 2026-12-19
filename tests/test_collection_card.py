@@ -2,7 +2,7 @@
 (docs/notes/architecture-layout.md §5.5): `collection_card.card` returns the
 whole card; the Library's page renders it and `hold collection show --card`
 prints it, which makes it `GET /api/hold/collection/show?card=true` too
-(app/api_commands.py builds a route from every command).
+(app/surfaces/api_commands.py builds a route from every command).
 
 A command's card only READS: the page's process keeps the counts — it scans,
 stores the row in the manifest and samples the rates — and a command that did
@@ -12,7 +12,7 @@ manifest read-only, begins no count and keeps no sample, and says in plain
 words what it did not count and what counts it.
 
 The last test is §5.5's own: the page and the API may not query. The
-functions of app/web.py and app/api.py that still do are listed, and the
+functions of app/surfaces/web.py and app/surfaces/api.py that still do are listed, and the
 list only goes down."""
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_card, collections as collections_mod, db, node_state
+from app.node import collection_card
+from app.engines import collections as collections_mod
+from app.store import db, node_state
 from tests.test_one_status import NAME, _counted, _louise, node  # noqa: F401 — `node` is a fixture
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -182,7 +184,7 @@ def _calls(path: Path) -> dict[str, list[str]]:
 
 
 def test_the_pages_render_the_one_functions_result():
-    web = _calls(APP / "web.py")
+    web = _calls(APP / "surfaces" / "web.py")
     for page in ("library_page", "user_library_page"):
         assert "collection_card.cards" in web[page], page
     assert "collection_card.annotations_card" in web["library_page"]
@@ -221,8 +223,8 @@ def test_the_page_and_the_api_do_not_query(module):
 
 def test_the_commands_route_takes_the_flag():
     """`GET /api/hold/collection/show?card=true`: a route for every command,
-    a key for every flag (app/api_commands.py) — the API returns the card
+    a key for every flag (app/surfaces/api_commands.py) — the API returns the card
     because the command prints it."""
-    from app import api_commands as ac
+    from app.surfaces import api_commands as ac
     argv = ac.argv_for(*ac.resolve(["hold", "collection", "show"]), {"codex_id": NAME, "card": True})
     assert argv[:3] == ["hold", "collection", "show"] and "--card" in argv and argv[-1] == NAME

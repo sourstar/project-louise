@@ -84,7 +84,7 @@ says = "04 §4.3, §4.5, amended 2026-11-07"
 [[rule]]
 name = "mode"
 what = "the node's mode seeds: paused is \"no seeding\""
-by = "app/node_state.py:runs"
+by = "app/store/node_state.py:runs"
 says = "07 §7.7, §7.8; 04 §4.5: a producer serves where its file shares AND its mode seeds"
 
 [[rule]]
@@ -128,11 +128,11 @@ kind = "gives"
 what = "a `bundle` event: a bundle this peer accepted, named with its files so a fetcher computes its torrents (09 §9.9)"
 at = ["app/share/contribute.py:announce"]
 [way.heeds]
-frozen = "app/worker.py:_publish_pass: frozen_mod.alignment_for(root, collection,"
-mode = "app/worker.py:_publish_pass: node_state.runs(node_state.worker_state(), node_state.SEED)"
+frozen = "app/node/worker.py:_publish_pass: frozen_mod.alignment_for(root, collection,"
+mode = "app/node/worker.py:_publish_pass: node_state.runs(node_state.worker_state(), node_state.SEED)"
 budget = "app/share/gossip.py:_post: _draw(len(data), stop=stop)"
 [way.unheeded]
-gives = "open: `serving` is resolved twice and neither is `seeder.refusal`: the worker asks the file's share and the space's precision (app/worker.py `_publish_pass`), the command the file's share alone, read by itself (app/louise.py `_serves_here`: not the precision of 2026-12-06); the copy's use is asked by neither there"
+gives = "open: `serving` is resolved twice and neither is `seeder.refusal`: the worker asks the file's share and the space's precision (app/node/worker.py `_publish_pass`), the command the file's share alone, read by itself (app/surfaces/louise.py `_serves_here`: not the precision of 2026-12-06); the copy's use is asked by neither there"
 member = "open: a bundle is the `vectors` kind, and a `share --kinds` that leaves vectors out is not asked before its event is said"
 
 [[way]]
@@ -211,7 +211,7 @@ mode = "open: as the other pulls — and a patch is the part's own lines, which 
 name = "anchor"
 kind = "gives"
 what = "the certifier's anchor document, `/.well-known/louise-certifier.json`: this node's key and the ids of the certified collections it stands behind (09 §9.11, 03 §3.7)"
-at = ["app/api.py:certifier_anchor"]
+at = ["app/surfaces/api.py:certifier_anchor"]
 [way.unheeded]
 gives = "reading: the anchor says what this key CERTIFIES, not what this node serves: a collection not shared, locked or in quarantine stays listed, since a peer whose anchor stops listing it judges it a mismatch and shows it as open (09 §9.11) — a `share = false` withdraws the bytes, not the certification; docs/notes/collection-hide.md §4 says to untick share to keep a collection from peers, and its id stays here"
 member = "not: it names collections, and gives no member's bytes"
@@ -223,7 +223,7 @@ budget = "reading: a few hundred bytes answered by the web unpaced, as a page is
 name = "pointer-https"
 kind = "gives"
 what = "the certifier's signed pointer to its current certified snapshot, `/.well-known/louise-pointer/<id>.json`: the HTTPS half of 09 §9.11's \"published twice with the same bytes\" (the DHT's is the `dht` row)"
-at = ["app/api.py:certifier_pointer"]
+at = ["app/surfaces/api.py:certifier_pointer"]
 [way.unheeded]
 gives = "open: the DHT's put asks `seeder.refusal` (the `dht` row) and this route answers for any certified collection held, locked ones included: with `share = false` the pointer leaves the DHT and stays here — the same bytes, published under two rules"
 member = "not: a pointer names a snapshot, no member"

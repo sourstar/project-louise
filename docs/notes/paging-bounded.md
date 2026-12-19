@@ -91,7 +91,7 @@ build. The describer itself held ~15 GB of GTT, until it was unloaded at 22:33Z.
 |---|---|---|
 | engine | `engine-host.series` = `engine-memory` + 0038, applied unchanged: its outer and inner parts apply to the live tree | `ab5574b6d386` |
 | server | 0039, the floor file (`park_host_floor_bytes`, 12 GiB on the node) | with 0043's server |
-| Louise | the describer's reads and wake load through `ensure_loaded`; a load whose overflow would leave the host under its floor plus a context's reserve is deferred (`model_evict.host_short`, `Outcome.host`), never sent; an unread host refuses nothing, as the engine's guard | app/model_evict.py, app/hold/describer.py, app/hold/step_create.py |
+| Louise | the describer's reads and wake load through `ensure_loaded`; a load whose overflow would leave the host under its floor plus a context's reserve is deferred (`model_evict.host_short`, `Outcome.host`), never sent; an unread host refuses nothing, as the engine's guard | app/engines/model_evict.py, app/hold/describer.py, app/hold/step_create.py |
 
 **Checked here, on the live tree.**
 
@@ -192,7 +192,7 @@ was always whole.
 
 **Decided (the operator, 2026-12-10, verbatim: "1 but it takes some seconds so it's a last resort for the future,
 2 and 3 yes"; the ARC's `zfs_arc_sys_free` stays 6 GiB, nothing changes on the host).**
-- **2, built** (app/model_evict.py `make_room` `question`, `before_load`, `step_goes_on_without`; reworked
+- **2, built** (app/engines/model_evict.py `make_room` `question`, `before_load`, `step_goes_on_without`; reworked
   after München's review of 685e20b5, which was NOT READY: it stopped models and then dropped the step all the
   same, paged beside a gate's pin and beside the question's own busy chat, let the plan's room
   (`question_card._lru_room`) page, and let two legs read the host before either paged).
@@ -232,8 +232,8 @@ was always whole.
   operator, the same day, verbatim: "Both: parked where possible, else paged"): parked where its run is admitted to
   park, otherwise left loaded and unprotected, so the driver pages it to host RAM when the next load needs the
   room; never stopped for being done. It extends the question card's load-ahead
-  (app/question_card.py `load_ahead`, `after_search`).
-- **3, built** (app/question_chain.py; the steps in app/web.py and app/api.py):
+  (app/ask/question_card.py `load_ahead`, `after_search`).
+- **3, built** (app/ask/question_chain.py; the steps in app/surfaces/web.py and app/surfaces/api.py):
   - THE CHAIN. A question's stages, each with its models in the order of use:
     - `heard` (voice activity, speech to text): a spoken question only;
     - `search` (chat for the language, the translation model under Quality, the query encoders, the rerankers);

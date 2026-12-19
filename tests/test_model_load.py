@@ -1,5 +1,5 @@
 """A model's cold start is kept out of the request that found it cold
-(app/model_load.py; operator, 2026-10-09: "Timeouts shall not include cold
+(app/engines/model_load.py; operator, 2026-10-09: "Timeouts shall not include cold
 start").
 
 Found on the node: wikipedia's first search after idle loaded its query
@@ -26,8 +26,10 @@ import time
 import httpx
 import pytest
 
-from app import (collections as collections_mod, config, db, embeddings, llm, model_load,
-                 platform_config, retrieval, translate, worker)
+from app.engines import collections as collections_mod, embeddings, llm, model_load, translate
+from app.store import config, db, platform_config
+from app.ask import retrieval
+from app.node import worker
 from app.verify import backend_gate
 from tests.test_endpoint_classification import _collection, _row, _untouched
 from tests.vega.test_embedding_path import (LOCALAI as VEGA_LOCALAI, MODEL as VEGA_MODEL,
@@ -113,7 +115,7 @@ class Runner:
             return httpx.Response(200, request=request, json={"results": [
                 {"index": i, "relevance_score": float(i)} for i in range(n)]})
         if url.endswith("/v1/tokenize"):
-            # the python translator has no tokenizer route (app/translate.py's
+            # the python translator has no tokenizer route (app/engines/translate.py's
             # shape probe reads this as the batch shape)
             return httpx.Response(500, request=request, json={"error": "unimplemented"})
         if url.endswith("/v1/completions"):
@@ -614,7 +616,7 @@ def test_nothing_is_loaded_behind_a_caller_where_nothing_is_known(monkeypatch):
 
 def test_the_readings_say_for_how_long_a_process_has_held_the_same_bytes(monkeypatch):
     """The resident keeper reads an on-demand model's weights when it is at
-    rest (app/resident.py `AT_REST_S`); this is the half the readings give:
+    rest (app/engines/resident.py `AT_REST_S`); this is the half the readings give:
     the SAME backend process holding the SAME bytes, first reading to last.
     Bytes that moved (a load on its way, a context made or freed) and another
     process (a reload) each begin it again."""

@@ -12,8 +12,10 @@ from pathlib import Path
 import pytest
 import tomllib
 
-from app import chunking, plugin_io, refs
-from app import collections as collections_mod
+from app.format import chunking
+from app.engines import plugin_io
+from app import refs
+from app.engines import collections as collections_mod
 from app.acquire import specs
 from app.ask import lookup as ask_lookup
 from app.pack import slicing
@@ -233,7 +235,7 @@ def test_an_empty_body_is_a_record_with_no_section(corpus):
 
 
 def test_one_chunk_per_article_and_annex_then_the_outline(corpus):
-    from app import chunking_legal
+    from app.format import chunking_legal
     doc = _doc(_by_expression(corpus)[ns.S1016])
     chunks = list(chunking_legal.chunk_legal_article(doc.uid, 1, doc.sections,
                                                      params=chunking_legal.SHARED_LAYER["chunker"]["params"],
@@ -248,7 +250,7 @@ def test_one_chunk_per_article_and_annex_then_the_outline(corpus):
 def test_the_chunker_is_the_shared_spaces():
     from app.hold import template
     [layer] = template.default_layers(SOURCE)
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert layer.to_dict() == chunking_legal.SHARED_LAYER, "the shared legal layer"
     assert SOURCE.chunking_profile == "legal_article" and SOURCE.mutability is Mutability.MUTABLE
 
@@ -306,7 +308,7 @@ def test_the_force_status_is_the_origins_word(tmp_path):
 
 
 def test_the_versions_of_one_work_share_its_eli_and_follow_each_other(corpus):
-    from app import validity
+    from app.engines import validity
     v = validity.from_plugin(SOURCE)
     got = [validity.of_doc(_doc(_by_expression(corpus)[e]), v, SOURCE) for e in ns.S1234]
     assert {g["work"] for g in got} == {"eli/bund/bgbl-1/2020/s1234"}
@@ -580,7 +582,7 @@ def test_the_recipe_loads_through_the_real_loader_as_a_version_16_codex():
     assert (c.space.dim, c.space.dtype, c.space.ctx, c.space.cut, c.space.exactness) == \
         (2048, "f16", 8191, "tokens", "exact")
     assert c.space.document_instruction == "passage: " and c.space.query.instruction == "query: "
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert [layer.to_dict() for layer in c.layers] == [chunking_legal.SHARED_LAYER]
     assert c.slicing["keys"] == ["year"] and c.profile["validity"]["from"] == "extra.valid_from"
     assert c.license.cls == "green" and c.origin.jurisdiction == "DE"
@@ -592,7 +594,9 @@ def test_the_recipe_loads_through_the_real_loader_as_a_version_16_codex():
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
     """Discovery, the rdf stage (validity recorded, issues kept beside the
     record) and the chunks the text stages cut, through the worker's own path."""
-    from app import db, discovery, worker
+    from app.store import db
+    from app.engines import discovery
+    from app.node import worker
     collection = collections_mod.Collection(
         name="neuris", plugin="neuris", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",

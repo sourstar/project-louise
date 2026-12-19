@@ -17,7 +17,7 @@ For every citation in the query that names an article (`app/refs/normattiva
 2. the version: the one in force on the query's date (`as_of`), else the
    one shown (the last text);
 3. the article: that version's chunk whose label names it, read from the
-   index stores as the reader reads it (app/reader.py);
+   index stores as the reader reads it (app/ask/reader.py);
 4. a REPEALED article ("ARTICOLO ABROGATO …"): also the last version in
    which it still had its text, with that version's dates — what the reader
    who cites a repealed article is almost always asking for.
@@ -116,7 +116,7 @@ def _chosen(versions: list[dict], as_of: int | None) -> dict | None:
 
 
 def _article(collection, native_id: int, tok: str) -> dict | None:
-    from app import reader
+    from app.ask import reader
     doc = reader.document(collection, int(native_id))
     for ch in (doc or {}).get("chunks") or []:
         if label_token(ch.get("chapter")) == tok:
@@ -125,7 +125,7 @@ def _article(collection, native_id: int, tok: str) -> dict | None:
 
 
 def _day(n) -> str | None:
-    from app import validity
+    from app.engines import validity
     return validity.day_text(n) if n else None
 
 
@@ -134,11 +134,11 @@ MAX_CHANGES = 12
 
 
 def _changes(con, work: str, tok: str) -> list[dict]:
-    """What changed the article and its act (app/validity.py `amendments_of`:
+    """What changed the article and its act (app/engines/validity.py `amendments_of`:
     the amending actions each version states, piece 3, operator 2026-11-08)
     — by any canonical id of the Work, the latest MAX_CHANGES, facts as the
     origin states them: the amending act, the day it applies from, the kind."""
-    from app import validity
+    from app.engines import validity
     keys = [r[0] for r in con.execute("SELECT key FROM validity_works WHERE work=?", (work,))]
     rows = validity.amendments_of(con, keys, tok)
     return [{"atto": (r["stating_title"] or r["amending"]).split(" — ")[0] if r["amending_is_stating"]
@@ -171,7 +171,8 @@ def pin(query: str, collections: Iterable, facts: Iterable = (), *,
         as_of: int | None = None) -> list[dict]:
     """The cited articles' texts as pinned facts (PinnedFact's fields, as
     dicts: the answer's `facts` list holds them so)."""
-    from app import db, validity
+    from app.store import db
+    from app.engines import validity
     from app.refs import normattiva as nref
     cited = [c for c in nref.citations(query) if c.get("art")]
     if not cited:

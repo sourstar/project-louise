@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import collection as col, records as rec, relations as rel, shard as shard_mod, snapshot as sn
 from app.hold.codex import CodexError
 from app.pack import records as pack_records
@@ -201,7 +201,8 @@ def test_the_light_command_writes_what_a_build_would_and_touches_no_record(
     records = _records(shard)
 
     argv = ["hold", "records", "relations", "normattiva", "--root", str(root), "--snapshot", "2026-09"]
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)       # the node's pool, one part per task
     assert parallel.processes() == 2
     assert louise.main(argv) == 0

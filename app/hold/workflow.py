@@ -162,7 +162,7 @@ def ordered(c: Case) -> tuple[str, ...]:
 def progress_path(name: str) -> Path:
     """`<LOUISE_ROOT>/state/new/<name>.json`: node state, kept from before
     the collection exists (its own directory is made at `make`)."""
-    from app import config
+    from app.store import config
     return config.louise_root() / "state" / "new" / f"{name}.json"
 
 

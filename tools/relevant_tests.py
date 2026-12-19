@@ -19,8 +19,8 @@ when:
      transport_https through app.acquire.engine, and the direct rule left
      them out; measured: +45 files for transport_https, +1 for hold.runs,
      +20 for share.seeder — and +86 to +236 in the top-level app/ through
-     app.web and app.api, where the hop is not taken). A HUB (`HUBS`:
-     app/config.py, imported by 209 of 924 test files) counts by the NAMES
+     app.surfaces.web and app.surfaces.api, where the hop is not taken). A HUB (`HUBS`:
+     app/store/config.py, imported by 209 of 924 test files) counts by the NAMES
      the change touched, read off the diff's lines against the file's syntax
      tree: a test is picked when it names one, or imports a module that reads
      one (`config.VECTOR_INDEX_MAX_INDICES`); a change that is not to its
@@ -50,7 +50,7 @@ when:
      of the deploy script reads (`"$ROOT/src.new/<path>"`): the test runs
      every check against the tree, and a check names a file by a path inside
      the script, which no test names (2026-12-07: #1280 moved
-     `REWRITE_WAIT_S = 60.0` in app/vector_index.py, the gate left the
+     `REWRITE_WAIT_S = 60.0` in app/store/vector_index.py, the gate left the
      check's test out, and ac9337aa's deploy stopped at staging).
 
 And the FULL SUITE where a change moves every test's ground: the root
@@ -75,7 +75,7 @@ pattern the rule cannot follow.
     # list — pytest given no path runs the whole tree (2026-12-01, once)
     L=$(sed -e 's/#.*$//' tests-extra | sort -u); [ -n "$L" ] && python -m pytest -q $L
     # a session's review where the full suite is due: --picks (the full suite is the deploy's gate)
-    python -m tools.relevant_tests --files app/gpu.py app/templates/_fragments/gpu.html
+    python -m tools.relevant_tests --files app/engines/gpu.py app/templates/_fragments/gpu.html
     python -m tools.relevant_tests --base origin/main --explain tests/test_web_pages.py
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_har
 #: where a changed Python file wakes the guards
 GUARDED = ("app/", "tools/", "deploy/")
 #: modules nearly everything imports: counted by the names a change touches
-HUBS = ("app/config.py",)
+HUBS = ("app/store/config.py",)
 #: rule 6: a test that reaches a plugin through the registry
 _REGISTRY = re.compile(r"\bPLUGIN_REGISTRY\b|\bplugin_at\(")
 #: rule 6, by the key: a pinned digest (the golden a plugin's version moves)

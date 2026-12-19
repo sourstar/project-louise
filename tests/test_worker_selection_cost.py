@@ -22,7 +22,9 @@ import shutil
 import time
 from pathlib import Path
 
-from app import collections as collections_mod, config, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -365,7 +367,7 @@ def _embedded_bulk(con, n, *, first_id=20_000):
 
 
 def _fixed_windows(monkeypatch, width):
-    from app import sizing
+    from app.node import sizing
     monkeypatch.setattr(sizing.sizer(), "window", lambda key, **kw: width)
     monkeypatch.setattr(sizing.sizer(), "note_window", lambda key, **kw: width)
 
@@ -576,7 +578,7 @@ def test_prefetch_ahead_costs_nothing_when_there_is_nothing_to_prepare(tmp_path,
     with something to prepare: four of the five plugins have no derived
     cache and a serial node has no pool, so paying three lookahead queries
     per stage for them would be pure cost on the hot path."""
-    from app import parallel
+    from app.engines import parallel
     c, con = _discovered(tmp_path)          # gutenberg: no `prepare` hook
     row = con.execute("SELECT * FROM documents LIMIT 1").fetchone()
     queries = []
@@ -596,7 +598,7 @@ def test_prefetch_ahead_is_anchored_throttled_and_never_fatal(isolated_config, t
     submits the documents ahead of the CURRENT one, at most once per
     interval, and a failure inside it never reaches the round."""
     from dataclasses import replace
-    from app import licensing, parallel
+    from app.engines import licensing, parallel
     d = tmp_path / "pm"
     c = collections_mod.Collection(
         name="pm", plugin="pubmed", profile=None, embed_mode_default=None,
@@ -643,7 +645,7 @@ def test_the_reindex_walk_is_windowed_and_then_free(tmp_path, monkeypatch):
                     (f"p:{i}", str(i), f"/x{i}", config.FTS_VERSION, config.ENTITY_VERSION))
     # pin the width: this test is about the WALK (one window per round,
     # terminating, then free). That the width itself adapts to what a probe
-    # costs is app/sizing.py's job and is tested separately.
+    # costs is app/node/sizing.py's job and is tested separately.
     monkeypatch.setattr(worker, "_REINDEX_WINDOW", 100)
     monkeypatch.setattr(worker, "_REINDEX_WINDOW_MIN", 100)
     monkeypatch.setattr(worker, "_REINDEX_WINDOW_MAX", 100)
@@ -687,10 +689,10 @@ def test_the_reindex_walk_is_windowed_and_then_free(tmp_path, monkeypatch):
 def test_reindex_peers_read_the_width_the_selection_walks(tmp_path, monkeypatch):
     """Regression (schedule-report on the live node, 2026-12-11: "fts
     reindex peers" 102–584 ms a batch). The selection's window is sized to
-    REINDEX_PROBE_TARGET_S by app/sizing.py; the batch's peers were read at
+    REINDEX_PROBE_TARGET_S by app/node/sizing.py; the batch's peers were read at
     the static default width, so a sparse window paid the whole 200k the
     sizer had just stopped paying. They read the sized width now."""
-    from app import sizing
+    from app.node import sizing
     c, con = _discovered(tmp_path)
     con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=1, "
                 "fts_version=?, entity_version=?", (config.FTS_VERSION, config.ENTITY_VERSION))
@@ -1071,7 +1073,7 @@ def test_dev_reindex_reads_its_list_by_key_whatever_the_corpus(tmp_path):
     rdf_done=1` was planned on the scope index's first two columns — every
     document in scope and extracted read for each part of the list, the
     second statement under the manifest's write lock."""
-    from app import louise
+    from app.surfaces import louise
     c, con = _discovered(tmp_path)
     uids = _more_waiting(con, 2_000)[:louise._REINDEX_PART]
     marks = ",".join("?" * len(uids))

@@ -31,7 +31,7 @@ RULE = "ON stays if MRR@10(on) >= MRR@10(off) - 0.02; a larger loss to the opera
 
 
 def rank_of(hits: list[dict], target: str) -> int | None:
-    from app.retrieval import record_of
+    from app.ask.retrieval import record_of
     for k, h in enumerate(hits[:10], 1):
         uids = {record_of(h)} if h.get("chunk_id") else {str(h.get("uid"))}
         uids |= {str(e.get("uid")) for e in (h.get("editions") or []) if isinstance(e, dict)}
@@ -41,7 +41,7 @@ def rank_of(hits: list[dict], target: str) -> int | None:
 
 
 def search(con, col, query: str, depth: int, on: bool) -> list[dict]:
-    from app import reading, retrieval
+    from app.ask import reading, retrieval
     keep = retrieval.READING_RERANK
     retrieval.READING_RERANK = on
     try:
@@ -54,7 +54,7 @@ def search(con, col, query: str, depth: int, on: bool) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from tools.measure.reading_summary_eval import paired_stats, ro_connect
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--collection", required=True)

@@ -1,4 +1,4 @@
-"""Readers for older stages of a language (app/historical.py; operator,
+"""Readers for older stages of a language (app/ask/historical.py; operator,
 2026-11-16; reviewed by the architecture session the same day): A names
 the stage, B modernises the spelling of the copy the model reads, C points
 at a translation among the sources — under Quality only, on both answer
@@ -6,7 +6,7 @@ paths, and only where the passage, the record's language, the work's first
 publication or the question calls for it."""
 import pytest
 
-from app import historical, retrieval
+from app.ask import historical, retrieval
 
 DANTE = ("Nel mezzo del cammin di nostra vita mi ritrovai per una selva oscura, ché la diritta "
          "via era smarrita. Ma per trattar del ben ch'i' vi trovai, dirò de l'altre cose ch'i' "
@@ -145,7 +145,7 @@ def test_the_answer_prompt_reads_older_sources_under_quality_only():
 
 
 def test_speed_turns_it_off_and_the_badge_is_on_the_source():
-    from app import api
+    from app.surfaces import api
     body = api.ChatBody(messages=[{"role": "user", "content": "q"}])
     assert body.speed is False                   # Quality, the default
     result = {"hits": [_hit(1, SEICENTO), _hit(2, MODERN)], "facts": [], "catalog": []}
@@ -160,7 +160,8 @@ def test_speed_turns_it_off_and_the_badge_is_on_the_source():
 
 
 def test_the_answer_carries_no_line_the_model_did_not_write(monkeypatch):
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
 
     def stream(messages, temperature=0.3):
         yield "Risposta [1]."

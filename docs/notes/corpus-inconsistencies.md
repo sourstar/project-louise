@@ -3,7 +3,7 @@
 *Operator, 2026-10-25: "Add any inconsistency found in the corpora in a
 report. Make the parsers such that on a regular basis any inconsistency is
 logged and flagged." The second half is 06 §6.1's issues (amended the same
-day; `app/issues.py`): every parse reports what it meets, the build and the
+day; `app/store/issues.py`): every parse reports what it meets, the build and the
 node's metadata stage record it per document, and `louise hold issues list
 <collection>` lists it. This note is the first half.*
 

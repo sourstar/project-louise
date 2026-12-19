@@ -23,8 +23,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
+from app.node import worker
 from app.pack import slicing
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import pack
@@ -89,7 +91,7 @@ def test_a_pack_stopped_before_its_class_tree_defers_the_slicing_and_raises_no_e
     with pytest.raises(slicing.ContextUnavailable, match="no class tree yet"):
         slicing.context_for(c)
     # the slice scope waits on it as on any deferral: the stages wait, no traceback
-    from app import slice_scope
+    from app.engines import slice_scope
     con = db.connect(c)
     try:
         out = slice_scope.apply(con, replace(c, slices=("family=place",)))
@@ -230,7 +232,7 @@ def test_a_walk_its_stop_ended_is_not_asked_again_as_one_that_ended_on_its_own(g
 # ---- a pack another process writes: busy, not again (architecture's review of fbedb53) ----
 
 def test_a_pack_another_process_writes_says_busy_and_not_again(tmp_path, monkeypatch):
-    from app import derived
+    from app.store import derived
     _dump(tmp_path / "corpus")
 
     def held(*a, **k):

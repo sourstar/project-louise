@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
-from app import node_create
+from app.surfaces import louise
+from app.node import node_create
 from app.acquire import completion
 from app.hold import origin_run
 from tests.hold import wikidata_runs as wr
@@ -152,7 +152,7 @@ def test_the_run_taken_is_said_on_stderr_and_to_the_library(tmp_path, capsys):
 
 
 def test_the_librarys_create_carries_the_notice(monkeypatch):
-    from app import jobs
+    from app.node import jobs
 
     def create_from(root, plugin, recipe, *, say=None, **k):
         say("run: 20261012 — the run the corpus holds")

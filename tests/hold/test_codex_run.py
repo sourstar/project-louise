@@ -21,7 +21,7 @@ import json
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import carry as carry_mod
 from app.hold import collection as col
 from app.hold import line_carry, origin_run, template
@@ -177,7 +177,7 @@ def test_a_recreation_takes_the_run_its_predecessor_holds_and_says_so(data_dir, 
     assert f"run: {RUN} — the run wikidata's records were read in (collections/wikidata.toml `snapshot`)" in err
     new = col.read(root, out.strip().splitlines()[-1])
     # the parser the image writes (wr.whole_recipe): 3 then, 4 since 2026-12-12
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     assert origin_run.codex_run(new) == RUN and \
         new.parser.version == collections_mod.PLUGIN_REGISTRY["wikidata"].PARSER_VERSION
 

@@ -21,7 +21,7 @@ from typing import Any
 def listing(con) -> dict[str, Any] | None:
     """The origin's listing a pass recorded in this manifest (`LISTING_KEY`),
     or None where none was or it does not read."""
-    from app import db
+    from app.store import db
     from app.acquire import engine
     try:
         raw = db.get_control(con, engine.LISTING_KEY)
@@ -42,7 +42,7 @@ def shows(collection, spec, con=None) -> bool:
         return listing(con) is not None
     from contextlib import closing
 
-    from app import db
+    from app.store import db
     try:
         with closing(db.connect(collection)) as c:
             return listing(c) is not None

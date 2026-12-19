@@ -7,7 +7,8 @@ from dataclasses import replace
 
 import pytest
 
-from app import collections as collections_mod, config, embeddings, run_check
+from app.engines import collections as collections_mod, embeddings, run_check
+from app.store import config
 
 BASE = {"url": "http://localai:8080", "embed_model": "m", "query_model": "m"}
 

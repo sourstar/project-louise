@@ -3,9 +3,9 @@
 Status: **decided (operator, 2026-11-29: "I agree with all Q1, 2 and 3
 proposal")**. Step 1 of §5 is built: the `state` key (07 §7.8), `hold
 collection state`, offline honoured by search, the worker, boot, sharing and
-the Library (app/collection_lock.py `set_state`, app/collections.py `kept`,
+the Library (app/hold/collection_lock.py `set_state`, app/engines/collections.py `kept`,
 tests/test_collection_states.py). Steps 2–5 are built too (§5): the bytes move, by the running
-worker since 2026-12-07 (app/shelf_mover.py).
+worker since 2026-12-07 (app/hold/shelf_mover.py).
 
 ## 1. The proposal, verbatim
 
@@ -97,12 +97,12 @@ manifest, the text index and the Lance table.
 2. **Built (2026-11-29).** `vectors move --to lazy`, and `hold collection
    state <c> ready|lazy --apply` moving the table where the state says (the
    collection paused, as for every move). With a Lance root the directory
-   beside a collection is now told apart as `lazy` (app/vector_place.py
+   beside a collection is now told apart as `lazy` (app/store/vector_place.py
    `tier`), so `--to hot` of it COPIES across two filesystems, where before
    it was judged already hot and the adoption refused it, naming itself as
    the way.
 3. **Built (2026-11-29).** A whole-collection move to and from the archive
-   root (`LOUISE_ARCHIVE_ROOT`, app/shelf.py): the vector table first taken
+   root (`LOUISE_ARCHIVE_ROOT`, app/hold/shelf.py): the vector table first taken
    into the folder, then the folder copied, verified (tree digest, the
    table's rows), switched by one `renameat2` exchange so `<root>/<name>`
    becomes a link to `<archive>/<name>`, the source removed; back the same
@@ -113,7 +113,7 @@ manifest, the text index and the Lance table.
    folder; `rename` renames it and relinks. Paths the manifest stores keep
    resolving through the link.
 4. **Built (2026-11-29), but the import.** Boxed: every derived index pruned
-   before the folder is shelved, so it is never copied (app/shelf.py
+   before the folder is shelved, so it is never copied (app/hold/shelf.py
    `prune`) — the collection's own text index emptied (language groups,
    catalogue, facets) with its index marks reset, and every Lance index
    dropped by Lance's own `drop_index` and `cleanup_old_versions`; a reader
@@ -128,7 +128,7 @@ manifest, the text index and the Lance table.
    archive. There the collection has "unshelf" and "box" buttons in shelved
    state, and unbox only in boxed state. Both unshelf and unbox bring the
    collection back to the online state and the library tab. Any change of
-   state must be confirmed."). app/archive.py, `GET /admin/archive`,
+   state must be confirmed."). app/hold/archive.py, `GET /admin/archive`,
    `GET|POST /admin/library/<c>/state[/plan]`:
    - each button writes the state by `set_state`, the command line's
      writer, so both refuse alike; its confirmation is `plan`, the same
@@ -144,7 +144,7 @@ manifest, the text index and the Lance table.
 
    **The bytes: the running worker (operator, 2026-12-07, "C", over A — the
    operator runs `--apply` with the node stopped — and B — the node stops by
-   itself for it).** app/shelf_mover.py, a thread of the worker
+   itself for it).** app/hold/shelf_mover.py, a thread of the worker
    (scheduling.md §1), a beat a minute, one collection at a time:
    - shelved: the folder to the archive root; boxed: the indexes pruned
      first, then the folder; online again: the folder back, then the vector
@@ -168,7 +168,7 @@ manifest, the text index and the Lance table.
      folder goes (the archive root, or none); a beat that fails is said once
      per cause (2026-12-07: the first deploy logged nothing, and an idle
      mover read the same as a dead one).
-   The cost: the copy is app/vector_place.py's, measured at ~11 GiB/min
+   The cost: the copy is app/store/vector_place.py's, measured at ~11 GiB/min
    inside ssd3 (storage-tiering.md §5, 2026-10-31) and capped by ssd3's
    158 MiB/s sustained writes when it lands there; the Archive tab shows how
    far it is (the journal's bytes against the folder's).

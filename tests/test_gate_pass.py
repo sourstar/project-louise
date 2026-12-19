@@ -1,4 +1,4 @@
-"""ONE LOOK OF A COLLECTION AT A TIME, BESIDE ITS CALLER (app/run_check.py
+"""ONE LOOK OF A COLLECTION AT A TIME, BESIDE ITS CALLER (app/engines/run_check.py
 `_Look`; the node, 2026-11-27).
 
 gutenberg after its refit: one SYMMETRIC encoder (vega-qwen3-embedding-4b
@@ -34,7 +34,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, encoder_use, run_check, worker
+from app.engines import collections as collections_mod, encoder_use, run_check
+from app.store import db
+from app.node import worker
 from app.hold import collection as col, runs as hold_runs
 from app.verify import backend_gate
 from tests.hold.conftest import KEY, NOW, PLATFORM
@@ -706,10 +708,10 @@ def test_the_real_validate_hands_the_looks_refusal_to_keep(node, endpoint, monke
 
 
 def test_query_mode_s_run_mode_holds_no_look():
-    """Download only is query mode's run mode (app/node_mode.py QUERY_RUN):
+    """Download only is query mode's run mode (app/store/node_mode.py QUERY_RUN):
     a run a question hears is still gated there, so it holds no look. Only a
     paused node does."""
-    from app import worker
+    from app.node import worker
     worker._paused.clear()
     worker._acquire_only.set()
     try:

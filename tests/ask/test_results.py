@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import query_service, retrieval
+from app.ask import query_service, retrieval
 from app.ask import results
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 from tests.share.test_messages import a_shard

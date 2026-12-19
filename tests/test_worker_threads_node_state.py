@@ -15,14 +15,16 @@ import time
 
 import pytest
 
-from app import at_work, collections as collections_mod, db, node_state, sched, worker
+from app.store import at_work, db, node_state
+from app.engines import collections as collections_mod, sched
+from app.node import worker
 from app.acquire import seeding
 
 
 @pytest.fixture
 def node_runs(monkeypatch):
     """The node runs these collections: their write locks are held by this
-    process as the node (`worker._hold_locks` says so to app/at_work.py when
+    process as the node (`worker._hold_locks` says so to app/store/at_work.py when
     it takes one). A thread that serves every collection asks it before each
     unit; these tests start such a thread without the main loop."""
     monkeypatch.setattr(worker, "_locks", {})
@@ -92,7 +94,7 @@ def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolate
     import shutil
     from pathlib import Path
 
-    from app import config
+    from app.store import config
     from tests.conftest import codex_collection
     monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
     seen: list[dict] = []
@@ -252,7 +254,7 @@ def test_the_index_maintainer_leaves_a_paused_collection_alone(isolated_config, 
         node_state.set_paused(name, False)
 
 
-# ---- a unit into a collection the node runs (app/at_work.py, 2026-12-19) -------------------------
+# ---- a unit into a collection the node runs (app/store/at_work.py, 2026-12-19) -------------------------
 
 def _maintainer_on(monkeypatch, tmp_path, names=("a",)):
     monkeypatch.setattr(worker, "INDEX_MAINTAINER_INTERVAL_S", 0.05)

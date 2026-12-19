@@ -1,11 +1,14 @@
-"""The SQLite FTS5 catalog is retired (2026-09-19): app/catalog.py's index
+"""The SQLite FTS5 catalog is retired (2026-09-19): app/store/catalog.py's index
 is the catalog. A new manifest has no `catalog_fts`, an old manifest's is
 dropped once at the worker's startup (db.drop_catalog_fts), and nothing
 writes or reads it any more. It held 15.7 GiB in pubmed's manifest and
 ranked every match: 57.3 s for "cancer"."""
 import inspect
 
-from app import catalog, collections as collections_mod, db, discovery, retrieval, worker
+from app.store import catalog, db
+from app.engines import collections as collections_mod, discovery
+from app.ask import retrieval
+from app.node import worker
 
 
 def _catalog_tables(con):

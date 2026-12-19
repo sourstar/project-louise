@@ -149,10 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.epubs:
         recs = records_of_epubs(a.epubs)
         return _report(a, recs, [book_census(r) for r in recs])
-    from app.node_create import _default_root
+    from app.node.node_create import _default_root
     from app.pack import records as pack_records
     from tools.measure import gutenberg_data_pilot as pilot
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.gutenberg import structure
     root = a.root or _default_root()
     corpus = Path(collections_mod.by_name(a.collection).corpus_dir)

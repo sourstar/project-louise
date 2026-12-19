@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from app import louise
+from app.surfaces import louise
 from app.hold import collection as col, recreate, shard as shard_mod
 from tests.hold.test_collection_recreate import URL, held  # noqa: F401
 

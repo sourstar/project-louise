@@ -33,7 +33,7 @@ PACKAGES = ("app", "tools")
 def _resolve(name: str, root: Path) -> list[Path]:
     """The repository files a dotted name may be: each package's
     `__init__.py` on the way, and the module itself. A name below a module
-    (`app.db.connect`) stops at the module."""
+    (`app.store.db.connect`) stops at the module."""
     parts = name.split(".")
     if not parts or parts[0] not in PACKAGES:
         return []

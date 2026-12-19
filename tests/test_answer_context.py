@@ -13,7 +13,9 @@ import inspect
 import httpx
 import pytest
 
-from app import api, ask_pdf, llm, retrieval
+from app.surfaces import api
+from app.ask import ask_pdf, retrieval
+from app.engines import llm
 
 URL = "http://chat.invalid/v1/chat/completions"
 SANUTO = {"error": {"code": 400, "type": "exceed_context_size_error",
@@ -149,7 +151,7 @@ def test_the_servers_count_shrinks_the_prompt_at_its_own_rate():
 
 
 def test_a_budget_reaches_the_older_language_reader():
-    from app import historical
+    from app.ask import historical
     result = _result(10)
     _, reads = historical.prepare(result, "q", budget=1800)
     assert all(r.n == 1 for r in reads)
@@ -197,7 +199,7 @@ def test_a_stream_still_over_after_its_tries_says_why(monkeypatch, quiet):
 
 
 def test_the_relay_passes_the_count_to_the_page():
-    from app import web
+    from app.surfaces import web
     src = inspect.getsource(web._relay_answer)
     assert 'kind == "read"' in src and 'job.emit("read", count=value)' in src
 

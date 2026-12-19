@@ -46,7 +46,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app import fetch_identity
+from app.store import fetch_identity
 
 from app.plugins.git import tree
 

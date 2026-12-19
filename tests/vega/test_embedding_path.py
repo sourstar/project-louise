@@ -36,8 +36,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, embeddings, run_check, worker
-from app import layers as layers_mod
+from app.engines import collections as collections_mod, embeddings, run_check
+from app.store import config, db
+from app.node import worker
+from app.format import layers as layers_mod
 from app.hold import calibrate, collection as col, embedder as emb, runs as hold_runs
 from app.hold.codex import Chunker, Layer, canonical_json, digest
 from app.vega.store import RunStore
@@ -571,7 +573,7 @@ def test_a_partly_reused_document_reads_the_receipt_of_what_it_embedded(
 
 
 def test_a_query_needs_a_receipt_too(node, localai, vega):
-    from app import retrieval
+    from app.ask import retrieval
     root, collection, codex = node
     con = db.connect(collection)
     assert backend_gate.embed_allowed(con, collection) is True

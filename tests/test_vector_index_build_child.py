@@ -1,4 +1,4 @@
-"""A vector index built in a single-use child (app/lance_child.py
+"""A vector index built in a single-use child (app/store/lance_child.py
 `create_index`; München, 2026-12-01: gutenberg's retrain in the worker left
 its cgroup at a 19.8 GB peak of a 24 GiB cap, the file cache and the build's
 own memory not to be told apart). The child names the build's own peak, and
@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from app import config, lance_child, vector_index
+from app.store import config, lance_child, vector_index
 from tests.test_vector_index import _fill, collection  # noqa: F401 — the fixture
 
 
@@ -34,7 +34,7 @@ def _killed(*a, **kw):
 
 
 def test_a_build_killed_for_memory_is_marked_and_the_worker_does_not_try_again(collection, monkeypatch):  # noqa: F811
-    from app import worker
+    from app.node import worker
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 4)
     monkeypatch.setattr(config, "VECTOR_INDEX_TYPE", "ivf_flat")

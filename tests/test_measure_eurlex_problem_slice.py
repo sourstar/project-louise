@@ -3,7 +3,8 @@ slice and the rest, from the manifest and the units check (read only)."""
 from __future__ import annotations
 
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.hold import identity
 from tools.measure import eurlex_problem_slice as ps
 

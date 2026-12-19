@@ -178,14 +178,14 @@ def follow_hides(root: Path, name: str, collection_id: str, log=None, *,
     """THE USERS TAB'S HIDES, for a collection created under the interim name
     of a re-creation while its predecessor is held (2026-12-19): every
     reader's hide list naming the predecessor's id names this one BESIDE it
-    (app/collection_refs.py `follow`; 07 §7.4 hides by collection id) — called before the
+    (app/store/collection_refs.py `follow`; 07 §7.4 hides by collection id) — called before the
     interim's own file is written, at the one step where both exist. The
     swap then leaves this id alone in the lists (`hides_after_swap`). The
     predecessor's id is its collection file's `codex` line — a file's key into
     a file — or `predecessor_id`, the run's own record of one forgotten since.
     A users file that does not read REFUSES the create (`CodexError`):
     whether a reader's hides name the predecessor is not known."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     pred = predecessor_id or _predecessor_file(root, name).get("codex")
     if not isinstance(pred, str) or not pred or pred == collection_id:
         return []
@@ -203,12 +203,12 @@ def follow_hides(root: Path, name: str, collection_id: str, log=None, *,
 
 def hides_after_swap(predecessor_id: str | None, collection_id: str, log=None) -> list[str]:
     """After the swap the predecessor is forgotten: the lists that named both
-    ids name the re-created collection's alone (app/collection_refs.py
+    ids name the re-created collection's alone (app/store/collection_refs.py
     `follow`, in place).
     Repeatable; a users file that does not read is said and left — the
     re-created collection is hidden already (`follow_hides`), and a stale id
     hides nothing."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     if not predecessor_id or predecessor_id == collection_id:
         return []
     try:
@@ -402,7 +402,7 @@ def share_origin(root: Path, pred_name: str, name: str) -> str:
     inside the predecessor is read WHERE IT LIES too: `name`'s `origin` is a
     symbolic link to it (it was hard-linked file by file, so that the
     predecessor's forget freed none of it; never a hard link now: operator,
-    2026-11-27, app/file_copy.py), and the predecessor's forget HANDS the
+    2026-11-27, app/format/file_copy.py), and the predecessor's forget HANDS the
     directory over to the collection whose link reads it instead of removing
     it (hold/forget.py `origin_heirs`). A target already holding a directory
     of files there (an earlier carry's) is left as it is."""
@@ -470,7 +470,7 @@ def sample(codex: Codex, snapshot, shard_tree: Path, *, n: int, seed: bytes,
     one chunk was checked and the worst reaches the space's tolerance: a
     carry vouches for every vector it takes, so a quorum is not enough."""
     import numpy as np
-    from app import parallel
+    from app.engines import parallel
     from . import codex as cx, vectors_check
     tol = float(codex.space.tolerance)
     names = {f"{s.slice}/{s.n:05d}": s for s in snapshot.shards}
@@ -563,7 +563,7 @@ def tree_digest(path: Path, *, threads: int | None = None, exclude: Sequence[str
 
     `exclude`: relative paths left out on purpose — a file the carry itself
     takes out of its copy (`prove_copy`), named, never a pattern."""
-    from app import parallel
+    from app.engines import parallel
     path = Path(path)
     skip = {str(x) for x in exclude}
     if not path.exists():
@@ -636,8 +636,8 @@ def sample_seed(request_digest: str, runs) -> bytes:
 
 def _tree(root: Path, name: str, rel: str) -> Path:
     """One of `COPIED` of a collection: its vector table at the one path
-    every reader opens (app/vector_place.py `table_dir`), the rest beside it."""
-    from app import vector_place
+    every reader opens (app/store/vector_place.py `table_dir`), the rest beside it."""
+    from app.store import vector_place
     return vector_place.table_dir(root, name) if rel == "lance" else Path(root) / name / rel
 
 
@@ -652,7 +652,7 @@ def to_copy(root: Path, pred_name: str, name: str, *, index_by_path: bool = Fals
     sister copies no vector table (`SISTER_PARTS`), a re-cut one no text
     index either (`RECUT_SISTER_PARTS`); gutenberg-nemo's dry run counted
     gutenberg's 54-GB index and 19-GiB table it never copies (2026-11-27)."""
-    from app import text_index
+    from app.hold import text_index
     out: dict[str, int] = {}
     for rel in parts:
         if rel == SHARD_PARTS:
@@ -691,7 +691,7 @@ def _lands(root: Path, name: str, rel: str) -> Path:
     table where its bytes live — the build area for a re-created collection
     placed there (`vector_place.place_new`), and, before it is made (the dry
     run), where `new` will place it."""
-    from app import vector_place
+    from app.store import vector_place
     for kind, sub, env in ((SHARD_PARTS, "shard", "SHARDS_ROOT"), (BUNDLES, BUNDLES, "BUNDLES_ROOT")):
         if rel == kind:
             # its own filesystem (a link to `<ROOT>/<name>`, the bulk
@@ -759,7 +759,7 @@ def vectorless_write_free(root: Path, name: str) -> bool:
     carry asks before its sample): no row in `name`'s vector table and no
     document marked embedded, its manifest read so that not a file changes.
     False wherever either cannot be read: not proven vector-free."""
-    from app import spaces
+    from app.engines import spaces
     manifest = Path(root) / name / "state" / "manifest.sqlite"
     if not manifest.is_file() or spaces.known_lance_rows(_tree(root, name, "lance")) != 0:
         return False
@@ -797,9 +797,9 @@ def counts(root: Path, name: str, *, write_free: bool = False) -> dict[str, int 
     """The documents a collection's manifest holds and the rows its vector
     table holds (None where it cannot be read). `write_free` (the dry run):
     the manifest read so that not a file changes."""
-    from app import spaces
+    from app.engines import spaces
     from .carry import _documents
-    from app import vector_place
+    from app.store import vector_place
     base = Path(root) / name
     manifest = base / "state" / "manifest.sqlite"
     return {"documents": _documents_write_free(manifest) if write_free else _documents(manifest),
@@ -840,7 +840,7 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
             # gutenberg-nemo, 2026-12-17: the predecessor's `index/` held a
             # catalogue and no group, its copy was proven identical, and the
             # copy searched nothing for two days
-            from app import text_index
+            from app.hold import text_index
             a = text_index.index_digest(root, pred_name, exclude=skip)
             b = text_index.index_digest(root, name, exclude=skip)
         else:
@@ -857,10 +857,10 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
 
 def _read_apart(a_dir: Path, b_dir: Path) -> bool:
     """Whether the two collections read their language groups in different
-    places while one of them reads a sister's (app/text_index.py `base`).
+    places while one of them reads a sister's (app/hold/text_index.py `base`).
     Both reading the SAME sister's are the same files, and each reading its
     own is what the two folders' digests compare."""
-    from app import text_index
+    from app.hold import text_index
     a_at, b_at = text_index.base(a_dir), text_index.base(b_dir)
     return a_at != b_at and (a_at != a_dir or b_at != b_dir)
 
@@ -942,7 +942,7 @@ def forget_plan(root: Path, name: str) -> dict[str, Any]:
     """What `hold collection forget <name>` would remove (its own dry run,
     app/hold/forget.py) and its size: every inode counted once, and FREED
     only where every name it has is among what goes — a part an earlier
-    carry hard-linked (before 2026-11-27; never since: app/file_copy.py)
+    carry hard-linked (before 2026-11-27; never since: app/format/file_copy.py)
     stays on disk — and never what its forget hands over to the collection
     that reads it: its origin directory (`forget.handed_inodes`)."""
     from .forget import CorpusInside, forget, handed_inodes

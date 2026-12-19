@@ -41,8 +41,10 @@ from pathlib import Path
 
 import tantivy
 
-from app import collections as collections_mod
-from app import db, embeddings, fts, language_plan, llm, retrieval
+from app.engines import collections as collections_mod
+from app.store import db, fts
+from app.engines import embeddings, llm
+from app.ask import language_plan, retrieval
 from app.ask import works
 
 VIEW = Path(os.environ.get("FTS_VIEW", "/fts"))
@@ -52,7 +54,7 @@ _view_idx: dict = {}
 
 
 def _view_index(group: str, collection=None) -> "tantivy.Index":
-    real = fts.base_of(collection) / group      # a shared index too (app/text_index.py)
+    real = fts.base_of(collection) / group      # a shared index too (app/hold/text_index.py)
     meta = real / "meta.json"
     stamp = meta.stat().st_mtime_ns
     key = (str(real), group)

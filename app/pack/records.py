@@ -55,8 +55,9 @@ from typing import Iterable, Iterator, Sequence
 
 import pyarrow as pa
 
-from app import backend, single_flight
-from app.backend import read_cache
+from app.engines import backend
+from app.format import single_flight
+from app.engines.backend import read_cache
 
 FRAME_RECORDS = 1000
 ZSTD_LEVEL = 9
@@ -578,7 +579,7 @@ def read_frame_at(path: Path, offset: int, csize: int, rsize: int, n: int, k: in
         f.seek(offset)
         comp = f.read(csize)
     # DECODED STRAIGHT INTO ONE `bytes` (`asbytes=True`), under the process's
-    # decode gate (app/backend.py `DECODE_GATE`). Through an Arrow Buffer then
+    # decode gate (app/engines/backend.py `DECODE_GATE`). Through an Arrow Buffer then
     # `bytes()` it was held twice, once in Arrow's own pool (mimalloc, which
     # keeps what it frees): 37 frames of ~173 MB decoded at once put 6.4 GB
     # there, and the worker was killed at 20.5 GB (2026-12-07, 00:26:42Z).
@@ -705,7 +706,7 @@ def iter_keys(path: Path) -> Iterator[dict]:
 
 _lock = threading.Lock()
 _indexes: OrderedDict = OrderedDict()      # path -> ShardIndex
-#: (path, k) -> list[bytes], in the process's one read budget (app/backend.py
+#: (path, k) -> list[bytes], in the process's one read budget (app/engines/backend.py
 #: `READ_CACHE`); it held 16 frames, then 64 MiB of its own
 _frames = read_cache("records frames")
 _MAX_INDEXES = 64
@@ -721,7 +722,7 @@ def cached_index(path: Path) -> ShardIndex:
         if hit is not None and hit.mtime_ns == mtime:
             _indexes.move_to_end(key)
             return hit
-    # ONE DECODE PER INDEX AT A TIME (app/single_flight.py): a part's index is
+    # ONE DECODE PER INDEX AT A TIME (app/format/single_flight.py): a part's index is
     # its every record's uid, decoded from JSON, and the embed stream's
     # threads miss it together as they miss its frames (2026-12-07)
     return _index_flights.do((key, mtime), lambda: _load_index(path, key, mtime))
@@ -752,7 +753,7 @@ def cached_frame(path: Path | str, k: int) -> list[bytes]:
         p = Path(path)
         lines = read_frame(p, cached_index(p), k)
         return lines, sum(len(x) for x in lines)
-    # ONE DECODE PER FRAME AT A TIME (app/backend.py `get_or_load`): the
+    # ONE DECODE PER FRAME AT A TIME (app/engines/backend.py `get_or_load`): the
     # embed stream's threads read neighbouring records, so they miss the
     # same frame together
     return _frames.get_or_load((str(path), k), load)

@@ -22,7 +22,7 @@ stays a note protects nobody who has not read the note.
 | attested | yes (09 §9.8) | never |
 | who runs them | any peer that holds the copy | the builder: they need the manifest |
 | command | `louise hold check <collection>` | `louise hold check <collection> --build` |
-| code | `app/hold/check.py` | `app/build_check.py` |
+| code | `app/hold/check.py` | `app/hold/build_check.py` |
 
 They are kept apart on purpose. A build check in the Codex's plan would be a
 wire change, and a peer that received a copy has no manifest to run it on.
@@ -64,7 +64,7 @@ not enough. A second scan run by a check must not reach any of these:
 |---|---|---|
 | the manifest (rows, the scope, the events) | `manifest_path` | a copy, by SQLite's backup, in a directory of its own |
 | the plugin's SCAN CURSOR | files in `manifest_path.parent` (`DiscoverState.state_dir`) | copied WITH the manifest: a copy without them scans cold (hours on pubmed) and proves nothing about the cursor, which is half the lesson (C1, C4, C5) |
-| the indexes, through the withdrawer | `fts_dir`, `lance_dir` (`discovery.withdrawer` → `app/unindexable.py`) | a view of the collection whose withdrawer does nothing: a scan that WOULD withdraw is the failure the check reports, never an index it edits |
+| the indexes, through the withdrawer | `fts_dir`, `lance_dir` (`discovery.withdrawer` → `app/engines/unindexable.py`) | a view of the collection whose withdrawer does nothing: a scan that WOULD withdraw is the failure the check reports, never an index it edits |
 | the update marker | `hold/update.note_scan` | not told: a check is not the scan an update by cadence waits for |
 | derived data under `LOUISE_CACHE_DIR` | the plugin's packs, keyed on the origin's physical identity | left: re-creatable and identical by construction; said in the verdict if the scan wrote any |
 | free space | the copy is as large as the manifest (pubmed: 51.5 GB) | refused as INCONCLUSIVE under twice the manifest's size free, with the number |

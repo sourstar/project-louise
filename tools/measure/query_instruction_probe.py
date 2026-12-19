@@ -14,7 +14,7 @@ it out for normattiva's corpus embedding after 88 queries, and every probe
 query then cost a reload on both sides (stopped there).
 """
 import dataclasses, json, sys, time
-from app import collections as cm, embeddings
+from app.engines import collections as cm, embeddings
 col = cm.by_name("gutenberg")
 orig = cm.recipe_for
 FORMS = {

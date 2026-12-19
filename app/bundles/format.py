@@ -470,7 +470,7 @@ def sort_rows(rows: list[tuple[str, int, np.ndarray]]) -> list[tuple[str, int, n
 
 
 def uid_of(chunk_id: str) -> str:
-    """chunk_id is '{uid}:{seq}:{CHUNK_VERSION}' (app/chunking.py), and uid is
+    """chunk_id is '{uid}:{seq}:{CHUNK_VERSION}' (app/format/chunking.py), and uid is
     itself '{source}:{native_id}' — so exactly two fields split off the right."""
     parts = chunk_id.rsplit(":", 2)
     if len(parts) != 3 or not parts[0]:

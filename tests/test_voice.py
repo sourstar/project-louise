@@ -1,4 +1,4 @@
-"""The node's voice (app/voice.py; operator, 2026-11-07): the speech models
+"""The node's voice (app/ask/voice.py; operator, 2026-11-07): the speech models
 are the node's, in platform.toml's `[speech]`, resolved by one function and
 written by `louise node speech set`; a model unset is a voice the Ask page
 does not offer — no button, nothing asked — and the reason is the
@@ -11,8 +11,11 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, gpu_models, louise, platform_config, speech, voice
-from app.platform_config import SpeechConfig
+from app.surfaces import api, louise
+from app.engines import gpu_models
+from app.store import platform_config
+from app.ask import speech, voice
+from app.store.platform_config import SpeechConfig
 
 OTHER = """# the node
 [node]
@@ -98,7 +101,7 @@ def test_a_voice_not_set_is_not_offered_and_the_operator_is_told_how(cfgdir):
 
 
 def test_the_page_asks_the_node_what_it_offers(cfgdir, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     (cfgdir / "platform.toml").write_text('[speech]\ntts_model = "omnivoice-cpp"\n', encoding="utf-8")
     r = TestClient(api.app).get("/ask/voice", headers={"X-Admin-Token": "sekrit"})
@@ -184,7 +187,7 @@ def test_rewrite_puts_the_table_where_it_stood():
 
 
 def test_the_route_of_the_command_tree_answers_show(cfgdir, monkeypatch, no_server):
-    from app import api_commands
+    from app.surfaces import api_commands
     path, _ = api_commands.resolve(["node", "speech", "show"])
     assert path == ("node", "speech", "show")
     path, _ = api_commands.resolve(["node", "speech", "set"])
@@ -225,7 +228,7 @@ def test_a_speech_request_naming_no_model_or_voice_gets_the_nodes(cfgdir, monkey
 def page(config_dir, table: str, admin: bool = True) -> str:
     """The Ask page as an admin sees it (a recorded voice is an admin's,
     2026-11-16), or as a guest."""
-    from app import config
+    from app.store import config
     (config_dir / "platform.toml").write_text(table, encoding="utf-8")
     was = config.ADMIN_TOKEN
     config.ADMIN_TOKEN = "sekrit"
@@ -288,7 +291,7 @@ def test_the_reader_chooses_among_the_nodes_recorded_voices(two_voices):
     got = voice.voices()
     assert [v["name"] for v in got["voices"]] == ["Voice A", "Voice B"], "in the order they were recorded"
     assert got["default"] == VOICE_A, "none chosen: the node's own"
-    from app import config
+    from app.store import config
     config.ADMIN_TOKEN, was = "sekrit", config.ADMIN_TOKEN
     try:
         assert TestClient(api.app).get("/ask/voices", headers={"X-Admin-Token": "sekrit"}).json() == got
@@ -321,7 +324,8 @@ def test_the_voice_choice_is_on_the_page_only_where_the_answer_is_read(isolated_
 #      2026-11-16: a recorded voice is an admin's, so an ADMIN account)
 
 def test_an_account_keeps_its_voice_and_every_client_of_it_hears_it(two_voices, monkeypatch):
-    from app import config, users
+    from app.store import config
+    from app.ask import users
     calls = two_voices
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     _, token = users.add("ada", role="admin")
@@ -342,7 +346,8 @@ def test_an_account_keeps_its_voice_and_every_client_of_it_hears_it(two_voices, 
 
 
 def test_no_account_no_voice_kept_by_the_node_and_one_since_removed_is_the_nodes(two_voices, monkeypatch):
-    from app import config, users
+    from app.store import config
+    from app.ask import users
     calls = two_voices
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     c = TestClient(api.app)
@@ -361,7 +366,7 @@ def test_no_account_no_voice_kept_by_the_node_and_one_since_removed_is_the_nodes
 # ---- the microphone's report (operator, 2026-11-11: "when the phone is connected to the car the mic of louise does not work")
 
 def test_a_recordings_report_is_one_line_in_the_nodes_log(isolated_config, monkeypatch):
-    from app import model_pins
+    from app.engines import model_pins
     lines = []
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: lines.append((level, text)))
     c = TestClient(api.app)
@@ -388,7 +393,7 @@ def test_every_field_the_page_reports_is_one_the_node_keeps():
     """The node keeps the known keys only; a field the page adds and the node
     drops is a report that silently says less than it was built to."""
     from pathlib import Path
-    from app import web
+    from app.surfaces import web
     js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
     block = js[js.index("function micInfo(r)"):js.index("function report(")]
     sent = set(re.findall(r"(\w+):", block.split("return {", 1)[1]))
@@ -411,7 +416,7 @@ READING = {"first_word": 2400, "last_word": 9100, "started": [2450], "taps": [],
 def test_a_readings_pieces_say_their_budget_steps_and_boundary(isolated_config, monkeypatch):
     """Operator, 2026-11-26: the first piece within a second at 16 steps, the
     steps rising by 4, each cut at a boundary: the line says each."""
-    from app import model_pins
+    from app.engines import model_pins
     lines = []
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: lines.append((level, text)))
     body = json.loads(json.dumps(READING))
@@ -427,7 +432,7 @@ def test_a_readings_pieces_say_their_budget_steps_and_boundary(isolated_config, 
 
 
 def test_a_readings_times_are_one_line_saying_where_the_wait_went(isolated_config, monkeypatch):
-    from app import model_pins
+    from app.engines import model_pins
     lines = []
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: lines.append((level, text)))
     c = TestClient(api.app)
@@ -448,7 +453,7 @@ def test_a_readings_times_are_one_line_saying_where_the_wait_went(isolated_confi
 
 
 def test_a_reading_that_played_nothing_says_so(isolated_config, monkeypatch):
-    from app import model_pins
+    from app.engines import model_pins
     lines = []
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: lines.append((level, text)))
     c = TestClient(api.app)
@@ -471,7 +476,7 @@ def test_a_reading_that_played_nothing_says_so(isolated_config, monkeypatch):
 
 def test_the_page_sends_a_readings_times_once_when_it_ends():
     from pathlib import Path
-    from app import web
+    from app.surfaces import web
     js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
     block = js[js.index("function reportReading(r)"):js.index("function stopReading()")]
     assert "r.reported" in block and "'/ask/voice/timeline'" in block and "keepalive: true" in block
@@ -486,7 +491,7 @@ def test_the_page_sends_a_readings_times_once_when_it_ends():
 def test_the_line_says_where_the_node_spent_a_sentences_wait(isolated_config, monkeypatch):
     # the Bug session, 2026-11-25: "the delay before the first sound is much more than 3 s … make sure the
     # line also gives the node's side: when the request arrived versus when synthesis started"
-    from app import web
+    from app.surfaces import web
     def first(**t):
         row = {"chars": 62, "cut": 3100, "sent": 3110, "got": 14_110, "synth": 2500, "audio": 4100, "turn": 0,
                "node": 2540, "play": 14_150, "end": 18_250, **t}
@@ -500,7 +505,7 @@ def test_the_line_says_where_the_node_spent_a_sentences_wait(isolated_config, mo
 
 
 def test_the_speech_route_says_how_long_the_node_had_the_request(isolated_config, monkeypatch):
-    from app import speech
+    from app.ask import speech
     monkeypatch.setattr(speech, "synthesize_timed",
                         lambda body, **kw: (200, b"RIFF", "audio/wav", [("turn", 0.0), ("synth", 12.0)]))
     r = TestClient(api.app).post("/v1/audio/speech", json={"input": "Dante."})
@@ -514,7 +519,7 @@ def test_the_speech_route_says_how_long_the_node_had_the_request(isolated_config
 
 def test_the_microphone_turns_red_at_its_first_sound_not_when_it_is_opened():
     from pathlib import Path
-    from app import web
+    from app.surfaces import web
     js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
     start = js[js.index("async function start()"):js.index("function wake(r, how)")]
     assert "micState('rec'" not in start, "opening the microphone no longer shows it recording"
@@ -538,7 +543,8 @@ def test_the_microphone_turns_red_at_its_first_sound_not_when_it_is_opened():
 
 
 def test_the_recordings_report_carries_how_long_the_microphone_took_to_give_sound(isolated_config, monkeypatch):
-    from app import model_pins, web
+    from app.engines import model_pins
+    from app.surfaces import web
     lines = []
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: lines.append((level, text)))
     c = TestClient(api.app)
@@ -555,7 +561,8 @@ def test_every_reader_with_an_account_keeps_the_phrases_choice(isolated_config, 
     operator: "it goes also in the regular user's settings"): on by default
     (None), off kept with the account for an admin and a user alike; no
     account, the browser keeps it (409)."""
-    from app import config, users
+    from app.store import config
+    from app.ask import users
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     c = TestClient(api.app)
     for role in ("user", "admin"):

@@ -1,5 +1,5 @@
 """THE TWO DOORS a thread of the node that is not one of a collection's own
-writes into it through (app/at_work.py, 2026-12-19): `unit`, for what the
+writes into it through (app/store/at_work.py, 2026-12-19): `unit`, for what the
 node does to the collections it runs, and `writing`, for a piece of work
 asked of one collection whether the node runs it or not. Before them such a
 thread asked at most "paused?" once a cycle, and the retirement — a pause, a
@@ -11,7 +11,8 @@ import time
 
 import pytest
 
-from app import at_work, worker
+from app.store import at_work
+from app.node import worker
 from app.hold import lock as lock_mod
 
 
@@ -138,7 +139,7 @@ def test_a_forget_run_here_keeps_the_lock_until_its_folder_is_gone(node, monkeyp
 
 
 def test_the_job_s_forget_lets_go_whatever_its_end(monkeypatch):
-    from app import jobs
+    from app.node import jobs
     from app.hold import forget as forget_mod
     said: list[str] = []
     monkeypatch.setattr(worker, "retire_collection", lambda n, **k: said.append(f"retire {n} {k}"))
@@ -203,11 +204,11 @@ def test_work_into_a_collection_that_left_makes_nothing(node, tmp_path):
     assert list(tmp_path.iterdir()) == [] and at_work.at("gone") == []
 
 
-# ---- the jobs of the worker's job thread (app/jobs.py `_door`) ---------------
+# ---- the jobs of the worker's job thread (app/node/jobs.py `_door`) ---------------
 
 @pytest.fixture
 def held_root(tmp_path, monkeypatch):
-    from app import node_create
+    from app.node import node_create
     root = tmp_path / "collections"
     (root / "d").mkdir(parents=True)
     monkeypatch.setattr(node_create, "_default_root", lambda: root)
@@ -217,7 +218,7 @@ def held_root(tmp_path, monkeypatch):
 def test_a_deposit_job_writes_under_the_node_s_lock_or_its_own(node, held_root, monkeypatch):
     """The commands these jobs are the Library's form of take the write lock
     (07 §7.7); the jobs took none and wrote beside a command that held it."""
-    from app import jobs
+    from app.node import jobs
     from app.hold import deposit
     state = lock_mod.state_dir(held_root, "d")
     seen = []
@@ -239,7 +240,7 @@ def test_a_deposit_job_writes_under_the_node_s_lock_or_its_own(node, held_root, 
 
 
 def test_an_annotations_update_job_takes_the_collection_s_lock_as_the_command_does(node, held_root, monkeypatch):
-    from app import jobs
+    from app.node import jobs
     from app.hold import annotations as ann
     from app.hold import collection as col
     state = lock_mod.state_dir(held_root, "d")
@@ -262,7 +263,8 @@ def test_an_annotations_update_job_takes_the_collection_s_lock_as_the_command_do
 def test_an_export_job_is_registered_before_it_asks_for_the_collection(node, monkeypatch):
     """A reader, as the command: no lock. Registered, so a pause or a forget
     waits for it within its bound; the collection asked for after."""
-    from app import collections as collections_mod, jobs
+    from app.engines import collections as collections_mod
+    from app.node import jobs
     asked = []
     monkeypatch.setattr(collections_mod, "by_name", lambda n: asked.append(at_work.at(n)) or None)
     monkeypatch.setattr(collections_mod, "locked_by_name", lambda n: None)

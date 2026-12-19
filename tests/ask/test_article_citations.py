@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, refs, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app import refs
+from app.node import worker
 from app.ask import articles
 from app.plugins.base import RefSyncState
 from app.refs import eurlex as eref, legi as lref, neuris as nref, normattiva as itref, store as refs_store
@@ -276,7 +279,7 @@ def test_the_next_language_is_tried_when_the_query_s_does_not_yield_the_article(
 @pytest.mark.parametrize("federated", [False, True])
 def test_the_search_passes_the_plan_s_query_language_to_the_pin(tmp_path, isolated_config,
                                                                  monkeypatch, federated):
-    from app import retrieval
+    from app.ask import retrieval
     c, con = _collection(tmp_path, "eurlex", _eu_three_languages(tmp_path / "eurlex"))
     seen = []
     real = articles.pin

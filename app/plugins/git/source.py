@@ -46,8 +46,8 @@ import threading
 import unicodedata
 from pathlib import Path
 
-from app import chunking
-from app.backend import OriginForm, Template
+from app.format import chunking
+from app.engines.backend import OriginForm, Template
 from app.plugins.deposit.source import fixed_layer, sections_of_text
 
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue,

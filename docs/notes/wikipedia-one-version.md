@@ -25,7 +25,7 @@ the reader's language. Both legs are covered by construction: the collapse runs 
 ## Data
 
 The worker's smart-embedding pass already reads `(rowid, native_id, tokens)` and every language's item ids. It also
-writes a derived map under `LOUISE_CACHE_DIR` (`app/derived.py`, invariant 6): document → item, item → the version
+writes a derived map under `LOUISE_CACHE_DIR` (`app/store/derived.py`, invariant 6): document → item, item → the version
 shown. The web memory-maps it, so the ~1 GB the pass holds never enters the web process. It is rebuilt when the
 pass's signature changes (the choice, the manifest's last row, the page_props run).
 
@@ -35,7 +35,7 @@ When only, say, the Italian version matched the question and the English one is 
 passage is found by a text search inside that one article (the `keys` filter, `book_ids`) with the plan's variant
 for its language — else its first passage; the version that matched stays listed with its rank (`editions`). The
 article keeps its best rank's place and scores (the merge across collections reads them). The hit says which it
-is (`version_shown`). Built: `app/wiki_versions.py`, the worker's scan (`_build_wiki_versions`), the collapse in
+is (`version_shown`). Built: `app/hold/wiki_versions.py`, the worker's scan (`_build_wiki_versions`), the collapse in
 `retrieval._one_hit_per_work`; tests `tests/test_wiki_versions.py`. Rejected, the operator's own first idea (hide the
 other versions): an article matched only through a hidden version would disappear.
 
@@ -49,7 +49,7 @@ operator kept it because it speeds the search and asked for "cache" in the name:
 pre-search"): a peer applies it only if it holds it, a reader can untick it
 on the Ask page, and every version stays listed under the article (05 §5.3, invariant 4).
 
-- **The claims** (`app/wiki_versions.py claims`, written by `tools/annotations_from_wikipedia.py`): a star per
+- **The claims** (`app/hold/wiki_versions.py claims`, written by `tools/annotations_from_wikipedia.py`): a star per
   article, every other version against the version shown, evidence the Wikidata item and both lengths. `--count`
   says how many claims the annotations collection would hold.
 - **Open before the build of the collection:** the claim index is held in memory at search time

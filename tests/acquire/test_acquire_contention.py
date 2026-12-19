@@ -8,7 +8,9 @@ nothing was inconsistent: the claim was never taken.
 """
 import sqlite3
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 from app.acquire.specs import GUTENBERG_SPEC
 
 

@@ -20,8 +20,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, discovery, worker
-from app.api import app
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
+from app.node import worker
+from app.surfaces.api import app
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 

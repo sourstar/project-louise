@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed
 from tests.hold.test_template import recipe
@@ -100,7 +100,7 @@ def test_check_prints_the_whole_set_per_role(tmp_path, monkeypatch, capsys):
     reads all 512 cosines per role; the per-role check printed only the
     quorum's (Perugia found the line missing on gutenberg)."""
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     from app.hold import collection as col, runs as hold_runs
     root = _collection(tmp_path)
     codex = col.read(root, "gutenberg")
@@ -129,7 +129,7 @@ def test_check_gates_a_candidate_model_before_the_live_yaml_moves(tmp_path, monk
     vector leg, for a run that failed (cosine 0.12 to the reference)."""
     from dataclasses import dataclass
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     from app.hold import collection as col, runs as hold_runs
 
     @dataclass(frozen=True)

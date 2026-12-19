@@ -2,12 +2,14 @@
 nothing had recorded how it ended). `llm.chat_stream` returns a StreamEnd —
 the endpoint's finish_reason, whether its end marker came, an error it
 carried — and the answer prompt carries Qwen3's no-think switch, measured on
-the node that day (app/retrieval.py THINK_OFF)."""
+the node that day (app/ask/retrieval.py THINK_OFF)."""
 import json
 
 import httpx
 
-from app import config, llm, retrieval
+from app.store import config
+from app.engines import llm
+from app.ask import retrieval
 
 
 def _stream_client(monkeypatch, body: bytes, status: int = 200) -> None:
@@ -266,7 +268,7 @@ def _answers(monkeypatch, *responses) -> list[httpx.Request]:
 def _room(monkeypatch, fits: bool = True) -> list[tuple]:
     from types import SimpleNamespace
 
-    from app import model_evict
+    from app.engines import model_evict
     made: list[tuple] = []
 
     def room_for_refused(url, model, *, protect=()):

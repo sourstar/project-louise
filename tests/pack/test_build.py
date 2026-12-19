@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.pack import build as pack_build, manifest as manifest_mod, records, slicing
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -16,7 +17,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 def _collection(tmp_path, name, plugin, corpus_dir, **kw):
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     d = tmp_path / name
     c = collections_mod.Collection(
         name=name, plugin=plugin, profile=None, embed_mode_default=None,
@@ -158,7 +159,7 @@ def test_build_is_resumable_and_idempotent(isolated_config, tmp_path, corpus_dir
 
 
 def test_manifest_is_signed_with_the_node_key_and_verifies(isolated_config, tmp_path, corpus_dir, monkeypatch):
-    from app import config
+    from app.store import config
     from app.bundles import keys as node_keys
     key_path = tmp_path / "node.key"
     key_path.write_bytes(node_keys.generate_seed())
@@ -221,7 +222,8 @@ def test_the_plan_is_walked_in_rowid_windows_by_the_children(isolated_config, tm
     windows the parse pool's children read and slice, committed in rowid
     order: the plan is the serial one, a stop between windows resumes."""
     import threading
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     c = _discovered(tmp_path, "pubmed", "pubmed", FIXTURES / "pubmed-mini")
     serial = _planned(c, tmp_path / "serial")
     assert serial[0] and serial[2] == "1"
@@ -365,7 +367,7 @@ def test_chunks_root_reproduces_from_the_records_and_the_layers(
     """The `chunks` check recomputes chunks from the records and compares
     (03 §3.2). If the build's incremental root and a fresh re-chunk
     disagree, the check can never pass."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     from app.hold import records as hold_records
     from app.pack import records as pack_records
 

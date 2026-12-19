@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import speaker, speaker_enrol, speaker_texts, web
-from app.api import app
+from app.ask import speaker, speaker_enrol, speaker_texts
+from app.surfaces import web
+from app.surfaces.api import app
 from tests import browser_support
 
 LANGS = [code for code, *_ in web.RESULT_LANGUAGES]

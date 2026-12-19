@@ -12,7 +12,10 @@ import io
 
 import pytest
 
-from app import collections as collections_mod, louise, shelf_mover, worker
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.hold import shelf_mover
+from app.node import worker
 from app.hold import deposit, lock as lock_mod
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
 

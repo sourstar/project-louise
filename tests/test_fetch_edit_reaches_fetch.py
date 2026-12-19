@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 from app.acquire import engine
 from app.acquire import fetch_settings as fs
 

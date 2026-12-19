@@ -110,7 +110,7 @@ leg alone: the word leg (tantivy, BM25, the language's stemmer) and the
 vector leg are fused by RRF (05 §5.1), then reranked. On German case law
 BM25 alone beats every dense model (GerDaLIRSmall nDCG@10 59.4 against at
 most 54.7, MTEB's results), so an encoder is chosen on what it ADDS to the
-word leg. `lexical` ranks the set with app/fts.py itself — a fresh index
+word leg. `lexical` ranks the set with app/store/fts.py itself — a fresh index
 built by `fts.index_books`, each question through `fts.search`, the
 analyzer, stemmer and query parsing Louise serves, not a BM25 library — and
 `score` then fuses each encoder's ranking with it through
@@ -532,7 +532,8 @@ def pool(out: Path, collection: str, query_files: list[Path], works_file: Path, 
     """A BEIR set over a pool of `collection`'s chunks, judged by work (the
     module docstring, "A SET FROM A HELD COLLECTION"). Read-only on the
     collection; writes corpus/queries/qrels.jsonl and SOURCE.json in `out`."""
-    from app import collections as collections_mod, embeddings, licensing, vector_parts
+    from app.engines import collections as collections_mod, embeddings, licensing
+    from app.store import vector_parts
     if (out / "SOURCE.json").exists():
         raise SystemExit(f"{out} already holds a set; one directory, one set "
                          f"(delete it to make another pool)")
@@ -646,7 +647,7 @@ def pool(out: Path, collection: str, query_files: list[Path], works_file: Path, 
 def stored_vectors(out: Path, collection: str) -> np.ndarray:
     """The vectors `collection` holds for the pool's chunks, in corpus order;
     every chunk must have one."""
-    from app import collections as collections_mod, embeddings
+    from app.engines import collections as collections_mod, embeddings
     c = next((x for x in collections_mod.load_all() if x.name == collection), None)
     if c is None:
         raise SystemExit(f"no collection {collection!r} is held here")
@@ -689,7 +690,7 @@ def api_for(model: str, api: str | None = None) -> str:
 
 def _recipe(url: str, model: str, dim: int | None, ctx: int, concurrency: int,
             api: str = "openai"):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.EmbedRecipe(url=url, api=api, model=model,
                                        dtype="f16", ctx=ctx, dim=dim,
                                        concurrency=concurrency)
@@ -699,10 +700,10 @@ def served_recipe(name: str):
     """A held collection's encoder exactly as its searches use it —
     `collections.recipe_for`, the worker's own resolution: url, model, api,
     ctx, dim and the space's query `instruction`, which the app prefixes to
-    every query it embeds (app/embeddings.py). Normattiva's is "query: ";
+    every query it embeds (app/engines/embeddings.py). Normattiva's is "query: ";
     measured bare, its row was not what the node serves (München,
     2026-10-29)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     for c in collections_mod.load_all():
         if c.name == name:
             return collections_mod.recipe_for(c)
@@ -737,7 +738,7 @@ def _embed_sharded(texts: list[str], where: Path, recipe, *,
         if shard.exists():
             continue
         batch = texts[s * SHARD:(s + 1) * SHARD]
-        from app import embeddings
+        from app.engines import embeddings
         vectors = embeddings.embed_calibration(recipe, batch, query=query)
         np.save(shard, np.asarray(vectors, dtype=np.float32))
         done = min((s + 1) * SHARD, len(texts))
@@ -760,7 +761,7 @@ def embed(out: Path, name: str, url: str, model: str, dim: int | None,
           query_prefix: str = "", limit: int | None = None, api: str | None = None,
           from_collection: str | None = None, stored: bool = False, check: int = 32,
           query_like: str | None = None, doc_prefix: str = "") -> int:
-    from app import config
+    from app.store import config
     if config.EMBED_BATCH != 1:
         raise SystemExit(
             f"EMBED_BATCH is {config.EMBED_BATCH}, not 1. llama.cpp's batched "
@@ -822,8 +823,8 @@ def embed(out: Path, name: str, url: str, model: str, dim: int | None,
     # shares these vectors and only the cheap side is re-embedded.
     # Each side LEASED while it embeds (2026-11-02): each beat, the worker
     # unloads every vega- model no held collection names unless a process
-    # leases it (app/encoder_use.py) — a candidate is named by none.
-    from app import encoder_use
+    # leases it (app/engines/encoder_use.py) — a candidate is named by none.
+    from app.engines import encoder_use
     holder = encoder_use.holder("encoder_bakeoff embed")
     checked = None
     with encoder_use.held(recipe, holder=holder):
@@ -832,7 +833,7 @@ def embed(out: Path, name: str, url: str, model: str, dim: int | None,
             n = min(check, len(corpus.texts))
             at = np.random.default_rng(0).choice(len(corpus.texts), size=n, replace=False) if n else []
             if n:
-                from app import embeddings
+                from app.engines import embeddings
                 fresh = np.asarray(embeddings.embed_calibration(
                     recipe, [corpus.texts[i] for i in at], query=False), dtype=np.float32)
                 worst, median = check_stored(doc[np.asarray(at)], fresh)
@@ -986,11 +987,12 @@ def _record_id(record: str) -> int:
 
 def lexical(out: Path, lang: str, max_chars: int, batch: int = 5000) -> int:
     """The word leg as Louise serves it, over this set: a fresh tantivy index
-    built by app/fts.py (the language group's analyzer and stemmer), each
+    built by app/store/fts.py (the language group's analyzer and stemmer), each
     question through `fts.search`. One chunk per document, the same
     truncated text the encoders read."""
     import shutil
-    from app import collections as collections_mod, fts
+    from app.engines import collections as collections_mod
+    from app.store import fts
     corpus, queries = load(out, max_chars)
     run = out / LEXICAL
     index_dir = run / "index"
@@ -1008,7 +1010,7 @@ def lexical(out: Path, lang: str, max_chars: int, batch: int = 5000) -> int:
     for k in range(0, len(entries), batch):
         fts.index_books(entries[k:k + batch], c)
     group = fts.group_for(lang)
-    from app import retrieval
+    from app.ask import retrieval
     rankings, empty = [], 0
     for text in queries.texts:
         hits = fts.search(group, text, limit=max(KS), collection=c)
@@ -1028,7 +1030,7 @@ def lexical(out: Path, lang: str, max_chars: int, batch: int = 5000) -> int:
 def fuse(text: list[int], vector: list[int], depth: int = max(KS)) -> list[int]:
     """The two legs' rankings fused as a search fuses them:
     `retrieval._merge_rrf` itself, at `depth`, its tie rule included."""
-    from app import retrieval
+    from app.ask import retrieval
     lists = [[{"chunk_id": _chunk_id(cid), "source": source, "lang": ""} for cid in ids]
              for ids, source in ((text, f"fts:{_RECORD}"), (vector, "dense"))]
     merged = retrieval._merge_rrf(lists, depth)
@@ -1069,7 +1071,7 @@ def _row_query_encoder(meta: dict):
     a collection's served recipe (its instruction prefixed by the app), or
     the row's url/model with its recorded prefix; the encoder leased."""
     def encode(texts: list[str]) -> list[list[float]]:
-        from app import embeddings, encoder_use
+        from app.engines import embeddings, encoder_use
         if meta.get("from_collection"):
             recipe, prefix = served_recipe(meta["from_collection"]), ""
         else:
@@ -1139,8 +1141,9 @@ def rerank(out: Path, max_chars: int, collection, recipe, heads, *, plans, typed
 
 def manifest_heads(collection: str):
     """`heads` for `rerank`: the collection's own `_attach_heads`, read-only."""
-    from app import collections as collections_mod
-    from app import db, retrieval
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.ask import retrieval
     c = next((x for x in collections_mod.load_all() if x.name == collection), None)
     if c is None:
         raise SystemExit(f"no collection {collection!r} is held here")
@@ -1167,7 +1170,7 @@ def manifest_heads(collection: str):
 
 def pe_reranker(collection: str):
     """`collection`'s own reranker (`reranker_for`), or a refusal that says so."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = next((x for x in collections_mod.load_all() if x.name == collection), None)
     if c is None:
         raise SystemExit(f"no collection {collection!r} is held here")

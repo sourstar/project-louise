@@ -92,7 +92,7 @@ def codex(root: Path, name: str = "wikipedia", *, first: str = FIRST, parser: in
 
 
 def spec_source():
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.PLUGIN_REGISTRY["wikipedia"]
 
 
@@ -101,7 +101,7 @@ def node_collection(data_dir: Path, config_dir: Path, name: str = "wikipedia", *
                     shard_records: int | None = None, archives=()):
     """The Codex under the node's root, acknowledged, and its collection
     file: one language held, its corpus `<root>/<name>/origin`."""
-    from app import louise
+    from app.surfaces import louise
     root = Path(data_dir) / "collections"
     cx = codex(root, name, first=first, parser=parser, shard_records=shard_records, archives=archives)
     assert louise.main(["hold", "collection", "ack", name, "--root", str(root), "--yes"]) == 0

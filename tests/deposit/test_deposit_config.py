@@ -1,7 +1,7 @@
 """tests/deposit/test_deposit_config.py — `[deposit]` in platform.toml (07 §7.8)."""
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.transfer import schedule
 
 

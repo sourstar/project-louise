@@ -31,8 +31,9 @@ import time
 import numpy as np
 import pytest
 
-from app import collections as collections_mod
-from app import config, embeddings, vector_index
+from app.engines import collections as collections_mod
+from app.store import config, vector_index
+from app.engines import embeddings
 
 
 DIM = 8

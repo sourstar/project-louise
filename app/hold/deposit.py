@@ -105,7 +105,7 @@ def held_file(root: Path, name: str) -> Path:
     """Where `collections/<name>.toml` is for a collection under `root` —
     the node's CONFIG_DIR for the node's own root, beside it otherwise.
     THE ONE PLACE this rule is written: `held_file._held_file` asks here."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     node_root = collections_mod.louise_root() / "collections"
     if Path(root).resolve() == node_root.resolve():
         return collections_mod.config_toml_path(name)
@@ -126,7 +126,7 @@ def files_naming(root: Path, ids) -> list[str]:
     pattern), so a file broken elsewhere still answers. The collection files'
     reader for app/collection_refs.toml: after a change of id none names the
     old one."""
-    from app import collection_file
+    from app.engines import collection_file
     root = Path(root)
     out: list[str] = []
     try:
@@ -172,7 +172,7 @@ def encoder_models(encoder_url: str, *, embed_model: str | None = None,
     server is asked for, and a file naming it can neither embed nor search.
     The encoder is symmetric (02 §2.9), so the query side defaults to the
     document side's model."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     embed = embed_model or collections_mod.model_named_by(encoder_url)
     if not embed:
         raise DepositError(
@@ -197,7 +197,7 @@ def space_source(root: Path, encoder_url: str | None,
     from . import collection as col
     if not encoder_url:
         return None
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     wanted = embed_model or collections_mod.model_named_by(encoder_url)
 
     def same(name: str) -> bool:
@@ -291,7 +291,7 @@ def _init_manifest(root: Path, name: str, codex: Codex) -> None:
     scan — got "database is locked" out of the connect itself (the merged
     suite, 2026-10-05). Every regular collection is first opened by one
     thread, discovery; a deposit collection has three writers from birth."""
-    from app import db
+    from app.store import db
     from .records import local_collection
     db.connect(local_collection(root, name, codex)).close()
 
@@ -341,7 +341,7 @@ def next_native_id() -> int:
     later deposit sorts after every earlier one, in every deposit
     collection. Taken under `BEGIN IMMEDIATE` (a writer that reads first),
     so two concurrent deposits never draw the same number."""
-    from app import node_state
+    from app.store import node_state
     with closing(node_state.connect()) as con:
         con.execute("BEGIN IMMEDIATE")
         try:
@@ -364,7 +364,7 @@ def _collection(name: str, *, locked_ok: bool = False):
     """The deposit collection `name`. `locked_ok`: a LOCKED one too (07 §7.8
     `locked`) — read, and erased (a removal, and a privacy duty, 02 §2.9);
     never written to."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.by_name(name)
     if c is None and locked_ok:
         c = collections_mod.locked_by_name(name)
@@ -382,8 +382,8 @@ def _collection(name: str, *, locked_ok: bool = False):
 def _connect(collection, *, write: bool = True) -> sqlite3.Connection:
     """The collection's manifest. A READ (`write=False`: list, show) writes
     nothing — it may run in the web process, which never writes a deposit
-    collection (app/jobs.py DEPOSIT)."""
-    from app import db
+    collection (app/node/jobs.py DEPOSIT)."""
+    from app.store import db
     con = db.connect(collection)
     if not write:
         return con
@@ -419,7 +419,7 @@ def _writing(name: str):
     thread and the sources thread both write, and a purge rewrites whole
     indexes: an add landing between its read and its rewrite would be
     lost. Keyed on the collection's directory, its physical identity."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     key = str(collections_mod.louise_root() / "collections" / name)
     with _write_locks_guard:
         lock = _write_locks.get(key)
@@ -532,8 +532,8 @@ def reset(name: str) -> int:
 def _index(collection, con, uid: str) -> None:
     """The worker's rdf and fts stages, for this document, now. Each stage
     opens its own `BEGIN IMMEDIATE` once its long part is done and leaves
-    the commit to its caller (app/worker.py) — this is that caller."""
-    from app import worker
+    the commit to its caller (app/node/worker.py) — this is that caller."""
+    from app.node import worker
     for stage in (worker.stage_rdf, worker.stage_fts):
         row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
         try:
@@ -595,17 +595,18 @@ def _erase(collection, con, key: str) -> None:
     no rescan can take the deposit back in; the derived copies next; the
     rows after them, so a re-run still finds the deposit by its key; the
     directory last."""
-    from app import fts, vector_removal
+    from app.store import fts
+    from app.engines import vector_removal
     from app.plugins.deposit import source as src
 
-    from app import db
+    from app.store import db
     row = _row(con, key)
     db.set_control(con, PURGE_PENDING, "1")
     d = Path(row["path"]).parent
     (d / src.SIDECAR).unlink(missing_ok=True)
     book_id = int(row["native_id"])
     fts.delete_book(row["lang"] or "und", book_id, collection)
-    # its vectors by the one door (app/vector_removal.py): the marks it
+    # its vectors by the one door (app/engines/vector_removal.py): the marks it
     # writes go with the row just below, and the order is the same
     vector_removal.remove(con, collection, uids=[row["uid"]])
     con.execute("BEGIN IMMEDIATE")
@@ -649,7 +650,7 @@ def purge(collection, con) -> dict[str, Any]:
     Every store is rewritten whole — O(the collection), which a deposit
     collection affords and a curated one could not; `reset` pays it once
     for all its deposits."""
-    from app import catalog, fts, vector_index
+    from app.store import catalog, fts, vector_index
     t0 = time.monotonic()
     kept = {g: fts.rewrite_without(g, collection) for g in fts.existing_groups(collection)}
     rows = con.execute("SELECT rowid, title, authors, subjects, lang FROM documents "
@@ -692,7 +693,7 @@ def keys(name: str) -> list[str]:
 def show(name: str, key: str) -> dict[str, Any]:
     """`hold deposit show` — the deposit's whole text and its chunk count,
     which is what LocalAGI's `GetEntryContent` reads (07 §7.4)."""
-    from app import plugin_io
+    from app.engines import plugin_io
     collection = _collection(name, locked_ok=True)
     with closing(_connect(collection, write=False)) as con:
         row = _row(con, key)
@@ -717,9 +718,9 @@ def show(name: str, key: str) -> dict[str, Any]:
 def stage(name: str, data: bytes) -> str:
     """An upload's bytes, waiting for the worker in the collection's own
     `state/incoming/` — never a directory another collection or the node
-    shares — and deleted by the job whatever its outcome (app/jobs.py)."""
+    shares — and deleted by the job whatever its outcome (app/node/jobs.py)."""
     import uuid
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     d = collections_mod.louise_root() / "collections" / name / "state" / "incoming"
     d.mkdir(parents=True, exist_ok=True)
     final = d / uuid.uuid4().hex
@@ -728,11 +729,11 @@ def stage(name: str, data: bytes) -> str:
 
 
 def via_worker(op: str, name: str, *, timeout: float = 300.0, **args) -> dict:
-    """A deposit write queued for the worker and waited for (app/jobs.py
+    """A deposit write queued for the worker and waited for (app/node/jobs.py
     DEPOSIT) — how anything but the worker writes a deposit collection on
     a running node, because tantivy allows one writer per index and the
     worker keeps its own. The job's row is forgotten once read."""
-    from app import jobs
+    from app.node import jobs
     job_id = jobs.submit(jobs.DEPOSIT, {"op": op, "collection": name, **args})
     deadline = time.monotonic() + timeout
     while True:
@@ -753,7 +754,7 @@ def finish_pending() -> list[str]:
     """Every deposit collection whose erase a crash cut short, purged now —
     what the worker's deposit thread does when it starts. A read never
     does it: it may run in the web process, which writes nothing."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     done = []
     # a LOCKED deposit collection too: an erase is a privacy duty (02 §2.9),
     # and finishing one a crash cut short removes, which a lock allows

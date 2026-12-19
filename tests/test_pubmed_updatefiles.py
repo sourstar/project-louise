@@ -21,7 +21,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, licensing, plugin_io
+from app.engines import collections as collections_mod, discovery, licensing, plugin_io
+from app.store import db
 from app.acquire import budget, engine, updatefiles
 from app.acquire.spec import (Endpoint, LicenseAckRequiredError, RemoteFile, TransferAborted,
                               Transport)
@@ -283,7 +284,7 @@ def test_a_staged_file_is_checked_against_the_sidecar_at_its_destination(tmp_pat
     """The staging area (config.ACQUIRE_STAGING_DIR) held the data file while
     its sidecar had already been promoted: the check looked beside the
     staged copy, found nothing, and passed a corrupt file."""
-    from app import config
+    from app.store import config
     root, transport = origin
     monkeypatch.setattr(config, "ACQUIRE_STAGING_DIR", tmp_path / "staging")
     c = _collection(tmp_path)
@@ -398,7 +399,7 @@ def test_a_new_pmid_appears_a_revision_reopens_and_a_delete_is_tombstoned(tmp_pa
     assert stats["added"] == 3
     _mark_done(con, "pubmed:31000001", "pubmed:31000002", "pubmed:31000003")
     withdrawn: list = []
-    from app import unindexable
+    from app.engines import unindexable
     monkeypatch.setattr(unindexable, "withdraw_many",
                         lambda con_, coll, uids: withdrawn.extend(uids) or len(uids))
     for p in (root / "updatefiles").iterdir():
@@ -453,7 +454,7 @@ def test_a_file_applied_twice_changes_nothing_even_with_the_cursor_cleared(tmp_p
     _mark_done(con, *[u for u in every if _rows(con)[u]["error"] is None])
     before = _rows(con)
     withdrawn: list = []
-    from app import unindexable
+    from app.engines import unindexable
     monkeypatch.setattr(unindexable, "withdraw_many", lambda con_, coll, uids: withdrawn.extend(uids))
     again = discovery.sync_collection(con, c)
     assert (again["added"], again["changed"], again["seen"]) == (0, 0, 0), "the cursor skips"
@@ -535,7 +536,8 @@ def test_a_stop_mid_file_resumes_and_ends_where_an_uninterrupted_scan_ends(tmp_p
 
 def test_withdraw_many_takes_documents_out_of_every_index(tmp_path, monkeypatch):
     """The batched form of unindexable.withdraw: one commit per index."""
-    from app import catalog, embeddings, fts, unindexable
+    from app.store import catalog, fts
+    from app.engines import embeddings, unindexable
     calls: dict = {}
     monkeypatch.setattr(fts, "delete_books", lambda g, ids, coll: calls.setdefault("fts", []).append((g, sorted(ids))))
     monkeypatch.setattr(fts, "delete_book", lambda lang, b, coll: calls.setdefault("mul", []).append(b))
@@ -561,7 +563,7 @@ def test_a_withdrawal_the_indexes_refuse_defers_the_batch(tmp_path, origin, monk
     _mark_done(con, "pubmed:31000002")
     for name in ("pubmed26n0004.xml.gz", "pubmed26n0004.xml.gz.md5"):
         _copy(root / "updatefiles" / name, c.corpus_dir / UPDATES_SUBDIR / name)
-    from app import unindexable
+    from app.engines import unindexable
 
     def busy(*_a):
         raise RuntimeError("index busy")

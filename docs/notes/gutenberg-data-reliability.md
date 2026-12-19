@@ -86,7 +86,7 @@ The spec is docs/notes/reliability-index.md and 09 §9.3 `reliability` (Codex 14
   of the key: a code change keeps the index, a weights or prompt change is a new author. Each book a run writes
   carries the claim method and its prompts' hashes (`gutenberg_data_pilot.claim_method`).
 - The stratum is `{lang, derive:work-century@1}`, read from the book's own record. The derivation is the century
-  of the work's year as app/reading.py `year_of` places it, "unplaced" where the record does not. It is a named
+  of the work's year as app/ask/reading.py `year_of` places it, "unplaced" where the record does not. It is a named
   platform derivation (architecture, #1279).
 - `tools/measure/gdata_index.py` writes the run's §9.3 entries beside the blind test's score (OUT/index.json,
   OUT/index.md): units per book, the sample, the rubric (`gdata_blind.RUBRIC`), the date. R and the interval are

@@ -1,4 +1,4 @@
-"""The text-index stage's marks, batched, and its look-ahead (app/lookahead.py).
+"""The text-index stage's marks, batched, and its look-ahead (app/node/lookahead.py).
 
 München, 2026-11-07, wikipedia fts at ~503 documents a second: the pipeline
 thread waited on the parse pool 52.4 % of its time and wrote the marks
@@ -25,8 +25,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import config, db, discovery, entities, fts, parallel, worker
+from app.engines import collections as collections_mod
+from app.store import config, db, fts
+from app.engines import discovery, entities, parallel
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -784,7 +786,7 @@ def _synthetic_rdf(tmp_path, n: int, monkeypatch, *, fts_want: int, rdf_want: in
     monkeypatch.setattr(parallel, "metadata_for_rows", lambda collection, rows: [
         (True, {"title": f"title {r['native_id']}", "authors": "", "lang": "en",
                 "subjects": "", "bookshelves": ""}) for r in rows])
-    from app import catalog
+    from app.store import catalog
     monkeypatch.setattr(catalog, "write", lambda collection, rows: len(list(rows)))
     return c, con
 
@@ -914,7 +916,7 @@ def test_a_chain_takes_whole_links_until_a_batch_is_in_hand():
     """The take itself: links in order, whole, until `want` rows or
     `enough`; a first link that does not answer abandons the chain, a later
     one ends the take with what came and leaves the chain broken."""
-    from app import lookahead
+    from app.node import lookahead
 
     def link(rows, answer: threading.Event | None = None):
         def compute(todo):

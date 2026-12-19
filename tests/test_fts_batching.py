@@ -18,7 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, fts, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db, fts
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -187,7 +189,7 @@ def test_the_writer_is_kept_across_batches_and_its_merges_are_not_waited_for(tmp
     35 ms per document. A fresh writer is a 64 MB heap, and letting go of it
     means `wait_merging_threads()` — which happens INSIDE the manifest's
     write transaction, where every other writer of that manifest is queued
-    behind it. app/catalog.py already keeps its writer for exactly this
+    behind it. app/store/catalog.py already keeps its writer for exactly this
     reason; this is the same fix on the other index.
     """
     pass

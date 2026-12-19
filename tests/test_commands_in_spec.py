@@ -7,7 +7,7 @@ import argparse
 import re
 from pathlib import Path
 
-from app import louise
+from app.surfaces import louise
 
 SPEC = (Path(__file__).resolve().parents[1] / "docs" / "07-commands.md").read_text(encoding="utf-8")
 

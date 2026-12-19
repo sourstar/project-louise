@@ -6,7 +6,8 @@ import os
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins import cursor
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"

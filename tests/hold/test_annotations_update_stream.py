@@ -260,7 +260,7 @@ def test_the_claims_held_are_read_as_held_claims_reads_them(tmp_path, monkeypatc
 
 def test_a_re_check_reads_the_claims_file_where_it_lies_and_copies_nothing(tmp_path, monkeypatch):
     """By its path: no copy and no second name in the workspace (never a
-    hard link: operator, 2026-11-27, app/file_copy.py)."""
+    hard link: operator, 2026-11-27, app/format/file_copy.py)."""
     a_target(tmp_path)
     create(tmp_path, claims_file(a_claim(), a_claim("pubmed:3", "pubmed:1")))
     target_next(tmp_path, col.read(tmp_path, "pubmed"), {"pubmed:2": "two, revised"})
@@ -315,7 +315,7 @@ def test_the_update_s_peak_does_not_follow_the_claims(tmp_path, monkeypatch):
     create(tmp_path, star_claims(n, mess=False))
     path = tmp_path / "next.jsonl"
     path.write_bytes(next_file(n))
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     tracemalloc.start()
     try:

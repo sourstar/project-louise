@@ -27,7 +27,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, louise, slice_scope, worker
+from app.engines import collections as collections_mod, discovery, slice_scope
+from app.store import db
+from app.surfaces import louise
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -224,7 +227,7 @@ def test_the_source_is_handed_say_and_a_short_scan_says_nothing(collection, monk
 # ---- "do not fetch" is a key of the file ------------------------------------------------------
 
 def test_do_not_fetch_is_set_by_the_command_and_listed(isolated_config, capsys):
-    from app import collection_file
+    from app.engines import collection_file
     assert "acquire_enabled" in collection_file.accepted()
     path = collections_mod.config_toml_path("gutenberg")
     assert louise.main(["hold", "config", "apply", "gutenberg", "--set", "acquire_enabled=true"]) == 0
@@ -250,7 +253,7 @@ def test_do_not_fetch_is_set_by_the_command_and_listed(isolated_config, capsys):
 # only producer was a scan's end. The pass took fourteen seconds.
 
 def test_the_pass_alone_walks_no_corpus_and_brings_the_scope_up_to_date(collection, monkeypatch):
-    from app import discovery, embed_select
+    from app.engines import discovery, embed_select
     con = db.connect(collection)
     worker._scan_only(con, collection, "startup")                 # three documents
     _behind(con, 0)
@@ -300,7 +303,7 @@ def test_landed_readings_owe_her_a_scan_at_most_once_per_window(monkeypatch):
     at DISCOVER_INTERVAL_MIN (operator, 2026-12-14): the first landed reading
     owes a scan; more inside the window owe none until it ends; none landed,
     none owed."""
-    from app import worker
+    from app.node import worker
     monkeypatch.setattr(worker, "_read_landed", {})
     monkeypatch.setattr(worker, "_read_scanned", {})
     owed: list[tuple[str, str | None]] = []

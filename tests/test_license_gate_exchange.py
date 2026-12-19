@@ -9,7 +9,7 @@ and `hold vectors check`, are tested in tests/hold/test_license_gate_hold.py.
 The test has a control that proves the same call is otherwise made, so
 the refusal is the gate's and not an ineligible input.
 """
-from app import collections as collections_mod, licensing
+from app.engines import collections as collections_mod, licensing
 
 
 def _withheld(monkeypatch):
@@ -25,7 +25,8 @@ def test_a_bundle_in_the_inbox_waits_for_the_acknowledgement(isolated_config, mo
     """The worker drains a collection's bundle inbox before anything else in
     its step — and asked no gate. Now the bundle stays in the inbox, not
     rejected, and imports once the terms are acknowledged."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
     from app.bundles import importer as bundle_importer
     c = collections_mod.default_collection()
     con = db.connect(c)

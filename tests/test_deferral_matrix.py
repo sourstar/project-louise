@@ -40,8 +40,10 @@ from typing import Callable
 import httpx
 import pytest
 
-from app import (catalog, chunking, collections as collections_mod, db, discovery, embeddings,
-                 parallel, worker)
+from app.store import catalog, db
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery, embeddings, parallel
+from app.node import worker
 from app.bundles.writer_lock import VectorWriteBusy
 from app.hold import runs as hold_runs
 
@@ -158,8 +160,8 @@ def test_the_stream_defers_what_the_step_defers(kind):
 
 def test_a_document_that_keeps_timing_out_alone_is_blamed(tmp_path, monkeypatch):
     """The one deferral that can become the document's own: BLAME_AFTER
-    timeouts while the endpoint answered others (app/encoder_timeouts.py)."""
-    from app import encoder_timeouts
+    timeouts while the endpoint answered others (app/engines/encoder_timeouts.py)."""
+    from app.engines import encoder_timeouts
     c, con = _discovered(tmp_path)
     row = con.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()
     monkeypatch.setattr(encoder_timeouts, "timed_out", lambda *a, **k: encoder_timeouts.BLAME_AFTER)

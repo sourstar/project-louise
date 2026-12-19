@@ -17,14 +17,16 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)
 def _scan_dated_counts(monkeypatch):
     """These tests date the stage counts by the SCAN (its age, a stored
-    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    sample's clock): the live counts' overlay (app/store/live_counts.py), dated
     now, is tested in tests/test_live_counts.py."""
     monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 
@@ -624,8 +626,9 @@ def test_embed_mode_persists_even_when_the_manifest_is_locked(isolated_config, m
     FIRST; the scope write is best-effort immediacy, never a gate."""
     import sqlite3 as _sq
     from fastapi.testclient import TestClient
-    from app import config as _config, spaces
-    from app.api import app as _app
+    from app.store import config as _config
+    from app.engines import spaces
+    from app.surfaces.api import app as _app
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a, **k: ("abc", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(_config, "ADMIN_TOKEN", "sekrit")
@@ -784,8 +787,8 @@ def test_a_bursty_stage_keeps_its_eta_across_a_quiet_window(isolated_config):
 # ---- the instrument must not cost what it measures -------------------------
 
 def test_a_cheap_collection_keeps_the_two_minute_ttl():
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     collection_card._counts_scan_secs.clear()
     assert collection_card._counts_ttl_for("/x/small.db") == collection_card._COUNTS_TTL_S
     collection_card._counts_scan_secs["/x/small.db"] = 0.4          # a small manifest
@@ -800,8 +803,8 @@ def test_an_expensive_collection_earns_a_longer_ttl():
     grow with the corpus and the scan does, which is the shape CLAUDE.md
     rules out: a per-round cost must scale with the work available, never
     with the size of the corpus."""
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     collection_card._counts_scan_secs.clear()
     collection_card._counts_scan_secs["/x/pubmed.db"] = 56.0
     ttl = collection_card._counts_ttl_for("/x/pubmed.db")
@@ -921,7 +924,7 @@ def test_a_rate_is_measured_at_the_counts_time_not_the_render(isolated_config, m
     601 s for 600, 539/h; 2 runs in 150)."""
     import json as _json
     import types
-    from app import status as status_mod
+    from app.hold import status as status_mod
     c = collections_mod.default_collection()
     con = db.connect(c)
     _rdf_rows(con, 100, 300)

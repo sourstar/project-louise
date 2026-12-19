@@ -1,5 +1,5 @@
 """The card for a person's question (docs/notes/ask-card-workflow.md;
-app/question_card.py): the worker unloads the corpus encoders, idle first,
+app/ask/question_card.py): the worker unloads the corpus encoders, idle first,
 a busy one asked again, a gate's or a pass's never; the web unloads the
 query encoders after the search and loads the answer's models behind it;
 the keeper loads nothing while the question holds the claim."""
@@ -9,8 +9,10 @@ import threading
 
 import pytest
 
-from app import config, model_load, model_pins, question_card, resident
-from app.resident import Resident
+from app.store import config
+from app.engines import model_load, model_pins, resident
+from app.ask import question_card
+from app.engines.resident import Resident
 
 S = "http://localai:8080"
 
@@ -126,7 +128,9 @@ def test_on_question_releases_the_pins_at_once_and_unloads_behind(monkeypatch):
 
 
 def _answer_setup(monkeypatch, card):
-    from app import collections as collections_mod, config, llm, retrieval, translate
+    from app.engines import collections as collections_mod, llm, translate
+    from app.store import config
+    from app.ask import retrieval
     warmed = []
     monkeypatch.setattr(question_card, "_query_encoders", lambda cols: [(S, "vega-4b"), (S, "bge-m3"), (S, "gate-q")])
     monkeypatch.setattr(question_card, "_tts", lambda: (S, "omnivoice"))
@@ -236,7 +240,7 @@ def test_after_the_search_the_smallest_query_encoder_that_gives_the_room_alone_g
 
 
 def test_each_ask_search_says_its_steps(isolated_config, capsys):
-    from app import web
+    from app.surfaces import web
     body = web.AskQueryBody(query="balene", speed=False)
     line = web._say_search_timings(body, {"hits": [1, 2], "timings": {
         "total": 41_300.0, "languages": 9_100.0, "catalog": 40.0, "fts": 300.0, "dense": 29_000.0,
@@ -250,7 +254,7 @@ def test_each_ask_search_says_its_steps(isolated_config, capsys):
 def test_the_search_line_says_which_lists_kept_their_fused_order_and_why(isolated_config):
     """München, 2026-11-10: rerank fell from 7-20 s to 1-12 ms and nothing
     said whether the reranker had been called (05 §5.6: never silent)."""
-    from app import web
+    from app.surfaces import web
     body = web.AskQueryBody(query="balene")
     t = {"total": 9_000.0, "rerank": 1.0}
     line = web._say_search_timings(body, {"hits": [], "timings": t, "reranked": {"pubmed": True,
@@ -302,7 +306,8 @@ def _ahead_setup(monkeypatch, card, *, free_mib):
     """`_answer_setup`, with a card whose driver counts what is on it: the
     models loaded, at their sizes, over a base that leaves `free_mib` under
     the line as the test starts; each warm loads its model."""
-    from app import model_evict, retrieval
+    from app.engines import model_evict
+    from app.ask import retrieval
     warmed = _answer_setup(monkeypatch, card)
     state = {"partial": 0, "reads": 0, "evict_hook": 0}
     on = lambda: sum(MIB_OF[m] for m in card.loaded) * 2**20          # noqa: E731
@@ -406,13 +411,13 @@ def test_a_model_is_loaded_ahead_only_into_measured_room_and_nothing_goes_before
 
 def test_a_load_ahead_tells_the_cold_load_hook_its_room_is_made(monkeypatch, isolated_config):
     """`model_load.ensure_loaded` unloads the oldest real use until a cold
-    load fits (app/model_evict.py `before_load`) — which could be a model
+    load fits (app/engines/model_evict.py `before_load`) — which could be a model
     the question needs later. A load ahead starts only into measured room."""
-    from app import model_evict
+    from app.engines import model_evict
     card = Card(loaded={"chat", "madlad", "vega-4b", "bge-m3", "gate-q", "omnivoice"}).install(monkeypatch)
     _ahead_setup(monkeypatch, card, free_mib=2_000)
     seen = []
-    from app import retrieval
+    from app.ask import retrieval
     monkeypatch.setattr(retrieval, "_warm_reranker",
                         lambda r: seen.append(model_evict._room_made.get()) or card.loaded.add("rerank"))
     ahead = question_card.load_ahead(["gutenberg"], background=False)
@@ -424,7 +429,7 @@ def test_room_is_made_once_from_what_the_question_does_not_use_for_as_much_of_th
         monkeypatch, isolated_config):
     """A card full of other questions' models gave a load ahead no room at
     all (the serving node: operator, 2026-11-24). The oldest real use goes
-    first (app/model_evict.py), never a model of the question's — and
+    first (app/engines/model_evict.py), never a model of the question's — and
     `make_room` unloads nothing unless it can give all it is asked, so the
     whole plan is asked first, then one model fewer."""
     card = Card(loaded={"chat", "omnivoice", "nemotron"}).install(monkeypatch)
@@ -484,10 +489,11 @@ def test_two_questions_asked_together_measure_the_same_card(monkeypatch, isolate
 
 def test_with_a_question_s_chain_a_finished_query_encoder_is_parked_or_left_never_stopped(
         monkeypatch, isolated_config):
-    """Item 3 (operator, 2026-12-10: "Both: parked where possible, else paged"; app/question_chain.py):
+    """Item 3 (operator, 2026-12-10: "Both: parked where possible, else paged"; app/ask/question_chain.py):
     after the search the room for the answer comes from parking the query encoders whose run is admitted
     to park; one that cannot park is left loaded, for the answer's own load to page. Never stopped."""
-    from app import model_evict, question_chain
+    from app.engines import model_evict
+    from app.ask import question_chain
     card = Card(loaded={"vega-4b", "bge-m3", "chat", "madlad", "rerank"}).install(monkeypatch)
     warmed = _answer_setup(monkeypatch, card)
     monkeypatch.setattr(resident, "_card", lambda: (32_656 * 2**20, 30_000 * 2**20))    # 1,023 MiB free
@@ -513,7 +519,7 @@ def test_in_embed_mode_a_question_releases_the_pins_and_unloads_no_embedder(monk
     and query related models shall be absolutely tollerated". The pins go
     (a pin reads as work beside every load of the question); no encoder
     is unloaded."""
-    from app import model_evict
+    from app.engines import model_evict
     monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
     released = []
     monkeypatch.setattr(model_pins, "release_for_question", lambda: released.append(1) or [])
@@ -527,7 +533,7 @@ def test_in_embed_mode_a_question_releases_the_pins_and_unloads_no_embedder(monk
 
 
 def test_after_a_question_in_embed_mode_the_card_goes_back_to_the_embedders(monkeypatch):
-    from app import model_evict
+    from app.engines import model_evict
     asked = []
     monkeypatch.setattr(model_evict, "give_back_to_embedders",
                         lambda server, why: asked.append((server, why)) or ("chat",))
@@ -547,7 +553,7 @@ def test_after_a_question_in_embed_mode_the_card_goes_back_to_the_embedders(monk
 def test_in_embed_mode_after_the_search_no_query_encoder_is_unloaded(monkeypatch, isolated_config):
     """A query encoder is an embedder: it stays; the answer's models take
     what is idle, else load late."""
-    from app import model_evict
+    from app.engines import model_evict
     monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
     card = Card(loaded={"vega-4b", "bge-m3", "omnivoice", "rerank"}).install(monkeypatch)
     warmed = _answer_setup(monkeypatch, card)
@@ -560,7 +566,7 @@ def test_in_embed_mode_after_the_search_no_query_encoder_is_unloaded(monkeypatch
 
 def test_the_answer_s_room_waits_late_in_embed_mode(monkeypatch):
     """"Query timeouts shall be set accordingly" (operator, 2026-12-17)."""
-    from app import llm, model_evict
+    from app.engines import llm, model_evict
     monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
     assert llm.answer_room() == (llm.ANSWER_ROOM_TRIES, llm.ANSWER_ROOM_BOUND_S)
     monkeypatch.setattr(model_evict, "embed_mode", lambda: True)

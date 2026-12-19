@@ -14,7 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from app import chunking, collections as collections_mod, config, db, discovery, spaces, worker
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery, spaces
+from app.store import config, db
+from app.node import worker
 from app.plugins.base import DiscoverState
 from app.plugins.pubmed import SOURCE
 

@@ -4,7 +4,9 @@ same bytes always giving the same record and the same chunks, a PDF's own
 metadata kept, and a scan or unreadable bytes refused and never stored."""
 import pytest
 
-from app import collections as collections_mod, fts, layers
+from app.engines import collections as collections_mod
+from app.store import fts
+from app.format import layers
 from app.hold import deposit
 from app.plugins.deposit import pdf, source
 from app.plugins.base import DocRef, RawDoc

@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from app import entities, refs
+from app.engines import entities
+from app import refs
 from app.plugins.base import Entity, RefSyncState
 from app.refs import normattiva as nref, store as refs_store
 
@@ -119,7 +120,8 @@ def test_expanding_an_act_pins_its_versions_as_facts(store):
 
 
 def test_tagging_a_record_writes_the_acts_it_names(store, tmp_path):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     c = collections_mod.Collection(
         name="normattiva", plugin="normattiva", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "manifest.db",
@@ -139,7 +141,7 @@ def test_tagging_a_record_writes_the_acts_it_names(store, tmp_path):
 def test_the_record_writes_its_registered_ids_into_keys(tmp_path):
     """05 §5.2: `keys` hold only ids a reference source registers — now `urn`
     and `eli` are — sorted by bytes (09 §9.5)."""
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.plugins.base import DiscoverState
     from app.plugins.normattiva import SOURCE
     from app.plugins.normattiva import source as nsrc
@@ -311,7 +313,7 @@ def test_a_yearless_citation_is_bounded_counted_and_not_expanded(store):
     """Architecture's review B1: a "legge n. 1" for most years since 1861.
     FACTS_PER_LINK newest pinned, the rest counted in `facts_withheld`, the
     acts pinned without their versions."""
-    from app import retrieval
+    from app.ask import retrieval
     store.con.executemany(
         "INSERT INTO atto (urn, tipo, data, anno, numero, denominazione) VALUES (?,?,?,?,?,?)",
         [(f"urn:nir:stato:legge:{y}-01-01;1", "legge", f"{y}-01-01", y, "1", f"LEGGE 1 gennaio {y}, n. 1")
@@ -324,7 +326,7 @@ def test_a_yearless_citation_is_bounded_counted_and_not_expanded(store):
 
 
 def test_yearless_citations_are_read_on_the_query_only(store):
-    """A document cites with the year: its tags (app/entities.py) and the
+    """A document cites with the year: its tags (app/engines/entities.py) and the
     text index's scan are unchanged, or a document would name every year's act."""
     assert nref.citations("Parlami della legge 104") == []
     assert refs.RESOLVER.resolve("della legge 306 e la legge n trecentosei", store) == []

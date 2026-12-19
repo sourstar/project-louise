@@ -12,7 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db, fts, louise, worker
+from app.engines import collections as collections_mod
+from app.store import db, fts
+from app.surfaces import louise
+from app.node import worker
 from app.hold import drift, records as rec, snapshot as sn
 from app.pack import records as pack_records
 from tests.hold.test_carry import _create, quiet

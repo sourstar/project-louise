@@ -114,7 +114,7 @@ def test_migrate_row_counts_and_uid_format(tmp_path):
     assert rows["1342"]["title"] == "A Study"
 
     # the old FTS5 catalog is dropped: the catalog index is built from
-    # `documents` by the worker (app/catalog.py)
+    # `documents` by the worker (app/store/catalog.py)
     assert "catalog_fts" not in tables
 
     eq = [tuple(r) for r in con.execute("SELECT uid,priority,ts FROM embed_queue")]

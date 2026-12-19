@@ -13,14 +13,14 @@
 #   - a deferral writes no error on a document, at every stage
 #     (tests/test_deferral_matrix.py);
 #   - a stage that makes no progress is said by the worker itself
-#     (app/stage_progress.py), or its row says it is not;
+#     (app/node/stage_progress.py), or its row says it is not;
 #   - no wait is written without a bound, but the ones the test names with
 #     their reason.
 #
 # NOTHING READS THIS FILE BUT THE TESTS. The loop may one day (the note's
 # stage 6); until then a row is a declaration held to the code, not a switch.
 
-# ---- the runners: every thread app/worker.py starts ---------------------------
+# ---- the runners: every thread app/node/worker.py starts ---------------------------
 #
 # name   the thread's name as the code writes it
 # runs   what it runs (module under app/ : function)
@@ -41,7 +41,7 @@
 #                   back (the function is the retirement; then the table it
 #                   reads the thread from)
 #          unit     each unit registers, THEN asks whether the node holds
-#                   the collection (app/at_work.py `unit`): not held, it
+#                   the collection (app/store/at_work.py `unit`): not held, it
 #                   opens nothing and writes nothing, and a retirement waits
 #                   for the unit it is in ("handed": the door is given to
 #                   the runner where it is made)
@@ -62,67 +62,67 @@
 
 [[runner]]
 name = "main loop"
-runs = "worker:run_forever"
+runs = "node.worker:run_forever"
 life = "node"
 owns = "the node's control state, discovery requests, telemetry, and the threads below matched to the collections held"
 writes = "every manifest it opened (events, control rows); where the pipeline threads are off, every stage's writes"
-clear = ["holder worker:_hold_locks", "follows worker:_sync_collections"]
+clear = ["holder node.worker:_hold_locks", "follows node.worker:_sync_collections"]
 
 [[runner]]
 name = "pipeline-{name}"
-runs = "worker:_pipeline_worker"
+runs = "node.worker:_pipeline_worker"
 life = "collection"
 owns = "its collection's rdf and fts, its bundle imports, its archive passes"
 writes = "the manifest, the text index, the catalogue, bundle imports, archive passes"
-clear = ["joined worker:retire_collection _pipeline_threads"]
+clear = ["joined node.worker:retire_collection _pipeline_threads"]
 
 [[runner]]
 name = "embed-{name}"
-runs = "worker:_embed_producer"
+runs = "node.worker:_embed_producer"
 life = "collection"
 owns = "its collection's embedding: the stream, its selection and its commits"
 writes = "the vector table and the manifest's embed marks"
-clear = ["joined worker:retire_collection _embed_producers"]
+clear = ["joined node.worker:retire_collection _embed_producers"]
 
 [[runner]]
 name = "index-maintainer"
-runs = "worker:_index_maintainer"
+runs = "node.worker:_index_maintainer"
 life = "node"
 owns = "every collection's vector index and catalogue backfill, one at a time"
 writes = "the vector index and the catalogue backfill"
-clear = ["unit worker:_index_maintainer"]
+clear = ["unit node.worker:_index_maintainer"]
 
 [[runner]]
 name = "stats-publisher"
-runs = "worker:_stats_publisher"
+runs = "node.worker:_stats_publisher"
 life = "node"
 owns = "telemetry and the seeding table"
 writes = "the served tree under state/share/, its .torrent files and the served record in the manifest (the seeder)"
-clear = ["writing share.seeder:_door", "follows worker:_stats_publisher"]
+clear = ["writing share.seeder:_door", "follows node.worker:_stats_publisher"]
 
 [[runner]]
 name = "resident"
-runs = "worker:_resident_keeper"
+runs = "node.worker:_resident_keeper"
 life = "node"
 owns = "the preload of the models Ask uses, within the card's budget"
 writes = "nothing: it reads the embed mode override through a connection of its own"
-clear = ["follows worker:_resident_keeper"]
+clear = ["follows node.worker:_resident_keeper"]
 
 [[runner]]
 name = "publisher"
-runs = "worker:_publisher"
+runs = "node.worker:_publisher"
 life = "node"
 owns = "a shared collection's open parts bundled and announced"
 writes = "the open parts bundled: bundle files and the manifest's ledger"
-clear = ["unit worker:_publisher_beat"]
+clear = ["unit node.worker:_publisher_beat"]
 
 [[runner]]
 name = "shelf-mover"
-runs = "shelf_mover:loop"
+runs = "hold.shelf_mover:loop"
 life = "node"
 owns = "an offline collection's folder to the archive root and back"
 writes = "the whole folder, moved to the archive root and back"
-clear = ["lock shelf_mover:converge"]
+clear = ["lock hold.shelf_mover:converge"]
 
 [[runner]]
 name = "model-pass"
@@ -130,31 +130,31 @@ runs = "hold.model_pass:Pass.run"
 life = "node"
 owns = "the derived work that asks a chat-class model, one unit at a time, between a person's questions"
 writes = "a step-sister's records of the figures read, and its manifest"
-clear = ["unit worker:_sync_model_pass handed"]
+clear = ["unit node.worker:_sync_model_pass handed"]
 
 [[runner]]
 name = "jobs"
-runs = "worker:_job_runner"
+runs = "node.worker:_job_runner"
 life = "node"
 owns = "what the web process queues because it holds no key: a creation, an export"
 writes = "a new collection (a maker), an annotations update, a fetch from a peer, a bundle export"
-clear = ["maker jobs:_create", "maker jobs:_create_annotations", "writing jobs:_update_annotations", "writing jobs:_share_fetch", "working jobs:_export"]
+clear = ["maker node.jobs:_create", "maker node.jobs:_create_annotations", "writing node.jobs:_update_annotations", "writing node.jobs:_share_fetch", "working node.jobs:_export"]
 
 [[runner]]
 name = "commands"
-runs = "jobs:serve_commands"
+runs = "node.jobs:serve_commands"
 life = "node"
 owns = "the commands queued through the API, one at a time, each a child process"
 writes = "whatever the queued command writes, as the command line does: the child is the command"
-clear = ["child api_commands:run"]
+clear = ["child surfaces.api_commands:run"]
 
 [[runner]]
 name = "deposits"
-runs = "jobs:serve_deposits"
+runs = "node.jobs:serve_deposits"
 life = "node"
 owns = "deposits written through the API, and an erase a crash cut short"
 writes = "a deposit collection's deposits and sources, their erasure, a forget"
-clear = ["writing jobs:_deposit"]
+clear = ["writing node.jobs:_deposit"]
 
 [[runner]]
 name = "sources"
@@ -166,11 +166,11 @@ clear = ["working hold.sources:tick"]
 
 [[runner]]
 name = "scheduled-checks"
-runs = "scheduled_checks:loop"
+runs = "node.scheduled_checks:loop"
 life = "node"
 owns = "the checks the scheduler owes, one at a time, each a child process"
 writes = "whatever the check's command writes: the child is the command"
-clear = ["child scheduled_checks:run_one"]
+clear = ["child node.scheduled_checks:run_one"]
 
 [[runner]]
 name = "share-fetch"
@@ -182,7 +182,7 @@ clear = ["working share.transport:working", "follows share.transport:loop"]
 
 [[runner]]
 name = "update-keeper"
-runs = "worker:_update_keeper"
+runs = "node.worker:_update_keeper"
 life = "node"
 owns = "a collection's update by its cadence, in the node's night"
 writes = "the update pass, a child under the collection's lock; itself the child's memory record and the note of its end under state/, neither making the folder"
@@ -190,7 +190,7 @@ clear = ["child hold.update:run_child"]
 
 [[runner]]
 name = "claim-index"
-runs = "worker:_claim_index_keeper"
+runs = "node.worker:_claim_index_keeper"
 life = "node"
 owns = "the derived state of the annotations collections"
 writes = "an annotations collection's claim index (derived; inside the folder where no cache drive is named)"
@@ -198,7 +198,7 @@ clear = ["writing hold.claim_index:_under_its_lock"]
 
 [[runner]]
 name = "history-requests"
-runs = "worker:_history_server"
+runs = "node.worker:_history_server"
 life = "node"
 owns = "the fetches a question asks for, each on a thread of its own"
 writes = "nothing: it starts one thread per question's fetch (history-{rid})"
@@ -206,11 +206,11 @@ clear = ["none"]
 
 [[runner]]
 name = "settle-runs"
-runs = "worker:_settle_runs_for_search"
+runs = "node.worker:_settle_runs_for_search"
 life = "node"
 owns = "the re-check of a kept run statement before the vector leg relies on it"
 writes = "a kept run statement's re-check, into the manifest"
-clear = ["unit worker:_settle_runs_for_search"]
+clear = ["unit node.worker:_settle_runs_for_search"]
 
 [[runner]]
 name = "card-record"
@@ -222,7 +222,7 @@ clear = ["none"]
 
 [[runner]]
 name = "question-watch"
-runs = "question_card:watch"
+runs = "ask.question_card:watch"
 life = "node"
 owns = "the card made free at a question's first second"
 writes = "nothing of a collection"
@@ -230,7 +230,7 @@ clear = ["none"]
 
 [[runner]]
 name = "translate-slots"
-runs = "translate_slots:reconcile"
+runs = "engines.translate_slots:reconcile"
 life = "node"
 owns = "the translator's slots as platform.toml states them"
 writes = "nothing of a collection"
@@ -238,7 +238,7 @@ clear = ["none"]
 
 [[runner]]
 name = "stop-watch"
-runs = "worker:_watch_stop_request"
+runs = "node.worker:_watch_stop_request"
 life = "node"
 owns = "`louise node stop`, read from the node's state and turned into the stop"
 writes = "nothing of a collection"
@@ -246,7 +246,7 @@ clear = ["none"]
 
 [[runner]]
 name = "stop-deadline"
-runs = "worker:_leave_at_stop_deadline"
+runs = "node.worker:_leave_at_stop_deadline"
 life = "node"
 owns = "the stop's bound: it waits for the stop, then leaves at the budget whatever still runs"
 writes = "nothing of a collection"
@@ -255,7 +255,7 @@ waits_for_the_stop = true
 
 [[runner]]
 name = "oom-watch"
-runs = "oom_hold:watch"
+runs = "engines.oom_hold:watch"
 life = "node"
 owns = "a memory kill in the worker's cgroup: the hold, written once"
 writes = "nothing of a collection"
@@ -263,7 +263,7 @@ clear = ["none"]
 
 [[runner]]
 name = "memory-yield"
-runs = "memory_yield:watch"
+runs = "engines.memory_yield:watch"
 life = "node"
 owns = "the worker's memory read against its limit, for the collections to yield to"
 writes = "nothing of a collection"
@@ -271,7 +271,7 @@ clear = ["none"]
 
 [[runner]]
 name = "memory-trace"
-runs = "memory_trace:watch"
+runs = "format.memory_trace:watch"
 life = "node"
 owns = "a sample of what holds the worker's memory"
 writes = "nothing of a collection"
@@ -279,7 +279,7 @@ clear = ["none"]
 
 [[runner]]
 name = "pool-progress"
-runs = "pool_progress:watch"
+runs = "engines.pool_progress:watch"
 life = "node"
 owns = "a part in flight in the parse pool, said after a minute"
 writes = "nothing of a collection"
@@ -287,7 +287,7 @@ clear = ["none"]
 
 [[runner]]
 name = "stage-progress"
-runs = "stage_progress:watch"
+runs = "node.stage_progress:watch"
 life = "node"
 owns = "a stage that commits nothing for thirty minutes, said"
 writes = "nothing of a collection"
@@ -295,43 +295,43 @@ clear = ["none"]
 
 [[runner]]
 name = "scan-{collection.name}"
-runs = "worker:_scan_worker"
+runs = "node.worker:_scan_worker"
 life = "work"
 owns = "one discovery scan: the corpus into the manifest, in batches"
 writes = "the manifest's documents, in batches"
-clear = ["joined worker:retire_collection _scan_threads"]
+clear = ["joined node.worker:retire_collection _scan_threads"]
 
 [[runner]]
 name = "acquire-{collection.name}"
-runs = "worker:_acquire_worker"
+runs = "node.worker:_acquire_worker"
 life = "work"
 owns = "one fetch of corpus bytes, within the budget"
 writes = "corpus files and their checkpoints"
-clear = ["joined worker:retire_collection _acquire_threads"]
+clear = ["joined node.worker:retire_collection _acquire_threads"]
 
 [[runner]]
 name = "archive-{collection.name}"
-runs = "worker:_archive_worker"
+runs = "node.worker:_archive_worker"
 life = "work"
 owns = "one fetch of archive bytes, within the budget"
 writes = "archive files and their checkpoints"
-clear = ["joined worker:retire_collection _archive_threads"]
+clear = ["joined node.worker:retire_collection _archive_threads"]
 
 [[runner]]
 name = "acquire-retry-{n}"
-runs = "worker:_acquire_retried"
+runs = "node.worker:_acquire_retried"
 life = "work"
 owns = "one fetch asked again after a refusal"
 writes = "corpus files, as the fetch it asks again"
-clear = ["unit worker:_acquire_retried"]
+clear = ["unit node.worker:_acquire_retried"]
 
 [[runner]]
 name = "acquire-again-{n}"
-runs = "worker:_ask_again_fetch"
+runs = "node.worker:_ask_again_fetch"
 life = "work"
 owns = "one fetch of what an origin held back"
 writes = "corpus files an origin held back"
-clear = ["unit worker:_ask_again_fetch"]
+clear = ["unit node.worker:_ask_again_fetch"]
 
 [[runner]]
 name = "history-{rid}"
@@ -343,7 +343,7 @@ clear = ["working ask.history:serve"]
 
 [[runner]]
 name = "mode-models"
-runs = "worker:_mode_models"
+runs = "node.worker:_mode_models"
 life = "work"
 owns = "one switch of the node's mode of use: the model left unloaded, the one entered loaded"
 writes = "nothing of a collection"
@@ -351,7 +351,7 @@ clear = ["none"]
 
 [[runner]]
 name = "chat-group"
-runs = "chat_group:say_outside"
+runs = "engines.chat_group:say_outside"
 life = "work"
 owns = "one line at the start, on the chat models outside their group"
 writes = "nothing of a collection"
@@ -363,49 +363,49 @@ clear = ["none"]
 # runner    the thread it runs on
 # through   the function the runner calls for it
 # unit      what a stop lets it finish (07 §7.7)
-# progress  "noted": app/stage_progress.py is told of each step, and says when
+# progress  "noted": app/node/stage_progress.py is told of each step, and says when
 #           the stage has committed nothing for thirty minutes;
 #           "pass": a bounded pass that says its own lines and is NOT noted
 
 [[unit]]
 stage = "rdf"
 runner = "pipeline-{name}"
-through = "worker:_execute_step"
+through = "node.worker:_execute_step"
 unit = "the batch of documents of one transaction"
 progress = "noted"
 
 [[unit]]
 stage = "fts"
 runner = "pipeline-{name}"
-through = "worker:_execute_step"
+through = "node.worker:_execute_step"
 unit = "the batch of documents of one index commit"
 progress = "noted"
 
 [[unit]]
 stage = "embed"
 runner = "embed-{name}"
-through = "worker:_producer_step"
-noted_by = "worker:_execute_stream"
+through = "node.worker:_producer_step"
+noted_by = "node.worker:_execute_stream"
 unit = "the batch: the chunks in flight to the encoder"
 progress = "noted"
 
 [[unit]]
 stage = "bundle"
 runner = "pipeline-{name}"
-through = "worker:_drain_bundle_inbox"
+through = "node.worker:_drain_bundle_inbox"
 unit = "the bundle, marked applied in the same transaction as its last row"
 progress = "pass"
 
 [[unit]]
 stage = "genesis"
 runner = "pipeline-{name}"
-through = "worker:_drain_remote_archive"
+through = "node.worker:_drain_remote_archive"
 unit = "the archive shard's rows flushed so far; the rest resumes"
 progress = "pass"
 
 [[unit]]
 stage = "fts copy"
 runner = "pipeline-{name}"
-through = "worker:_fts_copy_round"
+through = "node.worker:_fts_copy_round"
 unit = "one short transaction: the writer's index marks copied"
 progress = "pass"

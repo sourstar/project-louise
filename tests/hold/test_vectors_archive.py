@@ -13,7 +13,7 @@ refusal, which the old path never had.
 """
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import codex as cx, collection as col
 from app.hold.codex import CodexError
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811

@@ -159,7 +159,7 @@ EXACT_REQUIRED = "exact"
 #: it: `space.document` `{instruction: string}`, prepended to every document
 #: input (a chunk, the calibration set, the gate's texts, a probe) exactly as
 #: `space.query.instruction` is to a query, by the one client that sends
-#: documents (app/embeddings.py `_sent`). It changes every document vector,
+#: documents (app/engines/embeddings.py `_sent`). It changes every document vector,
 #: so it is INSIDE `space_id`. ABSENT, never null, where a space declares
 #: none, so no Codex, space or `collection_id` already written moves.
 #: Written for a Codex that declares it ALONE, and required there: a
@@ -1925,7 +1925,7 @@ def _validate_layers(codex: Codex) -> None:
     # list is inside `space_id`, so that silence produces vectors under an
     # id promising a different cut, which is invariant 1's failure mode and
     # undetectable from outside.
-    from ..layers import LayerError, check_input, check_params, check_rule
+    from ..format.layers import LayerError, check_input, check_params, check_rule
     for i, l in enumerate(codex.layers):
         try:
             check_rule(l.rule, where=f"layers[{i}]")

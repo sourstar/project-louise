@@ -13,7 +13,7 @@ ONE RECORD PER EXPRESSION (§3.3): every expression of every act NeuRIS lists
 is a record — the act in one version, `eli/bund/bgbl-1/{year}/{natId}/
 {pointInTime}/{version}/deu`. A question about the law on a date is answered
 by validity, a versions-per-work profile like Normattiva's (`default_profile`,
-app/validity.py): the record carries its START (`valid_from`), the end is
+app/engines/validity.py): the record carries its START (`valid_from`), the end is
 derived node-side from the next version's start. The origin ALSO states an
 end — `ris:ausserkraft`, the `temporalCoverage` of the API's answer, the
 `ausserkrafttreten` events and the `temporalData` periods — and every one of
@@ -158,10 +158,10 @@ import zipfile
 from pathlib import Path
 
 from app.acquire.neuris_listing import EXPRESSION_ELI
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
 
-from app import chunking_legal
+from app.format import chunking_legal
 from .. import eli
 from ..base import (
     PROTOCOL_VERSION,
@@ -514,7 +514,7 @@ class NeurisSource:
                           "Testphase — amtliche Werke, § 5 UrhG")
     privacy_class = PrivacyClass.PUBLIC
     chunking_profile = "legal_article"
-    #: the shared legal layer, its tokenizer and window (app/chunking_legal.py)
+    #: the shared legal layer, its tokenizer and window (app/format/chunking_legal.py)
     default_layers = [chunking_legal.SHARED_LAYER]
     #: a manifestation is regenerated and an expression's metadata revised
     mutability = Mutability.MUTABLE
@@ -931,7 +931,7 @@ class NeurisSource:
                 yield e
 
     def closures(self, doc: CanonicalDoc):
-        """app/validity.py's hook (06 §6.1; normattiva's rule): the acts THIS
+        """app/engines/validity.py's hook (06 §6.1; normattiva's rule): the acts THIS
         version states it repeals in full — an active modification typed
         `repeal` whose destination is a whole act — from the day the
         destination's expression names or, where it names none, from this

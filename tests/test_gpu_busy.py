@@ -1,4 +1,4 @@
-"""The card's busy time (app/gpu_busy.py), and the probe's GET /busy.
+"""The card's busy time (app/engines/gpu_busy.py), and the probe's GET /busy.
 
 The xe fdinfo shape is the node's own (kernel 6.18, Arc Pro B70); amdgpu's
 is the kernel's documented one (Documentation/gpu/drm-usage-stats.rst).
@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from app import gpu_busy as gb
-from app import gpu_probe as gp
+from app.engines import gpu_busy as gb
+from app.engines import gpu_probe as gp
 
 PDEV = "0000:03:00.0"
 OTHER = "0000:07:00.0"

@@ -11,7 +11,9 @@ import threading
 import time
 from pathlib import Path
 
-from app import collections as collections_mod, config, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -167,7 +169,7 @@ def test_removed_collection_drops_its_pending_scan(isolated_config, config_dir,
                                                     monkeypatch):
     """A scan queued for a collection that is then removed must not run —
     its connection is closed and its data is no longer the worker's."""
-    from app import collections as collections_mod, spaces
+    from app.engines import collections as collections_mod, spaces
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     monkeypatch.setattr(worker, "_discover", lambda con, c, reason: None)
     from tests.conftest import codex_collection

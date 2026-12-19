@@ -6,7 +6,7 @@ budget tested at one point in the hour.
 """
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.hold import admission as adm
 
 KEY_A = "ed25519:" + "aa" * 32

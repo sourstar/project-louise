@@ -139,14 +139,14 @@ are the ones that have drifted; prefer to add a test when you touch them.
    an answer whose run is a validated one — named by the answer's VeGa
    receipt for an `api = "vega"` encoder (bound to the input and vector
    digests), by its `Louise-Run` header otherwise — checked per answer,
-   before the write (docs/03 §3.3, app/embeddings.py). Not the tolerance, not the calibration.
+   before the write (docs/03 §3.3, app/engines/embeddings.py). Not the tolerance, not the calibration.
    A vector table whose
    dim/space mismatches the Codex is a
    REFUSE-TO-START error FOR THAT COLLECTION, never a warning or
    auto-migration: the node keeps running its others, that one is not
    served, shared or searched, and `hold collection show` names the
    reason (docs/02 §2.4, docs/07 §7.8). *Enforced: per-collection refusal
-   at start; layers by test (app/layers.py, tests/test_layers.py: one layer =
+   at start; layers by test (app/format/layers.py, tests/test_layers.py: one layer =
    the pre-layers space id byte for byte; every stage cuts a document
    through `layers.chunks_for_document`, never a plugin's chunker directly).*
 2. IDEMPOTENCE. Every write is delete-then-insert keyed on uid / chunk id.
@@ -171,7 +171,7 @@ are the ones that have drifted; prefer to add a test when you touch them.
    both, replacing the words the reranker does not know with the words it
    knows, just enables it to do its job"; under Quality only — operator,
    2026-11-18: "Keep the word replacement under quality search only" —
-   every hit it moved saying so in `moved_by`, docs/05 §5.6, app/reading.py).
+   every hit it moved saying so in `moved_by`, docs/05 §5.6, app/ask/reading.py).
    Within a collection, the ranked lists of its legs that answer the same
    question ALWAYS go through RRF (their scores share no scale). Two ranked
    lists that answer different questions (docs/05 §5.1) are presented
@@ -211,15 +211,15 @@ are the ones that have drifted; prefer to add a test when you touch them.
    assumptions. SQLite holds state (never travels); Lance holds vectors
    locally — a bundle travels as Parquet (docs/09 §9.7) and rests in the
    peer's LanceDB table (docs/09 §9.6; no per-part vectors file). Implicit rowids
-   are load-bearing (the catalog index, `app/catalog.py`, is
+   are load-bearing (the catalog index, `app/store/catalog.py`, is
    keyed on `documents.rowid`): nothing VACUUMs a manifest, and anything
    that renumbers rowids must rebuild it. DERIVED, re-creatable,
    random-access data — a plugin's pack, a label table — goes under
    `LOUISE_CACHE_DIR` (the fast drive) when set, keyed on the origin's
-   physical identity (`app/derived.py`); the archive and the authoritative
+   physical identity (`app/store/derived.py`); the archive and the authoritative
    state never do (operator, 2026-10-20; docs/07 §7.8). *Enforced: test
    (tests/test_invariant_6_storage.py: no VACUUM in app/, tools/, deploy/;
-   every write-open of a manifest sets WAL; only app/derived.py resolves
+   every write-open of a manifest sets WAL; only app/store/derived.py resolves
    LOUISE_CACHE_DIR, for named derived data) + review (SMB/NFS).*
 7. GPU BOUNDARY. The app never imports torch/CUDA/SYCL. All model access is
    HTTP (CHAT_URL / TRANSLATE_URL / RERANK_URL, and each collection's own
@@ -247,7 +247,7 @@ are the ones that have drifted; prefer to add a test when you touch them.
    CRLF checkout would silently invalidate every recorded ack).
    SHARDs carry the origin's terms byte-exact (`LICENSE-TERMS`, docs/09
    §9.13), so one ack covers corpus, pre-embeddings and SHARD
-   (`app/licensing.py` is THE resolution — never re-implement the check).
+   (`app/engines/licensing.py` is THE resolution — never re-implement the check).
    *Enforced: acquisition by
    test; ingestion by test (the worker withholds scan and archive, `pack
    build` and the create dialog refuse — tests/test_license_gate.py).*
@@ -259,13 +259,13 @@ are the ones that have drifted; prefer to add a test when you touch them.
     the worker uses (`collections.recipe_for`, `db.apply_desired_embed_mode`).
     ONE EXCEPTION, by operator decision (2026-09-13): the node's MODE
     (`worker_state` — paused / acquire-only / seed-only / running, in
-    `state/node.sqlite`, app/node_state.py) SURVIVES a restart until it is
+    `state/node.sqlite`, app/store/node_state.py) SURVIVES a restart until it is
     changed. No file sets it, so there is nothing to reset it to, and an
     expiry would turn acquire-only back into running — starting the
     encoder — on every deploy. A paused COLLECTION (`node pause
     <collection>`) survives a restart for the same reason
-    (app/node_state.py). So does the node's MODE OF USE (embed | query |
-    custom, `node mode`, app/node_mode.py; operator, 2026-11-25: embed mode
+    (app/store/node_state.py). So does the node's MODE OF USE (embed | query |
+    custom, `node mode`, app/store/node_mode.py; operator, 2026-11-25: embed mode
     and chat mode, "selectable through the api as well for cron jobs"; the
     same day: "Add a 3rd mode custom", and "query" for chat mode, whose
     first word is still taken): which of them the node is in is state
@@ -588,7 +588,7 @@ are the ones that have drifted; prefer to add a test when you touch them.
   (`tests/test_scan_cursor_content.py`, `tests/test_scan_unit_bounded.py`;
   operator, 2026-12-09, A); the discovery gate by test
   (`tests/test_rage_scan.py`, `tests/test_rage_scan_rules.py`); the existing size-and-mtime keys
-  (app/collections.py, app/hold/origin_run.py, app/plugins/*/source.py and
+  (app/engines/collections.py, app/hold/origin_run.py, app/plugins/*/source.py and
   others) are audited against it as they are touched.*
 - Telemetry is published by someone other than the thread doing the work.
 - **A COUNT TRAVELS WITH THE TIME IT WAS TRUE** (operator, 2026-12-08:

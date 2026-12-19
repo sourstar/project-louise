@@ -15,8 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, spaces, users, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.ask import users
+from app.surfaces import web
+from app.surfaces.api import app
 from app.verify import backend_gate
 
 
@@ -141,7 +144,7 @@ def test_the_gpu_panel_keeps_its_badges_and_readings_and_folds_the_lists():
     """The System tab's GPU panel: the badge and the readings in sight, the
     models and the processes behind a line that SURVIVES the 5-second
     refresh (`data-keep-open`, reopened by system.html after a swap)."""
-    from app import gpu, gpu_models as gm
+    from app.engines import gpu, gpu_models as gm
     from tests.test_gpu_models import COLLECTIONS, GIB, SYSTEM
     gpu_html = web.TEMPLATES.get_template("_fragments/gpu.html")
     body = gpu_html.render(state="unset", url="", governor={"state": "absent"})

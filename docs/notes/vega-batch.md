@@ -110,7 +110,7 @@ gains one line:
     item, before the receipts.
 - **VeGa** (`app/vega/service.py`): the `receipts` kind, atomic, with the
   same refusals as `receipt` (unknown run, conflict).
-- **Louise** (`app/vega/client.py`, `app/embeddings.py`):
+- **Louise** (`app/vega/client.py`, `app/engines/embeddings.py`):
   - `tag_batch` writes one VEGA/2 input per request;
   - the response is split by `dim`, then the receipts are fetched (one GET,
     ≤1,024 ids, as today) and checked per input;

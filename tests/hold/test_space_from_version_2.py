@@ -10,7 +10,7 @@ space is written back as it was, in a Codex of that version.
 """
 import pytest
 
-from app import node_create
+from app.node import node_create
 from app.bundles import keys as node_keys
 from app.hold import codex as cx, collection as col, template
 from tests.hold.conftest import KEY, PLATFORM, fake_embed, fake_query_embed, pubmed_v2

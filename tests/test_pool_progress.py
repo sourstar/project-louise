@@ -1,4 +1,4 @@
-"""A batch in flight says on what (app/pool_progress.py).
+"""A batch in flight says on what (app/engines/pool_progress.py).
 
 München, on the node, 2026-11-25: EUR-Lex5.next's pipeline sat in its fts
 stage for nine minutes and more on one 136 MB act — one pool child busy, ten
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 
-from app import parallel, pool_progress as pp
+from app.engines import parallel, pool_progress as pp
 
 MIB = 1 << 20
 ACT = "lang=bg/2018/32018R0688"
@@ -89,7 +89,7 @@ def test_the_pool_records_when_a_part_entered_and_whether_it_has_the_large_lane(
 
 
 def test_the_worker_starts_the_watcher_on_a_thread_of_its_own(monkeypatch):
-    from app import worker
+    from app.node import worker
     started: list[str] = []
 
     class T:

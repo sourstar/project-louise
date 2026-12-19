@@ -1,7 +1,8 @@
 """A LARGE annotations snapshot's claims are searched from an index on disk
 (app/hold/claim_index.py; wikipedia-articles-cache: 12.3 M claims), which answers
 exactly as the in-memory index does, and is never loaded into the web."""
-from app import config, single_flight
+from app.store import config
+from app.format import single_flight
 from app.hold import annotations as ann, claim_index, collection as col
 from tests.hold.test_annotations import (a_claim, a_community, a_mention, a_relation, claims_file,
                                          make_graph, two_targets)
@@ -184,7 +185,7 @@ def test_the_parse_pool_builds_the_bytes_one_process_builds(tmp_path, monkeypatc
 def test_the_worker_keeps_them_in_a_thread_that_leaves_at_the_stop(tmp_path, monkeypatch):
     import shutil
     import threading
-    from app import worker
+    from app.node import worker
     from app.share import seeder
     root = _held_root(tmp_path, monkeypatch)
     _make(root, claims_file(a_claim(), a_claim("pubmed:3", "pubmed:1"), a_claim("pubmed:2", "pubmed:4")),

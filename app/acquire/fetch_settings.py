@@ -151,7 +151,7 @@ def trial_state(collection) -> dict[str, Any] | None:
     """This collection's trial outcome kept in the node store, or None."""
     from contextlib import closing
 
-    from app import db
+    from app.store import db
     try:
         with closing(db.control()) as con:
             raw = db.get_control(con, trial_key(collection))
@@ -215,7 +215,7 @@ def mark_reported(collection) -> None:
 def _keep(collection, state: dict[str, Any]) -> None:
     from contextlib import closing
 
-    from app import db
+    from app.store import db
     try:
         with closing(db.control()) as con:
             db.set_control(con, trial_key(collection), json.dumps(state, sort_keys=True))
@@ -256,7 +256,7 @@ def reserve(con, items: list, cost, cap: int):
 def give_back(con, n: int, now: float | None = None) -> int:
     """What a pass reserved and did not start, returned to today's count
     (never below zero, never to another day's)."""
-    from app import db
+    from app.store import db
     if n <= 0:
         return used_today(con, now)
     total = max(0, used_today(con, now) - int(n))
@@ -270,7 +270,7 @@ def today(now: float | None = None) -> str:
 
 def used_today(con, now: float | None = None) -> int:
     """The requests this collection's passes started today (UTC)."""
-    from app import db
+    from app.store import db
     raw = db.get_control(con, CONTROL_KEY)
     try:
         got = json.loads(raw) if raw else {}
@@ -281,7 +281,7 @@ def used_today(con, now: float | None = None) -> int:
 
 def add_today(con, n: int, now: float | None = None) -> int:
     """Count `n` more requests started today; the day's total."""
-    from app import db
+    from app.store import db
     total = used_today(con, now) + max(0, int(n))
     db.set_control(con, CONTROL_KEY, json.dumps({"day": today(now), "count": total}))
     return total

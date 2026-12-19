@@ -1,5 +1,5 @@
 """tests/test_node_init.py — a node's first boot on any Docker host
-(app/node_init.py; deploy/docker/compose.yaml): what is missing is made
+(app/node/node_init.py; deploy/docker/compose.yaml): what is missing is made
 once, nothing is overwritten, no secret is printed, and the platform file
 it seeds is one the platform loads."""
 import os
@@ -8,7 +8,8 @@ import stat
 import pytest
 from nacl import signing
 
-from app import identity, node_init, platform_config
+from app.store import identity, platform_config
+from app.node import node_init
 
 
 def env_for(tmp_path, **extra):
@@ -74,7 +75,7 @@ def test_a_public_half_naming_another_key_is_refused(tmp_path):
 
 
 def test_first_boot_in_a_fresh_process_with_the_token_path_set_but_missing(tmp_path):
-    """The first boot failed live (2026-10-07): app/config.py reads
+    """The first boot failed live (2026-10-07): app/store/config.py reads
     ADMIN_TOKEN_FILE at import and refuses a set-but-missing path, and the
     in-process tests above import config long before. A fresh interpreter,
     as the `init` service runs it."""

@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import backend
-from app.backend import DecodeGate, GroupCache
+from app.engines import backend
+from app.engines.backend import DecodeGate, GroupCache
 from app.pack import records
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,7 +112,7 @@ def test_a_wait_is_bounded_then_the_caller_loads_itself(monkeypatch):
 
 
 def test_the_stats_line_says_how_many_misses_joined_a_load():
-    from app import worker
+    from app.node import worker
     c = GroupCache(1 << 20)
     r = c.reader("records frames")
     def load():
@@ -157,7 +157,7 @@ def test_a_wait_at_the_gate_is_bounded_and_counted():
 
 
 def test_the_process_gate_has_the_configured_budget():
-    from app import config
+    from app.store import config
     assert backend.DECODE_GATE.budget == config.READ_DECODE_BYTES
 
 
@@ -232,7 +232,7 @@ READERS = {
     "app/plugins/pubmed/pack.py": "_groups",
     "app/plugins/wikipedia/archive.py": "_groups",
     "app/plugins/wikipedia/page_props.py": "groups",
-    "app/keyed_origin.py": "_groups",
+    "app/engines/keyed_origin.py": "_groups",
 }
 
 
@@ -254,7 +254,7 @@ def test_no_reader_fills_the_read_cache_by_get_then_put():
 
 
 def test_the_claim_index_loads_a_frame_once_for_every_thread_asking():
-    from app import single_flight
+    from app.format import single_flight
     from app.hold.claim_index import DiskClaimIndex
     from collections import OrderedDict
     ci = object.__new__(DiskClaimIndex)

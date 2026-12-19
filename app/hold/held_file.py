@@ -40,7 +40,7 @@ def model_keys(encoder: str, query_encoder: str | None = None, *,
     differs from the model its URL names is refused too: the file would say
     two things, and the collection would be refused at load. The query side
     of a symmetric encoder is the document side's model unless named."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     def side(url: str, given: str | None, flag: str, key_flag: str) -> str:
         named = collections_mod.model_named_by(url)
@@ -66,7 +66,7 @@ def model_keys(encoder: str, query_encoder: str | None = None, *,
 
 
 #: 07 §7.8's embed modes as the FILE spells them (`on-demand`, not the
-#: runtime's `lazy`; app/collections.py canonicalises on read)
+#: runtime's `lazy`; app/engines/collections.py canonicalises on read)
 HELD_EMBED_MODES = ("off", "on-demand", "all", "p2p")
 
 
@@ -202,7 +202,7 @@ def _inherited_driving(codex, url: str | None, embed_model: str | None) -> str:
     if cx.is_annotations(codex) or not url:
         return ""
     try:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         held = sorted((c for c in collections_mod.load_all() if getattr(c, "embed", None) is not None),
                       key=lambda c: c.name)
     except Exception:   # noqa: BLE001 — nothing held to read: nothing carried
@@ -229,7 +229,7 @@ def _inherited_query_side(codex) -> tuple[str | None, str | None]:
     bi-encoder's lost query side would embed questions with the document
     model."""
     try:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         held = sorted((c for c in collections_mod.load_all()
                        if getattr(c, "embed", None) is not None and c.embed.query_url
                        and getattr(getattr(c, "codex", None), "space_id", None) == codex.space_id),
@@ -261,7 +261,7 @@ def _inherited_reranker(codex) -> str:
     if cx.is_annotations(codex):
         return ""
     try:
-        from app import collection_file, collections as collections_mod
+        from app.engines import collection_file, collections as collections_mod
         same = sorted((c for c in collections_mod.load_all()
                        if getattr(c, "plugin", None) == codex.plugin
                        and getattr(c, "reranker", None) is not None), key=lambda c: c.name)

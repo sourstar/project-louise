@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.acquire import met as acquire_met
 from app.acquire.spec import Endpoint, RemoteFile, Transport, TransportError
 from app.acquire.specs import ACQUIRE_REGISTRY
@@ -212,7 +212,7 @@ def test_a_listing_that_cannot_be_the_catalogue_defers_the_pass(monkeypatch):
 
     import httpx
 
-    from app import worker
+    from app.node import worker
     from app.acquire import engine, mirrors
     from app.acquire.transport_https import ListingDeferred
     from app.transfer.bucket import Priority
@@ -923,7 +923,7 @@ def test_the_engine_fetches_only_pending_units_the_list_orders_nothing_held_agai
 
 def test_fetch_first_writes_the_list_and_counts_what_is_held(tmp_path, monkeypatch, capsys):
     import argparse
-    from app import louise
+    from app.surfaces import louise
     _held(tmp_path, 436535)
 
     class C:

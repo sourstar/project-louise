@@ -48,7 +48,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from .. import db
+from ..store import db
 
 CLAIM_KEY = "acquire_claim"
 # Generous relative to a fetch loop iteration, short enough that a killed
@@ -114,7 +114,7 @@ def _me() -> str:
     can each be pid 1 in their own: each read the other's claim as its own
     and both fetched the same pending list (the cross-container collision
     #582 fixed for leases and pins, 2026-11-12)."""
-    from .. import model_pins
+    from ..engines import model_pins
     return model_pins.process_tag()
 
 

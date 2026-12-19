@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from nacl import signing
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import certify, envelope as env
 from app.hold.codex import canonical_json
 from app.share import pointer, seeder

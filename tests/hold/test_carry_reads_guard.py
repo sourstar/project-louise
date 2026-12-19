@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from app import text_index
+from app.hold import text_index
 from app.hold import recreate
 from tests.hold.test_carry import pair, quiet  # noqa: F401
 
 
 def test_a_member_whose_placed_index_is_gone_is_refused_and_nothing_is_made(tmp_path):
     from types import SimpleNamespace
-    from app import fts
+    from app.store import fts
     root = tmp_path / "collections"
     (root / "beta" / "state").mkdir(parents=True)
     (root / "beta.toml").write_text('codex = "sha256:00"\n', encoding="utf-8")
@@ -125,7 +125,7 @@ def test_every_seed_follows_its_room_check_and_its_refusal():
     from app.hold import recreate
 
     assert recreate.SHARD_PARTS in recreate.RECREATE_PARTS and recreate.SHARD_PARTS in recreate.SISTER_PARTS
-    source = (Path(__file__).resolve().parents[2] / "app" / "louise.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "app" / "surfaces" / "louise.py").read_text(encoding="utf-8")
     seeds, issues = _seed_order_issues(source)
     assert seeds >= 2, "the re-creation's and the sister's seeds"
     assert not issues, issues

@@ -65,9 +65,9 @@
 #                             collection, bundles.
 #   secrets/public/node.pub   mode 0444; web and worker. The web only
 #                             RECOGNISES what this node signed, so it never
-#                             holds the seed (app/identity.py); the Library's
+#                             holds the seed (app/store/identity.py); the Library's
 #                             create and export are queued for the worker
-#                             (app/jobs.py).
+#                             (app/node/jobs.py).
 # Both read-only; never gpu-probe. node.pub is not secret but is TRUSTED —
 # whoever replaces it decides which signatures the web calls this node's —
 # so it is kept beside the key, never in config/. The worker refuses to start
@@ -225,7 +225,7 @@ services:
         soft: 65536
         hard: 524288
     # the worker run by its guard: kept down after a memory kill until released
-    # (app/worker_guard.py, app/oom_hold.py; operator, 2026-11-19). The
+    # (app/node/worker_guard.py, app/engines/oom_hold.py; operator, 2026-11-19). The
     # guard passes every signal the worker answers on to it: `docker kill -s
     # USR2` (or USR1) prints the worker's stacks and it goes on
     command: ['python', '-m', 'app.worker_guard']
@@ -233,7 +233,7 @@ services:
     environment:
       <<: *env
       # the worker signs (validations, the Library's create and export,
-      # app/jobs.py), so it alone holds the private key
+      # app/node/jobs.py), so it alone holds the private key
       NODE_KEY_PATH: /run/louise/private/node.key
       # glibc's own cap on its per-thread heaps (mallopt M_ARENA_MAX). The
       # worker runs ~100 threads (wikidata's embed window alone is 64), each
@@ -251,7 +251,7 @@ services:
       - /mnt/ssd4/apps/louise-rag/secrets:/run/louise:ro
     stop_grace_period: 120s
 
-  # THE GPU PROBE (app/gpu_probe.py): each card's memory and every process's
+  # THE GPU PROBE (app/engines/gpu_probe.py): each card's memory and every process's
   # share, for the System page's GPU panel. The ONE container that sees the
   # host's processes (pid: host) — which also lets it read every other
   # container's files and environment through /proc — so it gets nothing

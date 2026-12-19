@@ -20,7 +20,8 @@ from tests.hold.test_build_and_snapshot import _build, _collection
 
 def _revise(root, corpus_dir, shard_dir, part) -> str:
     """One book of `part` revised upstream and synced; its uid."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import records as pack_records
     uid = next(iter(pack_records.iter_records(shard_dir / part.path)))["uid"]
     book = corpus_dir / uid.split(":")[1]
@@ -70,7 +71,8 @@ def test_the_re_issued_parts_are_decoded_in_processes(isolated_config, tmp_path,
     """Both versions of every re-issued part are decoded in the pool's
     processes (wikipedia-v8 re-issues nearly every part in a month: ~2 × 89 GB
     in one thread, docs/notes/multicore-audit.md); the delta is the serial one."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     monkeypatch.setattr(shard_mod, "_origin_versions", {})
     root = _collection(tmp_path)
     _build(root, corpus_dir, records_per_shard=1)
@@ -225,7 +227,7 @@ def test_the_bucketed_join_is_the_one_table_join(tmp_path, monkeypatch):
     for any number of buckets."""
     from types import SimpleNamespace
 
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)        # in-process: the stand-in below
     rnd = random.Random(11)
     random.seed(11)
@@ -256,7 +258,7 @@ def test_the_bucketed_join_is_the_one_table_join(tmp_path, monkeypatch):
 def test_a_uid_in_two_parts_is_refused_in_buckets_too(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
     t = pa.table({"uid": pa.array(["c:1", "c:2"], pa.string()),
                   "h": pa.array([os.urandom(16), os.urandom(16)], pa.binary(16))})
@@ -304,7 +306,7 @@ def test_the_delta_honours_a_stop_between_buckets_and_leaves_no_scratch(tmp_path
     F2: one scratch a collection, cleared when a delta starts and when it ends."""
     from types import SimpleNamespace
 
-    from app import config, derived
+    from app.store import config, derived
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
     monkeypatch.setattr(derived, "root", lambda kind: tmp_path / "cache")
     t = pa.table({"uid": pa.array([f"c:{i}" for i in range(50)], pa.string()),
@@ -368,7 +370,7 @@ def test_a_bucketed_create_states_at_least_the_peak_it_reaches(isolated_config, 
     it while the join runs, against the budget as it is."""
     import tracemalloc
 
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
     monkeypatch.setattr(shard_mod, "_origin_versions", {})
     root = _collection(tmp_path)

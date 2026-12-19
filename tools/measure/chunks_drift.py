@@ -46,7 +46,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--ids-out", type=Path, default=None,
                    help="write the differing uids here, one a line: `louise dev reindex --ids` reads it")
     a = p.parse_args(argv)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col, land, seed
     from app.share import coverage as cov
     root = a.root or collections_mod.louise_root() / "collections"

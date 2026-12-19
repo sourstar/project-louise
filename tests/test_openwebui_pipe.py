@@ -15,7 +15,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import api, config, users
+from app.surfaces import api
+from app.store import config
+from app.ask import users
 
 SPEC = importlib.util.spec_from_file_location(
     "louise_pipe", Path(__file__).resolve().parents[1] / "deploy" / "openwebui" / "louise_pipe.py")
@@ -148,7 +150,7 @@ def test_the_answers_pdf_is_listed_with_the_sources_and_opens(louise, monkeypatc
     list of the sources" — the PDF is one more entry there, a link to an Ask
     route (the reader's gate), on the person's paper."""
     from fastapi.testclient import TestClient
-    from app import ask_pdf
+    from app.ask import ask_pdf
     seen: list[str] = []
     monkeypatch.setattr(ask_pdf, "render", lambda html: seen.append(html) or b"%PDF-1.7 stub")
     p, _ = louise

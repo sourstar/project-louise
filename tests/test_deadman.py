@@ -1,4 +1,4 @@
-"""app/deadman.py: a process that one thread holds leaves by itself.
+"""app/format/deadman.py: a process that one thread holds leaves by itself.
 
 The node, 2026-11-24: one C call (a regex that never ended) held the worker's
 GIL for 21 minutes, and nothing inside the process could stop it. Each case
@@ -67,7 +67,7 @@ def test_a_busy_and_then_idle_process_is_left_alone():
 
 
 def test_it_is_switched_off_by_its_setting(monkeypatch):
-    from app import deadman
+    from app.format import deadman
     monkeypatch.setenv(deadman.ENV, "0")
     assert deadman.setting() == 0.0 and deadman.arm(who="the test") is False and deadman.armed() == 0.0
     monkeypatch.setenv(deadman.ENV, "not a number")
@@ -78,7 +78,7 @@ def test_it_is_switched_off_by_its_setting(monkeypatch):
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="no interval timer on this platform")
 def test_disarmed_it_gives_the_timer_and_the_signal_back():
-    from app import deadman
+    from app.format import deadman
     try:
         assert deadman.arm(300.0, who="the test") and deadman.armed() == 300.0
         assert deadman.arm(5.0) is True and deadman.armed() == 300.0, "armed once: the first setting stands"

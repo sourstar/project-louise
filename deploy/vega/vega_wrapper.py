@@ -189,7 +189,7 @@ PASS_BUCKETS = tuple(str(b) for b in PASS_BOUNDS) + ("more",)
 #:   - BEFORE THE VECTOR GOES OUT for a load's first call, a call its context
 #:     was created for, and a call that asked for a keep of 0 — the calls the
 #:     calibration gate counts its fresh contexts on (invariant 12,
-#:     app/run_check.py `fresh_contexts`): the count it reads after its
+#:     app/engines/run_check.py `fresh_contexts`): the count it reads after its
 #:     answer is then the count as of that answer. One exchange on the same
 #:     socket as the receipt, beside a creation of tens of milliseconds;
 #:   - otherwise from a thread of its own, at most every KEEPS_EVERY_S while
@@ -1008,7 +1008,7 @@ _KEEP_MS = re.compile(r"\s*\+?\d+")
 def declares_on_demand(options: Any) -> bool:
     """Whether a load's `Options` switch `ON_DEMAND_OPTION` on, read as the
     backend reads them (grpc-server.cpp, P11) and as Louise does
-    (app/model_load.py `_options_on_demand`): the name alone, with a value
+    (app/engines/model_load.py `_options_on_demand`): the name alone, with a value
     that is not one of the backend's words for off, or the raw flag
     `--context-on-demand`; the last entry decides."""
     on = False

@@ -45,7 +45,7 @@ def a_store(codex, root, snapshot, shard, *, hold=None):
     is — if it could, a passing test would prove nothing.
     """
     from app.pack import records as pack_records
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     shard_tree = col.shard_dir_of(root, "gutenberg")
     entry = exp._shard_of(snapshot, shard)
     ids = []
@@ -226,7 +226,7 @@ def test_the_lance_reader_finds_vectors_by_chunk_id(shard_tree, tmp_path):
     like a filter. This asserts the narrowing is still correct after that
     indirection, which is the thing a clever query gets wrong.
     """
-    from app import embeddings
+    from app.engines import embeddings
     from app.hold import records as rec_mod
     root, snapshot, codex = shard_tree
     shard = first_shard(snapshot)

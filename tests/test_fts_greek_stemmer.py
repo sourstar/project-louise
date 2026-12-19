@@ -10,7 +10,8 @@ import threading
 
 import pytest
 
-from app import config, fts, stemming
+from app.store import config, fts
+from app.format import stemming
 
 
 def test_the_upstream_panic_is_real_and_specific():
@@ -66,7 +67,7 @@ def test_only_pystem_groups_carry_the_extra_field(isolated_config, tmp_path,
     instead of every index on the node. tantivy's Schema exposes no
     introspection, so this is asserted the way it actually bites: an index
     built under one schema refuses to open under the other."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path / "corpus", manifest_path=tmp_path / "m.db",
@@ -114,7 +115,7 @@ def test_a_greek_document_indexes_and_matches_an_INFLECTED_query(
         isolated_config, tmp_path):
     """The capability this buys back: before PyStemmer, Greek was indexed
     unstemmed and only an exact form matched."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path / "corpus", manifest_path=tmp_path / "m.db",
@@ -140,7 +141,7 @@ def test_a_schema_mismatch_says_what_to_do(isolated_config, tmp_path, monkeypatc
     """Changing PYSTEM_LANGS invalidates that group's index; search()
     swallows exceptions, so the error has to be actionable when it is
     raised."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path / "corpus", manifest_path=tmp_path / "m.db",

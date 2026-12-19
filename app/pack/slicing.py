@@ -263,7 +263,7 @@ def context_for(collection, *, log=print, stop=None) -> FamilyContext | None:
     if not dumps:
         raise ContextUnavailable(f"{collection.name}: no wikidata dump under {collection.corpus_dir}")
     dump = dumps[0]
-    from app import derived
+    from app.store import derived
     try:
         done = pack.ensure_codes(dump, raw, log=log, stop=(stop.is_set if stop is not None else None))
     except (derived.Busy, pack.NotYet) as e:
@@ -276,7 +276,7 @@ def context_for(collection, *, log=print, stop=None) -> FamilyContext | None:
                                  f"stopped before the end; the next build resumes them")
     import sqlite3
 
-    from app.chunking import PlatformMissing
+    from app.format.chunking import PlatformMissing
     try:
         con = sqlite3.connect(pack.labels_uri(dump) + "?mode=ro", uri=True)   # the label table where this node keeps it
     except PlatformMissing as e:
@@ -291,7 +291,7 @@ def context_for(collection, *, log=print, stop=None) -> FamilyContext | None:
 #: ONE VECTOR TABLE PER VALUE OF A SEARCH KEY (operator, 2026-11-01;
 #: docs/notes/vector-tables-split.md §2): plugin → the slice key a search
 #: narrows by, whose every value gets a vector table of its own
-#: (app/vector_parts.py). A plugin not listed keeps one table.
+#: (app/store/vector_parts.py). A plugin not listed keeps one table.
 TABLE_KEYS: dict[str, str] = {}
 
 

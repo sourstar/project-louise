@@ -1,4 +1,4 @@
-"""The scoped pin with restore (app/model_pins.py; operator, 2026-10-23):
+"""The scoped pin with restore (app/engines/model_pins.py; operator, 2026-10-23):
 read the model's pinned state, pin it if it was not, restore that state when
 the last holder leaves — and every failed call an error, counted and shown."""
 from __future__ import annotations
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import model_pins
+from app.engines import model_pins
 
 #: the real resolution, taken before conftest's autouse stub replaces it
 REAL_APPLIES = model_pins._applies
@@ -59,7 +59,7 @@ class Runner:
 
 
 def _system(server):
-    from app import model_load
+    from app.engines import model_load
     if "llama" in server:
         raise model_load._NoRoute()      # answers, and not as LocalAI does
     return frozenset()
@@ -67,14 +67,14 @@ def _system(server):
 
 @pytest.fixture
 def runner(monkeypatch, tmp_path):
-    from app import httpc
+    from app.engines import httpc
     r = Runner()
     monkeypatch.setattr(httpc, "get", r.get)
     monkeypatch.setattr(httpc, "put", r.put)
     monkeypatch.setattr(model_pins, "_path", lambda: tmp_path / "state" / "model-pins.json")
     # the real resolution, against a runner that answers /system as LocalAI
     # does (and `llama:8080`, as llama-server does)
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(model_pins, "_applies", REAL_APPLIES)
     monkeypatch.setattr(model_load, "_fetch_system", _system)
     model_load.reset()
@@ -262,7 +262,7 @@ def test_any_localai_model_is_pinned_a_reranker_or_the_chat_model_too(runner):
 
 
 def test_a_runner_that_cannot_be_asked_is_tried_and_its_failure_reported(runner, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     monkeypatch.setattr(model_load, "_fetch_system", lambda server: None)   # unreachable now
     model_load.reset()
     runner.down = True
@@ -294,7 +294,8 @@ def test_holding_releases_on_an_exception(runner):
 
 
 def test_a_command_lease_pins_per_batch_and_releases_at_its_end(runner, monkeypatch):
-    from app import encoder_use, node_state
+    from app.engines import encoder_use
+    from app.store import node_state
     monkeypatch.setattr(node_state, "lease_encoder", lambda *a, **k: None)
     monkeypatch.setattr(node_state, "release_encoder", lambda *a, **k: None)
     recipe = SimpleNamespace(url=URL, model=M)
@@ -307,7 +308,7 @@ def test_a_command_lease_pins_per_batch_and_releases_at_its_end(runner, monkeypa
 
 
 def test_the_embed_client_pins_processing_and_not_a_query(runner, monkeypatch):
-    from app import embeddings
+    from app.engines import embeddings
     recipe = SimpleNamespace(url=URL, model=M, api="openai", query_url=None, query_model=None)
     monkeypatch.setattr(embeddings, "_embed_texts", lambda items, **kw: [[0.0]] * len(items))
     embeddings.embed_query(None, "a question", recipe=recipe)
@@ -354,7 +355,7 @@ def test_the_end_of_a_call_does_not_pin_again_what_was_released(runner):
 
 
 def test_the_worker_releases_an_embed_stage_at_its_idle_boundary(runner, monkeypatch):
-    from app import worker
+    from app.node import worker
     worker._pins.clear()
     c = SimpleNamespace(name="gutenberg")
     recipe = SimpleNamespace(url=URL, model=M)
@@ -396,7 +397,8 @@ def test_a_long_holding_block_beats_so_no_reconcile_takes_it_for_dead(runner, mo
 
 
 def test_a_book_summary_holds_the_chat_model_across_its_chapters(runner, monkeypatch):
-    from app import config, summarize
+    from app.store import config
+    from app.ask import summarize
     monkeypatch.setattr(config, "CHAT_URL", f"{SERVER}/v1")
     monkeypatch.setattr(config, "CHAT_MODEL", "qwen3-8b")
     seen = []
@@ -426,7 +428,7 @@ def test_the_exit_release_writes_the_record_the_hold_was_written_to(tmp_path, mo
     root gone, the node's real one back): it releases in the record the hold
     was taken in, never in whatever LOUISE_ROOT names at exit (2026-10-27)."""
     import atexit
-    from app import model_pins
+    from app.engines import model_pins
     first, second = tmp_path / "first", tmp_path / "second"
     registered = []
     monkeypatch.setattr(atexit, "register", lambda fn, *a: registered.append((fn, a)))
@@ -476,7 +478,7 @@ def test_node_pins_shows_the_record(runner, capsys):
     """München, 2026-11-09: the pins were readable only from
     state/model-pins.json. `louise node pins` prints the record's view."""
     import json as _json
-    from app import louise
+    from app.surfaces import louise
     runner.pinned["nemotron"] = False
     assert model_pins.hold("http://ai:8080", "nemotron", "worker embed wikidata")
     assert louise.main(["node", "pins"]) == 0
@@ -533,7 +535,8 @@ def test_old_failures_fold_away_and_a_clear_sets_them_aside_keeping_the_record(r
 
 def test_the_system_page_folds_the_card_and_clears_from_it(monkeypatch, tmp_path, isolated_config):
     from fastapi.testclient import TestClient
-    from app import api, config
+    from app.surfaces import api
+    from app.store import config
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     monkeypatch.setattr(model_pins, "_path", lambda: tmp_path / "state" / "model-pins.json")
     with model_pins._state() as st:

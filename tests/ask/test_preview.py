@@ -42,7 +42,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.ask import api, figures as F, preview, preview_child
 from app.hold import figures as fig
 from app.pack import records as pack_records
@@ -761,7 +761,7 @@ def test_nothing_kept_answers_for_a_figure_that_would_be_refused(copy, monkeypat
     read is not served once it cannot — terms no longer acknowledged — nor
     once this node no longer holds the plate (the route answered 200 from
     the cache where it answered 404 before previews existed: the review)."""
-    from app import licensing
+    from app.engines import licensing
     name, d, page, bomb, entries = copy
     preview.png(name, "pubmed:10", sha(page))
     kept, _no = preview._files(d, fig.bare(sha(page)))
@@ -962,7 +962,7 @@ def test_the_saved_pdf_draws_what_the_page_drew(copy, monkeypatch):
     """`ask_pdf._plate_bytes`: a TIFF plate goes into the PDF as this node's
     preview of it; one that cannot be previewed, or would not be shown, is
     listed with the reason and its bytes are never read."""
-    from app import ask_pdf
+    from app.ask import ask_pdf
     name, d, page, bomb, entries = copy
     data, media = ask_pdf._plate_bytes(name, "pubmed:10", sha(page))
     assert media == "image/png" and F.not_displayable(data, media) is None
@@ -989,7 +989,7 @@ def test_one_pdf_makes_previews_only_while_its_seconds_for_it_last(copy, monkeyp
     minutes each for a bad one — while every page view waited behind them.
     A kept preview costs a read; one not kept is made only while the PDF's
     clock lasts."""
-    from app import ask_pdf
+    from app.ask import ask_pdf
     name, d, page, bomb, entries = copy
     made = []
     real = preview._make

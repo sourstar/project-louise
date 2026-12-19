@@ -101,7 +101,7 @@ def sources(con, ref: str, *, now: float, from_address: str | None = None) -> li
     """Who is asked, in order: the address given by hand; every neighbour
     whose digest lists `ref` as a collection or a lineage; the `[peers]`
     list, blind. Each address once."""
-    from app import platform_config
+    from app.store import platform_config
     out: list[Source] = []
 
     def add(s: Source) -> None:
@@ -594,7 +594,7 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
         held_file_mod.model_keys(encoder, embed_model=(encoder_keys or {}).get("embed_model"),
                           query_model=(encoder_keys or {}).get("query_model"))
     if key is None or own_key is None:
-        from app import identity
+        from app.store import identity
         from app.bundles import keys as node_keys
         key = node_keys.load_signing_key()
         own_key = identity.own()

@@ -15,7 +15,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, embeddings, model_load, worker
+from app.engines import collections as collections_mod, embeddings, model_load
+from app.store import db
+from app.node import worker
 from tests.test_config_tiers_embed_mode import _collection
 
 URL = "http://localai:8080"
@@ -125,7 +127,7 @@ def test_an_idle_embedder_a_held_collection_names_is_never_unloaded(tmp_path, ru
     Perugia 2026-10-19). Amended (operator: "nothing is evicted only because
     it's idle, only if space is claimed"): it stays, on/off/lazy alike, until
     LocalAI's reclaimer needs its space."""
-    from app import node_state
+    from app.store import node_state
     held, calls = runner
     lazy = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy")
     off = _with(_collection(tmp_path, "wikipedia"), "vega-dar", "off")
@@ -139,7 +141,7 @@ def test_the_embeddings_client_records_each_answer_for_the_sweep(isolated_config
     """`embeddings._post` writes the (server, model) it just asked, at most
     once per _TOUCH_EVERY_S, into the node's store — from whichever process
     embeds — and never creates the store or fails the request over it."""
-    from app import node_state
+    from app.store import node_state
     recipe = collections_mod.EmbedRecipe(url=URL + "/v1/embeddings", api="vega", model="vega-4b",
                                          dtype="f16", ctx=512)
 
@@ -174,7 +176,7 @@ def test_a_leased_embedder_is_left_alone_until_the_lease_expires(tmp_path, isola
     start. A process embedding outside the worker leases the model; the
     sweep skips a leased model however idle it reads, and a lease a dead
     process left expires on its own."""
-    from app import node_state
+    from app.store import node_state
     model_load.reset()
     held = {"vega-4b"}
     monkeypatch.setattr(model_load, "_fetch_system", lambda server: frozenset(held))
@@ -204,7 +206,8 @@ def test_a_leased_embedder_is_left_alone_until_the_lease_expires(tmp_path, isola
 
 
 def test_the_lease_is_renewed_per_batch_and_released_with_the_command(tmp_path, isolated_config, monkeypatch):
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     recipe = collections_mod.EmbedRecipe(url=URL + "/v1/embeddings", api="vega", model="vega-4b",
                                          dtype="f16", ctx=512)
     seen = []
@@ -226,7 +229,7 @@ def test_the_lease_is_renewed_per_batch_and_released_with_the_command(tmp_path, 
 
 def test_the_lease_queries_walk_the_primary_key(isolated_config):
     """A read a settle beat and a write a batch: plan-checked (CLAUDE.md)."""
-    from app import node_state
+    from app.store import node_state
     with closing(node_state.connect()) as con:
         for sql, args in (("SELECT server, model FROM encoder_leases WHERE until > ?", (0.0,)),
                           ("DELETE FROM encoder_leases WHERE holder=?", ("x",))):
@@ -242,7 +245,8 @@ def test_a_command_holds_its_encoder_for_the_whole_block(isolated_config, monkey
     sweep unloaded its CPU twin every minute under a call of hours. The lease
     is written before the block, renewed beside it by a thread (one call may
     outlive a lease), and released when the block ends — by an error too."""
-    from app import encoder_use, node_state
+    from app.engines import encoder_use
+    from app.store import node_state
     recipe = collections_mod.EmbedRecipe(url=URL + "/v1/embeddings", api="vega",
                                          model="vega-4b-cpu", dtype="f16", ctx=512)
     renewed = []
@@ -270,7 +274,7 @@ def test_the_block_renews_its_pin_beside_the_call(isolated_config, monkeypatch):
     holder again; past model_pins.HOLDER_TTL_S under one CPU call the
     worker's reconcile dropped it as dead and the model ran unpinned. The
     renewal beside the call stamps the pin with the lease."""
-    from app import encoder_use, model_pins
+    from app.engines import encoder_use, model_pins
     recipe = collections_mod.EmbedRecipe(url=URL + "/v1/embeddings", api="vega",
                                          model="vega-4b-cpu", dtype="f16", ctx=512)
     stamps = []
@@ -288,7 +292,8 @@ def test_two_passes_with_one_pid_hold_two_leases(isolated_config, monkeypatch):
     one name; NeuRIS's release took gutenberg's, and the sweep unloaded
     gutenberg's CPU twin under a call of hours. The holder carries the PID
     namespace: one pass's release is its own."""
-    from app import encoder_use, model_pins, node_state
+    from app.engines import encoder_use, model_pins
+    from app.store import node_state
     holders = []
     for ns in ("pid:[4026534171]", "pid:[4026534999]"):
         monkeypatch.setattr(model_pins, "_tag", None)
@@ -322,6 +327,6 @@ def test_a_stop_of_a_model_not_loaded_is_already_stopped(monkeypatch):
 
 def test_the_embedder_commands_take_the_lease():
     import inspect
-    from app import louise
+    from app.surfaces import louise
     for fn in (louise.cmd_embedder_cpu_reference, louise._embedder_check_runs, louise._gate):
         assert "encoder_use.held(" in inspect.getsource(fn), fn.__name__

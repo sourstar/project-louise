@@ -164,7 +164,7 @@ class PlanStore:
 def search_plans(collection, translate: bool = True) -> Callable[[str], dict]:
     """`PlanStore`'s `make` for `collection`: the search's own plan."""
     def make(text: str) -> dict:
-        from app import language_plan
+        from app.ask import language_plan
         p = language_plan.plan(text, [collection], translate)
         main = p.main_for(collection) if translate else None
         return {"core": p.core, "translations": {k.lower(): v for k, v in (p.translations or {}).items() if v},
@@ -174,7 +174,7 @@ def search_plans(collection, translate: bool = True) -> Callable[[str], dict]:
 
 
 def _plan_of(row: dict):
-    from app.language_plan import LanguagePlan
+    from app.ask.language_plan import LanguagePlan
     return LanguagePlan(core=row["core"], only=tuple(row.get("only") or ()),
                         translations=dict(row.get("translations") or {}),
                         query_lang=row.get("query_lang"))
@@ -182,7 +182,7 @@ def _plan_of(row: dict):
 
 def call_reranker(recipe, query: str, texts: list[str], timeout: float) -> list[float]:
     """One request as `_rerank_list` sends it; the scores in text order."""
-    from app import retrieval
+    from app.ask import retrieval
     if recipe.api == "jina":
         body = {"query": query, "documents": texts, "top_n": len(texts)}
     else:
@@ -265,8 +265,8 @@ def build_index(where: Path, docs: Sequence[Doc], batch: int = 2000):
     import hashlib
     import shutil
 
-    from app import collections as collections_mod
-    from app import fts
+    from app.engines import collections as collections_mod
+    from app.store import fts
     sig = hashlib.sha256(json.dumps([[d.lang, d.chunks] for d in docs],
                                     ensure_ascii=False).encode("utf-8")).hexdigest()
     c = collections_mod.Collection(
@@ -293,7 +293,7 @@ def text_lists(index, plan, limit: int, main: Sequence[str] | None = None
     """The text leg's lists, as `_search_one_collection` runs it: each
     group the plan searches, with each of its variants; `main` the
     collection's main languages (`plan.main_for`), None for every group."""
-    from app import fts
+    from app.store import fts
     lists: list[list[dict]] = []
     own: set[int] = set()
     main = tuple(main) if main is not None else None
@@ -313,7 +313,7 @@ def text_lists(index, plan, limit: int, main: Sequence[str] | None = None
 def vector_list(ranking: Sequence[tuple[int, int]], docs: Sequence[Doc], limit: int) -> list[dict]:
     """An encoder's chunk ranking as the vector leg's list: chunk hits, cut
     where they hold `limit` records."""
-    from app import leg_depth
+    from app.format import leg_depth
     hits = [{"chunk_id": chunk_id(d, j), "book_id": d, "lang": docs[d].lang,
              "text": docs[d].chunks[j], "chapter": "", "source": "dense"}
             for d, j in ranking]
@@ -323,7 +323,7 @@ def vector_list(ranking: Sequence[tuple[int, int]], docs: Sequence[Doc], limit: 
 # ---------------------------------------------------------------- scoring
 
 def _first_relevant(ranked: list[dict], relevant: frozenset[int]) -> int:
-    from app import retrieval
+    from app.ask import retrieval
     for r, h in enumerate(ranked, 1):
         if _doc_of_record(retrieval.record_of(h)) in relevant:
             return r
@@ -366,7 +366,7 @@ def evaluate(out: Path, collection, docs: Sequence[Doc], questions: Sequence[Que
     side and ranks the set's chunks, (doc, chunk) best first: given, the
     translated rows gain "<encoder> per-language". Writes
     `out`/pipeline.json; returns it."""
-    from app import retrieval
+    from app.ask import retrieval
     call = call or call_reranker
     depths = sorted(set(depths))
     limit = max(k, depths[-1], 20)

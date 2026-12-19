@@ -1,4 +1,4 @@
-"""WHO HEARS A RUN (app/run_check.py; München, 2026-11-26).
+"""WHO HEARS A RUN (app/engines/run_check.py; München, 2026-11-26).
 
 bge-m3 was restarted with another env — its three parking lines, so another
 run. One question was answered from it; four minutes later the worker had
@@ -24,7 +24,10 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, copy_state, db, model_evict, run_check, worker
+from app.engines import collections as collections_mod, model_evict, run_check
+from app.hold import copy_state
+from app.store import db
+from app.node import worker
 from app.hold import runs as hold_runs
 from app.verify import backend_gate
 from tests.test_model_load import REAL_FETCH  # taken before conftest's stand-in replaces it
@@ -192,7 +195,7 @@ def pids(monkeypatch):
     """The backend processes the runner's listing names — (pid, started_at)
     — as model_load last read them, and since when this process knows each
     (long enough, unless a test says otherwise)."""
-    from app import model_load
+    from app.engines import model_load
     now = {"medcpt-article": (101, "2026-11-26T08:00:00Z"), "medcpt-query": (102, "2026-11-26T08:00:00Z")}
     seen = {}
 
@@ -424,7 +427,7 @@ def test_the_runners_listing_names_a_process_by_its_pid_and_its_start(monkeypatc
     """THE THIRD READ: every test faked `known_process`; the listing's own
     reading of it, here."""
     import httpx
-    from app import httpc, model_load
+    from app.engines import httpc, model_load
     rows = {"loaded_models": [{"id": "vega-bge-m3", "backend": "vega", "size_vram": 900 << 20,
                                "process": {"pid": 57, "started_at": "2026-11-26T08:06:22Z", "cpu_percent": 0.0}},
                               {"id": "louise-chat", "size_vram": 7 << 30, "process": {"pid": 58}}]}
@@ -460,7 +463,8 @@ def test_the_question_card_parks_only_an_admitted_run_too(node, endpoint, monkey
     """THE SECOND REVIEW, blocking: a question gives the card back by
     `question_card._give_back`, which parked every corpus encoder that says
     it parks and never asked the rule."""
-    from app import model_evict, model_load, question_card
+    from app.engines import model_evict, model_load
+    from app.ask import question_card
     asked, verbs = [], []
     monkeypatch.setattr(model_load, "held_sizes", lambda server, max_age_s=None: {"vega-nemotron": (55, 2 << 30)})
     monkeypatch.setattr(model_load, "parks", lambda server: {"vega-nemotron"})
@@ -764,7 +768,7 @@ def test_a_document_look_that_keeps_failing_is_put_off_longer_each_time_and_hold
     the embed stage does not hold for. Each collection's own look backs off;
     nothing else is held."""
     import httpx
-    from app import encoder_timeouts
+    from app.engines import encoder_timeouts
     root, collection, codex = node
     con = db.connect(collection)
     assert backend_gate.embed_allowed(con, collection) is True

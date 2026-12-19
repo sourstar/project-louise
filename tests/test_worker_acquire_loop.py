@@ -11,7 +11,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, config, db, worker
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.node import worker
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +115,7 @@ def test_acquisition_with_no_profile_refuses_instead_of_fetching_demo(
     gutenberg's `profile = "full"` lost in a TOML rewrite.
     """
     from dataclasses import replace as _replace
-    from app import db
+    from app.store import db
 
     c = _replace(_collection(tmp_path), profile=None)
     con = db.connect(c)

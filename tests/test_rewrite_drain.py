@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import embeddings, vector_index, worker
+from app.engines import embeddings
+from app.store import vector_index
+from app.node import worker
 
 
 def coll(tmp_path, name="normattiva"):

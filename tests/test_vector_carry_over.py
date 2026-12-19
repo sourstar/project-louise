@@ -21,7 +21,7 @@ very cost `cdc` exists to avoid".
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embeddings
+from app.engines import collections as collections_mod, embeddings
 
 
 @pytest.fixture

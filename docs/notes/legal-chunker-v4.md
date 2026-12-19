@@ -1,6 +1,6 @@
 # legal_article version 4, and what moving the shared legal space to it takes (2026-11-21)
 
-**Status:** v4 is BUILT (app/chunking_legal.py, tests/test_chunking_legal_v4.py) and
+**Status:** v4 is BUILT (app/format/chunking_legal.py, tests/test_chunking_legal_v4.py) and
 cuts nothing on the node: `CHUNK_VERSION` and `SHARED_LAYER` stay 3, so every layer
 cuts as before. Its abbreviations are CHECKED against the Style Guide and real EUR-Lex
 text in the 24 languages and corrected (2026-11-21,
@@ -183,7 +183,7 @@ so its count runs with `--toml` (35f303c7): pilot first, then whole.
 | every chunk id | `<uid>:<seq>:<chunker version>` changes, even where the text is the same | 06 §6.3, 09 §9.5 |
 | every part's `chunks_root` (and `chunks` where a cut moved) | SHA-256 over each chunk's id and BLAKE2b-128 of its text | 09 §9.4 |
 | the vector table | its rows are keyed on `id`. A table pinned to S3 is a refuse-to-start under an S4 Codex | invariant 1, embeddings schema |
-| the text index | it stores `chunk_id` (app/fts.py). Tantivy cannot change a stored field in place: an update deletes and re-adds, which tokenizes again | |
+| the text index | it stores `chunk_id` (app/store/fts.py). Tantivy cannot change a stored field in place: an update deletes and re-adds, which tokenizes again | |
 | bundles, coverage rows, `chunk_verification`, attestations | they name the old ids, collection and space | 09 §9.7, §9.10 |
 | gate statements | each is signed for one `space_id` (app/hold/runs.py), so none speaks for S4 | 03 §3.3 |
 | claims that name a chunk | `mention` and `evidence_chunk` claims are `{uid, chunk_id, text_hash}`. They are re-matched by `(uid, text_hash)`. Which annotations collections name these four is owed from the node | 09 §9.5 |

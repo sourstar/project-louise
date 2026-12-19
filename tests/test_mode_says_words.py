@@ -8,7 +8,8 @@ import re
 
 import pytest
 
-from app import node_state, status
+from app.store import node_state
+from app.hold import status
 
 
 @pytest.mark.parametrize("state", [k for k in node_state.MODE_RUNS if k != "running"])
@@ -27,8 +28,10 @@ def test_the_librarys_top_line_says_the_mode_by_its_label(state, isolated_config
     the buttons that say "download/seeding only" (2026-11-22)."""
     from fastapi.testclient import TestClient
 
-    from app import config, spaces, web
-    from app.api import app
+    from app.store import config
+    from app.engines import spaces
+    from app.surfaces import web
+    from app.surfaces.api import app
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")

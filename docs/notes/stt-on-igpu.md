@@ -28,8 +28,8 @@ labelled as such.*
 - **The model name** lives in the node's `platform.toml` `[speech]
   stt_model`. Read it with `louise node speech show`, never from this note.
 - **The path:** the Ask page records a 16 kHz mono 16-bit WAV.
-  `POST /v1/audio/transcriptions` (app/transcribe.py) sends it to the VAD,
-  then to the STT model on CHAT_URL's LocalAI (app/voice.py `server`). STT
+  `POST /v1/audio/transcriptions` (app/ask/transcribe.py) sends it to the VAD,
+  then to the STT model on CHAT_URL's LocalAI (app/ask/voice.py `server`). STT
   has no server of its own today.
 - **No CPU speed figure for parakeet is recorded in the repository.** The
   session measures its own baseline first (§4, step 2).
@@ -241,7 +241,7 @@ and cons:
     backend and the model on it.
   - (b), not chosen: a second, small LocalAI just for speech on the iGPU.
     It would have kept the B70's LocalAI untouched, but Louise sends STT to
-    CHAT_URL's server (app/voice.py), so it would need a speech server of
+    CHAT_URL's server (app/ask/voice.py), so it would need a speech server of
     its own: a code change.
 - **One instance is enough** (LocalAI master, read 2026-11-11). A backend
   runs as its own process with its own `lib/` (`run.sh`).
@@ -266,13 +266,13 @@ and cons:
        model's YAML at its concrete backend (`cpu-parakeet-cpp`), so the
        live model cannot move to the iGPU unasked.
 - **Checks before either:**
-  - **The resident keeper:** app/resident.py budgets the B70 from
+  - **The resident keeper:** app/engines/resident.py budgets the B70 from
     `/system`'s `size_vram`. A model on the iGPU listed by the same LocalAI
     must not be counted against the B70's budget.
   - **LocalAI's own VRAM figures:** the reclaimer and the watchdog
     (localai-bugs.md B4, B6) see one usage figure. An iGPU in the same
     LocalAI must not confuse it.
-  - **The System page's GPU panel** (app/gpu_probe.py) reads the xe driver,
+  - **The System page's GPU panel** (app/engines/gpu_probe.py) reads the xe driver,
     and says nothing of an amdgpu iGPU.
 
 ## 7. Transcribing while the reader speaks
@@ -281,7 +281,7 @@ and cons:
 don't have to wait the end to start processing and the result is in
 realtime".*
 
-**Today** (app/static/voice.js, app/transcribe.py):
+**Today** (app/static/voice.js, app/ask/transcribe.py):
 - the page records the whole question and stops after `AUTO_STOP_MS` =
   1,500 ms of quiet;
 - then it uploads the WAV, and the VAD and the STT run on the whole clip.
@@ -343,7 +343,7 @@ everything they said.
 changing the speech processing logic: do it at the end of the speech".*
 
 - **The speech processing is unchanged.** The page still records the whole
-  question, and app/transcribe.py still runs the VAD and then the STT on
+  question, and app/ask/transcribe.py still runs the VAD and then the STT on
   the whole clip after `AUTO_STOP_MS` of quiet. §7's A, B and C are not
   built. Only the engine under the STT model moves.
 - **`python3 -m tools.stt_igpu yaml`** (§4 steps 3.1 and 3.4): from the
@@ -364,7 +364,7 @@ changing the speech processing logic: do it at the end of the speech".*
   subtracted from its margin sample. The fix:
   - the GPU probe now gives each process's namespace pid (`ns_pid`, which
     is `/system`'s backend pid);
-  - app/resident.py remembers a model whose backend is on another card
+  - app/engines/resident.py remembers a model whose backend is on another card
     (`elsewhere` in `state/resident-budget.json`), counts it at 0, leaves
     it out of the margin, and skips its room check, until it is seen on
     the B70 again;
@@ -378,7 +378,7 @@ changing the speech processing logic: do it at the end of the speech".*
     Louise cannot correct those, so they are measured there;
   - the System page lists each model under the card its backend runs on,
     by the probe's `ns_pid`, and the CPU's models on a CPU card
-    (app/gpu_models.py `by_card`, #537).
+    (app/engines/gpu_models.py `by_card`, #537).
 
 ## 6. Results
 

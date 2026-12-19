@@ -1,5 +1,5 @@
 """tests/test_scheduled_checks.py — the plan in the background (03 §3.2;
-app/scheduled_checks.py): due when a snapshot has no scheduled check or one
+app/node/scheduled_checks.py): due when a snapshot has no scheduled check or one
 cadence has passed since; run as a child process, its report kept; a stop
 ends the child and records nothing; a timed-out run is recorded as such;
 nothing runs in a mode that does not parse; one collection per turn. And
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import scheduled_checks as sc
+from app.node import scheduled_checks as sc
 
 NOW = 1_800_000_000.0
 MIB = 2 ** 20
@@ -90,7 +90,8 @@ def test_a_run_is_a_child_its_report_kept_and_a_stop_ends_it():
 
 
 def test_a_turn_runs_one_due_collection_only_in_a_mode_that_parses(isolated_config, monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     from app.share import seeder
     monkeypatch.setattr(seeder, "current_snapshot", lambda d: SimpleNamespace(snapshot_id="2026-09"))
     ran, lines = [], []
@@ -114,7 +115,8 @@ def test_a_turn_runs_one_due_collection_only_in_a_mode_that_parses(isolated_conf
 
 
 def test_the_worker_starts_the_runner_and_show_reports_the_last():
-    from app import louise, worker
+    from app.surfaces import louise
+    from app.node import worker
     assert "scheduled_checks.loop" in inspect.getsource(worker)
     assert "scheduled_check" in inspect.getsource(louise._show_shard)
 
@@ -128,7 +130,8 @@ def test_a_collection_renamed_while_it_is_checked_is_recorded_under_its_new_name
     and no folder is re-created."""
     import shutil
     import pytest
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     from app.hold import check as chk, collection as col, runs
     from app.hold.codex import CodexError
     from app.share import seeder
@@ -164,7 +167,7 @@ def test_a_collection_renamed_while_it_is_checked_is_recorded_under_its_new_name
 def test_the_check_runs_with_a_quarter_of_the_parse_pool(monkeypatch):
     """2026-11-07: wikidata's check at the whole quota (12 children, 5.3 GB)
     beside the parse pool passed the worker's 24 GiB cap twice in 7 minutes."""
-    from app import parallel
+    from app.engines import parallel
     monkeypatch.setattr(parallel, "processes", lambda: 11)
     assert sc.check_processes() == 2 and sc.child_env()["PARSE_PROCESSES"] == "2"
     monkeypatch.setattr(parallel, "processes", lambda: 2)
@@ -269,7 +272,8 @@ def _killed_mid_check(root, name: str, *, run=None, ready=lambda m: True) -> Non
 
 
 def _running_with_a_snapshot(monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     from app.share import seeder
     monkeypatch.setattr(seeder, "current_snapshot",
                         lambda d: SimpleNamespace(snapshot_id="2026-09", hash="sha256:aa"))
@@ -320,7 +324,7 @@ def test_a_run_the_worker_died_under_is_interrupted_counted_and_bounded(isolated
     assert any(m.startswith("gutenberg: ") and "never ended" in m and "interrupted 2 time(s)" in m
                and "not retried before" in m for m in lines), lines
     assert sc.turn(stop=lambda: False, log=lines.append, now=NOW + 120, run=_passes(ran)) is None and ran == []
-    from app import louise
+    from app.surfaces import louise
     codex = col.read(root, "gutenberg")
     shown = louise._scheduled_check(root, "gutenberg", codex)       # what `hold collection show` displays
     assert shown["outcome"] == "interrupted" and shown["interrupts"] == 2
@@ -393,7 +397,7 @@ def test_a_stop_is_not_an_interruption(isolated_config, monkeypatch, tmp_path):
     ran, lines = [], []
     assert sc.turn(stop=lambda: False, log=lines.append, now=NOW + 60, run=_passes(ran)) == "gutenberg"
     assert not any("never ended" in m for m in lines) and sc.last(root, "gutenberg")["outcome"] == "pass"
-    from app import worker
+    from app.node import worker
     assert "check_thread.join(timeout=CHECK_STOP_WAIT_S)" in inspect.getsource(worker)
     assert worker.CHECK_STOP_WAIT_S > sc.STOP_GRACE_S
 
@@ -498,8 +502,8 @@ def test_a_paused_collection_with_a_due_snapshot_is_held_and_runs_once_resumed(i
     have been checked inside the worker while the operator checked it in
     its own container). The paused set is read once a turn; `show` says
     the check is held."""
-    from app import collections as collections_mod
-    from app import node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     from app.share import seeder
     monkeypatch.setattr(seeder, "current_snapshot", lambda d: SimpleNamespace(snapshot_id="2026-09"))
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
@@ -526,7 +530,7 @@ def test_a_paused_collection_with_a_due_snapshot_is_held_and_runs_once_resumed(i
 
 
 def test_a_store_that_cannot_be_read_runs_no_check_this_beat(isolated_config, monkeypatch):
-    from app import node_state
+    from app.store import node_state
     from app.share import seeder
     monkeypatch.setattr(seeder, "current_snapshot", lambda d: SimpleNamespace(snapshot_id="2026-09"))
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
@@ -542,7 +546,7 @@ def test_an_annotations_collection_is_checked_like_any_other(isolated_config, mo
     quarantine on the node, "roots not yet run on this peer", with no
     attestation ever written (2026-11-18). Now it is due like any collection,
     and checked against its own SHARD — no corpus is passed as its origin."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import codex as cx
     root = _running_with_a_snapshot(monkeypatch)
     (root / "articles").mkdir(parents=True)
@@ -594,7 +598,7 @@ def test_a_check_killed_for_memory_is_held_and_the_worker_goes_on(tmp_path, monk
     ends by SIGKILL. The worker's watcher reads it as the check's own — no
     worker hold — and the record says MEMORY_KILLED with the counter."""
     import threading
-    from app import oom_hold
+    from app.engines import oom_hold
     cg = tmp_path / "cg"
     cg.mkdir()
     (cg / "memory.events").write_text("oom 0\noom_kill 0\n")
@@ -635,7 +639,7 @@ def test_a_check_ended_by_sigkill_that_no_stop_sent_is_a_memory_kill(tmp_path):
 
 
 def test_a_held_check_waits_for_its_release_whatever_the_snapshot(isolated_config, monkeypatch, tmp_path, capsys):
-    from app import louise
+    from app.surfaces import louise
     root = _running_with_a_snapshot(monkeypatch)
     monthly = SimpleNamespace(update=SimpleNamespace(cadence="monthly"))
     sc.record(root, "gutenberg", "2026-09", {"exit": -9, "outcome": sc.MEMORY_KILLED, "secs": 2649.0,

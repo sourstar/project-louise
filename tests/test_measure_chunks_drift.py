@@ -26,7 +26,7 @@ def test_a_record_is_counted_by_cutting_its_sections_as_landing_does(isolated_co
     """A record line has no chunk count (München, 2026-10-25: the first form
     of the tool read 0 for all 79,658): the count is the record's sections
     through `layers.chunks_for_document`, the cut `hold.land.cut` makes."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import land
     c = collections_mod.default_collection()
     rec = {"uid": "gutenberg:10001", "native_id": 10001,

@@ -43,7 +43,7 @@ class TemplateError(CodexError):
 
 
 def _registry() -> dict:
-    from app.collections import PLUGIN_REGISTRY      # lazy: see the docstring
+    from app.engines.collections import PLUGIN_REGISTRY      # lazy: see the docstring
     return PLUGIN_REGISTRY
 
 
@@ -165,7 +165,7 @@ def default_layers(source) -> tuple[Layer, ...]:
     declared = getattr(source, "default_layers", None)
     if declared:
         return tuple(_layer(d, i) for i, d in enumerate(declared))
-    from app import chunking
+    from app.format import chunking
     name = chunking.chunker_name(getattr(source, "chunking_profile", None),
                                  getattr(source, "mutability", None))
     return (Layer(Chunker(name, chunking.chunk_version_for(name), {}), "default"),)
@@ -192,7 +192,7 @@ def default_slicing(source) -> dict[str, Any]:
 def default_profile(source) -> dict[str, Any] | None:
     """09 §9.3's `profile`, the plugin-defined descriptor, from the plugin's
     `default_profile` unless the recipe writes one: an ELI profile and, for
-    a versioned collection, its validity axis (app/validity.py)."""
+    a versioned collection, its validity axis (app/engines/validity.py)."""
     p = getattr(source, "default_profile", None)
     return dict(p) if isinstance(p, dict) else None
 

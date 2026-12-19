@@ -1,4 +1,4 @@
-"""Units sized by measured duration (app/sizing.py) — cost tests.
+"""Units sized by measured duration (app/node/sizing.py) — cost tests.
 
 The defect being fixed is invisible at fixture scale and expensive at
 corpus scale: `FTS_BATCH_DOCS=200` is 0.4 s of work for pubmed and 14-37 s
@@ -8,7 +8,8 @@ be handed back, so these numbers bound B2/B3 in docs/notes/scheduling.md §10.
 """
 import pytest
 
-from app import config, sizing, worker
+from app.store import config
+from app.node import sizing, worker
 
 
 @pytest.fixture
@@ -108,7 +109,7 @@ def test_the_worker_keys_sizing_per_collection_and_stage(tmp_path):
     """Two collections can share a name and point at different corpora, so
     the key is the manifest PATH — the rule the re-index cursor learned the
     hard way."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     def made(name, where):
         return collections_mod.Collection(
@@ -128,7 +129,7 @@ def test_sizing_labels_name_the_collection_not_the_file(tmp_path):
     directory it then read `data` for the default collection, whose
     manifest sits at the data root rather than in a directory named after
     it. The name is registered beside the key instead."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     def made(name, manifest):
         return collections_mod.Collection(
@@ -146,7 +147,7 @@ def test_sizing_labels_name_the_collection_not_the_file(tmp_path):
 
 
 def test_the_worker_falls_back_to_the_configured_counts(tmp_path, isolated_config):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -298,7 +299,7 @@ def test_a_batch_that_overran_the_budget_shrinks_whatever_the_model_says(s):
 # ------------------------------------- the text index, sized in chunks
 
 def _fts_collection(tmp_path, name="normattiva-nemo"):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.Collection(
         name=name, plugin="normattiva", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / name / "manifest.db",

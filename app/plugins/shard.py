@@ -67,7 +67,7 @@ class ShardSource:
 
     #: The inner plugin's readers of ITS corpus — a book directory, a
     #: container, the origin's live form — which a peer holding only the
-    #: shards does not have. Hidden, so app/plugin_io.py falls back to the
+    #: shards does not have. Hidden, so app/engines/plugin_io.py falls back to the
     #: protocol (`fetch`/`parse` below, reading the records) and freshness
     #: answers "unavailable" (05 §5.3). Forwarded, gutenberg's `read_text`
     #: looked for an epub in a directory that does not exist and wrote "not

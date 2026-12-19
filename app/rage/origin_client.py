@@ -62,7 +62,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app import fetch_identity
+from app.store import fetch_identity
 from app.rage import h2_threads
 
 #: the Met's one HTTP/2 connection is shared by the fetch threads: h2's
@@ -73,7 +73,7 @@ h2_threads.install()
 #: answers 403 to a library's default; the Met's Imperva does too (2026-11-30).
 #: A descriptive product string with a contact URL and the library under it.
 def user_agent() -> str:
-    """The User-Agent every request carries, resolved now (app/fetch_identity.py):
+    """The User-Agent every request carries, resolved now (app/store/fetch_identity.py):
     a changed identity is in force at the next request, with no restart."""
     return fetch_identity.user_agent(f"httpx/{httpx.__version__}")
 

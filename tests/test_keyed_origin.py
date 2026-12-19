@@ -1,5 +1,5 @@
 """An origin that names its unit by the origin's own stable key, resolved in
-a run (09 §9.5 amended 2026-11-17; app/keyed_origin.py): every plugin that
+a run (09 §9.5 amended 2026-11-17; app/engines/keyed_origin.py): every plugin that
 declares it implements the platform's hooks, at the parser versions it
 declares it from; and the shared table answers a key from one row group."""
 from __future__ import annotations
@@ -7,9 +7,9 @@ from __future__ import annotations
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod
-from app import keyed_origin
-from app.keyed_origin import KeyTable, KeyTableError
+from app.engines import collections as collections_mod
+from app.engines import keyed_origin
+from app.engines.keyed_origin import KeyTable, KeyTableError
 
 
 def _versions(plugin):

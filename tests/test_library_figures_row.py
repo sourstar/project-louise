@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from types import SimpleNamespace
 
-from app import web
-from app import collection_card
+from app.surfaces import web
+from app.node import collection_card
 from app.hold import figure_embed as fe
 
 
@@ -60,7 +60,7 @@ def _codex(figures=None, line=1, weights="sha256:other"):
 
 
 def test_the_view_is_none_where_the_records_carry_no_figures_and_live_with_a_side(tmp_path, monkeypatch):
-    from app import figure_vectors as fv
+    from app.store import figure_vectors as fv
     from app.ask import results as ask_results
     monkeypatch.setattr(ask_results, "_root", lambda: tmp_path)
     monkeypatch.setattr(fv, "count", lambda c: 40)
@@ -119,7 +119,7 @@ def test_every_snapshot_create_path_counts_its_images():
 def test_only_a_whole_pass_over_the_latest_snapshot_counts_the_target(monkeypatch):
     """München's review of 5f4677f3: `--shard all/00001` would have set the
     Met's target to that part's 15,030 against 186,775 held."""
-    from app import louise
+    from app.surfaces import louise
     latest = SimpleNamespace(snapshot_id="2026-12")
     older = SimpleNamespace(snapshot_id="2026-11")
     monkeypatch.setattr(louise, "_latest_snapshot", lambda root, name, sid=None: latest)
@@ -138,7 +138,7 @@ def test_only_a_whole_pass_over_the_latest_snapshot_counts_the_target(monkeypatc
 def test_the_pass_writes_the_target_only_behind_the_whole_pass_check():
     """The write in cmd_figures_embed is guarded by the check above."""
     import inspect
-    from app import louise
+    from app.surfaces import louise
     src = inspect.getsource(louise.cmd_figures_embed)
     guard = src.index("_figures_pass_is_whole(a, name, snapshot)")
     assert guard < src.index("fe.write_progress(")
@@ -149,7 +149,7 @@ def test_a_dry_run_without_a_figures_side_counts_the_images_held(tmp_path, monke
     """`hold figures embed --dry-run` on gutenberg or EUR-Lex today: nothing
     would embed, and the snapshot's images are counted for the card."""
     import pytest
-    from app import louise
+    from app.surfaces import louise
     from app.hold.codex import CodexError
     snap = SimpleNamespace(snapshot_id="2026-12", figures=(SimpleNamespace(figures=5),))
     monkeypatch.setattr(louise, "_latest_snapshot", lambda root, name, sid=None: snap)

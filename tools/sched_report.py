@@ -23,7 +23,9 @@ import sys
 import time
 from pathlib import Path
 
-from app import collections as c_mod, config, db, parallel, worker
+from app.engines import collections as c_mod, parallel
+from app.store import config, db
+from app.node import worker
 from app.rage import bench as rage_bench, card_record
 from app.bundles import genesis
 
@@ -55,7 +57,7 @@ def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None,
            allowed: tuple[str, ...] = ()) -> bool:
     """Plan + time one query. `sized_rows`: the query walks a rowid window
     that the WORKER sizes to a time target in its own process
-    (app/sizing.py `note_window`), invisible from here. Its row is timed at
+    (app/node/sizing.py `note_window`), invisible from here. Its row is timed at
     the given width and judged on what it costs PER ROW: slow only if the
     narrowest window the worker may use would still miss the target. At
     the static width it read BAD on every collection of the live node
@@ -138,7 +140,7 @@ def queries(names) -> bool:
             ("fts batch peers (fresh)", worker._FTS_FRESH_PEERS,
              (config.MAX_RETRIES, "x", 999)),
             # NOTE: timed at the STATIC default width. The width the worker
-            # actually uses is adapted in ITS process (app/sizing.py) and is
+            # actually uses is adapted in ITS process (app/node/sizing.py) and is
             # invisible from here, so this row is the "before" number by
             # construction — read `--shares` for the live widths.
             ("fts reindex window (default width)", worker._FTS_REINDEX_WINDOWED,
@@ -192,7 +194,7 @@ def phases(name: str) -> None:
     col = c_mod.by_name(name)
     if col is None or not col.genesis_archive:
         print(f"{name}: no genesis archive"); return
-    from app import licensing        # invariant 9: documents' text is parsed (audit)
+    from app.engines import licensing        # invariant 9: documents' text is parsed (audit)
     licensing.require_ack_or_exit(col, use="its documents are parsed")
     con = db.connect(col)
     row = con.execute(
@@ -288,11 +290,11 @@ def shares(names, limit: int = 12) -> None:
     """What each collection actually GOT from each contended resource.
 
     Read out of the worker's own log rather than measured here: the
-    scheduler's accounting lives in the worker process (app/sched.py), and
+    scheduler's accounting lives in the worker process (app/engines/sched.py), and
     a second process cannot see it. The worker publishes a line per
     resource every SHARES_LOG_INTERVAL_S; this prints the most recent ones.
     """
-    print("=== shares (from the worker log; app/sched.py accounting):")
+    print("=== shares (from the worker log; app/engines/sched.py accounting):")
     seen = 0
     for name in _names(names):
         col = next((c for c in c_mod.load_all() if c.name == name), None)
@@ -373,7 +375,7 @@ def bench(collection: str, since: float, until: float, *, card: str | None = Non
     """One collection's row for a window (app/rage/bench.py), and the RAGE
     settings command a row measured alone can be recorded with."""
     import json
-    from app import embeddings
+    from app.engines import embeddings
     r = rage_bench.row(collection, since, until, card=card)
     col = c_mod.by_name(collection)
     settings = None

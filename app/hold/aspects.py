@@ -255,7 +255,7 @@ class Reads:
 
 
 def _rule_inputs(c: Codex) -> list[Any]:
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     return [layers_mod.rule_input(c, l.rule) for l in c.layers]
 
 

@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from tools.measure import chat_eval
 from tools.measure import rerank_bench as rb
 
@@ -491,7 +492,7 @@ def test_a_speed_capture_searches_as_the_ask_tabs_speed_and_never_mixes(tmp_path
     model either way. Pinned: a Quality file and a Speed file never mix, nor
     a file of the first plan (`plan_v`) with one of today's; a file written
     before the key is a Quality one."""
-    from app import language_plan, reading
+    from app.ask import language_plan, reading
     seen = []
 
     class Speedy(_Search):

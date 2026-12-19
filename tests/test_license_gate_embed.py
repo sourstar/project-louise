@@ -8,7 +8,9 @@ still had its documents embedded once they were past fts: use of the
 corpus, which invariant 9 forbids "however the data arrived". Found by the
 review of `louise health`, 2026-09-13.
 """
-from app import collections as collections_mod, db, licensing, worker
+from app.engines import collections as collections_mod, licensing
+from app.store import db
+from app.node import worker
 
 
 def _collection(tmp_path):

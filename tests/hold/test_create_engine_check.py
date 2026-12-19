@@ -12,8 +12,9 @@ import json
 
 import pytest
 
-from app import embeddings, louise, run_check
-from app import node_create
+from app.engines import embeddings, run_check
+from app.surfaces import louise
+from app.node import node_create
 from app.bundles import keys as node_keys
 from app.hold.codex import CodexError, canonical_json, digest
 from app.hold.embedder import StatedRun
@@ -31,7 +32,7 @@ def a_run(engine=None, weights=WEIGHTS) -> StatedRun:
 
 
 def _recipe(**kw):
-    from app.collections import EmbedRecipe
+    from app.engines.collections import EmbedRecipe
     return EmbedRecipe(url=URL, api="vega", model="vega-m", dtype="f16", ctx=512, dim=768, **kw)
 
 

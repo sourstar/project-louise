@@ -49,7 +49,7 @@ def own_address(cfg=None) -> str:
     """`[node] address` (07 §7.8), else this host and port as the node sees
     them — reachable only on the LAN the container is on."""
     import socket
-    from app import config, platform_config
+    from app.store import config, platform_config
     cfg = cfg or platform_config.load()
     if cfg.peers.address:
         return cfg.peers.address
@@ -62,7 +62,7 @@ def own_port(cfg=None) -> int:
     `[node] address` when it is set — the reachable one — else the
     process's own."""
     from urllib.parse import urlsplit
-    from app import config, platform_config
+    from app.store import config, platform_config
     cfg = cfg or platform_config.load()
     if cfg.peers.address:
         parts = urlsplit(cfg.peers.address)
@@ -90,7 +90,7 @@ def leads(collection, frozen=None) -> bool:
     switch — carries no benchmark for the space, and the others' rendezvous
     moves on to the next in the ordering, which embeds only what still
     lacks a bundle; the partial work the peer bundled stays."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.share import frozen as frozen_mod
     if getattr(collection, "name", None) in (frozen if frozen is not None else frozen_mod.frozen_names()):
         return False
@@ -146,7 +146,7 @@ def entries(root: Path, collections) -> list[dict[str, Any]]:
     a snapshot of (04 §4.3), with its members; what cannot be taken from
     it — held unshared, or never built — is not announced (09 §9.9,
     amended 2026-10-21, operator)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold.codex import lineage_id
     from app.share import frozen as frozen_mod
     out = []
@@ -286,7 +286,7 @@ def peer_port(cfg=None) -> int | None:
     peer_port` (07 §7.8), else the session's own when one runs — reachable
     on the LAN the container is on — else none (a node that does not share
     names no swarm)."""
-    from app import platform_config
+    from app.store import platform_config
     cfg = cfg or platform_config.load()
     if cfg.peers.peer_port:
         return cfg.peers.peer_port
@@ -407,7 +407,8 @@ def beat(collections, *, now: float | None = None, client=None,
     node's digest. Nothing without a key (a node that cannot sign says
     nothing), nothing without recipients."""
     global _last_digest_at, _sent_to
-    from app import collections as collections_mod, identity
+    from app.engines import collections as collections_mod
+    from app.store import identity
     from app.bundles import keys as node_keys
     from app.share import attest as attest_mod
     now = peers.now() if now is None else now
@@ -430,7 +431,7 @@ def beat(collections, *, now: float | None = None, client=None,
     out: dict[str, Any] = {"acted": acted, "claims": claims,
                            "forwarded": forward_events(client=client, now=now, stop=stop, log=log),
                            "digest": None}
-    from app import node_state
+    from app.store import node_state
     requested = node_state.take_digest_request()
     due = force or requested or now - _last_digest_at >= peers.INTERVAL_S
     if not due:

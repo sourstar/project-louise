@@ -249,7 +249,7 @@ them.
   | | who | where |
   |---|---|---|
   | decides the value | RAGE, per job type (a collection's one kind of work at one endpoint): 50 ms (20 at first), then its own trim | a RUNTIME value, kept as the last good one like its requests in flight (invariant 10) — not an `[encoder]` key, not in a signed recommendation (09 §9.19), no dialog |
-  | writes it into the request | Louise's embedding client, every place a body is built — the gate's and the probe's too | app/embeddings.py (`_body`, the probes) |
+  | writes it into the request | Louise's embedding client, every place a body is built — the gate's and the probe's too | app/engines/embeddings.py (`_body`, the probes) |
   | carries it | LocalAI, then the VeGa wrapper; neither reads it to decide | the request's `metadata` (§3) |
   | obeys it | llama.cpp's server: the deadline and §1.2's three rules | P11, part 1 |
   | answers for a request without it | the model's YAML default, written once at deploy | deploy/vega/stage/models/ |
@@ -279,7 +279,7 @@ them.
   2,475 MiB stay: ≈ 26.5 GB at rest, and under 30 GB with the corpus at its
   recorded peak — one to two GB under the reclaimer's line, not four. The
   query path (rerankers, query encoders, chat) joins once a creation is
-  measured small against a person's wait (app/resident.py's tiers keep them
+  measured small against a person's wait (app/engines/resident.py's tiers keep them
   loaded today); a chat turn then carries a keep of minutes, so a follow-up
   finds its cached prompt.
 - **A query that finds no room** — the operator's order, as the code
@@ -299,7 +299,7 @@ them.
   By §0's arithmetic 2 and 3 should rarely fire; the BEFORE/AFTER rows of
   §7 step 6 count them.
 - **The keeper meets sizes it does not yet understand** (review; §6): an
-  opted-in model has TWO sizes, idle and running, and app/resident.py's
+  opted-in model has TWO sizes, idle and running, and app/engines/resident.py's
   `REST_FLOOR` takes the idle one for a model partly off the card. First
   deployment: the released memory is HEADROOM, not budget — the keeper
   counts an opted-in model at its running size, by rule (it reads the
@@ -351,7 +351,7 @@ them.
 | unknown | why it decides | how |
 |---|---|---|
 | **How long is a creation + free, per encoder?** The go / no-go number. | Paid at every busy period, and on every request whose keep was too short. A corpus input is short work: a 1,000-token chunk on qwen3-4b at its gated 1,651 tok/s is ≈ 0.6 s. A creation allocates AND ZEROES the KV cache (≈ 1.1 GiB for qwen3-4b), reserves the compute buffers from the worst-case graphs, and the first decode commits the op pool again (§3). Expected in the tens to hundreds of ms — an expectation, not a measurement. | the instrument below, per encoder at its live settings (ctx, batch, ubatch, flash attention, cache types); the first decode after a creation timed apart — the queue and its compiled kernels are the process's (§3), so it should not compile again: to confirm |
-| Does freed context memory go back to the DRIVER on the B70? | The code says the backend gives it all back (§3: the op pools die with the context; KV and compute buffers are `zeMemFree`d). What reading cannot settle is the driver's side — compute-runtime and `xe` handing the pages back at the free, or keeping them for reuse — and what a process keeps whatever is freed (its ~270 MiB floor, §6; upstream #25271 measured 158 MB left on CUDA after a FULL sleep). | per process, before, during and after a free: the backend's own count (`GGML_SYCL_MEMTRACE=1`: every allocation and free by kind — buffers, pool_leg, pool_vmm — and the device's total / free / allocated / other) beside the driver's (the xe fdinfo app/gpu_memory.py reads, `vram0` and host apart; LocalAI's `/system` `size_vram`); the startup lines `GGML_SYCL_SUPPORT_VMM` / `GGML_SYCL_ENABLE_VMM` / `GGML_SYCL_USE_LEVEL_ZERO_API` say which paths run |
+| Does freed context memory go back to the DRIVER on the B70? | The code says the backend gives it all back (§3: the op pools die with the context; KV and compute buffers are `zeMemFree`d). What reading cannot settle is the driver's side — compute-runtime and `xe` handing the pages back at the free, or keeping them for reuse — and what a process keeps whatever is freed (its ~270 MiB floor, §6; upstream #25271 measured 158 MB left on CUDA after a FULL sleep). | per process, before, during and after a free: the backend's own count (`GGML_SYCL_MEMTRACE=1`: every allocation and free by kind — buffers, pool_leg, pool_vmm — and the device's total / free / allocated / other) beside the driver's (the xe fdinfo app/engines/gpu_memory.py reads, `vram0` and host apart; LocalAI's `/system` `size_vram`); the startup lines `GGML_SYCL_SUPPORT_VMM` / `GGML_SYCL_ENABLE_VMM` / `GGML_SYCL_USE_LEVEL_ZERO_API` say which paths run |
 | Are the vectors byte-identical across creations? | invariant 12 (§1.4) | fixed texts embedded before, between and after creations in the instrument; then the gate with keep 0 on the patched backend, ≥ 300 creations per encoder |
 | How long are the gaps between two requests of one stream, AT THE ENGINE? | It is what the keep must outlast. On record are card-idle MEANS, an upper bound: wikidata (4 lanes) ≈ 13 ms a request (11.1 s/min over ~832 requests/min); wikipedia (2 lanes, producer-bound) ≈ 170 ms (25.6 s/min over ~153) — gpu-saturation-plan.md, lever 2's table. The corpus stands aside 9–37 ms between a question's rerank variants and for whole steps (scheduling.md §12); stream boundaries leave whole idle seconds, 0.1–0.3 s/min. No tail is on record. | RAGE times it at its gate — an answer's arrival to the next request's send, per endpoint, every lane — with no engine change. Inside one request LocalAI sends ONE TEXT PER CALL (§3): those gaps only the wrapper sees — counted on the test copy now, in production from the engine change on (a changed wrapper is a new engine, §4); a histogram by powers of two, as `GET /vega/passes` serves lengths |
 | What does a keep under a second release, and how often does it create? | sizes the gain before any build | the card record (app/rage/card_record.py, per second; no card time): per encoder over 24 h, the GB·h given back and the creations a day, a model counted running in every second it worked |
@@ -486,7 +486,7 @@ wrapper's and LocalAI's turnaround between two.
 | H2 | fit and reload disagree: LocalAI loads with `fit_params = true`, the first fit writes its result into the params, and a wake re-fits or fails (upstream #30528, closed unmerged 2026-10-14) | grpc-server.cpp:592; common/common.cpp:1312 | the context is created from the first load's resolved cparams, never through `common_fit_apply` |
 | H3 | upstream's sleep race: a handler tokenises, the loop sleeps, the task is stranded or the unload segfaults (#30012, open; unfixed at `ddf48f8`) | server-queue.cpp | nothing to guard — the loop's thread owns the context and the model stays — but P11 edits the same files: expect a rebase |
 | H4 | seven reads of a context that is null while idle, the wrapper's `TokenizeString` among them | grpc-server.cpp, above | model- or params-side equivalents |
-| H5 | the keeper takes an idle model for one partly off the card | app/resident.py `REST_FLOOR`, §6 | the keeper's rule (§1.3) |
+| H5 | the keeper takes an idle model for one partly off the card | app/engines/resident.py `REST_FLOOR`, §6 | the keeper's rule (§1.3) |
 | H6 | every creation is a first pass after a load (M5, M2) | — | the keep-0 gate, the canary (§1.4) |
 | H7 | a keep shorter than a stream's gaps: a creation per request, unseen | — | the wrapper's count, RAGE's keep (§1.3) |
 | H8 | `load_model` does more than model + context: slots, batch, prompt cache, metrics, the chat templates (once), the draft and multimodal contexts | server-context.cpp:1203–1641 | split it — what a load does once, what each creation does; refuse draft / mmproj (§1.2) |
@@ -519,7 +519,7 @@ reload, per backend.
 3. The VeGa wrapper: the field forwarded (it is, by `CopyFrom`); the gaps
    and the premature expiries counted and told to VeGa; the canary (§1.4).
    The wrapper is part of every run's engine (§4).
-4. Louise: RAGE's keep on corpus requests — in every place app/embeddings.py
+4. Louise: RAGE's keep on corpus requests — in every place app/engines/embeddings.py
    builds a request body — and its trim per stream (a premature expiry
    doubles; an excused one, a stand-aside for a question among them, moves
    nothing); the keeper's rule (H5); the gate's keep-0 pass. Each with its
@@ -600,7 +600,7 @@ probable or open.
 | M8 | wrong vectors that repeat exactly; a same-card re-embed and the gate agree with them | torch's fp32 softmax (torch, not llama.cpp) | SDPA; only ANOTHER device catches this class | gpu-silent-wrong-vectors.md §1–2 |
 | M9 | one NaN fails the whole `/v1/embeddings` with 500 | Go's JSON cannot encode NaN; intermittent from the backend | `embeddings._numeric_failure` retries | localai-bugs.md B9 |
 | M10 | the reclaimer evicts one model every 500 ms while another process holds the card | `checkMemory` uses the device-wide `UsagePercent` | threshold 0.95 | localai-bugs.md B4 |
-| M11 | a model still LOADING is evicted first; its request gets 500 | `lastUsed` is zero at registration | the preload budget and back-off (app/resident.py) | localai-bugs.md B11 |
+| M11 | a model still LOADING is evicted first; its request gets 500 | `lastUsed` is zero at registration | the preload budget and back-off (app/engines/resident.py) | localai-bugs.md B11 |
 | M12 | a backend whose eviction failed keeps running, uncounted, never evicted | untracked before the stop; a graceful stop waits 30 s then `ErrModelBusy` | none upstream | localai-bugs.md B3 |
 | M13 | a wedged backend is logged "Deleting…" and stays alive | deleted only if `!IsAlive()` | busy watchdog (10 min since 2026-10-12; 5 min also on record — read the live value) | localai-bugs.md B10; STATUS |
 | M14 | all 11 models preloaded (28.4 GB at rest); compute-buffer growth crossed 0.95; chat cold starts of 11–15 s | the room check counted the set at rest, without its working memory | budget = threshold × total − growth margin − AIMD penalty | STATUS "2026-11-08: the resident set preloaded within a measured budget" |
@@ -641,12 +641,12 @@ probable or open.
   then 0.85 on 2026-10-23); it evicts the least recently used unpinned
   model (B4, B11 above). Idle watchdog OFF; busy watchdog ON.
 - **`size_vram`** (LocalAI `/system`): the driver's per-process count —
-  a model's grown compute buffers included. app/resident.py keeps per model
+  a model's grown compute buffers included. app/engines/resident.py keeps per model
   the fewest bytes seen (AT REST) and the most (LARGEST): the budget sums the
   at-rest sizes, the room check reads the largest. With a context
   on request an opted-in model has TWO sizes, idle (weights + heap) and
-  running, and `REST_FLOOR = 0.5` (app/resident.py:261, app/model_load.py:159;
-  `_whole`, app/resident.py:718) takes a reading under half the largest for
+  running, and `REST_FLOOR = 0.5` (app/engines/resident.py:261, app/engines/model_load.py:159;
+  `_whole`, app/engines/resident.py:718) takes a reading under half the largest for
   a model partly off the card: qwen3-4b idle holds ≈ 2,381 MiB (4,263 −
   1,882) against a largest of 5,643 on file under the same name (0.42; 0.56
   if the file was reset at the trim) — discarded or accepted by an accident
@@ -706,7 +706,7 @@ probable or open.
   under a second per chat switch and is ~15× cheaper than reloading; a
   scheme whose working set crosses the card is not viable; and the spill is
   tried, if at all, once, measured with `GGML_SYCL_MEMTRACE=1` beside the
-  fdinfo counts (app/gpu_memory.py), before anything depends on it. The
+  fdinfo counts (app/engines/gpu_memory.py), before anything depends on it. The
   weights of the Ask set fit without it through this patch (§1.5) — with
   TODAY's chat; not with the 35B (two bullets down).
   **MEASURED 2026-11-24 (backend-qualification-2026-11-21.md, phase 5, S5):** with the engine's 2 GiB buffers
@@ -765,7 +765,7 @@ probable or open.
     short-lived child and unloads idle models until the new one fits — a
     model serving requests is never unloaded; host memory is assumed
     unlimited. The standardized form of LocalAI's reclaimer plus
-    app/resident.py's budget, for llama.cpp models only (not torch,
+    app/engines/resident.py's budget, for llama.cpp models only (not torch,
     OpenVINO, omnivoice, parakeet). Written down, not adopted: LocalAI
     stays the sole owner of the card (node-runbook.md §2).
   - **`--fit`** (`[on|off]`, default ON in llama-server; `--fit-target
@@ -854,7 +854,7 @@ probable or open.
    engineering rules; measuring.md §6; approved-encoders.md "Bitwise
    reproducibility, by vendor"; localai-bugs.md "Patches we carry" and B3,
    B4, B10, B11; vega.md §2, §9, §10; scheduling.md §6 and §12 — RAGE and
-   the keeper are touched; gpu-saturation-plan.md's levers; app/resident.py's
+   the keeper are touched; gpu-saturation-plan.md's levers; app/engines/resident.py's
    docstring). §3's reading is done: re-read only what a rebase moved.
 2. **Count without the card** (§2): the card record at a keep under a second — the
    GB·h given back and the creations a day, per encoder; and the gaps
@@ -957,21 +957,21 @@ of theirs is ever freed; the Nemotron reranker stays on its own backend
 |---|---|---|---|
 | 1. llama.cpp's server | written, in upstream's form | `deploy/localai/patches/staged/llama.cpp/0011-server-context-on-demand.patch` | CPU: its own 13 server tests; nine existing suites unchanged with the option off (localai-bugs.md "P11 (staged)") |
 | 2. LocalAI's backend | written | `deploy/localai/patches/staged/0009-llama-cpp-context-on-demand.patch`, `staged/context-on-demand.series` | CPU: `grpc-server` built from the candidate series and driven over gRPC, 18 checks; the same vector byte for byte with and without the option |
-| 4a. RAGE's keep and its trim | written | `app/rage/keep.py`, `app/embeddings.py` (both request paths) | `tests/test_rage_keep.py`, `tests/test_context_on_demand.py` |
-| 4b. the option read from `/system`, else from the answering run's statement | written; 2026-11-12: the node's LocalAI (v4.12.1, upstream) lists NO `load_options` — P1 is not in it — so a row without them says nothing, and a validated run's `engine.options` is noted where a write or a search is checked; the gate's fixed keep is sent whatever `/system` says | `app/model_load.py` (`context_on_demand`, `listed_on_demand`, `note_run_options`), `app/run_check.py` (`_note_options`), `app/rage/keep.py` (`for_request`) | `tests/test_context_on_demand.py`, `tests/test_run_check.py`, `tests/hold/test_fresh_contexts.py` |
-| 4c. the keeper's rule (H5) | written | `app/resident.py` (`_rest_size`) | the same |
-| 4d. the gate's fresh-context pass | written; REVIEWED 2026-11-12 (the coordinator's integration): the creations are COUNTED (`counted`, the engine's count, one per request or the pass is deferred) and an engine with no count is refused; the option is read from the run's statement, else `/system` read now, a runner that cannot say defers | `app/hold/embedder.py` (`fresh_contexts`, 300 creations, short and long probes), `app/run_check.py` (`creates_per_request`, `fresh_contexts`, its keep fixed at 0); 03 §3.3 amended twice. RECORDED 2026-11-11 (München: "I can't confirm that the 300-fresh-context pass ran" — the statement carries no count, and `/vega/keeps` starts again at every load, the gate's own three included): every gate keeps `{contexts, closest, at}` per role and run in `state/gate-contexts.json` (`runs.record_contexts`, `contexts_measured`; local, no wire change), and `hold embedder check` prints the count, or "none asked". IN THE SIGNED STATEMENT since the same day (operator: B): 09 §9.12 version 6 carries `contexts` and `context_variation` for a run that creates its context per request, the count is part of the verdict (≥ 300), and a version-5 statement of such a run is gated again by its holder | `tests/hold/test_fresh_contexts.py` |
+| 4a. RAGE's keep and its trim | written | `app/rage/keep.py`, `app/engines/embeddings.py` (both request paths) | `tests/test_rage_keep.py`, `tests/test_context_on_demand.py` |
+| 4b. the option read from `/system`, else from the answering run's statement | written; 2026-11-12: the node's LocalAI (v4.12.1, upstream) lists NO `load_options` — P1 is not in it — so a row without them says nothing, and a validated run's `engine.options` is noted where a write or a search is checked; the gate's fixed keep is sent whatever `/system` says | `app/engines/model_load.py` (`context_on_demand`, `listed_on_demand`, `note_run_options`), `app/engines/run_check.py` (`_note_options`), `app/rage/keep.py` (`for_request`) | `tests/test_context_on_demand.py`, `tests/test_run_check.py`, `tests/hold/test_fresh_contexts.py` |
+| 4c. the keeper's rule (H5) | written | `app/engines/resident.py` (`_rest_size`) | the same |
+| 4d. the gate's fresh-context pass | written; REVIEWED 2026-11-12 (the coordinator's integration): the creations are COUNTED (`counted`, the engine's count, one per request or the pass is deferred) and an engine with no count is refused; the option is read from the run's statement, else `/system` read now, a runner that cannot say defers | `app/hold/embedder.py` (`fresh_contexts`, 300 creations, short and long probes), `app/engines/run_check.py` (`creates_per_request`, `fresh_contexts`, its keep fixed at 0); 03 §3.3 amended twice. RECORDED 2026-11-11 (München: "I can't confirm that the 300-fresh-context pass ran" — the statement carries no count, and `/vega/keeps` starts again at every load, the gate's own three included): every gate keeps `{contexts, closest, at}` per role and run in `state/gate-contexts.json` (`runs.record_contexts`, `contexts_measured`; local, no wire change), and `hold embedder check` prints the count, or "none asked". IN THE SIGNED STATEMENT since the same day (operator: B): 09 §9.12 version 6 carries `contexts` and `context_variation` for a run that creates its context per request, the count is part of the verdict (≥ 300), and a version-5 statement of such a run is gated again by its holder | `tests/hold/test_fresh_contexts.py` |
 | the count for §2 from the card record | written | `tools/measure/context_on_request.py` (read-only; for the node to run) | `tests/test_context_on_request_tool.py` |
 | §2's gaps, as RAGE sees them | written | `app/rage/keep.py` (`_gap`, `lines`): for EVERY embedding and translation stream, keyed or not — how idle its model was when its next request was ready, by powers of two; one line a stream in the worker's log (`[sched] keep (since start) — …`, with the scheduler's other lines) | `tests/test_rage_keep.py` |
-| translation's keep | written | `app/translate.py` (`_t5_completion`: the translation stream's keep; its warm 0) | `tests/test_context_on_demand.py` |
+| translation's keep | written | `app/engines/translate.py` (`_t5_completion`: the translation stream's keep; its warm 0) | `tests/test_context_on_demand.py` |
 | 3a. the engine SAYS, per call, whether its context was created for it | written (staged with P11) | llama.cpp half: `server_task_result::t_ctx_create_us`, `/embedding`'s `context_create_ms`; LocalAI half: `Embedding` answers with the trailing metadata `llama-context-created-us` — the creation's microseconds, -1 when the context was there, nothing without the option (`context_on_demand.h`); no change to backend.proto | CPU: llama.cpp's tests (15 then, 20 with the canary's); `grpc-server` over gRPC, 23 checks then (first written here as 25: miscounted), 30 with the canary's — twenty requests with a keep of 0 after one that held the context: the first says -1, nineteen say a creation, as many as the backend logged |
 | 3b. the VeGa wrapper: its probes say a keep of 0; its count of calls against the keep | written — a wrapper change is an engine change (§4): it ships only with one | `deploy/vega/vega_wrapper.py` (`_probe_request`, `KeepCount`, `created_us`), `app/vega/service.py` (`kind: keeps`, `GET /vega/keeps`, beside `passes`; not a docs/09 format) | `tests/vega/test_wrapper_logic.py`, `test_service.py`, `test_wrapper_grpc.py` (real gRPC, the fake backend speaking the trailer) |
-| 3c. the gate reads the count — what admits an on-demand engine at all | written | `app/run_check.py` (`creations_of`: `(calls, created)` of the run that answers, made current before the first round), `app/hold/embedder.py` (`_round_counts`: a round of N requests is N calls AND N creations, else deferred) | `tests/hold/test_fresh_contexts.py`; `tests/vega/test_wrapper_grpc.py` (`creations_of` through the real wrapper and receipts service) |
-| 3d. the canary per context (§1.4; operator 2026-11-11: "Add the canary; it must be possible to disable it…") | written (staged with P11; the wrapper's part an engine change) | llama.cpp half: `common_init_result::canary_record` / `canary_check`, `server_context` (`context_acquire`), `--no-context-canary`, `/metrics` `context_canary`, `context_canary_failures_total`; LocalAI half: the model option `context_canary`, the trailing metadata `llama-context-canary: failed` beside the error; `deploy/vega/vega_wrapper.py` (`canary_refused`, `KeepCount.canary_failed`), `app/vega/service.py` (`canary_failed` in `kind: keeps`), `app/rage/keep.py` (the record per model), `app/worker.py` (a failure logged as an error) | CPU: llama.cpp's 20 tests; `grpc-server` over gRPC, 30 checks; `tests/vega` (the fake backend failing its canary over real gRPC), `tests/test_rage_keep.py`, `tests/test_context_on_demand.py` (the refusal is a deferral). NOT measured: its cost on the card |
-| 3e. a canary failure sends the run back to the gate (operator 2026-11-11: "Wire the canary failure to the gate before deployment") | written | `app/embeddings.py` (`EndpointCanaryFailed`), `app/run_check.py` (`canary_failed`, `_suspect`, `_send_back`: no write under the kept statement, which is set aside, and the run gated from scratch), `app/hold/runs.py` (`record_canary`: the run's history, kept), `app/worker.py` (the beat, for a failure nobody here was refused) | `tests/test_run_check.py` (the request; a repeat across restarts; a gate that then fails; a gate that could not finish; the query side; the beat) |
-| chat's keep (operator 2026-11-11: "Wire chat to release the context after use") | written | `app/llm.py` (`_request`: every chat request to LocalAI carries a keep of 0, the warm too), `app/rage/keep.py` (`one_shot_body`) | `tests/test_louise_level.py`; `grpc-server` over gRPC: a generation model without the option answers the same with the key, nothing freed |
+| 3c. the gate reads the count — what admits an on-demand engine at all | written | `app/engines/run_check.py` (`creations_of`: `(calls, created)` of the run that answers, made current before the first round), `app/hold/embedder.py` (`_round_counts`: a round of N requests is N calls AND N creations, else deferred) | `tests/hold/test_fresh_contexts.py`; `tests/vega/test_wrapper_grpc.py` (`creations_of` through the real wrapper and receipts service) |
+| 3d. the canary per context (§1.4; operator 2026-11-11: "Add the canary; it must be possible to disable it…") | written (staged with P11; the wrapper's part an engine change) | llama.cpp half: `common_init_result::canary_record` / `canary_check`, `server_context` (`context_acquire`), `--no-context-canary`, `/metrics` `context_canary`, `context_canary_failures_total`; LocalAI half: the model option `context_canary`, the trailing metadata `llama-context-canary: failed` beside the error; `deploy/vega/vega_wrapper.py` (`canary_refused`, `KeepCount.canary_failed`), `app/vega/service.py` (`canary_failed` in `kind: keeps`), `app/rage/keep.py` (the record per model), `app/node/worker.py` (a failure logged as an error) | CPU: llama.cpp's 20 tests; `grpc-server` over gRPC, 30 checks; `tests/vega` (the fake backend failing its canary over real gRPC), `tests/test_rage_keep.py`, `tests/test_context_on_demand.py` (the refusal is a deferral). NOT measured: its cost on the card |
+| 3e. a canary failure sends the run back to the gate (operator 2026-11-11: "Wire the canary failure to the gate before deployment") | written | `app/engines/embeddings.py` (`EndpointCanaryFailed`), `app/engines/run_check.py` (`canary_failed`, `_suspect`, `_send_back`: no write under the kept statement, which is set aside, and the run gated from scratch), `app/hold/runs.py` (`record_canary`: the run's history, kept), `app/node/worker.py` (the beat, for a failure nobody here was refused) | `tests/test_run_check.py` (the request; a repeat across restarts; a gate that then fails; a gate that could not finish; the query side; the beat) |
+| chat's keep (operator 2026-11-11: "Wire chat to release the context after use") | written | `app/engines/llm.py` (`_request`: every chat request to LocalAI carries a keep of 0, the warm too), `app/rage/keep.py` (`one_shot_body`) | `tests/test_louise_level.py`; `grpc-server` over gRPC: a generation model without the option answers the same with the key, nothing freed |
 | the reranker (operator 2026-11-11: "Reranker option A") | A: THE MODEL'S OWN KEEP. No code — a YAML line; ONE backend with P10 and P11, built and checked on the CPU; the card test asked of München (below, step 6), the live reranker untouched until it passes | `deploy/localai/patches/staged/nemotron-rerank-context-on-demand.series` | CPU: `grpc-server` from the combined series over gRPC — the 32 checks, and 8 on `Rerank` (below); the check found a defect of P11 in a re-created context, fixed (`init_stop`, below) |
-| 4e. RAGE reads the engine's count back (the keep's dating) | written | `app/rage/keep.py` (`Keeps.observe`: the measured creation time; a per-model floor under every stream's keep when the engine created contexts RAGE's clock did not expect), `app/run_check.py` (`engine_counts`: the count of the run each model's answers last named), `app/worker.py` (`_read_engine_counts`: the beat, every 30 s, one bounded read of VeGa) | `tests/test_rage_keep.py` (the node's 8-in-13 pattern raised 20 → 40 → 80 and held; the floor is the model's and does not decay; expected creations, another process's, a new load), `tests/test_run_check.py` |
+| 4e. RAGE reads the engine's count back (the keep's dating) | written | `app/rage/keep.py` (`Keeps.observe`: the measured creation time; a per-model floor under every stream's keep when the engine created contexts RAGE's clock did not expect), `app/engines/run_check.py` (`engine_counts`: the count of the run each model's answers last named), `app/node/worker.py` (`_read_engine_counts`: the beat, every 30 s, one bounded read of VeGa) | `tests/test_rage_keep.py` (the node's 8-in-13 pattern raised 20 → 40 → 80 and held; the floor is the model's and does not decay; expected creations, another process's, a new load), `tests/test_run_check.py` |
 | §2's measurements, steps 3–4 | MADE 2026-11-12 (München, test copies, node paused) — §10.1 | the node | byte-equal over 300 keep-0 creations, each of three encoders |
 
 **The integration review (2026-11-12, the coordinator; fixed before merge):**
@@ -1240,7 +1240,7 @@ the node paused for each run. **All three encoders gave the SAME BYTES over
 
 **Chat — one shot** (operator, 2026-11-11: "Wire chat to release the context
 after use: we already know that is is a one shot operation"). Every request
-of the chat client (`app/llm.py` `_request`: an answer, a streamed answer, a
+of the chat client (`app/engines/llm.py` `_request`: an answer, a streamed answer, a
 round with tools, the warm) carries `metadata.keep_context_ms = "0"` to
 LocalAI, whose chat route hands a request's `metadata` to the backend
 (`core/http/middleware/request.go`, `core/backend/options.go`, at 16acc89).
@@ -1368,7 +1368,7 @@ step 6 goes ahead.
   minute): all three are for the first observation period to correct.
 - **The keep is NOT kept across a restart** (§1.3 said it would be).
   Invariant 10's letter is that a runtime value survives nothing, and
-  app/sizing.py's windows already start again from their default; a stream
+  app/node/sizing.py's windows already start again from their default; a stream
   finds its level again in a handful of creations. No state file, no change
   to 07 §7.8.
 - **The gaps are counted BEFORE any model takes a keep.** Every embedding

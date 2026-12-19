@@ -2,7 +2,7 @@
 
 Single-text requests only, by design: multi-text batches are corrupted by
 llama-server (verified live 2026-08-17 — cos 0.32 vs the same text alone;
-see app/config.py EMBED_BATCH). Concurrency of single-text requests was
+see app/store/config.py EMBED_BATCH). Concurrency of single-text requests was
 verified safe (cos >= 0.9999), so throughput comes from concurrency, and
 this tool measures where it stops helping on the actual hardware.
 
@@ -28,7 +28,7 @@ and backend inside it), the parse, the receipts GET and the verification;
 for a raw model the POST and the parse. Two or more `--model`s are run one
 after the other on the same texts and their vectors compared (worst
 cosine, bit-identical count). Each model is LEASED while it runs, so the
-worker's idle sweep does not unload it (app/encoder_use.py). Texts of
+worker's idle sweep does not unload it (app/engines/encoder_use.py). Texts of
 production shape: `--pool` (an encoder_bakeoff output directory, its corpus
 cut at `--max-chars`) or `--texts-file` (one JSON string a line).
 
@@ -166,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
 
 # ---- --stages: where one request's time goes ----------------------------------
 
-#: the steps timed, per client: the app's own (app/embeddings.py
+#: the steps timed, per client: the app's own (app/engines/embeddings.py
 #: `_request_vouched` for vega, the plain POST for a raw model server)
 STAGES = {"vega": ("tag", "post", "parse", "receipts", "verify"),
           "openai": ("post", "parse")}
@@ -335,15 +335,15 @@ def read_texts(args) -> list[str]:
 def stages_main(args, *, post: Callable[..., Any] | None = None,
                 get: Callable[..., Any] | None = None, lease: Callable[..., Any] | None = None,
                 out: Callable[[str], None] = print) -> int:
-    from app import config
+    from app.store import config
     if not args.model:
         raise SystemExit("--stages needs at least one --model")
     if post is None or get is None:
-        from app import httpc
+        from app.engines import httpc
         post, get = post or httpc.post, get or httpc.get
     if lease is None:
-        from app import collections as collections_mod
-        from app import encoder_use
+        from app.engines import collections as collections_mod
+        from app.engines import encoder_use
         holder = encoder_use.holder("embedder-profile --stages")
 
         def lease(model: str, api: str):

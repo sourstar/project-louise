@@ -23,7 +23,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .. import config, embeddings, spaces
+from ..store import config
+from ..engines import embeddings, spaces
 from . import possession
 from .format import (DTYPES, FORMAT_VERSION, BundleError, BundleHeader,
                      bundle_id_of, content_digest, dump_possession, sign,
@@ -95,9 +96,9 @@ def _read_vectors(collection, native_ids: list[int]) -> tuple[list[tuple], int, 
     """Pull (chunk_id, seq, vector) for the given documents out of Lance.
 
     Returns (rows, dim, dtype). Text, lang and chapter are never read.
-    A split collection (app/vector_parts.py): each document from its part.
+    A split collection (app/store/vector_parts.py): each document from its part.
     """
-    from .. import vector_parts
+    from ..store import vector_parts
     if vector_parts.is_split(collection):
         parts = [(vector_parts.view(collection, v), books) for v, books in
                  vector_parts.route(collection, native_ids, probe=embeddings._holds).items()]
@@ -173,11 +174,11 @@ def export_bundle(con, collection, uids: list[str], dest: Path, *,
     """
     # invariant 9, "not exchanged": the backstop for every caller — CLI,
     # the Library, `snapshot vectors`, contribute (audit, 2026-09-13)
-    from .. import licensing
+    from ..engines import licensing
     licensing.require_ack(collection, use="its vectors are exported as a bundle")
     # 03 §3.6, the same backstop: a copy in quarantine is "not announced and
     # not served" — nothing of it leaves before this peer has tested it
-    from .. import copy_state
+    from ..hold import copy_state
     withheld = copy_state.withholds(collection)
     if withheld:
         raise ExportError(f"{collection.name}: nothing is exported — {withheld}")
@@ -249,6 +250,6 @@ def _backend_fingerprint(collection=None) -> str:
     batch sizes yield different floats, hence the backend fingerprint"). It is
     advisory metadata for a later tolerance decision, never a trust input, and
     it deliberately carries no host identity."""
-    from ..collections import recipe_for
+    from ..engines.collections import recipe_for
     recipe = recipe_for(collection)
     return f"{recipe.api}/{recipe.model}/{recipe.dtype}"

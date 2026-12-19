@@ -124,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--largest", type=int, default=200)
     p.add_argument("--out-dir", type=Path, required=True)
     a = p.parse_args(argv)
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     if a.toml is not None:
         coll = collections_mod._load_one(a.toml)
         if coll.name != a.collection:

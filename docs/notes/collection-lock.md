@@ -1,6 +1,6 @@
 # Locking a held collection
 
-*Design note, 2026-11-28. Built the same day (app/collection_lock.py).
+*Design note, 2026-11-28. Built the same day (app/hold/collection_lock.py).
 07 §7.8 gains the file key `locked`, 07 §7.3 `hold collection lock|unlock`.*
 
 The operator, 2026-11-27, verbatim:

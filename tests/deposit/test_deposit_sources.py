@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import licensing
+from app.engines import licensing
 from app.acquire import budget
 from app.hold import deposit, sources
 from tests.deposit.test_deposit_identity import make, node  # noqa: F401
@@ -89,7 +89,7 @@ def site(tmp_path):
 @pytest.fixture(autouse=True)
 def running(node):  # noqa: F811
     """The node's mode: sources are fetched only where everything runs."""
-    from app import node_state
+    from app.store import node_state
     node_state.set_worker_state("running")
 
 
@@ -136,7 +136,7 @@ def test_only_a_git_repository_over_ssh_is_keyed(url, keyed):
 
 
 def test_a_keyed_clone_needs_no_acceptance_when_the_node_has_a_key(node, monkeypatch):  # noqa: F811
-    from app import config
+    from app.store import config
     assert licensing.web_source_refusal("git@host:o/r.git")          # no key: refused
     monkeypatch.setattr(config, "GIT_PRIVATE_KEY_FILE", "/keys/git_ed25519")
     assert licensing.web_source_refusal("git@host:o/r.git") is None
@@ -242,7 +242,7 @@ def test_the_same_url_twice_is_refused_as_localrecall_refuses_it(node, site, acc
 
 
 def test_the_command_line(node, site, charged, capsys):  # noqa: F811
-    from app import louise
+    from app.surfaces import louise
     make(node, "alice")
     assert louise.main(["hold", "collection", "ack", "--web-sources"]) == 0
     assert "property of its owners" in capsys.readouterr().out     # printed, then recorded
@@ -262,7 +262,7 @@ def test_the_command_line(node, site, charged, capsys):  # noqa: F811
 
 @pytest.mark.parametrize("mode", ["paused", "seed-only", "acquire-only"])
 def test_a_node_not_running_everything_fetches_no_source(node, site, accepted, mode):  # noqa: F811
-    from app import node_state
+    from app.store import node_state
     make(node, "alice")
     sources.add("alice", f"{site.base}/page.html")
     node_state.set_worker_state(mode)
@@ -278,7 +278,7 @@ def test_a_paused_collection_s_sources_wait_even_their_first_fetch_and_it_is_sai
     """`node pause <collection>` "runs nothing for it". Until 2026-12-18 the
     tick read the node's mode alone: a paused deposit collection went on
     being refreshed at every interval."""
-    from app import node_state
+    from app.store import node_state
     make(node, "alice")
     sources.add("alice", f"{site.base}/page.html")
     node_state.set_paused("alice", True, by="louise node pause alice (the operator)")
@@ -299,7 +299,7 @@ def test_a_frozen_collection_is_not_refreshed_and_a_source_a_person_adds_is_stil
     a subscribed page's update arrives. The first fetch of a `source add`
     is the person's own act, which a freeze does not stop (07 §7.3)."""
     import time
-    from app import node_state
+    from app.store import node_state
     make(node, "alice")
     page = f"{site.base}/page.html"
     sources.add("alice", page, 60)
@@ -328,7 +328,7 @@ def test_a_switch_thrown_while_a_tick_runs_holds_the_sources_still_to_come(node,
     the next is not started. The switches were read once a tick, and the
     worker's stop not at all between two sources."""
     import time
-    from app import node_state
+    from app.store import node_state
     make(node, "alice")
     for page in ("page.html", "a.html", "b.html"):
         sources.add("alice", f"{site.base}/{page}", 60)
@@ -353,7 +353,7 @@ def test_a_switch_thrown_while_a_tick_runs_holds_the_sources_still_to_come(node,
 
 def test_switches_that_cannot_be_read_fetch_nothing(node, site, accepted, charged, monkeypatch):  # noqa: F811
     """A deferral: asked again at the next tick, never fetched on a guess."""
-    from app import node_state
+    from app.store import node_state
     make(node, "alice")
     sources.add("alice", f"{site.base}/page.html")
 
@@ -400,9 +400,9 @@ def test_a_collection_forgotten_while_a_tick_runs_is_fetched_nothing_more(node, 
 def test_a_source_being_refreshed_is_at_work_for_its_collection_and_its_switches_are_asked_then(node, site,  # noqa: F811
                                                                                                 accepted, charged,
                                                                                                 monkeypatch):
-    """ENTER, THEN ASK (app/at_work.py): a pause's retirement waits for the
+    """ENTER, THEN ASK (app/store/at_work.py): a pause's retirement waits for the
     source being fetched, and none begins behind the wait's back."""
-    from app import at_work
+    from app.store import at_work
     make(node, "alice")
     sources.add("alice", f"{site.base}/page.html", 60)
     seen, real_held, real_refresh = [], sources.held, sources.refresh

@@ -68,7 +68,7 @@ def main() -> None:
     # --ack syncs what it acknowledged, never every source again (München,
     # 2026-11-16: `--ack eurovoc` re-read clinvar's 442 MB for half an hour)
     only = tuple(dict.fromkeys([*args.only, *args.ack])) or None
-    from app import parallel
+    from app.engines import parallel
     from app.refs import REFS_REGISTRY
     sids = only or tuple(REFS_REGISTRY)
     unknown = sorted(set(sids) - set(REFS_REGISTRY))
@@ -85,7 +85,7 @@ def main() -> None:
     why = eurovoc.held_back(args.src / eurovoc.DIR) if (args.src / eurovoc.DIR).is_dir() else None
     if why:
         print(f"eurovoc: held back: {why}")
-    from app import licensing
+    from app.engines import licensing
     from app.plugins.base import LicenseClass
     for sid in sids:
         source = REFS_REGISTRY[sid]
@@ -103,10 +103,10 @@ def ack(src: Path, source_id: str) -> list[str]:
     the lines to print. EVERY registered source of either class (architecture,
     2026-11-18: "the next source needs no CLI change"), its terms at
     `<src>/<its ref_dir, else its id>/TERMS.txt`, through the reference-source
-    resolution of app/licensing.py; eurovoc keeps its own record
+    resolution of app/engines/licensing.py; eurovoc keeps its own record
     (app/refs/eurovoc.py)."""
     import time
-    from app import licensing
+    from app.engines import licensing
     from app.plugins.base import LicenseClass
     from app.refs import REFS_REGISTRY, eurovoc
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

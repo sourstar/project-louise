@@ -106,11 +106,11 @@ class ClaimsSource:
             self._fd = os.open(self.path, os.O_RDONLY)
         #: a private copy this create made, which `install` moves into place
         self.owned = owned
-        #: the file as it was opened (app/file_copy.py): a pass's children
+        #: the file as it was opened (app/format/file_copy.py): a pass's children
         #: open it by its path, so `still` checks the path names it yet
         self.ident = None
         if self._fd is not None:
-            from ..file_copy import fd_identity
+            from ..format.file_copy import fd_identity
             self.ident = fd_identity(self._fd)
 
     def still(self, what: str = "the claims") -> None:
@@ -120,7 +120,7 @@ class ClaimsSource:
         copy). Bytes in memory cannot change."""
         if self.path is None or self.ident is None:
             return
-        from ..file_copy import Changed, check
+        from ..format.file_copy import Changed, check
         try:
             check(self.path, self.ident, what)
         except Changed as e:
@@ -271,7 +271,7 @@ def sweep(root: Path, log=print) -> list[str]:
     lock can be taken — its create or update is gone: killed, OOM, the node
     stopped mid-pass — removed, each said once as it goes (wikipedia's is
     ~5 GB). One a live process holds is left alone. Called at the start of
-    every create, update and preview and at worker boot (app/worker.py);
+    every create, update and preview and at worker boot (app/node/worker.py);
     a lock left with no workspace is removed silently."""
     root = Path(root)
     if not root.is_dir():
@@ -338,7 +338,7 @@ def private_source(claims: bytes | str | os.PathLike, work: Path, *, hand_over: 
     `hand_over`: the file is the caller's own and consumed by this update —
     a node's method writes it in its own workspace, removed when the step
     ends (app/hold/annotation_methods.py) — so it is MOVED into this
-    workspace (app/file_copy.py's (M): wikipedia's is 4.2 GB), copied where
+    workspace (app/format/file_copy.py's (M): wikipedia's is 4.2 GB), copied where
     a rename cannot reach (another filesystem). Never a hard link (operator,
     2026-11-27)."""
     copy = Path(work) / COPY
@@ -358,7 +358,7 @@ def private_source(claims: bytes | str | os.PathLike, work: Path, *, hand_over: 
 
 
 def _copy_claims(src: Path, copy: Path) -> None:
-    from ..file_copy import preflight
+    from ..format.file_copy import preflight
     preflight(src.stat().st_size, copy.parent, f"the claims file {src}")
     shutil.copyfile(src, copy)
 
@@ -367,7 +367,7 @@ def linked_source(path: Path, work: Path) -> ClaimsSource:
     """The source an update RE-CHECKS: the collection's own claims file
     (`origin/claims.jsonl`), READ WHERE IT LIES, by its path — no copy (RULE
     1: wikipedia's is 4 GB) and no second name (never a hard link: operator,
-    2026-11-27, app/file_copy.py). The file is only ever replaced whole
+    2026-11-27, app/format/file_copy.py). The file is only ever replaced whole
     (`create` moves it into place, `update` writes a new one beside it and
     renames) and a re-check installs none, so the update checks it is still
     the file it opened before each pass and at the end (`ClaimsSource.still`):
@@ -592,7 +592,7 @@ def survey(src: ClaimsSource, *, plugins: tuple[str, ...] = (),
     `Survey`. `orders` (plugin -> the target's `slicing.order`) places the
     ends for `read_target`; without it every part is a candidate. With
     `keep_idents`, each claim's identity digest is kept (16 bytes a claim)."""
-    from app import parallel
+    from app.engines import parallel
     from .annotations import AnnotationsError
     orders = dict(orders or {})
     lines, offsets, lengths = array("q"), array("q"), array("q")
@@ -729,7 +729,7 @@ def read_target(target, ends: Ends, work: Path | None = None) -> Table:
     decompressed. The cost is the claims' and the parts they touch, never a
     uid times the parts. A part a task (`read_part`), on the pool where a
     workspace `work` holds the wanted digests for the children to map."""
-    from app import parallel
+    from app.engines import parallel
     from app.share import seeder
     from .annotations import _target_snapshot
     tree = Path(target.shard_tree)
@@ -1000,7 +1000,7 @@ def check_pins(src: ClaimsSource, sv: Survey, tables: "Held | Path", *, snapshot
     `fresh` marks, when given). Nothing is kept; pass 3 pins again what it
     writes. Returns the claims `drop` set aside, in the file's order; with
     `strip`, `moved` (when given) counts what the re-pin moved (`repinned`)."""
-    from app import parallel
+    from app.engines import parallel
     from .annotations import AnnotationsError, _not_held, _pin_one
     tasks = [(src.ref, tables, a, sv.offsets[a:a + PIN_CLAIMS], sv.lengths[a:a + PIN_CLAIMS],
               sv.lines[a:a + PIN_CLAIMS], snapshots, codices, version, sort is not None, strip, drop,
@@ -1106,7 +1106,7 @@ class ClaimParts:
                     container: str) -> tuple[tuple, tuple, list[str]]:
         """(shards, relations, uids): `write_parts`'s entries for these
         records, and every record's uid (a create's, numbered from 1)."""
-        from app import parallel
+        from app.engines import parallel
         from .annotations import PLUGIN
         tasks = _PartTasks(self, staging, snapshot_id, shard_records, container)
         cap = max(1, PARTS_BUDGET // (shard_records * PART_BYTES_PER_CLAIM))
@@ -1234,7 +1234,7 @@ def held_claims(shard_tree: Path, snap, *, pins: bool = False) -> HeldClaims:
     identity digest -> (number, content hash), a later record of the same
     identity over an earlier, as `_held_claims`'s dict keeps it. With
     `pins`, what they pin too (`HeldClaims.pins`)."""
-    from app import parallel
+    from app.engines import parallel
     tasks = [(str(shard_tree), s, snap.snapshot_id, pins) for s in snap.shards]
     idents, numbers, hashes, odd, error = bytearray(), array("q"), bytearray(), {}, None
     pinned: dict[str, Any] | None = ({"digests": {}, "hashes": {}, "odd": {}, "snapshots": {}}

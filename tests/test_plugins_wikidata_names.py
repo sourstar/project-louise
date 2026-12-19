@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from app.chunking import PlatformMissing
+from app.format.chunking import PlatformMissing
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import names, pack, textify
 from app.plugins.wikidata.source import WikidataSource

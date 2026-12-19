@@ -23,7 +23,7 @@ the same request again, the documents reversed, the documents sent `--cut` at
 a time, and after each of `--loads` fresh loads (`POST /backend/shutdown`, the
 next request loads it again). Latency: each model's whole-list request, warm,
 p50 and p95. `--calibration A,B`: the collection's Platt calibration
-(app/collections.py `Calibration`) applied to both, the largest difference of
+(app/engines/collections.py `Calibration`) applied to both, the largest difference of
 calibrated relevance.
 
 THE SAME MODEL AT ANOTHER `parallel` (2026-11-28, the architecture: the

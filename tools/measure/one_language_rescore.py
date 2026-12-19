@@ -9,7 +9,7 @@ fixes are scored by running THE PRODUCT CODE on the same legs:
 
   before   today's fusion (`fuse_code` of one_language_score.py: chunks, one
            list per language group)
-  after    `app.retrieval._merge_rrf(legs, 50, own=…, query_lang=…)` — two
+  after    `app.ask.retrieval._merge_rrf(legs, 50, own=…, query_lang=…)` — two
            legs, the record as the unit, ties in the text leg by the user's
            own words, then the query's language (05 §5.1-5.2, as the code
            now does it)
@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import one_language_score as sc  # noqa: E402
 
-from app import retrieval  # noqa: E402
+from app.ask import retrieval  # noqa: E402
 from app.ask import works  # noqa: E402
 
 

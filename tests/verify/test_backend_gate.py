@@ -10,7 +10,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, config, db, worker
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.node import worker
 from app.verify import backend_gate
 
 
@@ -204,7 +206,7 @@ def _cli_collection(tmp_path, monkeypatch, version: int, embed=True):
 
 
 def _rebaseline(tmp_path, *extra):
-    from app import louise
+    from app.surfaces import louise
     return louise.main(["hold", "embedder", "rebaseline", "test",
                         "--root", str(tmp_path), *extra])
 

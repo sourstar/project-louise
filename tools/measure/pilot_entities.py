@@ -43,7 +43,7 @@ LEVELS = ("placed", "not in passage", "implied")
 
 
 def _key(surface: str) -> str:
-    from app import fts
+    from app.store import fts
     return fts.name_key(surface)
 
 

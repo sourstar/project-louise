@@ -1,11 +1,13 @@
 """Below the disk floor nothing writes vectors, and the refusal is said
-(app/disk_guard.py; operator, 2026-10-18)."""
+(app/store/disk_guard.py; operator, 2026-10-18)."""
 import shutil
 from collections import namedtuple
 
 import pytest
 
-from app import collections as collections_mod, config, db, disk_guard, health, worker
+from app.engines import collections as collections_mod
+from app.store import config, db, disk_guard
+from app.node import health, worker
 
 GIB = 2 ** 30
 Usage = namedtuple("Usage", "total used free")

@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, worker
+from app.engines import collections as collections_mod, discovery, embeddings
+from app.store import config, db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 RECIPE = collections_mod.EmbedRecipe(url="http://gpu-enc", api="openai", model="m",
@@ -112,7 +114,7 @@ def test_a_long_document_stopped_between_slices_is_deferred_not_errored(tmp_path
 def running(monkeypatch):
     """The node running: a fresh node's state is paused, and a producer reads
     it itself (`_embedding_stands_down`)."""
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
 
 
@@ -235,7 +237,7 @@ def test_a_parse_child_sits_at_the_workers_base_plus_ten_whoever_started_it(monk
     """A child process inherits its starter's nice; started from a lowered
     pipeline thread, a relative nice(10) put it at 15, below the index
     maintainer — whose rule is that it yields to parsing."""
-    from app import parallel
+    from app.engines import parallel
     # the child's parent watch is a thread for the life of the process: not
     # in the test's (tests/conftest.py, nothing_only_a_child_does_is_done_here)
     monkeypatch.setattr(parallel, "watch_parent", lambda: None)
@@ -307,10 +309,10 @@ def test_a_refill_whose_group_was_all_cut_to_nothing_takes_the_next(tmp_path, mo
 def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its_model(
         tmp_path, monkeypatch, running):
     """München, 2026-11-11: the stream's `keep_going` also asks whether another
-    collection's gate runs on its model (app/run_check.py `gating_elsewhere`),
+    collection's gate runs on its model (app/engines/run_check.py `gating_elsewhere`),
     so what it has in flight finishes and nothing more is sent meanwhile."""
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     collection, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
     for name in ("_license_allows", "_vector_writes_allowed", "_embedding_allowed"):
@@ -333,7 +335,7 @@ def test_a_producer_reads_the_nodes_mode_itself_not_only_the_main_loops_flag(tmp
     documents and deferred 65 every 6 s, 73+ times — `_paused` is set by the
     main loop's round, which a long round holds back. The producer asks the
     one table every gate asks (node_state.runs)."""
-    from app import node_state
+    from app.store import node_state
     c, _ = _collection(tmp_path)
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.01)
     calls = []
@@ -381,7 +383,7 @@ def test_an_idle_producer_says_why_once_per_change(tmp_path, monkeypatch):
     nine minutes, the card at 6 W, work ready, and not one line said which
     refusal held them. The producer names it: once per change, again every
     IDLE_SAY_EVERY_S while it holds — but "nothing to embed" only once."""
-    from app import run_check
+    from app.engines import run_check
     c, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
     for name in ("_license_allows", "_vector_writes_allowed"):
@@ -438,7 +440,7 @@ def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monke
     """München, 2026-12-04: pubmed allowed, 1,014 candidates, nothing embedded
     and nothing said — its first vector index build stood writers down (by
     design). The idle line names it."""
-    from app import vector_index
+    from app.store import vector_index
     c, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
     monkeypatch.setattr(worker, "_license_allows", lambda *a, **k: True)

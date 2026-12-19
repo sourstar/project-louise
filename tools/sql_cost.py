@@ -168,7 +168,7 @@ def bound(q: Query, node: dict[str, Any] | None = None) -> tuple[Any, ...]:
     and `$rowids` are a list of keys of the size the row's `fill` states —
     documents the family holds, through every stage. `node`: the words a
     real manifest is asked with instead (the versions the node is at)."""
-    from app import config
+    from app.store import config
     words = {"$retries": config.MAX_RETRIES, "$uid": "u00000000", "$rowid": 1, "$lo": 0, "$hi": WINDOW,
              "$fts_v": 1, "$entity_v": 1, "$embed_v": 1, "$limit": 8, "$none": None, "$lang": "en",
              "$source": "s", "$native": "5", "$now": 1_766_000_000}
@@ -199,7 +199,8 @@ def manifest(root: Path, name: str, *, done: int, errors: int, work: int, waitin
     more wait for embedding between the two: the backlog of a collection
     whose embedding is on demand. Five of the done ones are in the on-demand
     queue, and every tenth has a relation."""
-    from app import collections as collections_mod, config, db
+    from app.engines import collections as collections_mod
+    from app.store import config, db
     folder = Path(root) / name
     folder.mkdir(parents=True, exist_ok=True)
     c = collections_mod.Collection(

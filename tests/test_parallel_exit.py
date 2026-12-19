@@ -29,7 +29,8 @@ from pathlib import Path
 
 import pytest
 
-from app import config, parallel
+from app.store import config
+from app.engines import parallel
 
 ROOT = Path(__file__).resolve().parent.parent
 

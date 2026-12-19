@@ -10,8 +10,10 @@ real worker paths.
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, encoder_timeouts
-from app import retrieval, worker
+from app.engines import collections as collections_mod, embeddings, encoder_timeouts
+from app.store import config, db
+from app.ask import retrieval
+from app.node import worker
 from app.verify import backend_gate
 
 

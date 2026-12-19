@@ -2,7 +2,7 @@
 docs/notes/paging-bounded.md: "every module can be pre-loaded while the
 previous is processing and unloaded afterwards. At the end the first model
 of the chain is loaded again"; "Both: parked where possible, else paged";
-app/question_chain.py): what stays, in what order the rest gives way, and
+app/ask/question_chain.py): what stays, in what order the rest gives way, and
 the reload at the end."""
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from app import model_load, model_use, question_card, question_chain
+from app.engines import model_load, model_use
+from app.ask import question_card, question_chain
 
 S = "http://localai:8080"
 V, STT, CHAT, MADLAD, Q1, Q2, RR, TTS = ((S, m) for m in ("vad", "stt", "chat", "madlad", "q1", "q2", "rerank",

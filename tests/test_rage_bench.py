@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app import stats
+from app.store import stats
 from app.rage import bench, card_record as cr
 from tools import sched_report
 

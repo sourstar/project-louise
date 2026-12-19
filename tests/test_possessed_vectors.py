@@ -13,7 +13,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod, db, discovery, embeddings, worker
+from app.engines import collections as collections_mod, discovery, embeddings
+from app.store import db
+from app.node import worker
 from app.share import contribute, possession
 
 

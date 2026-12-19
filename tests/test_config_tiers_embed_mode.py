@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.node import worker
 from tests.conftest import codex_collection
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -175,7 +177,8 @@ def test_p2p_without_sharing_runs_as_all_local_and_says_so(isolated_config, data
 
 def test_the_embed_stage_leaves_parts_to_peers_under_p2p_only(isolated_config, data_dir, config_dir, monkeypatch):
     """The partition of 04 §4.5 is `p2p`'s; `all` embeds every part itself."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
     from app.share import leading
     codex_collection("pw", louise_root=data_dir, config_dir=config_dir, toml_extra='embed = "p2p"\nshare = true\n')
     c = collections_mod.by_name("pw")

@@ -1,9 +1,10 @@
-"""MADLAD's slots (app/translate_slots.py): the platform file's `[translate]
+"""MADLAD's slots (app/engines/translate_slots.py): the platform file's `[translate]
 slots` applied to the model server's own configuration through LocalAI's
 model-config API; the client reads the server's `parallel:N` (RULE 2)."""
 import pytest
 
-from app import config, httpc, platform_config, translate, translate_slots as ts
+from app.store import config, platform_config
+from app.engines import httpc, translate, translate_slots as ts
 
 
 class Resp:

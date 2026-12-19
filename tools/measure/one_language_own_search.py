@@ -21,9 +21,9 @@ from pathlib import Path
 
 import tantivy
 
-from app import collections as collections_mod
-from app import db, fts
-from app.language_plan import LanguagePlan
+from app.engines import collections as collections_mod
+from app.store import db, fts
+from app.ask.language_plan import LanguagePlan
 
 VIEW = Path(os.environ.get("FTS_VIEW", "/fts"))
 _lock = threading.Lock()
@@ -31,7 +31,7 @@ _idx: dict = {}
 
 
 def _view_index(group, collection=None):
-    real = fts.base_of(collection) / group      # a shared index too (app/text_index.py)
+    real = fts.base_of(collection) / group      # a shared index too (app/hold/text_index.py)
     key = str(real)
     with _lock:
         if key in _idx:

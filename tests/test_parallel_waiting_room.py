@@ -17,7 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import config, memory_yield, parallel, scheduled_checks
+from app.store import config
+from app.engines import memory_yield, parallel
+from app.node import scheduled_checks
 
 GB = 2 ** 30
 FOUR = ("legi_F", "met", "pubmed", "wikidata")

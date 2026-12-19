@@ -1,4 +1,4 @@
-"""THE BOUNDED ENCODE of the legal chunker (2026-11-20; app/chunking_legal.py
+"""THE BOUNDED ENCODE of the legal chunker (2026-11-20; app/format/chunking_legal.py
 `_spans`): a text read in spans cut at a space between two non-spaces gives
 the SAME counts, offsets and pieces as one encode of the whole — held here
 against the pinned Nemotron-3-Embed-1B tokenizer (sha256:797410df…, when
@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import chunking_legal as cl
-from app import config
+from app.format import chunking_legal as cl
+from app.store import config
 
 PINNED = "797410dfb649a5b9ba92bc4fef7dbf4022d00e73de6867c4ac199a8846439421"
 
@@ -167,7 +167,7 @@ def test_the_verdicts_hold_their_tokenizers_and_are_bounded(small_spans):
 def test_the_identity_tool_compares_the_two_reads(monkeypatch):
     """tools/measure/legal_chunk_identity.py: the worker's own `chunks`,
     read in spans and whole; a difference is named."""
-    from app import parallel
+    from app.engines import parallel
     from tools.measure import legal_chunk_identity as lci
     seen: list[int] = []
 

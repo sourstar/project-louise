@@ -228,7 +228,7 @@ The list is checked at two points:
    write the entry), and the check in `app/hold/check.py`.
 5. `app/ask/pictures.py` and the result shape: `described.by` per record,
    and the `made_by` filter.
-6. `app/licensing.py` and her terms file: her licence, the ODbL 1.0 (§6).
+6. `app/engines/licensing.py` and her terms file: her licence, the ODbL 1.0 (§6).
    BUILT 2026-12-06: `shard.terms_members` is the one resolution create,
    `ack`, `check`'s `license`, the snapshot's `files` and the fetch before
    an acknowledgement read.

@@ -12,7 +12,9 @@ import pytest
 
 lt = pytest.importorskip("libtorrent")
 
-from app import copy_state, db, embeddings, licensing  # noqa: E402
+from app.hold import copy_state
+from app.store import db
+from app.engines import embeddings, licensing  # noqa: E402
 from app.acquire import seeding, transport_torrent as tt  # noqa: E402
 from app.hold import collection as col, shard as shard_mod, records as rec  # noqa: E402
 from app.share import accept, attest, contribute, coverage as cov, holdings, members as mem, peers, \
@@ -93,9 +95,9 @@ def test_the_survivor_takes_the_announced_bundle_in_and_serves_it(ready, tmp_pat
     quiet_sessions(monkeypatch)
     root, snapshot, codex, kw = ready
     # the fetcher's vector store is this test's tmp_path: the disk floor
-    # (app/disk_guard.py) is the host's business, not what is tested here —
+    # (app/store/disk_guard.py) is the host's business, not what is tested here —
     # a runner with 29 GiB free deferred every bundle (2026-10-19)
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_GB", 0.0)
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_FRACTION", 0.0)
     for check, key in (("roots", OURS), ("chunks", OURS), ("records-vs-origin", PEER)):
@@ -183,7 +185,7 @@ def test_a_newer_snapshot_announced_is_pulled_from_its_announcer(node, fetcher, 
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.hold import envelope as env, snapshot as sn
     from app.hold.codex import canonical_json
     from app.share import fetch, messages
@@ -261,7 +263,8 @@ def test_a_flag_received_has_its_attestations_pulled_and_is_a_claim_until_second
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
-    from app import api, copy_state
+    from app.surfaces import api
+    from app.hold import copy_state
     from app.hold import envelope as env
     from app.share import fetch, levels, messages
     from tests.hold.conftest import PLATFORM
@@ -551,7 +554,7 @@ def test_a_newer_snapshot_a_neighbours_digest_lists_is_pulled_without_any_event(
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.share import fetch
     from tests.share.test_fetch import SHARER, entry, digest, second_snapshot
     from tests.share.test_messages import a_shard
@@ -615,7 +618,7 @@ def test_an_updated_annotations_collection_reaches_the_peer_that_holds_it(node, 
     a_peer_that_gives(monkeypatch)
     from datetime import datetime, timezone
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.hold import annotations as ann, snapshot as sn
     from app.share import fetch
     from tests.hold.conftest import KEY, NOW

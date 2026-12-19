@@ -290,7 +290,7 @@ def test_what_named_a_moved_name_through_the_source_since_is_re_pointed_by_a_run
 
 def test_what_the_target_was_given_since_is_not_a_moved_name(tree):
     """After the move the target gains a function of its own, never the
-    source's (the card's `card`, written in app/collection_card.py). A run
+    source's (the card's `card`, written in app/node/collection_card.py). A run
     again re-points what the roots reach, as before, and leaves alone a text
     that says `web.<that name>`: it never meant the target's."""
     _run(tree)
@@ -328,7 +328,7 @@ def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_
 def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
     """The deploy checks the tree it stages, one `grep -q` a line, and a check
     left on the file a definition moved out of stops it (the card's move left
-    `_profile_held` looked for in app/web.py, 2026-12-19). The line that looks
+    `_profile_held` looked for in app/surfaces/web.py, 2026-12-19). The line that looks
     for a moved name in the source's file looks in the target's; a name that
     stays, a moved name only in the line's comment, another file of that name
     and a path alone are left as they were — and a run again finds it done."""

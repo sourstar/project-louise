@@ -13,7 +13,9 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, config, embeddings, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import config
+from app.node import worker
 
 RECIPE = collections_mod.EmbedRecipe(url="http://enc", api="openai", model="m",
                                      dtype="f16", ctx=512, batch=4)

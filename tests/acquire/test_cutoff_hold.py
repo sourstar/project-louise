@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import worker
+from app.node import worker
 from app.acquire import cutoff_hold, engine
 from app.hold import template as tpl
 from tests.hold.conftest import PLATFORM, pubmed
@@ -100,7 +100,7 @@ def test_a_held_fetch_is_a_deferral_to_the_engine_the_cli_and_supervise_pass(mon
     assert ran == [], "nothing listed, nothing asked of the origin"
     assert e.value.period == "2026-12" and e.value.retry_in == cutoff_hold.RETRY_S
     assert isinstance(e.value, engine.ListingDeferred)
-    from app.louise import _is_deferral
+    from app.surfaces.louise import _is_deferral
     assert _is_deferral(e.value), "exit 3: supervise-pass waits, never a defect"
 
 

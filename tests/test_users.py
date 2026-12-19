@@ -1,4 +1,4 @@
-"""Users: who may search (07 §7.4, amended 2026-10-22; app/users.py).
+"""Users: who may search (07 §7.4, amended 2026-10-22; app/ask/users.py).
 
 Operator, 2026-10-22: "a search-only gui (aka user gui). A user token giving
 only access to the ask tab", with add, remove, role, expiry, reissue and
@@ -10,9 +10,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, users
-from app.api import app
-from app.louise import main as louise_main
+from app.store import config
+from app.ask import users
+from app.surfaces.api import app
+from app.surfaces.louise import main as louise_main
 
 
 @pytest.fixture
@@ -173,9 +174,9 @@ def test_me_says_who_is_asking(client):
 # ---- what a client reaches -----------------------------------------------------
 
 def test_models_name_every_collection_and_a_model_chooses_what_is_searched(client):
-    from app import api
+    from app.surfaces import api
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
-    # and `louise-chat`, the chat model itself (app/plain_chat.py, operator 2026-12-05)
+    # and `louise-chat`, the chat model itself (app/ask/plain_chat.py, operator 2026-12-05)
     assert ids[:2] == ["louise", "louise-chat"] and all(i.startswith("louise/") for i in ids[2:]) and len(ids) >= 3
     assert api.collections_for_model("louise", None) is None
     assert api.collections_for_model("gutenberg-rag", None) is None, "the old name still answers"

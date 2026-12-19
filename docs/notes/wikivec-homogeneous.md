@@ -29,7 +29,7 @@ to go.
 
 ## 1. The number everything scales by is 91.2M, not 14.2M
 
-`app/vector_index.py:244`, measured with the app stopped on 2026-09-10:
+`app/store/vector_index.py:244`, measured with the app stopped on 2026-09-10:
 `wikivec 91,238,804 rows, 208.7 GiB data, 63.0 GiB _indices`. STATUS.md
 explains it — the `verbatim` layer is one chunk per PARAGRAPH, about
 seven per article, over 12.8M articles. Every cost below is against
@@ -108,14 +108,14 @@ layer is a sister with no inherited vectors.
 corpus in the verbatim layer and the `default` layer never fires.
 `GenesisArchive.coverage()` returns `"all"` when `ids_per_shard` is unset
 (`app/bundles/genesis.py:148-153`), the Upstash entry sets neither it nor
-`shards` (`genesis.py:196-214`), and `app/layers.py:173` returns True on
+`shards` (`genesis.py:196-214`), and `app/format/layers.py:173` returns True on
 `coverage == "all"`. `tests/test_layers.py:64-66` asserts exactly this.
 
 docs/06 §6.3:339 already defines the rule form that *would* partition —
 `field:<name>=<value>`, "the documents whose record field (a top-level
 field, or `extra.<key>`) has that value" — and it is implemented
 nowhere: `parse_layers` refuses any rule that is not `default` or
-`archive:` (`app/layers.py:71-72`). **So the operator's ask is
+`archive:` (`app/format/layers.py:71-72`). **So the operator's ask is
 expressible in the specification as written and is simply unbuilt.** That
 is build work, not a spec change.
 
@@ -143,7 +143,7 @@ encoder. Measured on a 71-chunk article: an inserted paragraph gave 73
 encoder calls where 3 were needed; a one-word edit gave 71 where 1 was
 needed.
 
-Built 2026-09-11 (`app/embeddings.py`, `tests/test_vector_carry_over.py`):
+Built 2026-09-11 (`app/engines/embeddings.py`, `tests/test_vector_carry_over.py`):
 a rebuild now maps BLAKE2b-128 of each held chunk's text to its vector
 and only genuinely new text reaches the encoder. This is the operator's
 requirement, met, and it needed no spec change.

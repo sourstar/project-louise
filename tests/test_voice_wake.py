@@ -11,8 +11,8 @@ import wave
 import pytest
 from fastapi.testclient import TestClient
 
-from app import transcribe, voice_wake
-from app.voice_wake import heard
+from app.ask import transcribe, voice_wake
+from app.ask.voice_wake import heard
 
 
 @pytest.mark.parametrize("text", ["Philippe, chi era Garibaldi?", "philip chi era Garibaldi?",
@@ -72,7 +72,7 @@ def _wav(seconds=1.0) -> bytes:
 
 @pytest.fixture
 def route(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     from app.rage import dispatch
     said = {"text": "", "status": 200, "claims": 0}
 
@@ -137,8 +137,9 @@ def test_the_echo_and_the_continuation_reach_the_route(route):
 
 
 def test_the_name_is_the_node_s_and_the_command_line_sets_it(isolated_config):
-    from app import louise, platform_config
-    from app.platform_config import SPEECH_KEYS
+    from app.surfaces import louise
+    from app.store import platform_config
+    from app.store.platform_config import SPEECH_KEYS
     assert "wake_name" in SPEECH_KEYS and platform_config.SpeechConfig().wake_name is None
     a = louise.build_parser().parse_args(["node", "speech", "set", "--name", "Louise"])
     assert a.wake_name == "Louise"
@@ -158,7 +159,7 @@ def test_the_name_and_a_command_are_never_taken_for_an_echo(text, said, cmd):
 def test_an_utterance_is_no_question_for_the_idle_clock_unless_addressed(route):
     """Architecture's read of 535b2f68, 4: a radio near the phone kept the web
     from ever trimming."""
-    from app import idle_trim
+    from app.engines import idle_trim
     assert not idle_trim.is_question("/ask/voice/heard") and idle_trim.is_question("/ask/query")
     c, said = route
     idle_trim._last = 0.0
@@ -200,7 +201,7 @@ def test_one_clip_a_reader_is_written_down_at_a_time_and_the_others_answer_429(r
     t.start()
     import time
     for _ in range(100):
-        from app import web
+        from app.surfaces import web
         if web._heard_busy:
             break
         time.sleep(0.02)
@@ -234,7 +235,7 @@ def test_one_word_is_never_an_echo(text, said, follow, want):
 
 def test_readers_without_an_account_each_have_their_page_s_slot_under_a_cap(route, monkeypatch):
     """Architecture's read of 3e13830d, 3: two phones in one house."""
-    from app import web
+    from app.surfaces import web
     c, said = route
     said["text"] = "Philippe, chi era Garibaldi?"
     monkeypatch.setattr(web, "_relay_owner", lambda request: "nobody")
@@ -273,7 +274,8 @@ def test_a_name_of_two_words_is_matched_whole():
 
 
 def test_the_account_keeps_its_name_and_the_clip_is_matched_on_it(route, monkeypatch):
-    from app import users, web
+    from app.ask import users
+    from app.surfaces import web
     c, said = route
     kept = {}
     monkeypatch.setattr(users, "set_wake_name", lambda acct, n: kept.update({acct: n}))
@@ -289,7 +291,7 @@ def test_the_account_keeps_its_name_and_the_clip_is_matched_on_it(route, monkeyp
 
 
 def test_without_an_account_the_browser_s_name_is_used_and_the_node_s_otherwise(route, monkeypatch):
-    from app import web
+    from app.surfaces import web
     c, said = route
     monkeypatch.setattr(web.auth, "account", lambda v: None)
     assert c.post("/ask/voice/name", json={"name": "Louise"}).status_code == 409, "the browser keeps it"
@@ -301,7 +303,7 @@ def test_without_an_account_the_browser_s_name_is_used_and_the_node_s_otherwise(
 
 
 def test_users_toml_keeps_the_name(isolated_config, tmp_path, monkeypatch):
-    from app import users
+    from app.ask import users
     u = users.User(name="a", role="user", token_sha256="0" * 64, created="2026-11-27T00:00:00Z", wake_name="Louise")
     assert users._parse(users._dump([u]))[0].wake_name == "Louise"
     assert users._parse(users._dump([users.User(name="b", role="user", token_sha256="0" * 64,

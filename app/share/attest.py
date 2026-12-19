@@ -115,7 +115,7 @@ def publish(root: Path, name: str, codex, attestation_ids: Iterable[str], *, key
 def own_unpublished(root: Path, name: str, codex, *, own_key: str, con) -> list[str]:
     """`share attest --republish`: the ids of this key's held attestations
     for the collection that no event of this peer ever carried."""
-    from app import copy_state
+    from app.hold import copy_state
     done = published(con)
     bodies = copy_state.attestations(root, name, codex)
     return sorted(env.body_id(b) for b in bodies if b.get("key") == own_key and env.body_id(b) not in done)
@@ -147,7 +147,7 @@ def keep(root: Path, name: str, codex, envelope: dict[str, Any], *, suffix: str 
 
 def newest_held(root: Path, name: str, codex) -> str | None:
     """The `time` of the newest attestation held for the collection, or None."""
-    from app import copy_state
+    from app.hold import copy_state
     times = [str(b.get("time") or "") for b in copy_state.attestations(root, name, codex)]
     times = [t for t in times if t]
     return max(times) if times else None

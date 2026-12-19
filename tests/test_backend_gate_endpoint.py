@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, config, db
+from app.engines import collections as collections_mod
+from app.store import config, db
 from app.verify import backend_gate
 
 

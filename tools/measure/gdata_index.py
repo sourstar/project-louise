@@ -15,7 +15,7 @@ the blind sample (tools/measure/gdata_blind.py), per KEY = (author, stratum):
     and NO key;
   - the STRATUM is read from the book's own record (CLAUDE.md, the
     fundamental rule): its language and `derive:work-century@1`, the century
-    of its WORK's year as the historical reader places it (app/reading.py
+    of its WORK's year as the historical reader places it (app/ask/reading.py
     `year_of`: the first publication PG's summary states, else the authors'
     lifetime with the summary's century); "unplaced" where the record does
     not place it, never guessed. A named platform derivation, versioned like
@@ -43,7 +43,7 @@ from typing import Any
 UNPLACED = "unplaced"
 #: the time frame, a named platform derivation over the record's own fields
 #: (09 §9.3, #1279: `derive:<name>@<version>`, versioned like a chunker): the
-#: century of the work's year as app/reading.py `year_of` places it
+#: century of the work's year as app/ask/reading.py `year_of` places it
 WORK_CENTURY = "derive:work-century@1"
 #: the stratum's fields: the record's language and its language's time frame
 STRATUM_FIELDS = ("lang", WORK_CENTURY)
@@ -56,7 +56,7 @@ def _ordinal(n: int) -> str:
 def time_frame(record: dict) -> str:
     """The century of the book's WORK, as the historical reader places it
     from the record alone ("19th century"); "unplaced" where it does not."""
-    from app import reading
+    from app.ask import reading
     from app.ask import works
     year = reading.year_of(reading.year_fields("gutenberg"), works.edition_facts(record))
     if year is None:

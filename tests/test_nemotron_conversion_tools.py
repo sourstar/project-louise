@@ -139,7 +139,7 @@ def test_tokens_finds_every_text_the_engine_splits_otherwise():
 
 
 def test_the_string_tokenized_is_the_string_embedded(monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from tools.measure import wikidata_encoder_ab as ab
     base = collections_mod.EmbedRecipe(url="http://x", api="vega", model="m", dtype="f16", ctx=1024)
     monkeypatch.setattr(collections_mod, "by_name", lambda name: object())

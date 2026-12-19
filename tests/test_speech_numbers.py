@@ -1,4 +1,4 @@
-"""Numbers and dates said in the text's language (app/speech_numbers.py;
+"""Numbers and dates said in the text's language (app/ask/speech_numbers.py;
 operator, 2026-11-08, choice A: "numbers and dates are pronounced in Italian
 anyway" — the one voice reads digits as it learned them). Each case is the
 sentence the voice is given."""
@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from app import speech
-from app.speech_numbers import verbalize
+from app.ask import speech
+from app.ask.speech_numbers import verbalize
 
 
 @pytest.mark.parametrize("lang, text, said", [
@@ -144,7 +144,7 @@ def _it_ref(x: int) -> str:
 
 
 def test_every_italian_cardinal_below_a_million_is_spelled_as_the_grammar_says():
-    from app import speech_numbers
+    from app.ask import speech_numbers
     wrong = [(x, got, want) for x in range(1_000_000)
              if (got := speech_numbers._words(x, "it")) != (want := _it_ref(x))]
     assert not wrong, wrong[:10]
@@ -156,5 +156,5 @@ def test_every_italian_cardinal_below_a_million_is_spelled_as_the_grammar_says()
     ("Erano 123.", "Erano centoventitré."),
 ])
 def test_eighteen_and_the_final_tre_are_read_right_in_italian(text, said):
-    from app import speech_numbers
+    from app.ask import speech_numbers
     assert speech_numbers.verbalize(text, "it") == said

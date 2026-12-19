@@ -14,7 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embeddings, layers as layers_mod
+from app.engines import collections as collections_mod, embeddings
+from app.format import layers as layers_mod
 from app.bundles import checks
 from app.hold import admit, calibration as cal, check as chk, collection as col, \
     land as landing, records as rec, snapshot as snap

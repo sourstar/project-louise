@@ -11,7 +11,9 @@ nothing left".
 """
 import pytest
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 
 
 def _seed(con, n, *, embedded=0):

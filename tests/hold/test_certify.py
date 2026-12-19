@@ -64,7 +64,8 @@ def test_the_refusals(node):  # noqa: F811
 def test_the_pointer_is_served_at_the_well_known_path(node, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
     from fastapi.testclient import TestClient
-    from app import api, collections as collections_mod
+    from app.surfaces import api
+    from app.engines import collections as collections_mod
     from app.hold import shard as shard_mod
     codex = certified()
     a_root(node, codex)
@@ -83,7 +84,8 @@ def test_the_pointer_is_served_at_the_well_known_path(node, monkeypatch):  # noq
 def test_the_worker_refreshes_a_certified_collection_s_anchor_when_due(node, monkeypatch):  # noqa: F811
     import sqlite3
     from types import SimpleNamespace
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
     from app.hold import anchor
     codex = certified()
     a_root(node, codex)
@@ -108,7 +110,9 @@ def test_the_worker_refreshes_a_certified_collection_s_anchor_when_due(node, mon
 def test_the_anchor_document_is_served_for_this_node_as_certifier(node, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
     from fastapi.testclient import TestClient
-    from app import api, collections as collections_mod, identity, platform_config
+    from app.surfaces import api
+    from app.engines import collections as collections_mod
+    from app.store import identity, platform_config
     from app.hold import anchor
     from tests.hold.conftest import pubmed
     codex = certified()                                   # certifier = KEY

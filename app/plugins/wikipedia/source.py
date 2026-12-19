@@ -69,13 +69,13 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from ... import chunking
+from ...format import chunking
 from .. import cursor
-from app.container_pack import UNREAD
+from app.engines.container_pack import UNREAD
 from app.rage import scan
-from app import derived
-from app.backend import OriginForm, Template
-from app.keyed_origin import KeyedOrigin
+from app.store import derived
+from app.engines.backend import OriginForm, Template
+from app.engines.keyed_origin import KeyedOrigin
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Erasure, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc)
 from . import archive, locate, page_props, wikitext
@@ -235,7 +235,7 @@ class _PropsAware:
         props_moved = props is not None and self.progress.moved(props)
         if props_moved and props not in self._verified:
             # the table the articles' rows are read with, verified against
-            # the bytes that moved before any is fetched (app/container_pack.py,
+            # the bytes that moved before any is fetched (app/engines/container_pack.py,
             # "THE CONTENT RULE"); once a scan, not once a shard
             page_props.ensure(props, self.progress.content(props) or UNREAD)
             self._verified.add(props)
@@ -268,7 +268,7 @@ _STREAM_SLOTS = 2
 def _stream_pages(dump: Path, start: int, end: int) -> "dict[str, ET.Element]":
     # the dump is read stream by stream at random offsets, and the whole of it
     # over a pass: read from its copy on the files cache (ssd3), made once by
-    # one sequential copy, not by seeks on tank's spinning disks (app/derived.py
+    # one sequential copy, not by seeks on tank's spinning disks (app/store/derived.py
     # `staged`; operator 2026-11-15, and 2026-11-17: "use ssd3 for caching
     # wikipedia and wikidata corpus while rebuilding"). The origin itself when
     # the node names no files cache or the cache has no room. The archive's
@@ -334,7 +334,7 @@ def item_of(locator: str, native_id: int) -> str | None:
     manifest locator names — the bytes `fetch` appends — without reading the
     page: None when the locator names no unit or the unit no item. A unit
     that is not where the locator says raises, as `fetch` does (2026-11-17:
-    the `gutenberg-editions` method, app/gutenberg_editions.py)."""
+    the `gutenberg-editions` method, app/hold/gutenberg_editions.py)."""
     _, seg = props_segment(locator)
     if seg is None:
         return None
@@ -455,7 +455,7 @@ class WikipediaSource:
     # The one source here that revises in place, indefinitely, and
     # the reason content-defined chunking exists in this codebase.
     mutability = Mutability.MUTABLE
-    #: app/backend.py: a page is a bz2 stream of the multistream dump or a row
+    #: app/engines/backend.py: a page is a bz2 stream of the multistream dump or a row
     #: range of the archive's shards; page_props is a SQL dump read from its pack
     backend = (OriginForm("the pages-articles multistream dump", Template.MEMBER),
                OriginForm("the page_props SQL dump", Template.CONTAINER_PACK, ("wikipedia-page-props",)),
@@ -529,7 +529,7 @@ class WikipediaSource:
     LOCATOR_MEMBER_FIELDS = 2
     #: a page of the next dump run whose bytes did not change has its stream
     #: and page_props rows elsewhere: its LOCATOR moves and nothing else. The
-    #: scan of a new run reads it so (app/discovery.py `_held_hash`: a row
+    #: scan of a new run reads it so (app/engines/discovery.py `_held_hash`: a row
     #: that never recorded a hash is compared by the unit it still names).
     #: Since parser 6 the record line does not move with it — its `origin`
     #: names the page, not the bytes — so the records build takes the held
@@ -544,7 +544,7 @@ class WikipediaSource:
     #: 09 §9.5 (amended 2026-11-17): from parser 6 a record's `origin` names its
     #: page by the page id, read in the snapshot's run through the run's own
     #: indexes — the origin publishes them, nothing is built but their tables
-    #: (app/keyed_origin.py; locate.py, stream_index.py)
+    #: (app/engines/keyed_origin.py; locate.py, stream_index.py)
     origin_key = KeyedOrigin(key="page id", built=False, since=6,
                              index="the run's multistream index (offset:page_id:title) and its page_props "
                                    "table (pp_page), Wikimedia's own")
@@ -696,7 +696,7 @@ class WikipediaSource:
             props_moved = progress.moved(props)
             look = progress.moved(dump) or progress.moved(index) or props_moved
             # a page_props table built before the bytes that moved is not
-            # read (app/container_pack.py, "THE CONTENT RULE")
+            # read (app/engines/container_pack.py, "THE CONTENT RULE")
             unit_of = page_props.reader(
                 props, (progress.content(props) or UNREAD) if props_moved else None)
             lang = _lang_of(dump.name)
@@ -893,7 +893,7 @@ class WikipediaSource:
         """09 §9.5's `origin` for a manifest locator (plugin_io.origin_locator):
         the platform's reading, then each dated piece named by the page —
         a pure function of the two and the document's page id."""
-        from app import plugin_io
+        from app.engines import plugin_io
         if native_id is None:
             raise ValueError("a wikipedia origin names its page (parser 6): the record's native id is "
                              "needed beside its locator")
@@ -905,7 +905,7 @@ class WikipediaSource:
         local_locator): a page-form piece through `run`'s index or page_props
         table, parser 5's byte range and an archive's rows as the platform
         reads them — so BOTH forms resolve, whichever parser this is."""
-        from app import plugin_io
+        from app.engines import plugin_io
         located = locate.resolve(origin, Path(base), run,
                                  lambda piece: plugin_io.generic_local(self, piece, base)[1])
         return Path(located.split(archive.SEG_SEP, 1)[0].split(_LOCATOR_SEP, 1)[0]), located
@@ -913,7 +913,7 @@ class WikipediaSource:
     def origin_files(self, origin: str, base, run: str | None) -> list[Path]:
         """The files `origin`'s pieces are read from in `run`, no index read
         (plugin_io.origin_unit, the records-vs-origin bound)."""
-        from app import plugin_io
+        from app.engines import plugin_io
         return locate.files(origin, Path(base), run, lambda piece: plugin_io.generic_local(self, piece, base)[0])
 
     def carry_state(self, corpus: Path, src_state: Path, dst_state: Path, *, apply: bool) -> dict:
@@ -927,13 +927,13 @@ class WikipediaSource:
         origin_weigher, the records-vs-origin bound; weigh.py): a page's
         stream by Range, its run's index and page_props shared, an archive
         article's row groups beside its file's footer."""
-        from app import plugin_io
+        from app.engines import plugin_io
 
         from . import weigh
         return weigh.weigher(base, run, lambda piece: plugin_io.generic_local(self, piece, base)[0])
 
     def run_of_locator(self, locator: str) -> str | None:
-        """The dump run a manifest locator reads (app/record_source.py: a
+        """The dump run a manifest locator reads (app/hold/record_source.py: a
         record naming its page is the row's unit only when built from the
         run the row names)."""
         return locate.run_of_locator(locator)
@@ -1279,7 +1279,7 @@ class WikipediaSourceV5(WikipediaSourceV6):
     origin_names_run = True
 
     def origin_of(self, locator: str, native_id, base) -> str:
-        from app import plugin_io
+        from app.engines import plugin_io
         return plugin_io.origin_locator(self, locator, base)
 
     def carried_origin(self, origin: str, native_id, version: int) -> str | None:

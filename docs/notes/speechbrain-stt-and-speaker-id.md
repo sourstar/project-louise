@@ -146,7 +146,7 @@ it sets the threshold and margin below, which ship provisional.
    - `[models] speaker` in platform.toml names it: choice A's WeSpeaker
      ResNet34 on our engine (München: equal to the CPU path, cosine ≥
      0.9999993).
-   - One client, `app/speaker.py` `embed(frames) -> list[float]`. It
+   - One client, `app/ask/speaker.py` `embed(frames) -> list[float]`. It
      calls `POST /v1/voice/embed`: LocalAI v5.2's `voice_embed.go`, onto
      the backend's VoiceEmbed gRPC, the path 35690b244979 was measured
      through (München).
@@ -250,7 +250,7 @@ it sets the threshold and margin below, which ship provisional.
      installed: a model-file change, which needs the operator's word.
 2. **If it names a diarization model**, LocalAI runs diarization on every
    transcription unless the request says `diarize=false`. Louise's request
-   says nothing (app/transcribe.py relays the page's fields).
+   says nothing (app/ask/transcribe.py relays the page's fields).
    - So every spoken question may already pay a Sortformer pass it does
      not use.
    - To measure: the §6 clips of stt-on-igpu.md, with and without
@@ -283,7 +283,7 @@ it sets the threshold and margin below, which ship provisional.
    - About 25 % of each transcription went to a diarization nobody read.
    - Both modes ran in the same busy window (gutenberg-nemo embedding,
      scans), which is why both are above §6's 0.161.
-   - **Fixed:** app/transcribe.py sends `diarize=false` where the request
+   - **Fixed:** app/ask/transcribe.py sends `diarize=false` where the request
      says nothing, and a client that asks for it keeps it
      (`DIARIZE_DEFAULT`, tests/test_transcribe.py).
 3. **Memory (amdgpu).**

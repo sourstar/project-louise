@@ -1,4 +1,4 @@
-"""A DOCUMENT'S VECTORS ARE REMOVED IN ONE PLACE (app/vector_removal.py;
+"""A DOCUMENT'S VECTORS ARE REMOVED IN ONE PLACE (app/engines/vector_removal.py;
 docs/notes/architecture-layout.md §5.8, stage 3).
 
 Two kinds of test. What the door DOES: the rows, and with them everything the
@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, vector_removal
+from app.engines import collections as collections_mod, discovery, embeddings, vector_removal
+from app.store import config, db
 from app.bundles import ledger
 
 APP = Path(__file__).resolve().parent.parent / "app"
@@ -185,7 +186,7 @@ def test_a_retired_document_holds_no_version_and_no_provenance(held):
     then `db.degrade`, which resets `embed_done` and nothing else of these):
     before the door a retired document kept the version of rows it no longer
     held and the archive's credit for them."""
-    from app import unindexable
+    from app.engines import unindexable
     c, con, a, b, rows = held
     assert unindexable.withdraw_many(con, c, [a, b]) == 2
     for uid in (a, b):
@@ -194,14 +195,14 @@ def test_a_retired_document_holds_no_version_and_no_provenance(held):
 
 
 def test_the_lexical_side_alone_leaves_the_vectors_and_their_marks(held):
-    from app import unindexable
+    from app.engines import unindexable
     c, con, a, _b, rows = held
     assert unindexable.withdraw_many(con, c, [a], vectors=False) == 1
     assert len(_in_table(c, rows[a])) == 3 and _marks(con, a) == (1, E) and len(_provenance(con, a)) == 3
 
 
 def test_one_document_withdrawn_is_the_same(held):
-    from app import unindexable
+    from app.engines import unindexable
     c, con, a, _b, rows = held
     assert unindexable.withdraw(con, c, a)["withdrawn"] is True
     assert _in_table(c, rows[a]) == set() and _marks(con, a) == (0, 0) and _provenance(con, a) == set()
@@ -222,7 +223,7 @@ LANCE_DELETES = {
     "embeddings.py": 7,           # the writer: its upserts' delete-then-insert, and the deleters
     "bundles/importer.py": 1,     # REPLACE: a bundle's document, deleted then written (invariant 2)
     "bundles/genesis.py": 1,      # REPLACE: an archive's batch, deleted then written
-    "figure_vectors.py": 1,       # the figures' own table (app/figure_vectors.py), not the chunks'
+    "figure_vectors.py": 1,       # the figures' own table (app/store/figure_vectors.py), not the chunks'
     "hold/carry.py": 2,           # DEBT: `drop-producer`'s own two filters, its three steps written out
 }
 _LANCE_DELETE = re.compile(r"^(?!\s*@).*\.delete\(", re.M)
@@ -248,7 +249,7 @@ def test_lance_s_delete_is_called_by_the_table_s_writer_and_the_named_few():
     found = _counted(_LANCE_DELETE)
     assert set(found) <= set(LANCE_DELETES), \
         f"a new module deletes rows of a vector table itself: {sorted(set(found) - set(LANCE_DELETES))} — " \
-        f"a removal goes through app/vector_removal.py, a writer's own replace through app/embeddings.py"
+        f"a removal goes through app/engines/vector_removal.py, a writer's own replace through app/engines/embeddings.py"
     more = {m: (n, LANCE_DELETES[m]) for m, n in found.items() if n > LANCE_DELETES[m]}
     assert not more, f"more deletes than listed (found, listed): {more}"
     assert found == LANCE_DELETES, \

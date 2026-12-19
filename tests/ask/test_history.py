@@ -17,7 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, query_service
+from app.store import db
+from app.ask import query_service
 from app.acquire import cellar
 from app.acquire.spec import TransportError
 from app.ask import history, results
@@ -45,7 +46,7 @@ def coll(corpus: Path, slices=LANGS24):
 @pytest.fixture(autouse=True)
 def acknowledged(monkeypatch):
     """The collection's terms acknowledged (invariant 9) unless a test says not."""
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: licensing.ACKNOWLEDGED)
 
 
@@ -122,7 +123,7 @@ def test_a_missing_version_lands_in_the_origin_first_in_line_and_is_pinned(tmp_p
 
 
 def test_without_the_licence_acknowledgement_nothing_is_fetched(tmp_path, cellar_mock, monkeypatch):
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: licensing.MISSING)
     monkeypatch.setattr(licensing, "license_class_for", lambda c, spec=None: "yellow")
     (f,) = _fetch(coll(tmp_path), history=True)["fetches"]
@@ -212,7 +213,7 @@ def test_a_language_not_held_is_refused_and_a_held_history_slice_asks_nothing(tm
 
 
 def test_below_the_free_space_floor_nothing_is_fetched(tmp_path, cellar_mock, monkeypatch):
-    from app import disk_guard
+    from app.store import disk_guard
     monkeypatch.setattr(disk_guard, "usage", lambda p: {"path": str(p), "free": 1, "total": 10, "floor": 5,
                                                         "short": True})
     (f,) = _fetch(coll(tmp_path), history=True)["fetches"]
@@ -257,7 +258,7 @@ def test_the_search_fetches_only_for_a_history_or_as_of_question(tmp_path, monke
 
 
 def test_the_ask_page_shows_every_fetch_and_why(monkeypatch):
-    from app import web
+    from app.surfaces import web
     monkeypatch.setattr(query_service, "resolve_collections", lambda names, **kw: [])
     fetches = [{"collection": "eurlex4", "act": ACT, "language": "it", "version": "v1", "status": "fetched",
                 "why": None},
@@ -280,7 +281,7 @@ def test_the_ask_page_shows_every_fetch_and_why(monkeypatch):
 def test_register_adds_exactly_the_given_units(isolated_config, tmp_path):
     """discovery.register: the units the worker placed, into the manifest as a
     scan writes them — and nothing else, whatever else the corpus holds."""
-    from app import collections as collections_mod, discovery
+    from app.engines import collections as collections_mod, discovery
     corpus = tmp_path / "origin"
     rel = Path(src.HISTORY) / src.unit_rel("it", CONS[0])
     unit = corpus / rel
@@ -360,7 +361,8 @@ def test_ask_gets_what_the_worker_served(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode, fetched, registered", [("running", True, True), ("acquire-only", True, False),
                                                        ("seed-only", False, False), ("paused", False, False)])
 def test_serve_obeys_the_node_s_mode(tmp_path, monkeypatch, mode, fetched, registered):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     c = coll(tmp_path / "origin")
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: mode)
     monkeypatch.setattr(node_state, "profile_runs", lambda activity: True)
@@ -380,7 +382,8 @@ def test_serve_obeys_the_node_s_mode(tmp_path, monkeypatch, mode, fetched, regis
 
 
 def test_serve_refuses_a_paused_collection_and_names_one_not_held(tmp_path, monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
     monkeypatch.setattr(node_state, "profile_runs", lambda activity: True)
     monkeypatch.setattr(node_state, "paused_collections", lambda con=None: {"eurlex4"})
@@ -393,7 +396,7 @@ def test_the_worker_registers_exactly_the_landed_units(isolated_config, tmp_path
     """history._register: one manifest row per landed unit, placed by the
     slice pass — never a scan of the corpus."""
     import shutil
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="eurlex4", plugin="eurlex", profile=None, embed_mode_default=None, corpus_dir=tmp_path / "origin",
         manifest_path=tmp_path / "state" / "manifest.sqlite", fts_dir=tmp_path / "fts",
@@ -503,10 +506,10 @@ def test_a_collection_switched_off_while_a_question_s_fetch_runs_is_fetched_noth
 
 
 def test_a_version_is_at_work_for_its_collection_before_its_stop_is_asked(tmp_path, cellar_mock, monkeypatch):
-    """ENTER, THEN ASK (app/at_work.py): the retirement sets the stop and
+    """ENTER, THEN ASK (app/store/at_work.py): the retirement sets the stop and
     then waits for what is at work. A unit that asked first and registered
     after would begin behind the wait's back."""
-    from app import at_work
+    from app.store import at_work
     seen = []
 
     class Asked:
@@ -524,7 +527,7 @@ def test_a_version_is_at_work_for_its_collection_before_its_stop_is_asked(tmp_pa
 
 
 def test_the_log_of_a_collection_that_left_is_not_opened(tmp_path, monkeypatch):
-    from app import db
+    from app.store import db
     opened = []
     monkeypatch.setattr(db, "connect", lambda c: opened.append(c.name) or (_ for _ in ()).throw(OSError("no")))
     stops = _Stops()
@@ -540,7 +543,8 @@ def test_the_log_of_a_collection_that_left_is_not_opened(tmp_path, monkeypatch):
 
 
 def test_serve_leaves_the_landed_units_of_a_collection_that_left_to_the_next_scan(tmp_path, monkeypatch):
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     c = coll(tmp_path / "origin")
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")
     monkeypatch.setattr(node_state, "paused_collections", lambda con=None: set())
@@ -561,7 +565,7 @@ def test_serve_leaves_the_landed_units_of_a_collection_that_left_to_the_next_sca
 
 def test_the_worker_s_history_stop_is_the_pause_the_retirement_and_the_mode_and_not_the_freeze(monkeypatch):
     import threading
-    from app import worker
+    from app.node import worker
     name = "history-switches"
     for d in (worker._own_pauses, worker._gone):
         monkeypatch.setitem(d, name, threading.Event())

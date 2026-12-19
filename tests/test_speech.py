@@ -1,4 +1,4 @@
-"""Speech for the programs that read Louise aloud (app/speech.py; operator,
+"""Speech for the programs that read Louise aloud (app/ask/speech.py; operator,
 2026-11-06, 2026-11-07): nothing in square brackets read, in whatever shape
 the answer's language writes its citations; one voice for every language;
 the model kept loaded while sentences come."""
@@ -7,7 +7,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, speech
+from app.surfaces import api
+from app.ask import speech
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 
 VOICE_A = "localai://voice-profiles/aaaa1111"
@@ -162,7 +163,7 @@ def test_a_text_that_is_only_citations_is_refused(server):
 
 def test_the_route_answers_audio(node, server, monkeypatch):  # noqa: F811
     # as an admin: a recorded voice is read to an admin only (2026-11-16, tests/test_voice_roles.py)
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     r = TestClient(api.app).post("/v1/audio/speech", json={"model": "omnivoice-cpp", "input": "Dante [1].",
                                                             "voice": VOICE_A}, headers={"X-Admin-Token": "sekrit"})
@@ -199,7 +200,7 @@ def test_the_route_says_the_synthesis_time_and_the_clip_length(node, server, mon
     class R:
         status_code, content, headers = 200, buf.getvalue(), {"content-type": "audio/wav"}
     monkeypatch.setattr(speech.httpc, "post", lambda url, json, **kw: R())
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     r = TestClient(api.app).post("/v1/audio/speech", json={"model": "omnivoice-cpp", "input": "Dante wrote it.",
                                                             "voice": VOICE_A}, headers={"X-Admin-Token": "sekrit"})
@@ -454,7 +455,7 @@ def test_a_sentence_the_card_refused_memory_makes_room_and_is_asked_once_more(se
     — the operator's rule B, as for the chat."""
     from types import SimpleNamespace
 
-    from app import model_evict
+    from app.engines import model_evict
     calls, _ = server
     answers = iter([_no_room_answer()])
     ok = type("R", (), {"status_code": 200, "content": b"RIFF",
@@ -476,7 +477,7 @@ def test_a_refused_sentence_is_asked_only_once_more_and_work_for_no_reader_unloa
     comes back as it came."""
     from types import SimpleNamespace
 
-    from app import model_evict
+    from app.engines import model_evict
     calls, _ = server
     monkeypatch.setattr(speech.httpc, "post", lambda url, json, **kw: calls.append(url) or _no_room_answer())
     asked = []

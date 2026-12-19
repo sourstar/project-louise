@@ -25,10 +25,12 @@ name = "surfaces"
 what = """The command tree, the HTTP routes, the pages, MCP. Each parses, \
 calls one function below, and renders (07 §7.4)."""
 members = [
-    "louise", "api", "api_commands", "web", "web_main",
+    # the package the layer's modules are in (tools/layout_modules.py)
+    "surfaces",
+    "surfaces.louise", "surfaces.api", "surfaces.api_commands", "surfaces.web", "surfaces.web_main",
     "ask.api", "ask.mcp", "share.api",
     # routes spoken in another program's protocol
-    "localagi", "openai_stores",
+    "surfaces.localagi", "surfaces.openai_stores",
 ]
 
 [[layer]]
@@ -36,17 +38,19 @@ name = "node"
 what = """The daemon: the rounds, the stages and maintainers, the job queue, \
 health. It "adds no operation of its own" (07 §7.1)."""
 members = [
-    "worker", "worker_guard", "jobs", "scheduled_checks",
+    # the package the layer's modules are in (tools/layout_modules.py)
+    "node",
+    "node.worker", "node.worker_guard", "node.jobs", "node.scheduled_checks",
     # a round's own tools
-    "lookahead", "sizing", "stage_progress", "origin_missing",
+    "node.lookahead", "node.sizing", "node.stage_progress", "node.origin_missing",
     # the node at a glance
-    "health", "node_show",
+    "node.health", "node.node_show",
     # what a collection's card says, whole (§5.5): one function, every surface
-    "collection_card",
+    "node.collection_card",
     # creating a collection on this node, as a command or a job of the worker runs it
-    "node_create",
+    "node.node_create",
     # first boot, and the development watchdog
-    "node_init", "working_state", "dev_processes",
+    "node.node_init", "node.working_state", "node.dev_processes",
 ]
 
 [[layer]]
@@ -63,21 +67,21 @@ needs. It stands beside `share`: neither imports the other."""
 members = [
     "ask",
     # the search
-    "retrieval", "query_service", "language_plan", "query_language",
-    "question_kind", "work_kind", "work_dedup", "superseded", "cancel",
-    "relay", "warmup", "ask_hold",
+    "ask.retrieval", "ask.query_service", "ask.language_plan", "ask.query_language",
+    "ask.question_kind", "ask.work_kind", "ask.work_dedup", "ask.superseded", "ask.cancel",
+    "ask.relay", "ask.warmup", "ask.ask_hold",
     # reading a hit
-    "reader", "reading", "historical", "summarize", "citations", "credits",
-    "ask_pdf", "gutenberg_data",
+    "ask.reader", "ask.reading", "ask.historical", "ask.summarize", "ask.citations", "ask.credits",
+    "ask.ask_pdf", "ask.gutenberg_data",
     # the conversation
-    "plain_chat", "condense", "followups", "fillers", "question_card",
-    "question_chain", "query_trace",
+    "ask.plain_chat", "ask.condense", "ask.followups", "ask.fillers", "ask.question_card",
+    "ask.question_chain", "ask.query_trace",
     # voice
-    "speech", "speech_numbers", "transcribe", "voice", "voice_ping",
-    "voice_wake", "synthetic_voice", "speaker", "speaker_enrol",
-    "speaker_texts", "voiceprints",
+    "ask.speech", "ask.speech_numbers", "ask.transcribe", "ask.voice", "ask.voice_ping",
+    "ask.voice_wake", "ask.synthetic_voice", "ask.speaker", "ask.speaker_enrol",
+    "ask.speaker_texts", "ask.voiceprints",
     # who is asking, and what the users tab's lists still find (`user hides`)
-    "users", "auth", "viewing", "hide_lists",
+    "ask.users", "ask.auth", "ask.viewing", "ask.hide_lists",
 ]
 
 [[layer]]
@@ -87,12 +91,12 @@ noun, each verb a resumable change to one collection."""
 members = [
     "hold", "bundles",
     # a collection's state as the node keeps it
-    "status", "copy_state", "effective_config", "build_check",
-    "collection_lock", "shelf", "shelf_mover", "archive",
+    "hold.status", "hold.copy_state", "hold.effective_config", "hold.build_check",
+    "hold.collection_lock", "hold.shelf", "hold.shelf_mover", "hold.archive",
     # what several collections share, and the verbs on it
-    "text_index", "vector_sources", "record_source",
+    "hold.text_index", "hold.vector_sources", "hold.record_source",
     # annotation methods
-    "gutenberg_editions", "gutenberg_titles", "wiki_versions",
+    "hold.gutenberg_editions", "hold.gutenberg_titles", "hold.wiki_versions",
 ]
 
 [[layer]]
@@ -102,6 +106,8 @@ command: `acquire` with `transfer` (bytes, under the budget), `plugins` (an \
 origin into records), RAGE (rage.md) with the model clients it feeds, and \
 `parallel` (the pools)."""
 members = [
+    # the package the layer's modules are in (tools/layout_modules.py)
+    "engines",
     "acquire", "transfer", "plugins", "rage", "vega", "refs", "pack",
     # RAGE's model work, still under hold/ (rage.md §4: each "moves in when
     # its code is next changed")
@@ -110,27 +116,27 @@ members = [
     "hold.read_run", "hold.model_pass", "hold.figure_embed",
     "hold.image_embedders", "hold.origin_run",
     # a collection, loaded: its file, its plugin, its space, its scope
-    "collections", "collection_file", "backend", "spaces", "licensing",
-    "slice_scope", "validity", "embed_select", "embed_first",
+    "engines.collections", "engines.collection_file", "engines.backend", "engines.spaces", "engines.licensing",
+    "engines.slice_scope", "engines.validity", "engines.embed_select", "engines.embed_first",
     # an origin into documents
-    "discovery", "unindexable", "plugin_io", "keyed_origin",
-    "container_pack", "bz2_blocks", "entities", "wikipedia_titles",
-    "wikipedia_coverage",
+    "engines.discovery", "engines.unindexable", "engines.plugin_io", "engines.keyed_origin",
+    "engines.container_pack", "engines.bz2_blocks", "engines.entities", "engines.wikipedia_titles",
+    "engines.wikipedia_coverage",
     # the pools
-    "parallel", "pool_progress", "parse_journal", "sched",
+    "engines.parallel", "engines.pool_progress", "engines.parse_journal", "engines.sched",
     # the model clients
-    "httpc", "llm", "embeddings", "encoder_resolve", "encoder_use",
+    "engines.httpc", "engines.llm", "engines.embeddings", "engines.encoder_resolve", "engines.encoder_use",
     # the one way a document's vectors are removed (architecture-layout.md §5.8)
-    "vector_removal",
-    "encoder_timeouts", "translate", "translate_slots", "run_check",
-    "gate_twin", "verify.backend_gate",
+    "engines.vector_removal",
+    "engines.encoder_timeouts", "engines.translate", "engines.translate_slots", "engines.run_check",
+    "engines.gate_twin", "verify.backend_gate",
     # the card, and what is loaded on it
-    "gpu", "gpu_busy", "gpu_clock", "gpu_governor", "gpu_level",
-    "gpu_memory", "gpu_models", "gpu_pmu", "gpu_probe", "model_evict",
-    "model_load", "model_pins", "model_use", "own_unloads",
-    "localai_reclaimer", "resident", "chat_group",
+    "engines.gpu", "engines.gpu_busy", "engines.gpu_clock", "engines.gpu_governor", "engines.gpu_level",
+    "engines.gpu_memory", "engines.gpu_models", "engines.gpu_pmu", "engines.gpu_probe", "engines.model_evict",
+    "engines.model_load", "engines.model_pins", "engines.model_use", "engines.own_unloads",
+    "engines.localai_reclaimer", "engines.resident", "engines.chat_group",
     # a process's memory
-    "oom_hold", "memory_yield", "idle_trim",
+    "engines.oom_hold", "engines.memory_yield", "engines.idle_trim",
 ]
 
 [[layer]]
@@ -140,24 +146,26 @@ is on disk (07 §7.8), and the only code that opens it. The manifest, the \
 node database, the Lance table, the lexical index, the derived caches, the \
 three configuration tiers."""
 members = [
+    # the package the layer's modules are in (tools/layout_modules.py)
+    "store",
     # what a collection's folder holds (app/collection_files.toml), and what
     # names a collection from outside it (app/collection_refs.toml)
-    "collection_files", "collection_refs",
+    "store.collection_files", "store.collection_refs",
     # the three tiers, and the node's own state
-    "config", "platform_config", "node_profile", "node_state", "node_mode",
+    "store.config", "store.platform_config", "store.node_profile", "store.node_state", "store.node_mode",
     # which switch holds which fetch (app/fetch_switches.toml; a door, §5.8),
     # and what is at work for a collection, which its retirement waits for
-    "fetch_switches", "at_work",
-    "cpu_limit", "site_title", "display_names",
+    "store.fetch_switches", "store.at_work",
+    "store.cpu_limit", "store.site_title", "store.display_names",
     # the manifest
-    "db", "catalog", "fts", "embed_marks", "live_counts", "issues", "stats",
-    "identity", "fetch_identity",
+    "store.db", "store.catalog", "store.fts", "store.embed_marks", "store.live_counts", "store.issues", "store.stats",
+    "store.identity", "store.fetch_identity",
     # the vector table
-    "vector_index", "index_segments", "vector_parts", "vector_place",
-    "vector_rewrite", "figure_vectors", "lance_child",
+    "store.vector_index", "store.index_segments", "store.vector_parts", "store.vector_place",
+    "store.vector_rewrite", "store.figure_vectors", "store.lance_child",
     "bundles.writer_lock", "bundles.ledger",
     # the drives
-    "derived", "disk_guard", "log_file",
+    "store.derived", "store.disk_guard", "store.log_file",
 ]
 
 [[layer]]
@@ -168,6 +176,8 @@ bundle and envelope bytes, seals, the plugin protocols. With them, the \
 plain utilities that know nothing of a node. No file of a node, no model, \
 no network, no pool."""
 members = [
+    # the package the layer's modules are in (tools/layout_modules.py)
+    "format",
     # the name each module had directly under app/ (written by tools/layout_modules.py)
     "_moved",
     "verify", "plugins.base", "bundles.format", "bundles.keys",
@@ -177,11 +187,11 @@ members = [
     "hold.read_set", "hold.update_state", "hold.rage_settings",
     "hold.object_check", "hold.lock", "hold.tsl", "hold.xmldsig",
     # the cut
-    "chunking", "chunking_legal", "layers", "elision", "stemming",
-    "leg_depth",
+    "format.chunking", "format.chunking_legal", "format.layers", "format.elision", "format.stemming",
+    "format.leg_depth",
     # plain utilities
-    "single_flight", "file_copy", "fdlimit", "log_lines", "process_exit",
-    "stack_dump", "deadman", "memory_trace",
+    "format.single_flight", "format.file_copy", "format.fdlimit", "format.log_lines", "format.process_exit",
+    "format.stack_dump", "format.deadman", "format.memory_trace",
 ]
 
 # TODAY'S DEBT, written by `python -m tools.layout --upward`.
@@ -189,65 +199,65 @@ members = [
 # 144 upward, 15 sideways
 upward = [
     # format -> hold: 2
-    "layers -> bundles.genesis",
-    "layers -> hold.template",
+    "format.layers -> bundles.genesis",
+    "format.layers -> hold.template",
     # format -> engines: 2
-    "chunking -> plugins.wikidata.chunker",
-    "chunking_legal -> plugins.wikidata.chunker",
+    "format.chunking -> plugins.wikidata.chunker",
+    "format.chunking_legal -> plugins.wikidata.chunker",
     # format -> store: 2
-    "bundles.keys -> config",
-    "chunking -> config",
+    "bundles.keys -> store.config",
+    "format.chunking -> store.config",
     # store -> hold: 2
-    "fts -> text_index",
-    "node_state -> status",
+    "store.fts -> hold.text_index",
+    "store.node_state -> hold.status",
     # store -> engines: 21
-    "db -> collections",
-    "db -> validity",
-    "display_names -> collections",
-    "embed_marks -> embeddings",
-    "embed_marks -> validity",
-    "figure_vectors -> embeddings",
-    "fts -> collections",
-    "fts -> validity",
-    "lance_child -> embeddings",
-    "lance_child -> parallel",
-    "node_profile -> transfer.schedule",
-    "platform_config -> collections",
-    "platform_config -> hold.calibrate",
-    "platform_config -> transfer.schedule",
-    "vector_index -> embeddings",
-    "vector_parts -> collections",
-    "vector_parts -> pack.slicing",
-    "vector_place -> embeddings",
-    "vector_place -> parallel",
-    "vector_place -> spaces",
-    "vector_rewrite -> embeddings",
+    "store.db -> engines.collections",
+    "store.db -> engines.validity",
+    "store.display_names -> engines.collections",
+    "store.embed_marks -> engines.embeddings",
+    "store.embed_marks -> engines.validity",
+    "store.figure_vectors -> engines.embeddings",
+    "store.fts -> engines.collections",
+    "store.fts -> engines.validity",
+    "store.lance_child -> engines.embeddings",
+    "store.lance_child -> engines.parallel",
+    "store.node_profile -> transfer.schedule",
+    "store.platform_config -> engines.collections",
+    "store.platform_config -> hold.calibrate",
+    "store.platform_config -> transfer.schedule",
+    "store.vector_index -> engines.embeddings",
+    "store.vector_parts -> engines.collections",
+    "store.vector_parts -> pack.slicing",
+    "store.vector_place -> engines.embeddings",
+    "store.vector_place -> engines.parallel",
+    "store.vector_place -> engines.spaces",
+    "store.vector_rewrite -> engines.embeddings",
     # engines -> node: 4
-    "parallel -> scheduled_checks",
-    "resident -> health",
-    "resident -> node_show",
-    "run_check -> worker",
+    "engines.parallel -> node.scheduled_checks",
+    "engines.resident -> node.health",
+    "engines.resident -> node.node_show",
+    "engines.run_check -> node.worker",
     # engines -> share: 4
     "acquire.seeding -> share.seeder",
-    "collection_file -> share.precision",
-    "collections -> share.precision",
+    "engines.collection_file -> share.precision",
+    "engines.collections -> share.precision",
     "rage.origin_only -> share.holdings",
     # engines -> ask: 15
-    "collections -> reading",
-    "collections -> users",
-    "collections -> viewing",
-    "embeddings -> query_trace",
-    "gate_twin -> question_chain",
+    "engines.collections -> ask.reading",
+    "engines.collections -> ask.users",
+    "engines.collections -> ask.viewing",
+    "engines.embeddings -> ask.query_trace",
+    "engines.gate_twin -> ask.question_chain",
     "hold.figure_embed -> ask.figures",
-    "llm -> cancel",
-    "model_evict -> question_chain",
-    "model_load -> query_trace",
-    "model_use -> query_trace",
+    "engines.llm -> ask.cancel",
+    "engines.model_evict -> ask.question_chain",
+    "engines.model_load -> ask.query_trace",
+    "engines.model_use -> ask.query_trace",
     "plugins.gutenberg.source -> ask.works",
-    "rage.dispatch -> speech",
-    "resident -> retrieval",
-    "resident -> transcribe",
-    "resident -> voice",
+    "rage.dispatch -> ask.speech",
+    "engines.resident -> ask.retrieval",
+    "engines.resident -> ask.transcribe",
+    "engines.resident -> ask.voice",
     # engines -> hold: 52
     "acquire.block_origin -> hold.check",
     "acquire.cutoff_hold -> hold.collection",
@@ -255,16 +265,16 @@ upward = [
     "acquire.range_origin -> hold.check",
     "acquire.torrent_landed -> hold.shard",
     "acquire.unit_origin -> hold.check",
-    "collection_file -> collection_lock",
-    "collection_file -> hold.annotation_methods",
-    "collection_file -> hold.cascade",
-    "collections -> hold.annotation_methods",
-    "collections -> hold.collection",
-    "collections -> hold.integrity",
-    "collections -> hold.refit",
-    "collections -> hold.shard",
-    "collections -> shelf_mover",
-    "discovery -> hold.update",
+    "engines.collection_file -> hold.collection_lock",
+    "engines.collection_file -> hold.annotation_methods",
+    "engines.collection_file -> hold.cascade",
+    "engines.collections -> hold.annotation_methods",
+    "engines.collections -> hold.collection",
+    "engines.collections -> hold.integrity",
+    "engines.collections -> hold.refit",
+    "engines.collections -> hold.shard",
+    "engines.collections -> hold.shelf_mover",
+    "engines.discovery -> hold.update",
     "hold.calibrate -> hold.calibration",
     "hold.calibrate -> hold.template",
     "hold.cpu_reference -> hold.calibration",
@@ -288,27 +298,27 @@ upward = [
     "pack.build -> hold.collection",
     "pack.build -> hold.records",
     "pack.build -> hold.shard",
-    "parallel -> hold.check",
-    "parallel -> record_source",
+    "engines.parallel -> hold.check",
+    "engines.parallel -> hold.record_source",
     "plugins.wikipedia.source -> bundles.genesis",
     "rage.family -> hold.carry",
     "rage.family -> hold.recreate",
     "rage.read_progress -> hold.collection",
     "rage.read_progress -> hold.seed",
-    "resident -> effective_config",
-    "run_check -> copy_state",
-    "run_check -> hold.calibration",
-    "run_check -> hold.fingerprint",
-    "run_check -> hold.shard",
-    "spaces -> hold.refit",
+    "engines.resident -> hold.effective_config",
+    "engines.run_check -> hold.copy_state",
+    "engines.run_check -> hold.calibration",
+    "engines.run_check -> hold.fingerprint",
+    "engines.run_check -> hold.shard",
+    "engines.spaces -> hold.refit",
     # hold -> node: 5
-    "bundles.genesis -> worker",
-    "bundles.importer -> worker",
-    "effective_config -> node_show",
-    "hold.deposit -> jobs",
-    "hold.deposit -> worker",
+    "bundles.genesis -> node.worker",
+    "bundles.importer -> node.worker",
+    "hold.effective_config -> node.node_show",
+    "hold.deposit -> node.jobs",
+    "hold.deposit -> node.worker",
     # hold -> share: 26
-    "gutenberg_editions -> share.seeder",
+    "hold.gutenberg_editions -> share.seeder",
     "hold.anchor -> share.members",
     "hold.anchor -> share.messages",
     "hold.annotation_methods -> share.seeder",
@@ -330,21 +340,21 @@ upward = [
     "hold.reweigh -> share.coverage",
     "hold.trust_file -> share.messages",
     "hold.update -> share.seeder",
-    "record_source -> share.possession",
-    "shelf_mover -> share.seeder",
-    "vector_sources -> share.possession",
+    "hold.record_source -> share.possession",
+    "hold.shelf_mover -> share.seeder",
+    "hold.vector_sources -> share.possession",
     # hold -> ask: 5
-    "gutenberg_editions -> ask.part_cache",
-    "gutenberg_editions -> historical",
+    "hold.gutenberg_editions -> ask.part_cache",
+    "hold.gutenberg_editions -> ask.historical",
     "hold.carry -> ask.facets",
     "hold.discard -> ask.facets",
-    "status -> ask.results",
+    "hold.status -> ask.results",
     # ask -> surfaces: 1
     "ask.chat -> ask.mcp",
     # share -> surfaces: 2
-    "share.accept -> louise",
+    "share.accept -> surfaces.louise",
     # node -> surfaces: 2
-    "jobs -> api_commands",
+    "node.jobs -> surfaces.api_commands",
 ]
 sideways = [
     # ask -> share: 14
@@ -360,8 +370,8 @@ sideways = [
     "ask.traverse -> share.coverage",
     "ask.traverse -> share.seeder",
     "ask.works -> share.seeder",
-    "query_service -> share.seeder",
-    "reading -> share.seeder",
+    "ask.query_service -> share.seeder",
+    "ask.reading -> share.seeder",
     # share -> ask: 1
     "share.contribute -> ask.part_cache",
 ]

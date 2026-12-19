@@ -10,7 +10,7 @@ badge's green, and a shipped fix looked unshipped.
 """
 from pathlib import Path
 
-from app import web
+from app.surfaces import web
 
 
 def test_the_version_is_derived_from_the_static_files():

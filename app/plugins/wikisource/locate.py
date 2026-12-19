@@ -1,5 +1,5 @@
 """A WIKISOURCE RECORD'S ORIGIN, BY ITS PAGE (09 §9.5 amended 2026-11-17;
-app/keyed_origin.py; docs/notes/wikisource-design.md §1).
+app/engines/keyed_origin.py; docs/notes/wikisource-design.md §1).
 
 A record is a work — its page, its subpages and the scan pages they
 transclude — or an author's page, each with its rows of the run's three

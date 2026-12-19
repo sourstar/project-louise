@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import pack
 from app.plugins.wikidata.source import WikidataSource, split_locator
@@ -18,7 +19,7 @@ from tools import wikidata_previous_run as wpr
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    from app import derived
+    from app.store import derived
     monkeypatch.setattr(derived, "STAGE_FREE", 0.0)
     pack.reset_caches()
     yield

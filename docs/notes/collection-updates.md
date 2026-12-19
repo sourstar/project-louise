@@ -126,7 +126,7 @@ Nothing else is touched.
 
 **As built (2026-11-17): the delta forms.** Code: `app/hold/annotations_delta.py`
 (the update), `annotation_methods.derive_from_delta` and `Method.delta` (the
-keeper's entry point), the gutenberg part cache in `app/gutenberg_editions.py`.
+keeper's entry point), the gutenberg part cache in `app/hold/gutenberg_editions.py`.
 Tests: `tests/hold/test_annotations_delta.py`, and two in
 `test_gutenberg_editions.py`.
 
@@ -295,11 +295,11 @@ operator's word.
     resolved in the snapshot's run. The archive layer's row ranges keep theirs. Wikipedia's parser is 6.
     Parser 5 (`WikipediaSourceV5`) is kept for the live Codex, which reads and writes the byte range
     until it is re-created. Both forms resolve.
-  - **The generic mechanism** (`app/keyed_origin.py`): a plugin declares `origin_key` (the key, the run's
+  - **The generic mechanism** (`app/engines/keyed_origin.py`): a plugin declares `origin_key` (the key, the run's
     index, whether the node builds it, from which parser) and five hooks read by `plugin_io`. The key's
     table is one format, `KeyTable`: sorted int64 keys in Parquet, one row group read per lookup.
   - **Wikipedia's table** (`app/plugins/wikipedia/stream_index.py`): page id to stream range, built in one
-    pass over the run's index. It is placed by `app/derived.py` (`wikipedia-stream-index`,
+    pass over the run's index. It is placed by `app/store/derived.py` (`wikipedia-stream-index`,
     `LOUISE_CACHE_DIR`), keyed on the run folder's resolved path, and fresh by the index's size and mtime
     (the CONTAINER_PACK template). The page_props unit is resolved through the existing page_props pack.
   - **The update pass:** `origin_names_run` is read at the Codex's parser (`plugin_at`). Parser 5 is

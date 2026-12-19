@@ -35,7 +35,7 @@ ON = frozenset({ONE_LEFT})
 
 def whole_name(c: dict, surface: str) -> bool:
     """The candidate was found by the WHOLE name the passage gives it."""
-    from app import fts
+    from app.store import fts
     return c.get("via") == "name" and int(c.get("name_words") or 0) == len(fts.name_key(surface).split())
 
 

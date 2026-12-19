@@ -9,7 +9,8 @@ from dataclasses import replace
 
 import pytest
 
-from app import embeddings, louise
+from app.engines import embeddings
+from app.surfaces import louise
 from app.hold import codex as cx, collection as col, embedder as emb, land, \
     vectors_build as vb
 from app.hold.vectors_build import BuildRefused

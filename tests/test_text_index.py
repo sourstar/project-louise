@@ -1,5 +1,5 @@
 """Sisters share one text index (operator, 2026-11-10: choice A;
-app/text_index.py, docs/notes/sister-shared-index.md): written by one sister,
+app/hold/text_index.py, docs/notes/sister-shared-index.md): written by one sister,
 read by the others, who copy its marks and never write it."""
 import json
 import os
@@ -10,7 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, fts, text_index, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db, fts
+from app.hold import text_index
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -93,7 +96,7 @@ def _discovered(tmp_path, names=("alpha", "beta")):
     out = []
     for n in names:
         c = _collection(root, n, corpus)
-        (root / n).mkdir()          # its maker made its folder: a connection never does (app/db.py)
+        (root / n).mkdir()          # its maker made its folder: a connection never does (app/store/db.py)
         con = db.connect(c)
         discovery.sync_collection(con, c)
         con.execute("UPDATE documents SET rdf_done=1")
@@ -239,7 +242,7 @@ def test_the_join_compares_in_the_pools_processes_with_the_same_result(tmp_path,
     bcon.execute("UPDATE documents SET chunks=9 WHERE native_id='10002'")
     bcon.commit()
     acon.close(), bcon.close()
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     got = text_index.reset_differing(b.manifest_path, a.manifest_path, window=1, log=lambda m: None)
     assert got == 1
@@ -487,7 +490,7 @@ def test_unshare_takes_her_lock_only_and_is_routed(tmp_path, monkeypatch):
     unshares; with HER lock held (the worker runs her) it waits, exit 3.
     Routed (07 §7.3)."""
     import time
-    from app import api_commands, louise
+    from app.surfaces import api_commands, louise
     from app.hold import lock as lock_mod
     root, [(a, _), (b, _)] = _discovered(tmp_path)
     _share(root, ["alpha", "beta"], "alpha")
@@ -705,7 +708,7 @@ def test_her_run_is_her_sister_s_when_the_carry_compares_their_identities(tmp_pa
     """The read of e52138ee, 3: before her seed her own run is her Codex's
     first; she seeds from her sister's latest, so that is the one compared —
     as the dry run does."""
-    from app import louise
+    from app.surfaces import louise
     c = _codex()
     sister = collections_mod.Collection(name="old", plugin="gutenberg", profile=None, embed_mode_default=None,
                                         corpus_dir=tmp_path, manifest_path=tmp_path / "m", fts_dir=tmp_path / "i",
@@ -772,7 +775,7 @@ def test_a_forget_run_again_passes_only_her_sister_is_not_held(tmp_path):
 
 def test_unshare_refused_names_node_pause(tmp_path, monkeypatch, capsys):
     import time
-    from app import louise
+    from app.surfaces import louise
     from app.hold import lock as lock_mod
     root, [(a, _), (b, _)] = _discovered(tmp_path)
     _share(root, ["alpha", "beta"], "alpha")

@@ -30,9 +30,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import config, parallel
-from app import layers as layers_mod
+from app.engines import collections as collections_mod
+from app.store import config
+from app.engines import parallel
+from app.format import layers as layers_mod
 from app.pack import build as pack_build
 from app.pack import records
 
@@ -46,7 +47,7 @@ RPS = 3
 def _collection(tmp_path, name, plugin, corpus, **kw):
     from dataclasses import replace
 
-    from app import licensing
+    from app.engines import licensing
     d = tmp_path / name
     c = collections_mod.Collection(
         name=name, plugin=plugin, profile=None, embed_mode_default=None, corpus_dir=Path(corpus),
@@ -223,7 +224,8 @@ def _killing_a_child(monkeypatch, killed: list[int], kinds: list[str]) -> None:
 @pytest.mark.parametrize("corpus", sorted(CORPORA))
 def test_every_staged_byte_is_a_build_by_the_book(corpus, isolated_config, tmp_path, monkeypatch):
     c = CORPORA[corpus](tmp_path, monkeypatch)
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     con = db.connect(c)
     discovery.sync_collection(con, c)
     con.close()
@@ -301,7 +303,8 @@ def test_two_layers_cut_as_a_build_by_the_book_cuts_them(isolated_config, tmp_pa
     rest by `book`): the layer and the chunks of every record are the ones
     a resolution per record gives, parsed and held. In-process: the
     archive is this test's, which a spawned child would not see."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.bundles import genesis
     arc = genesis.GenesisArchive(archive_id="arc", base_url="", adapter="medcpt-npy",
                                  shards=("3000000",), uid_prefix="pubmed:", ids_per_shard=10)
@@ -335,7 +338,8 @@ def test_a_task_resolves_its_layers_once_and_compresses_a_batch_at_a_time(isolat
     import pickle
     from multiprocessing.reduction import ForkingPickler
     c = _gutenberg(tmp_path, monkeypatch)
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     con = db.connect(c)
     discovery.sync_collection(con, c)
     rows = [{k: r[k] for k in ("uid", "native_id", "path", "lang")}

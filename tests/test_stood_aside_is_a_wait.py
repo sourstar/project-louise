@@ -20,7 +20,8 @@ import time
 
 import pytest
 
-from app import db, run_check
+from app.store import db
+from app.engines import run_check
 from app.rage import dispatch
 from app.verify import backend_gate
 from tests.test_heard_shared import _hung_clock

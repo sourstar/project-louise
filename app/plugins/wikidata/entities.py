@@ -1,6 +1,6 @@
 """One run's ENTITY TABLE: an entity to its line in the run's pack
 (wikidata parser 3; 09 §9.5 amended 2026-11-17, the operator's "Choice B"
-and "Do the wikidata step as well"; app/keyed_origin.py).
+and "Do the wikidata step as well"; app/engines/keyed_origin.py).
 
 Since parser 3 a record's `origin` names its ENTITY,
 `wikidatawiki/entities/all.json.bz2#Q42`, read in the run its snapshot
@@ -16,11 +16,11 @@ and `index` columns (no line decoded), read on threads — Arrow's reads let
 the GIL go, and the parse pool's processes measured slower, shipping every
 chunk's arrays back pickled (12 M entities in 120 chunk files: 4.2 / 4.0 /
 4.0 s on 1 / 2 / 3 processes, 3.1 / 2.9 / 2.8 s on threads; the sort and
-the write, one each, are most of it) — then sorted and written (app/keyed_origin.py `KeyTable`: int64 keys, row groups bisected,
+the write, one each, are most of it) — then sorted and written (app/engines/keyed_origin.py `KeyTable`: int64 keys, row groups bisected,
 one row group read per lookup). The table is a side table of the pack,
 written whole into the pack's own directory under the pack's one writer
 (`derived.writing`, the DUMP_PACK template), and so placed by
-app/derived.py, keyed on the dump file's physical identity (`pack.pack_dir`).
+app/store/derived.py, keyed on the dump file's physical identity (`pack.pack_dir`).
 It is fresh by its own metadata: the dump's size and mtime, the pack's
 version and chunk count, TABLE_VERSION. Anything else rebuilds it.
 
@@ -35,8 +35,8 @@ import os
 import threading
 from pathlib import Path
 
-from app import derived
-from app.keyed_origin import KeyTable, KeyTableError
+from app.store import derived
+from app.engines.keyed_origin import KeyTable, KeyTableError
 
 FILE = "entities.parquet"
 TABLE_VERSION = 1
@@ -232,7 +232,7 @@ def build(dump: Path, *, workers: int | None = None, mode: str = "threads") -> P
     another process writes the pack (deferred, as a pack build is)."""
     import pyarrow.parquet as pq
 
-    from app import parallel
+    from app.engines import parallel
 
     from . import pack
     meta = pack.read_meta(dump) or {}

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from app import louise, node_state, worker
+from app.surfaces import louise
+from app.store import node_state
+from app.node import worker
 
 
 @pytest.fixture
@@ -65,7 +67,7 @@ def test_the_watch_ends_with_its_run_even_when_stop_is_cleared_first(root, event
 def test_a_run_that_raises_ends_its_watch(root, events, monkeypatch):
     # the gate's second leak: a run left by an exception never reached its shutdown
     import signal
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     def boom():
         raise RuntimeError("load failed")
@@ -105,7 +107,7 @@ def test_node_start_runs_the_worker_and_stops_the_web(root, monkeypatch):
     monkeypatch.setattr(worker, "main", lambda: 130)
     a = louise.build_parser().parse_args(["node", "start", "--seed-only"])
     assert a.fn(a) == 130
-    assert started and "app.api:app" in started[0].argv and started[0].terminated
+    assert started and "app.surfaces.api:app" in started[0].argv and started[0].terminated
     assert node_state.worker_state() == "seed-only"
 
 

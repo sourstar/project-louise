@@ -1,4 +1,4 @@
-"""Some documents embedded first (app/embed_first.py; operator, 2026-12-02,
+"""Some documents embedded first (app/engines/embed_first.py; operator, 2026-12-02,
 "7. I agree": wikidata's 2,832 property records not yet embedded, first):
 queued in the worker's embed queue, which every embed selection reads before
 its rowid order — held and not embedded only — and a numeric range read as
@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import pytest
 
-from app import collections as collections_mod, db, embed_first, licensing, worker
+from app.engines import collections as collections_mod, embed_first, licensing
+from app.store import db
+from app.node import worker
 
 
 def _collection(tmp_path):

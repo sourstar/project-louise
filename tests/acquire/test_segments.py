@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from app import db, platform_config
+from app.store import db, platform_config
 from app.acquire import engine, transport_https
 from app.acquire.spec import RemoteFile
 from app.transfer import manager as transfer_manager

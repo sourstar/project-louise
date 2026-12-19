@@ -4,7 +4,7 @@ the line its record was parsed from, so the next scan judges it by content.
 WHY THIS EXISTS (2026-12-18, the probe of München's on three of the 5,067
 records failing their family slice). Wikidata's refs carry no (mtime, size)
 and a dump the scan cursor never saw gives no word, so the scan of 12-10
-read every entity of the 20261123 dump as RELOCATED (app/discovery.py,
+read every entity of the 20261123 dump as RELOCATED (app/engines/discovery.py,
 before 91b8479d): its path moved to the new dump, its txt_hash (NULL) and
 every stage mark kept, never hashed. The update's records build then took
 the 20261012 line (`txt_hash` NULL is no evidence) and placed it by the
@@ -45,7 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.plugins import cursor
 from app.plugins.wikidata import pack
 from app.plugins.wikidata.source import _LOCATOR_SEP, split_locator
@@ -121,7 +122,7 @@ def readers() -> int:
     """READ ON THREADS (CLAUDE.md, multi-threading is a must): sqlite3 and
     Arrow let the GIL go in their reads. The dry run of 2026-12-18 on one
     thread: 2,941 s for 121.9 M entities. The node profile's cores, 8 at most."""
-    from app import parallel
+    from app.engines import parallel
     return max(1, min(8, parallel.processes()))
 
 
@@ -186,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{col.name} is a {col.plugin!r} collection, not wikidata")
     lock = None
     if a.apply:
-        from app import node_create
+        from app.node import node_create
         from app.hold import lock as lock_mod
         try:
             lock = lock_mod.take(lock_mod.state_dir(node_create._default_root(), col.name), col.name,

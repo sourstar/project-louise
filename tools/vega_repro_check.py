@@ -176,11 +176,11 @@ def main(argv: list[str] | None = None) -> int:
              args.texts.read_text(encoding="utf-8").splitlines() if line.strip()]
     texts = spread(every, args.n) + sweep(every, args.sweep, args.window)
     from types import SimpleNamespace
-    from app import encoder_use
+    from app.engines import encoder_use
     try:
         # LEASED for the whole measurement (2026-11-02): each beat, the
         # worker unloads every vega- model no held collection names unless
-        # a process leases it (app/encoder_use.py). harrier, named by none,
+        # a process leases it (app/engines/encoder_use.py). harrier, named by none,
         # was stopped 112 times in two hours under this check, a reload per
         # minute, and two runs ran out of time with no verdict.
         with encoder_use.held(SimpleNamespace(model=args.model, url=args.url),

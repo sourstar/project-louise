@@ -94,7 +94,7 @@ def test_a_gutenberg_built_before_relations_gets_them_without_a_rebuild(
     """The node's path (RULE 1): gutenberg built and frozen with no relations;
     `hold records relations --snapshot <next>` writes the edges, no record
     part touched, and the next snapshot lists them."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import snapshot as sn
     from tests.hold.test_build_and_snapshot import _build, _collection
     from tests.hold.test_relations_build import QUIET, _records, _relations

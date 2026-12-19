@@ -11,7 +11,7 @@
    cron jobs"
 
 One switch moves the chat model, the run mode and the network budget
-(app/node_mode.py); which mode the node is in is the node's state and
+(app/store/node_mode.py); which mode the node is in is the node's state and
 survives a restart, what each mode means is platform.toml's.
 """
 import json
@@ -22,7 +22,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, louise, node_mode, node_state, platform_config, worker
+from app.store import config, db, node_mode, node_state, platform_config
+from app.surfaces import louise
+from app.node import worker
 from app.transfer import schedule as sched
 from app.transfer.clock import FakeClock
 from app.transfer.manager import Direction, TransferManager
@@ -159,7 +161,7 @@ def test_a_switch_to_query_mode_stops_the_processing_whatever_its_network_choice
     assert node_mode.current() == "query" and node_state.worker_state() == "acquire-only"
     assert not node_state.mode_runs(node_state.worker_state(), node_state.EMBED), \
         "query mode never embeds: the system is kept unloaded for a question's models"
-    from app import resident
+    from app.engines import resident
     assert node_state.worker_state() in resident.PRELOADING_MODES, \
         "and it is ALWAYS a mode in which the keeper preloads them, whatever the network choice"
 
@@ -385,7 +387,7 @@ class _Runner:
     """What a switch asks of the model server: the unload and the load."""
 
     def __init__(self, monkeypatch, loaded=("chat-9b",)):
-        from app import llm, model_load
+        from app.engines import llm, model_load
         self.calls: list = []
         self.loaded = set(loaded)
         monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080/v1/chat/completions")
@@ -442,7 +444,7 @@ def test_a_switch_waits_for_the_answer_in_flight_but_not_for_ever(platform, monk
 
 
 def test_a_model_that_does_not_load_at_the_switch_is_said_and_does_not_raise(platform, monkeypatch, capsys):
-    from app import llm
+    from app.engines import llm
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     monkeypatch.setattr(llm, "warm", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("120 s")))
@@ -494,7 +496,7 @@ def test_node_resume_goes_back_to_what_the_mode_runs(platform, capsys):
 
 @pytest.fixture
 def client(isolated_config, platform, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     with TestClient(app) as c:
@@ -541,7 +543,7 @@ def test_the_control_route_refuses_to_run_everything_in_chat_mode(client):
 def _rooms(monkeypatch, *fits, why="chat-35b needs 21,715 MiB … — vega-bge-m3 pinned by work in flight",
            unloaded=()):
     """The room the switch is made, one answer an ask (the last one for ever)."""
-    from app import model_evict
+    from app.engines import model_evict
     asked: list = []
 
     def room(server, model, *, horizon, protect=(), **kw):
@@ -571,14 +573,14 @@ def test_a_switch_makes_the_room_first_and_waits_for_it(platform, monkeypatch, c
     into the full card and died for device memory 75.2 s later, and the first
     question waited behind it and the reload — 48.9 s to its first word. The
     switch asks again until the room is there, then loads."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, False, False, True)
     inside = []
     real_warm = runner.warm
-    monkeypatch.setattr(__import__("app.llm", fromlist=["warm"]), "warm",
+    monkeypatch.setattr(__import__("app.engines.llm", fromlist=["warm"]), "warm",
                         lambda *a, **k: (inside.append(model_evict._room_made.get()), real_warm()))
     slept = []
     got = worker._mode_models("embed", "query", question=lambda: False, sleep=slept.append, busy=lambda: False)
@@ -592,7 +594,7 @@ def test_a_switch_s_paged_room_ends_its_promise_with_the_warm(platform, monkeypa
     that ended no load of ours (here: a runner whose warm is no `ensure_loaded`; live, a model
     found loaded already, or a warm that raised) left it standing PAGING_HELD_S, refusing every
     other page of the process meanwhile."""
-    from app import model_evict, model_load
+    from app.engines import model_evict, model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -627,7 +629,7 @@ def test_a_switch_whose_room_never_comes_sends_no_load_the_card_cannot_hold(plat
 def test_a_switch_counts_the_room_once_the_driver_shows_the_old_model_gone(platform, monkeypatch):
     """The card's reading lags a process's exit: counted from a reading that
     still holds the 9B, the room would stop models the switch need not stop."""
-    from app import model_evict, model_load, resident
+    from app.engines import model_evict, model_load, resident
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -651,7 +653,7 @@ def test_a_switch_counts_the_room_once_the_driver_shows_the_old_model_gone(platf
 def test_a_switch_waiting_for_room_stops_waiting_when_the_model_is_loaded_meanwhile(platform, monkeypatch):
     """The keeper's beat, or a question, may load it while the switch waits:
     counted then, the model's own bytes would read as a card with no room."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -706,7 +708,7 @@ def test_one_processs_end_never_erases_anothers_claim(isolated_config, monkeypat
     """THE FIFTH READ, run (and the third's #76): one claim row written by every
     process — a keeper's warm in the worker ended and wrote 0 over the web's
     question still running. A row a process; every process's is read."""
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:web")
@@ -722,7 +724,7 @@ def test_a_real_interactive_call_pauses_the_switch_and_a_linger_does_not(platfor
     """The real claim, not a stand-in (the fourth read: every switch test
     stubbed the question)."""
     import threading
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     from app.rage.dispatch import Level
     node_state.connect().close()
@@ -771,7 +773,7 @@ def test_a_switch_back_ends_the_first_switchs_wait(platform, monkeypatch, capsys
 
 
 def test_a_switch_joins_a_load_in_flight_and_asks_no_room_for_it(platform, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -785,7 +787,7 @@ def test_a_switch_waits_for_a_load_of_the_old_model_before_it_unloads_it(platfor
     """THE FOURTH READ, run: switched back during the older switch's 75 s load,
     `unload` found the model not listed and did nothing; the load then ended,
     and both chat models were resident in embed mode."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch, loaded=("chat-35b",))
     node_mode.switch("embed", by="test")
@@ -818,7 +820,7 @@ def test_a_switch_makes_a_partial_room_once(platform, monkeypatch, capsys):
 
 
 def test_a_parked_chat_model_gets_its_room_asked(platform, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -866,7 +868,7 @@ def test_a_switch_makes_its_room_in_every_run_mode(platform, monkeypatch):
     paused, the cold-load hook makes no room for a preload, and the switch's
     load went into embed mode's encoders unsaid. The switch is the operator's
     own act: its room is made whatever the run mode."""
-    from app import node_state
+    from app.store import node_state
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -880,7 +882,7 @@ def test_into_a_mode_that_does_not_embed_the_old_modes_idle_pins_go_at_once(plat
     """THE SECOND READ: the pins the switch waited for go PIN_IDLE_S after
     their last batch and at the next beat — 120 to 180 s. Into query mode,
     which embeds nothing, they go now (RULE 1)."""
-    from app import model_pins, resident
+    from app.engines import model_pins, resident
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -905,14 +907,14 @@ def test_a_room_made_before_a_call_is_made_again_after_it(platform, monkeypatch)
     took what the room had freed — and when it ended the load went with the
     cold-load hook off, into a card with no room: the incident's own path. A
     call seen after the room was made sends the room round again."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
     asked = _rooms(monkeypatch, True)
     inside = []
     real_warm = runner.warm
-    monkeypatch.setattr(__import__("app.llm", fromlist=["warm"]), "warm",
+    monkeypatch.setattr(__import__("app.engines.llm", fromlist=["warm"]), "warm",
                         lambda *a, **k: (inside.append(model_evict._room_made.get()), real_warm()))
     # top: idle -> room; re-check: a call -> round again; top: idle -> room; re-check: idle -> load
     calls = iter([False, True, False, False])
@@ -925,7 +927,7 @@ def test_a_room_made_before_a_call_is_made_again_after_it(platform, monkeypatch)
 def test_a_call_begun_after_the_room_at_the_bound_sends_no_load(platform, monkeypatch, capsys):
     """THE SIXTH READ, run: the room came late in the wait, a question began
     while it was made, and the bound passed — the load went beside the call."""
-    from app import model_evict
+    from app.engines import model_evict
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -945,7 +947,7 @@ def test_a_call_begun_after_the_room_at_the_bound_sends_no_load(platform, monkey
 def test_a_load_the_runner_does_not_list_after_the_warm_is_not_loaded(platform, monkeypatch, capsys):
     """The fifth read, run: a load that failed (HTTP 500, out of device memory)
     raises nothing from the warm. Loaded is what the runner lists after it."""
-    from app import model_load
+    from app.engines import model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -959,7 +961,7 @@ def test_a_load_the_runner_does_not_list_after_the_warm_is_not_loaded(platform, 
 def test_the_keepers_loads_count_as_a_call_beside_the_room(monkeypatch):
     """The fifth read: the keeper makes its room before it takes the claim, so a
     switch's room made beside one of its loads would count the card twice."""
-    from app import resident
+    from app.engines import resident
     monkeypatch.setattr(worker, "_live_call", lambda: False)
     monkeypatch.setattr(resident, "warming", lambda: True)
     assert worker._busy_for_room() is True
@@ -994,7 +996,7 @@ def test_the_claim_rows_are_one_a_process_read_with_the_row_of_before_and_pruned
     request paid a second write each time. A range on the key; at a process's
     first write and then hourly; the one row of before read and pruned."""
     import sqlite3
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     con = sqlite3.connect(node_state.path(), isolation_level=None)
@@ -1053,7 +1055,7 @@ def test_a_cold_load_running_in_the_worker_counts_beside_the_room(monkeypatch):
     behind their batches (5–24 s) while the switch counts the 9B's room on a
     card that does not show their bytes yet — both let over the line. A cold
     load in this process is a call beside the room; the chat model's own is not."""
-    from app import model_load, resident
+    from app.engines import model_load, resident
     monkeypatch.setattr(worker, "_live_call", lambda: False)
     monkeypatch.setattr(resident, "warming", lambda: False)
     monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080/v1/chat/completions")
@@ -1067,7 +1069,7 @@ def test_a_cold_load_running_in_the_worker_counts_beside_the_room(monkeypatch):
 
 
 def test_a_switch_that_sends_no_load_leaves_no_room_marked_as_paged(platform, monkeypatch):
-    from app import model_evict, model_load
+    from app.engines import model_evict, model_load
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
     runner = _Runner(monkeypatch)
     node_mode.switch("query", by="test")
@@ -1093,7 +1095,7 @@ def test_the_row_of_before_is_written_for_a_reader_of_the_code_before(isolated_c
     container is made again (deploy stage 8); it reads the one row alone and
     saw no claim. Both are written in one statement."""
     import sqlite3
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     monkeypatch.setattr(dispatch, "_claim_key", lambda: "interactive_until:7@5")

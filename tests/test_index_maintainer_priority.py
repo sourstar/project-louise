@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from app import worker
+from app.node import worker
 
 ROOT = Path(__file__).resolve().parent.parent
 linux_only = pytest.mark.skipif(not hasattr(os, "setpriority") or sys.platform != "linux",

@@ -24,7 +24,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db
+from app.engines import collections as collections_mod
+from app.store import config, db
 
 APP = Path(__file__).resolve().parent.parent / "app"
 
@@ -43,16 +44,16 @@ def test_app_never_imports_a_gpu_stack():
 # embeddings, maintained (prune, compact, refresh) by vector_index, and
 # checked against the Codex by spaces. A plugin or stage that opened Lance
 # itself would be a second maintenance regime nobody schedules.
-_LANCE_LAYER = {"app/embeddings.py", "app/spaces.py", "app/vector_index.py",
+_LANCE_LAYER = {"app/engines/embeddings.py", "app/engines/spaces.py", "app/store/vector_index.py",
                 # the table rewritten with stable row ids (2026-10-31): the same layer
-                "app/vector_rewrite.py",
+                "app/store/vector_rewrite.py",
                 # vector_index's optimize / compaction calls, each run in a child
                 # process that ends with it (2026-11-12, #564): the same layer
-                "app/lance_child.py",
+                "app/store/lance_child.py",
                 # the `figures` table (2026-12-13, docs/notes/figure-embeddings.md
                 # D3): embeddings' connection and write lock, vector_index's
                 # compaction — the same layer
-                "app/figure_vectors.py"}
+                "app/store/figure_vectors.py"}
 _LANCE_TOUCH = re.compile(
     r"^\s*(?:import|from)\s+(?:lancedb|lance)\b|lancedb\.connect\(|\.to_lance\(",
     re.MULTILINE)
@@ -74,7 +75,7 @@ def test_the_lance_child_is_called_by_vector_index_alone():
     callers = {p.relative_to(APP.parent).as_posix()
                for p in APP.rglob("*.py") if p.name != "lance_child.py"
                and _LANCE_CHILD_IMPORT.search(p.read_text(encoding="utf-8"))}
-    assert callers == {"app/vector_index.py"}, callers
+    assert callers == {"app/store/vector_index.py"}, callers
 
 
 def test_admin_token_file_wins_over_the_env_value(tmp_path):
@@ -117,7 +118,7 @@ def test_log_lines_name_their_collection(tmp_path, capsys):
 # ONE entry point to the encoder (docs/notes/input-forms.md, operator
 # 2026-10-08): a chunk's input is built from its layer's form by
 # `embeddings.embed_chunks`, and the low-level client is private to
-# app/embeddings.py. A caller that fed it a text directly could feed a pair
+# app/engines/embeddings.py. A caller that fed it a text directly could feed a pair
 # layer's chunk as text — the very drift the 0.95 tolerance hid on pubmed.
 # Non-chunk texts go through `embed_query` / `embed_calibration`.
 _PRIVATE_CLIENT = {"_embed_texts", "_embed_batch", "_embed_one_at_a_time",
@@ -138,7 +139,7 @@ def _names_used(path: Path) -> set[str]:
 
 
 def test_the_embedding_client_is_private_to_embeddings():
-    own = APP / "embeddings.py"
+    own = APP / "engines" / "embeddings.py"
     offenders = sorted(
         f"{p.relative_to(APP.parent).as_posix()}: {', '.join(sorted(used))}"
         for root in (APP, TOOLS) for p in root.rglob("*.py")
@@ -161,7 +162,7 @@ def test_the_guard_sees_a_call_and_not_a_comment(tmp_path):
 
 def test_no_route_needs_python_multipart_unless_it_is_a_declared_dependency():
     """FastAPI registers a `Form`/`File`/`UploadFile` route only where
-    python-multipart is installed, else `app.api` fails at import and the web
+    python-multipart is installed, else `app.surfaces.api` fails at import and the web
     does not start. The package is not in requirements.txt; a container that
     happens to carry it hid exactly that (2026-10-19: the node's build
     refused a tip the suite here had passed). Uploads are raw bodies with

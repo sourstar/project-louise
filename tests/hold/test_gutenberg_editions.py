@@ -1,7 +1,7 @@
 """tests/hold/test_gutenberg_editions.py — `gutenberg-book-editions` re-derived
 by the node itself every month (operator, 2026-11-17: "as if a monthly
 Wikipedia snapshot were downloaded"; "if there is a local wikipedia collection
-it is pointless to download a wikipedia snapshot"; app/gutenberg_editions.py,
+it is pointless to download a wikipedia snapshot"; app/hold/gutenberg_editions.py,
 the method `gutenberg-editions` in app/hold/annotation_methods.py): the
 Wikidata tier resolved through the node's OWN wikipedia — titles normalised as
 the API does, redirects followed, anthologies claiming nothing — and checked
@@ -19,9 +19,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collection_file, db, gutenberg_titles, historical
-from app import gutenberg_editions as ge
-from app import wikipedia_titles as wt
+from app.engines import collection_file
+from app.store import db
+from app.hold import gutenberg_titles
+from app.ask import historical
+from app.hold import gutenberg_editions as ge
+from app.engines import wikipedia_titles as wt
 from app.hold import annotation_methods as am
 from app.hold import annotations as ann
 from app.hold import collection as col
@@ -371,7 +374,7 @@ def test_the_pass_reads_by_rowid_windows_and_lookups_by_key(tmp_path):
 
 
 def test_the_pass_on_the_pool_finds_what_it_finds_here(node, monkeypatch):
-    from app import config
+    from app.store import config
     here = wt.index(node.wiki.manifest_path, log=lambda m: None)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     monkeypatch.setattr(wt, "TASK_ROWS", 2)
@@ -592,7 +595,7 @@ def test_the_method_fits_the_collection_and_says_what_it_does(node):
     assert am.not_fitting(node.root, NAME, m) is None
     assert am.not_fitting(node.root, NAME, am.METHODS["wikipedia-versions"]) is not None
     collection_file.set_values(NAME, {"method": METHOD})
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     assert collections_mod.load_annotations()[0].method == METHOD
 
 
@@ -651,7 +654,7 @@ def test_the_worker_derives_it_once_in_a_period(node):
 
 
 def test_a_dry_run_reports_each_tier_and_writes_nothing(node, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     collection_file.set_values(NAME, {"method": METHOD})
     clock = type("D", (), {"now": staticmethod(lambda tz=None: NOVEMBER)})
     monkeypatch.setattr(ann, "datetime", clock)
@@ -742,7 +745,7 @@ def test_derive_from_delta_writes_the_whole_derivations_bytes(node, monkeypatch,
     from the delta; every byte the whole derivation's."""
     import shutil
 
-    from app import parallel
+    from app.engines import parallel
     from app.hold import annotations_delta as ad
     from tests.hold.test_annotations_stream import tree
     monkeypatch.setattr(ad, "MAX_FRAMES", 1.0)          # 14 books in one frame: served whatever the estimate

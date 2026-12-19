@@ -41,7 +41,7 @@ in every language.
 3. Everything else is the chunker mode's (tools/chunker_mode.py, after
    München's review of #621): one encoder run per side, pinned and validated
    for the space; every arm embedded fresh, cached by text under the recipe,
-   the space and the runs; app/fts.py's index per language and arm; the
+   the space and the runs; app/store/fts.py's index per language and arm; the
    exact dense scan; `retrieval._merge_rrf`; the collection's reranker. The
    encoder, its instructions and the reranker are ONE held collection's
    (`--collection`): one embedder for every language.
@@ -193,7 +193,7 @@ def base_params(collection, *, tokenizer: str | None = None, max_tokens: int | N
     """The structure arm's tokenizer and window: the collection's own
     `legal_article` layer's, or given — the encoder's tokenizer, so the
     window is counted as the encoder reads it."""
-    from app import chunking
+    from app.format import chunking
     params: dict[str, Any] = {}
     try:
         layer = cm.shipped_layer(collection)
@@ -212,7 +212,7 @@ def base_params(collection, *, tokenizer: str | None = None, max_tokens: int | N
 
 
 def arm_of(spec: str, base: dict[str, Any]) -> Arm:
-    from app import chunking, chunking_legal, layers
+    from app.format import chunking, chunking_legal, layers
     name, _, body = spec.partition("=")
     name = name.strip()
     if not name:
@@ -269,7 +269,7 @@ def cut(arm: Arm, acts: list[Act], lang: str, *, count: Callable[[str], int] | N
         ctx: int | None = None) -> tuple[list[dict], dict[str, Any]]:
     """The arm's chunks of every act, in act order, each with its language;
     and what was cut, counted as the encoder reads it (`cm.window_cost`)."""
-    from app import layers
+    from app.format import layers
     fn = layers._chunker_of(arm.layer)
     chunks: list[dict] = []
     sections = 0
@@ -295,7 +295,7 @@ def cut_all(acts: dict[str, list[Act]], arms: list[Arm], *, count: Callable[[str
     import os
     from concurrent.futures import ThreadPoolExecutor
 
-    from app import node_profile
+    from app.store import node_profile
     pairs = [(lang, arm) for lang in acts for arm in arms]
     allowed = node_profile.cpu_cores()
     n = max(1, min(len(pairs), workers or allowed or os.cpu_count() or 1))
@@ -309,7 +309,7 @@ def cut_all(acts: dict[str, list[Act]], arms: list[Arm], *, count: Callable[[str
 def score(hits: list[dict], gold: int, k: int) -> tuple[dict[str, float], list[int]]:
     """The act is the unit: the first `k` hits' acts, each once, against the
     one gold act."""
-    from app import retrieval
+    from app.ask import retrieval
     ranking: list[int] = []
     for h in hits[:k]:
         tail = str(retrieval.record_of(h)).rpartition(":")[2]
@@ -332,7 +332,7 @@ def run(acts: dict[str, list[Act]], arms: list[Arm], *, k: int, workdir: Path, r
     "query_embedding", "arms": {arm: {"cost", "embedding", reading: {...}}}}}`.
     Every (language, arm) is cut and counted before anything is embedded; it
     is cut again when its turn comes (memory is one arm's)."""
-    from app import retrieval
+    from app.ask import retrieval
     depth = max(k, retrieval.RERANK_TOP_N, 20)
     ctx = getattr(recipe, "ctx", None)
     if count is None or not ctx:
@@ -577,7 +577,7 @@ def _fixed_cuts_once() -> bool:
     app before 1cd7183 (#644) carried every earlier window into the next
     (`text[-0:]` is the whole text), the window arm's 40,189-token chunks and
     the OOM kills of 2026-11-14."""
-    from app import chunking
+    from app.format import chunking
     body = "\n\n".join(f"p{i} " + "w " * 50 for i in range(8))
     cs = list(chunking.chunk_fixed("t:1", 1, [("", body)], 1, {"tokens": 30, "overlap": 0}))
     return sum(len(c["text"]) for c in cs) <= len(body)
@@ -617,8 +617,8 @@ def _run(a) -> int:
         raise SystemExit(f"chunker_languages run: the app at {Path(app.__file__).resolve().parent} lacks "
                          f"{', '.join(gone)}: run the tool with an app at or after that commit (a checkout "
                          f"of it on sys.path, or after the deploy that carries it); nothing was read")
-    from app import collections as collections_mod
-    from app import encoder_use
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use
     from tools import legal_pilot as lp
     from tools.measure import chat_eval
     acts, said = _load(a.sets)

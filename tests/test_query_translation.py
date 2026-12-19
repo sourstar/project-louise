@@ -9,7 +9,9 @@ groups (ar, ca, da, …), not the largest.
 """
 import dataclasses
 
-from app import catalog, collections as collections_mod, config, db, fts, llm, retrieval
+from app.store import catalog, config, db, fts
+from app.engines import collections as collections_mod, llm
+from app.ask import retrieval
 
 
 def test_the_chat_call_asks_ollama_to_keep_the_model_loaded(monkeypatch):
@@ -102,7 +104,7 @@ def test_one_plan_serves_every_collection_of_a_federated_search(isolated_config,
     """One model call translates into the union of what the collections
     hold; each used to ask for its own, and the node's Ollama runs one
     request at a time."""
-    from app import language_plan
+    from app.ask import language_plan
     a = collections_mod.default_collection()
     b = dataclasses.replace(a, name="beta")
     held = {a.name: ["en"], "beta": ["de", "fr"]}
@@ -174,7 +176,7 @@ def test_the_restriction_is_read_only_where_the_model_quotes_the_query(monkeypat
 
 def test_an_unreachable_model_searches_every_language_and_says_so(isolated_config,
                                                                   monkeypatch):
-    from app import language_plan
+    from app.ask import language_plan
     c = collections_mod.default_collection()
     monkeypatch.setattr(language_plan.fts, "existing_groups", lambda collection=None: ["en"])
     monkeypatch.setattr(llm, "language_restriction", lambda q: None)
@@ -206,7 +208,7 @@ def test_the_catalog_keeps_only_the_restricted_languages(isolated_config):
                     "updated_at) VALUES(?,?,?,?,?,?,?,0)",
                     (f"gutenberg:{n}", "gutenberg", str(n), f"/f/{n}", lang, "Moby Dick", "M"))
     con.execute("UPDATE documents SET rdf_done=1")
-    catalog.backfill(con, c, budget_s=60)            # the catalog index (app/catalog.py)
+    catalog.backfill(con, c, budget_s=60)            # the catalog index (app/store/catalog.py)
     assert {r["book_id"] for r in retrieval.catalog_search(con, "Moby", collection=c)} == {1, 2}
     assert [r["book_id"] for r in retrieval.catalog_search(
         con, "Moby", langs=("de",), collection=c)] == [1]
@@ -230,7 +232,8 @@ def test_a_limit_not_checked_is_said_as_such_never_as_not_translated(isolated_co
     8 main languages, by the translation model" — the chat model had not
     answered whether the query limits its languages; the translation model had
     translated it."""
-    from app import language_plan, web
+    from app.ask import language_plan
+    from app.surfaces import web
     c = collections_mod.default_collection()
     monkeypatch.setattr(language_plan.fts, "existing_groups", lambda collection=None: ["en", "it"])
     monkeypatch.setattr(language_plan, "main_languages", lambda c, share=None: ("en", "it"))

@@ -40,7 +40,7 @@ the document alone would move the cursor past the change, and the scan after
 the unfreeze would skip it for good: the change lost, not owed. Not scanning
 at all is the only form that is both "stays as it is" and "catches up". What
 the scan does after it — the slice scope and the embed selection, both over
-the manifest as it is (app/slice_scope.py, app/embed_select.py) — still
+the manifest as it is (app/engines/slice_scope.py, app/engines/embed_select.py) — still
 runs, so a change to `slices`, `embed_slices` or the embed policy applies to
 the version held.
 
@@ -265,7 +265,7 @@ the other.
 stops processing (§7.5 rule 2: a verb is §7.2's). **07 §7.3**, the tree
 under `louise node` and the notes beside `pause`; the routes follow (`POST
 /api/node/freeze`, `/api/node/unfreeze`: one route per command of the tree,
-app/api_commands.py). **07 §7.8**, the state-database row and the exception
+app/surfaces/api_commands.py). **07 §7.8**, the state-database row and the exception
 (the mode, a collection's pause, a collection's freeze), and `frozen/` in
 the state directory's line. In 07's tree, `snapshot create`'s help said
 "freeze the current records as this month's snapshot"; it says "fix" now,
@@ -275,7 +275,7 @@ so the word has one meaning. **01**, the vocabulary: *frozen*.
 survives a restart; the freeze is the third, by the same reason. CLAUDE.md
 is the operator's to edit; the text it would take: "A paused or FROZEN
 collection (`node pause|freeze <collection>`) survives a restart for the
-same reason (app/node_state.py)."
+same reason (app/store/node_state.py)."
 
 **09 §9.9**, the `benchmarks` and `members` rows: a frozen collection does
 not count toward `benchmarks`, and its `members` are the aligned ones (04
@@ -321,11 +321,11 @@ an encoder unfreezes to receive peers' vectors.
 
 ## 11. What the Library card and the status display should show
 
-*Built 2026-11-08: the badge, who and when under Details (app/status.py
+*Built 2026-11-08: the badge, who and when under Details (app/hold/status.py
 `frozen`) and Unfreeze (07 §7.3). Not yet on the card: the snapshot
 sentence and the shared line from `share.frozen.summary`.*
 
-Left to the worker building app/status.py (not touched here). From
+Left to the worker building app/hold/status.py (not touched here). From
 `node_state.frozen_since(name)` (who and when, read creating nothing) and
 `share.frozen.summary(root, collection, snapshot)` (`snapshot_id`,
 `newest_read`, `aligned_files` of `files`):

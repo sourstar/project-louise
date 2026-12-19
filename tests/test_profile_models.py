@@ -1,5 +1,5 @@
 """tools/profile_models.py: what it derives from a profile (the load bounds
-app/model_load.py reads) and the texts it sends."""
+app/engines/model_load.py reads) and the texts it sends."""
 from tools import profile_models as pm
 
 

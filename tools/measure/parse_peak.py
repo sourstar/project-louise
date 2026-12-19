@@ -53,7 +53,7 @@ def _hwm() -> int | None:
 
 def measure_one(collection, row: dict, kind: str) -> dict:
     """One kind of `row`'s parse in THIS process: what it held and made."""
-    from app import parallel
+    from app.engines import parallel
     collection.plugin_instance()
     if kind.startswith("fts"):
         from app import refs
@@ -79,8 +79,8 @@ def measure_one(collection, row: dict, kind: str) -> dict:
 
 
 def _child(name: str, uid: str, kind: str, q) -> None:
-    from app import collections as collections_mod
-    from app import db
+    from app.engines import collections as collections_mod
+    from app.store import db
     coll = collections_mod.by_name(name)
     if coll is None:
         q.put({"kind": kind, "error": f"no collection {name!r}"})
@@ -109,8 +109,8 @@ def run(name: str, uid: str, kinds: list[str], *, target=None) -> dict:
                     "note": "the process ended without an answer (-9: the kernel's kill)"})
     out = {"collection": name, "uid": uid, "kinds": got}
     try:
-        from app import collections as collections_mod
-        from app import parallel
+        from app.engines import collections as collections_mod
+        from app.engines import parallel
         coll = collections_mod.by_name(name)
         out["peak_per_byte_declared"] = parallel.peak_per_byte(coll) if coll is not None else None
     except Exception as e:   # noqa: BLE001 — a report, not a pass

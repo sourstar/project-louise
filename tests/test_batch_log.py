@@ -4,7 +4,8 @@ run summed to 604 of the 2,000 books it indexed, and the log read as a 30 s
 pacing that was only its own throttle."""
 from types import SimpleNamespace
 
-from app import db, worker
+from app.store import db
+from app.node import worker
 
 
 def test_the_line_carries_the_batches_the_throttle_folded_into_it(monkeypatch):

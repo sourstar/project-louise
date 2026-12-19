@@ -3,7 +3,8 @@ the same members (05 §5.1, amended 2026-10-20; München's find): equal BM25
 scores order by the record's uid bytes, then the chunk's place in its
 record, and a tie group straddling the cut is read whole before the list is
 cut — tantivy's own order among ties depends on how the index was built."""
-from app import collections as collections_mod, fts
+from app.engines import collections as collections_mod
+from app.store import fts
 
 
 def _collection(tmp_path, name):

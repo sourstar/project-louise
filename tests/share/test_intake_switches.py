@@ -13,7 +13,9 @@ import time
 
 import pytest
 
-from app import copy_state, db, licensing
+from app.hold import copy_state
+from app.store import db
+from app.engines import licensing
 from app.share import accept, attest, peers, transport
 from tests.deposit.test_deposit_identity import node  # noqa: F401
 from tests.share.test_accept import C
@@ -225,8 +227,8 @@ def test_the_bundle_being_taken_in_is_at_work_for_its_collection(node, quiet, mo
 def test_a_collection_frozen_while_its_members_are_fetched_ends_at_its_unit_and_is_not_asked_again(node,  # noqa: F811
                                                                                                     monkeypatch):
     pytest.importorskip("libtorrent")
-    from app import collections as collections_mod
-    from app import node_create
+    from app.engines import collections as collections_mod
+    from app.node import node_create
     from tests.share.test_seeder import a_shared_collection
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
     node_create._set_held_selection(collections_mod.config_toml_path(c.name), "all", ("records",))
@@ -267,7 +269,7 @@ def test_a_collection_frozen_while_its_members_are_fetched_ends_at_its_unit_and_
 # ---- the worker's side ------------------------------------------------------
 
 def test_the_worker_s_intake_stop_is_the_mode_the_pause_the_retirement_and_the_freeze(monkeypatch):
-    from app import worker
+    from app.node import worker
     name = "intake-switches"
     for d in (worker._own_pauses, worker._gone):
         monkeypatch.setitem(d, name, threading.Event())
@@ -288,8 +290,9 @@ def test_the_worker_s_intake_stop_is_the_mode_the_pause_the_retirement_and_the_f
 def test_a_collection_s_retirement_waits_for_the_intake_s_unit_bounded_and_says_so(isolated_config,
                                                                                     monkeypatch, capsys):
     """One wait for everything that writes into the collection from a thread
-    that is not its own (app/at_work.py), and what is still at work is named."""
-    from app import at_work, worker
+    that is not its own (app/store/at_work.py), and what is still at work is named."""
+    from app.store import at_work
+    from app.node import worker
     asked: list[tuple[str, float]] = []
     real = at_work.wait_out
     monkeypatch.setattr(at_work, "wait_out", lambda name, timeout: asked.append((name, timeout)) or real(name, timeout))
@@ -321,9 +324,9 @@ def test_a_collection_s_retirement_waits_for_the_intake_s_unit_bounded_and_says_
 
 def test_a_unit_of_the_intake_is_at_work_before_its_collection_s_stop_is_asked():
     """The retirement sets the stop and THEN waits for what is at work
-    (app/at_work.py). A unit that asked first and went to work after began
+    (app/store/at_work.py). A unit that asked first and went to work after began
     behind the wait's back."""
-    from app import at_work
+    from app.store import at_work
     seen = []
 
     class Asked:
@@ -339,7 +342,7 @@ def test_a_unit_of_the_intake_is_at_work_before_its_collection_s_stop_is_asked()
 
 
 def test_leaving_is_the_pause_and_the_retirement_and_never_the_freeze(monkeypatch):
-    from app import worker
+    from app.node import worker
     name = "intake-leaves"
     for d in (worker._own_pauses, worker._gone):
         monkeypatch.setitem(d, name, threading.Event())

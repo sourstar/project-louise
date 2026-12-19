@@ -44,7 +44,7 @@ _DOC_FIELDS = ("title", "authors", "lang", "subjects", "bookshelves")
 
 
 def _groups(collection, lang: str | None) -> list[str]:
-    from app import fts
+    from app.store import fts
     return fts.groups_for_lang(collection, lang)
 
 
@@ -131,7 +131,8 @@ def verify(root, name: str, *, apply: bool = False, every: int = 1, limit: int |
     over); a dry run or a sample keeps none."""
     import json
     from contextlib import closing
-    from app import db, fts, parallel, validity as validity_mod
+    from app.store import db, fts
+    from app.engines import parallel, validity as validity_mod
     from . import collection as col, records as rec
     from .carry import REDERIVE_MARKS
     root = Path(root)

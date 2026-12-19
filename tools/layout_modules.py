@@ -21,18 +21,18 @@ table, so both sides of the merge are in the same coordinates. A module
 gives it one, and the next run moves it.
 
 WHAT IS RE-POINTED, in every `.py` under app, tests, tools and deploy:
-  - `from app import db`, `from app.db import connect`, `import app.db`, and
+  - `from app import db`, `from app.store.db import connect`, `import app.store.db`, and
     the relative spellings (`from . import db`, `from .. import db`, `from
     ..db import connect`), an import of several names split by where each
     went; a moved module's own relative imports are spelled again from the
     package it is in now;
-  - `app.db` in a string or a comment (`monkeypatch.setattr("app.db.connect",
-    …)`, a docstring) and `app/db.py` anywhere, `"app" / "db.py"` in code.
-In the tables (`.toml` under app and tools): `app.db:name`, `app/db.py` and
+  - `app.store.db` in a string or a comment (`monkeypatch.setattr("app.store.db.connect",
+    …)`, a docstring) and `app/store/db.py` anywhere, `"app" / "db.py"` in code.
+In the tables (`.toml` under app and tools): `app.store.db:name`, `app/store/db.py` and
 the bare `db:name` two of them use. In prose and scripts (docs, CLAUDE.md,
 `.md`, `.sh`, `.yaml`, the Dockerfile): the FILE's path only.
 
-WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.api:app` are what
+WHAT IS NOT: A COMMAND. `python -m app.louise` and `app.surfaces.api:app` are what
 the node's containers, its cron lines and the runbooks say; "it changes no
 command" (the note, §8). A name after `-m`, and every dotted name outside a
 `.py` or a table, stays, and `app/__init__.py` makes the old name give the
@@ -130,9 +130,9 @@ class Names:
     def __init__(self, moved: dict[str, str]) -> None:
         self.moved = moved
         keys = "|".join(sorted(map(re.escape, moved), key=len, reverse=True)) or r"(?!x)x"
-        #: `app.db` — never after `-m `: that is a command
+        #: `app.store.db` — never after `-m `: that is a command
         self.dotted = re.compile(rf"""(?<![\w./-])(?<!-m )(?<!-m", ")(?<!-m', ')app\.({keys})(?![\w])""")
-        #: `app/db.py`
+        #: `app/store/db.py`
         self.path = re.compile(rf"(?<![\w.-])app/({keys})\.py(?![\w])")
         #: `db:name`, the spelling two tables give a function
         self.bare = re.compile(rf"(?<![\w./-])({keys}):(?=[A-Za-z_])")

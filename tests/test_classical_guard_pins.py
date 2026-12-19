@@ -1,7 +1,7 @@
 """tools/measure/classical_guard.py shuts down Louise's idle models to give the
 card back after a measurement: whether a model is free is read LIVE from
 LocalAI, since Louise pins a model while it processes with it
-(app/model_pins.py). A static list let it shut down an encoder that was
+(app/engines/model_pins.py). A static list let it shut down an encoder that was
 embedding: the worker's embeddings count as quiet there."""
 import importlib.util
 import io

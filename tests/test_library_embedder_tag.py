@@ -19,9 +19,11 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, spaces, web
-from app import collection_card
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 from tests.conftest import TEST_ENCODER
 
 TAG = re.compile(r'<span class="badge lapis embedder" title="([^"]*)">([^<]*)</span>')
@@ -82,7 +84,7 @@ def test_the_card_names_the_weights_the_codex_labels(client, monkeypatch):
 
 
 def test_the_name_is_the_label_s_name_as_its_maker_writes_it(isolated_config):
-    from app import display_names
+    from app.store import display_names
     c = _labelled(collections_mod.default_collection(), NEMOTRON_351)
     recipe = replace(TEST_ENCODER, model="vega-nemotron-3-embed-1b")
     assert collection_card._embedder_tag(c, recipe)["name"] == display_names.encoder_name(NEMOTRON_351) == \

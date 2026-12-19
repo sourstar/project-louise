@@ -15,7 +15,7 @@ import sys
 
 import pytest
 
-from app import oom_hold, parallel
+from app.engines import oom_hold, parallel
 from tests.test_parallel_large_lane import GB, _cgroup, _coll, _HeldPool, _rows, fake_compute  # noqa: F401
 
 D = parallel.UNDECLARED_PART_PEAK_BYTES
@@ -152,7 +152,7 @@ def test_each_pools_child_names_itself():
 def test_the_lance_child_is_named():
     import inspect
 
-    from app import lance_child
+    from app.store import lance_child
     src = inspect.getsource(lance_child)
     assert "initializer=parallel.lance_child_init" in src and "initializer=parallel.watch_parent" not in src
 

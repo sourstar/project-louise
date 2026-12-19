@@ -33,7 +33,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod, db, discovery, licensing, worker
+from app.engines import collections as collections_mod, discovery, licensing
+from app.store import db
+from app.node import worker
 from app.plugins import cursor
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.embedded.source import EmbeddedSource, split_locator

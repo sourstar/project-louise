@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from PIL import Image as PILImage
 
-from app import embeddings, httpc, model_load
+from app.engines import embeddings, httpc, model_load
 from app.vega import client as vclient
 from app.vega import tag as vtag
 

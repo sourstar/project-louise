@@ -10,8 +10,11 @@ from html.parser import HTMLParser
 
 import pytest
 
-from app import collections as collections_mod, db, users, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import users
+from app.surfaces import web
+from app.node import collection_card
 
 from tests.test_library_card_eta import _render, _seed
 from tests.test_users import client  # noqa: F401 — the fixture

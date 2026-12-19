@@ -38,7 +38,7 @@ Resumable at the chunk (invariant 2): each chunk file is written to a tmp
 and renamed, its labels committed in the same step, then `meta.json`
 rewritten. A build stopped by SIGTERM or a crash RESUMES BY SEEKING
 (operator 2026-12-07, "B"; `_seek_point`, `_positioned`): the dump's block
-index (app/bz2_blocks.py — the one `records-vs-origin` reads, indexed_bzip2)
+index (app/engines/bz2_blocks.py — the one `records-vs-origin` reads, indexed_bzip2)
 gives the last block that begins on a byte before the resume point; the
 pass decodes from there through a view of the file, reads the entity line
 the block begins with, and trusts the seek only where that line's id is the
@@ -107,8 +107,9 @@ from typing import Any, Callable, Iterable, Iterator, Optional
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from app import config, cpu_limit, derived, parallel
-from app.backend import RECHECK_S, forget_rechecked, read_cache, rechecked
+from app.store import config, cpu_limit, derived
+from app.engines import parallel
+from app.engines.backend import RECHECK_S, forget_rechecked, read_cache, rechecked
 from app.plugins.wikidata import dump as dump_mod, families, ids, names
 
 #: 2 (2026-10-24): the `name` table; 3 (2026-10-24): the class tree and the
@@ -126,7 +127,7 @@ ROW_GROUP = 64
 #: `P31` values that make an entity a scholarly article: not a record (the
 #: design's corpus left them out; invariant 11 allows pruning whole entities)
 PRUNED_CLASSES = frozenset({"Q13442814"})
-PACK_DIRNAME = derived.BESIDE                       # app/derived.py: one name for every template
+PACK_DIRNAME = derived.BESIDE                       # app/store/derived.py: one name for every template
 #: how long the pass waits for one child's chunk before it stops (resumable)
 CHUNK_TIMEOUT_S = 1800.0
 #: a failed pool turns the rest of this process's passes serial
@@ -193,7 +194,7 @@ LABELS_KIND = "wikidata-labels"
 
 def labels_path(dump: Path) -> Path:
     """Where the dump's LABEL TABLE belongs. In the pack's directory, as
-    always — or, when the node names the two caches apart (app/derived.py,
+    always — or, when the node names the two caches apart (app/store/derived.py,
     operator 2026-11-14: the chunk files, a decompressed archive a parse
     streams through, on the files cache), on the FAST cache,
     `<CACHE_DIR>/wikidata-labels/<tag of the dump>/labels.sqlite`: it is read
@@ -224,7 +225,7 @@ def _drop_labels(dump: Path) -> None:
 
 def want(dump: Path) -> None:
     """A reader needs this dump's pack and found it gone — evicted while
-    idle (app/derived.py `evict_idle`, operator 2026-11-14: "only upon
+    idle (app/store/derived.py `evict_idle`, operator 2026-11-14: "only upon
     need"): `WANTED` written where the pack belongs, so the next scan builds
     it even for a dump it has seen (source.py `discover`) and the evictor
     leaves it be. Never fails; a pack beside its dump is never evicted."""
@@ -247,7 +248,7 @@ def _unwant(dump: Path) -> None:
 def _missing(dump: Path, what: str):
     """The deferral of a reader that found the pack (or its table) gone:
     the pack asked for, the document parsed once it is back."""
-    from app.chunking import PlatformMissing
+    from app.format.chunking import PlatformMissing
     want(dump)
     return PlatformMissing(f"{what}: the pack is built again upon need (the next scan); this document is "
                            f"parsed then")
@@ -328,7 +329,7 @@ def _target(dump: Path) -> Path:
     kept per process (`derived.place_kept`: its realpath was ~7 % of a
     records-build child); WHICH of the two holds the pack is still asked
     every time (`pack_dir`, two stats)."""
-    from app import derived
+    from app.store import derived
     place = derived.place_kept("wikidata-pack", dump)
     return _beside(dump) if place is None else place / Path(dump).name
 
@@ -370,7 +371,7 @@ def adopt_beside(dump: Path, *, log: Callable[[str], None] | None = None) -> boo
     rebuilt (RULE 1). A directory there without a meta.json holds no pack
     (a pass that started before the copy finished) and is replaced."""
     import shutil
-    from app import derived
+    from app.store import derived
     target, old = _target(dump), _beside(dump)
     if target == old or _meta_path(target).is_file() or not _meta_path(old).is_file():
         return False
@@ -799,7 +800,7 @@ def _seek_point(dump: Path, skip: int, threads: int, say: Callable[[str], None],
     """Where the dump's block index lets a resume after `skip` entities
     begin (`bz2_blocks.SeekPoint`), None where it cannot, or STOPPED: the
     stop asked while the index's pass was carried to the point."""
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     if skip <= 0 or not str(dump).endswith(".bz2"):
         return None
     want = skip - 1                    # the last skipped line: read and checked against the pack
@@ -842,7 +843,7 @@ def _positioned(dump: Path, d: Path, point: Any, chunk: int, threads: int, say: 
     chunk's row — else the whole dump from its start (`whole()`, ordinal
     0), the resume then skipping as before the index. A seek the pack's own
     rows do not confirm is never trusted."""
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     if point is not None:
         with contextlib.ExitStack() as opened:
             try:
@@ -992,7 +993,7 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
                 if stop is not None and stop():
                     con.close()
                     return meta
-                # the node profile's pause (app/cpu_limit.py), at this chunk's commit
+                # the node profile's pause (app/store/cpu_limit.py), at this chunk's commit
                 if watch.limit().cores == 0 and not cpu_limit.wait_while_paused(stop, watch):
                     con.close()
                     return meta
@@ -1358,7 +1359,7 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
                          f"{time.monotonic() - t0:.0f} s"))
         return not (stop is not None and stop()) or k + 1 == len(files)
 
-    # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
+    # THE NODE PROFILE'S CORES (app/store/cpu_limit.py, operator 2026-10-27): at
     # most that many chunk files computing at once, re-read at each chunk's
     # commit; 0 pauses there — what is computing finishes and is committed,
     # then a bounded wait that honours `stop` (False: resumable, as a stop)
@@ -1374,7 +1375,7 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
                 return False
         return True
     hung = False
-    from app import parallel
+    from app.engines import parallel
     ex = ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context("spawn"),
                              initializer=parallel.child_start, initargs=(init or _child_nice, *init_args))
     try:
@@ -1548,7 +1549,7 @@ def language_codes(dump: Path) -> dict[str, str]:
     if got is not None:
         return got
     if not ready(dump):
-        from app.chunking import PlatformMissing
+        from app.format.chunking import PlatformMissing
         if read_meta(dump) is None:
             raise _missing(dump, f"the wikidata pack of {Path(dump).name} is not there")
         raise PlatformMissing(f"the wikidata pack of {Path(dump).name} is not ready for parser 2 "
@@ -1792,7 +1793,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
     writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wikidata-pack-writer")
     hung = False
 
-    # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
+    # THE NODE PROFILE'S CORES (app/store/cpu_limit.py, operator 2026-10-27): at
     # most that many slices computing, looked up (cached) before each slice
     # is handed to the pool; the children are kept. 0 pauses at that
     # boundary: the slices computing finish, every chunk they complete is
@@ -2119,7 +2120,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
 # ---- reading ---------------------------------------------------------------------------------
 
 _files_lock = threading.Lock()
-#: (file key, row group) -> {index: line}, budgeted in bytes (app/backend.py)
+#: (file key, row group) -> {index: line}, budgeted in bytes (app/engines/backend.py)
 #: the line bytes kept per process, WHATEVER THE FILES' GROUPING. Counted in
 #: groups (128, #88) the cache held 16 times more of a pack still written by
 #: 1,000 than of one regrouped by 64: records-build children of 5.7 GB
@@ -2127,7 +2128,7 @@ _files_lock = threading.Lock()
 #: (München, 2026-10-30). 256 MiB is about the 8 groups of 1,000 kept
 #: before #88; the most recent group is always kept. The budget is the
 #: process's ONE read budget (config.READ_CACHE_BYTES), shared with every
-#: other reader (app/backend.py `READ_CACHE`, 2026-11-07).
+#: other reader (app/engines/backend.py `READ_CACHE`, 2026-11-07).
 _groups = read_cache("wikidata pack")
 
 
@@ -2194,7 +2195,7 @@ def line(dump: Path, index: int) -> bytes:
         with reading:
             t = pf.read_row_group(group, columns=["index", "line"])
         return dict(zip(t.column("index").to_pylist(), t.column("line").to_pylist())), t.column("line").nbytes
-    # one read per group at a time (app/backend.py `get_or_load`)
+    # one read per group at a time (app/engines/backend.py `get_or_load`)
     got = _groups.get_or_load((fkey, group), load)
     try:
         return got[index]
@@ -2252,7 +2253,7 @@ def _regroup(dump: Path, *, row_group: int, workers: int, log, stop) -> dict[str
     done = skipped = 0
     t0 = time.monotonic()
     tasks = [(f, row_group) for f in files]
-    from app import parallel
+    from app.engines import parallel
     keep = parallel.processes()
     try:
         config.PARSE_PROCESSES = max(1, int(workers))
@@ -2304,7 +2305,7 @@ class LabelTable:
                 return self._cache[key]
         if lang == names.NAME:
             if not ready(self.dump):
-                from app.chunking import PlatformMissing
+                from app.format.chunking import PlatformMissing
                 raise PlatformMissing(f"the wikidata pack of {self.dump.name} has no names yet (version "
                                       f"{(read_meta(self.dump) or {}).get('pack_version')}): the next scan "
                                       f"finishes it, and this document is parsed then")

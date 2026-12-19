@@ -12,8 +12,8 @@ A MOVE is a row of tools/layout_moves.toml:
 
     [[move]]
     name   = "card"
-    source = "app/web.py"
-    target = "app/collection_card.py"
+    source = "app/surfaces/web.py"
+    target = "app/node/collection_card.py"
     roots  = ["_collection_shelf", "_shelves"]     # what must move
     stay   = ["app", "TEMPLATES"]                  # what must not: reached, the move is refused
     doc    = "the target's docstring, when the move creates it"
@@ -637,7 +637,7 @@ def _from_source(node: ast.AST, here: tuple[str, ...], dotted: str) -> bool:
 def rewrite_other(path: Path, text: str, *, source: str, target: str, names: frozenset[str],
                   root: Path) -> str | None:
     """`text` of another file with what it named of the moved names re-pointed,
-    or None where it names none. `source`, `target`: dotted (`app.web`)."""
+    or None where it names none. `source`, `target`: dotted (`app.surfaces.web`)."""
     src_base, dst_base = source.rpartition(".")[2], target.rpartition(".")[2]
     same_pkg = source.rpartition(".")[0] == target.rpartition(".")[0]
     word = re.compile(rf"(?<![\w.]){re.escape(src_base)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
@@ -671,7 +671,7 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
                 and isinstance(n.args[1].value, str) and n.args[1].value in names:
             edits.append(_name_edit(n.args[0], alias))
             rewritten.add((n.args[0].lineno, n.args[0].col_offset))
-    # 3. from app.web import NAME
+    # 3. from app.surfaces.web import NAME
     from_edits: list[tuple[int, int, list[str]]] = []
     for n in ast.walk(tree):
         if _from_source(n, here, source):
@@ -810,10 +810,10 @@ def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.P
 def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[str]) -> Callable[[str], str]:
     """THE TABLES' TWO SPELLINGS of a function, re-pointed wherever they are
     written — a string of a test, a row of a table under app/ — since they
-    can be nothing else: `app/web.py:name` (the file, as the structural tests
-    and the tables of the doors list a call site) and `app.web:name` (the
+    can be nothing else: `app/surfaces/web.py:name` (the file, as the structural tests
+    and the tables of the doors list a call site) and `app.surfaces.web:name` (the
     module, as the tables of files and references name a function to call).
-    What follows the name stays: `app/web.py:name: the call made there`."""
+    What follows the name stays: `app/surfaces/web.py:name: the call made there`."""
     alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     by_path = re.compile(rf"(?<![\w./]){re.escape(row['source'])}:({alt})\b")
     by_module = re.compile(rf"(?<![\w.]){re.escape(source)}:({alt})\b")
@@ -827,7 +827,7 @@ def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[s
 def script_checks(text: str, source: str, target: str, names: Iterable[str]) -> str:
     """A SHELL SCRIPT'S LINE that looks for a moved name in the source's file
     looks in the target's: the deploy checks the tree it stages line by line
-    (`grep -q "^def name(" "$ROOT/src.new/app/web.py"`), and a check left on
+    (`grep -q "^def name(" "$ROOT/src.new/app/surfaces/web.py"`), and a check left on
     the file a definition moved out of stops the deploy at its first stage
     (tests/test_deploy_stage1_checks.py). The name is looked for BEFORE the
     path, where a check has its pattern: a trailing comment that names a moved

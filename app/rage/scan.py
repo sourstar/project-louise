@@ -3,7 +3,7 @@
 RAGE API", then "A+B+C"; docs/notes/rage-scan.md §3 A).
 
 Discovery fetches and hashes a document only when its ref's `(mtime, size)`
-differs from the manifest's (app/discovery.py). The CONTENT decides whether
+differs from the manifest's (app/engines/discovery.py). The CONTENT decides whether
 it changed (`txt_hash`); the stamp decides only WHEN to look again (CLAUDE.md,
 "A FILE'S CHANGE IS JUDGED BY ITS CONTENT, NEVER BY ITS SIZE AND TICK").
 Until 2026-12-09 every plugin built that stamp itself, 13 ways, ten of them in
@@ -85,7 +85,7 @@ def recorded(mtime: int | None, now: int) -> int | None:
 def unstamped_move(ref, row) -> bool:
     """THE GATE'S FOURTH WORD (2026-12-18): a ref that carries NO stamp and
     names another locator than the row. Nothing says its bytes are the
-    row's, so the gate looks (app/discovery.py `_looks`). Wikidata's refs
+    row's, so the gate looks (app/engines/discovery.py `_looks`). Wikidata's refs
     carry no (mtime, size) and a dump the cursor never saw gives no `look`:
     every entity of the 20261123 run read as relocated, its path moved and
     its marks kept, never hashed — and the update built from the previous

@@ -37,19 +37,19 @@
 #           WHO READS WHICH IDS IT NAMES, by name (`module:attr`): `f(ids)`,
 #           or `f(root, ids)` for a thing that lies under a root of
 #           collections. Every row that names by id and says `follow` or
-#           `drop` has one: app/collection_refs.py `left` asks them all after
+#           `drop` has one: app/store/collection_refs.py `left` asks them all after
 #           a change of id — THE POST-CONDITION OUTSIDE THE FOLDER, which the
 #           refit, the weights refit and the pinned run end on.
 #   named_under
 #           WHO SAYS WHETHER IT STILL NAMES A COLLECTION BY ITS NAME,
 #           `f(root, name)`, for a file; a row's `keys` answer for the node's
-#           `control` table (app/node_state.py `control_naming`). A rename
-#           and a forget end on them: app/collection_refs.py `left_named`
+#           `control` table (app/store/node_state.py `control_naming`). A rename
+#           and a forget end on them: app/store/collection_refs.py `left_named`
 #           asks every row whose word is `move`, or `drop`, `aside`, `hand`.
 #   follower, at
 #           WHO WRITES IT AND WHERE IT IS, by name, where the thing is owned
 #           by a layer ABOVE `hold` (the users tab is `ask`): the verbs call
-#           app/collection_refs.py `follow` and `path_of`, which call these —
+#           app/store/collection_refs.py `follow` and `path_of`, which call these —
 #           `hold` never imports the owner (app/layout.toml).
 #
 # ONE WORD FOR EACH VERB, each in its own table with `why`, and — for a word
@@ -90,7 +90,7 @@
 name = "collection file"
 where = "CONFIG_DIR/collections/<name>.toml: the file's own name, and its `codex = \"<id>\"` line"
 what = "this node's settings for the collection; holding it IS having the file (07 §7.8)"
-writer = "app/collection_file.py"
+writer = "app/engines/collection_file.py"
 by = ["name", "id"]
 files = ["collections/<name>.toml"]
 naming_under = "app.hold.deposit:files_naming"
@@ -103,7 +103,7 @@ test = ["tests/hold/test_rename.py::test_a_rename_moves_everything_that_carries_
 [ref.id_change]
 does = "follow"
 why = "a file naming the old id holds nothing: the collection would stop being served"
-how = ["app.collection_file:recodex", "app.hold.pin_run:_repoint_file"]
+how = ["app.engines.collection_file:recodex", "app.hold.pin_run:_repoint_file"]
 test = [
     "tests/hold/test_refit_offline.py::test_the_one_affected_book_is_reset_and_the_identity_replaced_everywhere",
     "tests/hold/test_refit_offline.py::test_a_collection_file_the_writer_cannot_rewrite_refuses_in_the_plan",
@@ -140,8 +140,8 @@ does = "unknown"
 [[ref]]
 name = "collection file set aside by a removal"
 where = "CONFIG_DIR/collections/<name>.toml.removed-<time>"
-what = "the collection file the Library's *remove* renamed aside: the collection is no longer held and its folder stays (app/web.py); no loader reads it, and a rename or a forget of the folder it leaves does not look at it"
-writer = "app/web.py"
+what = "the collection file the Library's *remove* renamed aside: the collection is no longer held and its folder stays (app/surfaces/web.py); no loader reads it, and a rename or a forget of the folder it leaves does not look at it"
+writer = "app/surfaces/web.py"
 by = ["name", "id"]
 files = ["collections/<name>.toml.removed-*"]
 [ref.rename]
@@ -157,19 +157,19 @@ does = "unknown"
 name = "hide lists"
 where = "CONFIG_DIR/users.toml: `hide_collections` and `hide_annotations` of [guest] and of each [[user]]"
 what = "what the users tab hides from a reader (07 §7.4)"
-writer = "app/users.py"
+writer = "app/ask/users.py"
 by = ["id"]
 files = ["users.toml"]
-naming = "app.users:hides_naming"
-follower = "app.users:follow"
-at = "app.users:path"
+naming = "app.ask.users:hides_naming"
+follower = "app.ask.users:follow"
+at = "app.ask.users:path"
 [ref.rename]
 does = "keep"
 why = "the lists name ids, and a rename changes none"
 [ref.id_change]
 does = "follow"
 why = "a list naming an id nothing holds hides nothing: the collection is shown to a reader it was hidden from"
-how = ["app.collection_refs:follow"]
+how = ["app.store.collection_refs:follow"]
 test = [
     "tests/hold/test_refit_offline.py::test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through_the_refit",
     "tests/hold/test_refit_offline.py::test_a_users_file_that_does_not_read_refuses_in_the_plan",
@@ -194,10 +194,10 @@ why = "an id nothing holds hides nothing, and the same collection taken again is
 name = "quarantine list"
 where = "CONFIG_DIR/platform.toml [node] quarantine_in_use_before"
 what = "the ids whose copies were in use before the quarantine switch: reported, not withheld (07 §7.8)"
-writer = "app/platform_config.py"
+writer = "app/store/platform_config.py"
 by = ["id"]
 files = ["platform.toml"]
-naming = "app.platform_config:quarantine_naming"
+naming = "app.store.platform_config:quarantine_naming"
 [ref.rename]
 does = "keep"
 why = "the list names ids, and a rename changes none"
@@ -220,7 +220,7 @@ why = "an id nothing holds excuses nothing; the same copy taken again is the cop
 name = "deposit space"
 where = "CONFIG_DIR/platform.toml [deposit.collections.<name>] space_from"
 what = "the collection a deposit collection takes its space from"
-writer = "app/platform_config.py"
+writer = "app/store/platform_config.py"
 by = ["name"]
 files = ["platform.toml"]
 [ref.rename]
@@ -237,13 +237,13 @@ does = "unknown"
 name = "pause"
 where = "node.sqlite control `paused_collections`"
 what = "the collections an operator paused (`node pause <collection>`; invariant 10: survives a restart)"
-writer = "app/node_state.py"
+writer = "app/store/node_state.py"
 by = ["name"]
 keys = ["paused_collections"]
 [ref.rename]
 does = "move"
 why = "a paused collection stays paused under its new name"
-how = ["app.node_state:set_paused"]
+how = ["app.store.node_state:set_paused"]
 test = ["tests/hold/test_rename.py::test_a_rename_moves_everything_that_carries_the_name"]
 [ref.id_change]
 does = "keep"
@@ -261,13 +261,13 @@ test = ["tests/hold/test_rename.py::test_a_forget_ends_the_pause_and_the_freeze_
 name = "freeze"
 where = "node.sqlite control `frozen_collections`"
 what = "the collections frozen: nothing of them is written (`hold collection freeze`)"
-writer = "app/node_state.py"
+writer = "app/store/node_state.py"
 by = ["name"]
 keys = ["frozen_collections"]
 [ref.rename]
 does = "move"
 why = "a frozen collection must not thaw by being renamed"
-how = ["app.node_state:set_frozen"]
+how = ["app.store.node_state:set_frozen"]
 test = ["tests/hold/test_rename.py::test_a_rename_carries_the_freeze_as_it_carries_the_pause"]
 [ref.id_change]
 does = "keep"
@@ -285,13 +285,13 @@ test = ["tests/hold/test_rename.py::test_a_forget_ends_the_pause_and_the_freeze_
 name = "publisher's record"
 where = "node.sqlite control `publish:<name>`"
 what = "the publisher's last pass over the collection (`node show`)"
-writer = "app/node_state.py"
+writer = "app/store/node_state.py"
 by = ["name"]
 keys = ["publish:<name>"]
 [ref.rename]
 does = "move"
 why = "the pass was of this collection, whatever it is called"
-how = ["app.node_state:move_publisher_record"]
+how = ["app.store.node_state:move_publisher_record"]
 test = ["tests/hold/test_rename.py::test_the_publisher_s_record_follows_the_rename"]
 [ref.id_change]
 does = "drop"
@@ -307,7 +307,7 @@ why = "the successor was never published: the predecessor's record ends with its
 [ref.forget]
 does = "drop"
 why = "`node show` lists no pass of a collection that is gone, and one made later under the name was never published"
-how = ["app.node_state:drop_publisher_record"]
+how = ["app.store.node_state:drop_publisher_record"]
 test = ["tests/hold/test_rename.py::test_a_forget_ends_the_publisher_s_record_kept_by_its_name"]
 
 [[ref]]
@@ -339,7 +339,7 @@ keys = ["fetch_trial:*"]
 [ref.rename]
 does = "move"
 why = "left behind, a trial the origin refused runs again under the new path"
-how = ["app.node_state:move_fetch_trial"]
+how = ["app.store.node_state:move_fetch_trial"]
 test = [
     "tests/hold/test_rename.py::test_a_fetch_trial_a_refusal_ended_stays_ended_under_the_new_name",
     "tests/hold/test_rename.py::test_a_rename_of_a_collection_that_ran_no_trial_moves_none",
@@ -350,7 +350,7 @@ why = "by the manifest's path, which a change of id in place leaves"
 [ref.successor]
 does = "carry"
 why = "the same origin under the same path: the outcome kept at the name is the successor's once it takes the name"
-how = ["app.node_state:move_fetch_trial"]
+how = ["app.store.node_state:move_fetch_trial"]
 test = ["tests/hold/test_rename.py::test_a_re_creation_s_successor_renamed_onto_the_name_keeps_the_outcome_kept_there"]
 [ref.forget]
 does = "keep"
@@ -383,11 +383,11 @@ test = [
 [[ref]]
 name = "begun move of the folder"
 where = "LOUISE_ROOT/state/shelf/<name>.json and <name>.journal"
-what = "the record of a move of the collection's folder to the archive root or back, begun and not finished, and its journal: what a run again resumes (app/shelf.py)"
-writer = "app/shelf.py"
+what = "the record of a move of the collection's folder to the archive root or back, begun and not finished, and its journal: what a run again resumes (app/hold/shelf.py)"
+writer = "app/hold/shelf.py"
 by = ["name"]
 files = ["state/shelf/<name>.json", "state/shelf/<name>.journal"]
-named_under = "app.shelf:named"
+named_under = "app.hold.shelf:named"
 [ref.rename]
 does = "refuse"
 why = "a move begun under a name is finished under it: its record names both folders by that name"
@@ -408,15 +408,15 @@ test = ["tests/test_shelf.py::test_a_forget_takes_a_begun_move_s_record_with_the
 [[ref]]
 name = "shelf mover's word"
 where = "LOUISE_ROOT/state/shelf/<name>.back and <name>.said"
-what = "the worker's mover's record that the collection is owed its way back online — while it stands the collection is kept: not searched, nothing fetched or processed for it — and the mover's last word on it, a deferral or an error (app/shelf_mover.py)"
-writer = "app/shelf_mover.py"
+what = "the worker's mover's record that the collection is owed its way back online — while it stands the collection is kept: not searched, nothing fetched or processed for it — and the mover's last word on it, a deferral or an error (app/hold/shelf_mover.py)"
+writer = "app/hold/shelf_mover.py"
 by = ["name"]
 files = ["state/shelf/<name>.back", "state/shelf/<name>.said"]
-named_under = "app.shelf_mover:named"
+named_under = "app.hold.shelf_mover:named"
 [ref.rename]
 does = "move"
 why = "a collection still coming back stays so under its new name; carried, not refused: a rename runs with the collection's lock, often with the worker stopped, when the mover cannot finish first"
-how = ["app.shelf_mover:renamed"]
+how = ["app.hold.shelf_mover:renamed"]
 test = ["tests/hold/test_rename.py::test_what_the_shelf_s_mover_keeps_follows_the_rename"]
 [ref.id_change]
 does = "keep"
@@ -427,7 +427,7 @@ why = "the successor's own, under `<name>.next`, follows its rename onto the nam
 [ref.forget]
 does = "drop"
 why = "a collection made later under the name was never coming back online (measured 2026-12-19: it read so until the mover's next beat, and a forget cut short left it for good)"
-how = ["app.shelf_mover:forget", "app.hold.forget:_end_by_name"]
+how = ["app.hold.shelf_mover:forget", "app.hold.forget:_end_by_name"]
 test = [
     "tests/hold/test_rename.py::test_a_forget_ends_what_the_shelf_s_mover_keeps_by_its_name",
     "tests/hold/test_rename.py::test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name",
@@ -436,8 +436,8 @@ test = [
 [[ref]]
 name = "vector stores"
 where = "LOUISE_ROOT/state/openai/stores.json"
-what = "the OpenAI-protocol vector stores, each naming the collection it is (app/openai_stores.py)"
-writer = "app/openai_stores.py"
+what = "the OpenAI-protocol vector stores, each naming the collection it is (app/surfaces/openai_stores.py)"
+writer = "app/surfaces/openai_stores.py"
 by = ["name"]
 files = ["state/openai/stores.json"]
 [ref.rename]
@@ -506,19 +506,19 @@ test = [
 [[ref]]
 name = "shared text index"
 where = "ANOTHER collection's state/text-index.json naming this collection's `index/`"
-what = "a sister reading this collection's lexical index (app/text_index.py)"
-writer = "app/text_index.py"
+what = "a sister reading this collection's lexical index (app/hold/text_index.py)"
+writer = "app/hold/text_index.py"
 by = ["path"]
 [ref.rename]
 does = "refuse"
 why = "the index would move from under the sister's placement"
-how = ["app.text_index:readers"]
+how = ["app.hold.text_index:readers"]
 test = ["tests/test_text_index.py::test_a_collection_a_sister_reads_is_not_renamed_from_under_her",
     "tests/hold/test_reads_elsewhere.py::test_a_writer_read_by_a_sister_is_not_renamed_from_under_her"]
 [ref.id_change]
 does = "refuse"
 why = "the index is the old space's cut: a refit refuses while a sister reads it"
-how = ["app.text_index:readers"]
+how = ["app.hold.text_index:readers"]
 test = ["tests/hold/test_refit_offline.py::test_a_shared_text_index_and_an_official_publication_refuse"]
 [ref.successor]
 does = "carry"
@@ -529,7 +529,7 @@ test = ["tests/hold/test_reads_elsewhere.py::test_a_re_creation_of_a_reader_read
 [ref.forget]
 does = "hand"
 why = "the one sister whose placement holds is given the folder; more than one, and the forget refuses"
-how = ["app.text_index:hand_over"]
+how = ["app.hold.text_index:hand_over"]
 test = ["tests/test_text_index.py::test_a_forget_hands_her_sister_s_index_to_its_one_reader_by_rename",
     "tests/test_text_index.py::test_a_forget_is_refused_while_two_sisters_read_its_index"]
 
@@ -537,7 +537,7 @@ test = ["tests/test_text_index.py::test_a_forget_hands_her_sister_s_index_to_its
 name = "acknowledgement through another"
 where = "ANOTHER collection, pinning the same terms text and holding no state/ack.json of its own"
 what = "a collection acknowledged through this one's record (04 §4.4; licensing.state_for's peer rule)"
-writer = "app/licensing.py"
+writer = "app/engines/licensing.py"
 by = []
 [ref.rename]
 does = "keep"
@@ -587,9 +587,9 @@ test = [
 
 [[ref]]
 name = "derived caches"
-where = "LOUISE_CACHE_DIR: a cache keyed on the physical identity of a folder of the collection (app/derived.py; invariant 6)"
+where = "LOUISE_CACHE_DIR: a cache keyed on the physical identity of a folder of the collection (app/store/derived.py; invariant 6)"
 what = "derived, re-creatable data on the fast drive"
-writer = "app/derived.py"
+writer = "app/store/derived.py"
 by = ["path"]
 [ref.rename]
 does = "move"
@@ -611,7 +611,7 @@ does = "unknown"
 name = "wake-ups and running gates"
 where = "node.sqlite control `ask_again_requested` (a list of names) and `gates_running` (`<name> <role>`)"
 what = "what one process tells the worker is owed, or the worker says is under way, for a collection by name"
-writer = "app/node_state.py"
+writer = "app/store/node_state.py"
 by = ["name"]
 keys = ["ask_again_requested", "gates_running"]
 expires = "the worker's next take of the wake-ups; the worker's boot for the gates"
@@ -631,8 +631,8 @@ why = "a wake-up for a collection not held is dropped by the worker when it read
 [[ref]]
 name = "jobs"
 where = "node.sqlite `jobs`: a queued job's arguments and a finished one's result"
-what = "what the Library or a route asked the worker to do for a collection (a creation, an export, a deposit's write, a command), and what came of it (app/jobs.py)"
-writer = "app/jobs.py"
+what = "what the Library or a route asked the worker to do for a collection (a creation, an export, a deposit's write, a command), and what came of it (app/node/jobs.py)"
+writer = "app/node/jobs.py"
 by = ["name", "id"]
 tables = ["jobs"]
 expires = "a queued job when the worker takes it; a finished row after seven days (`KEEP_ROWS_S`), a deposit's when its result is read or after ten minutes"
@@ -652,8 +652,8 @@ why = "a deposit's row is deleted when read (02 §2.9); the others say what was 
 [[ref]]
 name = "worker telemetry"
 where = "node.sqlite control `worker_stats`: throughput by collection name"
-what = "what the worker measured, for the page to show (app/db.py `publish_worker_stats`): a measurement, never desired state"
-writer = "app/db.py"
+what = "what the worker measured, for the page to show (app/store/db.py `publish_worker_stats`): a measurement, never desired state"
+writer = "app/store/db.py"
 by = ["name"]
 keys = ["worker_stats"]
 expires = "the worker's next publish replaces it; unread after fifteen minutes (`WORKER_STATS_MAX_AGE_S`)"
@@ -673,8 +673,8 @@ why = "a measurement by name: the worker's next publish names what it works on"
 [[ref]]
 name = "working state"
 where = "LOUISE_ROOT/state/working-state.json: each held name with the id it held (`codex`), its pause and its embed setting"
-what = "the development watchdog's checkpoint: the state a restore puts back when no beat came for two hours (app/working_state.py)"
-writer = "app/working_state.py"
+what = "the development watchdog's checkpoint: the state a restore puts back when no beat came for two hours (app/node/working_state.py)"
+writer = "app/node/working_state.py"
 by = ["name", "id"]
 files = ["state/working-state.json"]
 expires = "the next checkpoint saved; a restore before it skips a name that no longer holds the collection it held at save, and says so"
@@ -736,7 +736,7 @@ why = "a copy the operator asked for; a forget does not reach it"
 name = "history"
 where = "node.sqlite `query_log`, `events`, `paused_collections_history`, `frozen_collections_history`; the node's logs"
 what = "what was asked and what happened, naming the collection as it was called then"
-writer = "app/node_state.py"
+writer = "app/store/node_state.py"
 by = ["name", "id"]
 keys = ["paused_collections_history", "frozen_collections_history"]
 tables = ["query_log", "events"]

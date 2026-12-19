@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, platform_config, speech, users, voice
+from app.surfaces import api
+from app.store import config, platform_config
+from app.ask import speech, users, voice
 
 RECORDED = "localai://voice-profiles/aaaa1111"
 SYNTH_IT = "localai://voice-profiles/5e1e0001"
@@ -445,7 +447,7 @@ def test_a_users_chosen_voice_reads_to_a_client_that_names_none(node, monkeypatc
             assert calls[-1]["voice"] == RECORDED, (body, calls[-1])
     c.post("/v1/audio/speech", headers=h, json={"input": EN, "voice": SYNTH_IT})
     assert calls[-1]["voice"] == SYNTH_IT, "a voice the request names still wins"
-    from app import fillers
+    from app.ask import fillers
     seen: list[dict] = []
     monkeypatch.setattr(fillers, "ready", lambda lang, **kw: seen.append(kw) or {"lang": lang, "voice": None,
                                                                                  "ready": []})

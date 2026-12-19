@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import shutil
 
-from app import db
+from app.store import db
 from app.plugins import eli
 from app.plugins.eurlex import SOURCE, rdf
 from app.plugins.eurlex import source as src

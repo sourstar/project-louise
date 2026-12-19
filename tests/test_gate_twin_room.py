@@ -1,4 +1,4 @@
-"""THE GATE TWIN'S ROOM IS THE PLATFORM'S (app/gate_twin.py `make_room`).
+"""THE GATE TWIN'S ROOM IS THE PLATFORM'S (app/engines/gate_twin.py `make_room`).
 
 The node, 2026-12-11, after the host's restart: wikidata's gate twin needed
 ~4.8 GB with ~1.7 GB free; the gate's own room-maker counted no other
@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from app import gate_twin, model_evict, model_pins, run_check
+from app.engines import gate_twin, model_evict, model_pins, run_check
 from tests.test_model_evict import (MIB, S, _known, _now_is_taken_when_the_test_starts,  # noqa: F401
                                     _used, card)
 

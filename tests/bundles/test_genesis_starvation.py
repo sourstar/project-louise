@@ -41,8 +41,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import (collections as collections_mod, config, db, discovery, embeddings,
-                 plugin_io, worker)
+from app.engines import collections as collections_mod, discovery, embeddings, plugin_io
+from app.store import config, db
+from app.node import worker
 from app.bundles import genesis
 from app.plugins.embedded.source import embed_input
 
@@ -74,7 +75,7 @@ def _write_shard(path, specs):
 
 def _collection(tmp_path, name="wikivec"):
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     c = collections_mod.Collection(
         name=name, plugin="embedded", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path / "corpus", manifest_path=tmp_path / "manifest.db",

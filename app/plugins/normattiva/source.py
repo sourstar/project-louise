@@ -39,7 +39,7 @@ other date, and nothing enters into force before it is published, so
 arrival stays monotonic); its VALIDITY starts at the Expression date the
 member states — `original_start`, the rule review §7 measured on 220
 originals of the 22 collections — which the index carries as its own
-column beside the id (app/validity.py). The entry into force the origin
+column beside the id (app/engines/validity.py). The entry into force the origin
 states in the preface note is kept beside it as `entry_into_force`; the
 Expression date is in `extra.frbr` with the rest of the identification.
 
@@ -76,7 +76,7 @@ import zipfile
 from pathlib import Path
 
 from .. import eli
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc,
                     UnindexableDocument)
@@ -290,7 +290,7 @@ def _zip_rank(zpath: Path) -> int:
 
 
 #: The origin's inconsistencies this plugin's parse reports (06 §6.1,
-#: amended 2026-10-25; app/issues.py), from the multivigenza review.
+#: amended 2026-10-25; app/store/issues.py), from the multivigenza review.
 ISSUES = {
     "expression-before-publication": "an ORIGINALE's FRBRExpression date precedes its Gazzetta "
                                      "publication (a typo at the origin); validity starts at the "
@@ -304,7 +304,7 @@ class NormattivaSource:
     #: its figures are described with the legal collections' prompt (eli.py)
     describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "normattiva"
-    #: NO publication-year fields: the historical reader (app/reading.py)
+    #: NO publication-year fields: the historical reader (app/ask/reading.py)
     #: never reads an act (operator, 2026-11-18: "Only Gutenberg, normattiva
     #: language is too recent")
     publication_year_fields: tuple[str, ...] = ()
@@ -314,7 +314,7 @@ class NormattivaSource:
     VALIDITY_FLOOR = VALIDITY_FLOOR
     #: 09 §9.3's `profile`, copied into the Codex at `create`: the ELI
     #: implementation (eli-legal-plugins.md §5.3) and the validity axis of
-    #: one record per Expression (app/validity.py; review §4.2)
+    #: one record per Expression (app/engines/validity.py; review §4.2)
     default_profile = {
         "eli": {"jurisdiction": PROFILE.jurisdiction, "authority": PROFILE.authority,
                 "uri_template": PROFILE.uri_template, "work_key": list(PROFILE.work_key)},
@@ -331,7 +331,7 @@ class NormattivaSource:
     chunking_profile = "akn_article"
     # The origin revises a published version in place when it corrects it.
     mutability = Mutability.MUTABLE
-    #: app/backend.py: a record is a member of an AKN zip, read from its directory
+    #: app/engines/backend.py: a record is a member of an AKN zip, read from its directory
     backend = (OriginForm("the AKN zips", Template.MEMBER),)
     protocol_version = PROTOCOL_VERSION
     #: 1 since 2026-09-14. 2 the same evening: `keys` empty — 1 wrote
@@ -379,7 +379,7 @@ class NormattivaSource:
     #: on the record's own fields. Status: `in_force` — `false` on the
     #: origin's word (a repeal state, the repealed-acts zip), absent where it
     #: says nothing; "not yet in force" is a date, answered by `--as-of`
-    #: (app/validity.py). Act type: `doc_type`, the preface's (DECRETO,
+    #: (app/engines/validity.py). Act type: `doc_type`, the preface's (DECRETO,
     #: LEGGE, REGIO DECRETO …), on every record where `eli_type_document`
     #: is not. Collection: the origin's zip (codici, regi-decreti …). Year:
     #: `date`, the act's own.
@@ -621,7 +621,7 @@ class NormattivaSource:
             yield Edge(to=target, type="eli:cites")
 
     def amendments(self, doc: CanonicalDoc):
-        """app/validity.py's amending-actions hook (piece 3, operator
+        """app/engines/validity.py's amending-actions hook (piece 3, operator
         2026-11-08): what THIS version's active modifications change — the
         destination act by the id its href uses, the article it names
         (`destination_article`) and the annex it is held under where the
@@ -630,7 +630,7 @@ class NormattivaSource:
         or else this version's own start, and the kind as the origin types it
         (`substitution`, `repeal`, `insertion`, …). The passive side is not
         read: the origin writes it as notes inserted with no source act."""
-        from app import validity as validity_mod
+        from app.engines import validity as validity_mod
         x = doc.extra or {}
         start = str(x.get("vigenza_from") or "") or None
         for mod in x.get("active_modifications") or []:
@@ -643,7 +643,7 @@ class NormattivaSource:
                                          annex="" if whole else destination_annex(mod))
 
     def closures(self, doc: CanonicalDoc):
-        """app/validity.py's hook (06 §6.1; review §3.2, case 2): the acts
+        """app/engines/validity.py's hook (06 §6.1; review §3.2, case 2): the acts
         THIS version states it repeals in full — an active modification
         typed `repeal` whose destination is a whole act — each from the day
         its href states (the `ita@` Expression date of the destination the

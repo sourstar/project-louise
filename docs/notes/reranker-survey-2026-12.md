@@ -143,7 +143,7 @@ No NaN, no errors. The test entry was removed; the engine stays installed.
 0.514 to 0.380), almost all of it on the non-title queries, and gains clearly on jurifindit (+0.043). It is ~8 % faster
 per document. A switch for every collection is ruled out by gutenberg. What remains is a per-collection choice (each
 collection names its `rerank_model`): 3.5 for jurifindit alone would put a second ~3 GB reranker on the card for any
-search that spans both kinds, and needs jurifindit's calibration refitted (09 §9.3; app/retrieval.py withholds a
+search that spans both kinds, and needs jurifindit's calibration refitted (09 §9.3; app/ask/retrieval.py withholds a
 calibration fitted for another rerank_model, and the merge falls back to RRF).
 
 **Decision** (operator, 2026-12-13): "Keep 1b-v2". No collection changes reranker.

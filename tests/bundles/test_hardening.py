@@ -11,7 +11,7 @@ import json
 import numpy as np
 import pytest
 
-from app import db, platform_config
+from app.store import db, platform_config
 from app.bundles import importer, ledger, verify_on_use
 from app.verify import t2, t3
 from tests.bundles.helpers import seed_document, unit_vectors

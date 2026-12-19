@@ -1,18 +1,19 @@
-"""app/collections.py: a node has exactly the Codex collections whose files
+"""app/engines/collections.py: a node has exactly the Codex collections whose files
 are in `$CONFIG_DIR/collections/` — possibly none, and none when the
 directory is absent (the synthesized legacy default left on 2026-10-08,
 with the pre-Codex shape). A file that names no Codex is refused, never
 served, and said in `refusals()`.
 """
-from app import collections as collections_mod
-from app import config
+from app.engines import collections as collections_mod
+from app.store import config
 from tests.conftest import codex_collection
 
 
 def test_an_empty_collections_directory_means_zero_collections(isolated_config, data_dir, config_dir):
     """An empty directory and an absent one are the same node: no
     collections, never a default coming back."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
     d = collections_mod.collections_dir()
     (d / "gutenberg.toml").unlink()
     assert collections_mod.load_all() == []

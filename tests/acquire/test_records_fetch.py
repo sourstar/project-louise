@@ -7,7 +7,9 @@ likeliest moment for a Ctrl-C — ends the pass before any transfer, and the
 result's counts are all zero. Printed bare, "total=0" read as an origin
 with no files (review, 2026-09-13).
 """
-from app import collections as collections_mod, db, louise
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import louise
 from app.acquire import engine
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
                                RemoteFile, Transport)

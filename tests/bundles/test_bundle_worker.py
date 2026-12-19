@@ -4,7 +4,8 @@ peer's bundle from ever taking the ingestion pipeline down.
 import numpy as np
 import pytest
 
-from app import db, worker
+from app.store import db
+from app.node import worker
 from app.bundles import export as exp, importer, ledger
 from tests.bundles.helpers import seed_document
 
@@ -32,7 +33,7 @@ def inbox_bundle(con, collection, producer_key, monkeypatch):
     exp.export_bundle(con, collection, [UID], inbox / "b1", signing_key=producer_key)
 
     by_text = {r["text"]: np.asarray(r["vector"], dtype=np.float32) for r in rows}
-    from app import embeddings
+    from app.engines import embeddings
     monkeypatch.setattr(embeddings, "_embed_texts", lambda batch, **kw: [by_text[t] for t in batch])
     return inbox, rows
 
@@ -51,7 +52,7 @@ def test_import_satisfies_the_embed_stage_without_embedding(inbox_bundle, con,
                                                              collection, monkeypatch):
     """The point of the derived plane: a covered document reaches embed_done
     without this node computing a vector for it."""
-    from app import embeddings
+    from app.engines import embeddings
     def must_not_run(*_a, **_kw):
         raise AssertionError("upsert_book ran; the bundle should have satisfied this")
     worker._drain_bundle_inbox(con, collection)
@@ -81,7 +82,7 @@ def test_a_retryable_failure_stays_in_the_inbox(inbox_bundle, con, collection,
                                                  monkeypatch):
     """A transient failure must not consume the bundle: the embed endpoint
     being unreachable says nothing about whether the bundle is good."""
-    from app import embeddings
+    from app.engines import embeddings
     def down(_batch, **kwargs):
         raise ConnectionError("endpoint down")
     monkeypatch.setattr(embeddings, "_embed_texts", down)

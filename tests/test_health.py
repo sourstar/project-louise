@@ -16,7 +16,7 @@ import sqlite3
 
 import pytest
 
-from app import health
+from app.node import health
 
 
 class Collection:
@@ -66,7 +66,7 @@ def _judged_against_a_running_node(request, monkeypatch):
         monkeypatch.setattr(health, "_node_mode", lambda: "running")
     # and against no node profile: the host's own schedule must not hold a
     # stage in a test (a test that wants one sets cpu_limit.current itself)
-    from app import cpu_limit
+    from app.store import cpu_limit
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.NO_PROFILE)
 
 
@@ -372,7 +372,7 @@ def test_final_and_open_together_block_and_name_both(archived):
 
 
 def test_check_reads_the_nodes_mode_and_creates_nothing(isolated_config, con, monkeypatch):
-    from app import node_state
+    from app.store import node_state
     _docs(con, 4, rdf=0, fts=0)
     _scope(monkeypatch, "all")
     reports, _ = health.check([Collection()], connect=lambda collection: con)
@@ -408,7 +408,7 @@ def test_a_stopped_archive_is_blocked_and_never_called_served(archived):
 def test_an_unacknowledged_collection_is_withheld_not_running(con, monkeypatch):
     """Invariant 9: the worker indexes, embeds and imports nothing for a
     yellow or red collection without an acknowledgement, in any mode."""
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c: licensing.MISSING)
     monkeypatch.setattr(licensing, "license_class_for", lambda c: "yellow")
     _docs(con, 3, rdf=0, fts=0)
@@ -478,7 +478,8 @@ def test_a_real_boot_refusal_reaches_the_report_and_the_check_writes_nothing(
     wiring — spaces' own check, read-only — and proves the check changes
     nothing on the way (the report used to fill in the pinned width and log
     events)."""
-    from app import collections as collections_mod, db, spaces
+    from app.engines import collections as collections_mod, spaces
+    from app.store import db
     c = collections_mod.default_collection()
     spaces.validate_boot([c])                   # the worker's boot pins the Codex's space
     wrong = c.codex.space.dim + 1               # and then the table is another width
@@ -521,7 +522,7 @@ def test_every_command_a_status_line_names_exists():
     import re
     import shlex
     from pathlib import Path
-    from app import louise
+    from app.surfaces import louise
     text = Path(health.__file__).read_text(encoding="utf-8")
     text = re.sub(r'"\s*\n\s*f?"', "", text)          # adjacent f-string pieces, joined
     named = set(re.findall(r"`louise ([a-z][^`]*)`", text))
@@ -541,7 +542,7 @@ def test_a_stage_the_node_profile_pauses_says_so(con, monkeypatch):
     band, and only the worker's log said "profile quiet: paused until 13:30".
     The stage is HELD with that reason; embedding is not paused by a profile."""
     from datetime import datetime
-    from app import cpu_limit
+    from app.store import cpu_limit
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(
         0, "quiet", datetime.now().replace(hour=13, minute=30, second=0, microsecond=0)))
     _docs(con, 3, rdf=0, fts=0)

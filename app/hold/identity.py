@@ -3,7 +3,7 @@ twice (2026-11-21: EUR-Lex5, 37,695 units. A unit re-formed into a Formex
 package took its native id from its wrapper's OJ day, its old row had the
 tree's work day, and discovery never retired a row its unit no longer
 yields). Discovery now retires such a row when the new id appears
-(app/discovery.py, the plugin's `superseded_ids`); this pass repairs the
+(app/engines/discovery.py, the plugin's `superseded_ids`); this pass repairs the
 rows held before that.
 
 For every locator two live rows share, the plugin's `ref_of_unit` names the
@@ -33,7 +33,7 @@ def plan(con, plugin, log: Callable[[str], None] = print) -> tuple[dict[str, int
     counts = {"rows": 0, "shared_units": 0, "retire": 0, "unresolved": 0}
     retire: list[tuple[str, str]] = []
     by_path: dict[str, list[str]] = defaultdict(list)
-    from app import db
+    from app.store import db
     for row in con.execute("SELECT uid, path, error, in_scope FROM documents"):
         counts["rows"] += 1
         if row["path"] and not db.is_degraded(row):
@@ -56,12 +56,13 @@ def plan(con, plugin, log: Callable[[str], None] = print) -> tuple[dict[str, int
 
 
 def apply(con, collection, retire: list[tuple[str, str]], *, window: int = 500) -> int:
-    """Each one out of every index FIRST (app/unindexable.py's order: a stop
+    """Each one out of every index FIRST (app/engines/unindexable.py's order: a stop
     before the tombstones commit leaves a row the next run retires), then its
     validity row forgotten (its Work's chain recomputed), its marks reset and
     its error the reason, a window a transaction. Returns how many.
     DEGRADED, not errored (operator, 2026-11-29): `db.degrade`."""
-    from app import db, unindexable, validity
+    from app.store import db
+    from app.engines import unindexable, validity
     from .derived_check import _begin
     done = 0
     for i in range(0, len(retire), window):
@@ -78,7 +79,7 @@ def apply(con, collection, retire: list[tuple[str, str]], *, window: int = 500) 
 
 def retire_superseded(root, name: str, *, apply_it: bool = False, window: int = 500,
                       log: Callable[[str], None] = print) -> dict[str, Any]:
-    from app import db
+    from app.store import db
     from . import collection as col, records as rec
     root = Path(root)
     name, codex = col.resolve(root, name)

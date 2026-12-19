@@ -65,11 +65,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app import chunking
+from app.format import chunking
 from app.acquire import met as acquire_met
 from app.acquire import unit_images
 from app.rage import degraded
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.rage import scan
 from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)

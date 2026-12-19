@@ -26,7 +26,8 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import claim as claim_mod
 from app.acquire import engine, mirrors, transport_ftp, transport_torrent
 from app.acquire import transport_rsync as tr
@@ -401,7 +402,7 @@ def _events(collection):
 
 def test_a_pause_during_the_listing_stops_the_fetch_and_rearms_it(
         isolated_config, tmp_path, monkeypatch):
-    from app import worker
+    from app.node import worker
     fake = _ListsUntilStopped()
     monkeypatch.setitem(REGISTRY, Transport.RSYNC, fake)
     collection = _collection(tmp_path)
@@ -430,7 +431,7 @@ def test_a_pause_during_the_listing_stops_the_fetch_and_rearms_it(
 def test_shutdown_waits_for_a_listing_to_stop(isolated_config, tmp_path, monkeypatch):
     """SIGTERM used to abandon the fetch thread at exit — listing and all,
     its claim row left for the next boot to wait out."""
-    from app import worker
+    from app.node import worker
     fake = _ListsUntilStopped()
     monkeypatch.setitem(REGISTRY, Transport.RSYNC, fake)
     collection = _collection(tmp_path)

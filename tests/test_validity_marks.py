@@ -12,7 +12,9 @@ import pytest
 
 from tests.test_validity import V12_ID, _run, _table, versioned  # noqa: F401 — the fixture
 
-from app import db, embeddings, fts, validity, worker
+from app.store import db, fts
+from app.engines import embeddings, validity
+from app.node import worker
 
 
 def _the_roll_meanwhile(c, native_id: int):
@@ -91,7 +93,7 @@ def test_a_roll_during_the_batched_embed_keeps_its_reset(versioned, monkeypatch)
     `embed_marks.mark_embedded`: the same condition, per uid."""
     c, con, _ = versioned
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     c = replace(c, license_ack=licensing.make_ack(c))       # the producers' selection is gated (invariant 9)
     _run(con, c, "rdf", "fts")
     real = embeddings.upsert_book

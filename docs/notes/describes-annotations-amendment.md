@@ -192,7 +192,7 @@ has put it to them):
 - §9.5 claims: the `describes` type, its new keys, and its identity.
 - The worker's stage selection: an annotations collection with a space is
   cut and embedded; one without is skipped, as today.
-- `app/copy_state.py`: the origin-check case for it.
+- `app/hold/copy_state.py`: the origin-check case for it.
 - Ask-time ranking: the list, the merge and the one-hit display (05 §5.6).
 - The tests that assert "unsupported Codex version 13"
   (`tests/hold/test_codex.py`, `tests/hold/test_backend_engine.py`) move

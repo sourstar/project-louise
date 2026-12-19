@@ -46,8 +46,8 @@ def diff(held: dict, got: dict) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import louise
-    from app import node_create
+    from app.surfaces import louise
+    from app.node import node_create
     from app.ask import figures
     from app.hold import collection as col, seed
     from app.pack import records as pack_records

@@ -159,7 +159,7 @@ def test_queries_read_from_the_tsv(tmp_path):
 
 
 def test_a_search_that_withheld_a_leg_is_refused(monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     class C:
         name = "met"

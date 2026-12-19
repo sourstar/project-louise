@@ -12,7 +12,8 @@ import dataclasses
 
 import pytest
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from tests.test_rerank_per_collection import JINA, _col, _hits, _server, _stub_pipeline
 
 CAL = collections_mod.Calibration(a=1.0, b=0.0, rerank_model=JINA.model)

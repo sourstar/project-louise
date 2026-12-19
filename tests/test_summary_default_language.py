@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from app import language_plan, llm, platform_config, retrieval
+from app.ask import language_plan, retrieval
+from app.engines import llm
+from app.store import platform_config
 from app.ask import chat
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,7 +95,7 @@ def test_the_ask_page_offers_the_choice_and_sends_it():
 
 
 def test_the_answer_body_carries_it():
-    from app.api import ChatBody
+    from app.surfaces.api import ChatBody
     from app.ask.api import ChatBody as AskChatBody
     assert ChatBody(messages=[], default_lang="de").default_lang == "de"
     assert AskChatBody(question="q", default_lang="de").default_lang == "de"

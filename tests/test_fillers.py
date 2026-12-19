@@ -1,4 +1,4 @@
-"""The phrases that cover the wait (app/fillers.py; docs/notes/hands-free-voice.md
+"""The phrases that cover the wait (app/ask/fillers.py; docs/notes/hands-free-voice.md
 §7, Decision 5A, operator 2026-11-26: "when a query has been answered make
 one or two phrases for the next cycle … prepare the phrases in the main 5
 languages and per voice. Each time you regenerate the used ones"): the set
@@ -17,7 +17,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, derived, fillers, model_load, node_state, speech, users
+from app.surfaces import api
+from app.store import config, derived, node_state
+from app.ask import fillers, speech, users
+from app.engines import model_load
 from app.rage import dispatch
 
 RECORDED = "localai://voice-profiles/aaaa1111"
@@ -89,10 +92,10 @@ class Node:
         monkeypatch.setattr(speech, "_READINGS", speech.Readings())    # no other test's reading
         monkeypatch.setattr(model_load, "backend_of", lambda url, model, max_age_s=None: node.engine[0])
         monkeypatch.setattr(model_load, "CONFIG_TTL_S", 0.0)
-        # the kept clips of app/speech.py are never asked, never written (`keep=False`)
+        # the kept clips of app/ask/speech.py are never asked, never written (`keep=False`)
         monkeypatch.setattr(speech, "_clip_get", lambda key: node.kept.append("get"))
         monkeypatch.setattr(speech, "_clip_put", lambda key, data, ctype: node.kept.append("put"))
-        from app import model_pins
+        from app.engines import model_pins
         monkeypatch.setattr(model_pins, "node_event", lambda level, text: node.lines.append((level, text)))
         # THE PINS ARE FAKED, as tests/test_speech.py's: speech arms a release IDLE_S after each synthesis, and
         # a real `model_pins.release` firing after this test's teardown resolves the REAL root (2026-11-26:
@@ -131,7 +134,7 @@ def _clip_jsons(tmp_path: Path) -> list[Path]:
 # ---- the set ---------------------------------------------------------------------------------
 
 def test_the_set_holds_the_five_main_languages_in_two_kinds_and_claims_nothing():
-    from app import web
+    from app.surfaces import web
     assert fillers.LANGUAGES == tuple(code for code, *_ in web.RESULT_LANGUAGES[:5]), \
         "the five main languages: the first five of the result languages"
     got = fillers.load()
@@ -390,7 +393,7 @@ def test_nothing_is_synthesized_while_any_search_runs_and_a_search_takes_no_clai
     """/api/search, /v1/chat/completions, LocalAGI's and the MCP's searches
     hold no question: `query_service.run_search` counts them
     (`dispatch.searching`) and nothing else — no claim, no level."""
-    from app import retrieval
+    from app.ask import retrieval
     monkeypatch.setattr(fillers, "QUIET_S", 0.2)
     monkeypatch.setattr(api.db, "log_query", lambda *a, **k: None)
     seen: dict = {}

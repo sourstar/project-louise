@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 
 
 def _out(capsys) -> dict:
@@ -21,7 +21,7 @@ def _out(capsys) -> dict:
 def test_no_new_command_reaches_into_app_cli():
     import ast
     import inspect
-    for mod in (louise, __import__("app.effective_config", fromlist=["x"]),
+    for mod in (louise, __import__("app.hold.effective_config", fromlist=["x"]),
                 __import__("app.hold.chain", fromlist=["x"])):
         for node in ast.walk(ast.parse(inspect.getsource(mod))):
             if isinstance(node, ast.ImportFrom):
@@ -41,7 +41,7 @@ def test_the_old_tree_is_gone():
 # ---- node health ------------------------------------------------------------
 
 def test_node_health_is_a_check_exit_1_when_blocked(isolated_config, monkeypatch, capsys):
-    from app import health
+    from app.node import health
     seen = {}
 
     def check(cols, *, errors=False):
@@ -130,7 +130,7 @@ def _uids(root, snapshot):
 
 def test_records_show_prints_the_record_its_layer_and_its_chunks(built, capsys):
     from app.hold import collection as col
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     root, s1 = built
     uid = _uids(root, s1)[0]
     assert louise.main(["hold", "records", "show", "gutenberg", uid, "--root", str(root)]) == 0
@@ -216,7 +216,7 @@ def test_snapshot_delta_refuses_a_gap_or_a_broken_link(built, capsys):
 # ---- hold index ---------------------------------------------------------------
 
 def test_index_show_and_build_over_the_vector_table(isolated_config, monkeypatch, capsys):
-    from app import vector_index
+    from app.store import vector_index
     root = str(Path(isolated_config.DATA_DIR) / "collections")
     assert louise.main(["hold", "index", "show", "gutenberg", "--root", root]) == 0
     assert _out(capsys) == {"collection": "gutenberg", "vector_table": False}
@@ -274,7 +274,7 @@ def test_vectors_import_retry_puts_rejected_shards_back(isolated_config, monkeyp
 
 
 def test_vectors_import_retry_over_a_real_ledger(isolated_config, capsys):
-    from app import db
+    from app.store import db
     from app.hold import collection as col, records as rec
     root = Path(isolated_config.DATA_DIR) / "collections"
     name, codex = col.resolve(root, "gutenberg")
@@ -295,7 +295,8 @@ def test_vectors_import_retry_over_a_real_ledger(isolated_config, capsys):
 # ---- hold config ------------------------------------------------------------
 
 def test_config_show_labels_each_value_with_its_tier(isolated_config, capsys):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     assert louise.main(["hold", "config", "show", "gutenberg"]) == 0
     got = _out(capsys)
     c = collections_mod.by_name("gutenberg")
@@ -325,7 +326,8 @@ def test_config_show_labels_each_value_with_its_tier(isolated_config, capsys):
 
 
 def test_config_apply_gives_the_file_back_its_value(isolated_config, config_dir, capsys):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     c = collections_mod.by_name("gutenberg")
     con = db.connect(c)
     db.set_scope(con, {**db.get_scope(con), "embed_mode": "off"})

@@ -47,7 +47,7 @@ def test_names_are_identifiers_never_data():
 
 
 #: the ingestion passes: what reads the manifest per ref
-PASSES = [ROOT / "app" / "discovery.py", ROOT / "app" / "rage" / "scan.py",
+PASSES = [ROOT / "app" / "engines" / "discovery.py", ROOT / "app" / "rage" / "scan.py",
           *sorted((ROOT / "app" / "plugins").rglob("source.py"))]
 
 

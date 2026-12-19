@@ -6,7 +6,7 @@ for a consistent speed benchmarking"; docs/notes/wiki-gutenberg-amendments.md,
 
 THE BOOKS: five per main language — the languages of the summary-model
 table (2026-11-30, `LANGS`) — selected by the book rule
-(app/gutenberg_data.py `select`, its wave the pilot's languages) and picked
+(app/ask/gutenberg_data.py `select`, its wave the pilot's languages) and picked
 by a fixed seed (`pick`: the five lowest sha256(seed + uid)), so another run
 picks the same books. Taken ROUND-ROBIN: the first book of every language,
 then the second…, so a night cut short still covers every language.
@@ -395,7 +395,7 @@ def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
 def section_chunks(codex, record: dict) -> list[list[str]]:
     """Each section's chunk texts, as the collection's chunker cuts it alone
     (the book chunker restarts at every section)."""
-    from app import layers
+    from app.format import layers
     row = {"uid": record["uid"], "native_id": record["native_id"]}
     return [[c["text"] for c in layers.chunks_for_document(codex, row, [(str(h or ""), str(t or ""))],
                                                             title=record.get("title"))]
@@ -468,7 +468,7 @@ def read_with_notes(codex, record: dict, cut: list[tuple[str, str]]):
     sections' (as `chunk_roles` checks); the extraction reads no heading, so
     a note a heading calls stays where the book put it. `found`'s pieces are
     then headings and chunks: `notes_read` is given each chunk's own piece."""
-    from app import layers
+    from app.format import layers
     sections = [tuple(x) for x in record.get("sections") or []]
     row = {"uid": record["uid"], "native_id": record["native_id"]}
     texts = [t for _, t in cut]
@@ -497,7 +497,7 @@ def notes_read(found, i: int, text: str, passage: str) -> dict:
     markers and the hash of the text read."""
     if passage == text:
         return {}
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     return {"notes_inlined": sum(1 for m in found.markers if m.piece == i),
             "read_hash": chunk_text_hash(passage).hex(), "read_chars": len(passage)}
 
@@ -610,7 +610,7 @@ class ChunkResult:
 
 def parse_json(text: str) -> dict:
     """The answer's JSON object (llm's own readers: thinking stripped, the last object kept)."""
-    from app import llm
+    from app.engines import llm
     got = llm._last_json_object(llm.strip_think(text or ""))
     return got if isinstance(got, dict) else {}
 
@@ -739,7 +739,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         _class_item(items, "abdication", EVENT_KINDS["abdication"])     # the end cause "renounced" may take
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
-    from app import retrieval
+    from app.ask import retrieval
 
     def one(iid: str) -> tuple[str, list[dict], str | None]:
         it = items[iid]
@@ -1157,7 +1157,7 @@ def _quote_literals(text: str, r: ChunkResult, items: dict[str, dict], *, ask) -
                 st["from_statement"] = index[st["from_statement"]]
 
 
-#: A SENTENCE ENDS where the legal chunker's version 4 ends one (app/chunking_legal.py
+#: A SENTENCE ENDS where the legal chunker's version 4 ends one (app/format/chunking_legal.py
 #: `_sentences_v4`, the 24 EU languages): white space after a full stop, a
 #: semicolon or a colon, before a capital, a digit or an opening quote or bracket,
 #: and never after an abbreviation (`after_abbreviation_v4`), with "?" and "!"
@@ -1166,7 +1166,7 @@ def _quote_literals(text: str, r: ChunkResult, items: dict[str, dict], *, ask) -
 #: / vita di San Carlo» was cut in two, Bascapè's sentence the fragment «Il
 #: Bascapè, nella»
 def _sentence_end():
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     return re.compile("(?<=[.;:!?])\\s+(?=[" + cl.CAPITALS_V4 + "0-9«\"„(])")
 
 
@@ -1177,7 +1177,7 @@ _SENTENCE_END = None
 def sentence_bounds(text: str) -> tuple[tuple[int, int], ...]:
     """Every sentence of `text`, as (start, end) offsets, in order."""
     global _SENTENCE_END
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     if _SENTENCE_END is None:
         _SENTENCE_END = _sentence_end()
     out: list[tuple[int, int]] = []
@@ -1960,7 +1960,7 @@ def author_of_model(model: str) -> tuple[dict | None, str | None]:
     `load_in_force`, the step-sisters' own route: the served name never names
     the weights) and its label, the weights file its model file loads. A run
     whose author is not named has counts and NO index."""
-    from app import config
+    from app.store import config
     from app.hold import step_create
     try:
         run = step_create.load_in_force(config.CHAT_URL, model, config.VEGA_URL)
@@ -1971,7 +1971,8 @@ def author_of_model(model: str) -> tuple[dict | None, str | None]:
 
 
 def _chat(model: str) -> Callable[[list[dict]], Call]:
-    from app import config, httpc, model_use
+    from app.store import config
+    from app.engines import httpc, model_use
     url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
 
     def ask(messages: list[dict]) -> Call:
@@ -1982,7 +1983,7 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
             # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
             raise ChatRefused(r.status_code, (r.text or "")[:2000])
         got = r.json()
-        # A REAL USE (app/model_use.py): the card's eviction reads it, and in
+        # A REAL USE (app/engines/model_use.py): the card's eviction reads it, and in
         # embed mode a model unused for 30 min goes first (2026-12-02) — the
         # pilot's 35B, used all night, read 34.5 h idle (München)
         model_use.touch(config.CHAT_URL, model)
@@ -1996,7 +1997,8 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
 def _load(model: str) -> float:
     """The model loaded through Louise's own room (model_load.ensure_loaded,
     #1094), timed; 0 where it was loaded already."""
-    from app import config, httpc, model_load
+    from app.store import config
+    from app.engines import httpc, model_load
     url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
 
     def warm(bound_s: float):
@@ -2013,7 +2015,7 @@ def qid_of(hit: dict) -> str | None:
     "42", a property is offset), never a "Q" read off the text — the 09:00Z
     run of 2026-12-01 found none that way and linked nothing. A property's
     record is not an item: None."""
-    from app import retrieval
+    from app.ask import retrieval
     from app.plugins.wikidata import ids
     try:
         uid = retrieval.record_of(hit)
@@ -2098,8 +2100,9 @@ def _search() -> Callable[..., list[dict]]:
     province and no Q628 — the description's role, not the name, was
     searched. Never Ask's whole search (the 06:09Z run on one core). One
     manifest connection per thread: SQLite's are thread-affine."""
-    from app import collections as collections_mod
-    from app import db, fts, retrieval
+    from app.engines import collections as collections_mod
+    from app.store import db, fts
+    from app.ask import retrieval
     coll = collections_mod.by_name("wikidata")
     if coll is None:
         raise SystemExit("no collection named wikidata on this node: nothing to link to")
@@ -2245,7 +2248,8 @@ class PropertyVectors:
     @classmethod
     def load(cls, collection, checker):
         import numpy as np
-        from app import embeddings, vector_parts
+        from app.engines import embeddings
+        from app.store import vector_parts
         from app.plugins.wikidata.ids import PROPERTY_BASE
         parts = vector_parts.views(collection) if vector_parts.is_split(collection) else [collection]
         vecs, bids = [], []
@@ -2259,7 +2263,7 @@ class PropertyVectors:
             vecs += [np.asarray(x, dtype=np.float32) for x in t.column("vector").to_pylist()]
         if not vecs:
             raise SystemExit(f"{collection.name}: no property vectors (book_id >= {PROPERTY_BASE}): B cannot search")
-        from app import db, fts
+        from app.store import db, fts
         # BY NAME over EVERY property record the collection holds, embedded or
         # not (München, 2026-12-01: P20 and P570 are held, in the names index,
         # and not yet embedded — 2,832 of 15,002 property documents)
@@ -2273,11 +2277,12 @@ class PropertyVectors:
 
     def __call__(self, phrase: str) -> list[dict]:
         import numpy as np
-        from app import collections as collections_mod, copy_state, embeddings, run_check
+        from app.engines import collections as collections_mod, embeddings, run_check
+        from app.hold import copy_state
         from app.plugins.wikidata import ids
         why = copy_state.vector_leg_withheld(self._c)
         if why is not None:
-            from app import retrieval
+            from app.ask import retrieval
             raise retrieval.CandidatesUnavailable(f"{self._c.name}: the vector leg is withheld: {why}")
         recipe = collections_mod.recipe_for(self._c)
         seen: set = set()
@@ -2346,7 +2351,7 @@ def _readback(name: str) -> Callable[[list[str]], list[list[float]]]:
     """5c: texts embedded by the read collection's own encoder (its query
     side, the same for a statement and its sentence), the answering run
     checked as a search's is (03 §3.3)."""
-    from app import collections as collections_mod, embeddings, run_check
+    from app.engines import collections as collections_mod, embeddings, run_check
     coll = collections_mod.by_name(name)
     if coll is None:
         raise SystemExit(f"no collection named {name} on this node")
@@ -2365,7 +2370,8 @@ def _readback(name: str) -> Callable[[list[str]], list[list[float]]]:
 
 def state() -> dict:
     """The node as the run starts: its run mode and the models on the card."""
-    from app import config, model_load, node_state
+    from app.store import config, node_state
+    from app.engines import model_load
     out: dict[str, Any] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     try:
         out["worker_state"] = node_state.worker_state()
@@ -2385,7 +2391,7 @@ def books(root: Path, name: str, seed: str = SEED,
     `seed` another pick (`--seed`), `exclude` books never picked (`--exclude`):
     the blind test reads books no fix was tuned on (the operator, 2026-12-07)."""
     gone = set(exclude)
-    from app import gutenberg_data
+    from app.ask import gutenberg_data
     from app.hold import collection as col
     from app.pack import records as pack_records
     from app.share import seeder
@@ -2413,7 +2419,7 @@ CHUNKS_SUFFIX = ".chunks.jsonl"
 
 def _same_chunk(c: dict | None, at: tuple[str, str]) -> bool:
     """A saved chunk is the cut's own: the same id and text hash."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     return bool(c) and c.get("chunk_id") == at[0] and c.get("text_hash") == chunk_text_hash(at[1]).hex()
 
 
@@ -2450,7 +2456,7 @@ def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, 
     here takes that run's previous chunk's items, when its id and text hash
     are the cut's own, so a chunk read alone reads as it did in that run.
     Returns (the chunks, how many were resumed)."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     done: dict[int, dict] = {}
     if saved.is_file():
         for line in saved.read_text(encoding="utf-8").splitlines():
@@ -2524,7 +2530,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     exclude = tuple(exclude)
     TAIL_IN_SYSTEM = tail_in_system
     wanted = sorted({int(i) for i in chunks}) if chunks is not None else None
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
     from app.pack import records as pack_records
@@ -2532,7 +2538,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     start = state()
     say(f"node: {start}")
     codex = col.read(root, name)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     corpus = Path(collections_mod.by_name(name).corpus_dir)      # the books' EPUBs, for their marks
     chosen = books(root, name, seed=seed, exclude=exclude)
     if only:
@@ -2543,7 +2549,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             raise SystemExit(f"none of {sorted(keep)} is among the picked books")
     search, prop_ok = _search(), _prop_ok()
     probe(search)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     checker = _checker(root)
     find_props = (PropertyVectors.load(collections_mod.by_name(WIKIDATA), checker) if method == "b" else None)
     if find_props is not None and not find_props("place of birth"):
@@ -3007,7 +3013,7 @@ def objects_again(out: Path, root: Path, name: str, *, ask_for: Callable[[str], 
     OUT/objects-again.json — each book's counts, the calls with their
     answers, and the section report.md would show; the books stay as they
     were."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
     from app.pack import records as pack_records
@@ -3409,7 +3415,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
-    from app.node_create import _default_root
+    from app.node.node_create import _default_root
     root = a.root or _default_root()
     if a.rescore is not None:
         doc = rescore(a.rescore, _checker(root))

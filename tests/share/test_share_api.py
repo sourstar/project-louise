@@ -10,7 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 from nacl import signing
 
-from app import api, collections as collections_mod, identity
+from app.surfaces import api
+from app.engines import collections as collections_mod
+from app.store import identity
 from app.bundles import keys as node_keys
 from app.hold import envelope as env
 from app.share import gossip, messages, peers
@@ -249,7 +251,7 @@ def test_a_digest_announces_only_what_can_be_taken(node, monkeypatch):  # noqa: 
     # red, and its terms not acknowledged here: the seeder withholds it, so
     # it is not announced either (04 §4.4; 2026-12-11)
     assert codex.collection_id not in ids(), "shared, terms not acknowledged"
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: licensing.ACKNOWLEDGED)
     assert ids() == [codex.collection_id], "shared, with a snapshot"
     monkeypatch.setattr(seeder, "current_snapshot", lambda tree: None)

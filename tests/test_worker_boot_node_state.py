@@ -10,7 +10,8 @@ to the old place is moved at boot and obeyed, and a change written where
 import threading
 import time
 
-from app import config, db, node_state, worker
+from app.store import config, db, node_state
+from app.node import worker
 
 
 def _wait(predicate, timeout: float = 15.0) -> bool:
@@ -139,7 +140,7 @@ def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_fol
     and has no manifest; `ghost`'s folder is not there."""
     from pathlib import Path
 
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import lock as lock_mod
     from tests.conftest import codex_collection
     monkeypatch.setattr(config, "WORKER_PIPELINE_THREADS", 0)
@@ -244,7 +245,7 @@ def test_every_mode_write_is_recorded_with_who_made_it(isolated_config):
 
 
 def test_node_show_lists_the_last_mode_writes(isolated_config):
-    from app import node_show
+    from app.node import node_show
     node_state.set_worker_state("seed-only", by="louise node pause --seed-only")
     got = node_show.overrides()["mode_writes"]
     assert got[-1]["state"] == "seed-only" and got[-1]["by"] == "louise node pause --seed-only"
@@ -253,7 +254,7 @@ def test_node_show_lists_the_last_mode_writes(isolated_config):
 def test_every_collection_pause_is_recorded_with_who_made_it(isolated_config):
     """2026-10-31: normattiva was found paused, and neither the operator nor
     the node session had paused it; nothing recorded who had."""
-    from app import node_show
+    from app.node import node_show
     node_state.set_paused("normattiva", True, by="louise node pause normattiva (from bash probe.sh)")
     node_state.set_paused("pubmed", True)
     node_state.set_paused("pubmed", False, by="louise node resume pubmed")

@@ -96,7 +96,7 @@ def test_a_louvre_pictures_preview_and_downloads_carry_each_credit_and_the_mets_
 # ---- read from the notice indexed, else the record, else the bare line -------
 
 def _manifest(tmp_path: Path, rows: dict[str, str]) -> Path:
-    from app import db
+    from app.store import db
     path = tmp_path / "manifest.sqlite"
     con = sqlite3.connect(path)
     con.executescript(db.SCHEMA)
@@ -117,7 +117,7 @@ def _ro(path: Path):
 
 
 def test_the_notice_indexed_wins_then_the_record_then_the_bare_line(tmp_path, monkeypatch):
-    from app import db
+    from app.store import db
     obj = _obj()
     obj["modified "] = "2026-12-01"
     unit = tmp_path / "objects" / "object.json"
@@ -138,7 +138,7 @@ def test_the_notice_indexed_wins_then_the_record_then_the_bare_line(tmp_path, mo
 
 
 def test_a_manifest_that_cannot_be_read_falls_back_to_the_records(monkeypatch):
-    from app import db
+    from app.store import db
 
     def boom(collection):
         raise sqlite3.OperationalError("unable to open database file")
@@ -148,7 +148,7 @@ def test_a_manifest_that_cannot_be_read_falls_back_to_the_records(monkeypatch):
 
 
 def test_the_manifest_read_is_one_primary_key_probe_per_uid():
-    from app import db
+    from app.store import db
     con = sqlite3.connect(":memory:")
     con.executescript(db.SCHEMA)
     plan = " ".join(str(r[-1]) for r in con.execute(
@@ -160,8 +160,8 @@ def test_the_manifest_read_is_one_primary_key_probe_per_uid():
 # ---- wired on the page's hits and the API's lists ----------------------------
 
 def _wire(monkeypatch, tmp_path, *, held: bool = True):
-    from app import collections as collections_mod
-    from app import db
+    from app.engines import collections as collections_mod
+    from app.store import db
     from app.hold import collection as col
     yellow = SimpleNamespace(cls="yellow")
     lv_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=yellow, step_of=None, plugin="louvre")
@@ -221,7 +221,7 @@ def test_the_api_lists_carry_the_same_attribution(monkeypatch, tmp_path):
 # ---- shown on the page and the reader ----------------------------------------
 
 def test_the_ask_page_shows_the_attribution_and_each_pictures_credit():
-    from app import web
+    from app.surfaces import web
     rec = _record()
     credit = _obj()["image"][0]["copyright"]
     louvre = {"chunk_id": f"{UID}:0:1", "book_id": 1, "uid": UID, "title": "Mona Lisa", "lang": "fr",
@@ -239,11 +239,11 @@ def test_the_ask_page_shows_the_attribution_and_each_pictures_credit():
 
 
 def test_the_reader_shows_the_attribution(monkeypatch):
-    from app import web
+    from app.surfaces import web
     doc = {"header": {"uid": UID, "title": "Mona Lisa", "lang": "fr", "reference": "", "origin_url": None},
            "chunks": []}
     monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: _record())
-    from app import db
+    from app.store import db
     monkeypatch.setattr(db, "read_only_connect", lambda c: None)
     c = SimpleNamespace(name="louvre", plugin="louvre", codex=SimpleNamespace())
     web._reader_attribution(c, doc)
@@ -262,8 +262,8 @@ def test_the_reader_shows_the_attribution(monkeypatch):
 def test_the_answers_pdf_shows_each_louvre_references_attribution(monkeypatch, tmp_path):
     from datetime import datetime, timezone
 
-    from app import ask_pdf
-    from app import collections as collections_mod
+    from app.ask import ask_pdf
+    from app.engines import collections as collections_mod
     _wire(monkeypatch, tmp_path)
     monkeypatch.setattr(collections_mod, "hidden_here", lambda c: False)
     doc = ask_pdf.AskPdf(question="La Joconde ?", answer="See [1].", references=[
@@ -295,7 +295,7 @@ def test_a_link_that_is_not_http_is_never_carried(monkeypatch, tmp_path):
     ok = _record()
     assert pc.attribution(SRC, ok)["link"] == "https://collections.louvre.fr/ark:/53355/cl010062370"
     # nothing to render: the line keeps its provider, date and licence, no href
-    from app import web
+    from app.surfaces import web
     rec = _record()
     rec["extra"]["url"] = "javascript:alert(1)"
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(result={"hits": [

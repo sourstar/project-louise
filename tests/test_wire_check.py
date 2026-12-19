@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from app import config
+from app.store import config
 from tools.measure import wire_check as wc
 
 TEMPLATE = ("{{ bos_token }}{% for m in messages %}<|{{ m.role }}|>{{ m.content }}\n{% endfor %}"

@@ -9,7 +9,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, cpu_limit, db, discovery, parallel, worker
+from app.engines import collections as collections_mod, discovery, parallel
+from app.store import cpu_limit, db
+from app.node import worker
 from tests.legi_fixtures import REAL, article, member, tarball
 from tools.measure import legal_chunker_drift as drift
 
@@ -30,7 +32,7 @@ def held_at_v3(monkeypatch):
     2026-11-23, so these fixtures' collections (which declare no layer and
     take the plugin's) are held at 3 here — the same dict the plugins'
     `default_layers` hold."""
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     monkeypatch.setitem(cl.SHARED_LAYER["chunker"], "version", 3)
     monkeypatch.setattr(cl, "CHUNK_VERSION", 3)
 

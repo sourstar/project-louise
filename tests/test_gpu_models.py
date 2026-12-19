@@ -1,10 +1,10 @@
-"""The System page's GPU panel by model (app/gpu_models.py): every model
+"""The System page's GPU panel by model (app/engines/gpu_models.py): every model
 loaded in LocalAI with its VRAM, marked Louise's or the operator's, and what
 the card holds outside them (operator, 2026-10-12: "either it can list all
 the louise/others usage or it is pointless")."""
 from types import SimpleNamespace as NS
 
-from app import gpu_models as gm
+from app.engines import gpu_models as gm
 
 GIB = 1 << 30
 
@@ -80,7 +80,8 @@ def test_the_card_its_readings_and_the_governor_come_before_its_models():
     come first, the list of the models it holds after them."""
     from dataclasses import replace
 
-    from app import gpu, web
+    from app.engines import gpu
+    from app.surfaces import web
     p = gm.panel(COLLECTIONS, get_json=lambda url: SYSTEM)
     dev = gpu.GpuDevice(card="card0", pdev="0000:03:00.0", driver="xe", vendor_id="8086",
                         device_id="e223", vendor="Intel", name="Arc Pro B70",
@@ -101,13 +102,13 @@ def test_the_card_its_readings_and_the_governor_come_before_its_models():
 
 
 def _card(pdev, total, procs=()):
-    from app import gpu
+    from app.engines import gpu
     return gpu.GpuDevice(card="c", pdev=pdev, driver="xe", vendor_id="8086", device_id="0",
                          vendor=None, name=pdev, vram_total=total, vram_used=0, processes=procs)
 
 
 def _proc(ns_pid):
-    from app import gpu
+    from app.engines import gpu
     return gpu.GpuProcess(9000 + ns_pid, "m", "llama-server", "c", GIB, 0, ns_pid=ns_pid)
 
 
@@ -151,7 +152,7 @@ def test_a_model_the_probe_cannot_place_is_never_put_on_a_card_by_guess():
 
 
 def test_a_backend_on_two_cards_is_the_card_where_it_holds_the_most():
-    from app import gpu
+    from app.engines import gpu
     system = {"loaded_models": [{"id": "stt-igpu", "backend": "vulkan-parakeet-cpp", "size_vram": GIB,
                                  "process": {"pid": 77}}]}
     models = gm.panel(COLLECTIONS, get_json=lambda url: system)
@@ -166,7 +167,7 @@ def test_a_model_whose_pid_is_its_wrappers_is_placed_by_its_child():
     /system gives the wrapper's pid (run.sh, python vega_wrapper.py) and the
     card is held by its child, the backend (nemotron 4729 in /system, 4732 on
     the B70)."""
-    from app import gpu
+    from app.engines import gpu
     system = {"loaded_models": [{"id": "vega-nemotron-3-embed-1b", "backend": "vega-louise-llama-cpp",
                                  "size_vram": 2 * GIB, "process": {"pid": 4729}},
                                 {"id": "stt-igpu", "backend": "vulkan-parakeet-cpp", "size_vram": GIB,
@@ -186,7 +187,7 @@ def test_a_model_whose_pid_is_its_wrappers_is_placed_by_its_child():
 # "pushed off the card: ld.so": a LocalAI backend's command line names no model) ----
 
 def test_a_process_is_named_by_the_model_whose_backend_pid_it_is():
-    from app import gpu
+    from app.engines import gpu
     rows = [gm.ModelRow("vega-qwen3", "b", GIB, (), pid=42), gm.ModelRow("vega-medcpt", "b", GIB, (), pid=7)]
     own = gpu.GpuProcess(9, "llama-cpp-fallback", "llama-cpp-fallback", "localai", 1, 1, ns_pid=42)
     assert gm.process_name(own, rows) == "vega-qwen3"
@@ -196,7 +197,7 @@ def test_a_process_is_named_by_the_model_whose_backend_pid_it_is():
 
 
 def test_a_process_no_model_names_says_its_program_and_container():
-    from app import gpu
+    from app.engines import gpu
     p = gpu.GpuProcess(9, "llama-cpp-fallback", "llama-cpp-fallback", "localai", 1, 1, ns_pid=5)
     assert gm.process_name(p, []) == "llama-cpp-fallback in localai"
     assert gm.process_name(gpu.GpuProcess(9, "ollama", "ollama", "host", 1, 1), None) == "ollama"
@@ -207,7 +208,8 @@ def test_a_process_no_model_names_says_its_program_and_container():
 def test_a_paged_model_shows_what_is_paged_and_a_parked_one_is_never_the_cpus():
     """Operator, 2026-12-03: "Models loaded: show also the paged ones; move
     the loaded models list before the Paging RAM section"."""
-    from app import gpu, web
+    from app.engines import gpu
+    from app.surfaces import web
     system = {"loaded_models": [
         {"id": "vega-qwen3", "backend": "b", "size_vram": 3 * GIB, "process": {"pid": 41}},
         {"id": "vega-bge-m3", "backend": "b", "size_vram": 0, "process": {"pid": 52}, "state": "parked",

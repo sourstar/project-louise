@@ -195,7 +195,7 @@ def test_vitality_is_any_one_key_s_signed_work_in_the_trailing_period():
 
 
 def test_hold_vectors_show_prints_the_map(node, capsys):  # noqa: F811
-    from app import louise
+    from app.surfaces import louise
     codex, name, d, snap = a_shard(node)
     con = cov.manifest(node, name)       # red, unacknowledged: show reads all the same
     sid = cov.shard_id(codex, "year=2023/00001")

@@ -11,7 +11,8 @@ in it), has room for a thought, reads the LAST JSON object of the reply,
 has its own timeout, and remembers each answer."""
 import pytest
 
-from app import collections as collections_mod, language_plan, llm
+from app.engines import collections as collections_mod, llm
+from app.ask import language_plan
 
 
 class ThinkingChat:

@@ -166,8 +166,10 @@ def test_a_request_to_the_cpu_twin_is_bounded_by_the_spaces_window():
 def test_the_reference_asks_one_text_a_request_under_that_bound(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
-    from app import config, encoder_use, louise, run_check
+    from app.engines import collections as collections_mod
+    from app.store import config
+    from app.engines import encoder_use, run_check
+    from app.surfaces import louise
     from app.hold import collection as col
     from app.hold import embedder as emb
     from app.hold import fingerprint
@@ -326,8 +328,9 @@ def test_a_role_this_run_already_kept_is_not_made_again(monkeypatch, tmp_path):
     (invariant 12): the kept role is skipped; `--again` makes it again."""
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
-    from app import encoder_use, louise, run_check
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use, run_check
+    from app.surfaces import louise
     from app.hold import collection as col
     from app.hold import cpu_reference as cpu_ref
     from app.hold import embedder as emb
@@ -386,8 +389,9 @@ def _pass(monkeypatch, tmp_path, n, ask):
     `ask(texts)` answers or raises. Returns a function that runs the command."""
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
-    from app import encoder_use, louise, run_check
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use, run_check
+    from app.surfaces import louise
     from app.hold import collection as col
     from app.hold import embedder as emb
     from app.hold import fingerprint
@@ -443,7 +447,7 @@ def _vec(text):
 
 
 def test_a_pass_stopped_by_an_expired_receipt_resumes_where_it_stopped(monkeypatch, tmp_path):
-    from app import embeddings
+    from app.engines import embeddings
     asked: list[str] = []
     fail_at = {"t21"}
 
@@ -668,8 +672,9 @@ def _command(monkeypatch, tmp_path, codex, name, *, twin_weights="w"):
     """`hold embedder cpu-reference <name>` with every twin request recorded."""
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
-    from app import encoder_use, louise, run_check
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use, run_check
+    from app.surfaces import louise
     from app.hold import collection as col
     from app.hold import fingerprint
     recipe = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega",
@@ -749,7 +754,7 @@ def test_check_says_which_roles_would_find_their_reference_and_makes_nothing(mon
     check reads what the gate would resolve, asks no twin, writes nothing."""
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     run, asked = _command(monkeypatch, tmp_path, _space(), "gutenberg")
     check = lambda: louise.cmd_embedder_cpu_reference(SimpleNamespace(  # noqa: E731
         root=tmp_path, collection="gutenberg", model=None, query_model=None, again=False, check=True))
@@ -773,7 +778,7 @@ def test_check_passes_over_a_collection_that_embeds_nothing(monkeypatch, tmp_pat
     space. It embeds nothing, so there is nothing to find: said, not missing."""
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     from app.hold import collection as col
     monkeypatch.setattr(col, "list_named", lambda root: [("gutenberg-book-editions", SimpleNamespace(space=None))])
     assert louise.cmd_embedder_cpu_reference(SimpleNamespace(
@@ -795,8 +800,9 @@ def _compare_cli(monkeypatch, tmp_path, *, codex, answer, kept=None):
     document role's three rows), the twin answering `answer(text)`."""
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
-    from app import encoder_use, louise, run_check
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use, run_check
+    from app.surfaces import louise
     from app.hold import collection as col
     from app.hold import embedder as emb
     from app.hold import fingerprint
@@ -844,7 +850,7 @@ KEPT = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.6, 0.8, 0.0, 0.0]]
 
 
 def test_compare_finds_the_kept_bytes_and_writes_nothing(monkeypatch, tmp_path, capsys):
-    from app import config
+    from app.store import config
     rows = {str(i): v for i, v in enumerate(KEPT)}
     rage.put(_space(), "document", run_id="sha256:" + "a" * 64,
              run={"driver": "cpu", "engine": {"name": "old"}, "weights": "w"}, vectors=KEPT)
@@ -910,7 +916,7 @@ def test_compare_holds_a_truncated_space_to_the_kept_width(monkeypatch, tmp_path
 def test_compare_refuses_again_and_check(capsys):
     from types import SimpleNamespace
 
-    from app import louise
+    from app.surfaces import louise
     for flag in ("again", "check"):
         a = SimpleNamespace(root=None, collection="gutenberg", model=None, query_model=None,
                             again=flag == "again", check=flag == "check", compare=True)

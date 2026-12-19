@@ -124,7 +124,7 @@ def _cg_stat(d: str) -> dict[str, int]:
 
 def measure(argv: list[str], *, every: float = 0.1, pss_every: float = 1.0, env: dict | None = None,
             cgroup: str | None = "auto") -> dict:
-    from app.scheduled_checks import session_rss
+    from app.node.scheduled_checks import session_rss
     cg = cgroup_dir() if cgroup == "auto" else cgroup
     t0 = time.monotonic()
     child = subprocess.Popen(argv, start_new_session=True, env=env)

@@ -13,7 +13,11 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from app import chunking, collections as collections_mod, db, discovery, fts, plugin_io, retrieval, validity, worker
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery, plugin_io, validity
+from app.store import db, fts
+from app.ask import retrieval
+from app.node import worker
 from app.pack import slicing
 from app.plugins import eli
 from app.plugins.base import DiscoverState, DocRef, Mutability
@@ -129,7 +133,7 @@ def test_each_kind_its_title_keys_and_sections(corpus):
                                ("Chapitre III : Imitation de billets de banque et de monnaies. (abrogé)", ""),
                                ("Chapitre IV : Dispositions communes.", "")]
     assert struct.keys == [f"legi:{CMMI}"]
-    from app import chunking_legal
+    from app.format import chunking_legal
     [outline] = chunking_legal.chunk_legal_article(struct.uid, 1, struct.sections, params=chunking_legal.SHARED_LAYER[
         "chunker"]["params"], title=struct.title)
     assert outline["chapter"] == chunking_legal.OUTLINE and "Chapitre IV : Dispositions communes." in outline["text"]
@@ -196,7 +200,7 @@ def test_modifie_mort_ne_is_held_and_never_a_version_nor_searchable():
     assert doc.extra["in_force"] is False
     assert "modifie-mort-ne" in {i.code for i in doc.issues}
     assert validity.of_doc(doc, validity.from_plugin(SOURCE), SOURCE) is None
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert list(chunking_legal.chunk_legal_article(doc.uid, 1, doc.sections, params=chunking_legal.SHARED_LAYER[
         "chunker"]["params"], title=doc.title)) == [], "never searchable"
     assert list(SOURCE.closures(doc)) == []

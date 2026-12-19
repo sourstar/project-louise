@@ -52,8 +52,8 @@ def _worker_threads() -> dict[str, stages.Start]:
 def test_every_thread_the_worker_starts_is_a_runner_and_every_runner_is_started():
     started = set(_worker_threads())
     declared = {r["name"] for r in RUNNERS} - {MAIN}
-    assert started - declared == set(), "started in app/worker.py with no row in app/stages.toml"
-    assert declared - started == set(), "a row of app/stages.toml that app/worker.py starts no thread for"
+    assert started - declared == set(), "started in app/node/worker.py with no row in app/stages.toml"
+    assert declared - started == set(), "a row of app/stages.toml that app/node/worker.py starts no thread for"
     assert len(RUNNERS) == len({r["name"] for r in RUNNERS}), "a runner has one row"
 
 
@@ -158,11 +158,11 @@ NOT_NOTED = 3
 
 
 def _stage_names() -> set[str]:
-    """`STAGES = {"rdf": stage_rdf, ...}` of app/worker.py, read from the file."""
+    """`STAGES = {"rdf": stage_rdf, ...}` of app/node/worker.py, read from the file."""
     for node in stages.tree_of("worker").body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "STAGES":
             return {k.value for k in node.value.keys}
-    raise AssertionError("app/worker.py has no STAGES")
+    raise AssertionError("app/node/worker.py has no STAGES")
 
 
 def test_every_document_stage_is_a_unit_of_the_table():
@@ -181,7 +181,7 @@ def test_a_unit_runs_on_its_runner_and_a_noted_one_is_noted(unit):
         noter = stages.function(unit.get("noted_by", unit["through"]))
         told = [n for n in ast.walk(noter) if isinstance(n, ast.Attribute) and n.attr == "step"
                 and getattr(n.value, "id", "") == "stage_progress"]
-        assert told, f"{unit['stage']}: {noter.name} does not tell app/stage_progress.py of its steps"
+        assert told, f"{unit['stage']}: {noter.name} does not tell app/node/stage_progress.py of its steps"
         if "noted_by" in unit:
             # ...and what the runner calls goes through the one that notes it
             assert noter.name in stages.calls(stages.function(unit["through"]))

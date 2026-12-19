@@ -4,7 +4,7 @@ The operator, 2026-11-07: *"when the limit of usage approaches, and you are
 going to be frozen for more than 2 hours, put all the developments on hold
 and resume the last working state before freezing."* An agent cannot see its
 own usage limit, so the node keeps the watch. The node's half is `louise node
-checkpoint` (docs/07 §7.3, app/working_state.py); this directory is the
+checkpoint` (docs/07 §7.3, app/node/working_state.py); this directory is the
 host's half, because a container cannot stop a host systemd unit.
 
 ## Install (on the node, as root)

@@ -4,7 +4,8 @@ rederive's reconcile followed the UTC day, not the collection's own
 (`validity.today(collection)`, its Codex's clock), as the rdf stage does."""
 from __future__ import annotations
 
-from app import collections as collections_mod, db, validity
+from app.engines import collections as collections_mod, validity
+from app.store import db
 from app.hold import identity
 
 DAY = 19991231              # a day no clock gives today: where it arrives, it was passed
@@ -28,7 +29,7 @@ def test_identity_s_repair_recomputes_on_the_collection_s_day(tmp_path, monkeypa
     monkeypatch.setattr(validity, "today", lambda collection=None, now=None: DAY)
     real = validity.forget
     monkeypatch.setattr(validity, "forget", lambda con_, uid, day=None, **k: seen.append(day) or real(con_, uid, day=day))
-    monkeypatch.setattr("app.unindexable.withdraw_many", lambda con_, coll, uids: None)
+    monkeypatch.setattr("app.engines.unindexable.withdraw_many", lambda con_, coll, uids: None)
     assert identity.apply(con, c, [("e:old", "e:new")]) == 1
     assert seen == [DAY]
 
@@ -47,7 +48,7 @@ def test_write_amendments_recomputes_on_the_day_it_is_given(tmp_path, monkeypatc
 
 
 def test_discovery_s_retirement_forgets_on_the_collection_s_day(monkeypatch):
-    from app import discovery
+    from app.engines import discovery
     seen = []
     monkeypatch.setattr(validity, "forget", lambda con, uid, day=None, **k: seen.append(day))
     discovery._forget_validity(None, "e:x", DAY)

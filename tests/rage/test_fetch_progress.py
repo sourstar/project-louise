@@ -3,13 +3,13 @@
 import json
 from types import SimpleNamespace
 
-from app import db
+from app.store import db
 from app.acquire import engine
 from app.rage import fetch_progress
 
 
 def test_shown_where_the_worker_fetches_or_a_pass_recorded_the_origins_total(tmp_path):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.Collection(
         name="met", plugin="met", profile=None, embed_mode_default=None, corpus_dir=tmp_path / "corpus",
         manifest_path=tmp_path / "m" / "manifest.db", fts_dir=tmp_path / "m" / "fts",

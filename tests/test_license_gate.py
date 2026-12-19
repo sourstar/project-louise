@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, licensing, worker
+from app.engines import collections as collections_mod, licensing
+from app.store import db
+from app.node import worker
 from app.pack import build as pack_build
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

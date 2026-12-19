@@ -115,7 +115,7 @@ def test_a_run_whose_candidate_search_cannot_link_stops_before_any_book():
     """München, 2026-12-01 10:00Z: the c20b run linked nothing for an hour."""
     import pytest
 
-    from app import retrieval
+    from app.ask import retrieval
 
     def unavailable(q):
         raise retrieval.CandidatesUnavailable("wikidata: no vector table at /x in this process")
@@ -129,7 +129,7 @@ def test_a_run_whose_candidate_search_cannot_link_stops_before_any_book():
 def test_a_chunk_stops_the_run_when_no_candidate_search_can_run():
     import pytest
 
-    from app import retrieval
+    from app.ask import retrieval
     answer = pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Abraham Lincoln", "type": "person"}],
                                     "statements": []}), 1.0, 10, 10)
 
@@ -168,7 +168,7 @@ def test_the_link_step_asks_in_groups_and_halves_one_the_server_refuses():
 def test_a_refused_request_keeps_the_server_s_own_words(monkeypatch):
     import pytest
 
-    from app import httpc
+    from app.engines import httpc
 
     class Answer:
         status_code, text = 400, '{"error":{"code":400,"message":"the request exceeds the available context size"}}'
@@ -1077,7 +1077,8 @@ def test_each_answer_is_a_real_use_of_its_model(monkeypatch):
     """München, 2026-12-02: the pilot's 35B, used all night, read 34.5 h idle
     in the use record the card's eviction reads (embed mode unloads a model
     unused for 30 minutes first)."""
-    from app import config, httpc, model_use
+    from app.store import config
+    from app.engines import httpc, model_use
     touched = []
     monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: touched.append((url, model)))
 
@@ -1112,7 +1113,7 @@ def test_a_book_cut_short_resumes_from_the_chunks_it_had_read(tmp_path):
     crash at the book's summary. Each chunk is saved as it is read; a rerun
     reads only what is missing, the previous chunk's items still reaching
     the next, and a line the crash cut is read again."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     cut = [(f"c{i}", f"Testo {i} di Milano.") for i in range(4)]
     saved = tmp_path / "it" / "7.chunks.jsonl"
     asked, befores = [], {}
@@ -1149,7 +1150,7 @@ def test_chosen_chunks_are_read_alone_with_an_earlier_run_s_context(tmp_path):
     the problem chunks first. --chunks reads those indexes alone; a chunk
     whose previous one is not read takes it from --context-from's run, so it
     reads as it did there."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     assert pilot.chunk_indices(10, 3, 1, [7, 2, 12]) == ([7, 2], [12])
     assert pilot.chunk_indices(10, 3, 1, None) == (pilot.spread(10, 3, 1), [])
     cut = [(f"c{i}", f"Testo {i} di Milano.") for i in range(6)]

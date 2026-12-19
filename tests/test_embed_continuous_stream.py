@@ -10,7 +10,9 @@ said and the stream keeps its window full; it ends when `may_go_on` is false.
 import threading
 import time
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 
 
 def _seed(con, n):

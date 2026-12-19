@@ -14,7 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, fts, plugin_io, query_service
+from app.engines import collections as collections_mod, plugin_io
+from app.store import db, fts
+from app.ask import query_service
 from app.ask import facets, fieldvalues, filters
 from app.hold import collection as col
 from app.hold import template

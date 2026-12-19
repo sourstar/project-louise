@@ -307,7 +307,7 @@ def test_create_writes_the_map_as_a_member_and_the_snapshot_lists_it(tmp_path):
 
 
 def test_the_plugin_gives_create_the_block_and_the_map_of_the_pinned_dump(tmp_path, monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.wikidata.source import WikidataSource
     dump = _dump(tmp_path / "corpus")
     pack.build(dump, languages=("en",), chunk=4, workers=1)
@@ -365,7 +365,8 @@ def test_the_records_build_slices_a_family_collection_by_its_codex_s_map(isolate
     in its SHARD — discovery, then the build's plan pass: every record in
     the slice its family gives it, read from the pack's codes."""
     from dataclasses import replace
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     from app.hold import codex as cx
     from app.hold.codex import License, Parser
     from app.pack import build as pack_build
@@ -431,7 +432,7 @@ def test_create_after_a_rename_reads_the_held_wikidata_s_corpus(tmp_path, monkey
     """München's sequence (2026-10-24): `wikidata` renamed `wikidata-p1`,
     then `create --name wikidata` — no collection of that name yet, so the
     corpus and the pinned dump are the one held wikidata collection's."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.plugins.wikidata.source import WikidataSource
     dump = _dump(tmp_path / "corpora")
     pack.build(dump, languages=("en",), chunk=4, workers=1)
@@ -518,7 +519,8 @@ def test_the_records_check_reads_a_content_cut():
 
 def test_a_family_collection_cut_by_content_builds_the_same_parts_from_scratch_and_resumed(
         isolated_config, tmp_path):
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     from app.hold.codex import License, Parser
     from app.pack import build as pack_build, records as pack_records
     from tests.hold.conftest import pubmed
@@ -574,7 +576,8 @@ def test_a_family_collection_cut_by_content_builds_the_same_parts_from_scratch_a
 
 
 def _family_collection(tmp_path, name, corpus, codex, raw):
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     d = tmp_path / name
     (d / "shard" / "slicing").mkdir(parents=True)
     (d / "shard" / "codex.json").write_bytes(codex.canonical())
@@ -723,7 +726,7 @@ def test_a_line_resolves_the_pack_s_place_and_reads_its_meta_once(tmp_path, monk
     """A COST test. Each entity's line asked `derived.place` (a realpath
     through the /data links) and parsed meta.json: ~7 % of a records-build
     child on wikidata (München's py-spy, 2026-10-30)."""
-    from app import derived
+    from app.store import derived
     dump = _dump(tmp_path)
     pack.build(dump, languages=("en",), chunk=4, workers=1)
     pack.reset_caches()
@@ -820,7 +823,7 @@ def test_the_pack_has_one_writer_and_a_second_defers(tmp_path):
     read or replace, and nothing but a thread lock stood between them (the
     2026-10-30 inventory). One writer at a time across processes; a second
     is told who holds it and defers — a scan says "resumes next scan"."""
-    from app import derived
+    from app.store import derived
     from app.plugins.base import DiscoverState
     dump = _dump(tmp_path)
     pack.build(dump, languages=("en",), chunk=4, workers=1)

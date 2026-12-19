@@ -486,7 +486,7 @@ def withheld(result: dict, participants: list, asked: list[str] | None = None) -
     (quarantined, hidden), or with no list in the answer — is refused too:
     an absent collection is a withheld one (2026-12-13, met-described in
     quarantine gave met rows with The Met's list alone, exit 0)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     searched = set((result.get("lists") or {}))
     missing = sorted((set(asked or ()) | {c.name for c in participants}) - searched)
     if missing:
@@ -500,7 +500,7 @@ def withheld(result: dict, participants: list, asked: list[str] | None = None) -
 
 def capture(queries: list[dict], out: Path, pairs: dict[str, list[str]], *, k: int,
             pilot: int | None) -> int:
-    from app import query_service, retrieval
+    from app.ask import query_service, retrieval
     done = {(r["pair"], r["query"]) for r in read_jsonl(out)}
     taken: dict[tuple[str, str], int] = defaultdict(int)
     for n, q in enumerate(queries, 1):
@@ -556,7 +556,7 @@ def capture(queries: list[dict], out: Path, pairs: dict[str, list[str]], *, k: i
 
 def draw(pair: str, names: list[str], out: Path, n: int, seed: str) -> None:
     """N targets by seed, with what a query writer needs. Read-only."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     cs = [collections_mod.by_name(x) for x in names]
     if any(c is None for c in cs):
         raise SystemExit(f"not held here: {[x for x, c in zip(names, cs) if c is None]}")

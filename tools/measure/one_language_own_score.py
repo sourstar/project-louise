@@ -7,7 +7,7 @@ re-check's captured one, the same for every strategy), at the work level.
            query's own language too: MADLAD's rewrite of it);
   own:X    the group of the query's language searched with the query as
            typed and not translated; X = the label (the chat reading, right)
-           or the guess (app/query_language.py);
+           or the guess (app/ask/query_language.py);
   typed    the query as typed ALSO searched in every group;
   own+typed  own:guess where there is a guess, typed where there is none.
 
@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from app import query_language  # noqa: E402
-from app.retrieval import _merge_rrf, record_of  # noqa: E402
+from app.ask import query_language  # noqa: E402
+from app.ask.retrieval import _merge_rrf, record_of  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from one_language_rep_score import ALSO, metrics, sign_p  # noqa: E402

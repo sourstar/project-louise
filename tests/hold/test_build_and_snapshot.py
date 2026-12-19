@@ -462,7 +462,7 @@ def test_a_build_of_another_codex_or_parser_is_never_resumed(
 def test_the_commands_build_and_freeze_only_under_the_reference_image(
         isolated_config, tmp_path, corpus_dir, monkeypatch, capsys):
     """03 §3.4, through the command line, where the peer's image is known."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import equivalence
     root = _collection(tmp_path)
     args = ["hold", "records", "build", "gutenberg", "--root", str(root),
@@ -484,7 +484,7 @@ def test_the_commands_build_and_freeze_only_under_the_reference_image(
 def test_the_build_command_exits_130_when_stopped(
         isolated_config, tmp_path, corpus_dir, monkeypatch):
     """07 §7.7: SIGTERM or SIGINT finishes the unit and exits 130."""
-    from app import louise
+    from app.surfaces import louise
     from app.pack.build import BuildResult
     root = _collection(tmp_path)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
@@ -501,7 +501,7 @@ def test_the_build_command_exits_130_when_stopped(
 
 def test_sigterm_while_the_profile_pauses_the_build_exits_130_and_loses_nothing(
         isolated_config, tmp_path, monkeypatch):
-    """The node profile's `cpu_cores = 0` (app/cpu_limit.py) pauses the build
+    """The node profile's `cpu_cores = 0` (app/store/cpu_limit.py) pauses the build
     at a page boundary; a SIGTERM during that pause is honoured within a tick:
     exit 130, every part committed before it kept, and the re-run writes the
     same bytes as a build never paused or stopped (invariant 2)."""
@@ -509,8 +509,9 @@ def test_sigterm_while_the_profile_pauses_the_build_exits_130_and_loses_nothing(
     import signal
     import threading
     import time
-    from app import cpu_limit, louise, node_profile
-    from app.node_profile import Active, GpuLevel, Profile
+    from app.store import cpu_limit, node_profile
+    from app.surfaces import louise
+    from app.store.node_profile import Active, GpuLevel, Profile
     from tests.conftest import gutenberg_books
     corpus = gutenberg_books(tmp_path / "many", 160)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
@@ -592,7 +593,7 @@ def keeps_history(monkeypatch):
     """The gutenberg fixture as an origin that KEEPS its history (06 §6.2's
     `origin_versions`): Project Gutenberg itself replaces in place, so its
     superseded versions are not kept (01 promise 7, 02 §2.3)."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     monkeypatch.setattr(PLUGIN_REGISTRY["gutenberg"], "origin_versions", "history")
     monkeypatch.setattr(shard_mod, "_origin_versions", {})
 
@@ -664,7 +665,8 @@ def test_next_months_build_re_issues_a_changed_part_and_keeps_the_old_one(
     same parts: no revised or new record ever reached a later snapshot."""
     import os
     from pathlib import Path
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import records as pack_records
     root = _collection(tmp_path)
     _build(root, corpus_dir, records_per_shard=2)
@@ -723,7 +725,8 @@ def test_a_book_gone_from_the_origin_re_issues_its_own_part_and_shifts_nothing(
     later part keeps its number and its bytes."""
     import shutil
     from collections import Counter
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import records as pack_records
     root = _collection(tmp_path)
     _build(root, corpus_dir, records_per_shard=1)
@@ -760,7 +763,8 @@ def test_a_record_new_to_the_run_in_a_closed_part_s_range_re_issues_that_part(
     page new to the run with an old id, '1000080371867', between parts 00043
     and 00044: a gap now goes to the part below, re-issued one record larger,
     and nothing else moves. The next build maps identically."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     from app.pack import records as pack_records
     from tests.conftest import gutenberg_books
     corpus = tmp_path / "corpus"

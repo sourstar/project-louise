@@ -16,7 +16,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from app import config, gpu, gpu_models
+from app.store import config
+from app.engines import gpu, gpu_models
 from tests.test_mobile_width_browser import CHROMIUM, NODE, pytestmark, served  # noqa: F401
 
 SCRIPT = Path(__file__).parent / "browser" / "details_survive_refresh.js"

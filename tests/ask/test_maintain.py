@@ -4,7 +4,7 @@ facets and indexes the edges once per snapshot (05 §5.5, §5.7), and
 import sqlite3
 from types import SimpleNamespace
 
-from app import worker
+from app.node import worker
 from app.ask import facets, traverse
 from app.hold import collection as col, snapshot as sn
 from app.hold.codex import Facet, canonical_json
@@ -16,7 +16,7 @@ def test_the_maintainer_builds_once_per_snapshot_and_facets_read_the_cache(node,
     codex = a_root(node, pubmed(facets=(Facet("lang", "flat"), Facet("subjects", "tree", "/"))))
     # pubmed is yellow: its terms acknowledged here, as on a node that reads its
     # facets (invariant 9 — `ask facets` asks since 2026-12-18)
-    from app import licensing
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "state_for", lambda c, spec=None: licensing.ACKNOWLEDGED)
     name = col.name_of(node, codex.collection_id)
     d = col.shard_dir_of(node, name)

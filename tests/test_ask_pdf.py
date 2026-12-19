@@ -1,4 +1,4 @@
-"""The Ask page's "save pdf" (app/ask_pdf.py; operator, 2026-11-11: "with the
+"""The Ask page's "save pdf" (app/ask/ask_pdf.py; operator, 2026-11-11: "with the
 query, the answer and all the references with the link to the original
 source. Page format portrait A4 but configurable in the settings to portrait
 letter"; choice A: the server makes the file). What goes in is what the
@@ -12,8 +12,9 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, ask_pdf
-from app.ask_pdf import AskPdf, PdfReference
+from app.surfaces import api
+from app.ask import ask_pdf
+from app.ask.ask_pdf import AskPdf, PdfReference
 
 WHEN = datetime(2026, 11, 11, 17, 42, tzinfo=timezone.utc)
 BASE = "https://ask.example.org"

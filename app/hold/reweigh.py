@@ -780,7 +780,7 @@ def rekey_bundles(root: Path, name: str, m: Member, was: str, now: str, *, key, 
     if manifest.is_file():
         con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
         try:
-            from app import db
+            from app.store import db
             db.wal(con)
             con.execute("BEGIN IMMEDIATE")
             if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coverage'").fetchone():

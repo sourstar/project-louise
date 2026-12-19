@@ -10,7 +10,8 @@ import threading
 import numpy as np
 import pytest
 
-from app import db, embeddings
+from app.store import db
+from app.engines import embeddings
 from app.bundles import checks, export as exp, importer, ledger, trust
 from app.bundles.format import BundleFormatError, BundleSignatureError
 from tests.bundles.helpers import DIM, seed_document, unit_vectors
@@ -101,12 +102,12 @@ def test_import_onto_a_node_with_no_vector_table(con, collection, producer_key,
     end-to-end smoke test; every other test here seeds a document first, which
     creates the table and hides this.
     """
-    from app import db as db_mod
+    from app.store import db as db_mod
     # producer side, in its own collection
     from tests.bundles.helpers import make_collection
     producer_col = make_collection(tmp_path / "prod", name="gutenberg")
     pcon = db_mod.connect(producer_col)
-    from app import spaces
+    from app.engines import spaces
     pcon.execute("INSERT OR REPLACE INTO space(id,space_id,dim,components,pinned_at) "
                  "VALUES(1,?,?,'{}',0)",
                  (spaces.compute_space_id(spaces.gather_components()), DIM))
@@ -287,7 +288,7 @@ def test_wrong_space_is_refused(bundle, con, collection, monkeypatch):
     components the producer supplied — otherwise the producer would get to
     choose which recipe it is judged by. So the drift has to be introduced in
     the local computation, not in the space table."""
-    from app import spaces
+    from app.engines import spaces
     path, _, rows = bundle
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("d1ffe4e17", False))
     result = _import(con, collection, path, rows)
@@ -301,7 +302,7 @@ def test_weak_model_hash_with_a_dead_encoder_is_refused_but_retryable(
     weights behind one tag hash identically. The proof that matters is the
     local encoder reproducing the vectors — and with the encoder dead that
     proof cannot be produced, so refuse, retryably."""
-    from app import spaces
+    from app.engines import spaces
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a, **k: ("x" * 16, True))
     path, _, rows = bundle
 
@@ -322,7 +323,7 @@ def test_weak_model_hash_with_a_live_encoder_is_admitted_on_reproduction(
     verification (the same test that approved the Vulkan backend): admit
     on reproduction, never on the label. The producer and the importer
     share the weak hash here, exactly as the two nodes do."""
-    from app import spaces
+    from app.engines import spaces
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a, **k: ("x" * 16, True))
     # the pin was taken before the patch; on a real node pin and live agree
     con.execute("UPDATE space SET space_id=? WHERE id=1",
@@ -392,7 +393,7 @@ def test_different_chunking_is_refused(bundle, con, collection, monkeypatch):
     """CHUNK_TOKENS and CHUNK_OVERLAP are NOT part of space_id, so a fully
     honest producer at different settings would otherwise attach its vectors to
     different text."""
-    from app import config
+    from app.store import config
     path, _, rows = bundle
     # Realistic drift (a peer configured at a different window), not a
     # pathological value — CHUNK_OVERLAP >= CHUNK_TOKENS used to make chunking
@@ -482,7 +483,7 @@ def test_concurrent_import_and_local_embed_leave_one_consistent_copy(
                                          for r in rows]
             barrier.wait()
             embeddings.upsert_book.__wrapped__ if False else None
-            from app import embeddings as em
+            from app.engines import embeddings as em
             original = em._embed_texts
             em._embed_texts = lambda texts, **kw: monkeypatch_free_vectors[:len(texts)]
             try:

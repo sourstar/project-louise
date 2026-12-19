@@ -370,7 +370,7 @@ embed some).
   Wikipedia's languages. The Library grows a collection by a family, and
   the collection file lists the families it holds (`slices =
   ["family=person", …]`). Every family fetches the one dump.
-- **Processing follows the holding** (app/slice_scope.py). After each scan,
+- **Processing follows the holding** (app/engines/slice_scope.py). After each scan,
   `documents.in_scope` is narrowed to the documents of the families held.
   The family is read from the pack's code for each entity, without parsing,
   in windows from a cursor. The collection's stages wait until that pass

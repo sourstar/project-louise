@@ -38,7 +38,7 @@ beside the Met's (#1324–#1328, replaced by the operator's "A").*
 | 5 | Travel | Codex `privacy`, `publication` and the licence. `license.origin_only: ["figures"]` (decided by RAGE, app/rage/origin_only.py): held exactly like any figure; its containers are never published, seeded or served. |
 | 6 | Space | `hold collection new` (docs/notes/new-collection.md), never commands chained by hand. |
 | 7 | Derived work | A step-sister (app/hold/step_create.py, the read stage) or an annotations collection. Never written into the source. |
-| 8 | States | Ready, lazy, shelved and boxed through app/shelf.py: nothing per collection. |
+| 8 | States | Ready, lazy, shelved and boxed through app/hold/shelf.py: nothing per collection. |
 | 9 | Updates | docs/notes/collection-updates.md; for a legal collection, the bulk at most once a day. |
 | 10 | Checks | tests/pack/test_origin_fidelity.py, `records-vs-origin`, and the test pool of docs/notes/legal-collection-template.md §12. |
 

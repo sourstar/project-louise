@@ -58,7 +58,7 @@ Between `FLOOR_MS` and `CEILING_MS`. A stream therefore reaches its level in
 a handful of creations whatever the start.
 
 NOT PERSISTED. A restart starts every stream at `START_MS` again and pays
-those few creations once more — app/sizing.py's rule for its own windows
+those few creations once more — app/node/sizing.py's rule for its own windows
 ("after a restart the honest starting point is the configured default"), and
 invariant 10: a runtime value that is no file's and survives nothing.
 
@@ -78,7 +78,7 @@ as getting it back costs — stretched here by `PREMATURE_FACTOR`, because an
 idle context costs memory nobody was waiting for while a creation costs card
 time on the embedding path (CLAUDE.md: performance is second only to
 consistency). The raise and the decay are AIMD turned over — multiplicative
-increase on the loss signal, slow decrease — as app/resident.py's penalty is
+increase on the loss signal, slow decrease — as app/engines/resident.py's penalty is
 (RFC 5681's shape). THE STANDARD ALTERNATIVE would be the server deciding by
 itself, as Ollama's one `keep_alive` per model does: it needs no client, and
 it cannot tell one collection's rhythm from another's nor a pause from a
@@ -118,7 +118,7 @@ THE CANARY'S RECORD (operator, 2026-11-11: "Add the canary; it must be
 possible to disable it once we have the confidence that the architecture is
 sound"). The engine holds every context it creates to the output its load's
 context gave for a fixed input and discards one that does not reproduce it;
-the request is deferred and asked again (app/embeddings.py reads the refusal
+the request is deferred and asked again (app/engines/embeddings.py reads the refusal
 as any busy endpoint's). The same reading carries how many it discarded:
 kept here per model since this process started, beside the contexts it
 created and used, published with the streams' lines, and said at once — as
@@ -526,7 +526,7 @@ def for_request(url: str, model: str | None, ready: float, *, level: str | None 
     be. None for a request that names no model: nothing to count it under.
     `level` and `plugin` name the stream where the caller's thread does not
     carry them (a pool thread: translation's segments)."""
-    from .. import model_load
+    from ..engines import model_load
     from . import dispatch
     if not model:
         return None
@@ -592,7 +592,7 @@ def metadata(sent: Sent | None) -> dict[str, dict[str, str]]:
 
 def warm_body() -> dict[str, dict[str, str]]:
     """What a WARM's body gains: a keep of 0. A warm is sent only to a runner
-    that listed the model as not loaded (app/model_load.py) — LocalAI — and
+    that listed the model as not loaded (app/engines/model_load.py) — LocalAI — and
     before it is loaded nobody can know its options: a model loaded with
     `context_on_demand` then frees the warm's context at once instead of
     holding it until its first real request, and any other ignores the key."""
@@ -624,7 +624,7 @@ def observe(url: str, model: str, count: dict) -> list[str]:
     """The engine's count for the run that answers as `model` at `url` — a row
     of VeGa's `GET /vega/keeps` — read back (`Keeps.observe`). Only a row
     whose backend spoke for every call says anything."""
-    from .. import model_load
+    from ..engines import model_load
     try:
         calls, told = int(count["calls"]), int(count["told"])
         created, created_ms = int(count["created"]), int(count["created_ms"])

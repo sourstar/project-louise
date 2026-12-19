@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, embeddings, louise
+from app.engines import collections as collections_mod, embeddings
+from app.surfaces import louise
 
 RECIPE = collections_mod.EmbedRecipe(url="http://localai:8080", api="vega", model="m",
                                      dtype="f16", ctx=512)
@@ -53,7 +54,7 @@ def test_a_command_exits_refused_or_deferred_never_as_a_crash(monkeypatch, capsy
 
 import threading  # noqa: E402
 
-from app import model_load  # noqa: E402
+from app.engines import model_load  # noqa: E402
 
 REFUSAL_500 = ('{"error":{"code":500,"message":"failed to load model with internal loader: could not '
                'load model (no success): VeGa: no run can be stated: louise-python-20261020c task '

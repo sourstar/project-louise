@@ -6,7 +6,7 @@
 # f16, function.grammar.disable and stopwords: written by the gallery's qwen3-8b base at install (2026-11-06);
 # kept here so this file equals the node's, key for key.
 # ONE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-12-14: "Not more than one chat model is loaded
-# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/chat_group.py).
+# a a time, make it permanent"): LocalAI's own `concurrency_groups`, as every chat model (app/engines/chat_group.py).
 {
   "concurrency_groups": ["louise-large-chat"],
   "name": "louise-chat-qwen3-8b-ud-q4",

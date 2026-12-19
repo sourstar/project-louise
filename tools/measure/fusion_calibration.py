@@ -124,7 +124,7 @@ def queries_from_log(manifest: Path, endpoints: Iterable[str] = ("search", "ask"
 
 
 def _kept(hit: dict, rank: int) -> dict:
-    from app import retrieval
+    from app.ask import retrieval
     return {"rank": rank, "book_id": hit.get("book_id"), "chunk_id": hit.get("chunk_id"),
             "rerank_score": hit.get("rerank_score"), "lang": hit.get("lang"),
             "title": hit.get(retrieval.HEAD) or hit.get("title") or "",
@@ -133,7 +133,8 @@ def _kept(hit: dict, rank: int) -> dict:
 
 def collect(queries: list[str], out: Path, *, pass_name: str, rerank_like: str | None,
             names: list[str] | None, keep: int) -> None:
-    from app import collections as collections_mod, query_service, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import query_service, retrieval
     participants = query_service.resolve_collections(names)
     if rerank_like:
         lender = collections_mod.reranker_for(collections_mod.by_name(rerank_like))
@@ -184,7 +185,8 @@ def to_judge(lists_rows: list[dict]) -> dict[str, dict]:
 
 
 def judge(lists_path: Path, out: Path, *, chat=None) -> None:
-    from app import config, llm
+    from app.store import config
+    from app.engines import llm
     chat = chat or (lambda prompt: llm.chat([{"role": "user", "content": prompt}],
                                             temperature=0.0, max_tokens=32))
     done = {r["key"] for r in read_jsonl(out)}
@@ -301,7 +303,7 @@ def _fold(query: str) -> int:
 
 
 def _merged(lists: dict, how: str, cals: dict | None = None) -> list[tuple[str, Any]]:
-    from app import retrieval
+    from app.ask import retrieval
     names = sorted(lists)
     tagged = [[{**h, "source_collection": n} for h in lists[n]["hits"]] for n in names]
     if how == "rank":
@@ -312,7 +314,7 @@ def _merged(lists: dict, how: str, cals: dict | None = None) -> list[tuple[str, 
 
 
 def score(lists_path: Path, judged_path: Path) -> dict:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     rows = read_jsonl(lists_path)
     grade = {r["key"]: r["grade"] for r in read_jsonl(judged_path) if r.get("grade") is not None}
     by_pass: dict[str, dict[str, dict]] = {}
@@ -470,8 +472,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "collect":
         if args.from_query_log:
-            from app import collections as collections_mod
-            from app import node_state     # the query log is the node's (2026-11-28, choice A)
+            from app.engines import collections as collections_mod
+            from app.store import node_state     # the query log is the node's (2026-11-28, choice A)
             qs = queries_from_log(node_state.path())
         elif args.queries:
             qs = [q.strip() for q in Path(args.queries).read_text(encoding="utf-8").splitlines()

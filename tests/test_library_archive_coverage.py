@@ -16,8 +16,11 @@ from dataclasses import replace
 
 import pytest
 
-from app import collections as collections_mod, db, health, web, worker
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import health, worker
+from app.surfaces import web
+from app.node import collection_card
 from app.bundles import genesis
 
 HI = 36_999_999                  # MedCPT's declared range ends here

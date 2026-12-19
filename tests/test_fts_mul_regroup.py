@@ -1,4 +1,4 @@
-"""P6 of the EUR-Lex review (2026-11-21): app/fts.py `index_books` deleted a
+"""P6 of the EUR-Lex review (2026-11-21): app/store/fts.py `index_books` deleted a
 record's rows by book_id only in the groups its NEW chunks go to. A `mul`
 record (one section per declared language, each in that language's group)
 that lost a section language kept its rows in that group; one left with no
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from tests.test_fts_batching import _discovered
 
-from app import fts
+from app.store import fts
 
 
 def _chunk(i, lang, text):

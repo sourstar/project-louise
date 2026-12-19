@@ -11,7 +11,9 @@ the stream keeps going — bounded by EMBED_WRITE_BACKLOG groups.
 import threading
 import time
 
-from app import collections as collections_mod, db, embeddings, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import db
+from app.node import worker
 
 
 def _seed(con, n):

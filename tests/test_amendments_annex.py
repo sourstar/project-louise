@@ -12,7 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db, validity, worker
+from app.engines import collections as collections_mod, validity
+from app.store import db
+from app.node import worker
 from app.ask import articles
 from app.plugins.normattiva import source as nsrc
 from app.refs.normattiva import label_token
@@ -183,7 +185,7 @@ def test_holders_reads_the_versions_own_labels():
 def test_holders_come_from_the_same_read_as_the_article(monkeypatch):
     """One `reader.document` per version pinned (should-fix: `_holders`
     re-read the whole code)."""
-    from app import reader
+    from app.ask import reader
     calls = []
     doc = {"chunks": [{"chapter": "Art. 1.", "text": "decreto"},
                       {"chapter": "CODICE CIVILE-art. 1", "text": "codice"}]}
@@ -377,7 +379,7 @@ def test_an_unreadable_part_is_left_once_and_the_pass_ends(held):
 @pytest.mark.own_files("shard/p*")
 @pytest.mark.parametrize("why", ["stop", "pause"])
 def test_a_pass_stopped_between_parts_resumes_after_them(held, monkeypatch, why):
-    from app import node_state
+    from app.store import node_state
     con, c = held.con, held.c
     real = validity.write_amendments
 

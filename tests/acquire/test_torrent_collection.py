@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import engine, seeding, torrent_collection, torrent_publish
 from app.acquire import transport_torrent as tt
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
@@ -130,8 +131,8 @@ def test_a_peer_resolves_the_collection_and_its_profile_picks_the_members(isolat
         everything = engine.effective_spec(peer, spec, "all")
         assert len(everything.endpoints) == 3
 
-        from app import web
-        from app import collection_card
+        from app.surfaces import web
+        from app.node import collection_card
         offered = collection_card._offered_by_torrent_collection(peer)
         assert [o["name"] for o in offered] == ["tr", "it", "en"]
         assert collection_card._grow_options(peer) == offered

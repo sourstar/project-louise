@@ -11,8 +11,10 @@ and what was kept is counted (`EmbedCounts`) and logged per call.
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, worker
-from app import layers as layers_mod
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db
+from app.node import worker
+from app.format import layers as layers_mod
 from app.hold.codex import Chunker, Layer
 from tests.hold.conftest import pubmed
 
@@ -313,7 +315,7 @@ def test_a_wholly_reused_document_is_not_encoder_throughput(fake_collection, tex
     """`stats.record_fetch` skips adopted files for the same reason: a
     reused chunk is not the encoder's work, and counted as such it would
     report a speed no encoder has."""
-    from app import stats
+    from app.store import stats
     recorded: list = []
     monkeypatch.setattr(stats.recorder(), "record_embed",
                         lambda name, **kw: recorded.append(kw))

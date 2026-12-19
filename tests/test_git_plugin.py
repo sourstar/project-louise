@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.acquire import git as acquire_git
 from app.acquire.spec import RemoteFile, TransportError
 from app.acquire.specs import ACQUIRE_REGISTRY
@@ -62,7 +62,7 @@ def join(p):
 README = "# Louise\n\nIntro.\n\n## Install\n\nRun it.\n"
 FILES = {
     "app/__init__.py": "",
-    "app/db.py": DB_PY,
+    "app/store/db.py": DB_PY,
     "app/util.py": UTIL_PY,
     "README.md": README,
     "LICENSE": "GNU AFFERO GENERAL PUBLIC LICENSE\n",
@@ -175,10 +175,10 @@ def test_origin_form_recorded_beside_the_plugin():
 # ids and hashes, byte for byte (09 §9.5)
 
 def test_native_id_is_blake2b64_of_path_and_qualname_shifted_by_one():
-    h = hashlib.blake2b(canonical_json(["app/db.py", "Conn.execute"]), digest_size=8).digest()
-    assert tree.native_id("app/db.py", "Conn.execute") == int.from_bytes(h, "big") >> 1
-    assert tree.uid("app/db.py", "") == f"git:{tree.native_id('app/db.py', '')}"
-    assert tree.native_id("app/db.py", "") != tree.native_id("app/db.py", "connect")
+    h = hashlib.blake2b(canonical_json(["app/store/db.py", "Conn.execute"]), digest_size=8).digest()
+    assert tree.native_id("app/store/db.py", "Conn.execute") == int.from_bytes(h, "big") >> 1
+    assert tree.uid("app/store/db.py", "") == f"git:{tree.native_id('app/store/db.py', '')}"
+    assert tree.native_id("app/store/db.py", "") != tree.native_id("app/store/db.py", "connect")
 
 
 def test_git_blob_is_gits_own_object_id(tmp_path):
@@ -220,7 +220,7 @@ def test_symbol_owns_decorators_docstring_and_inner_comments_module_owns_the_res
 
 
 def test_module_name_and_all():
-    assert pysplit.module_name("app/db.py") == "app.db"
+    assert pysplit.module_name("app/store/db.py") == "app.store.db"
     assert pysplit.module_name("app/hold/__init__.py") == "app.hold"
     assert pysplit.module_name("tools/foo-bar.py") is None
     assert pysplit.split('__all__ = ["a", "b"]\n')[0].all == ["a", "b"]
@@ -236,8 +236,8 @@ def test_a_run_lands_gits_own_objects_its_whole_history_and_its_mark_last(tmp_pa
     repo = tree.open_repo(root)
     assert tree.history(repo, commits[-1]) == commits[::-1]           # both commits held
     ti = tree.index(root, commits[-1])
-    data = ti.text(root, "app/db.py")
-    assert data == DB_PY.encode() and ti.files["app/db.py"]["git_blob"] == tree.git_blob(data)
+    data = ti.text(root, "app/store/db.py")
+    assert data == DB_PY.encode() and ti.files["app/store/db.py"]["git_blob"] == tree.git_blob(data)
     assert ti.files["docs-link"]["mode"] == tree.MODE_LINK and ti.text(root, "docs-link") == b"README.md"
 
 
@@ -320,8 +320,8 @@ def test_discover_one_ref_per_file_and_per_symbol_in_id_order(tmp_path):
     ids = [int(r.native_id) for r in refs]
     assert ids == sorted(ids)
     keys = set(_refs(root))
-    assert {"app/db.py#", "app/db.py#connect", "app/db.py#Conn", "app/db.py#Conn.execute",
-            "app/db.py#Conn.close~2", "README.md#", "logo.png#", "broken.py#"} <= keys
+    assert {"app/store/db.py#", "app/store/db.py#connect", "app/store/db.py#Conn", "app/store/db.py#Conn.execute",
+            "app/store/db.py#Conn.close~2", "README.md#", "logo.png#", "broken.py#"} <= keys
     assert "app/util.py#helper" in keys
 
 
@@ -334,16 +334,16 @@ def test_discover_reads_nothing_before_the_mark_lands(tmp_path):
 def test_origin_is_path_and_qualname_without_commit_or_line(tmp_path):
     root, commits = _landed(tmp_path)
     r = _refs(root)
-    assert SOURCE.origin_of(r["app/db.py#Conn.execute"].locator, 0, root) == "app/db.py#Conn.execute"
+    assert SOURCE.origin_of(r["app/store/db.py#Conn.execute"].locator, 0, root) == "app/store/db.py#Conn.execute"
     assert SOURCE.origin_of(r["README.md#"].locator, 0, root) == "README.md"
 
 
 def test_a_symbol_record(tmp_path):
     root, commits = _landed(tmp_path)
-    doc = _doc(root, "app/db.py#Conn.execute")
+    doc = _doc(root, "app/store/db.py#Conn.execute")
     data = DB_PY.encode()
-    assert doc.uid == tree.uid("app/db.py", "Conn.execute")
-    assert doc.title == "app.db.Conn.execute" and doc.keys == ["py:app.db.Conn.execute"]
+    assert doc.uid == tree.uid("app/store/db.py", "Conn.execute")
+    assert doc.title == "app.store.db.Conn.execute" and doc.keys == ["py:app.store.db.Conn.execute"]
     assert doc.language == "und" and doc.creators == [] and doc.date is None
     assert doc.raw_hash == hashlib.blake2b(data, digest_size=16).hexdigest()   # the FILE's
     assert doc.sections[0][1].startswith("    def execute(")
@@ -357,7 +357,7 @@ def test_a_symbol_record(tmp_path):
 
 def test_every_record_of_a_file_shares_its_origin_hash(tmp_path):
     root, commits = _landed(tmp_path)
-    hashes = {_doc(root, k).raw_hash for k in _refs(root) if k.startswith("app/db.py#")}
+    hashes = {_doc(root, k).raw_hash for k in _refs(root) if k.startswith("app/store/db.py#")}
     assert len(hashes) == 1
 
 
@@ -375,7 +375,7 @@ def test_markdown_binary_and_unparsable_files(tmp_path):
 
 def test_parse_is_deterministic(tmp_path):
     root, commits = _landed(tmp_path)
-    for k in ("app/db.py#", "app/db.py#connect", "README.md#"):
+    for k in ("app/store/db.py#", "app/store/db.py#connect", "README.md#"):
         assert _doc(root, k) == _doc(root, k)
 
 
@@ -388,7 +388,7 @@ def _edges(doc):
 
 def test_imports_resolve_to_the_trees_own_modules_and_symbols(tmp_path):
     root, commits = _landed(tmp_path)
-    mod = _doc(root, "app/db.py#")
+    mod = _doc(root, "app/store/db.py#")
     assert dict(mod.extra["imports"]) == {
         "os": "py:os",
         "app.util": tree.uid("app/util.py", ""),
@@ -399,18 +399,18 @@ def test_imports_resolve_to_the_trees_own_modules_and_symbols(tmp_path):
 
 def test_calls_resolve_where_the_file_makes_it_deterministic(tmp_path):
     root, commits = _landed(tmp_path)
-    f = _doc(root, "app/db.py#connect")
+    f = _doc(root, "app/store/db.py#connect")
     calls = dict(f.extra["calls"])
     assert calls["h"] == tree.uid("app/util.py", "helper")             # from .util import helper as h
     assert calls["util.join"] == tree.uid("app/util.py", "join")        # from . import util
     assert calls["os.path.join"] == "py:os.path.join"                   # outside the tree
-    m = _doc(root, "app/db.py#Conn.execute")
+    m = _doc(root, "app/store/db.py#Conn.execute")
     mc = dict(m.extra["calls"])
-    assert mc["self.close"] == tree.uid("app/db.py", "Conn.close")
+    assert mc["self.close"] == tree.uid("app/store/db.py", "Conn.close")
     assert mc["len"] == "py:builtins.len"
     edges = _edges(m)
-    assert ("code:member-of", tree.uid("app/db.py", "Conn")) in edges
-    assert ("code:member-of", tree.uid("app/db.py", "")) in _edges(f)
+    assert ("code:member-of", tree.uid("app/store/db.py", "Conn")) in edges
+    assert ("code:member-of", tree.uid("app/store/db.py", "")) in _edges(f)
 
 
 def test_a_call_on_a_local_value_makes_no_edge():
@@ -424,7 +424,7 @@ def test_a_call_on_a_local_value_makes_no_edge():
 
 def test_a_file_is_split_once_for_all_its_records(tmp_path, monkeypatch):
     root, commits = _landed(tmp_path)
-    refs = [r for k, r in _refs(root).items() if k.startswith("app/db.py#")]
+    refs = [r for k, r in _refs(root).items() if k.startswith("app/store/db.py#")]
     calls = []
     real = pysplit.split
     monkeypatch.setattr(pysplit, "split", lambda t: calls.append(1) or real(t))
@@ -465,7 +465,7 @@ def test_a_commit_record_states_what_the_commit_object_states(tmp_path):
     assert x["changes"] == [["A", "app/util.py"]]
     second_doc = _doc(root, f"commit:{second}")
     assert second_doc.extra["parents"] == [first]
-    assert ["A", "app/db.py"] in second_doc.extra["changes"]
+    assert ["A", "app/store/db.py"] in second_doc.extra["changes"]
     assert ("code:parent", tree.commit_uid(first)) in _edges(second_doc)
 
 
@@ -483,7 +483,7 @@ def test_file_records_carry_gits_mode_and_a_link_its_target(tmp_path):
     link = _doc(root, "docs-link#")
     assert link.extra["kind"] == "link" and link.extra["mode"] == "120000"
     assert link.sections == [("", "README.md")]
-    assert _doc(root, "app/db.py#").extra["mode"] == "100644"
+    assert _doc(root, "app/store/db.py#").extra["mode"] == "100644"
 
 
 

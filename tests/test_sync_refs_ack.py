@@ -1,5 +1,5 @@
 """`louise dev refs-sync --ack`: tlio's terms acknowledged byte-exact
-through the reference-source resolution (app/licensing.py), eurovoc as
+through the reference-source resolution (app/engines/licensing.py), eurovoc as
 before, any other name refused (invariant 9)."""
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app import licensing
+from app.engines import licensing
 from tools import sync_refs
 
 

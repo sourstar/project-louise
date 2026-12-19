@@ -4,7 +4,7 @@ that holds nothing (04 §4.2). A fresh second peer stayed silent
 held, so its digest never left and nobody heard of it."""
 import inspect
 
-from app import worker
+from app.node import worker
 from app.share import gossip
 
 

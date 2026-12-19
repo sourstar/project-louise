@@ -36,8 +36,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import translate_before_embed as tbe                     # noqa: E402  (the earlier method)
 
-from app import collections as collections_mod          # noqa: E402
-from app import embeddings, translate  # noqa: E402
+from app.engines import collections as collections_mod          # noqa: E402
+from app.engines import embeddings, translate  # noqa: E402
 from app.rage import dispatch
 
 LLM_URL = "http://192.168.178.10:30286"
@@ -52,7 +52,7 @@ SEED = "classical-translation-2026-10-09"
 
 
 def est_tokens(s: str) -> int:
-    return max(1, len(s) // 4)          # app/chunking.py's estimate
+    return max(1, len(s) // 4)          # app/format/chunking.py's estimate
 
 
 def safe(model: str) -> str:

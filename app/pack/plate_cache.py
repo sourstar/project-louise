@@ -37,7 +37,7 @@ FREE = 0.10
 def place(collection) -> Path | None:
     """The cache for `collection`'s plates, keyed on its corpus's physical
     identity; None where the node names no fast cache."""
-    from app import derived
+    from app.store import derived
     corpus = getattr(collection, "corpus_dir", None)
     return derived.place(KIND, Path(corpus)) if corpus else None
 
@@ -112,7 +112,7 @@ def keep_record(plugin, row: dict, plates: dict[str, str], d: Path | None) -> in
     count kept; a plate that cannot be read or kept is left to the origin."""
     if d is None or not plates or not getattr(plugin, "PLATE_CACHE", False):
         return 0
-    from app import plugin_io
+    from app.engines import plugin_io
     kept = 0
     for digest, href in plates.items():
         if _path(d, digest).is_file():

@@ -6,9 +6,10 @@ import tomllib
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config
-from app import node_create
-from app.api import app
+from app.engines import collections as collections_mod
+from app.store import config
+from app.node import node_create
+from app.surfaces.api import app
 from tests.hold.conftest import KEY, PLATFORM, fake_embed
 from tests.hold.test_template import recipe
 
@@ -60,10 +61,10 @@ def test_a_create_that_names_no_encoder_is_refused_and_writes_nothing(client, mo
 
 
 def created(client, body: dict) -> dict:
-    """The route queues; the worker's job thread runs it (app/jobs.py) —
+    """The route queues; the worker's job thread runs it (app/node/jobs.py) —
     here, the same `run_next` it calls, once."""
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     r = client.post(ROUTE, json=body)
     assert r.status_code == 202, r.text
     assert r.json()["state"] == "queued"
@@ -271,7 +272,7 @@ def test_the_create_is_checked_then_queued_and_the_worker_writes_it_in_any_mode(
     the first snapshot (the worker's key) and embeds nothing, so unlike
     `collection-create` it does not wait for a mode that embeds."""
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from app.hold import collection as col
     snapshot, claims = _target_and_claims(client)
     r = client.post(ANN_ROUTE, params=_form(snapshot), content=claims)
@@ -299,7 +300,7 @@ def test_the_create_is_checked_then_queued_and_the_worker_writes_it_in_any_mode(
 
 def test_a_refused_claims_file_is_409_and_queues_nothing(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from tests.hold.test_annotations import a_claim, claims_file
     snapshot, claims = _target_and_claims(client)
     bad = claims_file(a_claim("pubmed:1", "pubmed:99"))
@@ -342,7 +343,7 @@ def test_the_librarys_form_offers_the_annotations_type(client):
 
 def _created(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     snapshot, claims = _target_and_claims(client)
     assert client.post(ANN_ROUTE, params=_form(snapshot), content=claims).status_code == 202
     with closing(jobs.connect()) as con:
@@ -352,7 +353,7 @@ def _created(client):
 
 def test_the_update_is_checked_then_queued_and_the_worker_writes_the_next_snapshot(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from app.hold import snapshot as sn
     from tests.hold.test_annotations import a_claim, claims_file
     held = _created(client)
@@ -381,7 +382,7 @@ def test_the_update_is_checked_then_queued_and_the_worker_writes_the_next_snapsh
 
 def test_an_empty_body_re_checks_and_nothing_to_do_queues_nothing(client):
     from contextlib import closing
-    from app import jobs
+    from app.node import jobs
     from tests.hold.test_annotations import a_claim, claims_file
     _created(client)
     route = "/api/hold/annotations/pubmed-same-work/update"

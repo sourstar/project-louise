@@ -11,8 +11,10 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, node_state, spaces, web
-from app.api import app
+from app.store import config, db, node_state
+from app.engines import spaces
+from app.surfaces import web
+from app.surfaces.api import app
 
 MODES = {"running": "run everything", "acquire-only": "download/seeding only",
          "seed-only": "seeding only",
@@ -67,7 +69,7 @@ def test_exactly_one_button_is_ever_selected(client):
 
 def test_rescan_is_grey_wherever_the_mode_parses_nothing(client):
     """A scan is PARSING, and only "run everything" parses (operator,
-    2026-09-19; app/node_state.py: MODE_RUNS). Greyed because it would
+    2026-09-19; app/store/node_state.py: MODE_RUNS). Greyed because it would
     genuinely do nothing: in "download/seeding only" the scan is owed until
     everything runs again, and in the two modes below it the worker does not
     even take the request. A button that silently queues is worse than one
@@ -90,7 +92,7 @@ def test_a_rescan_is_offered_in_query_mode_and_says_what_the_scan_does_there(cli
     2026-09-19 that greys a rescan; in query mode the scan the operator asks
     for runs all the same, and the dialog says what becomes of what it finds.
     Custom mode is "what we have now": by its run mode (the test above)."""
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("query", by="test")
     assert node_state.worker_state() == "acquire-only"
     html = client.get("/admin/library").text

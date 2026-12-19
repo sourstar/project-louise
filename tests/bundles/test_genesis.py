@@ -8,7 +8,8 @@ import json
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, db
 from app.bundles import genesis, genesis_fetch
 from app.bundles.genesis import GenesisArchive, GenesisError, GenesisUnavailable
 
@@ -320,7 +321,7 @@ def test_fetcher_lands_shards_under_the_archive_class_and_records_them(
         h = current_handle()
         seen.append((name, h.priority if h else None))
         _fake_fetch(cache)(name, dest)
-    from app import stats
+    from app.store import stats
     stats.recorder().reset() if hasattr(stats.recorder(), "reset") else None
     result = genesis_fetch.run_fetcher(con, declared, fetch=fetch)
     assert result["fetched"] == ["0", "1"]
@@ -342,7 +343,7 @@ def test_fetcher_lands_shards_under_the_archive_class_and_records_them(
 
 def test_fetcher_is_bounded_by_the_cache_and_the_license(collection, monkeypatch):
     from dataclasses import replace
-    from app import config as config_mod
+    from app.store import config as config_mod
     from app.acquire.spec import LicenseAckRequiredError, LicenseClass
     from app.acquire import specs as specs_mod
     con = db.connect(collection)
@@ -407,7 +408,7 @@ def test_a_fetched_shard_applies_now_revisits_and_finalises(collection, monkeypa
     with a per-shard backoff that doubles after an empty pass), and goes
     FINAL — files deleted — once none is waiting."""
     from dataclasses import replace
-    from app import config as config_mod
+    from app.store import config as config_mod
     con = db.connect(collection)
     # ids 1..20 exist; shard "0" covers 0..9, shard "1" covers 10..19
     # (20 lies past the archive: a post-snapshot document)
@@ -504,7 +505,7 @@ def test_worker_starts_the_archive_fetcher_beside_the_corpus_fetch(collection, m
     went final (a cache slot freed)."""
     import threading
     from dataclasses import replace
-    from app import worker
+    from app.node import worker
     started = []
     monkeypatch.setattr(worker, "_archive_worker",
                         lambda c, reason: started.append((c.name, reason)))
@@ -551,7 +552,7 @@ def test_a_budgeted_pass_pauses_commits_and_resumes(collection, monkeypatch):
     by a restart (row left `applying`) resumes the same way."""
     import time as _time
     from dataclasses import replace
-    from app import config as config_mod
+    from app.store import config as config_mod
     con = db.connect(collection)
     cache = {}
     _write_medcpt_shard(cache, "0", range(1, 21))          # all 20 held and indexed
@@ -746,7 +747,7 @@ def test_a_proven_archive_survives_one_rejected_shard(collection, monkeypatch):
     to the local encoder. With NOTHING proven, a rejection still stops
     the archive (36 more downloads must not re-prove the same mismatch)."""
     from dataclasses import replace
-    from app import worker
+    from app.node import worker
     con = db.connect(collection)
     cache = {}
     _write_medcpt_shard(cache, "0", range(1, 10))
@@ -903,8 +904,8 @@ def test_the_card_says_rejected_only_while_nothing_has_proven_the_archive(collec
     shards kept importing. The archive is rejected only while nothing has
     proven it; a rejected shard beside a proven one is counted apart."""
     from dataclasses import replace
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     con = db.connect(collection)
     monkeypatch.setitem(genesis.ARCHIVES, "test-arc", _declared_archive(["0", "1"]))
     declared = replace(collection, genesis_archive="test-arc")
@@ -966,7 +967,7 @@ def test_a_remote_archive_is_drained_on_the_pipeline_thread_not_the_gpu_loop(
     alone and the pipeline loop drains it; a LOCAL archive keeps being
     drained wherever the collection's pipeline runs."""
     from dataclasses import replace
-    from app import worker
+    from app.node import worker
     con = db.connect(collection)
     drained = []
     monkeypatch.setattr(genesis, "drain_next_shard",
@@ -1022,7 +1023,7 @@ def test_the_apply_loop_chunks_a_batch_at_a_time(collection, monkeypatch):
     150 s wikivec pass, on one core while eleven idled. It now chunks the
     held batch through the parse pool; the results, the shape gate and the
     proof are unchanged."""
-    from app import parallel
+    from app.engines import parallel
     con = db.connect(collection)
     cache = {}
     _write_medcpt_shard(cache, "0", range(1, 21))
@@ -1043,7 +1044,7 @@ def test_the_apply_loop_chunks_a_batch_at_a_time(collection, monkeypatch):
 def test_a_document_whose_text_will_not_load_is_skipped_by_the_batch(collection, monkeypatch):
     """One unreadable document costs itself, not its batch — the contract
     the per-document call had, kept through the pool."""
-    from app import parallel, plugin_io
+    from app.engines import parallel, plugin_io
     con = db.connect(collection)
     cache = {}
     _write_medcpt_shard(cache, "0", range(1, 11))
@@ -1261,7 +1262,7 @@ def test_reopened_final_shards_are_fetched_again_not_counted_as_on_disk(
     what is on disk, so they come back one cache's worth at a time and
     every vector arrives."""
     from dataclasses import replace
-    from app import config as config_mod
+    from app.store import config as config_mod
     con = db.connect(collection)
     db.ensure_browse_index(con)
     cache = {}
@@ -1444,7 +1445,7 @@ def test_a_non_revisit_import_never_lowers_the_ledger(collection, monkeypatch, p
 
 def test_recount_sets_the_ledger_from_provenance_and_changes_nothing_twice(
         collection, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     from app.bundles import ledger
     con = db.connect(collection)
     cache = {}

@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from app import config, db, embeddings
+from app.store import config, db
+from app.engines import embeddings
 from app.hold import collection as col, envelope as env, records as rec
 from app.share import attest, contribute, coverage as cov, members as mem, peers, rendezvous, seeder
 from tests.hold.conftest import KEY
@@ -145,7 +146,7 @@ def test_alone_a_peer_takes_every_open_shard_builds_bundles_accepts_and_announce
             assert (root / "gutenberg" / "state" / "share" / snapshot.snapshot_id / e["member"]
                     / e["path"]).is_file()
     # the digest offers the bundles and claims the coverage (09 §9.9)
-    from app import copy_state
+    from app.hold import copy_state
     from app.share import gossip
     c.share = True
     c.manifest_path = root / "gutenberg" / "state" / "manifest.sqlite"
@@ -174,7 +175,8 @@ def test_alone_a_peer_takes_every_open_shard_builds_bundles_accepts_and_announce
 
 
 def test_the_command_runs_a_pass_per_collection_under_the_lock(ready, monkeypatch, capsys):
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     from app.hold import lock as lock_mod
     root, snapshot, codex, kw = ready
@@ -339,7 +341,8 @@ def test_a_bundle_is_announced_only_where_it_is_served(ready):
 
 
 def test_the_command_announces_where_the_file_shares_and_the_mode_seeds(ready, monkeypatch):
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     from app.hold import held_file
     root, snapshot, codex, kw = ready
     held = held_file._held_file(root, "gutenberg")
@@ -498,7 +501,8 @@ def test_the_build_marks_the_documents_it_completed_embedded_and_the_reconcile_c
     Lance and `embed_done = 0` — the build wrote vectors and never touched
     the manifest. After a shard's build the completed records are marked,
     after the write; `dev mark-embedded` marks what an older build left."""
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     root, snapshot, codex, kw = ready
     for check, key in (("roots", OURS), ("chunks", OURS), ("records-vs-origin", PEER)):
@@ -539,7 +543,8 @@ def test_the_held_path_chunks_only_the_documents_it_holds_vectors_for_and_stops_
     first; only those with a vector are chunked; a stop set between two
     documents ends the export with nothing written."""
     import threading
-    from app import embeddings, layers as layers_mod
+    from app.engines import embeddings
+    from app.format import layers as layers_mod
     from app.hold import land as landing, records as rec, vectors_build as vb
     root, snapshot, codex, kw = ready
     for check, key in (("roots", OURS), ("chunks", OURS), ("records-vs-origin", PEER)):
@@ -596,7 +601,7 @@ def test_the_held_path_reads_a_part_streamed_and_keeps_three_fields_a_record(rea
     GiB in 22 s, outside glibc's count (Python's small objects). The held
     path reads the part streamed, a record at a time, and keeps uid,
     native_id and content_hash."""
-    from app import embeddings
+    from app.engines import embeddings
     from app.hold import land as landing
     from app.hold import records as rec
     from app.hold import vectors_build as vb

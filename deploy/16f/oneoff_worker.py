@@ -119,7 +119,7 @@ def _inspect(container: str) -> dict | None:
 def _app_config() -> dict:
     from truenas_api_client import Client
     with Client() as c:
-        return c.call("app.config", APP)
+        return c.call("app.store.config", APP)
 
 
 def arguments(container: str, *, inspect=_inspect, app_config=_app_config) -> tuple[str, list[str]]:

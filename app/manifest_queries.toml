@@ -49,83 +49,83 @@
 # whose cost is `errors`; the rows a round or a page runs whose cost is
 # `corpus`.
 
-# ── the round: the pipeline's selections (app/worker.py) ───────────────────
+# ── the round: the pipeline's selections (app/node/worker.py) ───────────────────
 [[query]]
-sql = "worker:_RDF_PENDING"
+sql = "node.worker:_RDF_PENDING"
 runs = "round"
 cost = "errors"
 params = ["$retries"]
 
 [[query]]
-sql = "worker:_RDF_BATCH_PEERS"
+sql = "node.worker:_RDF_BATCH_PEERS"
 runs = "round"
 cost = "errors"
 params = ["$retries", "$uid", "$limit"]
 
 [[query]]
-sql = "worker:_RDF_AHEAD"
+sql = "node.worker:_RDF_AHEAD"
 runs = "round"
 cost = "errors"
 params = [0, "$retries", 0]
 
 [[query]]
-sql = "worker:_FTS_FRESH"
+sql = "node.worker:_FTS_FRESH"
 runs = "round"
 cost = "errors"
 params = ["$retries"]
 
 [[query]]
-sql = "worker:_FTS_FRESH_PEERS"
+sql = "node.worker:_FTS_FRESH_PEERS"
 runs = "round"
 cost = "errors"
 params = ["$retries", "$uid", "$limit"]
 
 [[query]]
-sql = "worker:_FTS_AHEAD"
+sql = "node.worker:_FTS_AHEAD"
 runs = "round"
 cost = "errors"
 params = [0, "$retries", 0]
 
 [[query]]
-sql = "worker:_FTS_NEXT"
+sql = "node.worker:_FTS_NEXT"
 runs = "round"
 cost = "errors"
 params = [0, 0, "$retries", "$limit"]
 
 [[query]]
-sql = "worker:_FTS_RECHECK"
+sql = "node.worker:_FTS_RECHECK"
 runs = "round"
 cost = "work"
 fill = { marks = 500 }
 params = ["$rowids"]
 
 [[query]]
-sql = "worker:_MARK_INDEXED"
+sql = "node.worker:_MARK_INDEXED"
 runs = "round"
 cost = "work"
 params = [1, 1, 3, 100, "$now", "$rowid", "$uid"]
 
 [[query]]
-sql = "worker:_FTS_REINDEX_WINDOWED"
+sql = "node.worker:_FTS_REINDEX_WINDOWED"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi", "$retries", "$fts_v", "$entity_v"]
 
 [[query]]
-sql = "worker:_FTS_REINDEX_PEERS"
+sql = "node.worker:_FTS_REINDEX_PEERS"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi", "$retries", "$fts_v", "$entity_v", "$uid", "$limit"]
 
 [[query]]
-sql = "worker:_FTS_REINDEX"
+sql = "node.worker:_FTS_REINDEX"
 runs = "nothing"
 cost = "corpus"
 params = ["$retries", "$fts_v", "$entity_v"]
 why = "the selection no index can answer (16.7–127.9 s a round, measured live): the windowed walk replaced it"
 
 [[query]]
-sql = "worker:_FTS_BATCH_PEERS"
+sql = "node.worker:_FTS_BATCH_PEERS"
 runs = "pass"
 cost = "corpus"
 params = ["$retries", "$fts_v", "$entity_v", "$uid", "$limit"]
@@ -133,7 +133,7 @@ why = "only a direct caller that did not come through the windowed selection (a 
 
 # ── the round: the embed selections ────────────────────────────────────────
 [[query]]
-sql = "worker:_QUEUE_ELIGIBLE"
+sql = "node.worker:_QUEUE_ELIGIBLE"
 runs = "round"
 cost = "work"
 params = ["$retries", "$embed_v", "$limit"]
@@ -141,59 +141,59 @@ plan = ["TEMP B-TREE"]
 why = "the sort is of the on-demand queue's own rows (a few hundred at most), by priority"
 
 [[query]]
-sql = "worker:_QUEUE_CLEANUP"
+sql = "node.worker:_QUEUE_CLEANUP"
 runs = "round"
 cost = "work"
 params = ["$retries"]
 
 [[query]]
-sql = "worker:_EMBED_BACKLOG"
+sql = "node.worker:_EMBED_BACKLOG"
 runs = "round"
 cost = "errors"
 params = ["$retries", 64]
 
 [[query]]
-sql = "worker:_FTS_BACKLOG"
+sql = "node.worker:_FTS_BACKLOG"
 runs = "round"
 cost = "errors"
 params = ["$retries", 64]
 
 [[query]]
-sql = "worker:_BACKFILL_SQL"
+sql = "node.worker:_BACKFILL_SQL"
 runs = "round"
 cost = "errors"
 fill = { covered = "" }
 params = ["$retries", 0, "$limit"]
 
 [[query]]
-sql = "worker:_BACKFILL_WINDOWED"
+sql = "node.worker:_BACKFILL_WINDOWED"
 runs = "round"
 cost = "window"
 fill = { covered = "" }
 params = ["$lo", "$hi", "$retries", "$limit"]
 
 [[query]]
-sql = "worker:_REEMBED_WINDOWED"
+sql = "node.worker:_REEMBED_WINDOWED"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi", "$embed_v", "$retries", "$limit"]
 
 [[query]]
-sql = "worker:_REEMBED_SQL"
+sql = "node.worker:_REEMBED_SQL"
 runs = "nothing"
 cost = "corpus"
 params = ["$embed_v", "$retries", 0, "$limit"]
 why = "the selection that reads the corpus (57.8 s on pubmed): the windowed walk is what runs"
 
 [[query]]
-sql = "worker:_RESIDUAL_SQL"
+sql = "node.worker:_RESIDUAL_SQL"
 runs = "round"
 cost = "work"
 fill = { marks = 500 }
 params = ["$uids", "$retries"]
 
 [[query]]
-sql = "embed_select:_LENGTH_PENDING"
+sql = "engines.embed_select:_LENGTH_PENDING"
 runs = "round"
 cost = "errors"
 params = ["$retries"]
@@ -206,70 +206,70 @@ params = ["$lo", "$hi"]
 
 # ── the round: the maintainers and a read-through sister's marks ───────────
 [[query]]
-sql = "catalog:_WINDOW_SQL"
+sql = "store.catalog:_WINDOW_SQL"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi"]
 
 [[query]]
-sql = "work_kind:WINDOW_SQL"
+sql = "ask.work_kind:WINDOW_SQL"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi", 1]
 
 [[query]]
-sql = "text_index:_R_WALK"
+sql = "hold.text_index:_R_WALK"
 runs = "round"
 cost = "window"
 params = ["$lo", "$hi", "$fts_v", "$entity_v", "$limit"]
 
 [[query]]
-sql = "text_index:_R_ROW"
+sql = "hold.text_index:_R_ROW"
 runs = "round"
 cost = "work"
 params = ["$uid"]
 
 [[query]]
-sql = "text_index:_W_ROW"
+sql = "hold.text_index:_W_ROW"
 runs = "round"
 cost = "work"
 params = ["$uid"]
 
 [[query]]
-sql = "text_index:_COPY"
+sql = "hold.text_index:_COPY"
 runs = "round"
 cost = "work"
 params = [1, 1, 3, 100, "$now", "$rowid", "$uid", "$none", "$none", "$none", "$none", "$none"]
 
 # ── passes: a verb, a check, a repair ──────────────────────────────────────
 [[query]]
-sql = "embed_marks:UNHELD_WINDOW_SQL"
+sql = "store.embed_marks:UNHELD_WINDOW_SQL"
 runs = "pass"
 cost = "window"
 params = ["$lo", "$hi"]
 
 [[query]]
-sql = "embed_marks:UNMARK_WINDOW_SQL"
+sql = "store.embed_marks:UNMARK_WINDOW_SQL"
 runs = "pass"
 cost = "window"
 params = ["$lo", "$hi"]
 
 [[query]]
-sql = "embed_marks:_DROPPED_GONE"
+sql = "store.embed_marks:_DROPPED_GONE"
 runs = "pass"
 cost = "work"
 fill = { marks = 500 }
 params = ["$uids"]
 
 [[query]]
-sql = "embed_marks:_DROPPED_PART"
+sql = "store.embed_marks:_DROPPED_PART"
 runs = "pass"
 cost = "work"
 fill = { marks = 500 }
 params = ["$uids"]
 
 [[query]]
-sql = "vector_removal:_NOT_DONE"
+sql = "engines.vector_removal:_NOT_DONE"
 runs = "pass"
 cost = "work"
 fill = { marks = 500 }
@@ -346,32 +346,32 @@ cost = "window"
 params = ["$lo", "$hi"]
 
 [[query]]
-sql = "build_check:CHUNKLESS_SQL"
+sql = "hold.build_check:CHUNKLESS_SQL"
 runs = "pass"
 cost = "corpus"
 why = "the build check's look for indexed documents with no chunk: once a check"
 
 [[query]]
-sql = "wikipedia_coverage:HELD_SQL"
+sql = "engines.wikipedia_coverage:HELD_SQL"
 runs = "pass"
 cost = "window"
 params = ["$lo", "$hi", "$limit"]
 
 [[query]]
-sql = "wikipedia_titles:SCAN_SQL"
+sql = "engines.wikipedia_titles:SCAN_SQL"
 runs = "pass"
 cost = "window"
 params = ["$lo", "$hi", "$limit"]
 
 [[query]]
-sql = "wikipedia_titles:ROW_SQL"
+sql = "engines.wikipedia_titles:ROW_SQL"
 runs = "pass"
 cost = "work"
 fill = { "" = 500 }
 params = ["$rowids"]
 
 [[query]]
-sql = "wikipedia_titles:UID_SQL"
+sql = "engines.wikipedia_titles:UID_SQL"
 runs = "pass"
 cost = "work"
 fill = { "" = 500 }
@@ -379,7 +379,7 @@ params = ["$uids"]
 
 # ── pages: a reader's or an operator's request ─────────────────────────────
 [[query]]
-sql = "api:_LANGS_SQL"
+sql = "surfaces.api:_LANGS_SQL"
 runs = "page"
 cost = "corpus"
 plan = ["TEMP B-TREE"]
@@ -407,33 +407,33 @@ fill = { us = 500, ts = 1 }
 params = ["$uids", "t"]
 
 [[query]]
-sql = "reader:READER_ROW_SQL"
+sql = "ask.reader:READER_ROW_SQL"
 runs = "page"
 cost = "work"
 params = ["$source", "$native"]
 
 [[query]]
-sql = "reader:READER_ROW_INT_SQL"
+sql = "ask.reader:READER_ROW_INT_SQL"
 runs = "page"
 cost = "work"
 params = [5]
 
 [[query]]
-sql = "text_index:_ANY_MARKED"
+sql = "hold.text_index:_ANY_MARKED"
 runs = "page"
 cost = "work"
 params = [500]
 
-# ── an operator's verb: `louise dev reindex` (app/louise.py) ───────────────
+# ── an operator's verb: `louise dev reindex` (app/surfaces/louise.py) ───────────────
 [[query]]
-sql = "louise:_REINDEX_ELIGIBLE"
+sql = "surfaces.louise:_REINDEX_ELIGIBLE"
 runs = "pass"
 cost = "work"
 fill = { marks = 900 }
 params = ["$uids"]
 
 [[query]]
-sql = "louise:_REINDEX_QUEUE"
+sql = "surfaces.louise:_REINDEX_QUEUE"
 runs = "pass"
 cost = "work"
 fill = { marks = 900 }

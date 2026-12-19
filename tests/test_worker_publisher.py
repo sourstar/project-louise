@@ -1,4 +1,4 @@
-"""The worker's publisher (app/worker.py `_publisher`; 07 §7.8, 2026-10-19):
+"""The worker's publisher (app/node/worker.py `_publisher`; 07 §7.8, 2026-10-19):
 where the mode embeds, every SHARED collection this worker runs gets a
 publish-only contribute pass — the open parts whose vectors the node
 holds, bundled and announced, whatever its embed mode says — one
@@ -8,7 +8,9 @@ holds the collection's lock, so a node published only paused."""
 import time
 from dataclasses import replace
 
-from app import collections as collections_mod, db, encoder_use, identity, node_state, worker
+from app.engines import collections as collections_mod, encoder_use
+from app.store import db, identity, node_state
+from app.node import worker
 from app.bundles import keys as node_keys
 from app.hold import land as landing, records as rec, vectors_build as vb
 from app.share import peers
@@ -65,7 +67,7 @@ def test_the_beat_publishes_what_the_embed_stage_finished_and_only_under_p2p(rea
         state = worker._publish_state["gutenberg"]
         assert (state["bundled"], state["awaiting"], state["announced"], state["interrupted"]) == (1, len(shards) - 1, 1, False)
         # the same summary in the node's store, where `node show` reads it from another process
-        from app import node_show
+        from app.node import node_show
         shown = node_show.show()["publish"]
         assert shown["gutenberg"]["bundled"] == 1 and shown["gutenberg"]["announced"] == 1
         events = [r["message"] for r in db.connect(local).execute(
@@ -148,7 +150,7 @@ def test_a_pass_stops_when_the_mode_stops_embedding(monkeypatch):
 
 def test_the_beat_gives_its_pass_the_mode_and_the_pause(monkeypatch):
     from types import SimpleNamespace
-    from app import node_state
+    from app.store import node_state
     seen = {}
 
     def fake_pass(c, codex, con, *, stop, log):
@@ -176,12 +178,12 @@ def test_a_pass_is_a_unit_the_retirement_waits_for_and_ends_at_its_next_ask(monk
     """The beat asked "does the worker hold its lock?" once, before a pass
     that lasts up to its budget, and the retirement — a pause, a forget —
     waited for nothing of the publisher's thread: the lock went while the
-    pass bundled into the collection. The pass is a unit (app/at_work.py):
+    pass bundled into the collection. The pass is a unit (app/store/at_work.py):
     registered, THEN asked; its stop reads that the node let the collection
     go; and the retirement waits it out."""
     import threading
     from types import SimpleNamespace
-    from app import at_work, node_state
+    from app.store import at_work, node_state
     inside, leave, seen = threading.Event(), threading.Event(), {}
 
     def a_pass(c, codex, con, *, stop, log):

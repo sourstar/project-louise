@@ -1,4 +1,4 @@
-"""The parse pool (app/parallel.py, amendment 47): child processes compute
+"""The parse pool (app/engines/parallel.py, amendment 47): child processes compute
 chunks, metadata and pack records — the same results as the serial path,
 one failure per document, and the writers stay in the worker."""
 import os
@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, layers, parallel, plugin_io, worker
+from app.engines import collections as collections_mod, discovery, parallel, plugin_io
+from app.store import config, db
+from app.format import layers
+from app.node import worker
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -96,7 +99,8 @@ def test_the_fts_stage_tags_each_document_in_the_child_that_cut_it(isolated_conf
     three of three py-spy samples in the citation resolver, the pool's
     children running 0 of 90 s for 79 (2026-10-30). The children tag now,
     with the chunks; the worker only writes, and the tags are the serial ones."""
-    from app import entities, refs
+    from app.engines import entities
+    from app import refs
     from app.refs import store as refs_store
     rcon = refs.connect(config.refs_db_path())
     refs_store.sync_all(rcon, FIXTURES / "refs-mini")
@@ -128,7 +132,7 @@ def test_prefetch_prepares_the_next_container_once_in_the_background(isolated_co
     while eleven pool children idled — 34 builds an hour, each blocking a
     batch. The pool now PREPARES containers ahead, once per container."""
     from dataclasses import replace
-    from app import licensing
+    from app.engines import licensing
     from app.plugins.pubmed import pack
     fixtures = Path(__file__).resolve().parent / "fixtures" / "pubmed-mini"
     d = tmp_path / "pm"
@@ -343,11 +347,11 @@ def test_a_slimmed_record_keeps_what_every_cutoff_rule_reads():
 
 
 def test_a_build_under_a_changing_profile_writes_the_serial_bytes(isolated_config, tmp_path, monkeypatch):
-    """The node profile (app/cpu_limit.py) changes how many parts run, never
+    """The node profile (app/store/cpu_limit.py) changes how many parts run, never
     what they produce: a build whose limit goes 12 -> 0 (paused) -> 8 -> 1
     through real children writes every part byte-identical to a serial build."""
-    from app import cpu_limit, node_profile
-    from app.node_profile import Active, GpuLevel, Profile
+    from app.store import cpu_limit, node_profile
+    from app.store.node_profile import Active, GpuLevel, Profile
     from app.pack import build as pack_build, manifest as manifest_mod
     from tests.conftest import gutenberg_books
     corpus = gutenberg_books(tmp_path / "many", 160)
@@ -1164,7 +1168,7 @@ def test_an_operator_pass_keeps_its_children_unless_the_env_says_otherwise(monke
     """500 tasks a child replaced every child of wikidata's build every few
     seconds (München, 2026-10-30); an operator pass keeps them for 20,000
     unless PARSE_TASKS_PER_CHILD is set, as the worker's env sets it."""
-    from app import louise
+    from app.surfaces import louise
     monkeypatch.setattr(config, "BUILD_WHOLE_QUOTA", True)
     monkeypatch.setattr(config, "build_parse_processes", lambda: 3)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
@@ -1307,7 +1311,7 @@ def test_a_pass_whose_child_was_killed_for_memory_ends_and_computes_nothing_agai
     document 43 times in one day; the pass ends (exit 137, held by its
     supervisor). A SIGKILL that is not the memory killer's still recovers
     (test_a_pass_survives_a_child_the_kernel_killed)."""
-    from app import oom_hold
+    from app.engines import oom_hold
     cg = tmp_path / "cgroup"
     cg.mkdir()
     (cg / "memory.events").write_text("oom_kill 7\n")
@@ -1328,7 +1332,7 @@ def test_a_batch_whose_child_was_killed_for_memory_is_not_parsed_in_the_worker(i
     is a deferral (MemoryKilled is a MemoryWait, `worker.transient_failure`)."""
     from concurrent.futures import Future
     from concurrent.futures.process import BrokenProcessPool
-    from app import oom_hold
+    from app.engines import oom_hold
     c, rows = _gutenberg(tmp_path, corpus_dir)
     assert len(rows) > 1
     cg = tmp_path / "cgroup"
@@ -1377,7 +1381,7 @@ def test_an_unordered_pass_survives_a_child_the_kernel_killed_and_ends_on_a_memo
     marker = str(tmp_path / "killed")
     got = dict(parallel.each_part_unordered(_dies_once, [(marker, i) for i in range(12)]))
     assert got == {i: i * i for i in range(12)} and Path(marker).exists()
-    from app import oom_hold
+    from app.engines import oom_hold
     cg = tmp_path / "cgroup"
     cg.mkdir()
     (cg / "memory.events").write_text("oom_kill 7\n")
@@ -1442,7 +1446,8 @@ def test_the_stream_starts_a_child_only_where_the_container_holds_one_more(isola
     import types
     from concurrent.futures import Future
 
-    from app import pool_progress, scheduled_checks
+    from app.engines import pool_progress
+    from app.node import scheduled_checks
     c, rows = _gutenberg(tmp_path, corpus_dir)
     rows = [dict(r) for r in (rows * 20)[:60]]
     pages = [rows[i:i + 12] for i in range(0, 60, 12)]

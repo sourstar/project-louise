@@ -9,8 +9,9 @@ from dataclasses import replace
 
 import pytest
 
-from app import collections as collections_mod
-from app import licensing, platform_config
+from app.engines import collections as collections_mod
+from app.engines import licensing
+from app.store import platform_config
 from app.hold import shard as shard_mod
 from app.hold import snapshot as sn
 from app.share import gossip, messages, patch, seeder
@@ -104,7 +105,7 @@ def _attested(node, c, codex) -> None:  # noqa: F811
 
 
 def _not_in_use(monkeypatch, c):
-    from app import copy_state
+    from app.hold import copy_state
     monkeypatch.setattr(copy_state, "of", lambda collection: copy_state.CopyState(
         copy_state.QUARANTINE, ("its roots are not checked yet",), copy_state.ORIGIN_PASSED, True))
 
@@ -178,7 +179,7 @@ def test_the_seeder_neither_publishes_nor_announces_a_collection_whose_terms_are
     through the DHT — one announce in the probe — while the digest named
     nothing of it, the live set withheld the torrents and a pull answered
     nothing: a searcher led to a peer that gives it nothing (04 §4.2)."""
-    from app import db
+    from app.store import db
     from tests.share.test_seeder import FakeSession, quiet_sessions
     c, codex, *_ = a_shared_collection(node, monkeypatch)
     quiet_sessions(monkeypatch)
@@ -194,7 +195,7 @@ def test_the_seeder_neither_publishes_nor_announces_a_collection_whose_terms_are
 def test_a_collection_served_whose_terms_stop_being_acknowledged_is_unpublished(node, monkeypatch):  # noqa: F811
     """An acknowledgement is of a text, by its hash (04 §4.4): terms that
     change leave the collection shared in its file and not acknowledged."""
-    from app import db
+    from app.store import db
     from tests.share.test_seeder import FakeSession, quiet_sessions
     c, codex, *_ = a_shared_collection(node, monkeypatch)
     quiet_sessions(monkeypatch)
@@ -210,7 +211,7 @@ def test_a_collection_served_whose_terms_stop_being_acknowledged_is_unpublished(
 
 
 def test_a_gate_that_fails_publishes_nothing(node, monkeypatch):  # noqa: F811
-    from app import db
+    from app.store import db
     from tests.share.test_seeder import FakeSession, quiet_sessions
     c, codex, *_ = a_shared_collection(node, monkeypatch)
     quiet_sessions(monkeypatch)

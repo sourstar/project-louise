@@ -194,7 +194,7 @@ stay in the pack; the row carries one.
 5. ✔ (2026-10-19 night) The chunker `wikidata-text` (`chunker.py`:
    Wikimedia's rule over our rendered text, the instance-of line first and
    sticky, a tokenizer named by sha256 under `TOKENIZERS_DIR`, registered
-   in app/chunking.py) and D6 (`tokenizers==0.22.1` in requirements.txt —
+   in app/format/chunking.py) and D6 (`tokenizers==0.22.1` in requirements.txt —
    München rebuilds the gate image); the slicing scheme `range=` in
    app/pack/slicing.py. ✔ (same night) The pack, the label table, the
    source (pack.py, source.py). ✔ (same night) The acquisition spec

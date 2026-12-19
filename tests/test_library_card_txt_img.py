@@ -12,7 +12,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from app import web
+from app.surfaces import web
 
 STAGES = ("fetched", "parsed", "indexed", "embedded")
 

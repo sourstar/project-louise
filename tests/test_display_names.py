@@ -1,11 +1,12 @@
-"""app/display_names.py — the name a page shows for a collection, apart from
+"""app/store/display_names.py — the name a page shows for a collection, apart from
 its folders (operator, 2026-11-13: "the name tag shall be independent from the
 folders naming"; "some univoque (post fix?) tag shall be added" for sisters;
 "No, chunking may differ"). The rules, the card's rename (the file's `title`
 only, no folder moved), and the CLI finding a collection by that name."""
 import pytest
 
-from app import collections as collections_mod, display_names as dn
+from app.engines import collections as collections_mod
+from app.store import display_names as dn
 from app.hold import collection as col
 from app.hold.codex import CodexError
 
@@ -132,7 +133,7 @@ def node(tmp_path, monkeypatch):
 
 
 def test_the_cli_finds_a_collection_by_the_name_a_page_shows(node):
-    from app import collection_file
+    from app.engines import collection_file
     root = node
     (c,) = collections_mod.load_annotations()
     collection_file.set_values(c.name, {"title": "Same works"})

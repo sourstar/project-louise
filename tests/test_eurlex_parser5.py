@@ -15,7 +15,7 @@ import shutil
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.plugins.base import DiscoverState
 from app.plugins.eurlex import SOURCE, formex, from_tree
 from app.plugins.eurlex import source as src
@@ -127,13 +127,13 @@ def test_no_start_stated_the_act_s_own_date_is_a_provisional_start_and_said(tmp_
     assert "no publication or entry into force" in doc.extra["valid_from_provisional"]
     assert "start-from-document-date" in [i.code for i in doc.issues]
     assert doc.extra["body_root"] == "ACT"
-    from app import validity
+    from app.engines import validity
     got = validity.of_doc(doc, validity.declared(SimpleCollection()))
     assert got["start_basis"] == doc.extra["valid_from_provisional"], "said on every result"
 
 
 def test_no_date_at_all_the_record_is_held_and_takes_no_part_in_the_filter(tmp_path, monkeypatch):
-    from app import validity
+    from app.engines import validity
     doc = _unit_without_dates(tmp_path, monkeypatch, date_document=None)
     assert "valid_from" not in doc.extra and doc.sections
     assert "no-start-of-validity" in [i.code for i in doc.issues]

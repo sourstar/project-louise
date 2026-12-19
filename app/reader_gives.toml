@@ -67,25 +67,25 @@
 [[rule]]
 name = "hidden"
 what = "a collection hidden from this viewer does not exist for them: its file says `hidden = true`, or their own account's hide list names it; an admin and the node's own processes see it"
-by = "app/collections.py:hidden_from"
+by = "app/engines/collections.py:hidden_from"
 says = "07 §7.8 `hidden` (operator 2026-11-28); 07 §7.4, the users tab; docs/notes/collection-hide.md"
 
 [[rule]]
 name = "private"
 what = "a deposit collection is given to its depositor and to an admin, never by an open route"
-by = "app/collections.py:is_private"
+by = "app/engines/collections.py:is_private"
 says = "02 §2.9; 07 §7.4: \"a guest on the LAN is not the depositor either\""
 
 [[rule]]
 name = "terms"
 what = "nothing of a yellow or red collection is used before its terms are acknowledged here, however it arrived"
-by = "app/licensing.py:state_for"
+by = "app/engines/licensing.py:state_for"
 says = "invariant 9; 04 §4.4"
 
 [[rule]]
 name = "tested"
 what = "a copy refused at start, or in quarantine, is not in use"
-by = "app/query_service.py:withheld_reason"
+by = "app/ask/query_service.py:withheld_reason"
 says = "invariant 1 (\"not served, shared or searched\"); 03 §3.6 (\"using it waits for the tests\"; in quarantine \"a copy enters no search\")"
 
 [[rule]]
@@ -100,13 +100,13 @@ says = "04 §4.4 (\"a reader shows the origin's page\"); 05 §5.3 (\"what leaves
 name = "names"
 kind = "reads"
 what = "the collections the Ask page and the users' Library name"
-at = ["app/web.py:ask_page", "app/web.py:user_library_page"]
+at = ["app/surfaces/web.py:ask_page", "app/surfaces/web.py:user_library_page"]
 asks = ["load_public("]
-through = ["app/collections.py:seen: if not hidden_here(c)",
-           "app/collections.py:hidden_here: hidden_from(viewing.current(), collection)"]
+through = ["app/engines/collections.py:seen: if not hidden_here(c)",
+           "app/engines/collections.py:hidden_here: hidden_from(viewing.current(), collection)"]
 [way.heeds]
-hidden = "app/collections.py:load_public: return seen("
-private = "app/collections.py:load_public: if not is_private(c)"
+hidden = "app/engines/collections.py:load_public: return seen("
+private = "app/engines/collections.py:load_public: if not is_private(c)"
 [way.unheeded]
 terms = "not: a name is not the collection's data; the page names what is held, and the search says why one is left out (05 §5.3 `withheld`)"
 tested = "not: as the terms — named, and its search says why it is withheld"
@@ -116,15 +116,15 @@ red = "not: no text is in a name"
 name = "models"
 kind = "reads"
 what = "`louise/<name>` per collection a search may use: `/v1/models`, and the Connect page's list"
-at = ["app/api.py:models", "app/web.py:connect_page"]
+at = ["app/surfaces/api.py:models", "app/surfaces/web.py:connect_page"]
 asks = ["model_ids("]
-through = ["app/web.py:model_ids: query_service.resolve_collections(None)",
-           "app/query_service.py:resolve_collections: withheld_reason(c) is None"]
+through = ["app/surfaces/web.py:model_ids: query_service.resolve_collections(None)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
-hidden = "app/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
-private = "app/query_service.py:resolve_collections: collections_mod.is_private(c)"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 [way.unheeded]
 red = "not: no text is in a name"
 
@@ -140,38 +140,38 @@ through = ["app/ask/chat.py:_ask: call = call or mcp._call_tool",
            "app/ask/mcp.py:_call_tool: return results.search(args[\"query\"]",
            "app/ask/results.py:search: run = run or query_service.run_search",
            "app/ask/results.py:search: r = result_of(c, ctx, hit, 0, own_key=own_key",
-           "app/query_service.py:run_search: resolve_collections(collection_names, private=private)",
-           "app/query_service.py:resolve_collections: withheld_reason(c) is None"]
+           "app/ask/query_service.py:run_search: resolve_collections(collection_names, private=private)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
-hidden = "app/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
-private = "app/query_service.py:resolve_collections: collections_mod.is_private(c)"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 red = "app/ask/results.py:result_of: if ctx[\"red\"]:"
 
 [[way]]
 name = "question"
 kind = "reads"
 what = "the pages' question and the older protocols': the Ask page's search and its relay, `/api/search`, `/v1/chat/completions`"
-at = ["app/web.py:ask_query", "app/web.py:relay_start", "app/api.py:api_search", "app/api.py:chat_completions"]
+at = ["app/surfaces/web.py:ask_query", "app/surfaces/web.py:relay_start", "app/surfaces/api.py:api_search", "app/surfaces/api.py:chat_completions"]
 asks = ["_ask_result", "relay.start", "_search_and_log", "_run_search"]
-alias = ["app/api.py: _run_search = query_service.run_search"]
-through = ["app/web.py:_ask_result: _ask_searched(body)",
-           "app/web.py:_ask_searched: query_service.run_search(body.collections",
-           "app/web.py:relay_start: _relay_search(jj, qq, admin)",
-           "app/web.py:_relay_search: _relay_search_traced, job, body, trace)",
-           "app/web.py:_relay_search_traced: result = _ask_result(body)",
-           "app/web.py:relay_start: _relay_answer_job(jj, cc, admin)",
-           "app/web.py:_relay_answer_job: query_trace.within(trace, _relay_answer, job, chat, trace)",
-           "app/web.py:_relay_answer: api._run_search(",
-           "app/api.py:_search_and_log: _run_search(body.collections",
-           "app/query_service.py:run_search: resolve_collections(collection_names, private=private)",
-           "app/query_service.py:resolve_collections: withheld_reason(c) is None"]
+alias = ["app/surfaces/api.py: _run_search = query_service.run_search"]
+through = ["app/surfaces/web.py:_ask_result: _ask_searched(body)",
+           "app/surfaces/web.py:_ask_searched: query_service.run_search(body.collections",
+           "app/surfaces/web.py:relay_start: _relay_search(jj, qq, admin)",
+           "app/surfaces/web.py:_relay_search: _relay_search_traced, job, body, trace)",
+           "app/surfaces/web.py:_relay_search_traced: result = _ask_result(body)",
+           "app/surfaces/web.py:relay_start: _relay_answer_job(jj, cc, admin)",
+           "app/surfaces/web.py:_relay_answer_job: query_trace.within(trace, _relay_answer, job, chat, trace)",
+           "app/surfaces/web.py:_relay_answer: api._run_search(",
+           "app/surfaces/api.py:_search_and_log: _run_search(body.collections",
+           "app/ask/query_service.py:run_search: resolve_collections(collection_names, private=private)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
-hidden = "app/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
-private = "app/query_service.py:resolve_collections: collections_mod.is_private(c)"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 [way.unheeded]
 red = "open: the machine interface carries `origin_url` for a red-class hit (the `ask` row); these four give the hit's text whatever the class, the Ask page among them — \"over HTTP\" (05 §5.3) read to the letter"
 
@@ -179,15 +179,15 @@ red = "open: the machine interface carries `origin_url` for a red-class hit (the
 name = "verify"
 kind = "reads"
 what = "T4 on chunks a caller names, `/api/verify`: what was checked and what failed"
-at = ["app/api.py:api_verify"]
+at = ["app/surfaces/api.py:api_verify"]
 asks = ["_resolve_collections("]
-alias = ["app/api.py: _resolve_collections = query_service.resolve_collections"]
-through = ["app/query_service.py:resolve_collections: withheld_reason(c) is None"]
+alias = ["app/surfaces/api.py: _resolve_collections = query_service.resolve_collections"]
+through = ["app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
-hidden = "app/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
-private = "app/query_service.py:resolve_collections: collections_mod.is_private(c)"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 [way.unheeded]
 red = "not: what was checked and what failed, by chunk id: no text of a record"
 
@@ -197,13 +197,13 @@ red = "not: what was checked and what failed, by chunk id: no text of a record"
 name = "reader"
 kind = "reads"
 what = "the document behind a hit, whole: `/read/{collection}/{id}` and its first screen"
-at = ["app/web.py:read_document", "app/web.py:read_screen"]
+at = ["app/surfaces/web.py:read_document", "app/surfaces/web.py:read_screen"]
 asks = ["reader.collection_by_name("]
 each = ["_refuse_withheld("]
 [way.heeds]
-hidden = "app/reader.py:collection_by_name: collections_mod.load_public()"
-private = "app/reader.py:collection_by_name: collections_mod.load_public()"
-terms = "app/web.py:_refuse_withheld: licensing.require_ack(collection, use=use)"
+hidden = "app/ask/reader.py:collection_by_name: collections_mod.load_public()"
+private = "app/ask/reader.py:collection_by_name: collections_mod.load_public()"
+terms = "app/surfaces/web.py:_refuse_withheld: licensing.require_ack(collection, use=use)"
 [way.unheeded]
 tested = "open: a copy no search enters — in quarantine, or refused at start — is still read here by its address; 03 §3.6 says its use waits for the tests and names the search alone"
 red = "open: 04 §4.4 says a reader shows the origin's page; this one shows the text whatever the class"
@@ -212,13 +212,13 @@ red = "open: 04 §4.4 says a reader shows the origin's page; this one shows the 
 name = "catalogue"
 kind = "reads"
 what = "the default collection's catalogue: `/api/books`, a book and its summary"
-at = ["app/api.py:books", "app/api.py:book_detail", "app/api.py:summary_status"]
+at = ["app/surfaces/api.py:books", "app/surfaces/api.py:book_detail", "app/surfaces/api.py:summary_status"]
 asks = ["_collection()"]
 each = ["web._refuse_withheld("]
 [way.heeds]
-hidden = "app/api.py:_collection: collections_mod.hidden_here(c)"
-private = "app/api.py:_collection: collections_mod.is_private(c)"
-terms = "app/web.py:_refuse_withheld: licensing.require_ack(collection, use=use)"
+hidden = "app/surfaces/api.py:_collection: collections_mod.hidden_here(c)"
+private = "app/surfaces/api.py:_collection: collections_mod.is_private(c)"
+terms = "app/surfaces/web.py:_refuse_withheld: licensing.require_ack(collection, use=use)"
 [way.unheeded]
 tested = "open: as the reader page — a copy no search enters is still given here by its address"
 red = "open: a book's detail and its summary are made of its text, given whatever the class"
@@ -227,11 +227,11 @@ red = "open: a book's detail and its summary are made of its text, given whateve
 name = "counts"
 kind = "reads"
 what = "the default collection's counts, its sizes on disk and the node's event lines: `/api/status`, `/api/stats`, `/api/events`"
-at = ["app/api.py:status", "app/api.py:stats", "app/api.py:events"]
+at = ["app/surfaces/api.py:status", "app/surfaces/api.py:stats", "app/surfaces/api.py:events"]
 asks = ["_collection()", "_con()"]
 [way.heeds]
-hidden = "app/api.py:events: collections_mod.hidden_names_here()"
-private = "app/api.py:_collection: collections_mod.is_private(c)"
+hidden = "app/surfaces/api.py:events: collections_mod.hidden_names_here()"
+private = "app/surfaces/api.py:_collection: collections_mod.is_private(c)"
 [way.unheeded]
 terms = "not: how much is held and what the node did are about the node's work, not the collection's data"
 tested = "not: as the terms — the counts of a copy in quarantine are how its tests are followed"
@@ -245,10 +245,10 @@ kind = "reads"
 what = "a plate's bytes, its preview and its view: `/api/ask/figure`"
 at = ["app/ask/api.py:figure"]
 asks = ["figures_mod.figure_place"]
-through = ["app/collections.py:resolve_seen: shut = closed_names_here(held)"]
+through = ["app/engines/collections.py:resolve_seen: shut = closed_names_here(held)"]
 [way.heeds]
 hidden = "app/ask/figures.py:figure_place: collections_mod.resolve_seen(root, collection)"
-private = "app/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
+private = "app/engines/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
 terms = "app/ask/figures.py:figure_place: licensing.state_on_disk(root, name, codex) == licensing.MISSING"
 red = "app/ask/figures.py:figure_place: codex.license.cls == \"red\""
 [way.unheeded]
@@ -260,10 +260,10 @@ kind = "reads"
 what = "a collection's fields, their values and this peer's counts: `/api/ask/facets/{collection}`"
 at = ["app/ask/api.py:facets"]
 asks = ["facets_mod.listing"]
-through = ["app/collections.py:resolve_seen: shut = closed_names_here(held)"]
+through = ["app/engines/collections.py:resolve_seen: shut = closed_names_here(held)"]
 [way.heeds]
 hidden = "app/ask/facets.py:listing: collections_mod.resolve_seen(root, collection)"
-private = "app/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
+private = "app/engines/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
 terms = "app/ask/facets.py:listing: licensing.state_on_disk(root, name, codex) == licensing.MISSING"
 [way.unheeded]
 tested = "open: as the reader page — a copy no search enters is still given here by its address"
@@ -279,11 +279,11 @@ through = ["app/ask/traverse.py:traverse: name, codex = _resolved(root, collecti
            "app/ask/traverse.py:traverse: targets = _listed(root)",
            "app/ask/traverse.py:_resolved: if not _acknowledged(root, name, codex):",
            "app/ask/traverse.py:_listed: collections_mod.listed_seen(root) if _acknowledged(root, n, c)",
-           "app/collections.py:resolve_seen: shut = closed_names_here(held)",
-           "app/collections.py:listed_seen: shut = closed_names_here(held)"]
+           "app/engines/collections.py:resolve_seen: shut = closed_names_here(held)",
+           "app/engines/collections.py:listed_seen: shut = closed_names_here(held)"]
 [way.heeds]
 hidden = "app/ask/traverse.py:_resolved: collections_mod.resolve_seen(root, ref)"
-private = "app/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
+private = "app/engines/collections.py:closed_names_here: getattr(c, \"plugin\", None) == \"deposit\""
 terms = "app/ask/traverse.py:_acknowledged: licensing.state_on_disk(root, name, codex) != licensing.MISSING"
 [way.unheeded]
 tested = "open: as the reader page — a copy no search enters is still given here by its address"
@@ -330,13 +330,13 @@ tested = "not: as the terms — and open there"
 name = "stores"
 kind = "reads"
 what = "the vector stores listed: `GET /v1/vector_stores`"
-at = ["app/openai_stores.py:list_stores"]
+at = ["app/surfaces/openai_stores.py:list_stores"]
 asks = ["query_service.withheld_reason("]
 [way.heeds]
-hidden = "app/openai_stores.py:list_stores: collections_mod.hidden_here(c)"
-private = "app/openai_stores.py:list_stores: if show_private:"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/surfaces/openai_stores.py:list_stores: collections_mod.hidden_here(c)"
+private = "app/surfaces/openai_stores.py:list_stores: if show_private:"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 [way.unheeded]
 red = "not: no text is in a name"
 
@@ -344,28 +344,28 @@ red = "not: no text is in a name"
 name = "store"
 kind = "reads"
 what = "a vector store by its id: itself, its files (a curated collection's records by uid), a file and its text, its batches"
-at = ["app/openai_stores.py:get_store", "app/openai_stores.py:list_files_in_store",
-      "app/openai_stores.py:get_file_in_store", "app/openai_stores.py:file_content_in_store",
-      "app/openai_stores.py:get_batch", "app/openai_stores.py:batch_files"]
+at = ["app/surfaces/openai_stores.py:get_store", "app/surfaces/openai_stores.py:list_files_in_store",
+      "app/surfaces/openai_stores.py:get_file_in_store", "app/surfaces/openai_stores.py:file_content_in_store",
+      "app/surfaces/openai_stores.py:get_batch", "app/surfaces/openai_stores.py:batch_files"]
 asks = ["_store(request, store_id)"]
 [way.heeds]
-hidden = "app/openai_stores.py:_store: collections_mod.hidden_here(c)"
-private = "app/openai_stores.py:_store: private and not _depositor(request)"
-terms = "app/openai_stores.py:_store: query_service.withheld_reason(c)"
-tested = "app/openai_stores.py:_store: query_service.withheld_reason(c)"
-red = "app/openai_stores.py:file_content_in_store: c.codex.license.cls == \"red\""
+hidden = "app/surfaces/openai_stores.py:_store: collections_mod.hidden_here(c)"
+private = "app/surfaces/openai_stores.py:_store: private and not _depositor(request)"
+terms = "app/surfaces/openai_stores.py:_store: query_service.withheld_reason(c)"
+tested = "app/surfaces/openai_stores.py:_store: query_service.withheld_reason(c)"
+red = "app/surfaces/openai_stores.py:file_content_in_store: c.codex.license.cls == \"red\""
 
 [[way]]
 name = "store-search"
 kind = "reads"
 what = "a vector store searched: `POST /v1/vector_stores/{id}/search`"
-at = ["app/openai_stores.py:search_store"]
+at = ["app/surfaces/openai_stores.py:search_store"]
 asks = ["_store(request, store_id)"]
 [way.heeds]
-hidden = "app/openai_stores.py:_store: collections_mod.hidden_here(c)"
-private = "app/openai_stores.py:_store: private and not _depositor(request)"
-terms = "app/openai_stores.py:_store: query_service.withheld_reason(c)"
-tested = "app/openai_stores.py:_store: query_service.withheld_reason(c)"
+hidden = "app/surfaces/openai_stores.py:_store: collections_mod.hidden_here(c)"
+private = "app/surfaces/openai_stores.py:_store: private and not _depositor(request)"
+terms = "app/surfaces/openai_stores.py:_store: query_service.withheld_reason(c)"
+tested = "app/surfaces/openai_stores.py:_store: query_service.withheld_reason(c)"
 [way.unheeded]
 red = "open: the store's `content` route refuses a red collection's text one route away; its search gives the hit's text"
 
@@ -375,12 +375,12 @@ red = "open: the store's `content` route refuses a red collection's text one rou
 name = "agent-names"
 kind = "reads"
 what = "LocalAGI's listing: its deposit collections, and every held collection read-only"
-at = ["app/localagi.py:list_collections"]
+at = ["app/surfaces/localagi.py:list_collections"]
 asks = ["collections_mod.load_all()"]
-gate = "app/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
+gate = "app/surfaces/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
 [way.heeds]
-hidden = "app/localagi.py:list_collections: collections_mod.hidden_here(c)"
-private = "app/localagi.py:require_caller: auth.deposit_caller(authorization)"
+hidden = "app/surfaces/localagi.py:list_collections: collections_mod.hidden_here(c)"
+private = "app/surfaces/localagi.py:require_caller: auth.deposit_caller(authorization)"
 [way.unheeded]
 terms = "not: a name is not the collection's data, as on the Ask page"
 tested = "not: a name is not the collection's data; its search says why it is withheld"
@@ -390,16 +390,16 @@ red = "not: no text is in a name"
 name = "agent-search"
 kind = "reads"
 what = "LocalAGI's search of one collection, a deposit one or a curated one"
-at = ["app/localagi.py:search"]
+at = ["app/surfaces/localagi.py:search"]
 asks = ["query_service.run_search"]
-gate = "app/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
-through = ["app/query_service.py:run_search: resolve_collections(collection_names, private=private)",
-           "app/query_service.py:resolve_collections: withheld_reason(c) is None"]
+gate = "app/surfaces/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
+through = ["app/ask/query_service.py:run_search: resolve_collections(collection_names, private=private)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
-hidden = "app/localagi.py:search: collections_mod.hidden_here(c)"
-private = "app/localagi.py:require_caller: auth.deposit_caller(authorization)"
-terms = "app/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
-tested = "app/query_service.py:withheld_reason: copy_state.withholds(collection)"
+hidden = "app/surfaces/localagi.py:search: collections_mod.hidden_here(c)"
+private = "app/surfaces/localagi.py:require_caller: auth.deposit_caller(authorization)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
 [way.unheeded]
 red = "open: as the pages' question: the hit's text whatever the class"
 
@@ -409,17 +409,17 @@ red = "open: as the pages' question: the hit's text whatever the class"
 name = "kept-result"
 kind = "prints"
 what = "a search's result kept for the answer that follows it: never an admin's to a reader while anything is hidden from them"
-at = ["app/web.py:kept_search"]
-within = "app/web.py:ask_query"
-holds = ["app/web.py:kept_search: collections_mod.hidden_names_here()"]
+at = ["app/surfaces/web.py:kept_search"]
+within = "app/surfaces/web.py:ask_query"
+holds = ["app/surfaces/web.py:kept_search: collections_mod.hidden_names_here()"]
 
 [[way]]
 name = "pdf"
 kind = "prints"
 what = "an answer saved as a PDF: the answer and the hits a search gave this reader, and its plates fetched as the `plate` row's are"
-at = ["app/web.py:ask_save_pdf", "app/ask/api.py:pdf", "app/ask/api.py:pdf_kept"]
-holds = ["app/ask_pdf.py:kept: collections_mod.hidden_names_here()",
-         "app/ask_pdf.py:_plate_bytes: figures_mod.figure_place(collection, uid, hash_)"]
+at = ["app/surfaces/web.py:ask_save_pdf", "app/ask/api.py:pdf", "app/ask/api.py:pdf_kept"]
+holds = ["app/ask/ask_pdf.py:kept: collections_mod.hidden_names_here()",
+         "app/ask/ask_pdf.py:_plate_bytes: figures_mod.figure_place(collection, uid, hash_)"]
 
 # ---- the depositor's own --------------------------------------------------------------
 
@@ -427,20 +427,20 @@ holds = ["app/ask_pdf.py:kept: collections_mod.hidden_names_here()",
 name = "agent-deposits"
 kind = "deposits"
 what = "LocalAGI's deposit routes: create, the entries and one entry, delete, reset, upload, the sources"
-at = ["app/localagi.py:create", "app/localagi.py:entries", "app/localagi.py:entry", "app/localagi.py:delete_entry",
-      "app/localagi.py:reset", "app/localagi.py:upload", "app/localagi.py:list_sources",
-      "app/localagi.py:add_source", "app/localagi.py:remove_source"]
-gate = "app/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
+at = ["app/surfaces/localagi.py:create", "app/surfaces/localagi.py:entries", "app/surfaces/localagi.py:entry", "app/surfaces/localagi.py:delete_entry",
+      "app/surfaces/localagi.py:reset", "app/surfaces/localagi.py:upload", "app/surfaces/localagi.py:list_sources",
+      "app/surfaces/localagi.py:add_source", "app/surfaces/localagi.py:remove_source"]
+gate = "app/surfaces/localagi.py: router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_caller)])"
 
 [[way]]
 name = "store-deposits"
 kind = "deposits"
 what = "the vector stores' writes and the uploaded files: a store created, modified, deleted; a file attached, updated, detached; a batch; `/v1/files`"
-at = ["app/openai_stores.py:create_store", "app/openai_stores.py:modify_store", "app/openai_stores.py:delete_store",
-      "app/openai_stores.py:attach_file", "app/openai_stores.py:update_file_in_store",
-      "app/openai_stores.py:detach_file", "app/openai_stores.py:create_batch", "app/openai_stores.py:cancel_batch",
-      "app/openai_stores.py:upload_file", "app/openai_stores.py:list_uploaded", "app/openai_stores.py:get_uploaded",
-      "app/openai_stores.py:uploaded_content", "app/openai_stores.py:delete_uploaded"]
+at = ["app/surfaces/openai_stores.py:create_store", "app/surfaces/openai_stores.py:modify_store", "app/surfaces/openai_stores.py:delete_store",
+      "app/surfaces/openai_stores.py:attach_file", "app/surfaces/openai_stores.py:update_file_in_store",
+      "app/surfaces/openai_stores.py:detach_file", "app/surfaces/openai_stores.py:create_batch", "app/surfaces/openai_stores.py:cancel_batch",
+      "app/surfaces/openai_stores.py:upload_file", "app/surfaces/openai_stores.py:list_uploaded", "app/surfaces/openai_stores.py:get_uploaded",
+      "app/surfaces/openai_stores.py:uploaded_content", "app/surfaces/openai_stores.py:delete_uploaded"]
 asks = ["_need_depositor(request)", "write=True"]
 
 # ---- listed, so that every route is somebody's -----------------------------------------
@@ -455,26 +455,26 @@ at = ["app/ask/api.py:lookup"]
 name = "voice"
 kind = "none"
 what = "the reader's voice: the voices, the fillers, the wake name and phrases, the voiceprint, what was heard, speech and transcription"
-at = ["app/web.py:ask_voice", "app/web.py:ask_voices", "app/web.py:ask_voice_report",
-      "app/web.py:ask_voice_fillers_for", "app/web.py:ask_voice_fillers", "app/web.py:ask_voice_filler",
-      "app/web.py:ask_voice_fillers_used", "app/web.py:ask_voice_timeline", "app/web.py:ask_voice_name_now",
-      "app/web.py:ask_voice_name", "app/web.py:ask_voice_phrases", "app/web.py:ask_voice_choose",
-      "app/web.py:ask_voiceprint", "app/web.py:ask_voiceprint_enrol", "app/web.py:ask_voiceprint_forget",
-      "app/web.py:ask_voice_heard", "app/api.py:audio_speech", "app/api.py:audio_transcriptions"]
+at = ["app/surfaces/web.py:ask_voice", "app/surfaces/web.py:ask_voices", "app/surfaces/web.py:ask_voice_report",
+      "app/surfaces/web.py:ask_voice_fillers_for", "app/surfaces/web.py:ask_voice_fillers", "app/surfaces/web.py:ask_voice_filler",
+      "app/surfaces/web.py:ask_voice_fillers_used", "app/surfaces/web.py:ask_voice_timeline", "app/surfaces/web.py:ask_voice_name_now",
+      "app/surfaces/web.py:ask_voice_name", "app/surfaces/web.py:ask_voice_phrases", "app/surfaces/web.py:ask_voice_choose",
+      "app/surfaces/web.py:ask_voiceprint", "app/surfaces/web.py:ask_voiceprint_enrol", "app/surfaces/web.py:ask_voiceprint_forget",
+      "app/surfaces/web.py:ask_voice_heard", "app/surfaces/api.py:audio_speech", "app/surfaces/api.py:audio_transcriptions"]
 
 [[way]]
 name = "the-question-itself"
 kind = "none"
 what = "what is made of a question's own text and of the answer the caller sends back: the follow-ups and the suggestions, a translation, the claim a page holds while it asks, a relay job's state for the one who started it, and the MCP route's refusal of a stream"
-at = ["app/web.py:ask_followups", "app/web.py:ask_followups_choose", "app/web.py:ask_suggest",
-      "app/web.py:ask_translate", "app/web.py:ask_translate_stream", "app/web.py:ask_active",
-      "app/web.py:relay_status", "app/web.py:relay_cancel", "app/web.py:relay_events",
+at = ["app/surfaces/web.py:ask_followups", "app/surfaces/web.py:ask_followups_choose", "app/surfaces/web.py:ask_suggest",
+      "app/surfaces/web.py:ask_translate", "app/surfaces/web.py:ask_translate_stream", "app/surfaces/web.py:ask_active",
+      "app/surfaces/web.py:relay_status", "app/surfaces/web.py:relay_cancel", "app/surfaces/web.py:relay_events",
       "app/ask/api.py:mcp_stream"]
 
 [[way]]
 name = "the-door"
 kind = "none"
 what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the Connect page's skill files, `/` and `/healthz`"
-at = ["app/web.py:login_page", "app/web.py:login", "app/web.py:user_login_page", "app/web.py:user_login",
-      "app/web.py:user_logout", "app/web.py:me", "app/web.py:help_page", "app/web.py:connect_skill",
-      "app/web.py:connect_skill_zip", "app/api.py:index", "app/api.py:healthz"]
+at = ["app/surfaces/web.py:login_page", "app/surfaces/web.py:login", "app/surfaces/web.py:user_login_page", "app/surfaces/web.py:user_login",
+      "app/surfaces/web.py:user_logout", "app/surfaces/web.py:me", "app/surfaces/web.py:help_page", "app/surfaces/web.py:connect_skill",
+      "app/surfaces/web.py:connect_skill_zip", "app/surfaces/api.py:index", "app/surfaces/api.py:healthz"]

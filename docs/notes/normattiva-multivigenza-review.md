@@ -370,7 +370,7 @@ collection (§7).
 - **With `--as-of D`**: the records with `vigenza_from ≤ D` and
   (`vigenza_to > D` or open) — a prefilter on both legs by column
   range, the path `book_ids` takes today in `_search_one_collection`
-  (`app/retrieval.py:563-576`) without the id list, which at 157,621
+  (`app/ask/retrieval.py:563-576`) without the id list, which at 157,621
   acts cannot be an `IN` clause. Versions of one act are contiguous
   and non-overlapping, so **exactly one version per act is admitted**:
   no two versions of an act ever meet in a leg or in RRF, which is
@@ -728,7 +728,7 @@ collection is the format's, and the middle of the range meets the target.
 
 
 
-### Built 2026-10-12, second part: validity by key (`app/validity.py`)
+### Built 2026-10-12, second part: validity by key (`app/engines/validity.py`)
 
 The version table and the search window of §3.2–§3.3, with 05 §5.1,
 07 §7.3 and 09 §9.3 amended as §4.1, §4.2 and §4.5 say (§4.3's carry,
@@ -760,7 +760,7 @@ sentinel — a record never carries it, and a result reads it back as null.
 
 ### Built 2026-10-12, third part: the carry, the edges, the delta, the member as unit
 
-`app/embeddings.py cross_carry` and the manifest's `chunk_hashes` (§3.5;
+`app/engines/embeddings.py cross_carry` and the manifest's `chunk_hashes` (§3.5;
 06 §6.3 amended); `NormattivaSource.relations()` — `eli:amends`,
 `eli:repeals`, `eli:cites` between acts, by URN:NIR and AKN work path (§3.12's
 first half; the reference source and the resolver followed in the evening,

@@ -5,7 +5,8 @@ byte the kept ones, and the 512 texts served — the same verdict on the same
 bytes. A card that drifted under the same run is asked in full, as before."""
 from __future__ import annotations
 
-from app import collections as collections_mod, louise, run_check
+from app.engines import collections as collections_mod, run_check
+from app.surfaces import louise
 from app.hold import calibration as cal, check as chk, gate_answers, runs as hold_runs, \
     shard as shard_mod
 from tests.hold.conftest import KEY

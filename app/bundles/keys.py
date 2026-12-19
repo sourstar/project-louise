@@ -10,7 +10,7 @@ Three consequences, all load-bearing:
 
 1. THE SEED NEVER APPEARS IN AN EXCEPTION. Every failure here raises a fixed
    message and uses `raise ... from None`. The `from None` is not cosmetic:
-   app/worker.py's outer handler logs `traceback.format_exc()[:1500]`, and
+   app/node/worker.py's outer handler logs `traceback.format_exc()[:1500]`, and
    db.log_event both prints to container stdout AND persists the text, so a
    chained traceback carrying file content would land in three places an
    operator later pastes into a bug report.
@@ -33,7 +33,7 @@ from pathlib import Path
 from nacl import signing
 from nacl.exceptions import CryptoError
 
-from .. import config
+from ..store import config
 
 SEED_BYTES = 32
 PUBKEY_BYTES = 32

@@ -1,11 +1,11 @@
 """tests/test_embed_marks.py — one place marks a document embedded
-(app/embed_marks.py): the manifest row, the imported-provenance rows, the
+(app/store/embed_marks.py): the manifest row, the imported-provenance rows, the
 queue entry; and a document is complete when every chunk the layers derive
 from its record has a vector — asked of the table, never of
 `documents.chunks`."""
 import time
 
-from app import config, db, embed_marks
+from app.store import config, db, embed_marks
 from app.bundles import ledger
 
 
@@ -31,7 +31,7 @@ def test_mark_embedded_marks_the_row_and_clears_provenance_and_queue(isolated_co
 def test_complete_uids_asks_the_table_for_every_chunk_of_the_record(codex):
     """A record is complete when each chunk the layers derive from its
     sections has a vector; one chunk missing is not; no chunk is."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     records = [{"uid": "gutenberg:1", "native_id": 1, "content_hash": "sha256:" + "a" * 64,
                 "sections": [["Chapter I", "one two three four five six seven eight nine ten " * 40]]},
                {"uid": "gutenberg:2", "native_id": 2, "content_hash": "sha256:" + "b" * 64,
@@ -57,7 +57,7 @@ def test_a_landed_bundle_marks_the_documents_whose_every_chunk_is_now_here(isola
     the chunk ids landed and compared, no table read: the documents whose
     every layer-derived chunk is among them are marked, the others not, the
     already-marked left alone."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     con = db.connect()
     records = [{"uid": "gutenberg:1", "native_id": 1, "sections": [["Chapter I", "one two three four five six seven eight nine ten " * 40]]},
                {"uid": "gutenberg:2", "native_id": 2, "sections": [["Chapter I", "alpha beta gamma delta " * 60]]},

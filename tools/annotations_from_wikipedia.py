@@ -1,7 +1,7 @@
 """wikipedia's ARTICLE claims as a claims file for `louise hold collection
 create annotations` / `hold annotations update` (07 §7.3; operator,
 2026-11-10: "the right approach would be to create an annotation";
-docs/notes/wikipedia-one-version.md, app/wiki_versions.py).
+docs/notes/wikipedia-one-version.md, app/hold/wiki_versions.py).
 
     python -m tools.annotations_from_wikipedia <wikipedia collection> --out claims.jsonl [--count]
 
@@ -31,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--count", action="store_true", help="say the sizes, write nothing")
     a = ap.parse_args(argv)
-    from app import collections as collections_mod, db, wiki_versions
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.hold import wiki_versions
     c = next((x for x in collections_mod.load_all() if x.name == a.collection), None)
     if c is None or getattr(c, "plugin", None) != "wikipedia":
         print(f"{a.collection}: not a wikipedia collection held here", file=sys.stderr)

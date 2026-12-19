@@ -184,7 +184,7 @@ def test_the_model_is_leased_for_the_whole_measurement(tmp_path, monkeypatch, ca
     import sys
     import types
     from contextlib import contextmanager
-    from app import encoder_use
+    from app.engines import encoder_use
     held = []
 
     @contextmanager

@@ -296,7 +296,7 @@ def stated_century(summaries) -> tuple[tuple[int, int] | None, str]:
     return span, words
 
 
-#: the origin-issues code (app/issues.py; operator, 2026-11-18: "Add these
+#: the origin-issues code (app/store/issues.py; operator, 2026-11-18: "Add these
 #: inconsistencies to the report but before double check for postumous
 #: publications"), reported by gutenberg's parse through the year rule's own
 #: functions
@@ -353,7 +353,7 @@ def edition_facts(record: dict[str, Any]) -> EditionFacts:
     publisher = re.sub(r"[^\w ]", "", publisher.lower()).strip()
     year = _YEAR.search(imprint) or _YEAR.search(str(record.get("date") or ""))
     first = stated_first_published(marc.get("520"))
-    from app import historical
+    from app.ask import historical
     translated = historical.is_translation(record)
     lived, span = lifetime(record, False)            # the WORK's authors, a translation's too
     century, century_text = stated_century(marc.get("520"))
@@ -397,7 +397,7 @@ def edition_order(candidates: Sequence[tuple[int, str, str | None]], facts: dict
 
 
 def _uid(hit: dict[str, Any]) -> str:
-    from app.retrieval import record_of
+    from app.ask.retrieval import record_of
     return record_of(hit)
 
 
@@ -534,7 +534,7 @@ def work_relations(collection) -> tuple[str, ...]:
     """The relation types `collection`'s plugin says make two of its records
     one work (`WORK_RELATIONS`, the plugin's own: 09 §9.14 has the plugin
     register its types); () for a plugin that names none."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(getattr(collection, "plugin", None) or "")
     return tuple(getattr(plugin, "WORK_RELATIONS", ()) or ())
 
@@ -548,7 +548,7 @@ class _Edges:
     BATCH = 500
 
     def __init__(self, collection, types: Sequence[str]):
-        from app import db
+        from app.store import db
         self.types = tuple(types)
         self.con = None
         if not self.types:
@@ -718,7 +718,7 @@ def best_passage(collection, plan, edition: Edition) -> dict[str, Any] | None:
     """`edition`'s passage that best matches the question: a text search
     inside that one record (the `keys` filter) with the plan's variant for
     its language, else its first passage; None where none is held."""
-    from app import fts
+    from app.store import fts
     try:
         book_id = int(edition.uid.split(":", 1)[1])
     except (IndexError, ValueError):
@@ -748,7 +748,7 @@ PASSAGE_THREADS = 8
 def best_passages(collection, plan, editions: Sequence[Edition]) -> dict[str, dict[str, Any]]:
     """`best_passage` of each of `editions`, in parallel; uid → passage."""
     from concurrent.futures import ThreadPoolExecutor
-    from app import cancel
+    from app.ask import cancel
     if not editions:
         return {}
     one = lambda e: (e.uid, best_passage(collection, plan, e))   # noqa: E731

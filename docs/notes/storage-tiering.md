@@ -287,9 +287,9 @@ Nemotron re-embeds of gutenberg and wikipedia (wikipedia's old table was
 604 GB free) and the re-creation copies. The derived cache
 (`LOUISE_CACHE_DIR`) stays on ssd4.
 
-**Built** (app/vector_place.py; 07 §7.3 `vectors move`, §7.8):
+**Built** (app/store/vector_place.py; 07 §7.3 `vectors move`, §7.8):
 
-- `LOUISE_BUILD_DIR` (identity tier), resolved by app/vector_place.py alone
+- `LOUISE_BUILD_DIR` (identity tier), resolved by app/store/vector_place.py alone
   (invariant 6's guard, tests/test_invariant_6_storage.py). Unset: every
   path is today's.
 - **A symbolic link**, the pattern of SHARDS_ROOT/ORIGINS_ROOT/BUNDLES_ROOT:
@@ -456,7 +456,7 @@ the heap's. The first index moved out of the web's heap by it: the claim
 index's seek table (app/hold/claim_index.py), which replaced every part's pack
 index held decoded (+485 MiB a question, München).
 
-**Which kind goes where** is app/derived.py's `FILES`, by how a kind is READ:
+**Which kind goes where** is app/store/derived.py's `FILES`, by how a kind is READ:
 the four packs are decompressed archives; everything else is read at random or
 memory-mapped. A pack on ssd3 costs a parse only where the parse waits on it:
 measured, 180 random row groups/s at the pool's width against ssd4's 296 (§8,
@@ -628,7 +628,7 @@ The trial datasets and the ssd4 baseline (53.3 + 26.2 + 13 GB, and their copies 
 - B: per-collection bind mounts.
 - C: code roots for state and index (128 and 14 hand-built paths).
 
-**Decided (operator, 2026-11-23): "A".** Built (07 §7.3, §7.8; app/vector_place.py, tests/test_vector_place.py):
+**Decided (operator, 2026-11-23): "A".** Built (07 §7.3, §7.8; app/store/vector_place.py, tests/test_vector_place.py):
 - `LOUISE_LANCE_ROOT`, identity tier, resolved by vector_place alone (tests/test_invariant_6_storage.py);
 - a link into the root is `hot`, one into the build area `build`, so `take_over` leaves the first alone;
 - `hold vectors move <c> --to hot --apply` adopts a table that is still the directory beside its collection by a RENAME: nothing copied (RULE 1), the name never absent, a stop between its two steps finished by the next run; two filesystems are refused;
@@ -662,7 +662,7 @@ Met fetch's and the build's writes took 143–151 ops/s of it.
 The corpus moves, the PATH does not. The containers keep reading and writing
 `/corpora/met`, backed by an ssd3 dataset instead of tank. The manifest's
 locators are absolute paths and the derived caches are keyed on the resolved
-path (app/derived.py), so both stay valid. The copy keeps every file's mtime
+path (app/store/derived.py), so both stay valid. The copy keeps every file's mtime
 and size (`zfs send | zfs recv`, or `rsync -a`, never hard links). The unit
 signature discovery compares is the sum of its files' mtimes and sizes
 (app/plugins/met/source.py `discover`), so a copy that moved them would

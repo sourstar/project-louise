@@ -108,7 +108,7 @@ def test_the_web_shuts_down_gracefully(tmp_path, corpus_dir):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.api:app",
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.surfaces.api:app",
                              "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT,
                             env=_env(tmp_path, corpus_dir), text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

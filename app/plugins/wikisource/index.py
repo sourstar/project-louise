@@ -4,15 +4,15 @@ namespace and title, with the bz2 stream that holds it — so a work's pages
 without reading the dump (docs/notes/wikisource-design.md §1, §3).
 
 DERIVED and re-creatable (invariant 6), the DUMP_PACK template
-(app/backend.py): built in one pass over the run's streams on the parse pool
+(app/engines/backend.py): built in one pass over the run's streams on the parse pool
 (`parallel.each_part`: multi-threading is a must), under `LOUISE_CACHE_DIR`
-(app/derived.py) keyed on the dump's physical identity, else beside the
+(app/store/derived.py) keyed on the dump's physical identity, else beside the
 dump in `.pack/`; fresh while the dump's size and mtime and INDEX_VERSION
 stand, rebuilt otherwise. ONE WRITER (`derived.writing`), never waited for:
 a second gets `derived.Busy` at once and discovery defers. Written whole
 into a temporary file, then renamed.
 
-Why SQLite and not the CONTAINER_PACK template's Parquet (app/container_pack.py,
+Why SQLite and not the CONTAINER_PACK template's Parquet (app/engines/container_pack.py,
 which Wikipedia's stream index takes): a work is read by TITLE PREFIX
 (`Vita/…`) and by exact title (`Pagina:Vita.djvu/5`), which a B-tree on
 (ns, title) answers in one probe each; the Parquet KeyTable bisects one
@@ -31,7 +31,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from app import derived
+from app.store import derived
 from . import dump as dump_mod, proofread
 
 INDEX_VERSION = 1
@@ -127,7 +127,7 @@ def _fresh(path: Path, dump: Path) -> bool:
 
 def build(dump: Path, dest: Path, *, log=None) -> int:
     """The index of `dump` written whole at `dest`; returns the pages."""
-    from app import parallel
+    from app.engines import parallel
     say = log or (lambda _m: None)
     ranges = streams(dump)
     if not ranges:

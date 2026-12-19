@@ -1,4 +1,4 @@
-"""This node's identity (app/identity.py): the web process recognises what
+"""This node's identity (app/store/identity.py): the web process recognises what
 this node signed from the PUBLIC key file alone, and never reads the seed
 (operator, 2026-09-29; model-pool.md@c572c3b §13, layer 2)."""
 import os
@@ -6,7 +6,9 @@ import os
 import pytest
 from nacl import signing
 
-from app import config, copy_state, identity, run_check
+from app.store import config, identity
+from app.hold import copy_state
+from app.engines import run_check
 from app.bundles import keys as node_keys
 from app.hold import envelope as env
 
@@ -101,7 +103,7 @@ def test_a_public_file_naming_another_key_refuses_the_worker(private, tmp_path,
     monkeypatch.setattr(config, "NODE_PUBLIC_KEY_PATH", p)
     with pytest.raises(identity.IdentityError, match="not the public half"):
         identity.check_at_start()
-    from app import worker
+    from app.node import worker
     ran = []
     monkeypatch.setattr(worker, "run_forever", lambda: ran.append(1))
     assert worker.main() == 2 and ran == [], "refused to start, with the reason"
@@ -133,7 +135,7 @@ def test_key_create_writes_the_public_half_and_never_prints_the_seed(tmp_path,
     NODE_KEY_PATH, its public half at NODE_PUBLIC_KEY_PATH, and on stdout the
     PUBLIC key — the producer identity peers see — never the seed
     (invariant 8)."""
-    from app import louise
+    from app.surfaces import louise
     key = tmp_path / "private" / "node.key"
     pub = tmp_path / "public" / "node.pub"
     monkeypatch.setattr(config, "NODE_KEY_PATH", key)
@@ -147,9 +149,9 @@ def test_key_create_writes_the_public_half_and_never_prints_the_seed(tmp_path,
 
 def test_the_web_routes_that_sign_queue_and_never_read_the_seed(
         isolated_config, public, no_seed, monkeypatch):
-    """The two Library actions that sign are queued for the worker (app/jobs.py)."""
+    """The two Library actions that sign are queued for the worker (app/node/jobs.py)."""
     from fastapi.testclient import TestClient
-    from app.api import app
+    from app.surfaces.api import app
     from app.bundles import export as bundle_export
     from tests.hold.test_template import recipe
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")

@@ -1,7 +1,7 @@
 """DIAGNOSTIC (read-only): does the COMPILED `cdc` boundary loop cut exactly
 where the Python loop cuts, on this node's own records?
 
-app/chunking.py's content-defined chunker (wikipedia's `default` layer) runs
+app/format/chunking.py's content-defined chunker (wikipedia's `default` layer) runs
 its per-character loop in the extension native/louise_cdc when the image
 carries it (docs/notes/python-hot-spots.md, "D"), and the Python loop
 `_cdc_boundaries`, unchanged, otherwise. One moved boundary is a different
@@ -87,7 +87,7 @@ def _nice() -> None:
 @contextmanager
 def python_loop():
     """The Python loop for the block, explicitly: the extension set aside."""
-    from app import chunking
+    from app.format import chunking
     saved, chunking._NATIVE = chunking._NATIVE, None
     try:
         yield
@@ -112,7 +112,7 @@ def answerable(text, sizes) -> bool:
 def compare(text: str, sizes: tuple[int, int, int]) -> dict:
     """The extension's boundaries against `_cdc_boundaries`' for one text:
     {"boundaries": n, "declined": 0|1, "differ": None | what differs}."""
-    from app import chunking
+    from app.format import chunking
     want = list(chunking._cdc_boundaries(text, *sizes))
     got = chunking._NATIVE.boundaries(text, *sizes)
     must = answerable(text, sizes)
@@ -249,7 +249,7 @@ def generated_sizes(rng: random.Random, length: int) -> list[tuple[int, int, int
     """The sizes a generated text is cut at: wikipedia's (the version-1
     constants), one of FIXED_SIZES, and one at the text's own scale, so that
     a short text is cut many times too."""
-    from app import chunking
+    from app.format import chunking
     mx = rng.randint(2, max(2, length // rng.choice((1, 2, 4, 16, 64)) + 2))
     tg = rng.randint(2, mx)
     return [(chunking.CDC_MIN_CHARS, chunking.CDC_TARGET_CHARS, chunking.CDC_MAX_CHARS),
@@ -272,7 +272,7 @@ def _empty() -> dict:
 def check_generated(seed: int, start: int, count: int, long: int, keep_text: bool) -> dict:
     """One pool task: texts start … start+count-1, every size of each."""
     _nice()
-    from app import chunking
+    from app.format import chunking
     out = _empty()
     if chunking._NATIVE is None:
         out["no_extension"] = 1
@@ -300,7 +300,7 @@ def check_generated(seed: int, start: int, count: int, long: int, keep_text: boo
 def check_part(root: str, name: str, part: str, take: int, keep_text: bool) -> dict:
     """One pool task: the first `take` records of one part, both ways."""
     _nice()
-    from app import chunking, layers
+    from app.format import chunking, layers
     from app.hold import collection as col
     from app.hold import drift
     from app.pack import records as pack_records
@@ -348,7 +348,7 @@ def check_part(root: str, name: str, part: str, take: int, keep_text: bool) -> d
 
 def parts_for(a) -> tuple[str, str, list[str]]:
     """(root, collection name, part files) for the run."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     from app.hold import seed
     root = Path(a.root) if a.root else collections_mod.louise_root() / "collections"
@@ -375,7 +375,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--jobs", type=int, default=None, help="processes (default PARSE_PROCESSES)")
     p.add_argument("--diff-out", type=Path, default=None, help="differing records, JSON lines")
     a = p.parse_args(argv)
-    from app import chunking, config, parallel
+    from app.format import chunking
+    from app.store import config
+    from app.engines import parallel
     if a.jobs:
         config.PARSE_PROCESSES = a.jobs
     keep = a.diff_out is not None

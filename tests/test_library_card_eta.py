@@ -38,14 +38,16 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)
 def _scan_dated_counts(monkeypatch):
     """These tests date the stage counts by the SCAN (its age, a stored
-    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    sample's clock): the live counts' overlay (app/store/live_counts.py), dated
     now, is tested in tests/test_live_counts.py."""
     monkeypatch.setattr(collection_card, "_with_live", lambda collection, got: (*got, frozenset()))
 

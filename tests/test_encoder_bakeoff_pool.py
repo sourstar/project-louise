@@ -38,7 +38,8 @@ def _table(tmp_path, books: dict[int, int]):
 @pytest.fixture
 def held(tmp_path, monkeypatch):
     """A held collection `g` whose table holds books 1, 2 (targets) and 10–29."""
-    from app import collections as collections_mod, embeddings, licensing, vector_parts
+    from app.engines import collections as collections_mod, embeddings, licensing
+    from app.store import vector_parts
     books = {1: 12, 2: 3, **{b: 5 for b in range(10, 30)}}
     table = _table(tmp_path, books)
     c = SimpleNamespace(name="g")
@@ -112,7 +113,8 @@ def test_the_pool_is_the_targets_spread_and_seeded_random_chunks_of_other_books(
 
 
 def test_an_unacknowledged_or_split_collection_makes_no_pool(held, monkeypatch):
-    from app import licensing, vector_parts
+    from app.engines import licensing
+    from app.store import vector_parts
     monkeypatch.setattr(licensing, "state_for", lambda coll, spec=None: licensing.MISSING)
     with pytest.raises(SystemExit, match="invariant 9"):
         bake.pool(held.tmp / "a", "g", [held.queries], held.works)
@@ -128,7 +130,7 @@ def test_a_pool_is_not_fetched():
 
 
 def _served(instruction="Instruct: find\nQuery: "):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.EmbedRecipe(url="http://x", api="openai", model="qwen-q4", dtype="f16",
                                        ctx=8192, dim=None, query_instruction=instruction)
 
@@ -146,7 +148,7 @@ def test_stored_vectors_are_scored_and_only_the_queries_embedded(held, monkeypat
         # the check: re-embedded documents come back as stored
         by_text = {f"book {i.split(':')[1]} chunk {i.split(':')[2]}": v for i, v in held.vectors.items()}
         return [by_text[t] for t in texts]
-    monkeypatch.setattr("app.embeddings.embed_calibration", fake)
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration", fake)
     assert bake.embed(out, "q4", None, None, None, 8192, 1, 20_000, from_collection="g",
                       stored=True, check=6) == 0
     assert [len(t) for t, q in calls] == [6, 3] and [q for _, q in calls] == [False, True]
@@ -162,7 +164,7 @@ def test_stored_vectors_of_another_function_are_refused(held, monkeypatch):
     out = held.tmp / "set"
     bake.pool(out, "g", [held.queries], held.works, per_book=5, head=2, random_n=30, seed=7)
     monkeypatch.setattr(bake, "served_recipe", lambda name: _served())
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: [[0.0, 0.0, 0.0, 1.0] for _ in texts])
     with pytest.raises(SystemExit, match="not this encoder's"):
         bake.embed(out, "q4", None, None, None, 8192, 1, 20_000, from_collection="g",
@@ -176,7 +178,7 @@ def test_query_like_asks_another_model_as_the_collection_asks(held, monkeypatch)
     bake.pool(out, "g", [held.queries], held.works, per_book=5, head=2, random_n=30, seed=7)
     monkeypatch.setattr(bake, "served_recipe", lambda name: _served("Instruct: books\nQuery: "))
     sent = []
-    monkeypatch.setattr("app.embeddings.embed_calibration",
+    monkeypatch.setattr("app.engines.embeddings.embed_calibration",
                         lambda recipe, texts, **kw: sent.append((list(texts), kw.get("query")))
                         or [[1.0, 0.0, 0.0, 0.0] for _ in texts])
     assert bake.embed(out, "q-f16", "http://x", "qwen-f16", None, 8192, 1, 20_000,

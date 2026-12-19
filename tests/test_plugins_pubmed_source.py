@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from app import chunking, collections as collections_mod, config, db, discovery
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
 from app.plugins.base import DiscoverState
 from app.plugins.pubmed import SOURCE
 from app.plugins.pubmed.source import DELETE_MARKER, split_locator
@@ -26,7 +28,7 @@ def test_worker_stages_run_via_the_protocol_fallback(tmp_path, isolated_config):
     A protocol-only plugin (pubmed) must flow through fetch→parse from a
     manifest row — including the record index round-tripping through the
     persisted locator."""
-    from app import worker
+    from app.node import worker
     collection = _collection(tmp_path)
     con = db.connect(collection)
     discovery.sync_collection(con, collection)
@@ -213,11 +215,11 @@ def test_chunk_abstract_missing_abstract_still_yields_title_chunk():
     assert chunks[0]["text"] == doc.title
 
 
-# ---------------- generic orchestrator (app/discovery.py, reused from P0.1) ----------------
+# ---------------- generic orchestrator (app/engines/discovery.py, reused from P0.1) ----------------
 
 def test_ingest_via_generic_orchestrator(tmp_path):
     """The orchestrator STREAMS refs in arrival order with last-write-wins
-    (see app/discovery.py — the buffered de-dup had to go at full-PubMed
+    (see app/engines/discovery.py — the buffered de-dup had to go at full-PubMed
     scale): 30000001 is inserted from the baseline and then REVISED when the
     updatefile's ref arrives; 30000002/30000003 are inserted and then
     tombstoned by their later DeleteCitation refs. The stats count events in

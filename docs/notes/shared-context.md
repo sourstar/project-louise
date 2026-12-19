@@ -146,7 +146,7 @@ wheel" (CLAUDE.md), the case is solved simply and the standard written down:
 The operator's definition: "Whats left are models and weights". The keeper's
 budget counts each model at rest (its weights), and the working memory —
 contexts made on demand, KV and compute buffers — is kept outside it:
-`app/resident.py` `CONTEXT_RESERVE`, this note's §2 peak, 3,262 MiB, is kept
+`app/engines/resident.py` `CONTEXT_RESERVE`, this note's §2 peak, 3,262 MiB, is kept
 free under the reclaimer's line however quiet the margin's 6 h window was
 (a margin measured above it counts instead). The reclaimer's line moves to
 0.98 in LocalAI's settings (`memory_reclaimer_threshold`), which the keeper

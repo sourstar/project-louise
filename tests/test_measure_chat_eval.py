@@ -34,7 +34,7 @@ def test_the_chinese_set_is_fifty_labelled_works_the_node_tells_as_chinese():
     questions): the 2 hand-written, then the first 48 English questions in
     Chinese. Every row is a work of the labelled set, so `score --works`
     knows it, and `query_language.guess` names it zh."""
-    from app.query_language import guess, guessable
+    from app.ask.query_language import guess, guessable
     root = Path(__file__).resolve().parents[1] / "tools" / "measure"
     rows = ev.read_queries(root / "zh_queries.tsv", per_lang=50, langs=frozenset({"zh"}))
     labelled = ev.read_queries(root / "one_language_queries.tsv")
@@ -485,7 +485,7 @@ def test_an_arm_is_its_own_run_and_sends_its_sampling_every_round(tmp_path, monk
                sampling={"temperature": 0.7})
     ev.score(tmp_path)
     assert "| m.t01 | presence_penalty=1.5, temperature=0.1 |" in capsys.readouterr().out
-    from app import llm
+    from app.engines import llm
     sent = []
     monkeypatch.setattr(llm, "chat_tools", lambda m, t, **kw: sent.append(kw) or ("ok", [], {}))
     assert ev.arm_model(None) is None, "no arm: the model file's own sampling"
@@ -540,7 +540,7 @@ def test_a_sentence_said_twice_is_a_loop_and_a_list_sharing_a_frame_is_not(tmp_p
 def test_the_answers_language_is_its_sentences_majority_and_a_switch_is_mixed(tmp_path, capsys):
     """chat-contest.md, "State" (2026-11-07): one guess for the whole answer
     was mis-guessed on an answer quoting another language, or switching."""
-    from app import query_language
+    from app.ask import query_language
     quoting = ("Nelle collezioni c'è \"The Picture of Dorian Gray and Other Stories of the Town\" di Oscar "
                "Wilde [1]. Non ne è presente una traduzione italiana.")
     assert query_language.guess(quoting, query_language.guessable()) == "en", "the defect: one guess"
@@ -595,7 +595,7 @@ def test_an_answer_that_thinks_aloud_is_counted(tmp_path):
 def test_the_size_of_asks_request_is_counted_by_the_models_own_template(tmp_path, monkeypatch):
     """2026-11-06: Command R7B serves 8,192 tokens. Does Ask's first request
     fit? The body Ask sends, max_tokens 1; usage read, or a refusal's count."""
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "CHAT_API", "openai")
     monkeypatch.setattr(config, "CHAT_URL", "http://chat")
     sizes = {"short": 3000, "long": 21673}
@@ -762,8 +762,9 @@ def test_a_run_settles_the_vector_leg_in_its_own_process_first(tmp_path, monkeyp
     """The worker's own check (`run_check.embed_allowed`), made by the
     measuring process for the collections it searches; a search that still
     withholds a leg then stops the run with exit 3."""
-    from app import collections as collections_mod
-    from app import db, run_check
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.engines import run_check
     held = [SimpleNamespace(name="gutenberg"), SimpleNamespace(name="pubmed")]
     asked = []
     monkeypatch.setattr(collections_mod, "load_all", lambda: held)

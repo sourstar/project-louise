@@ -383,7 +383,7 @@ the same as a fresh `prepare.sh` tree, and the clean export above shows that.
 `d7fb67a5…`), whose 16 kHz weights are byte-equal to silero-vad 6.2.0's `silero_vad.onnx` (sha256 `1a153a22…`), and
 cuts it as silero-vad's Python `get_speech_timestamps`. The node has no silero-vad backend and no onnx-community ONNX.
 **This section's gate below was taken against the wrong reference** (silero-vad-go on the v5 ONNX `a4a068cd…`); §11.2
-is the one against what runs. `app/transcribe.py` reads the segments.
+is the one against what runs. `app/ask/transcribe.py` reads the segments.
 
 **What was built.** Two engine commits and one server commit (`v520/README.md`):
 
@@ -433,7 +433,7 @@ parakeet.cpp's layout and port sit beside the recognizer that already uses them.
 Not parakeet.cpp's bundle GGUF. A speech model's `vad_model` names the Silero GGUF, as it already names its diarizer
 (`0053`). One LocalAI entry, `known_usecases: [transcript, diarization, vad]`, then answers all three from one process.
 The node already pins `[speech] stt_model` and `vad_model` separately and trims each clip itself
-(`app/transcribe.py`), so it gets the single model by naming that entry in both settings.
+(`app/ask/transcribe.py`), so it gets the single model by naming that entry in both settings.
 
 - **A deliberate difference from parakeet-cpp.** There, `vad_model` also cuts the transcription (it implies
   `vad: true`), and `VAD` uses libparakeet's own cut. Here the transcription is not cut, the load's log says so, and

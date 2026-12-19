@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -121,7 +123,7 @@ def test_every_fetch_stop_carries_the_switch():
     """The corpus fetch and the archive fetch: the omission that let seed-only
     download for ten hours (2026-09-13) was a stop that did not carry the
     pause; this one did not carry the file's own "do not fetch"."""
-    from app import fetch_switches
+    from app.store import fetch_switches
     for fn, fetcher in ((worker._acquire_worker, fetch_switches.CORPUS),
                         (worker._archive_worker, fetch_switches.ARCHIVE)):
         # its stop is composed from its row (stage 3, door 2), which heeds the switch...

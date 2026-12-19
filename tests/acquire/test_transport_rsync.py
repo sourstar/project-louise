@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from app import platform_config
+from app.store import platform_config
 from app.acquire.spec import Endpoint, RemoteFile, TransferAborted, Transport
 from app.acquire.transport_rsync import RsyncTransport
 from app.transfer import schedule as sched

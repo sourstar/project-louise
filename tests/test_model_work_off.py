@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db
+from app.store import db
 
 
 def _with_mode(monkeypatch, mode):
@@ -74,7 +74,8 @@ def test_every_model_path_asks_it():
     """The guard: the read stage (and so its gate), the image embedding and
     the text embed stage's own mode all go through the one rule; a fourth
     model path must be added here."""
-    from app import louise, worker
+    from app.surfaces import louise
+    from app.node import worker
     assert "db.model_work_off(" in inspect.getsource(worker._reader_stands_down)
     src = inspect.getsource(louise.cmd_figures_embed)
     assert "model_work_off(" in src and "_ModeStop(" in src
@@ -82,7 +83,7 @@ def test_every_model_path_asks_it():
 
 
 def test_a_mode_turned_off_during_the_image_pass_stops_it(monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     clock = [100.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
     state = {"off": None}
@@ -103,7 +104,7 @@ def test_a_mode_turned_off_during_the_image_pass_stops_it(monkeypatch):
 
 
 def test_the_image_pass_is_refused_when_embed_is_off(monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     from app.hold import collection as col, figure_embed as fe, records as rec, runs as hold_runs
     codex = SimpleNamespace(space=SimpleNamespace(figures=object()))
     monkeypatch.setattr(col, "resolve", lambda root, c, exact=True: ("met", codex))

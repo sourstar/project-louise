@@ -10,7 +10,8 @@ forever.
 """
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins.base import CanonicalDoc, DocRef, RawDoc
 
 

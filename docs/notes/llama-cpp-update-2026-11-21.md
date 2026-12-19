@@ -60,7 +60,7 @@ dense decode, the encoders' speed.
 1. **The VRAM check.** Today's set at rest is 32,367 of 32,656 MiB (M,
    11-18): the next load onto that card would be REFUSED, where today the
    driver spills it. LocalAI's reclaimer acts after the fact (usage above
-   0.95); app/resident.py's budget (`fits under threshold × total − used`)
+   0.95); app/engines/resident.py's budget (`fits under threshold × total − used`)
    is the check that must hold before every load, and a refused load must
    read as a DEFERRAL in the worker, never an error on a document
    (CLAUDE.md). The env `GGML_SYCL_BMG_VRAM_CHECK=0` in a model's YAML
@@ -161,7 +161,7 @@ llama.cpp diffs extracted and applied with `git apply --3way` and
   and MADLAD YAML (13 files, `deploy/vega/stage/models/`): LocalAI's backend
   defaults `fit_params` to true at both bases. The chat YAMLs set layers
   and context and are left alone.
-- **A refused load is already a deferral**: `app/embeddings.py` treats any
+- **A refused load is already a deferral**: `app/engines/embeddings.py` treats any
   endpoint answer that is not an input refusal as the endpoint's — busy or
   wrong — never the document's (CLAUDE.md), so the BMG VRAM check's
   `nullptr` → LocalAI's load error → `EndpointDeferred`. No app change.

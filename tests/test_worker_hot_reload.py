@@ -3,7 +3,9 @@ runs take effect within one round, no restart.
 """
 import pytest
 
-from app import collections as collections_mod, config, db, spaces, worker
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.node import worker
 from tests.conftest import codex_collection
 
 
@@ -75,7 +77,7 @@ def test_removed_collection_leaves_and_its_con_closes(isolated_config, config_di
 def test_round_budget_lets_cheap_stages_batch(isolated_config, monkeypatch):
     """The time-budgeted round: many cheap steps per round, but a step that
     exhausts the budget ends the round after itself."""
-    from app import worker as worker_mod
+    from app.node import worker as worker_mod
     calls = {"n": 0}
 
     monkeypatch.setattr(config, "WORKER_ROUND_BUDGET_S", 0.2)
@@ -351,7 +353,7 @@ def test_an_identity_edit_re_checks_the_placements_at_once(isolated_config, conf
     """The read of eef52262, 2: a live edit that changes a collection's text
     index identity re-checks every placement in the same sync (the static
     share), never at the next boot."""
-    from app import text_index
+    from app.hold import text_index
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     _write_toml(config_dir, "pm")
     start = collections_mod.load_all()
@@ -378,7 +380,7 @@ def test_a_paused_collection_with_no_manifest_is_not_opened_until_resumed(isolat
     before."""
     from pathlib import Path
 
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
     start = collections_mod.load_all()
     cons = {c.name: db.connect(c) for c in start}

@@ -17,7 +17,9 @@ from dataclasses import replace
 
 import pytest
 
-from app import chunking, collections as collections_mod, config, spaces
+from app.format import chunking
+from app.engines import collections as collections_mod, spaces
+from app.store import config
 from app.plugins.base import Mutability
 
 

@@ -10,7 +10,9 @@ import hashlib
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, db, discovery, embeddings, worker
+from app.engines import collections as collections_mod, discovery, embeddings
+from app.store import db
+from app.node import worker
 from tools import vector_compliance as vc
 
 

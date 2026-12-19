@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import SOURCE
 from app.plugins.wikipedia.source import native_id_of, split_locator
@@ -22,7 +23,7 @@ def _files_cache_floor_not_this_tests(monkeypatch):
     disk) is tests/test_derived_staged.py's. Here it read THIS machine's
     disk: a run that filled it past 90 % skipped the copy these tests read
     (2026-11-22, a sandbox at 11 % free). A copy still has to fit."""
-    from app import derived
+    from app.store import derived
     monkeypatch.setattr(derived, "STAGE_FREE", 0.0)
 
 ARTICLE_MOON = """'''The Moon''' is [[Earth]]'s only natural satellite.
@@ -140,7 +141,7 @@ def test_redirects_yield_no_sections(corpus):
 
 
 def test_worker_stages_run_end_to_end(tmp_path, corpus, isolated_config):
-    from app import worker
+    from app.node import worker
     collection = collections_mod.Collection(
         name="wikipedia", plugin="wikipedia", profile=None, embed_mode_default=None,
         corpus_dir=corpus, manifest_path=tmp_path / "manifest.db",
@@ -270,8 +271,8 @@ def test_a_dump_is_read_from_its_copy_on_the_files_cache(corpus, tmp_path, monke
     """The dump is read stream by stream at random offsets: from its copy on
     the files cache (ssd3), never by seeks on tank (operator 2026-11-17: "use
     ssd3 for caching wikipedia and wikidata corpus while rebuilding";
-    app/derived.py `staged`). The page read is the same."""
-    from app import config, derived
+    app/store/derived.py `staged`). The page read is the same."""
+    from app.store import config, derived
     from app.plugins.wikipedia import source as wsrc
     refs = {r.native_id: r for r in SOURCE.discover(DiscoverState(corpus_root=corpus))}
     wsrc._stream_cache.clear()

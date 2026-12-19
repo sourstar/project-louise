@@ -12,7 +12,8 @@ character cut left whole, and an archive's, stay; the rest are embedded again.
 """
 import pytest
 
-from app import collections as collections_mod, db, embeddings
+from app.engines import collections as collections_mod, embeddings
+from app.store import db
 from app.hold import carry, codex as cx, records as rec, seed, snapshot as sn
 from app.hold.codex import CodexError, canonical_json
 
@@ -87,7 +88,7 @@ def test_a_token_codex_sends_its_inputs_whole_with_the_window():
 def test_create_makes_the_reference_through_the_recipes_cut(monkeypatch):
     """`hold collection create` embeds the calibration set through the cut the
     recipe declares, or the reference vectors would name other inputs."""
-    from app import node_create
+    from app.node import node_create
     seen = []
     monkeypatch.setattr(embeddings, "embed_calibration",
                         lambda recipe, texts, **kw: seen.append(recipe.cut) or [[0.0]])
@@ -251,7 +252,7 @@ def test_recut_with_keep_crosses_the_cut_keeping_the_archives_rows_alone(pair, c
     once, so only the archive's rows may stay — `--keep` drops every other row,
     the shortened ones among them, and the recut pass has nothing left."""
     import json
-    from app import louise
+    from app.surfaces import louise
     root, old, _new = pair
     _tokens_target(root)
     uids = _rows(root, old, {(0, 0): LONG, (1, 0): LONG, (2, 0): "short"})
@@ -275,7 +276,7 @@ def test_recut_with_keep_crosses_the_cut_keeping_the_archives_rows_alone(pair, c
 
 
 def test_recut_with_rebuilt_needs_keep(pair, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, _old, _new = pair
     _tokens_target(root)
     assert louise.main(["dev", "carry", "old", "tok", "--root", str(root), "--recut", "--rebuilt"]) != 0

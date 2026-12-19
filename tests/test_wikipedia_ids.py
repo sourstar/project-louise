@@ -4,7 +4,7 @@ dumps' — and the id is what keeps them apart and lined up
 (docs/notes/wikipedia-two-layers.md)."""
 import pytest
 
-from app import layers
+from app.format import layers
 from app.acquire.specs import WIKIPEDIA_SPEC, _WIKI_DUMP_BYTES
 from app.plugins.embedded import source as wikivec
 from app.plugins.wikipedia import source as wikipedia

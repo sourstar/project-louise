@@ -78,7 +78,7 @@ configuration, made on the operator's word, and put back to 0 after the rows
 unless the keeper has taken it over.
 
 THE KEEPER HAS TAKEN IT OVER on a node that runs Louise's worker (main since
-a2b5935b, app/resident.py): while a LOADED model says it parks, the worker
+a2b5935b, app/engines/resident.py): while a LOADED model says it parks, the worker
 holds `park_host_floor_bytes` to the node's one host floor (`[models]
 page_floor_gib`), at its next beat. A floor set here by hand then lasts
 seconds (the node, 2026-11-26: 8 GiB set, 12 GiB eighteen seconds later), and

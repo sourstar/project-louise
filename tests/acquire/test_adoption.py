@@ -7,7 +7,7 @@ already sitting at the destination is pure waste — on a 238 GB corpus it
 is a week of someone's uplink — but a shortcut past the *transfer* must
 never become a shortcut past the *checking*.
 """
-from app import db
+from app.store import db
 from app.acquire import engine
 from app.acquire.spec import Endpoint, RemoteFile, Transport
 

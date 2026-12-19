@@ -514,7 +514,7 @@ def _plugin_named(name: str | None):
     if not name:
         return None
     try:
-        from app.collections import PLUGIN_REGISTRY
+        from app.engines.collections import PLUGIN_REGISTRY
         return PLUGIN_REGISTRY.get(name)
     except (ImportError, AttributeError):
         return None

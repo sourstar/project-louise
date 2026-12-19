@@ -8,8 +8,10 @@ import argparse
 
 import pytest
 
-from app import collection_file, collection_lock, louise
-from app import collections as collections_mod
+from app.engines import collection_file
+from app.hold import collection_lock
+from app.surfaces import louise
+from app.engines import collections as collections_mod
 from tests.test_collection_lock import node  # noqa: F401 — the fixture
 
 
@@ -97,7 +99,7 @@ def test_an_offline_file_changes_only_by_its_state_lock_name_and_seeding(node): 
 def test_going_offline_asks_the_lock_s_refusals(node, monkeypatch):  # noqa: F811
     """Offline, the writer of a sister's text index stops indexing for her:
     refused, nothing written, in the words of the act asked."""
-    from app import text_index
+    from app.hold import text_index
     _, path, write = node
     write()
     before = path.read_text(encoding="utf-8")
@@ -121,7 +123,7 @@ def test_coming_online_is_refused_while_its_index_writer_is_offline(node, monkey
 
 
 def test_an_offline_collection_still_seeds_and_a_locked_one_does_not(node, monkeypatch):  # noqa: F811
-    from app import db
+    from app.store import db
     from app.share import seeder
     _, _, write = node
     monkeypatch.setattr(db, "connect", lambda c: object())
@@ -159,7 +161,7 @@ def test_the_state_command(node, monkeypatch, capsys):  # noqa: F811
 
 
 def test_node_show_names_the_offline_state(node, monkeypatch):  # noqa: F811
-    from app import node_show
+    from app.node import node_show
     _, _, write = node
     write('state = "shelved"\n')
     rows = [r for r in node_show.show()["collections"] if r["name"] == "gutenberg"]
@@ -169,7 +171,7 @@ def test_node_show_names_the_offline_state(node, monkeypatch):  # noqa: F811
 def test_a_search_naming_an_offline_collection_says_it_is_offline(node):  # noqa: F811
     from fastapi import HTTPException
 
-    from app import query_service
+    from app.ask import query_service
     _, _, write = node
     write('state = "shelved"\n')
     with pytest.raises(HTTPException) as e:
@@ -180,7 +182,7 @@ def test_a_search_naming_an_offline_collection_says_it_is_offline(node):  # noqa
 # ---- step 2: ready and lazy move the vector table (2026-11-29) -------------------
 
 def _table_on(monkeypatch, root_tier: str):
-    from app import vector_place
+    from app.store import vector_place
     monkeypatch.setattr(vector_place, "hot_applies", lambda root: True)
     monkeypatch.setattr(vector_place, "tier", lambda path: root_tier)
     monkeypatch.setattr(vector_place, "plan", lambda root, name, to: {
@@ -201,7 +203,7 @@ def test_lazy_without_apply_says_the_move_it_needs(node, monkeypatch, capsys):  
 
 
 def test_apply_is_refused_unless_the_collection_is_paused(node, monkeypatch, capsys):  # noqa: F811
-    from app import node_state
+    from app.store import node_state
     root, path, write = node
     write()
     (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
@@ -216,7 +218,7 @@ def test_apply_is_refused_unless_the_collection_is_paused(node, monkeypatch, cap
 
 
 def test_apply_moves_the_table_where_the_state_says(node, monkeypatch, capsys):  # noqa: F811
-    from app import node_state, vector_place
+    from app.store import node_state, vector_place
     from app.hold import records as rec
     root, path, write = node
     write()

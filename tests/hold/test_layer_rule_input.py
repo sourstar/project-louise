@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app import layers as layers_mod, text_index
+from app.format import layers as layers_mod
+from app.hold import text_index
 from app.hold import seed
 from app.hold.codex import Chunker, Credit, Layer
 from tests.hold.conftest import pubmed, replaced, with_credits

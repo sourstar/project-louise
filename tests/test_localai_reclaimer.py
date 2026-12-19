@@ -1,5 +1,5 @@
 """LOCALAI'S MEMORY RECLAIMER FOLLOWS THE RULE IN FORCE (operator, 2026-11-25:
-"A for paging"; app/localai_reclaimer.py, app/resident.py `_reclaimer_follows`).
+"A for paging"; app/engines/localai_reclaimer.py, app/engines/resident.py `_reclaimer_follows`).
 
 The node, 2026-11-25: `memory_reclaimer_enabled` true in query mode, where
 the card holds more than its size, and one model evicted a minute after the
@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import httpc, localai_reclaimer, node_mode, resident
+from app.engines import httpc, localai_reclaimer, resident
+from app.store import node_mode
 from tests.test_resident import SERVER, node  # noqa: F401 — `node` is a fixture
 
 SECRET = "sk-THE-KEY-NOBODY-MAY-SEE"

@@ -24,7 +24,9 @@ import json
 import httpx
 import pytest
 
-from app import model_load, collections as collections_mod, config, db, embeddings, run_check, worker
+from app.engines import model_load, collections as collections_mod, embeddings, run_check
+from app.store import config, db
+from app.node import worker
 from app.hold import collection as col, embedder as emb, runs as hold_runs
 from app.hold.codex import canonical_json, digest
 from app.verify import backend_gate
@@ -735,7 +737,7 @@ def test_a_re_check_answered_by_another_run_decides_nothing(node, endpoint):
 
 def _refusing(endpoint, monkeypatch, url: str, n: int) -> dict:
     """The card refuses the next `n` requests to `url` memory, as LocalAI
-    says it (503 `no_room_on_device`, app/httpc.py `no_room`)."""
+    says it (503 `no_room_on_device`, app/engines/httpc.py `no_room`)."""
     left = {"n": n}
 
     def post(u, **kw):
@@ -751,7 +753,7 @@ def _refusing(endpoint, monkeypatch, url: str, n: int) -> dict:
 
 
 def _room(monkeypatch, fits: bool) -> list:
-    from app import model_evict
+    from app.engines import model_evict
     asked: list = []
 
     def room_for_refused(server, model, *, protect=(), asked_by="a question"):
@@ -958,7 +960,7 @@ def test_t3_that_cannot_run_under_a_validated_run_is_skipped_never_failed():
 
 
 def test_a_deferral_a_command_lets_through_is_exit_3_not_a_refusal(node, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, collection, codex = node
 
     def deferred(*a, **k):
@@ -974,7 +976,7 @@ def test_one_runner_address_serving_two_models_keeps_their_runs_apart():
     on the URL alone, the run deposit-granite last heard was taken for
     gutenberg's document encoder and quarantined its embedding."""
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     run_check.reset_cache()
     granite = SimpleNamespace(url="http://localai:30286", query_url=None, model="vega-granite",
                               query_model="vega-granite")
@@ -1144,7 +1146,7 @@ def test_the_gate_is_published_while_it_runs_and_its_duration_kept_after(node, e
     """The worker's gate is in its memory; the Library's card reads the node's
     store: published at the start (its run once stated), cleared at the end,
     and the time it took kept for the next one's expected end."""
-    from app import node_state
+    from app.store import node_state
     root, collection, codex = node
     seen = []
 
@@ -1238,7 +1240,7 @@ def test_a_search_reads_a_run_s_options_once(node, endpoint, monkeypatch):
     """Quarantine only reported (the node today): nothing is withheld, and the
     query side's options are still read from its run's statement — once a run
     in the process, not once a query."""
-    from app import copy_state
+    from app.hold import copy_state
     root, collection, codex = node
     recipe = collections_mod.recipe_for(collection)
     reads = {"n": 0}
@@ -1493,7 +1495,7 @@ def test_a_failure_the_engines_count_never_shows_stops_waiting_and_takes_nothing
 
 
 def test_the_requests_refusal_and_the_beats_reading_write_the_runs_history_once(node, endpoint, monkeypatch):
-    from app import worker
+    from app.node import worker
     from app.rage import keep as rage_keep
     root, collection, codex = node
     con = db.connect(collection)

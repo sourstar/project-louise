@@ -1,5 +1,5 @@
 """Every command is one route, named by the tree (07 §7.4; operator,
-2026-10-25: "Http api, I choose A"): app/api_commands.py."""
+2026-10-25: "Http api, I choose A"): app/surfaces/api_commands.py."""
 from __future__ import annotations
 
 import threading
@@ -9,7 +9,9 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api_commands as ac, config, jobs
+from app.surfaces import api_commands as ac
+from app.store import config
+from app.node import jobs
 
 
 # ---- the tree -------------------------------------------------------------
@@ -66,7 +68,7 @@ def test_the_exit_code_is_the_status():
 
 @pytest.fixture
 def client(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     with TestClient(app) as c:
         c.headers["X-Admin-Token"] = "sekrit"

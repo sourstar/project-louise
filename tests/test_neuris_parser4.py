@@ -14,7 +14,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from app import validity
+from app.engines import validity
 from app.plugins.base import DiscoverState
 from app.plugins.neuris import SOURCE
 from app.plugins.neuris import source as nsrc
@@ -113,7 +113,7 @@ def test_a_stated_start_replaces_the_provisional_one(tmp_path):
 
 def test_every_result_says_a_start_is_provisional(tmp_path):
     """validity.describe, what a result's `validity` is (05 §5.3)."""
-    from app import db
+    from app.store import db
     con = sqlite3.connect(":memory:")
     con.row_factory = sqlite3.Row
     con.executescript(db.SCHEMA)

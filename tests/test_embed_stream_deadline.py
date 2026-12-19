@@ -15,7 +15,9 @@ import time
 
 import pytest
 
-from app import config, embeddings, parallel, worker
+from app.store import config
+from app.engines import embeddings, parallel
+from app.node import worker
 from tests.test_embed_producers import RECIPE, _collection, _feed_once
 from tests.test_parallel_large_lane import (  # noqa: F401 — fake_compute is a fixture
     GB,

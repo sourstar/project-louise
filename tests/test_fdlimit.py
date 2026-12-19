@@ -1,7 +1,7 @@
 """Open files (München, 2026-11-11): the worker met its soft limit of 1024
 (hard 524288) twice in six minutes and one normattiva document was written
 an error for it. The soft limit is raised to the hard one at every start
-(app/fdlimit.py; systemd's guidance, Go's runtime since 1.19); running out of
+(app/format/fdlimit.py; systemd's guidance, Go's runtime since 1.19); running out of
 files or space is a deferral, never a document's error (CLAUDE.md), and is
 said with a census of what holds the files."""
 from __future__ import annotations
@@ -11,7 +11,8 @@ import os
 
 import pytest
 
-from app import fdlimit, worker
+from app.format import fdlimit
+from app.node import worker
 
 
 class FakeResource:

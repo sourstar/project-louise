@@ -12,7 +12,8 @@ import time
 import httpx
 import pytest
 
-from app import config, worker
+from app.store import config
+from app.node import worker
 from app.rage import dispatch
 from app.rage.dispatch import Level
 
@@ -207,7 +208,7 @@ def test_the_stats_beat_publishes_the_stand_aside_naming_each_collection(
         isolated_config, monkeypatch):
     """Published by the worker's beat (`_log_shares`), not by the thread that
     waited: one cumulative line naming every collection that stood aside."""
-    from app import db
+    from app.store import db
     claim_until = time.monotonic() + 0.15
     monkeypatch.setattr(dispatch, "interactive_active", lambda: time.monotonic() < claim_until)
     with dispatch.gate("http://gpu-enc", 1).admit(Level.CORPUS, "wikidata", timeout=5):
@@ -290,7 +291,7 @@ def test_a_level_crosses_into_embed_texts_pool_threads(monkeypatch):
     """A pool thread starts with an EMPTY context. Without handing the
     caller's over, a corpus request made from embed_texts' sub-batch pool
     would reach the gate as QUERY — ahead of every person's request."""
-    from app import collections as collections_mod, embeddings
+    from app.engines import collections as collections_mod, embeddings
     seen = []
     lock = threading.Lock()
 
@@ -309,7 +310,7 @@ def test_a_level_crosses_into_embed_texts_pool_threads(monkeypatch):
 
 
 def test_every_embedding_request_passes_its_servers_gate(monkeypatch):
-    from app import collections as collections_mod, embeddings
+    from app.engines import collections as collections_mod, embeddings
     calls = []
 
     class Resp:
@@ -335,7 +336,7 @@ def test_the_claim_is_held_across_nested_calls_and_cleared_by_the_last(
         tmp_path, isolated_config):
     """Cleared when the last interactive call ends, not a TTL later — a TTL
     later would idle the encoders for nothing after every search."""
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     with dispatch.interactive(Level.CHAT):
         dispatch._claim_seen.clear()
@@ -352,7 +353,7 @@ def test_a_claim_never_creates_the_node_store(tmp_path, isolated_config):
     """The worker makes the store at boot. A process without one has no
     worker to stand aside, and a claim that made one would write a node's
     live state (conftest's guard exists because two tests once did)."""
-    from app import node_state
+    from app.store import node_state
     assert not node_state.path().exists()
     with dispatch.interactive(Level.QUERY):
         pass
@@ -376,7 +377,7 @@ def test_a_streamed_answer_ends_cleanly_though_each_step_runs_in_another_context
     step: the level was set in the first copy and reset in the last."""
     import contextvars
 
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     seen = []
 
@@ -474,7 +475,7 @@ def test_a_question_holds_the_claim_between_its_calls_and_lingers_after(tmp_path
     holds from the question's start to QUESTION_LINGER_S after its end,
     with no call running in between; a corpus request that stands aside
     runs the hooks once."""
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     hooks = []
     monkeypatch.setattr(dispatch, "_aside_hooks", [])
@@ -500,10 +501,10 @@ def test_a_question_holds_the_claim_between_its_calls_and_lingers_after(tmp_path
 def test_a_call_that_ends_after_a_question_never_shortens_its_linger(tmp_path, isolated_config, monkeypatch):
     """docs/notes/ask-card-workflow.md spec 6: corpus work resumes five
     minutes after the question's last step. The models warmed behind a
-    search (app/question_card.py `after_search`) are interactive calls that
+    search (app/ask/question_card.py `after_search`) are interactive calls that
     end after the question: ending, each wrote the claim to 0 and the five
     minutes were gone. A linger already asked for stands."""
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     monkeypatch.setattr(dispatch, "_board", dispatch._Board())
     monkeypatch.setattr(dispatch, "QUESTION_LINGER_S", 300.0)
@@ -536,7 +537,7 @@ def test_a_harness_holds_no_claim_and_keeps_its_level(tmp_path, isolated_config)
     kept normattiva-nemo's and legi's embedding aside for the whole run. In a
     harness process neither a question nor an interactive call writes the
     claim; each call still declares its level for the servers' gates."""
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     dispatch.as_harness()
     with dispatch.question():
@@ -600,10 +601,10 @@ def test_every_search_harness_marks_itself():
 def test_the_end_hooks_run_when_a_stand_aside_ends_and_never_on_a_deferral_or_a_stop(
         tmp_path, isolated_config, monkeypatch):
     """In embed mode the card goes back to the embedders before corpus work
-    resumes (app/question_card.py `after_question`, operator 2026-12-17):
+    resumes (app/ask/question_card.py `after_question`, operator 2026-12-17):
     the end hooks run once the person's query is over, before the request
     that waited; not when the wait gave up nor when the process stops."""
-    from app import node_state
+    from app.store import node_state
     node_state.connect().close()
     ends = []
     monkeypatch.setattr(dispatch, "_aside_hooks", [])

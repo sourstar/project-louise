@@ -97,7 +97,7 @@ same order (invariant 4 (5)).
 
 ## 6. Moving an existing table: `louise dev split-vectors <collection>`
 
-This works like `dev rewrite-vectors` (app/vector_rewrite.py), with every
+This works like `dev rewrite-vectors` (app/store/vector_rewrite.py), with every
 stage recorded before the next:
 
 1. **copy.** The single table, checked out at the version the split began
@@ -154,9 +154,9 @@ would take the table opens through `connect_namespace`, nothing else.
 
 ## 9. Order of work
 
-1. `app/vector_parts.py`: layout, routing, views (a part is the collection
+1. `app/store/vector_parts.py`: layout, routing, views (a part is the collection
    with its own `lance_dir`). Dispatch at the entry of every public function
-   of `app/embeddings.py`, and the search fan-out and merge. Single-table
+   of `app/engines/embeddings.py`, and the search fan-out and merge. Single-table
    collections are unchanged, and every existing test stays green.
 2. `vector_index` and the worker's maintainer per table. Invariant 1's check
    per table. Stats summed.

@@ -87,7 +87,7 @@ def test_an_origin_only_collection_is_never_failed_for_listing_none(plates_shard
 def test_the_dry_run_refuses_to_count_0_from_such_a_snapshot(plates_shard, monkeypatch, capsys):
     """The card's row is never written from the hole, and the reason names
     the command that makes the snapshot listing them (RULE 2)."""
-    from app import louise
+    from app.surfaces import louise
     root, snapshot, codex = plates_shard
     monkeypatch.setattr(louise, "_latest_snapshot", lambda r, n, sid=None: _older(snapshot))
     a = SimpleNamespace(root=root, collection="plates", shard=None, slice=None, snapshot=None,

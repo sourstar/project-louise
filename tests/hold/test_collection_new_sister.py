@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import louise, run_check, spaces
+from app.surfaces import louise
+from app.engines import run_check, spaces
 from app.hold import held_file
 from app.hold import collection as col
 from app.hold.codex import CodexError
@@ -48,7 +49,7 @@ def card(monkeypatch, tmp_path):
                         lambda a: seen["order"].append(("cpu-reference", a.collection)) or 0)
     monkeypatch.setattr(louise, "cmd_embedder_check",
                         lambda a: seen["order"].append(("gate", a.collection)) or 0)
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "embedding_blockers", lambda name, x: [])
     return seen
 
@@ -101,7 +102,7 @@ def test_a_sister_is_derived_into_the_held_space_and_carries_records_index_and_n
     from app.hold import workflow as wf
     prog = json.loads(wf.progress_path("sis").read_text())
     assert prog["case"] == "J" and set(prog["steps"]) == {"make", "carry", "cpu-reference", "gate"}
-    from app import node_state
+    from app.store import node_state
     assert "sis" not in node_state.paused_collections(), "unpaused once the carry ended"
     card["order"].clear()
     assert _new(root) == 0, "run again: each step kept, the carry checked by its counts"
@@ -113,7 +114,7 @@ def test_no_gate_stops_after_the_cpu_reference_and_the_next_new_gates(pair, card
     embedding, a new engine's card gate with the node acquire-only.
     `--no-gate` ends `new` after its cpu-reference (recorded, the gate not);
     the next `new` takes the reference again and gates."""
-    from app import node_state
+    from app.store import node_state
     from app.hold import workflow as wf
     root, old, _ = pair
     _ready(root, old, card)
@@ -263,7 +264,7 @@ def test_a_sister_below_version_9_of_a_jsonl_sister_leaves_the_container_out():
 def test_her_cpu_reference_and_gate_run_paused_and_she_is_resumed_after(pair, card, monkeypatch):
     """München, 2026-11-08: unpaused before her gate, the worker would take
     her writer (relayered: to index every document) and the gate lose it."""
-    from app import node_state
+    from app.store import node_state
     root, old, _ = pair
     _ready(root, old, card)
     seen = []
@@ -456,7 +457,8 @@ def test_an_encoder_sister_has_her_sister_s_index_identity_and_slices(pair, card
     """The share the operator asked for: one identity, so the carry's link
     is joined (at once, or at the next boot's settle)."""
     import tomllib
-    from app import collections as collections_mod, text_index
+    from app.engines import collections as collections_mod
+    from app.hold import text_index
     from app.hold import deposit
     root, old, _ = pair
     _ready_nemo(root, old, card)
@@ -503,7 +505,7 @@ def test_her_text_index_is_her_sister_s_own_read_by_path(pair, card, monkeypatch
     `old/index`, nothing moved, copied nor hard-linked (operator,
     2026-11-27); her sister stays its only writer; the carry's proof reads
     both through it."""
-    from app import text_index
+    from app.hold import text_index
     root, old, _ = pair
     _ready_nemo(root, old, card)
     g = root / "old" / "index" / "en"
@@ -527,7 +529,7 @@ def test_a_boot_between_her_make_and_her_carry_leaves_both_and_her_carry_shares(
     """A worker boot (`settle`) between her make and her carry makes no
     manifest for her and moves nothing of her sister's (nothing automatic at
     boot); her carry then makes her read her sister's index."""
-    from app import text_index
+    from app.hold import text_index
     root, old, _ = pair
     _ready_nemo(root, old, card)
     g = root / "old" / "index" / "en"
@@ -558,12 +560,12 @@ def test_a_boot_between_her_make_and_her_carry_leaves_both_and_her_carry_shares(
 def test_her_manifest_held_open_refuses_her_carry_before_her_parts_are_seeded(pair, card, monkeypatch,
                                                                               capsys):
     """München, 2026-12-16 (wikipedia-nemo): an empty manifest made for her
-    after her make (by the web, app/db.py `never_make_manifests`) and held
+    after her make (by the web, app/store/db.py `never_make_manifests`) and held
     open refused her carry at its removal — after 34 minutes of seeding her
     parts. Refused now right after the carry's locks, nothing seeded; the
     dry run of the rerun names it; once nothing holds it, the rerun carries
     as before and the empty manifest goes."""
-    from app import db
+    from app.store import db
     from app.hold import recreate
     root, old, _ = pair
     _, n = _ready(root, old, card)
@@ -606,7 +608,8 @@ def test_her_creation_works_while_a_worker_runs_and_holds_her_sister_s_writer(pa
     import fcntl
     import os
     import time
-    from app import api_commands, text_index
+    from app.surfaces import api_commands
+    from app.hold import text_index
     from app.hold import lock as lock_mod
     root, old, _ = pair
     _ready_nemo(root, old, card)
@@ -644,7 +647,7 @@ def test_her_creation_works_while_a_worker_runs_and_holds_her_sister_s_writer(pa
 
 
 def test_her_text_index_is_copied_where_the_identities_differ(pair, card, monkeypatch):
-    from app import text_index
+    from app.hold import text_index
     root, old, _ = pair
     _ready_nemo(root, old, card)
     g = root / "old" / "index" / "en"
@@ -733,7 +736,7 @@ def test_one_acquirer_a_folder_and_the_file_s_own_word_wins(tmp_path):
     file says `false`; a sister reading her OWN folder acquires."""
     import dataclasses
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     shared, own = tmp_path / "corpus", tmp_path / "own"
     shared.mkdir()
     own.mkdir()

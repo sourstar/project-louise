@@ -4,7 +4,7 @@ be listed"): a collection kept on purpose — offline, locked — is the
 operator's act, on the Archive tab or its Library card."""
 from pathlib import Path
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tests.test_web_compact_details import client  # noqa: F401 — a fixture
 
 

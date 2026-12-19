@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import equivalence
 from app.hold.records import content_hash
 from app.plugins.base import DocRef, RawDoc
@@ -88,7 +88,7 @@ def test_a_collection_parses_at_its_codexs_parser():
 def test_the_image_is_equivalent_for_a_codex_naming_a_carried_parser(monkeypatch):
     """`hold check`'s reference images: a Codex on parser 8 is still read by
     this image as its own (invariant 3), one on 7 is not."""
-    from app import chunking
+    from app.format import chunking
     monkeypatch.setattr(chunking, "chunk_version_for", lambda cid: 1)
     def codex(v):
         return SimpleNamespace(plugin="pubmed", parser=SimpleNamespace(id="pubmed", version=v),

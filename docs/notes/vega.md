@@ -106,7 +106,7 @@ Louise ──POST /v1/embeddings (model vega-xyz, tagged inputs)──► LocalA
   Switched off by the model option `context_canary:false`, which is in the
   run's stated options. Louise sends a run whose context failed its canary
   BACK TO THE GATE: nothing is written under its kept statement, which is
-  set aside, until the whole gate has passed again (app/run_check.py
+  set aside, until the whole gate has passed again (app/engines/run_check.py
   `canary_failed`; the brief §10).
   Not a docs/09 format: informational, hashed and signed nowhere.
   **Deploying it:** as the passes count — the wrapper side with the engine
@@ -231,7 +231,7 @@ Decided in writing it, for the operator's review:
 
 ## 9. What was built (2026-10-08, §8 step 2)
 
-Not deployed; nothing on the node. Wired into `app/embeddings.py` on
+Not deployed; nothing on the node. Wired into `app/engines/embeddings.py` on
 2026-10-08 (below, **Louise's path**).
 
 | file | what |

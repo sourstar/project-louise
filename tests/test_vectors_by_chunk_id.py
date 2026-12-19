@@ -5,7 +5,7 @@ rows of 2,560 floats) took 8 GB to give back a few vectors (the bakeoff's
 pool, 2026-11-02, killed by its memory cap)."""
 import pytest
 
-from app import collections as collections_mod, embeddings
+from app.engines import collections as collections_mod, embeddings
 
 
 @pytest.fixture

@@ -904,7 +904,7 @@ def test_an_on_demand_loads_probes_say_a_keep_of_0_and_its_calls_are_counted_for
 
 
 def test_each_request_with_a_keep_of_0_has_its_context_created_and_counted(make_node, vega):
-    """What the calibration gate's fresh-context pass reads (app/run_check.py
+    """What the calibration gate's fresh-context pass reads (app/engines/run_check.py
     `fresh_contexts`): N requests, N calls, N creations, by the time each
     answer is back."""
     node = make_node(tokenizer=True, token_ids=True,
@@ -932,14 +932,14 @@ def test_a_load_without_the_option_is_sent_what_it_always_was(make_node, vega):
 
 
 def test_the_gate_reads_the_runs_count_through_the_whole_chain(make_node, vega, monkeypatch):
-    """app/run_check.py `creations_of` against the real wrapper and the real
+    """app/engines/run_check.py `creations_of` against the real wrapper and the real
     receipts service: the reading the fresh-context pass holds its rounds to
     (invariant 12) — current before the first round though the gate's own
     earlier pass left a keep on the model, N calls and N creations for a
     round of N, and no creation at all once another collection's keep holds
     the context."""
     from types import SimpleNamespace
-    from app import collections as collections_mod, run_check
+    from app.engines import collections as collections_mod, run_check
     from app.hold import embedder as emb
     node = make_node(tokenizer=True, token_ids=True,
                      extra={"Options": ["device:cpu", "parallel:1", "context_on_demand",

@@ -79,7 +79,7 @@ class Result:
 
 def plugin_of(codex):
     """The collection's plugin when it implements `relations()`, else None."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(codex.plugin)
     return plugin if callable(getattr(plugin, "relations", None)) else None
 
@@ -141,7 +141,7 @@ def compute_part(plugin_name: str, record_path: str, previous: tuple | None,
     has none. `previous`: (candidate paths, root, bytes) of the previous
     snapshot's relations part of this slice and number. (edges, bytes,
     root)."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     from app.pack import records as pack_records
     from . import shard as shard_mod
     carried = _carried(list(previous[0]), previous[1], int(previous[2])) if previous else {}
@@ -180,7 +180,7 @@ def write(codex, *, staging: Path, shard_dir: Path, snapshot_id: str, promote: b
     `staging/relations/…`; with `promote`, each into the SHARD as soon as it
     is whole (`backfill`). A plugin without `relations()`: nothing, not even
     a database write."""
-    from app import parallel
+    from app.engines import parallel
     from . import shard as shard_mod, snapshot as sn
     plugin = plugin_of(codex)
     if plugin is None:

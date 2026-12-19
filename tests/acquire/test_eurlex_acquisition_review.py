@@ -512,7 +512,7 @@ def test_an_unreadable_statement_is_a_warning_each_day_and_never_holds_the_pass_
 def test_a_worker_pass_says_the_unreadable_statement_as_a_warning_event(tmp_path, serial, monkeypatch):  # noqa: F811
     """End to end through the engine: the inventory's reports are logged as
     warnings of the collection, and the pass goes on from the readable dump."""
-    from app import db
+    from app.store import db
     from app.acquire import datadump, engine, specs
     from tests.acquire.test_engine_transfer import _collection, _manager
     base, bad, _good = _two_dumps(tmp_path, unreadable_newest=True)
@@ -610,7 +610,8 @@ def test_prepare_s_build_reads_the_pass_s_stop(tmp_path, serial, monkeypatch):  
 
 def test_the_command_exits_130_on_a_stop(tmp_path, monkeypatch):
     import signal
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.surfaces import louise
     coll = SimpleNamespace(plugin="eurlex", corpus_dir=tmp_path / "corpus", slices=None,
                            codex=SimpleNamespace(parser=SimpleNamespace(version=5)))
     monkeypatch.setattr(collections_mod, "by_name", lambda name: coll)
@@ -633,7 +634,7 @@ def test_the_command_exits_130_on_a_stop(tmp_path, monkeypatch):
 
 def _slow_build(corpus: str, dump: str, started, release) -> None:
     """A real build whose first chunk waits for `release` (one process)."""
-    from app import parallel
+    from app.engines import parallel
     parallel.processes = lambda: 1
     real = eurlex_dump.build_chunk
 
@@ -646,7 +647,7 @@ def _slow_build(corpus: str, dump: str, started, release) -> None:
 
 
 def _second_build(corpus: str, dump: str, out) -> None:
-    from app import parallel
+    from app.engines import parallel
     parallel.processes = lambda: 1
     try:
         eurlex_dump.build(Path(dump), Path(corpus), ["it"], log=lambda m: None)
@@ -658,7 +659,8 @@ def _second_build(corpus: str, dump: str, out) -> None:
 def test_a_second_build_of_one_corpus_never_waits_and_says_who_holds_it(tmp_path, monkeypatch):
     import multiprocessing
     import time
-    from app import collections as collections_mod, louise
+    from app.engines import collections as collections_mod
+    from app.surfaces import louise
     from app.acquire import datadump
     from app.acquire.spec import HeldBack
     from tests.acquire.test_eurlex_dump import _dump

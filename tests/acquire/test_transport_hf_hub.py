@@ -1,6 +1,6 @@
 """app/acquire/transport_hf_hub.py — URL construction, delegating the
 actual fetch to HttpsTransport (no huggingface_hub dependency)."""
-from app import fetch_identity
+from app.store import fetch_identity
 from app.acquire.spec import Endpoint, RemoteFile, Transport
 from app.acquire.transport_hf_hub import HfHubTransport
 

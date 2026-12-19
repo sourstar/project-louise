@@ -33,7 +33,7 @@ INNER = "backend/cpp/llama-cpp/patches/0023-context-canary-refused-for-memory.pa
 TOOL = (ROOT / "tools" / "measure" / "canary_refused_test.py").read_text(encoding="utf-8")
 BUGS = (ROOT / "docs" / "notes" / "localai-bugs.md").read_text(encoding="utf-8")
 NOTE = (ROOT / "docs" / "notes" / "parking-step-2.md").read_text(encoding="utf-8")
-CLIENT = (ROOT / "app" / "embeddings.py").read_text(encoding="utf-8")
+CLIENT = (ROOT / "app" / "engines" / "embeddings.py").read_text(encoding="utf-8")
 
 
 def _outer_added(path: Path) -> str:
@@ -106,7 +106,7 @@ def test_at_a_request_it_is_a_context_that_cannot_be_created_and_at_the_load_the
 
 
 def test_louise_reads_its_answer_as_a_deferral_by_the_words_it_tests_for():
-    """Through LocalAI every engine error is a 5xx with the engine's message: app/embeddings.py tells a
+    """Through LocalAI every engine error is a 5xx with the engine's message: app/engines/embeddings.py tells a
     canary failure by its words, and every other 5xx is a busy endpoint - the batch deferred, nothing gated."""
     assert 'CANARY_FAILED = "context canary failed"' in CLIENT
     assert "if status >= 500 and CANARY_FAILED in body:" in CLIENT

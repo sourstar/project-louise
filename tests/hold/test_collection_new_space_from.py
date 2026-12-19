@@ -13,8 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import louise, run_check
-from app import node_create
+from app.surfaces import louise
+from app.engines import run_check
+from app.node import node_create
 from app.hold import calibrate as calib
 from app.hold import calibration as cal_mod
 from app.hold import collection as col
@@ -101,7 +102,7 @@ def steps(monkeypatch, tmp_path):
         return 0
     monkeypatch.setattr(louise, "cmd_embedder_cpu_reference", cpu_reference)
     monkeypatch.setattr(louise, "cmd_embedder_check", lambda a: seen["order"].append("gate") or 0)
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "embedding_blockers", lambda name, x: [])
     return seen
 

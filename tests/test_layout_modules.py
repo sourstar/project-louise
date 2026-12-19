@@ -51,32 +51,32 @@ upward = [
 '''
 
 FILES = {
-    "app/db.py": ("from . import config\nfrom .hold import codex\n\n\ndef connect():\n"
+    "app/store/db.py": ("from . import config\nfrom .hold import codex\n\n\ndef connect():\n"
                   "    return config.ROOT, codex.ID\n"),
-    "app/config.py": 'ROOT = "r"\n',
-    "app/worker.py": ('"""The rounds. See app/db.py and app.db.connect."""\n'
+    "app/store/config.py": 'ROOT = "r"\n',
+    "app/node/worker.py": ('"""The rounds. See app/store/db.py and app.store.db.connect."""\n'
                       "import sys\n\nfrom . import db, config, hold\nfrom .db import connect as c\n"
                       "from .hold.codex import ID\n\n\n"
                       "def main():\n    from app import reading\n"
                       "    print('worker', c(), ID, reading.WHAT, sys.argv[1:], __name__)\n\n\n"
                       'if __name__ == "__main__":\n    main()\n'),
-    "app/reading.py": "from . import (db,  # the manifest\n               config)\nWHAT = 'reads'\n",
+    "app/ask/reading.py": "from . import (db,  # the manifest\n               config)\nWHAT = 'reads'\n",
     "app/hold/__init__.py": "",
     "app/hold/codex.py": "from .. import config\nID = 'id' if config.ROOT else ''\n",
     "app/hold/check.py": "from .. import config\nfrom ..db import connect  # noqa: F401\n",
     "app/ask/__init__.py": "",
     "app/layout.toml": LAYOUT,
-    "app/table.toml": 'runs = "worker:main"\ncalls = "app.db:connect"\nfile = "app/db.py:connect: the call"\n',
-    "tests/test_x.py": ("import app.config\nfrom pathlib import Path\n\nfrom app import db, hold, worker\n"
-                        "from app.db import connect\n\nROOT = Path(__file__).parent.parent\nAPP = ROOT / 'app'\n\n\n"
+    "app/table.toml": 'runs = "worker:main"\ncalls = "app.store.db:connect"\nfile = "app/store/db.py:connect: the call"\n',
+    "tests/test_x.py": ("import app.store.config\nfrom pathlib import Path\n\nfrom app import db, hold, worker\n"
+                        "from app.store.db import connect\n\nROOT = Path(__file__).parent.parent\nAPP = ROOT / 'app'\n\n\n"
                         "def test_it(monkeypatch):\n"
-                        '    monkeypatch.setattr("app.db.connect", lambda: 1)\n'
+                        '    monkeypatch.setattr("app.store.db.connect", lambda: 1)\n'
                         '    assert (ROOT / "app" / "db.py").is_file() and (APP / "worker.py").is_file()\n'
-                        "    assert app.config.ROOT == 'r' and hold and worker and connect and db\n"
+                        "    assert app.store.config.ROOT == 'r' and hold and worker and connect and db\n"
                         '    cmd = [sys.executable, "-m", "app.worker"]\n'
-                        '    said = f"run python -m app.worker, see {db.__name__} in app/db.py"\n'),
-    "docs/n.md": "`app/db.py` holds it; run `python -m app.worker`, or `app.worker.main`.\n",
-    "deploy/x.sh": 'grep -q "^def connect(" "$SRC/app/db.py"\ndocker exec w python -m app.worker\n',
+                        '    said = f"run python -m app.worker, see {db.__name__} in app/store/db.py"\n'),
+    "docs/n.md": "`app/store/db.py` holds it; run `python -m app.worker`, or `app.node.worker.main`.\n",
+    "deploy/x.sh": 'grep -q "^def connect(" "$SRC/app/store/db.py"\ndocker exec w python -m app.worker\n',
 }
 
 
@@ -153,7 +153,7 @@ def test_a_test_follows_by_import_by_string_and_by_path_and_a_command_stays(tree
 def test_prose_and_scripts_follow_the_file_and_keep_the_command(tree):
     _moved(tree)
     assert (tree / "docs/n.md").read_text() == (
-        "`app/store/db.py` holds it; run `python -m app.worker`, or `app.worker.main`.\n")
+        "`app/store/db.py` holds it; run `python -m app.worker`, or `app.node.worker.main`.\n")
     assert (tree / "deploy/x.sh").read_text() == (
         'grep -q "^def connect(" "$SRC/app/store/db.py"\ndocker exec w python -m app.worker\n')
 
@@ -188,10 +188,10 @@ def test_run_again_it_finds_nothing(tree):
 def test_an_old_name_a_merge_brought_back_is_repointed_and_one_left_is_said(tree):
     _moved(tree)
     late = tree / "app/hold/late.py"
-    late.write_text("from .. import db\nfrom app.config import ROOT\n")
+    late.write_text("from .. import db\nfrom app.store.config import ROOT\n")
     found = lm.left(tree, MOVED)
     assert any("app/hold/late.py:1: `app` has no `db`" in line for line in found)
-    assert any("app/hold/late.py:2: `app.config` is no module" in line for line in found)
+    assert any("app/hold/late.py:2: `app.store.config` is no module" in line for line in found)
     lm.run(tree, moved=dict(MOVED))
     assert late.read_text() == "from ..store import db\nfrom app.store.config import ROOT\n"
     assert lm.left(tree, MOVED) == []
@@ -199,8 +199,8 @@ def test_an_old_name_a_merge_brought_back_is_repointed_and_one_left_is_said(tree
 
 def test_a_module_back_beside_its_moved_self_is_refused(tree):
     _moved(tree)
-    (tree / "app/db.py").write_text("X = 1\n")
-    with pytest.raises(lm.Refused, match="app/db.py is back beside app/store/db.py"):
+    (tree / "app/store/db.py").write_text("X = 1\n")
+    with pytest.raises(lm.Refused, match="app/store/db.py is back beside app/store/db.py"):
         lm.run(tree, moved=dict(MOVED))
 
 
@@ -208,11 +208,11 @@ def test_an_old_name_gives_the_module_itself_with_its_own_spec(tree):
     _moved(tree)
     r = _python(tree, "-c", (
         "import importlib, sys\n"
-        "from app import db\nimport app.config as old\nfrom app.db import connect\n"
+        "from app import db\nimport app.store.config as old\nfrom app.store.db import connect\n"
         "from app.store import db as real, config\n"
         "assert db is real and old is config and connect is real.connect\n"
         "assert real.__spec__.name == 'app.store.db' and real.__name__ == 'app.store.db'\n"
-        "assert sys.modules['app.db'] is real\n"
+        "assert sys.modules['app.store.db'] is real\n"
         "config.ROOT = 'changed'\nimportlib.reload(config)\nassert config.ROOT == 'r', 'a reload reloads'\n"
         "print(connect())\n"))
     assert r.returncode == 0, r.stderr

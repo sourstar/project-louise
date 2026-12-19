@@ -227,7 +227,7 @@ def test_an_annotations_collection_cannot_annotate_another(tmp_path):
 # ---- the copy, as this peer holds it ------------------------------------------------------
 
 def test_its_copy_state_waits_for_roots_alone_and_its_trust_level_counts_roots_and_records(tmp_path):
-    from app import copy_state
+    from app.hold import copy_state
     from app.share import levels
     a_target(tmp_path)
     codex, snap = make(tmp_path)
@@ -260,7 +260,8 @@ def test_show_names_the_target_and_the_snapshot_the_claims_hold_from(tmp_path):
 
 
 def test_the_node_holds_it_apart_from_what_the_worker_runs_and_shares_its_members(tmp_path, monkeypatch):
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     from app.share import seeder
     root = tmp_path / "louise" / "collections"
     root.mkdir(parents=True)
@@ -284,7 +285,7 @@ def test_the_node_holds_it_apart_from_what_the_worker_runs_and_shares_its_member
 
 
 def test_the_command_creates_it_and_show_prints_what_it_annotates(tmp_path, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
     target, _ = a_target(tmp_path)
@@ -307,7 +308,8 @@ def test_the_command_creates_it_and_show_prints_what_it_annotates(tmp_path, monk
     assert [s["snapshot_id"] for s in shown["snapshots"]] == ["2026-09"] and shown["snapshots"][0]["signatures"] == 1
     # `hold check` runs its whole plan with no encoder, attests, and the copy leaves quarantine
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", PLATFORM)
-    from app import copy_state, identity
+    from app.hold import copy_state
+    from app.store import identity
     monkeypatch.setattr(identity, "own", lambda: "ed25519:" + KEY.verify_key.encode().hex())
     copy_state.reset_cache()
     assert louise.main(["hold", "check", "same", "--root", str(tmp_path), "--json"]) == 0
@@ -322,7 +324,7 @@ def test_the_command_creates_it_and_show_prints_what_it_annotates(tmp_path, monk
 def test_a_dry_run_checks_the_claims_against_the_target_and_writes_nothing(tmp_path, monkeypatch, capsys):
     """Operator, 2026-10-19 (the wiki-gutenberg collection): thousands of
     claims about a live collection are measured before they are written."""
-    from app import louise
+    from app.surfaces import louise
     target, hashes = a_target(tmp_path)
     claims = tmp_path / "claims.jsonl"
     claims.write_bytes(claims_file(a_claim(), a_claim("pubmed:3", "pubmed:4", method={"kind": "wikidata"},
@@ -373,7 +375,7 @@ def test_create_promotes_across_filesystems_when_the_shard_lives_elsewhere(tmp_p
 # ---- the graph amendment (operator, 2026-10-20): three claim types, several targets ----------------
 # docs/notes/wiki-gutenberg-amendments.md A-K1–A-K4; 02 §2.10, 09 §9.3, §9.5, §9.14
 
-from app import layers as layers_mod                      # noqa: E402
+from app.format import layers as layers_mod                      # noqa: E402
 from app.hold.records import order_key                     # noqa: E402
 
 ENTITIES = {"Q42": "Douglas Adams", "Q50": "Eumenes", "P31": "instance of"}
@@ -644,8 +646,8 @@ def test_a_chunk_end_is_checked_against_the_text_this_peer_holds(tmp_path):
 
 
 def test_the_command_takes_several_targets_and_a_dry_run_counts_them(tmp_path, monkeypatch, capsys):
-    from app import louise
-    from app import node_create
+    from app.surfaces import louise
+    from app.node import node_create
     from app.bundles import keys as node_keys
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
     text, entities, _ = two_targets(tmp_path)

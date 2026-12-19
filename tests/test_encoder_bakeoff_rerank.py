@@ -9,8 +9,8 @@ import json
 import numpy as np
 import pytest
 
-from app import collections as collections_mod
-from app import retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from tools import encoder_bakeoff as bake
 from tools.measure import pipeline_eval as pe
 

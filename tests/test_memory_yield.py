@@ -1,4 +1,4 @@
-"""A collection yields before the kernel acts (app/memory_yield.py).
+"""A collection yields before the kernel acts (app/engines/memory_yield.py).
 
 The operator, 2026-11-25: "All the workaround made on the spot must be
 reflected in RAGE so that the same collection made from scratch can run
@@ -18,7 +18,7 @@ import threading
 
 import pytest
 
-from app import memory_yield as my
+from app.engines import memory_yield as my
 
 GIB = 1 << 30
 LIMIT = 24 * GIB
@@ -295,7 +295,9 @@ def test_the_watcher_says_when_it_is_not_armed(monkeypatch):
 def test_the_pipeline_thread_stands_down_while_its_collection_yields(isolated_config, monkeypatch):
     """The worker's side: a yielding collection's thread starts nothing, says why
     in the collection's own log, and comes back when the yield ends."""
-    from app import collections as collections_mod, db, worker
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.node import worker
     c = collections_mod.by_name("gutenberg")
     steps: list = []
     gone = threading.Event()

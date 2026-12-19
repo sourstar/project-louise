@@ -10,7 +10,7 @@ import sqlite3
 import time
 from contextlib import closing
 
-from app import db, node_state
+from app.store import db, node_state
 
 
 def _paused_at(name: str) -> str:

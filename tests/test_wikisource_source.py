@@ -237,7 +237,7 @@ def test_the_discovery_signature_covers_the_runs_tables(tmp_path, isolated_confi
 
 
 def test_the_packs_live_in_the_cache_when_one_is_named(tmp_path, isolated_config, monkeypatch):
-    from app import config, derived
+    from app.store import config, derived
     from app.plugins.wikisource import tables
     monkeypatch.setattr(config, "CACHE_DIR", tmp_path / "cache")
     dump = write_run(tmp_path / "corpus")
@@ -254,7 +254,8 @@ def test_the_packs_live_in_the_cache_when_one_is_named(tmp_path, isolated_config
 def test_the_runs_packs_are_built_at_once_in_the_parse_pool(tmp_path, isolated_config, monkeypatch):
     """Multi-threading is a must: the three files, one gzip stream each, are
     packed by three processes; the parent then finds each fresh."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     from app.plugins.wikisource import tables
     monkeypatch.setattr(config, "PARSE_PROCESSES", 3)
     run = tables.tables_of(write_run(tmp_path))

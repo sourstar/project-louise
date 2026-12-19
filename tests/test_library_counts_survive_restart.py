@@ -16,8 +16,10 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)

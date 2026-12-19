@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 from nacl import signing
 
-from app import collections as collections_mod, config, gpu, run_check
+from app.engines import collections as collections_mod, gpu, run_check
+from app.store import config
 from app.rage import settings as rs
 from app.hold import rage_settings as es, envelope as env
 from tests.hold.conftest import pubmed

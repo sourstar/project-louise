@@ -1,4 +1,4 @@
-"""The Ask page's relay in a real browser (app/relay.py; operator,
+"""The Ask page's relay in a real browser (app/ask/relay.py; operator,
 2026-10-28: "the web gui session is not reset by the browser dropping a
 query … if the query is stuck or dropped I should see a notification"):
 a dropped connection is picked up where it stopped, stuck and dropped
@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import web
-from app.api import app
+from app.surfaces import web
+from app.surfaces.api import app
 from tests import browser_support
 
 SCRIPT = Path(__file__).parent / "browser" / "ask_relay.js"

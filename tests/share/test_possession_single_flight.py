@@ -1,4 +1,4 @@
-"""One build per part, whatever the threads asking (app/single_flight.py,
+"""One build per part, whatever the threads asking (app/format/single_flight.py,
 app/share/possession.py `_flights`).
 
 2026-11-08, #419 on the node: the snapshot was shared, and the embed pool's
@@ -19,7 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import backend, single_flight
+from app.engines import backend
+from app.format import single_flight
 from app.hold import land
 from app.share import contribute, possession
 from app.share import coverage as cov

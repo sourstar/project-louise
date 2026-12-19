@@ -11,9 +11,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, spaces, stats, web
-from app import collection_card
-from app.api import app
+from app.store import config, db, stats
+from app.engines import spaces
+from app.surfaces import web
+from app.node import collection_card
+from app.surfaces.api import app
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +181,7 @@ def test_unindexed_documents_are_reported_as_uncounted_not_as_zero(
     still to index. `documents.chunks` is written by the fts stage, so a
     document that has not reached it contributes an UNKNOWN amount of work,
     not zero — and zero reads as "nothing to do"."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
@@ -199,7 +201,7 @@ def test_blocked_documents_are_named_rather_than_silently_dropped(
         client, isolated_config):
     """genome-sacCer3 showed 0 chunks left with 3,459 chunks known: every
     document carried an error, and embed_ready requires error IS NULL."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
@@ -219,7 +221,7 @@ def test_counts_are_cached_per_manifest_not_per_name(isolated_config, tmp_path):
     """Two Collections can share a name and point at different files — the
     same trap fts.get_index() documents. A name-keyed cache would serve one
     collection's numbers for another."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     a = collections_mod.Collection(
         name="same", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "a.db",
@@ -241,7 +243,7 @@ def test_counts_are_cached_per_manifest_not_per_name(isolated_config, tmp_path):
 def test_a_cached_value_is_served_without_rescanning(isolated_config, monkeypatch):
     """The whole point: pubmed's scan is 12 seconds, and it must not run on
     every page load."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     collection_card.invalidate_counts()
 
@@ -259,7 +261,7 @@ def test_a_cached_value_is_served_without_rescanning(isolated_config, monkeypatc
 def test_a_reset_invalidates_the_cache(client, isolated_config):
     """A reset is exactly when an operator wants to see change; a cached
     count from before their own click reads as a no-op."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,"
@@ -284,7 +286,8 @@ def test_the_parallel_embed_path_is_measured_too(isolated_config, tmp_path,
     Recording in stage_embed alone left the Stats page permanently blank for
     exactly the encoders it exists to compare — found live: DNABERT-2 was at
     312% CPU with the page showing "—"."""
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -320,7 +323,8 @@ def test_a_parallel_batch_announces_itself(isolated_config, monkeypatch):
     """A document commits only when all its chunks are done, so a 200-chunk
     chromosome is ~16 minutes of silence. "Slow" and "stuck" are otherwise
     indistinguishable from the log."""
-    from app import collections as collections_mod, worker
+    from app.engines import collections as collections_mod
+    from app.node import worker
 
     col = collections_mod.default_collection()
     recipe = collections_mod.EmbedRecipe(
@@ -348,7 +352,7 @@ def test_documents_inside_the_encoder_are_not_reported_as_waiting(
     document commits only when all its chunks are done, so on a slow encoder
     several are in flight for many minutes — and calling those "awaiting"
     tells an operator nothing is happening."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.default_collection()
     con = db.connect(col)
     db.set_scope(con, {"embed_mode": "all"})
@@ -392,7 +396,7 @@ def test_telemetry_is_published_by_a_thread_the_work_cannot_block(
     """The main loop blocks inside _embed_parallel for the whole batch — a
     quarter of an hour on a CPU encoder. Publishing from there would make
     in-flight work visible only once it stopped being in flight."""
-    from app import worker
+    from app.node import worker
 
     stats.recorder().set_in_flight("gutenberg", 3)
     monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)

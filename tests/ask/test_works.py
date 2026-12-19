@@ -9,7 +9,8 @@ a guess at search time; nothing is dropped — the other editions are listed
 under the hit."""
 from types import SimpleNamespace
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from app.ask import works
 from tests.ask.test_annotation_facts import setup
 
@@ -123,7 +124,7 @@ def test_the_grouping_says_what_it_was_made_of(tmp_path, monkeypatch):
 
 
 def test_a_withheld_annotations_copy_groups_nothing(tmp_path, monkeypatch):
-    from app import copy_state
+    from app.hold import copy_state
     target, tcoll, held, codex = setup(tmp_path)
     monkeypatch.setattr(copy_state, "withholds", lambda c: "quarantine: roots not yet run")
     assert works.work_groups(tcoll, ["pubmed:1"], root=tmp_path, annotations=[held]) == ({}, {})
@@ -325,7 +326,7 @@ def test_the_lengths_and_the_centre_are_read_from_the_claims(tmp_path):
 
 
 def test_the_best_passage_is_a_text_search_inside_that_record_else_its_first(monkeypatch):
-    from app import fts
+    from app.store import fts
     calls = []
     monkeypatch.setattr(fts, "search_records",
                         lambda g, q, n, collection=None, book_ids=None: calls.append((g, q, book_ids))
@@ -346,7 +347,7 @@ def test_the_best_passage_is_a_text_search_inside_that_record_else_its_first(mon
 def _own_edges(tmp_path, monkeypatch, edges, types=("bf:otherEdition",)):
     """The target with `types` as its plugin's work relations and `edges`
     (from, to, type) indexed in its manifest as app/ask/traverse.py does."""
-    from app import db
+    from app.store import db
     from app.ask import traverse
     target, tcoll, held, codex = setup(tmp_path)
     monkeypatch.setattr(works, "work_relations", lambda c: tuple(types))
@@ -395,7 +396,7 @@ def test_a_manifest_with_no_relations_indexed_groups_as_the_claims_do(tmp_path, 
 def test_the_edge_queries_search_their_indexes(tmp_path, monkeypatch):
     """CLAUDE.md: a hot-path query is plan-checked — each direction SEARCHes
     its relations index and the documents' primary key, no temp b-tree."""
-    from app import db
+    from app.store import db
     target, tcoll, held, codex = _own_edges(tmp_path, monkeypatch, [])
     con = db.read_only_connect(tcoll)
     try:

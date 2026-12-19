@@ -165,14 +165,14 @@ def listing(collection: str, field: str | None = None, under: str | None = None,
     """`ask facets <collection> [<field>] [--under VALUE]` over a held
     collection: the fields, or one field's values with this peer's counts."""
     from contextlib import closing
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     from app.share import coverage as cov, seeder
     root = Path(root) if root is not None else collections_mod.louise_root() / "collections"
     name, codex = collections_mod.resolve_seen(root, collection)    # never a hidden one's (07 §7.8)
     # invariant 9: a field's values and counts are the records' own data, and
     # this route never asked (2026-12-18; `licensing.state_on_disk`)
-    from app import licensing
+    from app.engines import licensing
     if licensing.state_on_disk(root, name, codex) == licensing.MISSING:
         raise FacetError(f"{name}: its terms are not acknowledged; nothing of it is used (04 §4.4)")
     snap = seeder.cached_snapshot(col.shard_dir_of(root, name))

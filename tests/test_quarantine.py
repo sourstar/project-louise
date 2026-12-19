@@ -31,8 +31,12 @@ from contextlib import closing
 import pytest
 from fastapi import HTTPException
 
-from app import (collections as collections_mod, copy_state, db, embeddings, health,
-                 louise, platform_config, query_service, run_check, worker)
+from app.engines import collections as collections_mod, embeddings, run_check
+from app.hold import copy_state
+from app.store import db, platform_config
+from app.node import health, worker
+from app.surfaces import louise
+from app.ask import query_service
 from app.hold import collection as col, shard as shard_mod, envelope as env, runs as hold_runs
 from app.hold.codex import canonical_json
 from app.verify import backend_gate
@@ -343,7 +347,7 @@ def test_a_failed_run_withholds_the_vector_leg_and_quarantines_nothing(node, end
 
 
 def test_the_search_says_that_the_vector_leg_was_withheld(node, endpoint, tmp_path):
-    from app import retrieval
+    from app.ask import retrieval
     root, collection, codex = node
     endpoint.tag = b"another model"
     tested_but_failed = [attest(root, codex, c) for c in
@@ -561,7 +565,7 @@ def test_a_verdict_clears_the_note_of_an_attempt_that_could_not_run(node, endpoi
     state/, the copy's last word to anyone reading it. A pass or a fail
     removes it; an inconclusive run writes it, as before."""
     from types import SimpleNamespace as NS
-    from app import louise
+    from app.surfaces import louise
     from app.hold import check as chk
     root, collection, codex = node
     copy_state.note_origin_attempt(root, "gutenberg", codex, why="none re-fetched", now=NOW)
@@ -609,11 +613,11 @@ def test_a_command_asks_the_same_licence_resolution_as_the_worker(tmp_path, monk
     """Found on the reference node the day this was deployed: `hold collection
     show wikipedia` said "the licence is not acknowledged" while the worker
     said acknowledged. The command had no collection object to hand to
-    `app/licensing.py` — the builder refuses a yellow collection with no
+    `app/engines/licensing.py` — the builder refuses a yellow collection with no
     `ack.json` of its own — and judged from the Codex's class instead. But a
     Codex collection is acknowledged by ANY record of its pinned terms on this
     peer (04 §4.4), which only THE resolution knows."""
-    from app import licensing
+    from app.engines import licensing
     from tests.hold.conftest import pubmed
     codex = pubmed()
     assert codex.license.cls != "green" and codex.license.terms_sha256
@@ -868,7 +872,7 @@ def test_an_image_running_the_codexs_versions_is_equivalent_by_invariant_3(node,
     version and every layer's chunker at its version make the same records
     and chunks (invariant 3), so such an image needs no per-image proof; an
     image whose parser version differs still does."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import equivalence
     root, collection, codex = node
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", NEWER)

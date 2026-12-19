@@ -1,5 +1,5 @@
 """A STAGE THAT MAKES NO PROGRESS SAYS SO BY ITSELF (the lessons of
-EUR-Lex5.next, row G3; app/stage_progress.py): the operator's monitor knew a
+EUR-Lex5.next, row G3; app/node/stage_progress.py): the operator's monitor knew a
 "hang" and a "done not rising"; the worker says both — one step that has
 not ended, or steps tried and none committing, for STALL_S — once, again
 every SAY_EVERY_S, and once more when the stage commits again. It reports
@@ -12,7 +12,7 @@ import pytest
 
 from tests.test_worker_memory_deferral import DEFER, _patch, _setup
 
-from app import stage_progress as sp, worker
+from app.node import stage_progress as sp, worker
 
 M = 60.0
 
@@ -204,7 +204,8 @@ def test_a_stream_whose_every_document_defers_is_a_try():
 
 from tests.test_worker_parallel_embed import FakePlugin, collection  # noqa: E402,F401
 
-from app import collections as collections_mod, db, embeddings  # noqa: E402
+from app.engines import collections as collections_mod, embeddings
+from app.store import db  # noqa: E402
 
 
 def test_the_workers_embed_stream_is_noted_with_its_commits(collection, monkeypatch):

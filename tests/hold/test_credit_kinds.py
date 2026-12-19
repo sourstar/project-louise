@@ -203,8 +203,8 @@ def test_a_corpus_credit_does_not_swallow_every_document_into_one_layer():
     different vectors under a `space_id` two peers agree on.
     """
     from dataclasses import dataclass, field
-    from app import layers as layers_mod
-    from app.layers import Layer
+    from app.format import layers as layers_mod
+    from app.format.layers import Layer
 
     @dataclass
     class Coll:

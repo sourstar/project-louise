@@ -53,17 +53,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# THE RULE lives in app/gutenberg_editions.py since 2026-11-17, unchanged: the
+# THE RULE lives in app/hold/gutenberg_editions.py since 2026-11-17, unchanged: the
 # node's own method (`gutenberg-editions`) re-derives these claims every month
 # from its own wikipedia collection instead of the API's answers read here
-from app.gutenberg_editions import (  # noqa: F401
-    CONTRIBUTOR,
-    WIKIDATA,
-    WIKIDATA_CONFIDENCE,
-    found_by_map,
-    split_wiki,
-    wikidata_claims,
-)
+# noqa: F401
+from app.hold.gutenberg_editions import (
+    CONTRIBUTOR, WIKIDATA, WIKIDATA_CONFIDENCE, found_by_map, split_wiki, wikidata_claims)
 
 
 def claims_of(records: list[dict], wiki_map: dict) -> list[dict]:

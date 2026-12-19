@@ -1,7 +1,8 @@
 """EuroVoc labels synced into the node's refs.db from München's excerpts
 (tests/fixtures/eurovoc), for the tests that check a collection's own
 information is all its index holds."""
-from app import config, refs
+from app.store import config
+from app import refs
 from app.refs import eurovoc, store as refs_store
 from tests.test_refs_eurovoc import _file
 

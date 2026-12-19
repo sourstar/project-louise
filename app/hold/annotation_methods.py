@@ -4,13 +4,13 @@ something???" — RULE 2; docs/notes/annotation-methods.md).
 
 An annotations collection whose claims are a PURE FUNCTION of what the node
 holds — wikipedia's `same-work` claims are the page_props items of the
-wikipedia collection's own manifest (app/wiki_versions.py) — records its
+wikipedia collection's own manifest (app/hold/wiki_versions.py) — records its
 METHOD in its collection file (`method = "wikipedia-versions"`, 07 §7.8;
 node-local desired state, so the peer that publishes the collection is the
 one that re-derives it, and a peer that adopted it takes the publisher's
 snapshots as it takes any). Whenever the collection it annotates holds a
 newer snapshot than the one its claims are pinned to, the worker
-(`maintain`, from its claim index keeper, app/worker.py) runs the method
+(`maintain`, from its claim index keeper, app/node/worker.py) runs the method
 and then `update` with the method's whole output (02 §2.10: "a
 deterministic method re-checks by re-running and publishing the next
 snapshot"): the same uids kept, new claims numbered after, claims the
@@ -24,7 +24,7 @@ A hand-made claims file, or one an API or a language model wrote
 `hold annotations update --claims`.
 
 A MONTHLY METHOD (2026-11-17, operator: gutenberg-book-editions "as if a
-monthly Wikipedia snapshot were downloaded"; app/gutenberg_editions.py):
+monthly Wikipedia snapshot were downloaded"; app/hold/gutenberg_editions.py):
 `gutenberg-editions` re-derives the tiers that are a pure function of the
 node's own gutenberg, wikipedia and wikidata collections and CARRIES every
 other claim as it stands, so its output is still the whole claim set and
@@ -143,12 +143,13 @@ class Context:
 
 
 def _wikipedia_versions(collection, out: Path, log=print) -> dict[str, Any]:
-    """wikipedia's article claims (app/wiki_versions.py): one `same-work`
+    """wikipedia's article claims (app/hold/wiki_versions.py): one `same-work`
     claim per non-shown version of every article of two versions or more,
     against the version shown. Reads the manifest (`native_id`, `tokens`)
     and the page_props packs, read-only; writes `out` whole (a temporary
     renamed over it)."""
-    from app import db, wiki_versions
+    from app.store import db
+    from app.hold import wiki_versions
     con = db.connect(collection)                 # reads only: SELECTs in rowid windows
     try:
         m = wiki_versions.from_manifest(collection, con)
@@ -171,16 +172,16 @@ def _wikipedia_versions(collection, out: Path, log=print) -> dict[str, Any]:
 
 
 def _gutenberg_editions(ctx: Context, out: Path, log=print) -> dict[str, Any]:
-    """gutenberg's versions of a work (app/gutenberg_editions.py): the
+    """gutenberg's versions of a work (app/hold/gutenberg_editions.py): the
     Wikidata tier from the node's own wikipedia and wikidata, the same-title
     and language-stage tiers from gutenberg's records where the collection
     holds them, every other claim carried; `out` written whole."""
-    from app import gutenberg_editions
+    from app.hold import gutenberg_editions
     return gutenberg_editions.produce(ctx.root, ctx.name, ctx.target, out, log=log)
 
 
 def _gutenberg_editions_preview(ctx: Context, log=print) -> dict[str, Any]:
-    from app import gutenberg_editions
+    from app.hold import gutenberg_editions
     return gutenberg_editions.preview(ctx.root, ctx.name, ctx.target, log=log)
 
 
@@ -506,7 +507,7 @@ def _due_by_period(method: Method, name: str, current: str | None, mk: dict[str,
 
 def _target_collection(name: str):
     """The target as the node loads it — its manifest, its origin."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     for c in collections_mod.load_all():
         if c.name == name:
             return c
@@ -700,7 +701,7 @@ def _said(error: str, fn, *args) -> None:
 
 def _produce_child(root: str, name: str, method_name: str, out: str, error: str,
                    deltas_json: str = "null") -> None:
-    from app import parallel
+    from app.engines import parallel
     _stop_outside_last_writes()
     parallel.name_process(parallel.METHOD_COMM)
     parallel.watch_parent()
@@ -722,7 +723,7 @@ def _node_key(name: str):
 
 def _finish_child(root: str, name: str, method_name: str, claims: str, result: str, error: str,
                   against_json: str = "null", since_json: str = "{}") -> None:
-    from app import parallel
+    from app.engines import parallel
     _stop_outside_last_writes()
     parallel.name_process(parallel.METHOD_COMM)
     parallel.watch_parent()
@@ -739,7 +740,7 @@ def _recheck_child(root: str, name: str, result: str, error: str, against_json: 
     """Claims given by hand, re-checked (`update` with no claims file), from
     the delta: the update's child of `derive_from_delta` for a collection
     with no method."""
-    from app import parallel
+    from app.engines import parallel
 
     from . import annotations as ann
     _stop_outside_last_writes()

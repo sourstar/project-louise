@@ -14,7 +14,10 @@ import dataclasses
 import numpy as np
 import pytest
 
-from app import db, embeddings, layers as layers_mod, plugin_io, spaces, worker
+from app.store import db
+from app.engines import embeddings, plugin_io, spaces
+from app.format import layers as layers_mod
+from app.node import worker
 from app.bundles import export as exp, importer, ledger, verify_on_use
 from tests.bundles.helpers import DIM, make_collection, unit_vectors
 
@@ -30,7 +33,8 @@ def no_collection_files(tmp_path, monkeypatch):
 def collection(tmp_path, monkeypatch):
     """A collection whose one layer feeds the encoder PAIRS (09 §9.3), on an
     OpenAI-style endpoint — the one body that can say a pair."""
-    from app import collections as collections_mod, config
+    from app.engines import collections as collections_mod
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.delenv("LOUISE_ROOT", raising=False)
     monkeypatch.setattr(config, "CORPUS_DIR", tmp_path / "corpus")

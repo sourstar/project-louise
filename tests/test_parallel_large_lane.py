@@ -1,4 +1,4 @@
-"""app/parallel.py's large-document lane (2026-11-19, the node: 41 OOM kills
+"""app/engines/parallel.py's large-document lane (2026-11-19, the node: 41 OOM kills
 of the worker in a day under EUR-Lex5's 180-204 MB acts, 24 languages of one
 act next to each other in rowid order; one of them peaks at 5.25 GB to chunk,
 25.7x its bytes; a batch of them outlived the 120 s deadline and was parsed
@@ -13,7 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import config, parallel, worker
+from app.store import config
+from app.engines import parallel
+from app.node import worker
 
 K = 26
 BIG = parallel.LARGE_PEAK_BYTES // K + 1           # one byte past the lane's threshold
@@ -226,7 +228,7 @@ def test_a_document_that_can_never_fit_is_its_error_not_an_endless_deferral(fake
     ever; it is the document's error instead, with both numbers."""
     pool = _Pool()
     monkeypatch.setattr(parallel, "pool", lambda: pool)
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * 2 ** 30, 4 * 2 ** 30))
     rows = _rows([911_000_000, 1, 300_000_000])
     got = parallel.compute("chunks", _coll(), rows)
@@ -352,7 +354,7 @@ GB = 2 ** 30
 
 
 def _cgroup(monkeypatch, used: int, limit: int = 24 * GB):
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (limit, used))
 
 
@@ -377,7 +379,7 @@ def test_the_room_is_never_exempted_where_nothing_is_reserved():
     """The budget grants a part alone; the measured room does not: a pool
     whose idle children hold the room defers it."""
     assert parallel.reserved() == 0
-    import app.scheduled_checks as sc
+    import app.node.scheduled_checks as sc
     real = sc.cgroup_memory
     sc.cgroup_memory = lambda cgroup=None: (24 * GB, 23 * GB)
     try:
@@ -525,7 +527,7 @@ def _lane(monkeypatch, fut, code=None, allowance=4 * GB):
 
 
 def test_a_memory_error_is_asked_again_with_twice_the_room(monkeypatch):
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * GB, 4 * GB))
     t = _lane(monkeypatch, _Done([(False, {"type": "MemoryError", "msg": ""})]))
     (ok, v), = t.result()
@@ -537,7 +539,7 @@ def test_an_abort_is_read_as_the_bound_and_a_crash_as_the_documents_error(monkey
     import signal
     from concurrent.futures.process import BrokenProcessPool
 
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * GB, 4 * GB))
     (_ok, v), = _lane(monkeypatch, _Done(exc=BrokenProcessPool("x")), code=-signal.SIGABRT).result()
     assert v["type"] == "MemoryWait" and "a Rust allocation refused" in v["msg"]
@@ -546,7 +548,7 @@ def test_an_abort_is_read_as_the_bound_and_a_crash_as_the_documents_error(monkey
 
 
 def test_past_the_most_the_worker_can_give_it_is_the_documents_error(monkeypatch):
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * GB, 4 * GB))
     (_ok, v), = _lane(monkeypatch, _Done([(False, {"type": "MemoryError", "msg": ""})]), allowance=10 * GB).result()
     assert v["type"] == "TooLarge" and "twice the 10.0 GB its parse passed" in v["msg"]
@@ -555,7 +557,7 @@ def test_past_the_most_the_worker_can_give_it_is_the_documents_error(monkeypatch
 def test_the_cgroups_own_kill_is_still_the_holds(monkeypatch):
     from concurrent.futures.process import BrokenProcessPool
 
-    from app import oom_hold
+    from app.engines import oom_hold
     monkeypatch.setattr(oom_hold, "killed", lambda cgroup=None: (0, 1))
     with pytest.raises(BrokenProcessPool):
         _lane(monkeypatch, _Done(exc=BrokenProcessPool("x"))).result()

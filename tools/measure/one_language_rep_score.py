@@ -32,7 +32,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from app.retrieval import _merge_rrf, record_of  # noqa: E402
+from app.ask.retrieval import _merge_rrf, record_of  # noqa: E402
 
 ALSO = {"WQ4509219": {"WQ40185"}, "WQ40185": {"WQ4509219"}, "WQ58190302": {"WQ8258"}}
 DEPTH = 50

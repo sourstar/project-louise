@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import records as hold_records
 from app.hold import snapshot as sn
 from app.pack import slicing

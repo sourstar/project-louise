@@ -8,7 +8,8 @@ annotations collection's edges followed by `louise_traverse`."""
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.ask import annotations as facts, results, traverse
 from app.hold import collection as col
 from tests.hold.test_annotations import TARGET_SNAPSHOT, a_claim, a_target, claims_file, make
@@ -81,7 +82,7 @@ def test_a_record_changed_since_the_claim_was_checked_makes_it_stale_and_an_olde
 
 
 def test_a_withheld_copy_attaches_nothing_and_is_named(tmp_path, monkeypatch):
-    from app import copy_state
+    from app.hold import copy_state
     target, tcoll, held, codex = setup(tmp_path)
     monkeypatch.setattr(copy_state, "withholds", lambda c: "quarantine: roots not yet run on this peer")
     lists, source_of, contexts = a_list(tcoll, target)
@@ -96,7 +97,7 @@ def test_a_withheld_copy_attaches_nothing_and_is_named(tmp_path, monkeypatch):
 
 
 def test_the_search_answer_carries_the_field_and_names_a_failure_to_attach(tmp_path, monkeypatch):
-    from app import query_service
+    from app.ask import query_service
     target, tcoll, held, _ = setup(tmp_path)
     monkeypatch.setattr(query_service, "resolve_collections", lambda names, **kw: [tcoll])
     monkeypatch.setattr(results, "context_for", lambda c, **kw: {

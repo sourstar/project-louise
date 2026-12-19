@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from app import config, node_state
+from app.store import config, node_state
 from app.rage import dispatch
 from app.rage.dispatch import Level
 

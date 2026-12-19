@@ -10,7 +10,8 @@ collections are visited in sort order `genome-sacCer3` sits ahead of
 """
 import pytest
 
-from app import collections as collections_mod, worker
+from app.engines import collections as collections_mod
+from app.node import worker
 
 
 def _collection(tmp_path, name, recipe):
@@ -54,7 +55,7 @@ def test_a_collection_without_a_recipe_follows_the_node_default(tmp_path,
                                                                  monkeypatch):
     """No [embed] block means the env recipe, which on this node is the GPU
     encoder — so it must stay on the main loop."""
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "EMBED_CONCURRENCY", 1)
     plain = _collection(tmp_path, "plain", None)
     assert worker.owns_own_embed(plain) is False
@@ -71,7 +72,7 @@ def test_the_main_loop_skips_self_owned_collections(tmp_path, isolated_config,
     (the previous version checked for a literal expression in the source and
     broke on exactly that)."""
     import inspect
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "EMBED_CONCURRENCY", 1)
     owned = _collection(tmp_path, "owned", CPU)
     shared = _collection(tmp_path, "shared", GPU)

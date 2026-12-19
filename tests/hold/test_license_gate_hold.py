@@ -16,7 +16,8 @@ import types
 
 import pytest
 
-from app import licensing, louise
+from app.engines import licensing
+from app.surfaces import louise
 from app.acquire.spec import LicenseAckRequiredError
 from app.hold import collection as col, records as rec
 
@@ -60,7 +61,8 @@ def test_embedding_for_a_withheld_collection_is_refused(args, monkeypatch, comma
     each had a test of their gate (app/cli.py, 2026-09-13); these are their
     successors', and `share contribute` had none — the gate was left to
     quarantine, which only reports on a node that does not enforce it."""
-    from app import copy_state, identity
+    from app.hold import copy_state
+    from app.store import identity
     from app.bundles import keys as node_keys
 
     def reached(*a, **k):

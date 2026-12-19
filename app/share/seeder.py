@@ -32,7 +32,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable
 
-from app import db
+from app.store import db
 from app.hold import shard as shard_mod, snapshot as sn
 from app.hold.codex import lineage_id as _lineage_id
 from app.share import members as mem
@@ -188,7 +188,7 @@ def _place(share_root: Path, snapshot_id: str, member: str, rel_path: str,
     """`<state>/share/<snapshot>/<member>/<rel_path>`, a SYMBOLIC link to
     the SHARD's file: the seed reads the file where it lies, by its path,
     and removing the share tree removes only the links (never a hard link:
-    operator, 2026-11-27, app/file_copy.py). libtorrent opens the path, so
+    operator, 2026-11-27, app/format/file_copy.py). libtorrent opens the path, so
     it reads through the link; a file the SHARD no longer holds is a
     dangling link, which `publish`'s `is_file` check refuses."""
     link = share_root / snapshot_id / member / rel_path
@@ -531,13 +531,13 @@ def publish_pointer(collection, session, *, now: float | None = None, key=None, 
         return False
     if own_key is None:
         try:
-            from app import identity
+            from app.store import identity
             own_key = identity.own()
         except Exception:   # noqa: BLE001 — no key: not the certifier
             return False
     if own_key != codex.certifier.key:
         return False
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     root = collections_mod.louise_root() / "collections"
     doc = certify.read_pointer(root, collection.name, codex)
     if doc is None:
@@ -628,7 +628,7 @@ def wants_serving(collection) -> bool:
     """`share = true` in its file, a public Codex whose space is half
     precision or better (app/share/precision.py; operator, 2026-12-06), and
     in use on this peer (03 §3.6; 04 §4.3)."""
-    from app import copy_state
+    from app.hold import copy_state
     from app.share import precision
     codex = getattr(collection, "codex", None)
     if codex is None or not precision.shares(collection):
@@ -651,12 +651,12 @@ def refusal(collection, member_name: str | None = None) -> str | None:
     precision or better, public, in use); this peer's acknowledgement of a
     yellow or red collection's terms (04 §4.4: "a sharer without one does
     not announce or serve the gated members"; invariant 9, resolved by
-    app/licensing.py and nowhere else); the narrowing of `share
+    app/engines/licensing.py and nowhere else); the narrowing of `share
     --slices/--kinds` for a member (`serves`). Found 2026-12-11: a pull for
     a part patch was answered with a red collection's record lines whatever
     the sharer's acknowledgement, `share` flag or narrowing, and the digest
     named an unacknowledged collection's members the seeder withheld."""
-    from app import licensing
+    from app.engines import licensing
     if not wants_serving(collection):
         return "not shared from this peer (share, precision, privacy or copy not in use)"
     try:
@@ -694,7 +694,8 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
     §8.6). A LOCKED one is not shared (operator, 2026-11-27). The worker's
     own map is not changed."""
     import threading
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     names = {c.name for c in collections}
     try:
         extra = [a for a in collections_mod.load_annotations() if a.name not in names]
@@ -708,10 +709,10 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         pass
     tid = threading.get_ident()
     live, merged = set(), dict(cons)
-    from app import shelf_mover
+    from app.hold import shelf_mover
     for a in extra:
         k = (tid, str(a.manifest_path))
-        # ITS FOLDER MOVES (app/shelf_mover.py, operator 2026-12-07 "C"):
+        # ITS FOLDER MOVES (app/hold/shelf_mover.py, operator 2026-12-07 "C"):
         # listed — its torrents go on, reading — but WITHOUT a manifest
         # connection, the one this thread held closed below, so nothing holds
         # the manifest while it is copied and switched. The look and the
@@ -745,7 +746,7 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
 def holds(manifest_path) -> bool:
     """Does a seeder's thread hold a connection on `manifest_path` now
     (`with_annotations`)? What the shelf mover waits on before a byte of
-    an offline collection's folder moves (app/shelf_mover.py)."""
+    an offline collection's folder moves (app/hold/shelf_mover.py)."""
     want = os.path.normpath(str(manifest_path))
     return any(os.path.normpath(k[1]) == want for k in list(_annotation_cons))
 
@@ -767,7 +768,7 @@ def _door(root: Path, name: str, log: Callable[[str], None] | None):
     collection (registered, so a retirement waits for it), else under the
     write lock taken for the time of the write; where another writer holds
     it or its folder is gone, not now — said once, asked again next beat."""
-    from app import at_work
+    from app.store import at_work
     with at_work.may_write(root, name, "its served tree (the seeder)") as mine:
         if mine:
             _deferred.discard(name)
@@ -790,7 +791,8 @@ def sync(collections, cons: dict, control_con, worker_state: str, *,
     answer, and the swarm key with the swarm's (04 §4.2): three per
     snapshot, however many members it has. The annotations collections
     held are among them (`with_annotations`)."""
-    from app import collections as collections_mod, node_state
+    from app.engines import collections as collections_mod
+    from app.store import node_state
     from app.hold import collection as col
     collections, cons = with_annotations(collections, cons)
     root = collections_mod.louise_root() / "collections"

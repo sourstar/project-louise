@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app import parallel
+from app.engines import parallel
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import dump as dump_mod, ids, pack, textify
 from app.plugins.wikidata.source import WikidataSource, WikidataSourceV3, find_dumps, split_locator
@@ -23,7 +23,7 @@ def _files_cache_floor_not_this_tests(monkeypatch):
     disk) is tests/test_derived_staged.py's. Here it read THIS machine's
     disk: a run that filled it past 90 % skipped the copy these tests read
     (2026-11-22, a sandbox at 11 % free). A copy still has to fit."""
-    from app import derived
+    from app.store import derived
     monkeypatch.setattr(derived, "STAGE_FREE", 0.0)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wikidata-mini"
@@ -153,13 +153,13 @@ def test_the_parallel_pass_writes_the_serial_pass_byte_for_byte(tmp_path, chunk)
     assert any("3 processes" in m for m in said), "the chunk pass's last line (the names follow it)"
 
 
-# ---- the node profile's cores (app/cpu_limit.py, operator 2026-10-27) ---------------------------
+# ---- the node profile's cores (app/store/cpu_limit.py, operator 2026-10-27) ---------------------------
 
 def _profile(monkeypatch, *cores):
     """node_profile.active scripted: the n-th look answers cores[n] (the last
     for ever after), every look a fresh read, a pause looking every 5 ms."""
-    from app import cpu_limit, node_profile
-    from app.node_profile import Active, GpuLevel, Profile
+    from app.store import cpu_limit, node_profile
+    from app.store.node_profile import Active, GpuLevel, Profile
     looks = {"n": 0}
 
     def active(now=None):
@@ -279,7 +279,7 @@ def test_a_stop_while_the_profile_pauses_the_pack_resumes_losing_nothing(tmp_pat
     assert not meta["complete"] and 1 <= meta["chunks"] < 3, meta
     assert not list(pack.pack_dir(paused).glob("*.tmp")), "no uncommitted file left"
     monkeypatch.undo()
-    from app import cpu_limit
+    from app.store import cpu_limit
     cpu_limit.reset()
     assert pack.build(paused, languages=("en",), chunk=2, workers=2)["complete"]
     assert _pack_bytes(paused) == _pack_bytes(serial)
@@ -519,8 +519,9 @@ def test_reads_stay_beside_the_dump_until_the_adopted_pack_has_landed(tmp_path, 
     where it IS: beside the dump until the copy's rename lands, then there;
     a pack file missing where it is read is the node's condition — deferred
     (PlatformMissing), across the parse pool too — never the entity's."""
-    from app import parallel, worker
-    from app.chunking import PlatformMissing
+    from app.engines import parallel
+    from app.node import worker
+    from app.format.chunking import PlatformMissing
     dump = a_dump(tmp_path / "origin")
     pack.build(dump, languages=("en",), chunk=2, workers=1)
     beside = dump.parent / ".pack" / dump.name
@@ -575,7 +576,7 @@ def test_a_label_table_left_in_the_pack_is_carried_to_the_fast_cache_once(tmp_pa
     the operator with its label table inside: the next scan's build carries
     the table to the fast cache — SQLite's backup, the same rows, no pass over
     the dump — and removes the old copy; until then a reader DEFERS."""
-    from app.chunking import PlatformMissing
+    from app.format.chunking import PlatformMissing
     dump = a_dump(tmp_path / "origin")
     monkeypatch.setattr(pack.config, "CACHE_DIR", tmp_path / "ssd5")
     monkeypatch.setattr(pack.config, "FILES_CACHE_DIR", None)
@@ -639,8 +640,8 @@ def test_an_idle_pack_goes_with_its_label_table_and_comes_back_upon_need(tmp_pat
     dump is unchanged — discovering nothing new."""
     import time
 
-    from app import derived
-    from app.chunking import PlatformMissing
+    from app.store import derived
+    from app.format.chunking import PlatformMissing
     dump = a_dump(tmp_path / "origin")
     monkeypatch.setattr(pack.config, "CACHE_DIR", tmp_path / "ssd5")
     monkeypatch.setattr(pack.config, "FILES_CACHE_DIR", tmp_path / "ssd3")
@@ -856,7 +857,7 @@ def test_every_pack_child_reserves_its_memory_from_the_parse_budget_and_gives_it
     """The entity pass and the passes over the chunk files: each slice or
     file handed to a child holds CHILD_BYTES of the worker's admission until
     it is answered; the pack is the serial one."""
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     serial = a_dump(tmp_path / "serial")
     pooled = a_dump(tmp_path / "pooled")
     pack.build(serial, languages=("en", "fr"), chunk=2, workers=1)
@@ -1018,7 +1019,7 @@ def test_what_the_pack_holds_in_the_main_process_is_counted_until_it_is_written(
     longer until the chunk's commit); its label and language rows until the
     commit (`parallel.hold`); everything is given back by the pass's end;
     the pack is the serial one."""
-    from app import scheduled_checks
+    from app.node import scheduled_checks
     serial = a_dump(tmp_path / "serial")
     pooled = a_dump(tmp_path / "pooled")
     pack.build(serial, languages=("en", "fr"), chunk=6, workers=1)
@@ -1186,7 +1187,7 @@ def test_a_commit_gives_the_freed_heap_back_and_says_so_when_it_counts(monkeypat
     assert len(said) == 1, "under TRIM_SAY_BYTES, or nothing to read: nothing said"
 
 
-# ---- a resume SEEKS (operator 2026-12-07, "B"): the dump's block index, app/bz2_blocks.py ----
+# ---- a resume SEEKS (operator 2026-12-07, "B"): the dump's block index, app/engines/bz2_blocks.py ----
 
 def _many_blocks_dump(root: Path, n: int = 3000) -> Path:
     """A dump of `n` entities in ~45 bzip2 blocks of 100 kB (level 1), some
@@ -1217,7 +1218,7 @@ def test_a_resume_seeks_through_the_block_index_and_writes_the_uninterrupted_byt
     """The first resume carries the block index's own pass to its point
     (the decoding a skip would do) and seeks; every later one seeks at
     once. The pack is the uninterrupted pass's, byte for byte."""
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     monkeypatch.setattr(pack, "SEEK_SLACK", 50)            # the fixture's 3,000 entities: carry past 50
     whole = _many_blocks_dump(tmp_path / "whole")
     pack.build(whole, languages=("en",), chunk=100, workers=1)
@@ -1248,7 +1249,7 @@ def test_a_seek_the_pack_s_rows_do_not_confirm_is_not_trusted(tmp_path, monkeypa
     the start: the same bytes, a line that says why."""
     import dataclasses
 
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     whole = _many_blocks_dump(tmp_path / "whole")
     pack.build(whole, languages=("en",), chunk=100, workers=1)
     dump = _many_blocks_dump(tmp_path / "lied")
@@ -1264,7 +1265,7 @@ def test_a_seek_the_pack_s_rows_do_not_confirm_is_not_trusted(tmp_path, monkeypa
 
 
 def test_a_stop_while_the_index_is_carried_ends_the_pass_with_nothing_read(tmp_path, monkeypatch):
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     monkeypatch.setattr(bz2_blocks, "STEP", 1 << 16)
     monkeypatch.setattr(pack, "SEEK_SLACK", 50)
     whole = _many_blocks_dump(tmp_path / "whole")
@@ -1283,7 +1284,7 @@ def test_a_short_resume_carries_no_index_and_asks_its_stop_as_the_skip_did(tmp_p
     """Within SEEK_SLACK of the start, nothing is carried: a pass whose stop
     is always set still parses a chunk per call, as before the seek (a
     caller looping on it — the families pass's test — ends)."""
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     dump = _many_blocks_dump(tmp_path, 600)
     for _ in range(200):  # every stop is true: each call takes one step, the names and families passes too
         meta = pack.build(dump, languages=("en",), chunk=100, workers=1, stop=lambda: True)

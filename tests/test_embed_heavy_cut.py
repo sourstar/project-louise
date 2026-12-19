@@ -5,7 +5,8 @@ own thread, in the worker's process, whatever its parse holds — EUR-Lex's
 236-chunk act 18 s before the kill. Now one whose declared peak reaches
 IN_PROCESS_PEAK_BYTES is cut by the pool (`parallel.chunks_for_rows`), and
 deferred, never cut here, when the pool has no room for it."""
-from app import embeddings, parallel, worker
+from app.engines import embeddings, parallel
+from app.node import worker
 from tests.test_embed_producers import RECIPE, _collection, _feed_once
 
 

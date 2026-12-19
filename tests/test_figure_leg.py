@@ -13,7 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import embeddings, figure_vectors as fv, fts, retrieval
+from app.engines import embeddings
+from app.store import figure_vectors as fv, fts
+from app.ask import retrieval
 
 DIM = 4
 
@@ -104,7 +106,7 @@ def test_the_restriction_is_a_prefilter_on_this_leg_too(held, monkeypatch):
     v = [1.0, 0.0, 0.0, 0.0]
     assert {x["book_id"] for x in retrieval._figure_leg(None, held.c, v, 5, {"book_ids": [2]}, ())} == {2}
     assert {x["book_id"] for x in retrieval._figure_leg(None, held.c, v, 5, {}, ("fr",))} == {2}
-    from app import validity as validity_mod
+    from app.engines import validity as validity_mod
     monkeypatch.setattr(validity_mod, "admit", lambda con, window, ids: {1})
     got = retrieval._figure_leg(None, held.c, v, 5, {"validity": {"as_of": 1}}, ())
     assert {x["book_id"] for x in got} == {1}
@@ -146,7 +148,7 @@ def test_on_the_search_takes_the_vector_leg_s_own_vector_and_fuses_the_figure_li
     """FIGURE_LEG on (a measurement's process): the vector leg keeps its query
     vector, the figure leg is asked with it — never a second embedding — and
     its list is fused after the vector leg's. Off, it is never asked."""
-    from app import copy_state
+    from app.hold import copy_state
     from tests.test_entity_boost import _Plan, _manifest
     c, con = _manifest(tmp_path)
     vec = [0.5, 0.5, 0.5, 0.5]

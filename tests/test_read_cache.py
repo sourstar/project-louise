@@ -1,4 +1,4 @@
-"""THE READ CACHE, one per process (app/backend.py `READ_CACHE`): every
+"""THE READ CACHE, one per process (app/engines/backend.py `READ_CACHE`): every
 reader's decoded units under ONE byte budget. Five readers kept five
 budgets, 704 MiB of possible cache a process; a parse child serves several
 collections, and eleven of them at ~1.05 GB RssAnon each put the worker over
@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from app import backend, config
-from app.backend import GroupCache
+from app.engines import backend
+from app.store import config
+from app.engines.backend import GroupCache
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -187,7 +188,8 @@ def test_the_beat_logs_this_process_s_read_cache(monkeypatch):
     """Published by the stats beat's `_log_shares`, never by the reading
     thread (CLAUDE.md: telemetry is published by someone other than the
     thread doing the work)."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker
     c = GroupCache(256 << 20)
     monkeypatch.setattr(backend, "READ_CACHE", c)
     lines = []

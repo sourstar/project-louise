@@ -1,4 +1,4 @@
-"""app/parallel.py `reserve` and the prefetch's admission (2026-12-03, the
+"""app/engines/parallel.py `reserve` and the prefetch's admission (2026-12-03, the
 third worker hold, 10:41Z): at the resume the admission granted eleven parse
 parts at ~6 GiB held — right by its rule — then the wikidata pack pass's
 eleven children (4.04 GiB) and the preparations the prefetch sent, which no
@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import parallel, scheduled_checks
+from app.engines import parallel
+from app.node import scheduled_checks
 
 GB = 2 ** 30
 UNDECLARED = parallel.UNDECLARED_PART_PEAK_BYTES

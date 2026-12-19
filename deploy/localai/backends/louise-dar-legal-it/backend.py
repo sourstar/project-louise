@@ -6,7 +6,7 @@ are the three things that decide its vector: MEAN pooling, sdpa attention, and
 the query prefix.
 
 THE QUERY PREFIX IS NOT HERE. The Codex's `space.query.instruction` ("query: ")
-is prepended by Louise to queries only (app/embeddings.py `_asked`), exactly as
+is prepended by Louise to queries only (app/engines/embeddings.py `_asked`), exactly as
 calibration and the gate prepend it; LocalAI's /v1/embeddings carries no
 "this is a query" flag to a backend, and a second prefix here would be a query
 side the Codex does not name. The server's `query`/`prefixed` fields were never

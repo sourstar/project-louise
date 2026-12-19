@@ -13,7 +13,8 @@ import pytest
 
 from tests.test_fts_batching import _discovered
 
-from app import parallel, worker
+from app.engines import parallel
+from app.node import worker
 
 DEFER = (False, {"type": "MemoryWait", "msg": "no room for a 3.9 GB parse within 120 s"})
 STOPPED = (False, {"type": "Stopped", "msg": "its batch was stopped"})
@@ -149,7 +150,8 @@ def test_a_deferred_large_head_never_makes_the_round_wait_on_the_lane(stage, tmp
     wait, and the peer behind it leads and is written at once."""
     import time
 
-    from app import config, db, scheduled_checks
+    from app.store import config, db
+    from app.node import scheduled_checks
     from tests.test_parallel_large_lane import BIG, K, _Pool
     c, con, _row = _setup(tmp_path, stage)
     monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
@@ -241,7 +243,7 @@ def test_a_rows_deferral_after_a_kill_says_first_what_the_row_was_to_it(tmp_path
     row in flight, and the two units that carried them were bystanders of
     256 MiB each. Each row's line says what THAT row was: the one whose
     process was killed, or a bystander."""
-    from app import oom_hold
+    from app.engines import oom_hold
     c, con, row = _setup(tmp_path, "fts")
 
     def line():
@@ -291,7 +293,7 @@ def test_the_rounds_parse_stops_with_the_worker_and_a_direct_call_does_not(why, 
 
 def test_a_too_large_document_is_still_its_error(tmp_path, monkeypatch, isolated_config):
     """`TooLarge` is not a deferral: past the most the worker can ever give,
-    a person must see it (app/parallel.py `never_fits`)."""
+    a person must see it (app/engines/parallel.py `never_fits`)."""
     c, con, row = _setup(tmp_path, "fts")
     _patch(monkeypatch, "fts", lambda r: (False, {"type": "TooLarge", "msg": "estimated at 24.0 GB"}))
     assert worker._execute_step(con, c, "fts", row) is True

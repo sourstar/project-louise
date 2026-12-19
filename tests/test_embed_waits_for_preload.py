@@ -1,5 +1,5 @@
 """A collection's own embedding waits for the keeper's preload after a start
-(app/resident.py `holds_embedding`, app/worker.py `_preload_holds`).
+(app/engines/resident.py `holds_embedding`, app/node/worker.py `_preload_holds`).
 
 gutenberg on the node, 2026-11-25 (München): the worker started at 09:40:28,
 its embed producer at :31, the keeper began loading thirteen models at :36,
@@ -13,7 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, resident, worker
+from app.store import db
+from app.engines import resident
+from app.node import worker
 
 
 @pytest.fixture
@@ -138,7 +140,8 @@ def test_a_worker_long_started_never_waits(isolated_config):
 def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isolated_config, monkeypatch):
     """`_settle_the_run` gates a version-3 copy at once, with nothing to
     embed: that gate's own load and probes wait for the preload as well."""
-    from app import copy_state, run_check
+    from app.hold import copy_state
+    from app.engines import run_check
     collection = SimpleNamespace(name="legi_F")
     con = db.connect()
     asked: list[int] = []
@@ -158,7 +161,7 @@ def test_a_copy_whose_run_is_untested_is_not_gated_beside_the_loads_either(isola
 def test_the_resume_is_read_from_the_run_modes_own_history(isolated_config):
     """No fixture of this file here: the real `_resumed_at`, on the test's own
     node store."""
-    from app import node_state
+    from app.store import node_state
     resident.reset()
     node_state.set_worker_state("paused", by="an engine swap")
     node_state.set_worker_state("running", by="the swap is done")

@@ -1,4 +1,4 @@
-"""Work the web queues and the worker does (app/jobs.py): what needs the
+"""Work the web queues and the worker does (app/node/jobs.py): what needs the
 node's private key — creating a collection, exporting a bundle (operator,
 2026-09-29)."""
 import sqlite3
@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, jobs, node_state
+from app.engines import collections as collections_mod
+from app.store import config, node_state
+from app.node import jobs
 from app.bundles import export as bundle_export
 
 
@@ -122,7 +124,7 @@ def test_an_exports_file_outside_its_workspace_is_not_served(tmp_path):
 
 @pytest.fixture
 def client(isolated_config, monkeypatch):
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     with TestClient(app) as c:
         c.headers["X-Admin-Token"] = "sekrit"
@@ -187,9 +189,9 @@ def test_a_share_fetch_runs_in_every_mode_and_is_the_command(con, monkeypatch, t
     moves a few KB and embeds nothing, so it runs whatever the node's mode;
     the job calls the command's own function and writes the selection as
     the command does — one implementation (07 §7.4)."""
-    from app import node_create
+    from app.node import node_create
     from app.share import fetch as fetch_mod
-    from app import db
+    from app.store import db
     for mode in db.WORKER_STATES:
         assert jobs.SHARE_FETCH in jobs.kinds_allowed(mode), mode
     seen = {}

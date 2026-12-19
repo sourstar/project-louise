@@ -53,7 +53,7 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    771df3f8b1a0 the worker's own EUR-Lex5 gate held `vega-nemotron-3-embed-1b--gate`, and the hand
    gate of Nemotron deferred (München). A swap or gate runbook starts with this step.
    The node's own pause releases no lock: the worker keeps the writer of every collection it runs, in
-   every mode (`node pause`'s docstring, app/louise.py), and `hold embedder check` skips a member the
+   every mode (`node pause`'s docstring, app/surfaces/louise.py), and `hold embedder check` skips a member the
    worker holds ("it gates it itself after a run change"). Acquire-only, the worker embeds nothing,
    so it gates nothing either. Each such member is paused for the gate and resumed after it:
    `louise node pause <collection>` for each one the check listed as skipped, and for the collection

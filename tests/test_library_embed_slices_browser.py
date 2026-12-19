@@ -25,8 +25,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.surfaces import web
+from app.node import collection_card
 from tests import browser_support
 
 SCRIPT = Path(__file__).parent / "browser" / "library_embed_slices.js"

@@ -1,5 +1,5 @@
 """P4 of the EUR-Lex review (2026-11-21): the text index's look-ahead
-(`worker._fts_take_ahead`, app/lookahead.py `Ahead.abandon`). A take waited
+(`worker._fts_take_ahead`, app/node/lookahead.py `Ahead.abandon`). A take waited
 PARSE_TIMEOUT_S whatever the link held; abandoned, the link only cancelled
 its Future: the compute went on, holding the large lane and its reservation,
 and the stage parsed the same rows AGAIN — doubled large parses, the second
@@ -18,7 +18,9 @@ import pytest
 
 from tests.test_fts_batching import _discovered
 
-from app import config, lookahead, parallel, scheduled_checks, worker
+from app.store import config
+from app.node import lookahead, scheduled_checks, worker
+from app.engines import parallel
 
 K = 26
 BIG = parallel.LARGE_PEAK_BYTES // K + 1

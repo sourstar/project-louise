@@ -1,8 +1,8 @@
-"""app/parse_journal.py: the document the worker is parsing in its own
+"""app/engines/parse_journal.py: the document the worker is parsing in its own
 process, known to the process that comes after it.
 
 The node, 2026-11-24: a parse that never ended held the worker; with the
-dead-man's switch (app/deadman.py) the worker now leaves by itself — and would
+dead-man's switch (app/format/deadman.py) the worker now leaves by itself — and would
 walk into the same document at its restart, for ever, without this."""
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import parallel, parse_journal, worker
+from app.engines import parallel, parse_journal
+from app.node import worker
 
 ROOT = Path(__file__).resolve().parent.parent
 WHERE = "/data/collections/eurlex/manifest.sqlite"

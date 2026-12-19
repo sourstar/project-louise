@@ -1107,7 +1107,7 @@ class _Clock:
     (["parallel:1"], False), (None, False),
 ])
 def test_the_option_is_read_as_the_backend_and_louise_read_it(options, on):
-    from app import model_load
+    from app.engines import model_load
     w = load_wrapper()
     assert w.declares_on_demand(options) is on
     assert model_load._options_on_demand({"Options": options}) is on, "one reading, on both sides"

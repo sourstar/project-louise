@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from app import node_state
+from app.store import node_state
 from app.hold import collection as col, rename as rn
 from app.hold.codex import CodexError
 
@@ -185,7 +185,7 @@ def test_a_cache_keyed_on_a_moved_folder_follows_it(node, monkeypatch):
     """2026-10-27: a cache is keyed on its origin's resolved path, so the
     origin's move orphaned wikidata's pack (~60 GB, hours from the bz2). Every
     cache keyed on a folder under what moves goes to the new path's key."""
-    from app import config, derived
+    from app.store import config, derived
     tmp, root, cfg, codex = node
     monkeypatch.setattr(config, "CACHE_DIR", tmp / "cache")
     dump = tmp / "corpora" / "old" / "akn"
@@ -261,11 +261,11 @@ def test_the_bundles_folder_under_bundles_root_follows_a_rename_and_a_forget(tmp
 
 
 def test_a_rename_carries_the_fast_drives_caches_with_what_it_moves(node, monkeypatch):
-    """A cache is keyed on its origin's resolved path (app/derived.py): a
+    """A cache is keyed on its origin's resolved path (app/store/derived.py): a
     moved origin found none and rebuilt it from the dump — wikidata's pack,
     hours (München, 2026-10-27). The rename carries every cache keyed on a
     folder or file under what it moves."""
-    from app import config, derived
+    from app.store import config, derived
     tmp, root, cfg, codex = node
     cache = tmp / "cache"
     monkeypatch.setattr(config, "CACHE_DIR", cache)
@@ -287,7 +287,7 @@ def test_a_rename_carries_the_fast_drives_caches_with_what_it_moves(node, monkey
 
 
 def test_no_fast_drive_no_cache_work(node, monkeypatch):
-    from app import config
+    from app.store import config
     tmp, root, cfg, codex = node
     monkeypatch.setattr(config, "CACHE_DIR", None)
     assert rn.rename(root, "old", "new", dry_run=True)["caches"] == []
@@ -308,8 +308,8 @@ def test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name(node):
 
 def _owed_its_way_back(root, name: str) -> None:
     """What the worker's mover keeps by a collection's name, as it writes it
-    (app/shelf_mover.py): owed its way back online, and its last word."""
-    from app import shelf_mover
+    (app/hold/shelf_mover.py): owed its way back online, and its last word."""
+    from app.hold import shelf_mover
     bp = shelf_mover._back(root, name)
     bp.parent.mkdir(parents=True, exist_ok=True)
     bp.write_text('{"began": "2026-12-19T06:00:00Z", "state": "ready"}', encoding="utf-8")
@@ -324,7 +324,8 @@ def test_a_forget_ends_what_the_shelf_s_mover_keeps_by_its_name(node):
     the mover's last word, and a collection made later under the name read
     "coming back online" and showed the old one's word until the mover's
     next beat; the old one's error held its move back for an hour."""
-    from app import collections, shelf_mover
+    from app.engines import collections
+    from app.hold import shelf_mover
     from app.hold import forget as forget_mod
     _tmp, root, _cfg, codex = node
     _owed_its_way_back(root, "old")
@@ -342,7 +343,7 @@ def test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name(node):
     """A forget cut once the folder went finds nothing to remove on its
     rerun; the pause, the freeze and the mover's word kept by the name were
     still to end, and the rerun said "gone" and left them."""
-    from app import collections
+    from app.engines import collections
     from app.hold import forget as forget_mod
     _tmp, root, cfg, _codex = node
     node_state.set_paused("old", True, by="louise node pause old")
@@ -364,7 +365,7 @@ def test_a_forget_of_the_name_a_cut_rename_moved_away_is_refused(node, monkeypat
     moved none, and the folder under the new name was held by nothing — and
     ended the pause it had still to carry (measured 2026-12-19). It
     refuses, and the rename run again is whole."""
-    from app import collections
+    from app.engines import collections
     from app.hold import forget as forget_mod
 
     class Cut(Exception):
@@ -388,7 +389,7 @@ def test_a_forget_of_the_name_a_cut_rename_moved_away_is_refused(node, monkeypat
     rn.rename(root, "old", "new")
     assert (cfg / "collections" / "new.toml").is_file() and rn.moved_away(root, "old") is None
     assert "new" in node_state.paused_collections() and collections.coming_back("new")
-    from app import shelf_mover
+    from app.hold import shelf_mover
     shelf_mover.forget(root, "new")
 
 
@@ -398,7 +399,8 @@ def test_what_the_shelf_s_mover_keeps_follows_the_rename(node):
     mover's record under the old name: the renamed collection read online
     with its table not in place, and the old name's record waited for a
     collection made later under it."""
-    from app import collections, shelf_mover
+    from app.engines import collections
+    from app.hold import shelf_mover
     _tmp, root, _cfg, _codex = node
     _owed_its_way_back(root, "old")
     out = rn.rename(root, "old", "new")
@@ -422,7 +424,7 @@ def _published(name: str, value: str = '{"snapshot": "2026-08", "bundled": 3}') 
     """The publisher's record of a pass, as the worker writes it (`publish:<name>`)."""
     from contextlib import closing
 
-    from app import db
+    from app.store import db
     with closing(node_state.connect()) as c:
         db.set_control(c, f"{node_state.PUBLISHED_KEY}{name}", value)
 
@@ -432,7 +434,7 @@ def test_the_publisher_s_record_follows_the_rename(node):
     collection, kept BY NAME; `dev pin-run` asks it by name to refuse a
     collection this node published, and `node show` lists them. Left under
     the old name, the renamed collection read as never published."""
-    from app import node_show
+    from app.node import node_show
     from app.hold import pin_run
     _tmp, root, _cfg, _codex = node
     _published("old")

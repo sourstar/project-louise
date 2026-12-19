@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app import process_exit
+from app.format import process_exit
 
 ROOT = Path(__file__).resolve().parent.parent
 

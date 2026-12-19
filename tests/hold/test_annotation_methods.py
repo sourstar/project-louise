@@ -17,7 +17,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import collection_file, collections as collections_mod, wiki_versions
+from app.engines import collection_file, collections as collections_mod
+from app.hold import wiki_versions
 from app.hold import annotation_methods as am, annotations as ann, collection as col, shard as shard_mod
 from tests.hold.conftest import KEY, NOW
 from tests.hold.test_annotations import TARGET_SNAPSHOT, a_claim, a_target, claims_file, make
@@ -283,7 +284,7 @@ def _child_killed():
 
 def _child_holds_then_exits(flag: str):
     import threading
-    from app import parallel
+    from app.engines import parallel
     am._stop_outside_last_writes()
     parallel.watch_parent()                          # a second thread, as in the update's child
     threading.Thread(target=time.sleep, args=(60,), daemon=True).start()
@@ -327,7 +328,7 @@ def test_the_isolated_derivation_wires_the_method_then_the_update(node, monkeypa
     """`derive_isolated`'s two children, their functions called here (a
     spawned child would not see the test's method): the method's output,
     then the update with it, the result read back from the workspace."""
-    from app import parallel
+    from app.engines import parallel
     root, target = node
     collection_file.set_values(NAME, {"method": FAKE.name})
     _set_claims(a_claim(), a_claim("pubmed:2", "pubmed:4"))
@@ -359,7 +360,7 @@ def test_the_isolated_derivation_wires_the_method_then_the_update(node, monkeypa
 
 
 def test_the_command_says_whether_it_is_due_and_derives(node, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, target = node
     clock = type("D", (), {"now": staticmethod(lambda tz=None: OCTOBER)})
     monkeypatch.setattr(ann, "datetime", clock)
@@ -387,7 +388,7 @@ def test_config_apply_sets_a_method_and_finds_the_annotations_collection(node, c
     with a space. It finds the annotations collection, says nothing is
     applied in a state database and when the worker reads the file, and
     `config show` lists its method."""
-    from app import louise
+    from app.surfaces import louise
     assert louise.main(["hold", "config", "apply", NAME, "--set", f"method={FAKE.name}"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["written"]["set"] == {"method": FAKE.name}

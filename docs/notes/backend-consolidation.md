@@ -96,7 +96,7 @@ does not set it loads as today.
 | U5 | OpenVINO: `if "CPU" or "NPU" in device_map` is always true (localai-bugs B1), so the GPU-only settings never apply | every OV model on GPU | **yes**: fixed, every OV model on a GPU gets the GPU settings, and its numbers can move |
 | U6 | OpenVINO: `export=True` at every load (B2), so an IR on disk is re-exported and the compile cache never hits | every OV model | load time only; the result is the same graph |
 | U7 | OpenVINO feature extraction: a text pair (segment ids) and [CLS] pooling | medcpt-article | none if gated (`pooling:cls`); the pair needs a field LocalAI's API does not have, so our marker (VeGa's, `app/vega/tag.py`), which upstream is unlikely to take |
-| U8 | Seq2Seq `Predict`: a batch in one prompt | MADLAD | none if gated; but the format is Louise's (app/translate.py), not LocalAI's |
+| U8 | Seq2Seq `Predict`: a batch in one prompt | MADLAD | none if gated; but the format is Louise's (app/engines/translate.py), not LocalAI's |
 | U9 | `rerankers`: pass the device (none is passed) | medcpt-rerank (on its HF weights, not our IR) | **yes**: every reranker moves to the GPU when one is present — memory and placement for all of them |
 
 U3, U4 and U6 are plain upstream fixes worth filing (localai-bugs.md). U1,

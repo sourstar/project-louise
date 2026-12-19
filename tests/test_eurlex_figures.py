@@ -60,7 +60,7 @@ def test_an_html_img_leaves_its_token():
 
 import hashlib  # noqa: E402
 
-from app import plugin_io  # noqa: E402
+from app.engines import plugin_io  # noqa: E402
 from app.plugins.base import DiscoverState  # noqa: E402
 from app.plugins.eurlex import SOURCE, rdf  # noqa: E402
 from app.plugins.eurlex import source as src  # noqa: E402

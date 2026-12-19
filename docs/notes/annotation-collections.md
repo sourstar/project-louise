@@ -332,7 +332,7 @@ the annotations type". Three changes.
   *Check claims* is `--dry-run` (`ann.preview`, 200, nothing written);
   *Create* runs the same check (409 on a refusal, nothing queued), saves
   the upload under `state/claims-uploads/` and queues an
-  `annotations-create` job (`app/jobs.py`), which runs in EVERY mode — it
+  `annotations-create` job (`app/node/jobs.py`), which runs in EVERY mode — it
   embeds nothing — signs the first snapshot with the node key and removes
   the upload. Route: `POST /api/hold/collection/create-annotations`, the
   flags as query parameters and the file as the raw body (07 §7.4). It

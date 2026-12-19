@@ -6,7 +6,7 @@ repointed container from the real model.
 """
 import pytest
 
-from app import collections as collections_mod, spaces
+from app.engines import collections as collections_mod, spaces
 
 
 def _recipe(api="openai", url="http://tei:8080"):

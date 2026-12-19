@@ -10,7 +10,7 @@ built in August, met the migration branch for the first time and the
 worker crash-looped:
 
     sqlite3.OperationalError: no such column: content_hash
-      File "app/db.py", line 258, in connect
+      File "app/store/db.py", line 258, in connect
         con.executescript(SCHEMA)
 
 `SCHEMA` carries `CREATE INDEX … ON documents(uid, content_hash)` and ran
@@ -26,7 +26,7 @@ import sqlite3
 
 import pytest
 
-from app import db
+from app.store import db
 
 #: `documents` as it stood before the migration branch: no
 #: `entity_version`, no `content_hash`. Only the columns `db.connect`'s

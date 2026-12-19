@@ -294,7 +294,7 @@ def test_a_book_is_opened_once_for_all_of_its_plates(plates_corpus, monkeypatch)
     """
     import zipfile
 
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.plugins.gutenberg import SOURCE
 
     opens = []
@@ -332,7 +332,7 @@ def test_records_vs_origin_compares_the_codexs_shape_on_both_sides(plates_shard)
     48,000-book build: `figures` passed, `records-vs-origin` failed 6 of 6,
     and the re-parse was byte-identical to the shard all along.
     """
-    from app.louise import _reparse_from
+    from app.surfaces.louise import _reparse_from
     root, snapshot, codex = plates_shard
     corpus = None
     for p in (root.parent / "plates-corpus",):

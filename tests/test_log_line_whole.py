@@ -1,4 +1,4 @@
-"""One event, one line of the log (app/db.py `say_line`).
+"""One event, one line of the log (app/store/db.py `say_line`).
 
 München, the worker's start of 2026-11-25: the "embedding goes on: …" lines
 of NeuRIS and wikidata came out on ONE line, no newline between them —
@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import sys
 
-from app import db, worker
+from app.store import db
+from app.node import worker
 
 
 class _Writes:
@@ -40,7 +41,7 @@ def test_two_threads_printing_at_once_never_share_a_line():
     then the other writes its text, then each its newline — what
     `print(text, flush=True)` does from two threads in the same instant."""
     import threading
-    from app import log_lines
+    from app.format import log_lines
     raw = _Writes()
     out = log_lines.WholeLines(raw)
     a_text, b_text, a_done = threading.Event(), threading.Event(), threading.Event()
@@ -67,7 +68,7 @@ def test_two_threads_printing_at_once_never_share_a_line():
 
 
 def test_whole_lines_passes_several_lines_and_keeps_an_unfinished_one_for_its_thread():
-    from app import log_lines
+    from app.format import log_lines
     raw = _Writes()
     out = log_lines.WholeLines(raw)
     assert out.write("one\ntwo\nthr") == 11
@@ -77,7 +78,7 @@ def test_whole_lines_passes_several_lines_and_keeps_an_unfinished_one_for_its_th
 
 
 def test_the_worker_installs_it_once(monkeypatch):
-    from app import log_lines
+    from app.format import log_lines
     real = _Writes()
     monkeypatch.setattr(sys, "stdout", real)
     assert log_lines.install() is True and isinstance(sys.stdout, log_lines.WholeLines)

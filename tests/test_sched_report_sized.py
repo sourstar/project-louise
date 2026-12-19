@@ -1,5 +1,5 @@
 """tests/test_sched_report_sized.py — schedule-report judges a query whose
-rowid window the WORKER sizes (app/sizing.py) by what it costs per row, not
+rowid window the WORKER sizes (app/node/sizing.py) by what it costs per row, not
 by its time at the static width (live node, 2026-12-11: "fts reindex window
 (default width)" BAD at 1,337–4,757 ms on every collection timed, while the
 worker paid ~0.1 s a round)."""
@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 import tools.sched_report as sr
-from app import worker
+from app.node import worker
 
 
 def _con(delay_s: float):

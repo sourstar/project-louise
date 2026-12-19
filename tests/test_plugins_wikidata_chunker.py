@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import chunking, layers
+from app.format import chunking, layers
 from app.pack import slicing
 from app.plugins.wikidata import chunker, ids, textify
 
@@ -122,7 +122,7 @@ def test_the_chunker_is_registered_and_the_layer_parses(tmp_path):
 
 
 def test_a_real_tokenizer_file_is_loaded_by_its_sha256(tmp_path, monkeypatch, word_tokenizer):
-    from app import config
+    from app.store import config
     path = tmp_path / "tok.json"
     word_tokenizer.save(str(path))
     sha = chunker.sha256_of(path)
@@ -148,7 +148,7 @@ def test_threads_that_miss_a_cold_tokenizer_build_it_once_and_share_it(tmp_path,
 
     import tokenizers
 
-    from app import config
+    from app.store import config
     path = tmp_path / "tok.json"
     word_tokenizer.save(str(path))
     sha = chunker.sha256_of(path)

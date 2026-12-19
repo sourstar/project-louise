@@ -20,7 +20,7 @@ recorded.
 """
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tests.conftest import codex_collection
 
 
