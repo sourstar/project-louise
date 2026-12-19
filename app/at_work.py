@@ -152,6 +152,24 @@ def writing(root, name: str, what: str) -> Iterator[None]:
             own.release()
 
 
+@contextmanager
+def may_write(root, name: str, what: str) -> Iterator[bool]:
+    """`writing`, ANSWERING instead of raising: yields whether the work may
+    go on now. False where another writer holds the collection or its folder
+    is gone — a deferral, the caller's next cycle asks again. For a thread
+    that serves every collection and must not end its cycle on one (the
+    seeder's served tree)."""
+    from contextlib import ExitStack
+    from .hold import lock as lock_mod
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(writing(root, name, what))
+        except (lock_mod.Held, Left):
+            yield False
+            return
+        yield True
+
+
 def wait_out(name: str, timeout: float) -> bool:
     """True once nothing registered here writes into `name`; False at the bound."""
     with _cv:

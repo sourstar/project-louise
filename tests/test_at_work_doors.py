@@ -269,3 +269,28 @@ def test_an_export_job_is_registered_before_it_asks_for_the_collection(node, mon
     with pytest.raises(LookupError):
         jobs._export(7, {"collection": "d", "uids": []})
     assert asked == [["a bundle export (the Library's)"]] and at_work.at("d") == []
+
+
+def test_the_door_that_answers_instead_of_raising(tmp_path):
+    """`at_work.may_write`: `writing`, for a thread that serves every
+    collection and must not end its cycle on one. False where another writer
+    holds the collection or its folder is gone; True under the write lock
+    taken for the time of the work, given back whatever the work did."""
+    from app.hold import lock as lock_mod
+    root = tmp_path / "collections"
+    (root / "a").mkdir(parents=True)
+    state = lock_mod.state_dir(root, "a")
+    with at_work.may_write(root, "a", "its served tree") as mine:
+        assert mine and at_work.at("a") == ["its served tree"]
+        assert (lock_mod.holder(state) or {}).get("what") == "its served tree"
+    assert lock_mod.holder(state) is None and at_work.at("a") == []
+    with lock_mod.take(state, "a", "hold collection carry"):
+        with at_work.may_write(root, "a", "its served tree") as mine:
+            assert mine is False
+    with at_work.may_write(root, "gone", "its served tree") as mine:
+        assert mine is False
+    assert not (root / "gone").exists()
+    with pytest.raises(RuntimeError):
+        with at_work.may_write(root, "a", "its served tree"):
+            raise RuntimeError("the work failed")
+    assert lock_mod.holder(state) is None and at_work.at("a") == [], "given back whatever the work did"
