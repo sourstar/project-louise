@@ -7050,7 +7050,7 @@ def _producer_step(con, collection) -> bool:
         return False                    # `_embedding_allowed` named why
     from . import run_check
     recipe = collections_mod.recipe_for(collection)
-    slots = max(config.EMBED_PLUGIN_SLOTS, recipe.concurrency)
+    slots = embeddings.lanes(recipe)
     with dispatch.working_as(Level.CORPUS, collection.name):
         # ...and another collection's gate starting on this model ends the
         # stream at its next refill: what is in flight finishes and is

@@ -101,7 +101,7 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
     vectors, sent the way THIS peer contributes: its batch (the collection's
     `[encoder] batch`, else EMBED_BATCH), its
     EMBED_CONCURRENCY, and as many requests at once as its worker keeps
-    documents in flight (`recipe.concurrency`). That last one is the setting
+    documents in flight (`embeddings.lanes`). That last one is the setting
     the batching fault of 2026-07 lived in, so it is reproduced, not assumed.
 
     `collection`, for "normalised" on the document side only: the texts are
@@ -141,9 +141,9 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
         # the rendezvous are sized on — was the card part idle: Perugia's gate said
         # 6,508 while its worker, two documents in flight, embedded ~11,000 at
         # GFX 100 % most of the time. As many slices in flight as the worker keeps
-        # documents (`recipe.concurrency`), in order; the contribute pass already
+        # documents (`embeddings.lanes`), in order; the contribute pass already
         # proves those answers are the one-at-a-time bytes.
-        lanes = max(1, min(int(getattr(recipe, "concurrency", 1) or 1), len(starts)))
+        lanes = max(1, min(embeddings.lanes(recipe), len(starts)))
         if lanes == 1:
             return [v for i in starts for v in one_slice(i)]
         with ThreadPoolExecutor(max_workers=lanes) as ex:
@@ -161,7 +161,7 @@ def answers(recipe, *, query: bool = False, how: str = "normalised",
     def contribute(texts: list[str], seen: set) -> list[list[float]]:
         _stopping(stop, name)
         bound = _request_timeout(timeout)       # read here: the lanes' threads have no look
-        lanes = max(1, min(int(getattr(recipe, "concurrency", 1) or 1), len(texts)))
+        lanes = max(1, min(embeddings.lanes(recipe), len(texts)))
         if lanes == 1:
             return embeddings.embed_calibration(recipe, texts, query=query,
                                                 raw=True, runs=seen, asked=asked,
@@ -610,7 +610,7 @@ def round_again(stop: Callable[[], bool] | None = None, name: str = "", *,
 def batched(recipe) -> bool:
     """Does this peer contribute otherwise than strictly one text at a time?"""
     return (embeddings.batch_size(recipe) > 1 or config.EMBED_CONCURRENCY > 1
-            or int(getattr(recipe, "concurrency", 1) or 1) > 1)
+            or embeddings.lanes(recipe) > 1)
 
 
 def contributing(recipe) -> dict[str, int] | None:
@@ -620,7 +620,7 @@ def contributing(recipe) -> dict[str, int] | None:
     if not batched(recipe):
         return None
     return {"embed_batch": embeddings.batch_size(recipe), "embed_concurrency": int(config.EMBED_CONCURRENCY),
-            "lanes": int(getattr(recipe, "concurrency", 1) or 1)}
+            "lanes": embeddings.lanes(recipe)}
 
 
 def _endpoint(recipe, query: bool) -> str:

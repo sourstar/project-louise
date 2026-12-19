@@ -4517,3 +4517,35 @@ head of the candidates, another peer's parts included, after this peer's own.
 Spec amendment named: 04 §4.5's "left to it" now reads "left to it unless
 this peer would otherwise wait" (operator, 2026-12-18). **After**: to
 measure with the GPU busy share and chunks/h.
+
+## 2026-12-19 — the job batch reads the run this peer embeds with; the benchmark is a busy card's (contributing-benchmark, gate-lanes)
+
+**Operator**: "The processing time shall be about 10 minutes, the
+measurement must have been taken with an older and slower engine"; "a
+benchmark at 50% GPU usage makes no sense".
+
+**Before** (Perugia, gutenberg under `p2p`, RX 9060 XT, engine
+cef7f6bd2bbc FA on, 2026-12-19 13:06–13:35Z, the node otherwise only
+fetching neighbours' bundles): the job batch (`leading.BATCH_S` × `BATCHES`)
+was sized on 902 tok/s — `coverage.own_benchmarks` returned all five of
+this peer's statements and `live_peers` took the first by file name, run
+1f8ed, which FAILED its gate — while the run embedding, 4a68d, stated 6,508:
+batches 7.2× too small. The digest took the latest statement, passing or
+not. Embed windows (`EMBED_STREAM_S` 120 s): 5–25 documents, 1,124–2,042
+chunks, 8.0–17.0 chunks/s; LocalAI 697–920 requests/min (one chunk each,
+two in flight). amd-smi GFX_ACTIVITY over 30 one-second samples: 100 % 23,
+57 % 1, 0–2 % 6. The gate's benchmark, its whole set sent one slice after
+another, said 6,508 tok/s; the worker did ~15 chunks/s × ~745 tokens ≈
+11,000.
+
+**Change**: `coverage.contributing` — the latest statement `runs.passing`
+admits — read by `own_benchmarks` (the job batch) and `gossip.benchmarks`
+(the digest) (c0bd1e48); the gate's whole-set pass keeps
+`recipe.concurrency` slices in flight, in order (`run_check.answers`,
+b506af16). Deployed 13:39Z and ~14:05Z; verified live: the job batch reads
+6,508 (before the re-gate).
+
+**Cost**: none per round (the statements are read where they were).
+**After**: to measure — the re-gated tokens/s, GFX_ACTIVITY during the
+gate's whole-set pass, and gutenberg's embed windows and job-batch length
+over the first hour.

@@ -1021,6 +1021,16 @@ def batch_size(recipe) -> int:
     return max(1, int(getattr(recipe, "batch", 0) or 0) or int(config.EMBED_BATCH))
 
 
+def lanes(recipe) -> int:
+    """Documents the worker keeps in flight for this recipe: the node's
+    EMBED_PLUGIN_SLOTS, or the collection's `concurrency` where it asks more
+    (app/worker.py's stream). THE ONE DEFINITION (2026-12-19): the gate read
+    `recipe.concurrency` alone — 1 for gutenberg, while its worker ran 2 — so
+    its batch-invariance pass checked one request at a time and its benchmark
+    was timed on one lane."""
+    return max(1, int(config.EMBED_PLUGIN_SLOTS), int(getattr(recipe, "concurrency", 1) or 1))
+
+
 #: the figure load of an encoder is served under the encoder's name with this
 #: suffix (vega-nemotron-3-embed-1b-figures): the text file and the space's
 #: projector (docs/notes/figure-embeddings.md D8), as the CPU twin is `-cpu`

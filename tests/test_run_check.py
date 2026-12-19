@@ -574,7 +574,9 @@ def test_the_whole_set_is_timed_on_the_workers_lanes_in_order(node, endpoint, mo
     from dataclasses import replace
     recipe = replace(collections_mod.recipe_for(collection), concurrency=3)
     texts = [f"text {i}" for i in range(5 * run_check.SLICE + 7)]
+    monkeypatch.setattr(config, "EMBED_PLUGIN_SLOTS", 1)
     alone = run_check.answers(replace(recipe, concurrency=1))(texts)
+    monkeypatch.setattr(config, "EMBED_PLUGIN_SLOTS", 2)
     real = embeddings.embed_calibration
     state = {"now": 0, "most": 0}
     lock = threading.Lock()
@@ -1681,3 +1683,21 @@ def test_a_paused_collection_s_statement_that_does_not_hold_is_left_where_it_is(
         "a paused collection's statement is not set aside, nor its run gated"
     kept = statements_kept(root)
     assert len(kept) == 1 and hold_runs.passing(kept[0], codex) is True
+
+
+def test_the_gate_reads_the_lanes_the_worker_runs(monkeypatch):
+    """The worker keeps max(EMBED_PLUGIN_SLOTS, concurrency) documents in
+    flight (`embeddings.lanes`); the gate measures and records the same — a
+    recipe of concurrency 1 on a node of two slots contributes two at once
+    (2026-12-19: gutenberg's gate checked one while its worker ran two)."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(config, "EMBED_PLUGIN_SLOTS", 2)
+    monkeypatch.setattr(config, "EMBED_BATCH", 1)
+    monkeypatch.setattr(config, "EMBED_CONCURRENCY", 1)
+    recipe = SimpleNamespace(concurrency=1, batch=0)
+    assert embeddings.lanes(recipe) == 2
+    assert run_check.batched(recipe) is True
+    assert run_check.contributing(recipe)["lanes"] == 2
+    assert embeddings.lanes(SimpleNamespace(concurrency=4, batch=0)) == 4
+    monkeypatch.setattr(config, "EMBED_PLUGIN_SLOTS", 1)
+    assert run_check.batched(recipe) is False and run_check.contributing(recipe) is None
