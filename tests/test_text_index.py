@@ -823,3 +823,67 @@ def test_a_hand_over_s_reset_takes_her_lock(tmp_path):
         os.waitpid(pid, 0)
         os.close(r), os.close(w)
     assert forget_mod.forget(root, "alpha")["text_index"]["reset"] == 3, "run again: done"
+
+
+# ---- marks over an index that holds nothing (gutenberg-nemo, 2026-12-19) -----------
+
+def _marked(con, chunks=3):
+    con.execute("UPDATE documents SET fts_done=1, fts_version=2, chunks=?, tokens=9", (chunks,))
+    con.commit()
+
+
+def test_marks_over_an_index_that_holds_no_group_are_said_never_an_empty_leg_in_silence(tmp_path):
+    """A remake carried her marks and not the note of the sister's index she
+    read: her own index holds the catalogue alone. The search asked the
+    groups that exist — none — and said nothing."""
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
+    assert text_index.unread(b) is None, "nothing marked, nothing indexed: a collection not indexed yet"
+    _marked(acon)
+    _marked(bcon)
+    _fake_group(a.fts_dir, "en")
+    (b.fts_dir / "_catalog").mkdir(parents=True)                     # the catalogue is no language group
+    (b.fts_dir / "_catalog" / "meta.json").write_text("{}", encoding="utf-8")
+    assert text_index.unread(a) is None, "her marks and her groups"
+    why = text_index.unread(b)
+    assert "beta's manifest marks documents indexed and its own index holds no language group" in why
+    assert "state/text-index.json" in why
+    assert text_index.describe(root, "beta")["says"].startswith("NOTHING TO SEARCH: beta's manifest marks")
+    assert text_index.describe(root, "beta")["withheld"] == why
+    assert text_index.describe(root, "alpha")["says"].startswith("its own")
+    # the share formed again: she reads her sister's, and says nothing
+    _share(root, ["alpha", "beta"], "alpha")
+    assert text_index.unread(b) is None
+    # a placement whose folder is there and holds no group is the same claim broken
+    shutil.rmtree(a.fts_dir / "en")
+    assert "alpha/index, the index it reads, holds no language group" in text_index.unread(b)
+
+
+def test_a_collection_whose_documents_cut_nothing_holds_no_group_rightly(tmp_path):
+    root, [(a, acon), (_b, _)] = _discovered(tmp_path)
+    _marked(acon, chunks=0)
+    assert text_index.unread(a) is None and text_index.marks_without_index(a) is None
+
+
+def test_the_boot_says_it_with_the_sister_that_holds_the_same_index_and_moves_nothing(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
+    _marked(acon)
+    _marked(bcon)
+    _closed(acon, bcon)
+    _fake_group(a.fts_dir, "en")
+    _with_identity(monkeypatch, {"alpha": "id1", "beta": "id1"})
+    before, said = _tree(root), []
+    out = text_index.settle(root, [a, b], log=said.append)
+    assert [n for n, _ in out["withheld"]] == ["beta"] and out["served"] == []
+    assert "alpha hold(s) the same text index" in out["withheld"][0][1]
+    assert any("beta's text leg answers nothing" in m for m in said)
+    assert _tree(root) == before, "nothing automatic: said, never moved, copied or reset"
+    _with_identity(monkeypatch, {"alpha": "id1", "beta": "id2"})
+    assert "hold(s) the same" not in text_index.settle(root, [a, b], log=lambda m: None)["withheld"][0][1]
+
+
+def test_the_question_asked_at_every_search_is_one_seek_and_a_bounded_read(tmp_path):
+    root, [(a, acon), (_b, _)] = _discovered(tmp_path)
+    plan = " ".join(r[-1] for r in acon.execute("EXPLAIN QUERY PLAN " + text_index._ANY_MARKED,
+                                                (text_index.MARKED_PROBE,)))
+    assert "idx_documents_scope (in_scope=? AND rdf_done=? AND fts_done=?)" in plan, plan
+    assert "TEMP B-TREE" not in plan and "LIST SUBQUERY" not in plan and "SCAN documents" not in plan, plan
