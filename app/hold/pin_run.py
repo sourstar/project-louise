@@ -91,6 +91,12 @@ control values and coverage rows are read above; a build database holds part
 rows), and binary members (`.safetensors`, `.npy`, `.zst`, `.parquet`). A
 file it cannot read refuses the pin.
 
+WHAT IT PASSES OVER: what a refit left — its journal (it names the id the
+refit GAVE, the very one this pass replaces), what it set aside, a
+discarded snapshot: the refit's own list (`refit._skipped`). They name an
+id the collection had, by design. Until 2026-12-19 the pin had no word for
+them and refused every collection once refit.
+
 WHAT IT REFUSES (nothing written): a Codex that names a run already; a
 plugin whose origin publishes no dated dumps; a run that is not the one its
 records were read in (the manifest's locators, the carry's source); and
@@ -101,7 +107,8 @@ of it this node published, a certifier's pointer, or another held
 collection naming its id. A digest announces only what the node serves
 (app/share/gossip.py `entries`: `share = true` and in use), so these cover
 it. A collection a peer may hold is superseded, never rewritten (01 promise
-8).
+8). And ANOTHER CHANGE LEFT HALF DONE: a refit not finished (its own, or its
+target's), a rename's plan still there (`refit.other_change_under_way`).
 
 AMENDED (RULE 1, named): 07 §7.8's "a name holds one collection for its
 life" yields here for a `.next`-style collection nothing official was
@@ -362,6 +369,15 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     name, codex = col.resolve(root, ref)
     if origin_run.named_run(codex) is not None:
         raise PinRefused(f"pin-run: {name}'s Codex names run {origin_run.named_run(codex)} already")
+    # ANOTHER CHANGE LEFT HALF DONE — a refit (its own, or its target's), a
+    # rename: the pin would re-point a collection another verb is rewriting.
+    # A refit's journal is passed over once it is done (`_known`), so one
+    # still under way is asked here
+    from . import refit
+    busy = [refit.boot_refusal(root / name / "state"), *refit.other_change_under_way(root, name, pin=False)]
+    busy = [b for b in busy if b]
+    if busy:
+        raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
@@ -511,6 +527,16 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
         return (f"{RESIGNED}: this node's RAGE settings for the new id, the entries kept (refused at the pin if "
                 f"another peer signed them)")
+    # WHAT A REFIT LEFT, naming an id the collection HAD by design: its own
+    # journal names the id it GAVE — the very one this pass replaces — and
+    # what it set aside names the one before. The refit's own list of what a
+    # sweep passes over (`refit._skipped`). Until 2026-12-19 the pin had no
+    # word for them and refused every collection once refit ("does not know
+    # what it is"). A refit still under way refuses in `plan`
+    from . import refit
+    if refit._skipped(rel, hexid):
+        return (f"{KEPT}: a refit's journal, what it set aside, or a discarded snapshot — names an id the "
+                f"collection had, by design")
     return None
 
 
