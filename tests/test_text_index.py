@@ -93,6 +93,7 @@ def _discovered(tmp_path, names=("alpha", "beta")):
     out = []
     for n in names:
         c = _collection(root, n, corpus)
+        (root / n).mkdir()          # its maker made its folder: a connection never does (app/db.py)
         con = db.connect(c)
         discovery.sync_collection(con, c)
         con.execute("UPDATE documents SET rdf_done=1")

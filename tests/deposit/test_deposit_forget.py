@@ -159,8 +159,9 @@ def test_the_worker_route_retires_the_threads_then_forgets(node, monkeypatch):  
     held_with_deposits(node)
     from app import worker
     retired: list[str] = []
+    # its lock kept until the folder is gone, then let go (2026-12-19)
     monkeypatch.setattr(worker, "retire_collection",
-                        lambda name, timeout=60.0: retired.append(name))
+                        lambda name, timeout=60.0, keep=False: retired.append(name) if keep else None)
     job = jobs.Job(id=1, kind=jobs.DEPOSIT, args={"op": "forget", "collection": "alice"},
                    state=jobs.RUNNING, result=None, error=None, created=0.0,
                    started=0.0, finished=None)

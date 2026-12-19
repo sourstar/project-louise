@@ -240,6 +240,41 @@ def test_a_question_starts_no_turn():
     assert said and "question" in said[-1][1]
 
 
+def test_a_turn_is_a_unit_of_a_collection_the_node_runs_registered_then_asked():
+    """The round offered a producer while the node ran its collection; a
+    pause or a command's lock since left the pass only at the next offer,
+    and the retirement waited for nothing of the pass's thread: a reading
+    landed after the lock went (app/at_work.py `unit`, the worker's door)."""
+    from contextlib import contextmanager
+    runs, at = {"a"}, []
+
+    @contextmanager
+    def door(name):
+        at.append(("in", name))
+        try:
+            yield name in runs
+        finally:
+            at.append(("out", name))
+    a, b = Fake([1, 3], name="a"), Fake([1], name="b")
+    p, _s, _said, _ = _pass([a, b])
+    p.door, p.runs = door, lambda n: n in runs
+    p.round(), p.round()
+    assert [u for u, *_ in a.committed] == [1, 3] and b.events == [], "a turn into a collection the node let go"
+    assert ("in", "b") in at and at.index(("in", "a")) < at.index(("out", "a"))
+    # let go in the middle of its turn: the turn ends at its next unit
+    c = Fake([1, 3, 5], name="c")
+    runs.add("c")
+    real = c.commit
+
+    def commit(unit, prep, answer):
+        real(unit, prep, answer)
+        runs.discard("c")
+    c.commit = commit
+    p.offer([c])
+    p.round()
+    assert [u for u, *_ in c.committed] == [1], "the retirement is the turn's stop too"
+
+
 def test_a_blocked_producer_is_said_and_released_idle():
     a = Fake([1], blocked="waits for query mode")
     p, s, said, _ = _pass([a])

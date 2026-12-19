@@ -848,21 +848,35 @@ def loop(stop, *, beat_s: float = BEAT_S, log: Callable[[str], None] = print,
     from app import collections as collections_mod, db, node_state
     from app.acquire import transport_torrent as tt
     cons: dict[str, Any] = {}
+    opened: dict[str, tuple[int, int] | None] = {}       # name -> the manifest file its connection opened
     node_con = None
     while not stop.wait(beat_s):
         try:
             collections = [c for c in collections_mod.load_all() if getattr(c, "codex", None) is not None]
             # an annotations collection is fetched like any (02 §2.10)
             collections += collections_mod.load_annotations()
-            live = {c.name for c in collections}
-            for stale in [n for n in cons if n not in live]:
+            live = {c.name: db.manifest_id(c) for c in collections}
+            # A CONNECTION IS TO A FILE, kept by name (2026-12-19): one whose
+            # collection was forgotten and made again under the name, or whose
+            # manifest a carry or a swap replaced, read and wrote the file
+            # that left for the life of the process (`db.manifest_id`)
+            for stale in [n for n in cons if n not in live or live[n] != opened.get(n)]:
+                opened.pop(stale, None)
                 try:
                     cons.pop(stale).close()
                 except Exception:   # noqa: BLE001
                     cons.pop(stale, None)
             for c in collections:
                 if c.name not in cons:
-                    cons[c.name] = db.connect(c)
+                    try:
+                        cons[c.name] = db.connect(c)
+                    except db.NoManifest:
+                        # its folder is not made yet, or went since the list was
+                        # read (a connection makes none): this beat runs the
+                        # others, the next asks again
+                        continue
+                    opened[c.name] = db.manifest_id(c)
+            collections = [c for c in collections if c.name in cons]
             if node_con is None:
                 node_con = node_state.connect()
             beat(collections, cons, node_con, worker_state=node_state.worker_state(node_con),

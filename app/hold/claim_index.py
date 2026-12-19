@@ -582,6 +582,29 @@ def build_isolated(shard_tree: Path, snap, *, stop=None, poll_s: float = 1.0) ->
     return {**json.loads((dest / "meta.json").read_text()), "place": str(dest)}
 
 
+class _NotNow(Exception):
+    """Another writer holds the collection, or it left: nothing was done, and
+    the next pass asks again."""
+
+
+def _under_its_lock(root: Path, name: str, work):
+    """`work()` under the annotations collection's write lock (07 §7.7), the
+    node's where it holds it, else taken for the time of the work
+    (app/at_work.py `writing`). The keeper's builds wrote beside a `forget`
+    or an `update` of the collection with nothing between them but the build
+    lock of one index — and with no cache drive the index lives in the
+    collection's folder, which a build after a forget made again
+    (2026-12-19). `_NotNow` where another writer has it or its folder is
+    gone."""
+    from app import at_work
+    from app.hold import lock as lock_mod
+    try:
+        with at_work.writing(Path(root), name, "its claim index"):
+            return work()
+    except (lock_mod.Held, at_work.Left) as e:
+        raise _NotNow(str(e)) from e
+
+
 def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None = None,
              isolated: bool = False) -> list[dict[str, Any]]:
     """The index of every annotations collection held under `root` whose
@@ -592,7 +615,9 @@ def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None 
     at a time, `stop()` asked between parts, and a snapshot whose build
     failed is said once in `failed` and left until it changes. The worker's
     keeper runs it at boot and when the files change (app/worker.py), each
-    build `isolated` in a process of its own (`build_isolated`)."""
+    build `isolated` in a process of its own (`build_isolated`) and under the
+    collection's write lock (`_under_its_lock`): one another writer holds is
+    left to the next pass, not failed."""
     from app import collections as collections_mod
     from app.hold import collection as col
     from app.share import seeder
@@ -614,7 +639,9 @@ def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None 
             # claims' arrays kept (RULE 1)
             if not has_seek(dest) and f"{tree}@{snap.hash}#seek" not in failed:
                 try:
-                    got = add_seek(tree, dest, stop=stop)
+                    got = _under_its_lock(root, c.name, lambda: add_seek(tree, dest, stop=stop))
+                except _NotNow:
+                    continue
                 except Exception as e:   # noqa: BLE001 — said once; the parts' own indexes serve meanwhile
                     failed[f"{tree}@{snap.hash}#seek"] = f"{type(e).__name__}: {e}"
                     log(f"[annotations] {c.name}: the claim index's seek table could not be written "
@@ -628,8 +655,11 @@ def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None 
             # and its work components (2026-11-26): a question's grouping reads no frame
             if not has_works(dest) and f"{tree}@{snap.hash}#works" not in failed:
                 try:
-                    got = (add_works_isolated(tree, dest, stop=stop) if isolated
-                           else add_works(tree, dest, snap, stop=stop))
+                    got = _under_its_lock(root, c.name, lambda: (
+                        add_works_isolated(tree, dest, stop=stop) if isolated
+                        else add_works(tree, dest, snap, stop=stop)))
+                except _NotNow:
+                    continue
                 except Exception as e:   # noqa: BLE001 — said once; the walk reads the claims meanwhile
                     failed[f"{tree}@{snap.hash}#works"] = f"{type(e).__name__}: {e}"
                     log(f"[annotations] {c.name}: the claim index's work components could not be written "
@@ -646,7 +676,10 @@ def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None 
         if key in failed:
             continue
         try:
-            got = build_isolated(tree, snap, stop=stop) if isolated else build(tree, snap, stop=stop)
+            got = _under_its_lock(root, c.name, lambda: (
+                build_isolated(tree, snap, stop=stop) if isolated else build(tree, snap, stop=stop)))
+        except _NotNow:
+            continue
         except Exception as e:   # noqa: BLE001 — said once; the snapshot's next version is tried
             failed[key] = f"{type(e).__name__}: {e}"
             log(f"[annotations] {c.name}: the claim index of {snap.snapshot_id} could not be built "

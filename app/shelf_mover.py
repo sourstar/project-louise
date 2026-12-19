@@ -371,6 +371,11 @@ def converge(root, name: str, state: str | None, *, stop: threading.Event, log: 
             return {"collection": name, "deferred": why}
     try:
         lk = lock_mod.take(lock_mod.state_dir(root, name), name, MOVER)
+    except lock_mod.Gone:
+        # forgotten between the look above and the take: the take made its
+        # `state/` again and left it (2026-12-19); now it makes nothing, and
+        # nothing is said under a name no longer held
+        return {"collection": name, "nothing": "forgotten meanwhile"}
     except lock_mod.Held as e:
         _say(root, name, f"its folder's move waits: {e}", log)
         return {"collection": name, "deferred": str(e)}

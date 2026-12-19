@@ -356,6 +356,20 @@ def run(job: Job) -> dict[str, Any]:
     raise ValueError(f"unknown job kind {job.kind!r}")
 
 
+def _door(name: str, what: str):
+    """THE DOOR A JOB WRITES INTO A COLLECTION THROUGH (app/at_work.py
+    `writing`, 2026-12-19): under the node's lock where the node runs the
+    collection — registered, so its retirement waits for the job — and
+    under the write lock taken here where it does not (an annotations
+    collection, one paused). The commands these jobs are the Library's form
+    of take that lock (07 §7.7, app/louise.py `_take_write_lock`); the jobs
+    took none, and wrote beside a command that held it. `lock.Held` names
+    the holder, `at_work.Left` a folder that is gone: either is the job's
+    failure, in words."""
+    from . import at_work, node_create
+    return at_work.writing(node_create._default_root(), name, what)
+
+
 def _share_fetch(args: dict[str, Any]) -> dict[str, Any]:
     """`share fetch <collection>` (07 §7.3; 04 §4.2, §4.3) as the Library
     queued it from the offer: the same function the command calls, then the
@@ -371,14 +385,24 @@ def _share_fetch(args: dict[str, Any]) -> dict[str, Any]:
             "embed_model": args.get("embed_model") or None,
             "query_model": args.get("query_model") or None}
     embed = held_file.check_embed_mode(args.get("embed") or None)
-    out = fetch_mod.fetch(root, args["collection_id"], snapshot_id=args.get("snapshot") or None,
-                          encoder=encoder, encoder_keys=keys, name=args.get("name") or None,
-                          embed=embed, log=lambda m: None)
     slices = args.get("slices") or "all"
     slices = "all" if slices == "all" else tuple(str(s) for s in slices)
     kinds = tuple(str(k) for k in (args.get("kinds") or ("records",)))
-    node_create._check_slices(out, slices)
-    out["selection"] = node_create._set_held_selection(out["file"], slices, kinds)
+    # held here already: under its lock, as the command (`_door`); not held
+    # yet: this fetch is its maker, and there is no folder to lock
+    from contextlib import nullcontext
+    from .hold import collection as col
+    from .hold.codex import CodexError
+    try:
+        held = col.resolve(root, args["collection_id"])[0]
+    except (CodexError, FileNotFoundError, OSError):
+        held = None
+    with _door(held, "share fetch (the Library's)") if held else nullcontext():
+        out = fetch_mod.fetch(root, args["collection_id"], snapshot_id=args.get("snapshot") or None,
+                              encoder=encoder, encoder_keys=keys, name=args.get("name") or None,
+                              embed=embed, log=lambda m: None)
+        node_create._check_slices(out, slices)
+        out["selection"] = node_create._set_held_selection(out["file"], slices, kinds)
     out["note"] = ("the worker fetches the members the file asks for at its next beat; "
                    "`hold collection show` lists the holdings")
     out["cli"] = (f"louise share fetch {args['collection_id']}"
@@ -404,29 +428,40 @@ def _deposit(args: dict[str, Any]) -> dict[str, Any]:
     if op == "add":
         staged = Path(args["staged"])
         try:
-            got = deposit.add(name, args["key"], staged.read_bytes())
+            with _door(name, "a deposit (the Library's)"):
+                got = deposit.add(name, args["key"], staged.read_bytes())
         finally:
             staged.unlink(missing_ok=True)
         return {"key": got["key"], "chunks": got["chunks"]}
     if op == "erase":
-        return {"remaining": deposit.erase(name, args["key"])}
+        with _door(name, "a deposit's erasure (the Library's)"):
+            return {"remaining": deposit.erase(name, args["key"])}
     if op == "reset":
-        return {"erased": deposit.reset(name)}
+        with _door(name, "a deposit's reset (the Library's)"):
+            return {"erased": deposit.reset(name)}
     if op == "source-add":
         from .hold import sources
-        return sources.add(name, args["url"], int(args.get("interval") or 60))
+        with _door(name, "a source added (the Library's)"):
+            return sources.add(name, args["url"], int(args.get("interval") or 60))
     if op == "forget":
         # 07 §7.3: the worker is the one writer, and it retires the
         # collection's threads before a byte under its directory goes
         from . import worker
         from .hold import forget as forget_mod
-        return forget_mod.forget(node_create._default_root(), name,
-                                 kinds=tuple(args.get("kinds") or ()),
-                                 retire=worker.retire_collection,
-                                 with_corpus=bool(args.get("with_corpus")))
+        # ...and its write lock stays this process's until the folder is gone
+        # (`retire_collection(keep=True)`, `let_go`): it went at the next
+        # round, in the middle of the removal
+        try:
+            return forget_mod.forget(node_create._default_root(), name,
+                                     kinds=tuple(args.get("kinds") or ()),
+                                     retire=lambda n: worker.retire_collection(n, keep=True),
+                                     with_corpus=bool(args.get("with_corpus")))
+        finally:
+            worker.let_go(name)
     if op == "source-erase":
         from .hold import sources
-        return sources.erase(name, args["url"])
+        with _door(name, "a source erased (the Library's)"):
+            return sources.erase(name, args["url"])
     raise ValueError(f"unknown deposit operation {op!r}")
 
 
@@ -597,8 +632,12 @@ def _update_annotations(args: dict[str, Any]) -> dict[str, Any]:
         key = None
     # from the delta: the records unchanged since the claims' pin are re-pinned
     # from their own pins, the same bytes (app/hold/annotations_delta.py)
-    got = ann.update(node_create._default_root(), args["name"], claims=claims, key=key, now=node_create._utc_now(),
-                     log=_job_line, since={})
+    # ONE WRITER PER COLLECTION (07 §7.7): the command takes this lock, and so
+    # does the worker's wake of the collection (app/hold/cascade_keeper.py)
+    from .hold import collection as col
+    with _door(col.resolve(node_create._default_root(), args["name"])[0], "an annotations update (the Library's)"):
+        got = ann.update(node_create._default_root(), args["name"], claims=claims, key=key, now=node_create._utc_now(),
+                         log=_job_line, since={})
     if claims_path is not None:
         try:
             claims_path.unlink()
@@ -613,6 +652,17 @@ def _export(job_id: int, args: dict[str, Any]) -> dict[str, Any]:
     in the collection's export workspace and left there for the web to
     serve. Invariant 9 is asked again here: the acknowledgement may have
     gone between the click and the run."""
+    from . import at_work
+    # A READER (the command takes no lock either), which logs one line in the
+    # manifest and builds in the collection's workspace: registered, so a
+    # pause or a forget waits for it within its bound — it was in no list the
+    # retirement waited for — and the collection asked for AFTER (ENTER, THEN
+    # ASK, app/at_work.py): a forget unlinks its file first
+    with at_work.working(str(args["collection"]), "a bundle export (the Library's)"):
+        return _export_now(job_id, args)
+
+
+def _export_now(job_id: int, args: dict[str, Any]) -> dict[str, Any]:
     from . import collections as collections_mod, db, licensing
     from .bundles import export as bundle_export
     import tarfile
