@@ -102,3 +102,52 @@ def test_the_keeper_s_memory_record_never_makes_a_forgotten_collection_s_folder(
     assert (root / "held" / "state" / worker.CHILD_MEM_LOG).is_file()
     worker._ChildMemory(root, "gone", tracked, lambda m: None)
     assert not (root / "gone").exists()
+
+
+# ---- a connection kept across the beats of a thread (2026-12-19) ------------
+
+def test_the_intake_s_kept_connection_follows_the_manifest_file_and_a_folder_not_there_is_skipped(
+        tmp_path, monkeypatch):
+    """The peer intake kept a connection per collection NAME for the life of
+    the process: a collection forgotten and made again under the name, or a
+    manifest a carry replaced, was read and written through the file that
+    left. And one collection whose folder is not there must not end the
+    beat of the others (a connection makes no folder)."""
+    import shutil
+    from types import SimpleNamespace
+    from app import node_state
+    from app.share import transport
+    root = tmp_path / "collections"
+    (root / "a").mkdir(parents=True)
+    a = replace(_collection(root / "a"), codex=object())
+    b = replace(_collection(root / "b"), codex=object())           # held by its file, its folder not made
+    monkeypatch.setattr(collections_mod, "load_all", lambda: [a, b])
+    monkeypatch.setattr(collections_mod, "load_annotations", lambda: [])
+    monkeypatch.setattr(node_state, "connect", lambda: SimpleNamespace())
+    monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
+    beats: list[tuple[list[str], object]] = []
+
+    def beat(collections, cons, node_con, **k):
+        beats.append(([c.name for c in collections], cons["a"]))
+        if len(beats) == 2:
+            # forgotten and made again under the name, between two beats
+            shutil.rmtree(root / "a")
+            (root / "a").mkdir()
+            db.connect(a).close()
+    monkeypatch.setattr(transport, "beat", beat)
+
+    class Stop:
+        n = 0
+
+        def wait(self, s):
+            Stop.n += 1
+            return Stop.n > 3
+    transport.loop(Stop(), log=lambda m: None)
+    assert [names for names, _ in beats] == [["a"], ["a"], ["a"]], "the folder not there ended no beat"
+    first, second, third = (con for _, con in beats)
+    assert first is second, "kept while the file is the same"
+    assert third is not second, "a connection to the manifest that left"
+    with pytest.raises(Exception):
+        second.execute("SELECT 1")                                  # closed
+    assert not (root / "b").exists()
+    assert db.manifest_id(b) is None and db.manifest_id(a) is not None

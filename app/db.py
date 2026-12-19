@@ -441,6 +441,22 @@ class FolderGone(NoManifest):
     with the collection, nothing to write an error on."""
 
 
+def manifest_id(collection) -> tuple[int, int] | None:
+    """The manifest FILE's identity now — (device, inode) — or None where
+    there is none. A connection kept across the cycles of a thread is to the
+    file it opened, and while it is open that file's inode is given to no
+    other: a different answer here than when it was opened means the
+    manifest was replaced or made again since (a carry, a swap, a
+    re-creation under the name), and the connection reads and writes the
+    file that left. Identity of an open file, not a judgement of its
+    content."""
+    try:
+        st = Path(collection.manifest_path).stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def collection_folder(collection) -> Path | None:
     """`<root>/<name>`, for a collection laid out as 07 §7.8 says — its
     manifest at `<root>/<name>/state/…` — else None (a manifest somewhere

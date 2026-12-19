@@ -110,6 +110,7 @@ def test_by_day_a_pause_the_keeper_left_is_given_back_while_no_pass_runs(keeper,
     root = data_dir / "collections"
     monkeypatch.setattr(collections_mod, "louise_root", lambda: data_dir)
     # a pass that still runs keeps it
+    (root / "wikipedia").mkdir(parents=True, exist_ok=True)     # held: a lock makes no folder
     held = lock_mod.take(lock_mod.state_dir(root, "wikipedia"), "wikipedia", "hold collection update",
                          file=update.UPDATE_LOCK)
     try:

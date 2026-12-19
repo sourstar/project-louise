@@ -25,6 +25,7 @@ def _lease(state, name="c"):
 
 def test_the_worker_and_a_figures_pass_hold_one_collection_side_by_side(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with lock_mod.take(state, "c", lock_mod.WORKER):
         with _lease(state) as lease:
             assert lease.held
@@ -40,6 +41,7 @@ def test_the_worker_and_a_figures_pass_hold_one_collection_side_by_side(tmp_path
                                   shelf_mover.MOVER, "hold collection update"])
 def test_every_other_writer_is_refused_while_a_figures_pass_runs_and_holds_nothing(tmp_path, what):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with _lease(state):
         with pytest.raises(lock_mod.Held) as e:
             lock_mod.take(state, "c", what)
@@ -57,6 +59,7 @@ def test_every_other_writer_is_refused_while_a_figures_pass_runs_and_holds_nothi
 
 def test_a_figures_pass_is_refused_by_a_writer_and_by_another_pass(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with lock_mod.take(state, "c", "hold collection forget", exit_code=2):
         with pytest.raises(lock_mod.Held) as e:
             _lease(state)
@@ -72,6 +75,7 @@ def test_a_running_pass_is_a_retry_even_for_the_four_that_exit_2(tmp_path):
     end; a figures pass ends by itself, so it is 3 — and the message never
     tells the operator to pause the collection, which would not end it."""
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with _lease(state):
         with pytest.raises(lock_mod.Held) as e:
             lock_mod.take(state, "c", "hold collection forget", exit_code=2)
@@ -83,6 +87,7 @@ def test_a_writer_creates_no_lease_file_and_a_pass_leaves_only_its_own(tmp_path)
     pass ever ran has no `figures.lock` (a refit's or a carry's file lists
     stay as they were)."""
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with lock_mod.take(state, "c", "hold records build"):
         pass
     assert sorted(p.name for p in state.iterdir()) == [lock_mod.LOCK]
@@ -96,6 +101,7 @@ def test_a_hand_over_on_either_side_is_waited_for_never_another_writer(tmp_path,
     """A writer's look holds `figures.lock` for a moment, and a hand-over of
     `state/lock` has no name for one: the pass waits through either."""
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     real_holder = lock_mod.holder
     nameless = {"n": 2}
 
@@ -123,6 +129,7 @@ def test_a_hand_over_on_either_side_is_waited_for_never_another_writer(tmp_path,
 
 def test_a_wait_for_a_paused_collections_worker_does_not_wait_for_a_figures_pass(tmp_path):
     state = tmp_path / "c" / "state"
+    state.parent.mkdir()            # held: a lock makes no collection's folder
     with _lease(state):
         with pytest.raises(lock_mod.Held) as e:
             lock_mod.take_waiting(state, "c", "hold records build", wait_s=30.0, still=lambda: True)

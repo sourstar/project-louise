@@ -7322,8 +7322,11 @@ def _sync_model_pass(collections) -> None:
     _readers.clear()
     _readers.update(live)
     if _model_pass is None:
+        from . import at_work
         _model_pass = model_pass.Pass(question=dispatch.question_held, stop=_stop.is_set,
-                                      say=_say_read)
+                                      say=_say_read,
+                                      door=lambda n: at_work.unit(n, "its figures' reading"),
+                                      runs=at_work.held)
     _model_pass.offer([p for _, p in live.values()])
     if live and (_model_pass_thread is None or not _model_pass_thread.is_alive()):
         _model_pass_thread = threading.Thread(target=_model_pass.run, kwargs={"sleep": _stop.wait},
