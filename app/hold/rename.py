@@ -354,6 +354,11 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
         node_state.set_frozen(new, True, by=f"rename {old} -> {new}")
         node_state.set_frozen(old, False, by=f"rename {old} -> {new}")
     done["frozen"] = frozen
+    # 4a2. the publisher's record of its last pass (`publish:<name>` in
+    # node.sqlite): the collection's, under its new name. `dev pin-run` asks
+    # it BY NAME to refuse a collection this node published — left behind,
+    # the renamed one read as never published
+    done["publisher"] = node_state.move_publisher_record(old, new)
     # 4b. the derived caches keyed on what moved
     # (a cache already at both keys is left: nothing moved over another, and
     # a cache is re-creatable, so it never stops the rename half-way)
