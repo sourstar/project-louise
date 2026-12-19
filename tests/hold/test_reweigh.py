@@ -579,7 +579,8 @@ def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_si
 
 
 @pytest.mark.own_files("state/something.json")
-@pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file"])
+@pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file", "pin-half-done",
+                                  "rename-half-done"])
 def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
     from app.hold import envelope as env, update_state
     root, old = nemo["root"], nemo["old"]
@@ -595,6 +596,16 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
         sig.write_text(json.dumps(env.sign(env.CALIBRATION, {**body, "vectors": "sha256:" + "0f" * 32}, KEY)),
                        encoding="utf-8")
         why = "not the member the Codex pins"
+    elif kind == "pin-half-done":       # another change left half done (`change.under_way`)
+        from app.hold import pin_run
+        (root / NAME / "state" / pin_run.MARKER).write_text(
+            json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": old.collection_id}), encoding="utf-8")
+        why = "a pinned run is under way"
+    elif kind == "rename-half-done":
+        from app.hold import rename
+        (root / NAME / "state" / rename.MARKER).write_text(json.dumps({"from": "before", "to": NAME}),
+                                                           encoding="utf-8")
+        why = "a rename is under way"
     else:
         (root / NAME / "state" / "something.json").write_text(json.dumps({"w": nemo["was"]}), encoding="utf-8")
         why = "does not know what to do with it"

@@ -325,15 +325,21 @@ def test_a_collection_once_refit_is_pinned_and_one_whose_refit_is_half_done_is_n
     — by design (the files table's `past` rows, app/hold/change.py). Until
     stage 4 the pin had no word for it and refused every collection once
     refit ("does not know what it is"). A refit NOT finished still refuses,
-    as a change under way."""
+    as a change under way; so does a rename's plan."""
+    from app.hold import rename
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
     bad = col.read(root, NAME)
-    journal = root / NAME / "state" / "refit.json"
+    state = root / NAME / "state"
+    journal = state / "refit.json"
     done = {"done": True, "from": "sha256:" + "ab" * 32, "to": bad.collection_id, "steps": {}}
     journal.write_text(json.dumps({k: v for k, v in done.items() if k != "done"}))
     with pytest.raises(pin_run.PinRefused, match="a refit is under way"):
         pin_run.plan(root, NAME)
     journal.write_text(json.dumps(done))
+    (state / rename.MARKER).write_text(json.dumps({"from": "wikidata.before", "to": NAME}))
+    with pytest.raises(pin_run.PinRefused, match="a rename is under way"):
+        pin_run.plan(root, NAME)
+    (state / rename.MARKER).unlink()
     assert pin_run.plan(root, NAME)["naming"]["state/refit.json"].startswith(pin_run.KEPT)
     assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
     capsys.readouterr()

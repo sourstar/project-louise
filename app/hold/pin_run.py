@@ -91,6 +91,13 @@ control values and coverage rows are read above; a build database holds part
 rows), and binary members (`.safetensors`, `.npy`, `.zst`, `.parquet`). A
 file it cannot read refuses the pin.
 
+WHAT IT PASSES OVER: what names an id the collection HAD, by design — the
+files table's `past` rows (app/collection_files.toml `id_change`, read
+through app/hold/change.py): a refit's journal (it names the id the refit
+GAVE, the very one this pass replaces), what it set aside, a discarded
+snapshot, the admitted predecessors. Until 2026-12-19 the pin had no word
+for them and refused every collection once refit.
+
 WHAT IT REFUSES (nothing written): a Codex that names a run already; a
 plugin whose origin publishes no dated dumps; a run that is not the one its
 records were read in (the manifest's locators, the carry's source); and
@@ -101,7 +108,8 @@ of it this node published, a certifier's pointer, or another held
 collection naming its id. A digest announces only what the node serves
 (app/share/gossip.py `entries`: `share = true` and in use), so these cover
 it. A collection a peer may hold is superseded, never rewritten (01 promise
-8).
+8). And ANOTHER CHANGE LEFT HALF DONE: a refit not finished (its own, or its
+target's), a rename's plan still there (`change.under_way`).
 
 AMENDED (RULE 1, named): 07 §7.8's "a name holds one collection for its
 life" yields here for a `.next`-style collection nothing official was

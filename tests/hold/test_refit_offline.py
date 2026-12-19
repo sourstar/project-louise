@@ -373,7 +373,7 @@ def test_another_change_left_half_done_refuses_in_the_plan_and_one_finished_does
     pin.write_text(json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": old.collection_id}))
     _refused_untouched(root, capsys, "a pinned run is under way", f"louise dev pin-run {NAME} --yes")
     pin.write_text(json.dumps({"step": "done", "from": "sha256:" + "ab" * 32, "to": old.collection_id}))
-    (state / rename.MARKER).write_text("[]")
+    (state / rename.MARKER).write_text(json.dumps({"from": "gb-before", "to": NAME}))
     _refused_untouched(root, capsys, "a rename is under way")
     (state / rename.MARKER).unlink()
     assert _refit(root, *FIT) == 0
