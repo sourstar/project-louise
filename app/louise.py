@@ -3724,7 +3724,16 @@ def cmd_collection_forget(a) -> int:
             raise CodexError("--yes is required when stdin is not a terminal (07 §7.7)")
     if a.here or a.dry_run:
         if not a.dry_run:
-            _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
+            from app.hold import lock as lock_mod
+            try:
+                _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
+            except lock_mod.Gone:
+                # NO FOLDER, so no lock to take (a lock makes none) and nothing
+                # under it to keep another writer from: a forget cut short is
+                # finished on what is left outside the folder, and one already
+                # done answers "gone" — exit 0, as before the lock stopped
+                # making the folder again
+                pass
         out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run,
                                 with_corpus=bool(getattr(a, "with_corpus", False)))
     else:

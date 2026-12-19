@@ -720,6 +720,13 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
             if not still:
                 continue
             live.add(k)
+            if k in _annotation_cons and db.stale(_annotation_cons[k], a):
+                # forgotten and made again at the path, or its manifest
+                # replaced: the handle kept is to the file that left
+                try:
+                    _annotation_cons.pop(k).close()
+                except Exception:   # noqa: BLE001 — one handle, not the beat
+                    _annotation_cons.pop(k, None)
             if k not in _annotation_cons:
                 try:
                     _annotation_cons[k] = db.connect(a)

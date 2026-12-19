@@ -7642,6 +7642,17 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
     current_by_name = {c.name: c for c in current}
     replaced = {n for n in known & now_names
                 if _identity(previous_by_name[n]) != _identity(current_by_name[n])}
+    # ...AND A NAME WHOSE MANIFEST FILE IS ANOTHER THAN THE ONE THIS LOOP
+    # OPENED (2026-12-19): the same collection by its id, its manifest
+    # replaced or made again since — a carry, a swap, a remake run on it
+    # while it was paused. The loop kept its connection by name for the life
+    # of the process: it read the file that left, logged into it, and at the
+    # resume handed the stages a collection whose text-index, catalog and
+    # vector handles were the old one's. It leaves and joins again the same
+    # way, its handles closed first (`db.stale`: one stat per collection)
+    refiled = {n for n in (known & now_names) - replaced
+               if n in cons and db.stale(cons[n], current_by_name[n])}
+    replaced |= refiled
     # BEFORE the change detection below, so the discovery it requests is
     # run by the pipeline thread against the NEW object and not the one
     # that thread was started with.
@@ -7707,7 +7718,16 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                 last_discover[kept.name] = time.time()
 
     for name in sorted(replaced):
-        _leave(name, cons, current, previous_by_name, last_discover, "replaced by another collection")
+        if name in _locks:
+            # run by this node now: its threads end their unit and its lock is
+            # given back BEFORE its handles close (`_hold_locks` does the same
+            # for one that left), and taken again on what is there now. Kept,
+            # the lock was the old folder's and the new one ran under none; and
+            # the add below read this node's own holding as another writer's
+            retire_collection(name)
+        _leave(name, cons, current, previous_by_name, last_discover,
+               "re-opened: its manifest file is not the one that was open (replaced or made again)"
+               if name in refiled else "replaced by another collection")
     known -= replaced
 
     joining = [c for c in current if c.name not in known]
@@ -7751,7 +7771,16 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                              f"new collection {added.name!r} failed boot "
                              f"validation — skipped until fixed: {e}"[:500])
             continue
-        cons[added.name] = db.connect(added)
+        try:
+            cons[added.name] = db.connect(added)
+        except db.NoManifest as e:
+            # its folder went between the list and here (a connection makes
+            # none): not opened this round, the next reads the list again
+            if _lock_nagged.get(added.name) != "no folder" and cons:
+                _lock_nagged[added.name] = "no folder"
+                db.log_event(next(iter(cons.values())), "info", "worker",
+                             f"new collection {added.name!r} not opened: {e}"[:500])
+            continue
         db.ensure_browse_index(cons[added.name])
         db.drop_catalog_fts(cons[added.name])
         _apply_tier2_embed_mode(cons[added.name], added, "add")
@@ -8857,7 +8886,7 @@ def _resident_keeper() -> None:
         con = cons.get(key)
         if con is None:
             try:
-                con = cons[key] = db.connect(c)
+                con = cons[key] = db.connect(c, make=False)    # a reader: it makes no manifest
             except Exception:   # noqa: BLE001 — the file's word then
                 return _effective_embed_mode(c)
         return _effective_embed_mode(c, con)
@@ -8865,8 +8894,11 @@ def _resident_keeper() -> None:
         while not _stop.is_set():
             try:
                 collections = collections_mod.load_all()
-                paths = {str(c.manifest_path) for c in collections}
-                for stale in [k for k in cons if k not in paths]:
+                # a handle is to the FILE it opened: one whose collection left,
+                # or whose manifest was made again at its path, is closed
+                # (`db.stale`, 2026-12-19) and opened when next asked
+                paths = {str(c.manifest_path): c for c in collections}
+                for stale in [k for k, kept in cons.items() if k not in paths or db.stale(kept, paths[k])]:
                     try:
                         cons.pop(stale).close()
                     except Exception:   # noqa: BLE001
@@ -8927,12 +8959,17 @@ def _stats_publisher() -> None:
             # handle (and its -wal/-shm) stayed open until the process
             # exited — on a manifest the node had stopped touching and, on
             # this deployment, was about to delete.
-            live = {c.name for c in collections}
-            for stale_name in [n for n in seed_cons if n not in live]:
-                try:
-                    seed_cons.pop(stale_name).close()
-                except Exception:   # noqa: BLE001 — one bad handle, not the beat
-                    seed_cons.pop(stale_name, None)
+            # ...and a handle kept by NAME outlived the manifest it opened: a
+            # collection forgotten and made again under the name, or one whose
+            # manifest a carry replaced, was seeded from the file that left.
+            # `db.keep_open` (2026-12-19): closed where the collection left or
+            # its file is another; opened where a manifest is there — NEVER
+            # MADE here: a paused collection with no manifest yet
+            # (`_unborn_paused`), one a maker holds, one forgotten since the
+            # list was read are not seeded this beat, and none of them ends
+            # the beat of the others. The main loop makes a manifest, after
+            # asking who holds the collection (`_sync_collections`)
+            db.keep_open(seed_cons, collections)
             if not collections:
                 # A NODE THAT HOLDS NOTHING STILL SPEAKS: its digest is how a
                 # peer learns it exists and where to send its own (04 §4.2).
@@ -8949,12 +8986,7 @@ def _stats_publisher() -> None:
             # (start published torrents, gate on the worker state, credit
             # uploaded bytes to the UP bucket, publish the table) and the
             # pipeline threads never touch it — per-collection connections
-            # are this thread's own (SQLite is thread-affine).
-            unborn = _unborn_paused([c for c in collections if c.name not in seed_cons],
-                                    node_state.peek(node_state.paused_collections, set(), error=None))
-            for c in collections:
-                if c.name not in seed_cons and c.name not in unborn:
-                    seed_cons[c.name] = db.connect(c)
+            # are this thread's own (SQLite is thread-affine), opened above.
             if node_con is None:
                 node_con = node_state.connect()
             # A PAUSE IS SEEN WITHIN ONE BEAT, not one main-loop round. The
@@ -9193,6 +9225,20 @@ def run_forever():
         print(f"[info:worker] {name}: paused, and no manifest yet: not opened until it is resumed",
               flush=True)
     all_collections = [c for c in all_collections if c.name not in unborn]
+    # ...nor one ANOTHER WRITER HOLDS that has no manifest (2026-12-19): the
+    # add path asks who holds a collection before it opens it (2026-10-13:
+    # `dev carry` had removed the manifest to put the carried one in place,
+    # the worker made an empty one and 318,349 documents' marks were lost);
+    # the start did not, and a restart in that window made the same stray.
+    # Left out here, it joins by `_sync_collections` once the writer lets go
+    from app.hold import lock as _lock_mod
+    being_made = {c.name for c in all_collections
+                  if not Path(c.manifest_path).exists()
+                  and _lock_mod.holder(Path(c.manifest_path).parent) is not None}
+    for name in sorted(being_made):
+        print(f"[info:worker] {name}: another writer holds it and it has no manifest yet: "
+              f"not opened until that writer lets go", flush=True)
+    all_collections = [c for c in all_collections if c.name not in being_made]
     _move_node_control(node_con, all_collections)
     # no encoder check runs before this worker does: one a killed worker
     # left published is not shown as running (app/run_check.py `_announce`)
@@ -9218,8 +9264,18 @@ def run_forever():
         print(f"[warn:text-index] not settled ({type(e).__name__}: {e}); every collection "
               f"keeps the index it had", flush=True)
 
+    # ONE COLLECTION WHOSE FOLDER IS NOT THERE NEVER STOPS THE START
+    # (2026-12-19): forgotten between the list above and here — a connection
+    # makes no folder (`db.FolderGone`) — it is not opened, said; the others
+    # start, and it joins by `_sync_collections` if it is there again
+    cons = {}
+    for c in list(all_collections):
+        try:
+            cons[c.name] = db.connect(c)
+        except db.NoManifest as e:
+            print(f"[info:worker] {c.name}: not opened at the start: {e}", flush=True)
+            all_collections = [x for x in all_collections if x.name != c.name]
     _publish_collections(all_collections)
-    cons = {c.name: db.connect(c) for c in all_collections}
 
     for c in all_collections:
         db.log_event(cons[c.name], "info", "worker", "worker started")
