@@ -1,0 +1,111 @@
+From c1a429fcd1118f8002eaf0f9da54d061299345e8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 15:00:00 +0100
+Subject: [PATCH] perf(llama-cpp): a non-causal mistral3 encoder runs without a
+ KV cache under LOUISE_ENCODER_NO_KV=1
+
+Carried as llama.cpp patch 1063 (patches/1063-encoder-no-kv.patch).
+Nemotron 3.x Embed (mistral3, attention.causal = false, mean pooling) reads
+each sequence whole and keeps nothing, yet llama_model::create_memory gave it a
+KV cache: every layer wrote K and V into cells (set_rows, 12 % of the B70's GPU
+time on a 1,700-token embedding, VTune 2026-12-19) for the attention to read
+back. Under LOUISE_ENCODER_NO_KV=1 in the model's env, create_memory returns
+no memory for a non-causal mistral3 model in embeddings mode and mistral3's
+graph takes the no-cache attention input, as BERT-style encoders do. Off by
+default: the cache path is unchanged. A CPU build gave the same bytes on both
+paths for three texts (8 to ~1,600 tokens).
+
+Assisted-by: Claude Code
+---
+ .../patches/1063-encoder-no-kv.patch          | 79 +++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1063-encoder-no-kv.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1063-encoder-no-kv.patch b/backend/cpp/llama-cpp/patches/1063-encoder-no-kv.patch
+new file mode 100644
+index 0000000..f288609
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1063-encoder-no-kv.patch
+@@ -0,0 +1,79 @@
++llama: a non-causal mistral3 encoder runs without a KV cache, under LOUISE_ENCODER_NO_KV=1
++
++Nemotron 3.x Embed is a mistral3 model with mistral3.attention.causal = false
++and mean pooling: an encoder that reads each sequence whole in one pass and
++keeps nothing. llama_model::create_memory still gave it a KV cache (only the
++archs named in its switch, BERT and the like, go without one), so every layer
++wrote K and V into cells (set_rows) and the attention read them back: on the
++Arc B70, set_rows was 12 % of the GPU time of a 1,700-token embedding (VTune,
++München 2026-12-19).
++
++Under LOUISE_ENCODER_NO_KV=1, for LLM_ARCH_MISTRAL3 with causal_attn false and
++embeddings on, create_memory returns no memory, and mistral3's graph takes the
++no-cache attention input (build_attn_inp_no_cache), as the BERT-style encoders
++do: K and V go to the attention directly. The decode is then an encode, one
++shot per batch (llama_context::decode calls encode() when there is no memory).
++Off by default, the cache path unchanged; the switch is the model's env, so a
++model run with it is a run of its own, gated once (invariant 12). Nothing here
++adds an atomic or an order-dependent reduction.
++
++diff --git a/src/llama-model.cpp b/src/llama-model.cpp
++--- a/src/llama-model.cpp
+++++ b/src/llama-model.cpp
++@@ -21,6 +21,9 @@
++ #include "llama-memory-recurrent.h"
++ 
++ #include "llama.h"
+++
+++#include <cstdlib>
+++#include <cstring>
++ #include "models/models.h"
++ 
++ #include "ggml.h"
++@@ -3125,6 +3128,18 @@
++     if (arch == LLM_ARCH_LFM3 && !hparams.causal_attn) {
++         return nullptr;
++     }
+++    // LOUISE_ENCODER_NO_KV=1: a mistral3 model whose attention is not causal (Nemotron 3.x Embed)
+++    // is an encoder: each sequence is read whole in one pass and nothing is kept, so no KV
+++    // cache is made and its K and V go to the attention directly (the BERT path), instead of
+++    // being written into cells (set_rows) and read back. Off by default: the cache path is
+++    // unchanged; the switch is the model's env, so it is a run of its own (invariant 12)
+++    if (arch == LLM_ARCH_MISTRAL3 && !hparams.causal_attn && cparams.embeddings) {
+++        const char * e = getenv("LOUISE_ENCODER_NO_KV");
+++        if (e && strcmp(e, "1") == 0) {
+++            LLAMA_LOG_INFO("%s: LOUISE_ENCODER_NO_KV=1: a non-causal encoder, no KV cache\n", __func__);
+++            return nullptr;
+++        }
+++    }
++ 
++     switch (arch) {
++         // Models that need specific instantiation should be handled in the
++diff --git a/src/models/mistral3.cpp b/src/models/mistral3.cpp
++--- a/src/models/mistral3.cpp
+++++ b/src/models/mistral3.cpp
++@@ -145,7 +145,10 @@
++         inp_attn_scale = build_inp_attn_scale();
++     }
++ 
++-    auto * inp_attn = build_attn_inp_kv();
+++    // an ENCODER (LOUISE_ENCODER_NO_KV, llama_model::create_memory): no memory, so each
+++    // sequence is attended whole from its own K and V, as BERT-style encoders are
+++    llm_graph_input_attn_kv       * inp_attn    = mctx ? build_attn_inp_kv()       : nullptr;
+++    llm_graph_input_attn_no_cache * inp_attn_nc = mctx ? nullptr : build_attn_inp_no_cache();
++ 
++     // (optional) time conditioning of the ada rms norm
++     ggml_tensor * t_cond = nullptr;
++@@ -190,7 +193,11 @@
++                 cb(Qcur, "Qcur_attn_temp_scaled", il);
++             }
++ 
++-            cur = build_attn(inp_attn,
+++            cur = inp_attn
+++                ? build_attn(inp_attn,
+++                    model.layers[il].wo, model.layers[il].wo_b,
+++                    Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il)
+++                : build_attn(inp_attn_nc,
++                     model.layers[il].wo, model.layers[il].wo_b,
++                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
++             cb(cur, "attn_out", il);
+-- 
+2.55.0.windows.3
+
