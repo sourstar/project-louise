@@ -658,7 +658,19 @@ def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     # annotations collection forgotten under its target's stopped refit left
     # the rerun ending rc 2, for good). By kind the collection stays held,
     # and every change left half done refuses: two at once
-    if (Path(root) / name).is_dir():
+    if not (Path(root) / name).is_dir():
+        # A RENAME CUT SHORT moved its folder: half of the collection is under
+        # each name — the folder under the new one; its file (moved last), its
+        # pause and the mover's word under this one. Forgetting this name
+        # removed the file the rename had still to move, and left the folder
+        # under the new name held by nothing (measured 2026-12-19)
+        from . import rename
+        to = rename.moved_away(root, name)
+        if to:
+            raise CodexError(f"forget {name}: a rename to {to} is under way (state/{rename.MARKER} in {to}): "
+                             f"run `louise hold collection rename {name} {to}` again to finish it, then forget "
+                             f"{to}. Nothing was removed")
+    else:
         from . import refit
         for busy in (refit.other_change_under_way(root, name) if kinds else refit.stranded(root, name)):
             raise CodexError(f"forget {name}: {busy}. " + (
@@ -760,17 +772,6 @@ def _end_by_name(root: Path, name: str) -> list[str]:
     return _release_name(name) + (["shelf"] if said else [])
 
 
-def _renamed_away(root: Path, name: str) -> bool:
-    """Is a rename CUT SHORT carrying what `name` kept to another name — its
-    plan lying in the folder it moved (`rename.cut_short_from`)? Then what is
-    kept by `name` is that rename's to carry, not a forget's to end."""
-    from . import rename
-    try:
-        return any(d.is_dir() and rename.cut_short_from(root, d.name) == name for d in Path(root).iterdir())
-    except OSError:
-        return False
-
-
 def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
     """Remove the copy at `<root>/<name>` and its held file — or, with
@@ -793,7 +794,7 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         aside = set_aside_run(name)
         # a forget cut short once the folder went finds nothing to remove on
         # its rerun, and what the node keeps by the name still to end
-        released = [] if _renamed_away(root, name) else _end_by_name(root, name)
+        released = _end_by_name(root, name)
         return {"collection": name, "gone": True, "removed": [],
                 **({"run_set_aside": str(aside)} if aside else {}),
                 **({"released": released} if released else {})}

@@ -85,6 +85,21 @@ def cut_short_from(root: Path, name: str) -> str | None:
     return m.get("from") if isinstance(m, dict) and m.get("to") == name and m.get("from") != name else None
 
 
+def moved_away(root: Path, name: str) -> str | None:
+    """The name a rename CUT SHORT moved `name`'s folder to — the folder now
+    there says so (`cut_short_from`) — or None. Until that rename is run
+    again the collection is half under each name: its folder under the new
+    one, its collection file (moved last), its pause and what else is kept
+    by the name still under the old."""
+    try:
+        for d in sorted(Path(root).iterdir()):
+            if d.name != name and d.is_dir() and cut_short_from(root, d.name) == name:
+                return d.name
+    except OSError:
+        pass
+    return None
+
+
 def plan(root: Path, old: str, new: str) -> dict[str, Any]:
     """What a rename of `old` to `new` would move, refused before anything
     moves when the new name is taken or not a name."""
