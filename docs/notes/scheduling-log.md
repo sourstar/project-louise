@@ -4654,8 +4654,6 @@ restart; `[info:worker] <c>: not opened at the start: …` for a collection
 being made, and the node up; `[warn:worker] <c>: … is still in a unit after
 the retirement's bound` only for an index build or a publish longer than
 60 s; round times unchanged (`louise dev schedule-report`).
-
-
 ## 2026-12-19 — a list of keys keeps its key: the archive residuals and `dev reindex` (key-lists-keep-their-key)
 
 **What changed.** No stage, batch, pool or order; three statements return
