@@ -4609,3 +4609,48 @@ version is in flight, then within that unit (a version: 20 s at most), and
 `[warn:worker] <c>: … is still in a unit after the retirement's bound`
 only for a source's refresh longer than the bound (a clone).
 
+
+## 2026-12-19 — the unjoined threads take a unit, a kept connection follows its file (only-a-maker-makes-the-folder)
+
+**What changed.** No stage, batch, pool or order. Who may write a
+collection's folder, and when a thread lets go of one:
+- THE UNJOINED WRITERS (index maintainer, publisher, settling of runs, the
+  two fetches asked again, the model pass) register a unit and then ask
+  whether the node holds the collection; not held, that collection is
+  skipped for the cycle and nothing of it is opened.
+- THE RETIREMENT (`worker.retire_collection`) takes the name out of the
+  round first, waits for what is registered inside its 60 s, then releases
+  the write lock; a forget run by the worker keeps it until the folder is
+  gone.
+- THE ROUND (`_sync_collections`) asks of each collection whether its
+  manifest FILE is the one its connection opened; where it is not, the
+  collection leaves and joins again by the add path, retired first where
+  the node held it. The stats publisher, the resident keeper and the intake
+  do the same for theirs (`db.keep_open`) and make no manifest.
+- THE START opens each collection on its own; one a maker holds, or whose
+  folder is not there, is not opened and is said, and the node starts.
+- THE SEEDER publishes and unpublishes a collection's served tree under the
+  node's lock where held, else under the write lock for the time of it;
+  refused, it says so once and asks again the next beat, announcing nothing.
+
+**Cost, measured** (this container, beside a running suite): a unit
+registered, asked and released 3.1 µs, `at_work.held` 0.16 µs; `db.stale`
+9.3 µs (one `stat`), once a collection a round; `db.keep_open` with nothing
+to do 10.4 µs per collection a beat. NOT MEASURED on the node's list or on
+its drives. THE WAITS THAT ARE NEW: a verb on a collection the node does
+not run (paused) is refused, naming the seeder, for the time a publish of
+its served tree takes; the retirement's wait now covers the maintainers'
+units, inside the same 60 s.
+
+**Scenario owed with the AFTER.** A forget and a rename of a running
+collection; a carry into a paused `.next` with the worker up; a start while
+a make holds a collection.
+
+**AFTER owed** (München, at the first of each): no `<root>/<name>/` standing
+after a forget or under the old name after a rename; `[info:worker] <c>:
+re-opened: its manifest file is not the one that was open` once after a
+carry or a swap, and the card's counts those of the new manifest without a
+restart; `[info:worker] <c>: not opened at the start: …` for a collection
+being made, and the node up; `[warn:worker] <c>: … is still in a unit after
+the retirement's bound` only for an index build or a publish longer than
+60 s; round times unchanged (`louise dev schedule-report`).

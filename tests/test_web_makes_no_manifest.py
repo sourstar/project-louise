@@ -23,6 +23,9 @@ from tests.test_web_pages import _patch_hash, _patch_health_pings
 
 def _being_made(tmp_path, real, name="wikipedia-nemo"):
     base = tmp_path / name
+    # her folder is there, made by her maker with her Codex in it (a collection
+    # with no Codex is not loaded at all); what is NOT there is her manifest
+    base.mkdir(parents=True, exist_ok=True)
     return replace(real, name=name, manifest_path=base / "state" / "manifest.sqlite",
                    fts_dir=base / "fts", lance_dir=base / "lancedb")
 

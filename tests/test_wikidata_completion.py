@@ -197,6 +197,7 @@ def test_the_pass_mends_a_dump_off_its_md5_by_its_bad_block_never_fetching_it_wh
         ctx = SimpleNamespace(hook=HOOK, collection=SimpleNamespace(slices="all"), spec=spec,
                               stop=threading.Event(), root=tmp_path, name="wikidata", log=lambda m: None,
                               fetch_records=None)
+        (tmp_path / "wikidata").mkdir(exist_ok=True)        # the collection's folder: the marker never makes it
         mk = update._fetch(ctx, {"run": run, "steps": {}, "step": "fetch"}, "2026-12-02T03:00:00Z")
         (m,) = mk["steps"]["fetch"]["counts"]["mended"]
         assert m["state"] == "mended" and 0 < m["refetched"] < len(good) / 2, m
