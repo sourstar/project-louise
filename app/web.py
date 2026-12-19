@@ -2678,22 +2678,6 @@ def start_prewarm(*, langs=None) -> threading.Thread | None:
     return th
 
 
-def _worker_stats() -> dict:
-    """The worker's published per-collection snapshot, or {} when it is
-    silent or stale. Read once per page: it is one control-table row."""
-    try:
-        con = db.read_only_control()          # published by the worker into state/node.sqlite
-        if con is None:
-            return {}
-        try:
-            payload, _ = db.read_worker_stats(con)
-            return payload or {}
-        finally:
-            con.close()
-    except sqlite3.Error:
-        return {}
-
-
 def _refuse_withheld(collection, use: str) -> None:
     """Invariant 9 at the web's doors, from THE resolution
     (`licensing.require_ack`): a 403 that names what is missing and how to
@@ -2710,7 +2694,7 @@ def _refuse_withheld(collection, use: str) -> None:
 @admin_router.get("/library", response_class=HTMLResponse)
 def library_page(request: Request):
     collections = collections_mod.load_all()
-    measured = _worker_stats()
+    measured = collection_card._worker_stats()
     # PASSED IN, not re-read per collection: it is one node-wide state (in
     # state/node.sqlite, app/node_state.py), and the shelf needs it to tell
     # "waiting for the index" (true only while the worker runs) from
@@ -2795,7 +2779,7 @@ def user_library_page(request: Request):
     the admin card's top — the same shelf (`_collection_shelf`) and the same
     fragment, down to the dense bar, no ETA, no control. Gated like Ask
     (auth.READER_PATHS)."""
-    measured = _worker_stats()
+    measured = collection_card._worker_stats()
     worker_state = node_state.worker_state()
     shelves, _broken = collection_card._shelves(collections_mod.load_public(), measured, worker_state)
     return TEMPLATES.TemplateResponse(request, "user_library.html", {

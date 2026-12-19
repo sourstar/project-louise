@@ -127,3 +127,22 @@ def test_a_move_that_does_not_hold_on_main_stops_the_merge_in_words(repo):
         mg.merge(repo, "main", rows=[{**ROW, "stay": ["app"]}], also=ALSO)
     assert _git(repo, "rev-parse", "HEAD") == head and _git(repo, "status", "--porcelain") == ""
     assert _git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_a_manifest_that_gained_a_root_re_makes_the_move_as_one_run_would(repo):
+    """The mover alone appends a definition moved later at the end of the
+    target; one run puts it in the source's order — and one run is what a
+    merge makes on main. Re-made, this checkout is what one run gives."""
+    wider = {**ROW, "roots": ["card", "unrelated"]}
+    got = mg.remade(repo, "main~1", old_rows=[ROW], new_rows=[wider], also=ALSO)
+    assert got["conflicts"] == []
+    base = _git(repo, "rev-parse", "main~1")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as t:
+        once, _ = mg.moved(repo, base, [wider], Path(t), ALSO)
+    assert _git(repo, "write-tree") == _git(repo, "rev-parse", once + "^{tree}"), "one run's tree, byte for byte"
+    target = (repo / "pkg" / "target.py").read_text()
+    assert target.index("def card(") < target.index("def unrelated("), "in the source's order"
+    assert "def unrelated(" not in (repo / "pkg" / "web.py").read_text()
+    assert mg.git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=repo, ok=(0, 1))[0] == 1, "no merge: its own change"

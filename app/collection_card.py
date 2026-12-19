@@ -1224,6 +1224,22 @@ def invalidate_counts(collection=None) -> None:
             _counts_invalidated_at[key] = time.time()
 
 
+def _worker_stats() -> dict:
+    """The worker's published per-collection snapshot, or {} when it is
+    silent or stale. Read once per page: it is one control-table row."""
+    try:
+        con = db.read_only_control()          # published by the worker into state/node.sqlite
+        if con is None:
+            return {}
+        try:
+            payload, _ = db.read_worker_stats(con)
+            return payload or {}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
 def _copy_state(collection) -> dict:
     """The copy's state on this peer — refused, quarantine or in use (03
     §3.6) — from THE derivation (`app/copy_state.py`), the one the worker and

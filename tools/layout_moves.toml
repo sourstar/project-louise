@@ -10,6 +10,8 @@ roots = [
     "_shelves", "_collection_shelf", "_annotations_shelf", "_genesis_state",
     "_document_counts", "_document_counts_dated", "prewarm_counts", "document_counts_now",
     "invalidate_counts", "_drop_fetch_ledger", "_drop_aggregates",
+    # what the worker measured, which the card shows: read by `card` itself, for a command as for the page
+    "_worker_stats",
 ]
 stay = ["app", "TEMPLATES", "templates", "router"]
 doc = """WHAT A COLLECTION'S CARD SAYS (docs/notes/architecture-layout.md §5.5): the

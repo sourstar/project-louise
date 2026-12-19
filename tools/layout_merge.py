@@ -2,6 +2,7 @@
 
     python -m tools.layout_merge origin/main      # staged, not committed
     python -m tools.layout_merge origin/main --dry-run
+    python -m tools.layout_merge origin/main --remade     # the manifest changed (`remade`)
 
 `layout` MOVED code (tools/layout_move.py, tools/layout_moves.toml) that
 `main` goes on editing where it was. Merged as they are, git sees main's
@@ -131,13 +132,63 @@ def merge(repo: Path, theirs: str, *, rows: Iterable[dict[str, Any]] | None = No
     return out
 
 
+def remade(repo: Path, onto: str, *, old_rows: Iterable[dict[str, Any]] | None = None,
+           new_rows: Iterable[dict[str, Any]] | None = None, also: Iterable[str] = layout_move.ALSO
+           ) -> dict[str, Any]:
+    """THE MANIFEST CHANGED — a row gained a root, a row was added — and the
+    moves are RE-MADE WHOLE: this checkout as if the mover had run once with
+    the manifest as it is now. Run alone, the mover would append the new
+    definitions at the end of a target that exists, where one run puts them
+    in the source's order; the next merge of main (`merge`, which makes the
+    moves on main in one run) would then meet a block that moved for no
+    reason. So the same three-way merge: `onto`'s merge base with the OLD
+    manifest's moves made, the same commit with the NEW one's, and this
+    checkout between them. `old_rows` default to the manifest as committed
+    (HEAD), `new_rows` to the file as it is — which is the one change this
+    checkout may hold uncommitted. Left staged, MERGE_HEAD not set: it is
+    this branch's own change. {"tree", "conflicts", "said"}."""
+    import tomllib
+    repo = Path(repo)
+    manifest = layout_move.MOVES.resolve().relative_to(layout_move.ROOT.resolve()).as_posix()
+    dirty = [ln[3:] for ln in git("status", "--porcelain", "--untracked-files=no", cwd=repo)[1].splitlines()]
+    if any(f != manifest for f in dirty):
+        raise Refused(f"this checkout has changes not committed besides {manifest}: commit them first")
+    if old_rows is None:
+        old_rows = tomllib.loads(git("show", f"HEAD:{manifest}", cwd=repo)[1] + "\n").get("move", [])
+    new_rows = list(layout_move.rows().values() if new_rows is None else new_rows)
+    x = git("merge-base", "HEAD", f"{onto}^{{commit}}", cwd=repo)[1]
+    with tempfile.TemporaryDirectory(prefix="layout-merge-") as t:
+        b2, said_b = moved(repo, x, list(old_rows), Path(t) / "old", also)
+        t2, said_t = moved(repo, x, new_rows, Path(t) / "new", also)
+    git("add", "-A", "--", *dirty, cwd=repo) if dirty else None
+    ours = git("commit-tree", git("write-tree", cwd=repo)[1], "-p", "HEAD", "-m", "this checkout, its manifest staged",
+               cwd=repo)[1]
+    code, got = git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={b2}", ours, t2,
+                    cwd=repo, ok=(0, 1))
+    tree, *names = got.splitlines()
+    git("read-tree", "-u", "--reset", tree, cwd=repo)
+    return {"tree": tree, "conflicts": sorted({n for n in names if n.strip()}) if code else [],
+            "said": {"old": said_b, "new": said_t}}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m tools.layout_merge", description=__doc__.split("\n\n")[0])
     ap.add_argument("theirs", help="what to merge: origin/main")
     ap.add_argument("--dry-run", action="store_true", help="say what the merge would be; change nothing")
+    ap.add_argument("--remade", action="store_true",
+                    help="the manifest changed: re-make the moves whole, over the merge base with `theirs`; "
+                         "merges nothing")
     ap.add_argument("--repo", default=str(layout_move.ROOT), help="the checkout (default: this one)")
     a = ap.parse_args(argv)
     try:
+        if a.remade:
+            got = remade(Path(a.repo), a.theirs)
+            for side in ("old", "new"):
+                for line in got["said"][side]:
+                    print(f"the {side} manifest: {line}")
+            print(f"re-made, tree {got['tree'][:12]}, staged" + (f"; {len(got['conflicts'])} files hold conflicts: "
+                                                                  + ", ".join(got["conflicts"]) if got["conflicts"] else ""))
+            return 1 if got["conflicts"] else 0
         got = merge(Path(a.repo), a.theirs, dry_run=a.dry_run)
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
