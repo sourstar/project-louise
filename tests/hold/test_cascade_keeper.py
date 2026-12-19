@@ -483,6 +483,40 @@ def test_a_stop_leaves_the_run_to_resume_uncounted(node, monkeypatch):
     assert any("resumed: stopped with the worker" in m for m in node.lines)
 
 
+def test_a_wake_whose_collection_was_renamed_under_it_leaves_no_folder_by_the_old_name(node):
+    """gutenberg-book-editions.next on the node, 2026-11-19: the wake of a
+    re-creation's interim ran while the swap renamed it; its child failed
+    ("no collection ...next") and the keeper's `failed` RE-CREATED
+    `<root>/<old>/state/woken.json` — a folder nothing holds (774 B, found a
+    month later), which the next collection made under the name would take
+    for its own record. Nothing is written, or remembered, by a name that
+    left; the run is resumed under the name the collection has."""
+    from app.hold import rename
+    from app.hold.codex import CodexError
+    publish(node, "2026-09")
+    held = sorted(p.name for p in node.root.iterdir())
+
+    def renamed_under(root, name, *a, **k):
+        rename.rename(root, name, "pubmed-renamed")
+        raise CodexError(f"no collection {name!r} under {root}")
+    assert keep(node, run=renamed_under) == []
+    assert not (node.root / NAME).exists(), sorted(p.name for p in node.root.iterdir())
+    assert sorted(p.name for p in node.root.iterdir()) == sorted({*held, "pubmed-renamed"} - {NAME})
+    assert node.failed == {}, "nothing is remembered against a name that left"
+    assert any(NAME in m and "is no longer held under that name" in m for m in node.lines), node.lines
+    w = woken(node, "pubmed-renamed")
+    assert w["state"] == "running", "the record moved with the folder"
+    (got,) = keep(node)
+    assert got["collection"] == "pubmed-renamed" and woken(node, "pubmed-renamed")["state"] == "done"
+
+
+def test_a_wakes_record_is_written_only_into_a_folder_that_is_there(node):
+    assert cascade.write_woken(node.root, "nobody", {"sources": {}, "state": "waiting"}) is False
+    assert not (node.root / "nobody").exists()
+    assert cascade.write_woken(node.root, NAME, {"sources": {}, "state": "waiting"}) is True
+    assert woken(node)["state"] == "waiting"
+
+
 # ---- a method collection, due or woken, runs once ---------------------------------------------
 
 def test_a_methods_due_and_a_wake_in_the_same_period_run_once(node):

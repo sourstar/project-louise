@@ -446,6 +446,16 @@ def _go(root: Path, a: str, decl, w, method, wanted: dict, by: dict, period, bas
         settle("running")
         return "stopped"
     except Exception as e:   # noqa: BLE001 — said once; a source's next snapshot is tried
+        if not (root / a).is_dir():
+            # THE COLLECTION LEFT THE NAME WHILE ITS RUN WAS UNDER WAY (a
+            # rename, a re-creation's swap, a forget): nothing is written or
+            # remembered by a name nothing holds (`cascade.write_woken`). Its
+            # record moved with its folder at `running`, so the collection is
+            # resumed under the name it has, the same sources
+            _MEMO.pop(str(root / a), None)
+            log(f"[annotations] {a}: is no longer held under that name ({type(e).__name__}: {e}); nothing "
+                f"is kept of this run by the name, and a collection renamed resumes it under its own")
+            return None
         killed = isinstance(e, am.ChildFailed) and e.exitcode < 0
         seen = failed.get(key)
         fdoc = {**doc, "state": "failed", "finished": cascade.now_iso(), "error": f"{type(e).__name__}: {e}"[:1000]}
