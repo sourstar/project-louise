@@ -735,8 +735,14 @@ The suite again, on the stage 2 tree with the walk on: first 16,482
 passed, 69 skipped, 7 failed and 33 teardowns refused by the walk (tree
 0c91ddb); then, with what follows done, **16,682 passed, 69 skipped,
 nothing failed and no teardown refused, in 1 h 14 min** (tree 10b8cc9,
-which is stage 2 before `main` d3c2257 was merged into it; the merged
-tree's own run is SUITE-RESULT-MERGED). The 33 teardowns were in 13 files,
+which is stage 2 before `main` d3c2257 was merged into it). The merged
+tree's own run (54075f8): **16,700 passed, 69 skipped, 1 failed, in
+1 h 31 min** — `tests/test_gpu_governor.py`'s loop test, `int('')` in its
+poll: the test's card is a file in tmp, the holder rewrites it
+(truncate, then write) and the poll read it empty in between. A race in
+the test's own reader, the same on `main`, where it is fixed on a branch
+of its own (`governor-test-reads-whole`, d19cd44, taken here; that file
+ten of ten, three runs). The 33 teardowns were in 13 files,
 and they are of two kinds:
 
 - *Thirty tests in eleven files write files of their own* into a
