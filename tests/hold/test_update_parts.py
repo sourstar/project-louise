@@ -102,6 +102,7 @@ def test_a_scan_tells_the_update_only_when_it_read_the_moved_run_whole(tmp_path)
     c = SimpleNamespace(snapshot="20261101", manifest_path=state / "manifest.sqlite")
     update.note_scan(c, {"seen": 3})
     assert not (state / update_state.FILE).exists(), "no marker: nothing written"
+    (tmp_path / "wikipedia").mkdir(exist_ok=True)     # its maker made its folder: a marker makes none
     update_state.write(tmp_path, "wikipedia", {"step": "run", "moved": True, "run": "20261101"})
     update.note_scan(c, {"seen": 3, "interrupted": True})
     assert update_state.read(tmp_path, "wikipedia").get("scan") is None
@@ -184,6 +185,7 @@ def _run_step_ctx(tmp_path, monkeypatch, scan_stats: dict):
     state = tmp_path / "wikidata" / "state"
     coll = SimpleNamespace(snapshot="20261123", manifest_path=state / "manifest.sqlite")
     if update_state.read(tmp_path, "wikidata") is None:     # the marker carries over between passes
+        (tmp_path / "wikidata").mkdir(exist_ok=True)     # its maker made its folder: a marker makes none
         update_state.write(tmp_path, "wikidata", {"step": "run", "moved": True, "run": "20261123",
                                                   "period": "2026-11"})
     monkeypatch.setattr(collections_mod, "by_name", lambda n: coll)
@@ -221,6 +223,7 @@ def test_a_memory_hold_plans_nothing(tmp_path, monkeypatch):
     """The keeper never plans a pass held for memory (2026-12-10 04:08Z)."""
     monkeypatch.setattr(update, "not_updated", lambda codex: None)
     monkeypatch.setattr(update, "origin_names_run", lambda codex: False)
+    (tmp_path / "wikidata").mkdir(exist_ok=True)     # its maker made its folder: a marker makes none
     update_state.write(tmp_path, "wikidata", {"step": "snapshot", "period": "2026-11",
                                               update.MEMORY_HOLD: {"step": "snapshot", "says": "held"}})
     got = update.next_step(tmp_path, "wikidata", object())

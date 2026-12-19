@@ -334,6 +334,8 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
     answer — for 07 §7.7's four too, whose 2 says to pause first."""
     try:
         return take(state, name, what, exit_code=exit_code)
+    except Gone:
+        raise                                 # no folder: nobody holds it, and no wait brings it back
     except Held as e:
         # a nameless holder is the worker's hand-over as often as not (NAMELESS_S)
         if wait_s <= 0 or (e.holder and e.holder.get("what") != WORKER) or not still():
@@ -347,6 +349,8 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
         if who is None:
             try:
                 return take(state, name, what, exit_code=exit_code)
+            except Gone:
+                raise                         # forgotten while it was waited for
             except Held as e:
                 if e.holder and e.holder.get("what") != WORKER:
                     raise                     # another writer took it meanwhile: refused as `take` is

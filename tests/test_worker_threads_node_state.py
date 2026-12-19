@@ -82,6 +82,53 @@ def test_the_beat_gates_seeding_and_sees_pauses_from_the_node_state(isolated_con
         worker._main_loop_live.clear()
 
 
+def test_the_beat_makes_no_manifest_and_its_connections_follow_the_files(isolated_config, config_dir,
+                                                                        monkeypatch):
+    """2026-12-19. The beat kept a connection per collection NAME and made
+    the manifest of any collection it found without one: an empty manifest
+    where a maker was about to put the carried one, and after a remake under
+    the name the seeder's served state written into the file that left. It
+    opens what is there, never makes it, and follows the file."""
+    import shutil
+    from pathlib import Path
+
+    from app import config
+    from tests.conftest import codex_collection
+    monkeypatch.setattr(worker, "STATS_PUBLISH_INTERVAL_S", 0.05)
+    seen: list[dict] = []
+    monkeypatch.setattr(seeding, "tick",
+                        lambda collections, cons, control_con, state: seen.append(dict(cons)))
+    db.connect().close()                                    # the first collection's manifest is there
+    codex_collection("newone", louise_root=config.DATA_DIR, config_dir=config_dir)
+    newone = next(c for c in collections_mod.load_all() if c.name == "newone")
+    manifest = Path(newone.manifest_path)
+    assert not manifest.exists()
+    node_state.set_worker_state("running")
+    worker._main_loop_live.set()
+    beat = threading.Thread(target=worker._stats_publisher, daemon=True)
+    beat.start()
+    try:
+        assert _wait(lambda: len(seen) >= 3), seen
+        assert not manifest.exists(), "the beat made no manifest"
+        assert all("newone" not in cons for cons in seen) and all(len(cons) >= 1 for cons in seen), \
+            "not seeded yet, and the others' beat went on"
+        db.connect(newone).close()                          # the main loop made it
+        assert _wait(lambda: "newone" in seen[-1]), "opened once it is there"
+        kept = seen[-1]["newone"]
+        n = len(seen)
+        assert _wait(lambda: len(seen) >= n + 2) and seen[-1]["newone"] is kept, "kept while the file is the same"
+        # forgotten and made again under the name
+        shutil.rmtree(manifest.parent)
+        manifest.parent.mkdir()
+        db.connect(newone).close()
+        assert _wait(lambda: seen[-1].get("newone") not in (None, kept)), "a connection to the file that is there"
+        assert not db.stale(seen[-1]["newone"], newone)
+    finally:
+        _halt(beat)
+        worker._paused.clear()
+        worker._main_loop_live.clear()
+
+
 def test_the_beat_logs_the_fair_shares(isolated_config, monkeypatch):
     """`_stats_publisher` passed an unbound `all_collections` to
     `_log_shares`: a NameError every beat, swallowed, so the fair-share

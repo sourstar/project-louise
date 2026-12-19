@@ -128,6 +128,78 @@ def test_a_collection_refused_at_boot_does_not_take_the_node_down(isolated_confi
     assert left == [], f"the loop and every thread it started exit on the stop: {left}"
 
 
+def test_the_start_opens_no_collection_a_maker_holds_and_is_not_stopped_by_a_folder_not_there(
+        isolated_config, config_dir, monkeypatch, capsys):
+    """2026-12-19. The start opened every collection in one statement: one
+    whose folder went between the list and the connection (a connection makes
+    no folder) stopped the node. And it asked nobody who held a collection,
+    as the add path does since 2026-10-13: restarted while a maker had
+    removed a manifest to put the carried one in place, it made an empty one
+    there. Driven through the real loop: `sister` is held by another writer
+    and has no manifest; `ghost`'s folder is not there."""
+    from pathlib import Path
+
+    from app import collections as collections_mod
+    from app.hold import lock as lock_mod
+    from tests.conftest import codex_collection
+    monkeypatch.setattr(config, "WORKER_PIPELINE_THREADS", 0)
+    monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.05)
+    monkeypatch.setattr(worker.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(worker.spaces, "refuse_boot", lambda collections: [])
+    monkeypatch.setattr(worker.spaces, "validate_boot", lambda collections: None)
+    monkeypatch.setattr(worker.spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
+    monkeypatch.setattr(worker, "_discover", lambda con, collection, reason: None)
+    monkeypatch.setattr(worker, "_last_discover", {})
+    for name in ("sister", "ghost"):
+        codex_collection(name, louise_root=config.DATA_DIR, config_dir=config_dir)
+    by_name = {c.name: c for c in collections_mod.load_all()}
+    sister = Path(by_name["sister"].manifest_path)
+    assert not sister.exists()
+    held = lock_mod.take(sister.parent, "sister", "a carry (test)")
+    real_connect = db.connect
+    gone = {"ghost"}
+
+    def connect(collection=None, **k):
+        if collection is not None and collection.name in gone:
+            raise db.FolderGone(f"{collection.name}: its folder is not there (test)")
+        return real_connect(collection, **k)
+    monkeypatch.setattr(db, "connect", connect)
+
+    errors: list[BaseException] = []
+
+    def _run():
+        try:
+            worker.run_forever()
+        except BaseException as e:   # noqa: BLE001 — the assertion is that none escapes
+            errors.append(e)
+
+    before = _app_threads()
+    loop = threading.Thread(target=_run, daemon=True)
+    loop.start()
+    try:
+        assert _wait(worker._main_loop_live.is_set), f"the worker started: {errors}"
+        time.sleep(0.5)                                  # some rounds
+        assert not errors, errors
+        assert not sister.exists(), "nothing made where a maker holds the collection"
+        held.release()
+        held = None
+        assert _wait(sister.exists), "opened by the round once the writer let go"
+        gone.clear()
+        assert _wait(lambda: Path(by_name["ghost"].manifest_path).exists()), "and the one that is there again"
+    finally:
+        if held is not None:
+            held.release()
+        left = _stop_the_worker(loop, before)
+        worker._stop.clear()
+        worker._paused.clear()
+        worker._acquire_only.clear()
+    assert not errors, errors
+    assert left == [], f"the loop and every thread it started exit on the stop: {left}"
+    out = capsys.readouterr().out
+    assert "sister: another writer holds it and it has no manifest yet" in out
+    assert "ghost: not opened at the start" in out
+
+
 def test_a_signal_exits_130_as_07_says(monkeypatch):
     """docs/07 §7.7: "The node stops every collection at its unit and exits
     130 on a signal" — invariant 2 says the same. The worker exited 0."""

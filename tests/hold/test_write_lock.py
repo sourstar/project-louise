@@ -399,3 +399,11 @@ def test_a_lock_never_makes_a_collection_s_folder(tmp_path):
     # the node's own lock is not a collection's: its `state/` is made
     lock_mod.take_worker(tmp_path / "node" / "collections", "the node (worker)").release()
     assert (tmp_path / "node" / "state" / lock_mod.WORKER_LOCK).is_file()
+    # ...and a taker that waits for a paused collection's worker does not wait
+    # for one that is gone: its pause may still be recorded (a forget ends the
+    # pause last), and nobody holds what is not there
+    began = time.monotonic()
+    with pytest.raises(lock_mod.Gone):
+        lock_mod.take_waiting(lock_mod.state_dir(root, "gone"), "gone", "hold collection forget",
+                              wait_s=30.0, still=lambda: True, exit_code=2)
+    assert time.monotonic() - began < 5.0 and sorted(p.name for p in root.iterdir()) == ["held"]

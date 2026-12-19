@@ -118,11 +118,15 @@ def test_the_intake_s_kept_connection_follows_the_manifest_file_and_a_folder_not
     from app import node_state
     from app.share import transport
     root = tmp_path / "collections"
-    (root / "a").mkdir(parents=True)
+    for name in ("a", "c", "notes"):
+        (root / name).mkdir(parents=True)
     a = replace(_collection(root / "a"), codex=object())
+    db.connect(a).close()                                           # the main loop made its manifest
     b = replace(_collection(root / "b"), codex=object())           # held by its file, its folder not made
-    monkeypatch.setattr(collections_mod, "load_all", lambda: [a, b])
-    monkeypatch.setattr(collections_mod, "load_annotations", lambda: [])
+    c = replace(_collection(root / "c"), codex=object())           # its folder made, no manifest yet
+    notes = _collection(root / "notes")                             # an annotations collection, no manifest yet
+    monkeypatch.setattr(collections_mod, "load_all", lambda: [a, b, c])
+    monkeypatch.setattr(collections_mod, "load_annotations", lambda: [notes])
     monkeypatch.setattr(node_state, "connect", lambda: SimpleNamespace())
     monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
     beats: list[tuple[list[str], object]] = []
@@ -143,7 +147,9 @@ def test_the_intake_s_kept_connection_follows_the_manifest_file_and_a_folder_not
             Stop.n += 1
             return Stop.n > 3
     transport.loop(Stop(), log=lambda m: None)
-    assert [names for names, _ in beats] == [["a"], ["a"], ["a"]], "the folder not there ended no beat"
+    assert [names for names, _ in beats] == [["a", "notes"]] * 3, "the folder not there ended no beat"
+    assert db.manifest_id(c) is None, "the intake makes no manifest of a collection the main loop runs"
+    assert db.manifest_id(notes) is not None, "an annotations collection's is made here, as it always was"
     first, second, third = (con for _, con in beats)
     assert first is second, "kept while the file is the same"
     assert third is not second, "a connection to the manifest that left"
@@ -151,3 +157,83 @@ def test_the_intake_s_kept_connection_follows_the_manifest_file_and_a_folder_not
         second.execute("SELECT 1")                                  # closed
     assert not (root / "b").exists()
     assert db.manifest_id(b) is None and db.manifest_id(a) is not None
+
+
+def test_a_connection_knows_the_file_it_opened(tmp_path):
+    """`db.stale`: a connection kept across the cycles of a thread is to the
+    FILE it opened. The same file: not stale. The manifest replaced (a carry,
+    a swap) or made again (a forget and a make under the name), or gone:
+    stale. A connection of unknown origin is never called stale."""
+    import sqlite3
+    folder = tmp_path / "collections" / "toy"
+    folder.mkdir(parents=True)
+    toy = _collection(folder)
+    con = db.connect(toy)
+    try:
+        assert con.manifest_file == db.manifest_id(toy) and not db.stale(con, toy)
+        # replaced under the open connection, as a carry puts its copy in place
+        carried = folder / "state" / "carried.sqlite"
+        sqlite3.connect(carried).close()
+        carried.replace(toy.manifest_path)
+        assert db.stale(con, toy), "another file at the path"
+        Path(toy.manifest_path).unlink()
+        assert db.stale(con, toy), "no file at the path"
+    finally:
+        con.close()
+    plain = sqlite3.connect(":memory:")
+    try:
+        assert not db.stale(plain, toy)
+    finally:
+        plain.close()
+
+
+def test_a_caller_that_makes_no_manifest_is_refused_where_there_is_none(tmp_path):
+    folder = tmp_path / "collections" / "toy"
+    folder.mkdir(parents=True)
+    toy = _collection(folder)
+    with pytest.raises(db.NoManifest):
+        db.connect(toy, make=False)
+    assert not (folder / "state").exists(), "nothing made, not even state/"
+    db.connect(toy).close()
+    db.connect(toy, make=False).close()                             # there now: opened
+
+
+def test_the_connections_a_thread_keeps_follow_the_files(tmp_path):
+    """`db.keep_open`: closed where the collection left the list or its
+    manifest file is another; opened where a manifest is there; NEVER MADE —
+    an empty manifest made by a thread beside the main loop stood where a
+    maker was about to put the carried one (2026-10-13, 2026-12-04). One
+    collection with no folder or no manifest never ends the cycle."""
+    import shutil
+    root = tmp_path / "collections"
+    for name in ("a", "b", "unborn"):
+        (root / name).mkdir(parents=True)
+    a, b, unborn, gone = (_collection(root / n) for n in ("a", "b", "unborn", "gone"))
+    db.connect(a).close()
+    db.connect(b).close()
+    cons: dict = {}
+    assert [c.name for c in db.keep_open(cons, [a, b, unborn, gone])] == ["a", "b"]
+    assert sorted(cons) == ["a", "b"]
+    assert not (root / "unborn" / "state").exists() and not (root / "gone").exists()
+    first_a, first_b = cons["a"], cons["b"]
+    # the same files: the same connections
+    db.keep_open(cons, [a, b, unborn, gone])
+    assert cons["a"] is first_a and cons["b"] is first_b
+    # `a` forgotten and made again under the name; `b` left the list; `unborn` was carried in
+    shutil.rmtree(root / "a")
+    (root / "a").mkdir()
+    db.connect(a).close()
+    db.connect(unborn).close()
+    assert [c.name for c in db.keep_open(cons, [a, unborn, gone])] == ["a", "unborn"]
+    assert sorted(cons) == ["a", "unborn"] and cons["a"] is not first_a
+    for closed in (first_a, first_b):
+        with pytest.raises(Exception):
+            closed.execute("SELECT 1")
+    # its manifest removed by a maker about to put another in place: closed, and none made
+    Path(a.manifest_path).unlink()
+    assert [c.name for c in db.keep_open(cons, [a, unborn])] == ["unborn"]
+    assert "a" not in cons and db.manifest_id(a) is None
+    # ...but for the keys this thread makes as it always did
+    assert [c.name for c in db.keep_open(cons, [a, unborn], makes={"a"})] == ["a", "unborn"]
+    for con in cons.values():
+        con.close()
