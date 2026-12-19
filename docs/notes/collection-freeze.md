@@ -22,11 +22,11 @@ lost):
 
 | what stops | where | why it is an update |
 |---|---|---|
-| **acquisition from the origin**: the fetch stage (06 §6.6) does nothing — no corpus fetch, no remote archive download; a fetch already running ends at its unit (07 §7.7: rsync's `.part` kept, the byte offset committed) | `worker._acquire`, `_acquire_archive`, the fetch's stop | it is how origin updates arrive |
-| **discovery's scan of the origin**: the corpus is not enumerated, so no document is re-opened because its origin file changed on disk and none is added; a scan already running ends at its next batch, its cursor committed that far | `worker._scan_only` | a corpus mounted from elsewhere changes under Louise without a fetch; "it stays as it is" covers that too |
+| **acquisition from the origin**: the fetch stage (06 §6.6) does nothing — no corpus fetch, no remote archive download; a fetch already running ends at its unit (07 §7.7: rsync's `.part` kept, the byte offset committed) | `worker_acquire._acquire`, `_acquire_archive`, the fetch's stop | it is how origin updates arrive |
+| **discovery's scan of the origin**: the corpus is not enumerated, so no document is re-opened because its origin file changed on disk and none is added; a scan already running ends at its next batch, its cursor committed that far | `worker_acquire._scan_only` | a corpus mounted from elsewhere changes under Louise without a fetch; "it stays as it is" covers that too |
 | **intake from peers**: no member of the snapshot is fetched, no newer snapshot is pulled into the copy, no bundle is taken in — by event or by digest | `share/transport.beat`, `share/accept.beat` | a peer's newer snapshot and its members are the collection's next version |
 | **a deposit collection's subscribed sources** (06 §6.7) are not refreshed. *Added 2026-12-18 (architecture's reading, the operator's to overrule):* a source never fetched is fetched once — it is the `source add` a person typed, below | `hold/sources.py` `held` | a refresh is how a subscribed page's update arrives |
-| **the update by cadence** (`hold collection update`, docs/notes/collection-updates.md): no pass starts, and one running ends at its unit. *Added 2026-12-18* | `worker._update_beat` | it is the origin's next version, fetched on the node's own clock |
+| **the update by cadence** (`hold collection update`, docs/notes/collection-updates.md): no pass starts, and one running ends at its unit. *Added 2026-12-18* | `worker_maintain._update_beat` | it is the origin's next version, fetched on the node's own clock |
 
 *Each ends at its unit when the freeze is thrown WHILE it runs (2026-12-18):
 the worker's own fetch has since 2026-11-26; the intake from peers, the

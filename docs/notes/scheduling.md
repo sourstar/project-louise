@@ -117,7 +117,7 @@ Two ownership rules follow from the table and are load-bearing:
 8. **Deferral is not failure.** A busy manifest, an unreachable endpoint,
    a pool that did not answer: the document is untouched and retried; no
    error is written to it.
-   The rule is ONE function, `worker.transient_failure`: the embed
+   The rule is ONE function, `worker_deferrals.transient_failure`: the embed
    stream asks it, and the single-document step (`_run_step`) asks it last,
    after the branches that add their own words. They had come apart
    (2026-12-18: a vector table without its validity columns was deferred by
@@ -514,7 +514,7 @@ take its columns out of selection with SQLite's unary plus (`+col=?`; #257:
 0.30 ms per 500). And deploy one change at a time, with its AFTER profile
 taken at once: that is what caught this one within the hour.
 *Two siblings it left, found 2026-12-19* (checklist item 4, six weeks late):
-`worker._RESIDUAL_SQL` — a local archive's residuals, commented "by primary
+`worker_embed._RESIDUAL_SQL` — a local archive's residuals, commented "by primary
 key … never a walk", 500 uids a statement — and `louise dev reindex`'s two
 statements, 900 uids each, had the same shape and the same plan: the first
 read every document waiting for embedding, the others every document in
@@ -613,7 +613,7 @@ ends ", parsed ahead)" or it does not — and 0 of 21 did; nothing counted
 the word.
 → The look-ahead walks one CLASS of the scope index's order a chain: the
 rows not yet embedded, or the embedded ones (`lookahead.Chain.kind`,
-`worker._fts_class`); a batch across the two starts none, once.
+`worker_fts._fts_class`); a batch across the two starts none, once.
 `tools/sched_measure.sh` counts the batches parsed ahead and the parse
 seconds waited in each kind. The rule: when an optimisation applies to SOME
 rows, write down which, and make its own log line a number someone reads.
@@ -667,7 +667,7 @@ paused, as invariant 12 demands; the gate, which loads its own copy, found no
 room either and ran forty minutes later. Nothing wrong was written. But every
 start of the worker — every deploy — could cost a collection forty minutes,
 through a race the worker made with itself.
-→ `resident.holds_embedding`, `worker._preload_holds`: a collection's own
+→ `resident.holds_embedding`, `worker_publish._preload_holds`: a collection's own
 embedding, its gate and the at-once gate of an untested copy do not start
 while the keeper is still loading after a START — the worker's first ten
 minutes, or the ten after a resume from a mode that preloads nothing —
@@ -716,7 +716,7 @@ stood eighteen minutes (13:30:21Z the release's end, 13:48:40Z "slice scope:
 find. The pass itself took the last fourteen seconds. The scan was the
 pass's only producer by history (new rows come from scans), not by need: the
 pass reads the manifest.
-→ `worker.PASS_ONLY`: a wait with no scan running and none asked for asks
+→ `worker_acquire.PASS_ONLY`: a wait with no scan running and none asked for asks
 for THE PASS ALONE — a scan request that walks nothing, run by the scan
 thread (the pass's writer), followed by the embed selection as after a
 scan. A real scan takes a queued pass's place and is never lost to one; in
@@ -1188,7 +1188,7 @@ a model of what makes the window expensive. Measured live at 498 ms
 (pubmed) with a fixed 200k window, on a query that runs every round of a
 caught-up collection.
 
-**The phase controller (`worker._archive_yields`, A2 + A4).** An archive
+**The phase controller (`worker_embed._archive_yields`, A2 + A4).** An archive
 pass holds its collection's thread for up to 300 s, and while it does,
 nothing reaches `fts_done` — so nothing new becomes embeddable and the
 encoder runs dry. That is the source of A4's burstiness. The rule is one
@@ -1233,7 +1233,7 @@ all of them and nothing changes.
 collections are active" was measured by PRESENCE — collections seen in a
 30 s window — and presence is not work. On the node gutenberg only
 **embeds**, and the embed path chunks in-process on its own thread
-(`worker._load_chunks`), never through the pool; wikipedia was the only
+(`worker_embed._load_chunks`), never through the pool; wikipedia was the only
 collection parsing and indexing and was still sized for half the children,
 so six of twelve cores had nothing to run on them. Admission now counts
 what is **held**: a collection takes every task slot nobody else is
@@ -1536,7 +1536,7 @@ claim is live, which was its behaviour before any of this.
 | a reranked list, one claim from its warm to its last variant | `retrieval._rerank_list` | `tests/test_rerank_claim.py` |
 | producers, 2 submitted + 1 prepared | `worker._embed_producer`, `_embed_parallel(slots=…)` | `tests/test_embed_producers.py`, on the timeline |
 | a long document stopped mid-way is a deferral | `_embed_parallel`'s `EmbedInterrupted` branch | the same |
-| nice | `worker._background_priority` (pipeline, acquisition, archive fetch, discovery) | the same |
+| nice | `worker_acquire._background_priority` (pipeline, acquisition, archive fetch, discovery) | the same |
 | the gates in the log | `[sched] gate <url> — level: admitted, waited, served` | — |
 | corpus's stand-aside in the log (2026-11-07) | `[sched] stood aside for a person's query (since start) — <collection>: N requests, S s[, D deferred]`, from `dispatch.stood_aside` by the worker's beat | `tests/test_dispatch.py` |
 | the clock held while a person waits | `app/engines/gpu_governor.py`, its own TrueNAS app (`deploy/truenas-gpu-governor.yaml`); the System tab's GPU panel | `tests/test_gpu_governor.py` |

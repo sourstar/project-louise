@@ -599,7 +599,7 @@ are the ones that have drifted; prefer to add a test when you touch them.
   when read, a scan's at its scan; dating the live ones by the scan's age
   divided hours of progress by a 1 s span and hid a 3.4 h stall. Where two
   sources are merged, which value came from which travels beside them
-  (`web._document_counts_dated`, `status.rates(live_stages=)`). *Enforced:
+  (`collection_card._document_counts_dated`, `status.rates(live_stages=)`). *Enforced:
   test (tests/test_live_counts.py).*
 - A writer that reads first takes `BEGIN IMMEDIATE`. Under WAL a deferred
   transaction that has read fails its upgrade to write INSTANTLY if anyone

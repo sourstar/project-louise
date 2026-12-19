@@ -501,7 +501,7 @@ pressure lasts.
   candidate has a real time.
 
 **What covers it for us:** Louise unloads an embedder whose collection does
-not embed everything (`worker._release_embedder`, 2026-10-14), so idle
+not embed everything (`worker_publish._release_embedder`, 2026-10-14), so idle
 encoders do not hold the card; the chat model can still lose this race
 whenever the card is over the threshold for other reasons.
 

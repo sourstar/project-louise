@@ -364,7 +364,7 @@ a7cf99c. Each step reverses by a rename:
    - the 15 deleted ones become `rejected`, with the detail "not
      re-fetched: operator decision 2026-09-21". A rejected shard is never
      re-read, and its documents go to the local encoder
-     (`genesis._candidate_shards`, `worker._covered_ranges`).
+     (`genesis._candidate_shards`, `worker_embed._covered_ranges`).
 6. Start. The root is NOT on `quarantine_in_use_before`, so it passes its
    own tests first:
    - roots, chunks and origin were attested by the build's image;

@@ -1426,7 +1426,7 @@ the live deployment:
     MVCC, and 210 concurrent delete+add writes during `optimize()`
     produced zero errors (measured). Writers now always run; `busy`
     survives only to keep two maintenance passes off one table; a commit
-    conflict is a DEFERRAL (`worker.vector_store_contended`, honoured by
+    conflict is a DEFERRAL (`worker_deferrals.vector_store_contended`, honoured by
     `_execute_step` and by the archive pass), never an error on a
     document. The same pass fixed a cursor keyed on `""` that let one
     collection's finished re-index walk suppress every other's.
@@ -1488,7 +1488,7 @@ the live deployment:
     the fixed 200k window measured 498 ms on pubmed EVERY round of a
     caught-up collection). Unit duration is also what bounds B2/B3: a slot
     can only be handed back at a unit boundary.
-    `worker._archive_yields` is the phase controller (A2/A4): an archive
+    `worker_embed._archive_yields` is the phase controller (A2/A4): an archive
     pass holds its thread for up to 300 s and nothing reaches `fts_done`
     while it does, so the encoder runs dry — if the embed queue is below
     `PHASE_EMBED_LOW` and fts has work, fts goes first. It needs no model

@@ -292,7 +292,7 @@ collection, nor the annotations type". `library_page` built its shelves
 from `load_all()`, which leaves annotations collections out because the
 worker never ingests or embeds them — so the web showed nothing of a
 collection the Ask tab attaches claims from. The Library now lists
-`load_annotations()` on cards of their own (`web._annotations_shelf`,
+`load_annotations()` on cards of their own (`collection_card._annotations_shelf`,
 badge `annotations`): the target's local name, the target snapshot the
 claims hold from, the claims count of the current snapshot, the copy
 state, the licence, the share toggle and remove — no stage bar, no

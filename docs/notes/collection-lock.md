@@ -26,7 +26,7 @@ that listing leaves the collection out by that one line:
 | only renamed, exported or removed | §3 |
 
 A reader added tomorrow respects the lock without knowing of it. The
-alternative — a check at each site, as the freeze has (`worker._is_frozen`
+alternative — a check at each site, as the freeze has (`worker_shared._is_frozen`
 at five places, the seeder, the transport) — is a list every new path must
 remember; for a lock that stops *everything* it would drift first.
 

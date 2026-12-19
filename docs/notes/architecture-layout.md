@@ -355,8 +355,8 @@ next copy.
   2026-11-07 (`status.py`, held by `tests/test_one_status.py`), made
   after the card, `node show` and `/api/status` gave three answers to one
   question. The rest of a card is still assembled by the page itself
-  (`web._collection_shelf`, 379 lines with its own SQL, and
-  `web._genesis_state`): the fetch, the archive, the queue, the pictures
+  (`collection_card._collection_shelf`, 379 lines with its own SQL, and
+  `collection_card._genesis_state`): the fetch, the archive, the queue, the pictures
   and descriptions. Nothing but the HTTP app imports that module, so no
   command prints that part from the same code.
 - **One place.** The same move, finished: one function returns the whole
@@ -1829,7 +1829,7 @@ read here too; `.scanstats` needs another build of SQLite.
 
 - *One statement did not cost what its comment said.* The embed
   selection's lookup of the documents inside a local archive's range
-  (`worker._RESIDUAL_SQL`), written "by primary key … never a walk", read
+  (`worker_embed._RESIDUAL_SQL`), written "by primary key … never a walk", read
   every document waiting for embedding for each 500 keys: pitfall 20's
   sibling, left when the pitfall was fixed for the text lookup. `louise dev
   reindex` had the same shape. Fixed from `main` on

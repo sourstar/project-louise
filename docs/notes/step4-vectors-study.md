@@ -763,7 +763,7 @@ Step 4's two import paths are the same path with different producers, and neithe
    **suggestion**: Rename to `fixed` before any real Codex is written (the POC writes the first one), or add an explicit mapping. Either way, validate `chunker.id` against the four registered ids in `codex.validate`.
    **where**: app/format/chunking.py:203 `BOOK = "book"` vs 06 §6.3's chunker id table (`fixed`, `cdc`, `abstract`, `verbatim`)
 
-9. **problem**: The licence gate is at the CALLER, not in the import. `worker._drain_remote_archive` checks `_license_allows` (app/node/worker.py:1246) and `genesis_fetch.py:264` checks the ack before fetching, but `genesis.import_archive`/`import_shard` do not, and `app/cli.py`'s `genesis import` calls them directly with no check. A corpus-resident archive (the upstash/wikipedia `local=True` shape, which fetches nothing) therefore imports ack-free via the CLI. Invariant 9 names this exact failure: "hand-populated folders and peer copies are not a bypass (observed live: a peer-copied shard was indexed and imported ack-free)". `tests/test_license_gate.py:68` tests only the worker path.
+9. **problem**: The licence gate is at the CALLER, not in the import. `worker_acquire._drain_remote_archive` checks `_license_allows` (app/node/worker.py:1246) and `genesis_fetch.py:264` checks the ack before fetching, but `genesis.import_archive`/`import_shard` do not, and `app/cli.py`'s `genesis import` calls them directly with no check. A corpus-resident archive (the upstash/wikipedia `local=True` shape, which fetches nothing) therefore imports ack-free via the CLI. Invariant 9 names this exact failure: "hand-populated folders and peer copies are not a bypass (observed live: a peer-copied shard was indexed and imported ack-free)". `tests/test_license_gate.py:68` tests only the worker path.
    **suggestion**: Move `licensing.require_ack(collection, use="archive import")` into the import function itself, and add a test that the CLI/`hold vectors import --archive` path refuses without an ack.
    **where**: app/cli.py:427 and app/bundles/genesis.py:832 vs CLAUDE.md invariant 9
 
@@ -843,7 +843,7 @@ Step 4's two import paths are the same path with different producers, and neithe
    **where**: app/hold/records.py:30 `content_hash`, :68 `chunks_root`, :85 `chunk_id`, :91 `order_key`; app/pack/records.py:268 `read_record`, :216 `iter_records`, :171 `read_index`
 
 13. **does**: Cross-process serialization of the Lance delete+add pair, and the index maintainer's stand-down signal that vector writers must honour as a deferral.
-   **reusable**: Both. `worker._vector_writes_allowed` is the existing check; an import that ignores it races a compaction (genesis.py:1170 catches `vector_store_contended` and converts it to a deferral — keep that).
+   **reusable**: Both. `worker_acquire._vector_writes_allowed` is the existing check; an import that ignores it races a compaction (genesis.py:1170 catches `vector_store_contended` and converts it to a deferral — keep that).
    **where**: app/bundles/writer_lock.py `vector_write_lock`, app/store/vector_index.py:47 `busy` / :52 `maintenance`
 
 14. **does**: uid→shard resolution and the member-name/path vocabulary.

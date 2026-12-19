@@ -113,7 +113,7 @@ No code change; the measurement the next row is compared against.
 **Scenario.** Node running everything. wikipedia: the only collection with
 parse work (rdf + fts on its one pipeline thread). gutenberg: embedding
 only, its pipeline thread logging "rdf/fts caught up"; its chunking is
-in-process (`worker._load_chunks`) and never enters the pool. pubmed:
+in-process (`worker_embed._load_chunks`) and never enters the pool. pubmed:
 caught up, idle. The model pool serving bge-m3 and qwen3-embedding-4b; a 7 GiB
 stranger had been on the card earlier in the day. `PARSE_PROCESSES=11`.
 
@@ -418,7 +418,7 @@ gutenberg's rdf scan had work, too little to read a difference from).
 
 ### 2026-10-19 — the embed stage leaves another peer's parts to it (04 §4.5) — PREPARED, not deployed
 
-`app/share/leading.py`; `worker._backfill_rows`; `contribute.leaders` (the
+`app/share/leading.py`; `worker_embed._backfill_rows`; `contribute.leaders` (the
 cascade, read-only, shared with `shards_i_lead`). Under `embed = "all"` a
 shared collection's open parts whose rendezvous leader is ANOTHER live peer
 are not embed candidates here; the new walk then goes by the cursor so the
@@ -454,7 +454,7 @@ chunks embedded per peer per day against its share, and the duplicate rate.
 
 ### 2026-10-19 — the embedder sweep honours an encoder lease (pitfall 17) — PREPARED, not deployed
 
-`worker._sweep_unheld_embedders`; `node_state.encoder_leases`;
+`worker_publish._sweep_unheld_embedders`; `node_state.encoder_leases`;
 `louise._leasing` on `share contribute` and `hold vectors build`. Found and
 measured by the Perugia session, read-only, during the a894a3f contribute
 pass; review: the architecture session.
@@ -544,7 +544,7 @@ contribute-gutenberg.log over one night's pass (expect 0, against 12).
 
 ### 2026-10-19 — the publisher: contribute's pass as a worker stage under its lock (07 §7.8 "all p2p") — PREPARED, not deployed
 
-`worker._publisher` / `_publisher_beat` / `_publish_pass`;
+`worker_publish._publisher` / `_publisher_beat` / `_publish_pass`;
 `contribute.once(build=False)`; knobs `PUBLISH_BEAT_S` 300, `PUBLISH_BUDGET_S`
 600. Operator's go, 2026-10-19 night ("tell me when I can run everything on
 Perugia"). Review: the architecture session; the Perugia session measures.
@@ -1637,7 +1637,7 @@ to 2.45 s (mean ~1.3 s).
 
 **The change.** Between the index's passes, the maintainer asks each table
 for its small fragments every VECTOR_INDEX_LIGHT_CHECK_S (60 s;
-`worker._light_compact` → `vector_index.light`). It light-compacts at 256 or
+`worker_maintain._light_compact` → `vector_index.light`). It light-compacts at 256 or
 more, unless a build, refresh or rewrite holds the table. The check reads
 `tbl.stats()`' fragment statistics alone, with no row count and no index
 statistics. The pass itself is unchanged and still runs the light pass first.
@@ -3526,7 +3526,7 @@ free). "embedding PAUSED"; "10:20:41Z embedding enabled: run sha256:38c8791b…
 is validated for this space — gated again". FORTY MINUTES of gutenberg's
 embedding, and both of the run's statements set aside, for one start.
 
-**THE CHANGE.** `resident.holds_embedding` / `worker._preload_holds`: within
+**THE CHANGE.** `resident.holds_embedding` / `worker_publish._preload_holds`: within
 ten minutes of the worker's start (or of a resume from a mode that preloads
 nothing), a collection's embedding, its gate and the at-once gate of an
 untested copy wait while the keeper has not made its first beat (at most two
@@ -4122,7 +4122,7 @@ the kill):
   by hand.
 
 **THE CAUSE**, from these numbers and the code:
-1. **D1, a memory kill relaunched.** `worker._update_beat` logs "update
+1. **D1, a memory kill relaunched.** `worker_maintain._update_beat` logs "update
    exit -9" and records nothing. That breaks the OOM rule, which
    `supervise-pass.sh` keeps since 594b897; the hand pause is the only
    hold.
@@ -4388,7 +4388,7 @@ existed (check, seed or none, age); the SHARD's filesystem.
 ## 2026-12-18 — the update by cadence reads the collection's own switches (update-heeds-freeze)
 
 **What changed.** No stage, batch, pool or order. Which collections the
-update keeper (`worker._update_beat`) takes, and when it ends a pass:
+update keeper (`worker_maintain._update_beat`) takes, and when it ends a pass:
 - a FROZEN collection gets no pass (07 §7.3: "only its updates stop"); said
   once a freeze; a pause of the keeper's left on it is given back;
 - while a pass runs, the child's stop (polled every 1 s) also asks whether
@@ -4659,7 +4659,7 @@ the retirement's bound` only for an index build or a publish longer than
 ## 2026-12-19 — a list of keys keeps its key: the archive residuals and `dev reindex` (key-lists-keep-their-key)
 
 **What changed.** No stage, batch, pool or order; three statements return
-the rows they returned. `worker._RESIDUAL_SQL` (the documents inside a LOCAL
+the rows they returned. `worker_embed._RESIDUAL_SQL` (the documents inside a LOCAL
 archive's range that its reads could not cover, asked 500 uids a statement by
 the embed selection of a collection that has such residuals) and `louise dev
 reindex`'s count and update (900 uids each) take the scope's columns out of

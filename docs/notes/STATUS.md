@@ -249,7 +249,7 @@ measured (published figures disagree).
 - **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
   measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
   Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
-  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  (`worker_maintain._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
   frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
   by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
   or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
@@ -787,7 +787,7 @@ measured (published figures disagree).
   2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
 - **THE SAME MISS, A THIRD SITE: THE CHUNKERS' TOKENIZER.** After the release, the main process stood at 13.0
   GB at 07:48Z. Its steps (München) show +4.3 GB in 6 s at 07:27:29–35Z, with Python objects flat and Arrow at 0.
-  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker._load_chunks` → wikidata `chunker.tokenizer_for`)
+  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker_embed._load_chunks` → wikidata `chunker.tokenizer_for`)
   each missed the cold registry, then hashed and built the same 17 MB tokenizer.json. All but one copy was
   thrown away, and glibc still held 3.76 GB of it, free, at 07:32:49Z. Measured with the image's own files:
   jina v3's (wikidata) is +281 MiB for one load, but +1,219 MiB and 19 s for sixteen at once; Nemotron's
@@ -1524,7 +1524,7 @@ measured (published figures disagree).
   `acquire_enabled = false` was read where a fetch starts and nowhere else: EUR-Lex5.next's background
   fetch went on asking Cellar 4 min 45 s after the worker logged "config changed", 164 more files, until
   `node pause` aborted it — with a newer bulk dump unused (the bulk-first rule). The worker now publishes
-  the switch to the fetch in flight (`worker._acquire_off_event`, set by `_apply_acquire_switch` when the
+  the switch to the fetch in flight (`worker_shared._acquire_off_event`, set by `_apply_acquire_switch` when the
   file turns it off): the corpus fetch and the archive fetch end at their next unit, as a pause and a
   freeze end them; turned on again while the stopped fetch unwinds, it is asked again by the pause's own
   re-arm, not six hours later. And the key, documented and settable since 11-25, was still called "not a
@@ -2202,7 +2202,7 @@ measured (published figures disagree).
   a node stage now; and a search replaced by a second press took 9 s to stop (its next checkpoint, inside
   the rerank) — what the Abort button will also wait for.
 
-- **The slice-scope pass runs ALONE where the stages wait for it (`worker.PASS_ONLY`; scheduling.md pitfall
+- **The slice-scope pass runs ALONE where the stages wait for it (`worker_acquire.PASS_ONLY`; scheduling.md pitfall
   27; the Legal session's finding).** EUR-Lex5.next's release reset the pass to row 0 of 1,025,283 and the
   stages' wait asked — as the morning's fix had built it — for a scan: 627,868 released rows stood eighteen
   minutes behind a corpus walk with nothing to find, for a pass of fourteen seconds. The wait now asks for
@@ -2270,7 +2270,7 @@ measured (published figures disagree).
   and at the load it fails the load instead of serving unchecked. Measured on a CPU build, 12 of 12; the
   card row is München's at the swap. `792f050e318e` is built and will not be swapped.
 - **A collection's embedding waits for the keeper's preload after a start (`resident.holds_embedding`,
-  `worker._preload_holds`; scheduling.md pitfall 25).** The cause of the morning's forty minutes (the entry on
+  `worker_publish._preload_holds`; scheduling.md pitfall 25).** The cause of the morning's forty minutes (the entry on
   the canary count, below): the worker's embed producer started three seconds after the worker and the keeper
   began loading thirteen models five seconds later; a context created beside those loads, on a card with
   1.5 GiB free, failed its canary, and the gate could not load its own copy until the card had room. Now a
@@ -3633,7 +3633,7 @@ measured (published figures disagree).
   session, 11-11). The worker held its soft limit of 1024 open files (hard 524288) twice, at 12:51:26Z (29 lines) and
   12:57:51Z (13), and normattiva:5853072486171192420 was written "embed: RuntimeError: lance error: … Too many open
   files (os error 24)", which took it out of every selection. Two defects, both fixed:
-  - **Exhaustion is the node's, never the document's** (CLAUDE.md "Deferral is not failure"): `worker.resources_exhausted`
+  - **Exhaustion is the node's, never the document's** (CLAUDE.md "Deferral is not failure"): `worker_deferrals.resources_exhausted`
     (EMFILE, ENFILE, ENOSPC, EDQUOT, or Lance's "os error 24/23/28/122", down the cause chain) is a transient failure
     in both embed paths and every stage. The deferral is logged at most once a minute WITH A CENSUS of what holds the
     files, by kind (`app/format/fdlimit.py census`: lance, sqlite, -wal, -shm, text-index, socket, pipe), so the next time names
@@ -3808,7 +3808,7 @@ measured (published figures disagree).
   dates a keep on its own clock and cannot see the way from the engine's answer to the client and back; on the node
   that way outlasted a keep of 20 ms one time in three (8 creations in 13 back-to-back requests, 67 in 200), every
   interval judged clean. Now the worker's beat reads the VeGa wrapper's count of each model's run every 30 s
-  (`worker._read_engine_counts`, `run_check.engine_counts`, one bounded read) and `Keeps.observe` sets the contexts the
+  (`worker_publish._read_engine_counts`, `run_check.engine_counts`, one bounded read) and `Keeps.observe` sets the contexts the
   engine CREATED against those RAGE expected (a stream's first, an expiry it judged, the gate's own): more, by 2 and by
   a tenth of the requests sent, and no keep of that model goes under twice the smallest keep that was sending — a floor
   of the model's path, which does not decay. The same reading replaces the assumed creation time (100 ms) by the
@@ -4164,7 +4164,7 @@ measured (published figures disagree).
   not refused, not paused), and the `[speech]` models: each minute, a model
   of the set not loaded is loaded through its caller's own bounded warm,
   one at a time. A switch to `off` drops a collection's encoders from the
-  set at once (`worker._release_embedder`), unloading nothing. Paused or
+  set at once (`worker_publish._release_embedder`), unloading nothing. Paused or
   seed-only (node or profile) preloads nothing; acquire-only and the quiet
   windows preload (a profile never limits a query).
 - **Preloaded, not pinned: the reclaimer evicts the least-recently-used
@@ -4954,7 +4954,7 @@ start (36 turns, 1 unit, 1,067 s = one unit in 36 turns; the line now says
 "since start"). The one unit is the facets/edges/content-hash pass of
 `_maintain_ask_indexes` for pubmed's unchanged snapshot 2026-08 — three
 streamed passes over 40M rows, 16.5 min — run after EVERY WORKER START, because
-the "indexed for snapshot X" marker was `worker._ask_indexed`, an in-memory
+the "indexed for snapshot X" marker was `worker_maintain._ask_indexed`, an in-memory
 dict; today's three deploys cost three passes (09:30, 10:20 and the night's).
 And `_fill_content_hashes` loaded every record hash of the snapshot (40M) into
 memory before checking whether any row lacked one. Fix: a durable marker
@@ -6463,7 +6463,7 @@ embedding is complete (legal-collection-template.md §9).
 **DENSE SEARCH WITHHELD — the vector table without its columns (2026-10-13,
 afternoon UTC).** The node logged `normattiva [dense] dense search withheld:
 the vector table carries no validity columns`. Root cause: the batched embed
-path (`worker._embed_parallel`, every encoder's since the producers) called
+path (`worker_embed._embed_parallel`, every encoder's since the producers) called
 `upsert_book` without `columns=` while `stage_embed` passed them; the first
 write created `chunks` without the three columns and `_conform` stripped
 every later row to fit the table, silently: 40,112 rows (table created 13:09
@@ -9737,7 +9737,7 @@ Content-Length rather than fetched again (af66b87).
 
 **The Library's new collection is `hold collection create --recipe`**
 (07 §7.6): `POST /api/hold/collection/create` runs the same function as
-the command (`louise.create_from`) and writes the Codex and 07 §7.8's
+the command (`node_create.create_from`) and writes the Codex and 07 §7.8's
 file; the page's form is plugin, space-from and recipe, and shows the
 command line. The old form wrote a file naming no Codex; its routes stay
 one release as deprecated aliases. Help's "Adding a collection" follows.
@@ -10246,7 +10246,7 @@ want an hour with `optimize_indices` instrumented before anything is
 concluded.
 
 A THIRD DEFECT, fixed the same morning: `maintenance()` never actually
-stood writers down — `worker._vector_writes_allowed` returned True for
+stood writers down — `worker_acquire._vector_writes_allowed` returned True for
 every kind of maintenance (amendment 52, deliberately, because a
 41-minute refresh reached every few minutes left a collection idle most of
 its life). So the compaction's exclusivity, which is the whole reason the
@@ -12011,7 +12011,7 @@ gutenberg pack plan needs those vectors before the hand-over.
    members the PROFILE selects, in fetch order (a combined profile's
    order; "all" smallest first). Growing the profile adds members with
    no TOML edit; the grow dialog offers exactly the slices the publisher
-   offers (`web._offered_by_torrent_collection`), and "growth options
+   offers (`collection_card._offered_by_torrent_collection`), and "growth options
    are consequential" — the origin's static list is not shown for a
    peer-sourced collection. The Network page's seeding table groups
    torrents per collection (expand ▸ to see the single torrents) with a
@@ -12584,7 +12584,7 @@ on a fresh clone (fixture mtimes are pinned to the golden's values).
   is FLAKY (seen 2026-09-09).** Failed once in a full-suite run, then passed
   alone, passed with its own file, and passed in two further full-suite runs
   — including with `-p no:randomly`, so it is not an ordering effect between
-  files. It drives `worker._embed_parallel`, a thread pool, and asserts both
+  files. It drives `worker_embed._embed_parallel`, a thread pool, and asserts both
   a retry count and that all seven healthy documents finished; under a loaded
   container either could plausibly lose a race. Not diagnosed, and NOT caused
   by anything on this branch (it also passes with the branch's changes
@@ -12729,7 +12729,7 @@ to reintroduce.
   The parse pool's admission divided the children by PRESENCE —
   collections seen in a 30 s window — so wikipedia, the only one parsing,
   got `11 // 3 = 3` children and a 6-task window out of 22. gutenberg only
-  embeds (its chunking is in-process, `worker._load_chunks`) and pubmed
+  embeds (its chunking is in-process, `worker_embed._load_chunks`) and pubmed
   was caught up; both registered anyway, through `genesis.drain_held`.
   Measured: 11 children alive, **1 running**, 10 in `futex_do_wait`, the
   worker tree at 77 % of 1200 %, and `pipeline-wikipedia` parked in
