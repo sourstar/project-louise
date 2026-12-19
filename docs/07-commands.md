@@ -1780,14 +1780,17 @@ app/hold/       codex.py  collection.py  records.py  records_fetch.py  snapshot.
                 (`hold issues`: app/store/issues.py, which the build and the node's metadata stage write through too)
 app/share/      seeder.py (serve)  fetch.py  contribute.py  attest.py  peers.py  offer.py  deprecate.py  withdraw.py
 app/ask/        api.py (search, the routes)  filters.py  facets.py  lookup.py  traverse.py  chat.py  mcp.py
-node            app/node/worker.py (the rounds)  app/surfaces/api.py + app/surfaces/web.py (HTTP, the pages)  app/store/node_state.py (the mode)  app/node/jobs.py
+node            app/node/worker.py (the rounds) + app/node/worker_*.py (the stages, the fetch and archive threads, the maintainers, the publishers)
+                app/surfaces/api.py + app/surfaces/web.py (HTTP, the pages)  app/store/node_state.py (the mode)  app/node/jobs.py
 app/plugins/    base.py  <source>/
 ```
 
 These are the modules the command tree names, one per noun, and the
 listing is that surface rather than a directory listing (*amended
-2026-10-25* to the layout the migration left: `node` is not a package,
-and a noun may span two modules — `vectors.py` and `vectors_build.py`): a
+2026-10-25* to the layout the migration left: a noun may span two modules —
+`vectors.py` and `vectors_build.py`; *amended 2026-12-19*: `node` is a
+package since the modules went to their layers, below, and the worker's one
+module is its loop and ten parts): a
 module that backs no command sits beside them (`hold/shard.py`, the
 member names and roots of 09 §9.16, which `records`, `snapshot`, `check`,
 `serve` and `fetch` all read) and is free to exist, but it never becomes
@@ -1814,8 +1817,13 @@ it. A package's row covers what is inside it; a module inside may have a
 row of its own: `hold` is custody, `hold/codex.py` is format, and
 `hold/embedder.py` is an engine — RAGE's model work, which rage.md §4
 moves into `app/rage` when its code is next changed. A layer is a row in
-the table before it is a directory: the modules directly under `app/`
-move into their packages as the last stage of that note.
+the table before it is a directory, and since 2026-12-19 it is a directory
+too: every module that was directly under `app/` is in its layer's package
+(`app/store/db.py`, `app/node/worker.py`), moved by script as the last
+stage of that note. THE NAME A MODULE HAD STILL GIVES IT (`app/_moved.py`,
+read by `app/__init__.py`): `python -m app.louise`, `app.api:app` and
+`from app import db` are what the node's containers, its scheduled lines
+and the runbooks say, and no command changes.
 
 The check is import-linter's `layers` contract, generated from the table
 (`python -m tools.layout`, `tests/test_layout.py`). A new module with no

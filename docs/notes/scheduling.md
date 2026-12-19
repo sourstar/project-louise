@@ -39,7 +39,7 @@ the part that prevents the seventh.
 | **parse pool** (`app/engines/parallel.py`, spawned children at `nice 10`) | fetch/parse/chunk per document, metadata, SHARD record lines, `prepare` prefetches | write ANYTHING — every writer stays in the worker |
 | **encoders** (separate containers) | embeddings | — |
 
-**The table above is the runners that own pipeline work. The worker starts 36 kinds of thread in all** (*added 2026-12-18*; until then this section listed thirteen runners and `app/node/worker.py` started thirty-six). The list is data, `app/stages.toml` — every thread `app/node/worker.py` starts, what it runs, whether it lives with the node, with a collection or with one piece of work — and `tests/test_stage_rules.py` holds it to the code and this section to it: a thread started with no row fails, a runner not named here fails, a loop that neither waits on the stop nor asks for it fails. The others, each one thread for the node:
+**The table above is the runners that own pipeline work. The worker starts 36 kinds of thread in all** (*added 2026-12-18*; until then this section listed thirteen runners and `app/node/worker.py` started thirty-six). The list is data, `app/stages.toml` — every thread the worker starts (in `app/node/worker.py` or in one of the parts it was divided into on 2026-12-19, `app/node/worker_*.py`; the table's `runs` says which), what it runs, whether it lives with the node, with a collection or with one piece of work — and `tests/test_stage_rules.py` holds it to the code and this section to it: a thread started with no row fails, a runner not named here fails, a loop that neither waits on the stop nor asks for it fails. The others, each one thread for the node:
 
 | thread | runs | owns |
 |---|---|---|
@@ -863,17 +863,21 @@ metadata too.
 
 | concern | file |
 |---|---|
-| the round, stage selection, batching, pipeline threads, prefetch, embed producers | `app/node/worker.py` |
+| the round, the pipeline threads, the embed producers, the rotation, the collections' sync, the stop | `app/node/worker.py` |
+| each stage — its selection, its batching, its write: rdf, the text index, the embedding and its stream | `app/node/worker_rdf.py`, `app/node/worker_fts.py`, `app/node/worker_embed.py` |
+| what the runners share (the stop, the mode's events, the freeze, the licence gate, the prefetch, the pins) and what is a deferral (the classifiers, the endpoint's pause) | `app/node/worker_shared.py`, `app/node/worker_deferrals.py` |
+| the fetch and archive threads, their switches and retries, a discovery; the scan thread and the scans owed | `app/node/worker_acquire.py`, `app/node/worker_scan.py` |
+| the index maintainer and the two keepers; the models a mode of use keeps loaded; the publisher, the statistics, the settle | `app/node/worker_maintain.py`, `app/node/worker_models.py`, `app/node/worker_publish.py` |
 | model requests by priority: levels, gates, the interactive claim (§12) | `app/rage/dispatch.py` |
 | the parse pool | `app/engines/parallel.py` |
-| the next fts batches parsed while this one is written, and as rdf commits their rows (a chain of look-aheads) | `app/node/lookahead.py` (`Chain`), `app/node/worker.py` (`_fts_start_ahead`, `_fts_take_ahead`, `_fts_after_rdf`) |
+| the next fts batches parsed while this one is written, and as rdf commits their rows (a chain of look-aheads) | `app/node/lookahead.py` (`Chain`), `app/node/worker_fts.py` (`_fts_start_ahead`, `_fts_take_ahead`, `_fts_after_rdf`) |
 | archive passes, the same-function proof, coverage | `app/bundles/genesis.py`, `genesis_fetch.py` |
 | vector + `book_id` indexes, maintenance | `app/store/vector_index.py` |
-| the embedder sweep and the encoder leases that hold it off | `app/node/worker.py` (`_sweep_unheld_embedders`), `app/store/node_state.py` (`encoder_leases`), `app/engines/encoder_use.py` |
-| the publisher: finished led parts bundled and announced under "all p2p" | `app/node/worker.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
+| the embedder sweep and the encoder leases that hold it off | `app/node/worker_publish.py` (`_sweep_unheld_embedders`), `app/store/node_state.py` (`encoder_leases`), `app/engines/encoder_use.py` |
+| the publisher: finished led parts bundled and announced under "all p2p" | `app/node/worker_publish.py` (`_publisher`, `_publisher_beat`, `_publish_pass`), `app/share/contribute.py` (`once(build=False)`) |
 | the shelf mover: offline folders to the archive root and back, in the background | `app/hold/shelf_mover.py` (`beat`, `converge`, `_out`, `_in`), `app/hold/shelf.py` (`move`, `abort`, `prune`), `app/node/worker.py` (the thread) |
 | every thread the worker starts and the units of work of a collection's two threads, as data; each rule of §3 run over every row | `app/stages.toml`, `tools/stages.py` (`python -m tools.stages [--starts] [--waits]`), `tests/test_stage_rules.py`, `tests/test_deferral_matrix.py` |
-| a stage that commits nothing for thirty minutes, said: rdf and fts through `_execute_step`, the embed stream through `_execute_stream` | `app/node/stage_progress.py`, `app/node/worker.py` |
+| a stage that commits nothing for thirty minutes, said: rdf and fts through `_execute_step`, the embed stream through `_execute_stream` | `app/node/stage_progress.py`, `app/node/worker.py` (`_execute_step`), `app/node/worker_embed.py` (`_execute_stream`) |
 | the knobs | `app/store/config.py` (`WORKER_*`, `FTS_BATCH_*`, `RDF_BATCH_DOCS`, `GENESIS_*`, `PARSE_*`, `VECTOR_INDEX_*`) |
 | the history and the incidents | `docs/notes/architecture-v2.md` §17 amendments 37, 38, 42, 45, 47–51; `docs/notes/STATUS.md` |
 
