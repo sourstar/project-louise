@@ -169,6 +169,32 @@ def state_for(collection, spec=None) -> str:
     return ACKNOWLEDGED if acked.replace("sha256:", "") == current else by_peer
 
 
+def state_on_disk(root, name: str, codex) -> str:
+    """`state_for` for a collection a reader route resolved ON DISK
+    (`collections.resolve_seen`, `listed_seen`: the graph walk, facets,
+    figures), where the loader may hold no collection of that name — an
+    annotations collection, or one whose file it refuses. The Codex's class
+    and pinned terms and the acknowledgement its own state records
+    (`collections._codex_ack`, the very line a loaded collection carries),
+    judged by `state_for` itself: one resolution, never a copy of it. What
+    cannot be read is MISSING — a gate that fails withholds.
+
+    Until 2026-12-18 only the figure route asked, and only of a collection
+    the loader held (`by_name`): facets and the graph walk gave the fields,
+    values, counts and edges of a collection whose terms nobody had
+    acknowledged, and a peer copy the loader refused gave its plates."""
+    from types import SimpleNamespace
+    from . import collections as collections_mod
+    try:
+        home = Path(root) / name
+        ack = collections_mod._codex_ack(codex, home / "state")
+        return state_for(SimpleNamespace(name=name, codex=codex, license_ack=ack,
+                                         plugin=getattr(codex, "plugin", None),
+                                         manifest_path=home / "state" / "manifest.sqlite"))
+    except Exception:   # noqa: BLE001 — what cannot be judged is not used
+        return MISSING
+
+
 def make_ack(collection) -> str:
     """timestamp + sha256 of the collection's terms text."""
     path = terms_path_for(collection)
