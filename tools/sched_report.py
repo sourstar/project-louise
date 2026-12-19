@@ -51,7 +51,8 @@ def _unknown(given) -> list[str]:
     return out
 
 
-def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None) -> bool:
+def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None,
+           allowed: tuple[str, ...] = ()) -> bool:
     """Plan + time one query. `sized_rows`: the query walks a rowid window
     that the WORKER sizes to a time target in its own process
     (app/sizing.py `note_window`), invisible from here. Its row is timed at
@@ -68,7 +69,9 @@ def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None) 
         timing = f"{ms:9.1f} ms"
     except Exception as e:      # noqa: BLE001
         ms, timing = -1.0, f"FAILED {type(e).__name__}"
-    bad = [b for b in BAD_PLAN if b in plan]
+    # `allowed`: the plan words the query's row of app/manifest_queries.toml
+    # admits, each with its reason there
+    bad = [b for b in BAD_PLAN if b in plan and b not in allowed]
     sized = None
     if sized_rows and ms > 0:
         settles = int(sized_rows * SLOW_MS / ms)
@@ -83,6 +86,26 @@ def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None) 
     if bad:
         print(f"       ^ {', '.join(bad)}")
     return not bad
+
+
+def _table_rows(timed) -> list[tuple[str, str, tuple, tuple[str, ...]]]:
+    """THE TABLE'S ROWS (app/manifest_queries.toml): every statement a round
+    runs that the hand-kept list does not time, at the table's own
+    parameters and the node's versions — a 2,000-row window from the first
+    rowid, keys no manifest need hold. The list above was kept by hand and
+    lacked most of what a round runs (2026-12-19: the residuals lookup that
+    walked every document waiting for embedding was not on it). ONLY WHAT
+    READS: a statement that writes is never run from here — its plan is the
+    plan of the lookup beside it."""
+    from tools import sql_cost
+    have = {" ".join(sql.split()) for _, sql, _ in timed}
+    node = {"$fts_v": config.FTS_VERSION, "$entity_v": config.ENTITY_VERSION, "$embed_v": config.EMBED_VERSION}
+    out = []
+    for q in sql_cost.load():
+        sql = sql_cost.text_of(q)
+        if q.runs == "round" and sql.lstrip().upper().startswith("SELECT") and " ".join(sql.split()) not in have:
+            out.append((f"{q.sql} (table)", sql, sql_cost.bound(q, node), q.plan))
+    return out
 
 
 def queries(names) -> bool:
@@ -157,6 +180,8 @@ def queries(names) -> bool:
         for label, sql, params in checks:
             sized = reindex_rows if label.startswith("fts reindex ") else None
             ok = _check(con, label, sql, params, sized_rows=sized) and ok
+        for label, sql, params, allowed in _table_rows(checks):
+            ok = _check(con, label, sql, params, allowed=allowed) and ok
         con.close()
     return ok
 

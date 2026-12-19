@@ -1784,6 +1784,92 @@ word like every branch since 2026-12-18:
 - The table is the worker's threads. The web process and a command are
   readers or verbs, and a verb's own exclusion is stage 4's.
 
+### Stage 6b — the manifest's named queries (§5.7), on `layout`
+
+§5.7 asked for every selection and count over the manifest in one place,
+plan-checked and timed in one test. What is built is the table and the
+test, over the statements WHERE THEY ARE; no statement moved and none
+changed here.
+
+**1. The table**, `app/manifest_queries.toml`: one row for every
+module-level name in app/ bound to SQL on `documents` — 61 statements in 21
+modules. A row says what `runs` it (a round of the worker, a pass somebody
+starts, a page, or nothing) and what its `cost` follows:
+
+| Runs it | the work | its window | the documents in error | the corpus |
+|---|---|---|---|---|
+| a round | 8 | 8 | **11** | 0 |
+| a pass | 13 | 5 | 2 | 5 |
+| a page | 6 | — | 0 | **1** |
+| nothing (kept as the record) | — | — | — | 2 |
+
+**2. The test is a cost test that cannot flake on load**
+(`tests/test_manifest_queries.py`, 132 tests; `tools/sql_cost.py`). Timing
+needs a real manifest and a quiet machine. Counting does not: SQLite's
+progress handler counts the instructions a statement ran, the same number
+whatever else the machine does. Each statement is run, filled as the code
+fills it, on eight manifests with the real schema that differ in ONE thing
+— four times the documents done, four times the documents in error, a
+backlog waiting for embedding — each with nothing waiting and with three
+documents waiting behind everything else. A count that more than doubles
+names what the cost follows; the test fails on a row whose count says
+otherwise, in either direction, so the table stays the record of what is
+true. Beside it, per row: no TEMP B-TREE, no LIST SUBQUERY and no walk of
+the documents unless the row allows the word and says why; a list of keys
+is planned at the size the code sends (never under 50: pitfall 20 of
+scheduling.md); a round's statement never follows the corpus or the
+backlog; what the table says nothing runs is named by no code.
+
+The standard alternatives, written in the tool: `sqlite3_stmt_status` is
+the exact counter and names a full scan outright (apsw, a dependency, for
+one number); `EXPLAIN QUERY PLAN` is what the 37 older tests read and is
+read here too; `.scanstats` needs another build of SQLite.
+
+**3. What the first run found.**
+
+- *One statement did not cost what its comment said.* The embed
+  selection's lookup of the documents inside a local archive's range
+  (`worker._RESIDUAL_SQL`), written "by primary key … never a walk", read
+  every document waiting for embedding for each 500 keys: pitfall 20's
+  sibling, left when the pitfall was fixed for the text lookup. `louise dev
+  reindex` had the same shape. Fixed from `main` on
+  `key-lists-keep-their-key` (a unary plus on the scope's columns; here, on
+  a million waiting documents, 171.8 ms → 2.2 ms per 500 keys) and merged
+  here; waiting for the operator's word like the others. Not measured on
+  the node: whether any collection holds such residuals now.
+- *Eleven of a round's statements follow the documents in error.* The
+  scope index has no column for `error` or `retries`, so the documents in
+  error or out of retries at a stage are walked — about ten instructions
+  each — before fresh work is reached, every round. Pinned as a debt that
+  only goes down. Whether it costs anything today is the node's to say (the
+  harness below times them); ending it is an index, which is a schema
+  change, or a cursor, which is what runs when: neither is made here.
+- *One page follows the corpus*: the stats page's languages
+  (`api._LANGS_SQL`), a grouped count of every document in scope. Pinned.
+- *The node's harness kept its list by hand*, and the list lacked most of
+  what a round runs — the residuals lookup among them. `python -m
+  tools.sched_report --queries` now adds every `round` row of the table it
+  does not already time (24 read; a statement that writes is never run
+  from a report), at the node's versions, admitting the plan words a row
+  allows.
+
+**4. What is not closed, said.**
+
+- 211 statements on `documents` are written inside functions, in 61
+  modules (`hold.carry` 30, `discovery` 20, `worker` 17): no row, no cost
+  test. Pinned; each is named and given a row as it is touched.
+- §5.7's own test — the modules outside the store that run SQL on
+  `documents` — is pinned at 61 and has not gone down: the named
+  statements stay in the modules that run them. Moving them into the store
+  is the mover's work (stage 6c), not a rewrite.
+- The count says what a cost FOLLOWS, never how long it takes on forty
+  million rows; and the family has no `sqlite_stat1`, as the node's
+  manifests have none (pitfall 20) — a manifest somebody ran ANALYZE on is
+  planned otherwise.
+- A statement that finds its row early in a walk counts the same on every
+  manifest: the plan check for a walk of the documents is what catches it,
+  and the family carries the browse index the worker builds at its start.
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in
