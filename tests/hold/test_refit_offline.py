@@ -358,6 +358,29 @@ def test_a_file_naming_the_old_id_the_refit_does_not_know_refuses_in_the_plan(he
     _refused_untouched(root, capsys, "state/mystery.json names", "does not know what to do with it")
 
 
+def test_another_change_left_half_done_refuses_in_the_plan_and_one_finished_does_not(held_gb, capsys):
+    """A pinned run or a rename begun and not finished
+    (`refit.other_change_under_way`): the refit would rewrite a collection
+    whose Codex is re-pointed and whose state is not, or whose links still
+    say the old name. Until 2026-12-19 it ran: the sweep skips the pinned
+    run's journal by name, and no list knew the rename's. The journal of a
+    pin that FINISHED says nothing: the refit runs."""
+    from app.hold import rename
+    root, old, _h, _e = held_gb
+    state = root / NAME / "state"
+    pin = state / pin_run.MARKER
+    pin.write_text(json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": old.collection_id}))
+    _refused_untouched(root, capsys, "a pinned run is under way", f"louise dev pin-run {NAME} --yes")
+    pin.write_text(json.dumps({"step": "done", "from": "sha256:" + "ab" * 32, "to": old.collection_id}))
+    (state / rename.MARKER).write_text(json.dumps({"from": "gb-before", "to": NAME}))
+    _refused_untouched(root, capsys, "a rename is under way")
+    (state / rename.MARKER).unlink()
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    assert new.collection_id != old.collection_id
+    assert old.collection_id in pin.read_text(), "the finished pin's journal: kept as it was"
+
+
 def test_parts_built_since_the_latest_snapshot_refuse_in_the_plan(held_gb, capsys):
     root, _old, _h, _e = held_gb
     db = sqlite3.connect(refit_mod._build_db(root, NAME))

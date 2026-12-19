@@ -318,6 +318,34 @@ def test_the_operator_s_acknowledgement_is_kept_byte_for_byte(data_dir, config_d
     assert col.read(root, NAME).collection_id != bad.collection_id, "pinned: the name holds the corrected Codex"
 
 
+def test_a_collection_once_refit_is_pinned_and_one_whose_refit_is_half_done_is_not(data_dir, config_dir,
+                                                                                    isolated_config, tmp_path,
+                                                                                    monkeypatch, capsys):
+    """A refit's journal names the id it GAVE — the very one the pin replaces
+    — by design. Until 2026-12-19 the pin had no word for it and refused
+    every collection once refit ("does not know what it is"). A refit NOT
+    finished refuses, as a change under way; so does a rename's plan."""
+    from app.hold import rename
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    state = root / NAME / "state"
+    journal = state / "refit.json"
+    done = {"done": True, "from": "sha256:" + "ab" * 32, "to": bad.collection_id, "steps": {}}
+    journal.write_text(json.dumps({k: v for k, v in done.items() if k != "done"}))
+    with pytest.raises(pin_run.PinRefused, match="a refit is under way"):
+        pin_run.plan(root, NAME)
+    journal.write_text(json.dumps(done))
+    (state / rename.MARKER).write_text(json.dumps({"from": "wikidata.before", "to": NAME}))
+    with pytest.raises(pin_run.PinRefused, match="a rename is under way"):
+        pin_run.plan(root, NAME)
+    (state / rename.MARKER).unlink()
+    assert pin_run.plan(root, NAME)["naming"]["state/refit.json"].startswith(pin_run.KEPT)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    capsys.readouterr()
+    assert origin_run.codex_run(col.read(root, NAME)) == RUN
+    assert json.loads(journal.read_text()) == done, "kept as it was, the old id in it"
+
+
 def test_a_pin_under_way_is_said_by_the_dry_run_and_finished_by_yes(data_dir, config_dir, isolated_config,
                                                                     tmp_path, monkeypatch, capsys):
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
