@@ -24,7 +24,15 @@ def _card(tmp_path, *, min_mhz=400, max_mhz=2800, floor=400):
 
 
 def _min(d):
-    return int((d / "min_freq").read_text())
+    """The fake card's floor, or None while it is being written. The holder
+    writes it as sysfs takes it (`write_text`: truncate, then write); the
+    kernel never shows half of that, a file in tmp does — a reader in
+    another thread sees it EMPTY in between (2026-12-19: the whole suite's
+    one failure, `int('')` in the loop test's poll; 53,636 of 62,940 reads
+    of a file rewritten in a loop were empty). Empty is "not yet", never a
+    value: every poll below compares, so None reads as not there yet."""
+    text = (d / "min_freq").read_text().strip()
+    return int(text) if text else None
 
 
 @pytest.fixture
@@ -68,6 +76,13 @@ def test_a_clock_it_cannot_write_is_reported_not_fatal(tmp_path, store, monkeypa
     assert g.step(True) is False
     assert g.status()["error"].startswith("cannot write min_freq")
     assert g.pinned is False
+
+
+def test_a_floor_read_while_it_is_written_is_not_a_value(tmp_path):
+    d = _card(tmp_path)
+    assert _min(d) == 400
+    (d / "min_freq").write_text("")          # between the holder's truncate and its write
+    assert _min(d) is None
 
 
 def test_the_loop_follows_the_claim_and_restores_on_stop(tmp_path, store, monkeypatch):
