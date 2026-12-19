@@ -2884,7 +2884,7 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
     # A RENAME OF THIS SWAP CUT SHORT AFTER THE FOLDER MOVED: the collection
     # is found by its folder, so it answers to the name already — with the
     # manifest's paths, the pause and the collection file still to move
-    # (`rename.cut_short_from`). Until 2026-12-20 the swap renamed nothing
+    # (`rename.cut_short_from`). Until 2026-12-19 the swap renamed nothing
     # then and said done over documents pointing at a folder that was gone
     interim = name if name != a.name else rename_mod.cut_short_from(root, a.name)
     if interim:

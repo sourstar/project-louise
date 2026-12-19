@@ -743,6 +743,34 @@ def _release_name(name: str) -> list[str]:
     return done
 
 
+def _end_by_name(root: Path, name: str) -> list[str]:
+    """What the node keeps BY THE NAME goes with the collection: the shelf's
+    record of a begun move and its journal, what the worker's mover keeps
+    (owed its way back online, its last word — app/shelf_mover.py `forget`:
+    left behind, a collection made later under the name read "coming back
+    online", not searched and nothing processed for it, until the mover's
+    next beat), and the node's rows (`_release_name`; 2026-11-28: the old
+    EUR-Lex5's pause of 11-21 held the new EUR-Lex5 made under its name). A
+    rename carries them (app/hold/rename.py); a forget ends them. Idempotent;
+    what was ended, in words."""
+    from app import shelf, shelf_mover
+    for f in (shelf._record(root, name), shelf._journal(root, name)):
+        f.unlink(missing_ok=True)
+    said = shelf_mover.forget(root, name)
+    return _release_name(name) + (["shelf"] if said else [])
+
+
+def _renamed_away(root: Path, name: str) -> bool:
+    """Is a rename CUT SHORT carrying what `name` kept to another name — its
+    plan lying in the folder it moved (`rename.cut_short_from`)? Then what is
+    kept by `name` is that rename's to carry, not a forget's to end."""
+    from . import rename
+    try:
+        return any(d.is_dir() and rename.cut_short_from(root, d.name) == name for d in Path(root).iterdir())
+    except OSError:
+        return False
+
+
 def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
     """Remove the copy at `<root>/<name>` and its held file — or, with
@@ -760,9 +788,15 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
                          f"its vectors (`--kinds vectors`); no other member is taken "
                          f"apart yet (07 §7.3)")
     if not base.exists() and not held.exists():
-        aside = None if (kinds or dry_run) else set_aside_run(name)
+        if kinds or dry_run:
+            return {"collection": name, "gone": True, "removed": []}
+        aside = set_aside_run(name)
+        # a forget cut short once the folder went finds nothing to remove on
+        # its rerun, and what the node keeps by the name still to end
+        released = [] if _renamed_away(root, name) else _end_by_name(root, name)
         return {"collection": name, "gone": True, "removed": [],
-                **({"run_set_aside": str(aside)} if aside else {})}
+                **({"run_set_aside": str(aside)} if aside else {}),
+                **({"released": released} if released else {})}
     try:
         codex = col.read(root, name, exact=True)
     except (CodexError, FileNotFoundError, OSError):
@@ -910,14 +944,10 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     elif base.exists():
         shutil.rmtree(base)
         removed.append(str(base))
-    for f in (shelf._record(root, name), shelf._journal(root, name)):
-        f.unlink(missing_ok=True)
     text_index.invalidate()
-    # 6. what the node keeps BY THE NAME — a per-collection pause, a freeze —
-    #    goes with the collection (2026-11-28: the old EUR-Lex5's pause of
-    #    11-21 held the new EUR-Lex5 made under its name). A rename carries
-    #    them (app/hold/rename.py); a forget ends them
-    released = _release_name(name)
+    # 6. what the node keeps BY THE NAME — a begun move's record, the mover's
+    #    word, a per-collection pause, a freeze — goes with the collection
+    released = _end_by_name(root, name)
     # 7. the run of `new` that made it (state/new/<name>.json, the
     #    predecessor's for an interim): its kept steps name what was just
     #    removed, and a re-run of the same inputs would resume them

@@ -138,6 +138,40 @@ def test_forget_takes_the_archive_folder(shelvable):
     assert n.tank / "c" in removed
 
 
+def _begun(n, monkeypatch) -> None:
+    """A move of `c`'s folder to the archive root, killed after its copy."""
+    _kill_at(monkeypatch, "copied", 2)
+    with pytest.raises(Killed):
+        shelf.move(n.root, "c", shelf.ARCHIVE)
+    monkeypatch.setattr(vector_place, "_hook", None)
+    assert shelf.begun(n.root, "c") and shelf._record(n.root, "c").is_file()
+
+
+def test_a_rename_refuses_while_a_move_of_the_folder_is_begun(shelvable, monkeypatch):
+    """The record of a begun move is kept by the collection's NAME
+    (`state/shelf/<name>.json`, its journal beside it): a rename under it
+    would leave the move nobody's to finish."""
+    from app.hold import rename
+    from app.hold.codex import CodexError
+    n = shelvable
+    _begun(n, monkeypatch)
+    with pytest.raises(CodexError, match=r"a move of c's folder \(shelving\) is begun: finish it first"):
+        rename.plan(n.root, "c", "d")
+    assert shelf._record(n.root, "c").is_file() and n.base.exists()
+
+
+def test_a_forget_takes_a_begun_move_s_record_with_the_collection(shelvable, monkeypatch):
+    """… and a forget ends it: left behind, a collection made later under
+    the name read as one whose folder is being moved."""
+    from app.hold import forget
+    n = shelvable
+    _begun(n, monkeypatch)
+    forget.forget(n.root, "c")
+    assert shelf.begun(n.root, "c") is None
+    assert not list(shelf._state_dir(n.root).glob("c.*")), "its record and its journal went with it"
+    assert not n.base.exists() and not (n.root / ("c" + shelf.SIDE)).exists() and not (n.tank / "c").exists()
+
+
 def test_rename_moves_the_archive_folder_and_relinks(shelvable):
     from app.hold import rename
     n = shelvable

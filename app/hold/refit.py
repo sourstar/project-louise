@@ -1580,7 +1580,7 @@ def other_change_under_way(root, name: str, *, but: str | None = None) -> list[s
     re-targets, and a forget by kind of the one it leaves held.
 
     Until 2026-12-19 a refit ran over a pinned run and a rename left half
-    done; until 2026-12-20 a refit of the layers ran — rc 0, a new id — over
+    done; until 2026-12-19 a refit of the layers ran — rc 0, a new id — over
     a weights refit left half done and over its target's marker, and a
     rename asked nothing (measured: the annotations collection renamed
     between a stopped refit and its rerun ends the rerun rc 2, "No such file
