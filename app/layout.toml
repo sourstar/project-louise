@@ -168,6 +168,8 @@ bundle and envelope bytes, seals, the plugin protocols. With them, the \
 plain utilities that know nothing of a node. No file of a node, no model, \
 no network, no pool."""
 members = [
+    # the name each module had directly under app/ (written by tools/layout_modules.py)
+    "_moved",
     "verify", "plugins.base", "bundles.format", "bundles.keys",
     # the format modules still under hold/
     "hold.codex", "hold.aspects", "hold.default_space", "hold.bundle", "hold.envelope",

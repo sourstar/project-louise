@@ -31,10 +31,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from functools import lru_cache
-from pathlib import Path
 from typing import Iterable
 
-WORDS_DIR = Path(__file__).with_name("lang_words")
+from . import APP_DIR
+
+WORDS_DIR = APP_DIR / "lang_words"
 MIN_SCORE = 1.0
 MARGIN = 0.5
 

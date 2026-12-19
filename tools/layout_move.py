@@ -874,6 +874,23 @@ def rows(path: Path = MOVES) -> dict[str, dict[str, Any]]:
         return {r["name"]: r for r in tomllib.load(f).get("move", [])}
 
 
+def here(row: dict[str, Any], root: Path) -> dict[str, Any]:
+    """`row` with its two files WHERE THEY ARE on `root`. The table names
+    them as they were directly under app/, which is where `main` has them;
+    on a tree whose modules are in their packages (tools/layout_modules.py)
+    the same row is about the same two modules, where they went."""
+    from tools import layout_modules
+    moved = layout_modules.table()
+    out = dict(row)
+    for key in ("source", "target"):
+        m = re.fullmatch(r"app/(\w+)\.py", row[key])
+        if m and m.group(1) in moved and not (root / row[key]).exists():
+            now = f"app/{moved[m.group(1)].replace('.', '/')}.py"
+            if (root / now).exists() or key == "target" and out["source"] != row["source"]:
+                out[key] = now
+    return out
+
+
 def files(root: Path, also: Iterable[str] = ALSO) -> list[Path]:
     out: list[Path] = []
     for d in also:
@@ -887,6 +904,15 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     the target already had, "rewritten": other files changed, "tables": the
     non-Python files that name a moved name, for a hand}. `Refused` where it
     may not be made, and where the result does not hold together."""
+    if row.get("kind") == "modules":
+        # the modules directly under app/ into their packages: its own script, the last row
+        from tools import layout_modules
+        try:
+            made = layout_modules.run(root, dry_run=dry_run, also=also)
+        except layout_modules.Refused as e:
+            raise Refused(str(e)) from None
+        return {"replaced": [], "tables": [], "statements": [], **made}
+    row = here(row, root)
     p = plan(row, root)
     names = p.names | orphans(p, row["roots"])
     out: dict[str, Any] = {"says": p.says(), "moved": sorted(p.names), "replaced": [], "rewritten": [],
@@ -985,6 +1011,9 @@ def main(argv: list[str] | None = None) -> int:
     table = rows()
     if a.list or not a.move:
         for name, r in table.items():
+            if r.get("kind") == "modules":
+                print(f"{name}: every module directly under app/ into the package of its layer")
+                continue
             print(f"{name}: {r['source']} -> {r['target']} ({len(r['roots'])} roots)")
         return 0
     todo = list(table) if a.move == "all" else [a.move]

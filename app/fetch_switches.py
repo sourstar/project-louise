@@ -36,11 +36,11 @@ import tomllib
 from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
+from app import APP_DIR
 from app import node_state
 
-TABLE = Path(__file__).with_name("fetch_switches.toml")
+TABLE = APP_DIR / "fetch_switches.toml"
 
 STOP, PAUSE, GONE, MODE, FREEZE, ORIGIN_OFF = "stop", "pause", "gone", "mode", "freeze", "origin-off"
 #: the node's switches could not be read: a deferral, asked again — never a

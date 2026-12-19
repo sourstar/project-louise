@@ -45,13 +45,13 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
 from contextlib import contextmanager
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
 import httpx
 
+from . import APP_DIR
 from . import httpc
 
 #: how long one `/system` answer is trusted by the worker's hot path
@@ -70,7 +70,7 @@ NO_ROUTE_TTL_S = 300.0
 #: the bound on one `/system` read; measured 11 ms on the node
 PROBE_TIMEOUT_S = 2.0
 #: the measured profile's bounds, shipped with the code
-BOUNDS_FILE = Path(__file__).with_name("model_loads.json")
+BOUNDS_FILE = APP_DIR / "model_loads.json"
 
 
 #: What VeGa's wrapper answers a load it states no run for (vega_wrapper

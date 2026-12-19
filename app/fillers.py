@@ -112,6 +112,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app import APP_DIR
 from app import config
 
 #: the two kinds, in the order they are played (the short at once, the long at ~7 s)
@@ -119,7 +120,7 @@ KINDS = ("short", "long")
 #: the five main languages: the first five of app/web.py RESULT_LANGUAGES
 LANGUAGES = ("en", "de", "fr", "it", "es")
 #: the set, one file per language
-SET_DIR = Path(__file__).with_name("filler_phrases")
+SET_DIR = APP_DIR / "filler_phrases"
 #: how many texts a kind holds: enough for a fresh draw, few enough to hear each (M5)
 PER_KIND = (4, 6)
 #: a SHORT text is under a second spoken, a LONG one about two: words at most

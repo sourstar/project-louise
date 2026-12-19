@@ -50,6 +50,7 @@ from starlette.background import BackgroundTask
 
 from . import (auth, cancel, collections as collections_mod, config, db, discovery, gpu, llm,
                 node_state, platform_config, query_service, reader, relay, retrieval, spaces)
+from . import APP_DIR
 from . import translate as mt
 from . import condense
 from . import followups
@@ -77,7 +78,7 @@ from . import live_counts
 from . import status as status_mod
 from . import collection_card
 
-TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 
 def _asset_version() -> str:
@@ -99,7 +100,7 @@ def _asset_version() -> str:
     right in development, where files change without a rebuild, and right
     on the node, where a deploy rewrites them.
     """
-    d = Path(__file__).parent / "static"
+    d = APP_DIR / "static"
     try:
         newest = max((p.stat().st_mtime_ns for p in d.rglob("*") if p.is_file()),
                      default=0)

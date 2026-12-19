@@ -39,12 +39,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from . import APP_DIR
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import collection_card
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
 from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
-STATIC = Path(__file__).parent / "static"
+STATIC = APP_DIR / "static"
 
 #: seconds one thread may hold the web process before it leaves by itself
 #: (LOUISE_DEADMAN_S overrides it, as the worker's)

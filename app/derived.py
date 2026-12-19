@@ -39,6 +39,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from app import APP_DIR
 from app import config
 
 
@@ -614,7 +615,7 @@ def _start_copier(origin: Path, lock: Path, log=None) -> None:
         said = copier_log(lock.with_name(lock.name[:-len(".lock")]))
         with open(said, "ab") as out:
             subprocess.Popen([sys.executable, *COPIER, key],
-                             cwd=str(Path(__file__).resolve().parents[1]),
+                             cwd=str(APP_DIR.resolve().parent),
                              stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                              start_new_session=True, close_fds=True)
         if log is not None:

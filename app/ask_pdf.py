@@ -55,7 +55,8 @@ import unicodedata
 from collections import OrderedDict
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from pathlib import Path
+
+from . import APP_DIR
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -97,7 +98,7 @@ _slots = threading.BoundedSemaphore(CONCURRENT)
 #: out `dir="rtl"`; it does not guess from the text as a browser's "auto")
 RTL = frozenset({"ar", "fa", "he", "ur", "ps", "sd", "ug", "yi", "dv", "ckb"})
 
-_TEMPLATES = Path(__file__).parent / "templates"
+_TEMPLATES = APP_DIR / "templates"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATES)),
                           autoescape=jinja2.select_autoescape(["html"]),
                           undefined=jinja2.StrictUndefined)

@@ -47,7 +47,9 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-TABLE = Path(__file__).with_name("collection_refs.toml")
+from . import APP_DIR
+
+TABLE = APP_DIR / "collection_refs.toml"
 BY = ("name", "id", "path", "space")
 VERBS = ("rename", "id_change", "successor", "forget")
 WORDS: dict[str, tuple[str, ...]] = {

@@ -1,0 +1,233 @@
+"""THE MODULES DIRECTLY UNDER app/ INTO THEIR PACKAGES (tools/layout_modules.py;
+docs/notes/architecture-layout.md, stage 6c) — the mover on a toy tree, with
+each spelling an import has in this code, and the real tree held to its table.
+
+What the move must keep, and each has a test: an import of several names is
+split by where each went; a moved module's own relative imports are spelled
+from the package it is in now; a string the tests reach a module by follows;
+a COMMAND does not (`python -m app.worker` is what the node's containers and
+its cron lines say), and the old name still gives the module — one object,
+its own spec, and `-m` running it as `__main__`."""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tools import layout_modules as lm
+
+REPO = Path(__file__).resolve().parents[1]
+MOVED = {"db": "store.db", "config": "store.config", "worker": "node.worker", "reading": "ask.reading"}
+
+LAYOUT = '''[[layer]]
+name = "node"
+members = [
+    "worker",
+]
+
+[[layer]]
+name = "ask"
+members = ["ask", "reading"]
+
+[[layer]]
+name = "hold"
+members = ["hold"]
+
+[[layer]]
+name = "store"
+members = [
+    # the manifest
+    "db", "config",
+]
+
+[debt]
+upward = [
+    # store -> hold: 1
+    "db -> hold.codex",
+    "hold.codex -> worker",
+]
+'''
+
+FILES = {
+    "app/db.py": ("from . import config\nfrom .hold import codex\n\n\ndef connect():\n"
+                  "    return config.ROOT, codex.ID\n"),
+    "app/config.py": 'ROOT = "r"\n',
+    "app/worker.py": ('"""The rounds. See app/db.py and app.db.connect."""\n'
+                      "import sys\n\nfrom . import db, config, hold\nfrom .db import connect as c\n"
+                      "from .hold.codex import ID\n\n\n"
+                      "def main():\n    from app import reading\n"
+                      "    print('worker', c(), ID, reading.WHAT, sys.argv[1:], __name__)\n\n\n"
+                      'if __name__ == "__main__":\n    main()\n'),
+    "app/reading.py": "from . import (db,  # the manifest\n               config)\nWHAT = 'reads'\n",
+    "app/hold/__init__.py": "",
+    "app/hold/codex.py": "from .. import config\nID = 'id' if config.ROOT else ''\n",
+    "app/hold/check.py": "from .. import config\nfrom ..db import connect  # noqa: F401\n",
+    "app/ask/__init__.py": "",
+    "app/layout.toml": LAYOUT,
+    "app/table.toml": 'runs = "worker:main"\ncalls = "app.db:connect"\nfile = "app/db.py:connect: the call"\n',
+    "tests/test_x.py": ("import app.config\nfrom pathlib import Path\n\nfrom app import db, hold, worker\n"
+                        "from app.db import connect\n\nROOT = Path(__file__).parent.parent\nAPP = ROOT / 'app'\n\n\n"
+                        "def test_it(monkeypatch):\n"
+                        '    monkeypatch.setattr("app.db.connect", lambda: 1)\n'
+                        '    assert (ROOT / "app" / "db.py").is_file() and (APP / "worker.py").is_file()\n'
+                        "    assert app.config.ROOT == 'r' and hold and worker and connect and db\n"
+                        '    cmd = [sys.executable, "-m", "app.worker"]\n'
+                        '    said = f"run python -m app.worker, see {db.__name__} in app/db.py"\n'),
+    "docs/n.md": "`app/db.py` holds it; run `python -m app.worker`, or `app.worker.main`.\n",
+    "deploy/x.sh": 'grep -q "^def connect(" "$SRC/app/db.py"\ndocker exec w python -m app.worker\n',
+}
+
+
+@pytest.fixture
+def tree(tmp_path):
+    for name, text in FILES.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    (tmp_path / "tools").mkdir()
+    # the package root is the real one: the finder under test
+    (tmp_path / "app" / "__init__.py").write_text((REPO / "app" / "__init__.py").read_text(encoding="utf-8"))
+    (tmp_path / "app" / "_moved.py").write_text(
+        lm.table_text({}, (REPO / "app" / "_moved.py").read_text(encoding="utf-8")))
+    return tmp_path
+
+
+def _moved(tree):
+    out = lm.run(tree, moved=dict(MOVED))
+    (tree / "app" / "_moved.py").write_text(
+        lm.table_text(MOVED, (tree / "app" / "_moved.py").read_text(encoding="utf-8")))
+    return out
+
+
+def _python(tree, *args):
+    return subprocess.run([sys.executable, *args], cwd=tree, capture_output=True, text=True, timeout=60,
+                          env={"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"})
+
+
+def test_each_module_goes_to_the_package_of_its_layer(tree):
+    out = _moved(tree)
+    assert out["moved"] == ["config", "db", "reading", "worker"]
+    for old, new in MOVED.items():
+        assert not (tree / "app" / f"{old}.py").exists()
+        assert (tree / "app" / (new.replace(".", "/") + ".py")).is_file()
+    assert (tree / "app/store/__init__.py").is_file() and (tree / "app/node/__init__.py").is_file()
+    assert (tree / "app/ask/__init__.py").read_text() == "", "a package that was there keeps its own"
+    assert out["left"] == []
+
+
+def test_a_moved_modules_own_imports_are_spelled_from_where_it_is_now(tree):
+    _moved(tree)
+    assert (tree / "app/store/db.py").read_text().startswith("from . import config\nfrom ..hold import codex\n")
+    worker = (tree / "app/node/worker.py").read_text()
+    assert "from ..store import db, config\nfrom .. import hold\nfrom ..store.db import connect as c\n" in worker
+    assert "from ..hold.codex import ID\n" in worker
+    assert "    from app.ask import reading\n" in worker, "an import inside a function, at its indentation"
+    assert worker.startswith('"""The rounds. See app/store/db.py and app.store.db.connect."""')
+    # a comment inside the statement is kept, above it
+    assert (tree / "app/ask/reading.py").read_text().startswith(
+        "# the manifest\nfrom ..store import db, config\nWHAT = 'reads'\n")
+
+
+def test_what_named_a_moved_module_from_a_package_follows(tree):
+    _moved(tree)
+    assert (tree / "app/hold/check.py").read_text() == (
+        "from ..store import config\nfrom ..store.db import connect  # noqa: F401\n")
+    assert (tree / "app/hold/codex.py").read_text().startswith("from ..store import config\n")
+
+
+def test_a_test_follows_by_import_by_string_and_by_path_and_a_command_stays(tree):
+    _moved(tree)
+    text = (tree / "tests/test_x.py").read_text()
+    assert text.startswith("import app.store.config\n")
+    assert "from app.store import db\nfrom app import hold\nfrom app.node import worker\n" in text
+    assert "from app.store.db import connect\n" in text
+    assert 'monkeypatch.setattr("app.store.db.connect", lambda: 1)' in text
+    assert '(ROOT / "app" / "store" / "db.py").is_file() and (APP / "node" / "worker.py").is_file()' in text
+    assert "app.store.config.ROOT == 'r'" in text
+    assert '[sys.executable, "-m", "app.worker"]' in text, "a name after -m is a command"
+    assert 'f"run python -m app.worker, see {db.__name__} in app/store/db.py"' in text
+
+
+def test_prose_and_scripts_follow_the_file_and_keep_the_command(tree):
+    _moved(tree)
+    assert (tree / "docs/n.md").read_text() == (
+        "`app/store/db.py` holds it; run `python -m app.worker`, or `app.worker.main`.\n")
+    assert (tree / "deploy/x.sh").read_text() == (
+        'grep -q "^def connect(" "$SRC/app/store/db.py"\ndocker exec w python -m app.worker\n')
+
+
+def test_the_tables_follow_in_their_three_spellings(tree):
+    _moved(tree)
+    assert (tree / "app/table.toml").read_text() == (
+        'runs = "node.worker:main"\ncalls = "app.store.db:connect"\nfile = "app/store/db.py:connect: the call"\n')
+
+
+def test_the_layout_table_names_each_module_where_it_is_and_the_packages_made(tree):
+    _moved(tree)
+    text = (tree / "app/layout.toml").read_text()
+    assert '    "node.worker",\n' in text and 'members = ["ask", "ask.reading"]' in text
+    assert '    "store.db", "store.config",\n' in text
+    assert '    "store.db -> hold.codex",\n    "hold.codex -> node.worker",\n' in text
+    assert text.count('    "store",\n') == 1 and text.count('    "node",\n') == 1
+    assert "# store -> hold: 1" in text, "a comment is not a pair"
+    import tomllib
+    rows = {r["name"]: r["members"] for r in tomllib.loads(text)["layer"]}
+    assert rows["store"][0] == "store" and rows["hold"] == ["hold"]
+
+
+def test_run_again_it_finds_nothing(tree):
+    _moved(tree)
+    before = {p: p.read_bytes() for p in tree.rglob("*") if p.is_file()}
+    out = lm.run(tree, moved=dict(MOVED))
+    assert out["moved"] == [] and out["rewritten"] == [] and "nothing to move" in out["says"]
+    assert {p: p.read_bytes() for p in tree.rglob("*") if p.is_file()} == before
+
+
+def test_an_old_name_a_merge_brought_back_is_repointed_and_one_left_is_said(tree):
+    _moved(tree)
+    late = tree / "app/hold/late.py"
+    late.write_text("from .. import db\nfrom app.config import ROOT\n")
+    found = lm.left(tree, MOVED)
+    assert any("app/hold/late.py:1: `app` has no `db`" in line for line in found)
+    assert any("app/hold/late.py:2: `app.config` is no module" in line for line in found)
+    lm.run(tree, moved=dict(MOVED))
+    assert late.read_text() == "from ..store import db\nfrom app.store.config import ROOT\n"
+    assert lm.left(tree, MOVED) == []
+
+
+def test_a_module_back_beside_its_moved_self_is_refused(tree):
+    _moved(tree)
+    (tree / "app/db.py").write_text("X = 1\n")
+    with pytest.raises(lm.Refused, match="app/db.py is back beside app/store/db.py"):
+        lm.run(tree, moved=dict(MOVED))
+
+
+def test_an_old_name_gives_the_module_itself_with_its_own_spec(tree):
+    _moved(tree)
+    r = _python(tree, "-c", (
+        "import importlib, sys\n"
+        "from app import db\nimport app.config as old\nfrom app.db import connect\n"
+        "from app.store import db as real, config\n"
+        "assert db is real and old is config and connect is real.connect\n"
+        "assert real.__spec__.name == 'app.store.db' and real.__name__ == 'app.store.db'\n"
+        "assert sys.modules['app.db'] is real\n"
+        "config.ROOT = 'changed'\nimportlib.reload(config)\nassert config.ROOT == 'r', 'a reload reloads'\n"
+        "print(connect())\n"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "('r', 'id')"
+
+
+def test_a_command_by_its_old_name_runs_the_module_as_main(tree):
+    _moved(tree)
+    old = _python(tree, "-m", "app.worker", "a", "b")
+    new = _python(tree, "-m", "app.node.worker", "a", "b")
+    assert old.returncode == 0, old.stderr
+    assert old.stdout == new.stdout == "worker ('r', 'id') id reads ['a', 'b'] __main__\n"
+
+
+def test_a_name_that_never_moved_is_still_no_module(tree):
+    _moved(tree)
+    r = _python(tree, "-c", "import app.nothing_here")
+    assert r.returncode != 0 and "No module named 'app.nothing_here'" in r.stderr

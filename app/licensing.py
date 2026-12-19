@@ -35,6 +35,7 @@ import hashlib
 import time
 from pathlib import Path
 
+from . import APP_DIR
 from .acquire.spec import LicenseAckRequiredError
 from .plugins.base import LicenseClass
 
@@ -240,7 +241,7 @@ def require_ack_or_exit(collection, *, use: str = "use") -> None:
 
 #: The disclaimer the platform ships, byte-exact: what the operator accepts
 #: once for the node before any URL but a keyed git clone is fetched.
-WEB_DISCLAIMER = Path(__file__).parent / "plugins" / "deposit" / "WEB-DISCLAIMER.txt"
+WEB_DISCLAIMER = APP_DIR / "plugins" / "deposit" / "WEB-DISCLAIMER.txt"
 WEB_ACK_KIND = "louise-web-sources-ack"
 
 
@@ -378,7 +379,7 @@ from .hold.codex import combined_terms_sha256  # noqa: E402
 #: anyone who publicly uses a database made from her, or a work produced
 #: from one, offer the alterations; its share-alike makes her YELLOW, as CC
 #: BY-SA makes Wikipedia (04 §4.4). docs/notes/step-sister-authors-amendment.md §6.
-STEP_TERMS = Path(__file__).resolve().parent / "plugins" / "step" / "TERMS.txt"
+STEP_TERMS = APP_DIR.resolve() / "plugins" / "step" / "TERMS.txt"
 STEP_TERMS_CLASS = "yellow"
 
 

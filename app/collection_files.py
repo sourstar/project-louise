@@ -40,7 +40,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
-TABLE = Path(__file__).with_name("collection_files.toml")
+from . import APP_DIR
+
+TABLE = APP_DIR / "collection_files.toml"
 KINDS = ("copy", "origin", "state", "vectors", "derived", "journal", "lock", "log", "aside")
 NAMES = ("id", "space")
 #: what a change of the collection's id in place does with a row that names it

@@ -55,3 +55,11 @@ reads either — every signed body takes its `time`, and every function its
 root, from a caller. Moved out of the command module
 (docs/notes/architecture-layout.md §7, stage 5): the worker's jobs imported
 the command tree upward to run these."""
+
+# THE LAST ROW, and it stays the last: every module directly under app/ into
+# the package of its layer (tools/layout_modules.py; the table of what moved is
+# app/_moved.py). The rows above name their files as they were directly under
+# app/ — where `main` has them — and are resolved to where they went.
+[[move]]
+name = "packages"
+kind = "modules"

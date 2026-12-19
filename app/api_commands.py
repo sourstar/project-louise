@@ -39,12 +39,12 @@ import json
 import shlex
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from . import APP_DIR
 from . import auth
 
 STATUS = {0: 200, 1: 500, 2: 409, 3: 503}
@@ -63,7 +63,7 @@ READ_TIMEOUT_S = 120.0
 KILL_AFTER_S = 60.0
 #: What a job row keeps of a command's output.
 MAX_OUTPUT_CHARS = 1 << 20
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = APP_DIR.resolve().parent
 
 router = APIRouter(dependencies=[Depends(auth.require_admin)])
 

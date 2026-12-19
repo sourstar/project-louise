@@ -468,7 +468,12 @@ def test_the_moves_of_the_layout_read_and_name_what_is_there():
     move that silently does nothing."""
     rows = lm.rows()
     assert rows, "no move is declared"
+    assert list(rows)[-1] == "packages" and rows["packages"]["kind"] == "modules", (
+        "the modules into their packages is the last row: the rows before it name files as `main` has them")
     for name, r in rows.items():
+        if r.get("kind") == "modules":
+            continue
+        r = lm.here(r, lm.ROOT)                 # where the two files are on this tree
         src = lm.Module(lm.ROOT / r["source"])
         target = lm.ROOT / r["target"]
         there = set(src.defined()) | (set(lm.Module(target).defined()) if target.exists() else set())
