@@ -2100,7 +2100,9 @@ virtual ancestor is git's own (`merge-tree`), not ours.
 and a landing is the operator's word in München's session.)*
 
 **What is ready.** `layout` holds the seven stages and `main` as of
-b376c575. It is one tree, tested whole: 18,212 passed, 69 skipped, 1 failed — the
+07a03637 (merged the same day: its three merges of branches the layout
+already held changed two blank lines of one note here, and nothing the
+suite reads). It is one tree, tested whole: 18,212 passed, 69 skipped, 1 failed — the
 whole suite in five shards on four cores; the one is
 `tests/test_engine_swap_undo.py::test_int_rolls_back`, a child's 20 s
 timeout under that load, run alone again on this tree: 12 passed in
@@ -2145,11 +2147,11 @@ here:**
   through one function, marks first (door 1); a fetcher asks one table
   which switch holds it (door 2); every request to a model server carries
   its level, seven kinds sent none (door 3).
-- *Three fixes that wait for the operator's word ride inside it* if they
-  are not merged before: `fetchers-heed-retirement` (08714876),
-  `only-a-maker-makes-the-folder` (d486bb0b), `key-lists-keep-their-key`
-  (7216fffd) — and a fourth that changes one test and no code,
-  `probe-imports-counted-from-its-own` (05197923).
+- *No fix rides inside it any more:* the four that waited —
+  `fetchers-heed-retirement` (08714876), `only-a-maker-makes-the-folder`
+  (d486bb0b), `key-lists-keep-their-key` (7216fffd) and the test-only
+  `probe-imports-counted-from-its-own` (05197923) — are on `main` since
+  2026-12-19 (07a03637).
 - *What runs when is untouched:* the round, the rotation, every selection
   and its batching are the statements they were (stage 6c).
 - *Start-up is what it was, measured:* the four surfaces (`louise`, `api`,
@@ -2176,6 +2178,28 @@ undecided cells of the two files tables; the open cells of doors 2 to 5
 **Recommended: B.** If the operator says nothing, C: nothing lands, I go
 on merging `main` into `layout`, and the fixes found meanwhile go to
 branches of their own from `main` as before.
+
+**DECIDED: A, one landing** *(operator, 2026-12-19, to the table above:
+"A").* What that sets:
+
+- *The tree that lands is the tree tested.* On the day, `main` is merged
+  into `layout` by the tool, the whole suite runs on THAT tree, and that
+  commit is the one named to München. Until then `layout` follows `main`
+  merge by merge, as today's.
+- *The landing is still the operator's word in München's session,* in
+  January, after the five things above. "A" chose its shape, not its day.
+- *The way back is the whole landing* — A's cost, taken knowingly: one
+  commit, `git revert -m 1` of the landing's merge on `main`, and a deploy
+  of it. Counted for it: of the 90 kinds of file the files table lists
+  under a collection's folder and the 28 things the other table lists
+  outside it, `main`'s own code (07a03637) names every one, so the layout
+  writes no kind of file or key the reverted code does not know. Each verb
+  keeps the journal it had, in its own format (the one step reads it
+  through a protocol), so a change a verb of the layout left half done is
+  one `main`'s verbs refuse or finish. NOT counted file by file: that no
+  file both write gained a field (§8 says none did).
+- *B's extra work is not owed:* no second tree, no backport of the merge
+  tool to stage 6b's tree, no suite of its own.
 
 ## Appendix. The table
 
