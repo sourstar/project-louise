@@ -123,10 +123,18 @@ _SPEC = AcquisitionSpec(source_id="gutenberg", transport=Transport.HTTPS, endpoi
 _DONE = {"fetched": 0, "skipped": 0, "failed": 0, "aborted": 0, "total": 0}
 
 
+class _NodesLock:
+    def release(self) -> None:
+        pass
+
+
 def _wired(tmp_path, monkeypatch, run):
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", run)
     monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "gutenberg", _SPEC)
     collection = _collection(tmp_path, acquire_enabled=True)
+    # the node runs it: its write lock is held by this process as the node,
+    # which a fetch asked again asks before it connects (app/at_work.py `unit`)
+    monkeypatch.setitem(worker._locks, collection.name, _NodesLock())
     return collection, db.connect(collection)
 
 
@@ -853,6 +861,31 @@ def test_a_collections_own_pause_is_told_before_its_retirement_and_forgotten_onc
         worker._locks.pop(collection.name, None)
         _forget_more(collection.name)
 
+
+
+def test_a_fetch_asked_again_for_a_collection_let_go_since_opens_nothing_and_keeps_the_retry(tmp_path, monkeypatch):
+    """The retry's thread is started by a round that ran the collection; by the
+    time it runs the node may have let it go — a pause, a forget, a `hold`
+    command holding its lock. It connected all the same (and a connection
+    made a forgotten collection's folder again) and started its fetch. A
+    unit: registered, then asked (app/at_work.py)."""
+    collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
+    try:
+        monkeypatch.delitem(worker._locks, collection.name)        # let go since
+        fetched, opened = [], []
+        monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append(why))
+        monkeypatch.setattr(worker.db, "connect", lambda c: opened.append(c.name))
+        before = time.time()
+        worker._acquire_retried(collection, "the claim that refused it is no longer held")
+        assert fetched == [] and opened == []
+        with worker._acquire_lock:
+            assert worker._claim_retries[collection.name] >= before + worker.CLAIM_READ_AGAIN_S - 1, \
+                "asked again by a later round, which keeps it for one that waits and drops it for one gone"
+            assert worker._retry_reason[collection.name] == "the claim that refused it is no longer held"
+    finally:
+        con.close()
+        _forget_more(collection.name)
+        _forget(collection)
 
 
 def test_a_claim_retry_due_while_the_refused_thread_still_ends_is_kept(tmp_path, monkeypatch):

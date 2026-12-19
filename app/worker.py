@@ -4618,7 +4618,9 @@ def _index_maintainer() -> None:
     hour-long builds never run together. Low priority in fact, not only in
     name: see INDEX_MAINTAINER_NICE."""
     _lower_own_priority(INDEX_MAINTAINER_NICE)
-    cons: dict[str, object] = {}
+    from . import at_work
+    #: manifest path -> (the holding it was opened in, the connection)
+    cons: dict[str, tuple[int, object]] = {}
     while not _stop.wait(INDEX_MAINTAINER_INTERVAL_S):
         try:
             # the packs built from the source downloads, kept only upon need
@@ -4665,43 +4667,67 @@ def _index_maintainer() -> None:
                     turn.release(idle=True)
                     continue
                 key = str(c.manifest_path)
-                if key not in cons:
-                    cons[key] = db.connect(c)
-                t0 = time.monotonic()
-                did = _maintain_vector_index(cons[key], c)
-                did = _maintain_catalog(cons[key], c) or did
-                did = _maintain_work_kind(cons[key], c) or did
-                try:
-                    did = _rederive_amendments(cons[key], c) or did
-                except Exception as e:   # noqa: BLE001 — one re-derivation, not the maintainer
-                    db.log_event(cons[key], "warn", "validity", f"amendments: {type(e).__name__}: {e}"[:300])
-                try:
-                    did = _rechain_validity(cons[key], c) or did
-                except Exception as e:   # noqa: BLE001 — one re-chain, not the maintainer
-                    db.log_event(cons[key], "warn", "validity", f"rechain: {type(e).__name__}: {e}"[:300])
-                try:
-                    # `shown` to today, once a day (app/validity.py `roll`)
-                    from app import validity as _validity
-                    rolled = _validity.roll(cons[key], c)
-                    if rolled:
-                        db.log_event(cons[key], "info", "validity",
-                                     f"shown rolled to {_validity.get_rolled(cons[key])}: {rolled} work(s) "
-                                     f"recomputed")
-                    did = bool(rolled) or did
-                except Exception as e:   # noqa: BLE001 — one roll, not the maintainer
-                    db.log_event(cons[key], "warn", "validity", f"roll: {type(e).__name__}: {e}"[:300])
-                did = _maintain_ask_indexes(cons[key], c) or did
-                did = _verify_cited(cons[key], c) or did
-                did = _refresh_anchor(cons[key], c) or did
-                did = _heal_origin_missing(cons[key], c) or did
-                turn.spent(time.monotonic() - t0, units=1 if did else 0)
-                # not due, or nothing to fold in: give the slot back rather
-                # than sit on it, and rejoin at the tail when there is work
-                turn.release(idle=not did)
+                # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`):
+                # registered, THEN asked. The list above was read once for the
+                # whole cycle and asked only "paused?": a pause thrown since was
+                # not seen until the next cycle, a collection a `hold` command
+                # holds was maintained under that command's lock, and the
+                # retirement waited for nothing of this thread
+                with at_work.unit(c.name, "its index maintenance") as mine:
+                    kept = cons.get(key)
+                    if not mine or (kept is not None and kept[0] != at_work.holding(c.name)):
+                        # not run now, or held anew since this connection was
+                        # opened — a command may have replaced the manifest
+                        # meanwhile: the connection kept is to the file that left
+                        if kept is not None:
+                            cons.pop(key)[1].close()
+                    if not mine:
+                        turn.release(idle=True)
+                        continue
+                    if key not in cons:
+                        cons[key] = (at_work.holding(c.name), db.connect(c))
+                    t0 = time.monotonic()
+                    did = _maintain_one(cons[key][1], c)
+                    turn.spent(time.monotonic() - t0, units=1 if did else 0)
+                    # not due, or nothing to fold in: give the slot back rather
+                    # than sit on it, and rejoin at the tail when there is work
+                    turn.release(idle=not did)
         except Exception:   # noqa: BLE001 — maintenance must never kill the worker
             pass
-    for con in cons.values():
+    for _holding, con in cons.values():
         con.close()
+
+
+def _maintain_one(con, c) -> bool:
+    """One collection's turn of the index maintainer: its vector index, its
+    catalogue, what is derived from its records. True when anything was done."""
+    did = _maintain_vector_index(con, c)
+    did = _maintain_catalog(con, c) or did
+    did = _maintain_work_kind(con, c) or did
+    try:
+        did = _rederive_amendments(con, c) or did
+    except Exception as e:   # noqa: BLE001 — one re-derivation, not the maintainer
+        db.log_event(con, "warn", "validity", f"amendments: {type(e).__name__}: {e}"[:300])
+    try:
+        did = _rechain_validity(con, c) or did
+    except Exception as e:   # noqa: BLE001 — one re-chain, not the maintainer
+        db.log_event(con, "warn", "validity", f"rechain: {type(e).__name__}: {e}"[:300])
+    try:
+        # `shown` to today, once a day (app/validity.py `roll`)
+        from app import validity as _validity
+        rolled = _validity.roll(con, c)
+        if rolled:
+            db.log_event(con, "info", "validity",
+                         f"shown rolled to {_validity.get_rolled(con)}: {rolled} work(s) "
+                         f"recomputed")
+        did = bool(rolled) or did
+    except Exception as e:   # noqa: BLE001 — one roll, not the maintainer
+        db.log_event(con, "warn", "validity", f"roll: {type(e).__name__}: {e}"[:300])
+    did = _maintain_ask_indexes(con, c) or did
+    did = _verify_cited(con, c) or did
+    did = _refresh_anchor(con, c) or did
+    did = _heal_origin_missing(con, c) or did
+    return did
 
 
 def _drain_remote_archive(con, collection, stop) -> bool:
@@ -4871,24 +4897,37 @@ def _retry_refused_fetches(due: list[str], all_collections, cons, known) -> None
 def _acquire_retried(collection, why: str) -> None:
     """`_acquire` for a retried fetch, on its own connection. A fetch that
     cannot be started is asked again in CLAIM_READ_AGAIN_S."""
-    con = None
-    try:
-        con = db.connect(collection)
-        _acquire(con, collection, why)
-    except Exception as e:   # noqa: BLE001 — one collection's fetch, not the worker
-        with _acquire_lock:
-            _claim_retries[collection.name] = time.time() + CLAIM_READ_AGAIN_S
-            _retry_reason[collection.name] = why
-        if con is not None:
-            try:
-                db.log_event(con, "warn", "acquire",
-                             f"{why}: the fetch could not be started, asked again in "
-                             f"{CLAIM_READ_AGAIN_S:.0f} s: {type(e).__name__}: {e}"[:400])
-            except Exception:   # noqa: BLE001
-                pass
-    finally:
-        if con is not None:
-            con.close()
+    from . import at_work
+    # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`): this
+    # thread was started by a round that ran the collection, and connected —
+    # and started its fetch — whatever had happened since: a pause, a forget
+    # (the connection made its folder again), a command holding its lock
+    with at_work.unit(collection.name, "a fetch asked again") as mine:
+        if not mine:
+            # let go since: asked again by a round, which keeps the retry for a
+            # collection that waits and drops it for one no longer held
+            with _acquire_lock:
+                _claim_retries[collection.name] = time.time() + CLAIM_READ_AGAIN_S
+                _retry_reason[collection.name] = why
+            return
+        con = None
+        try:
+            con = db.connect(collection)
+            _acquire(con, collection, why)
+        except Exception as e:   # noqa: BLE001 — one collection's fetch, not the worker
+            with _acquire_lock:
+                _claim_retries[collection.name] = time.time() + CLAIM_READ_AGAIN_S
+                _retry_reason[collection.name] = why
+            if con is not None:
+                try:
+                    db.log_event(con, "warn", "acquire",
+                                 f"{why}: the fetch could not be started, asked again in "
+                                 f"{CLAIM_READ_AGAIN_S:.0f} s: {type(e).__name__}: {e}"[:400])
+                except Exception:   # noqa: BLE001
+                    pass
+        finally:
+            if con is not None:
+                con.close()
 
 
 #: "ASK THE ORIGIN AGAIN" (app/rage/ask_again.py; operator, 2026-12-10): the
@@ -4934,18 +4973,22 @@ def _ask_again_fetch(collection) -> None:
     """The fetch `_ask_again` asked, on its own connection, where the request
     is still owed: a pass that started meanwhile and took it leaves nothing
     to start one more listing for."""
+    from . import at_work
     from .rage import ask_again
-    try:
-        con = db.connect(collection)
-    except Exception:   # noqa: BLE001 — its manifest keeps the request: the next pass takes it
-        return
-    try:
-        if ask_again.pending(con) is None:
+    with at_work.unit(collection.name, "the origin asked again") as mine:
+        if not mine:
+            return      # let go since the round that started this: its manifest keeps the request
+        try:
+            con = db.connect(collection)
+        except Exception:   # noqa: BLE001 — its manifest keeps the request: the next pass takes it
             return
-    except Exception:   # noqa: BLE001 — asked: the pass reads it again
-        pass
-    finally:
-        con.close()
+        try:
+            if ask_again.pending(con) is None:
+                return
+        except Exception:   # noqa: BLE001 — asked: the pass reads it again
+            pass
+        finally:
+            con.close()
     _acquire_retried(collection, ASK_AGAIN_REASON)
 
 
@@ -8523,6 +8566,7 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
     choice, 2026-10-19). Returns the passes made, by collection. Never
     raises; a refusal or a deferral is said once per collection."""
     from contextlib import closing
+    from . import at_work
     from .hold import embedder as emb
     from .share import contribute, counting
     budget_s = config.PUBLISH_BUDGET_S if budget_s is None else budget_s
@@ -8538,7 +8582,8 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
     for c in collections:
         if _stop.is_set():
             break
-        # the worker runs it (its lock is held here) and the operator has not paused it
+        # the operator has not paused it (whether the node runs it — its lock
+        # held here — is asked below, by the unit, after it is registered)
         if c.name in paused or c.name not in _locks:
             continue
         codex = getattr(c, "codex", None)
@@ -8548,50 +8593,58 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
         if not precision_mod.shares(c):
             continue                         # 04 §4.2: nothing leaves a node that does not serve it,
             #                                  nor one whose space is below half precision (2026-12-06)
-        con = None
-        try:
-            con = db.connect(c)
-
-            def say(m: str, _con=con) -> None:
-                db.log_event(_con, "info", "share", m[:500])
-            def still(_name=c.name) -> bool:
-                return (node_state.runs(node_state.worker_state(), node_state.EMBED)
-                        and _name not in node_state.paused_collections())
-            out = _publish_pass(c, codex, con, stop=_Until(time.monotonic() + budget_s, _stop, still),
-                                log=say)
-            _publish_state[c.name] = {
-                "at": time.time(), "snapshot": out.get("snapshot_id"), "peers": out.get("peers"),
-                "probed": out.get("probed", 0), "bundled": len(out.get("held", [])),
-                "awaiting": len(out.get("awaiting", [])), "left_to_fetch": len(out.get("left_to_fetch", [])),
-                "accepted": len(out.get("accepted", [])), "refused": len(out.get("refused", [])),
-                "announced": out.get("events", 0), "interrupted": bool(out.get("interrupted"))}
-            # the last pass, for `node show` in another process (app/node_show.py):
-            # a summary a pass, in the node's store
+        # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`): the lock
+        # was asked above, once; a pass lasts up to its budget, and the
+        # retirement waited for nothing of this thread — the lock went while
+        # the pass bundled. Registered, THEN asked
+        with at_work.unit(c.name, "its publish pass") as mine:
+            if not mine:
+                continue
+            con = None
             try:
-                with closing(node_state.connect()) as ncon:
-                    db.set_control(ncon, f"{PUBLISH_KEY}{c.name}", json.dumps(_publish_state[c.name], sort_keys=True))
-            except Exception:   # noqa: BLE001 — telemetry
-                pass
-            _publish_said.pop(c.name, None)
-            done[c.name] = out
-            if out.get("bundles") or out.get("refused"):
-                say(f"[{c.name}] publish: {len(out['held'])} part(s) bundled from vectors held here, "
-                    f"{len(out['accepted'])} accepted, {out['events']} announced, {len(out['refused'])} refused; "
-                    f"{len(out['awaiting'])} led part(s) await the embed stage, "
-                    f"{len(out['left_to_fetch'])} left to the fetch"
-                    + (" — interrupted at the budget, resumes next beat" if out.get("interrupted") else ""))
-        except (contribute.ContributeRefused, emb.GateDeferred, counting.CoverageUnknown) as e:
-            if _publish_said.get(c.name) != str(e) and con is not None:
-                _publish_said[c.name] = str(e)
-                db.log_event(con, "info", "share", f"[{c.name}] publish: not this beat — {e}"[:500])
-        except Exception as e:   # noqa: BLE001 — one collection, not the thread
-            why = f"{type(e).__name__}: {e}"
-            if _publish_said.get(c.name) != why:
-                _publish_said[c.name] = why
-                _node_line("publish")(f"{c.name}: pass failed: {why}")
-        finally:
-            if con is not None:
-                con.close()
+                con = db.connect(c)
+
+                def say(m: str, _con=con) -> None:
+                    db.log_event(_con, "info", "share", m[:500])
+                def still(_name=c.name) -> bool:
+                    return (node_state.runs(node_state.worker_state(), node_state.EMBED)
+                            and _name not in node_state.paused_collections()
+                            and at_work.held(_name))       # its retirement ends the pass at its next ask
+                out = _publish_pass(c, codex, con, stop=_Until(time.monotonic() + budget_s, _stop, still),
+                                    log=say)
+                _publish_state[c.name] = {
+                    "at": time.time(), "snapshot": out.get("snapshot_id"), "peers": out.get("peers"),
+                    "probed": out.get("probed", 0), "bundled": len(out.get("held", [])),
+                    "awaiting": len(out.get("awaiting", [])), "left_to_fetch": len(out.get("left_to_fetch", [])),
+                    "accepted": len(out.get("accepted", [])), "refused": len(out.get("refused", [])),
+                    "announced": out.get("events", 0), "interrupted": bool(out.get("interrupted"))}
+                # the last pass, for `node show` in another process (app/node_show.py):
+                # a summary a pass, in the node's store
+                try:
+                    with closing(node_state.connect()) as ncon:
+                        db.set_control(ncon, f"{PUBLISH_KEY}{c.name}", json.dumps(_publish_state[c.name], sort_keys=True))
+                except Exception:   # noqa: BLE001 — telemetry
+                    pass
+                _publish_said.pop(c.name, None)
+                done[c.name] = out
+                if out.get("bundles") or out.get("refused"):
+                    say(f"[{c.name}] publish: {len(out['held'])} part(s) bundled from vectors held here, "
+                        f"{len(out['accepted'])} accepted, {out['events']} announced, {len(out['refused'])} refused; "
+                        f"{len(out['awaiting'])} led part(s) await the embed stage, "
+                        f"{len(out['left_to_fetch'])} left to the fetch"
+                        + (" — interrupted at the budget, resumes next beat" if out.get("interrupted") else ""))
+            except (contribute.ContributeRefused, emb.GateDeferred, counting.CoverageUnknown) as e:
+                if _publish_said.get(c.name) != str(e) and con is not None:
+                    _publish_said[c.name] = str(e)
+                    db.log_event(con, "info", "share", f"[{c.name}] publish: not this beat — {e}"[:500])
+            except Exception as e:   # noqa: BLE001 — one collection, not the thread
+                why = f"{type(e).__name__}: {e}"
+                if _publish_said.get(c.name) != why:
+                    _publish_said[c.name] = why
+                    _node_line("publish")(f"{c.name}: pass failed: {why}")
+            finally:
+                if con is not None:
+                    con.close()
     return done
 
 
@@ -8632,7 +8685,7 @@ def _settle_runs_for_search() -> None:
     locked, logged; never raises), and retries a deferral at its next beat.
     Its own thread: a re-check embeds sixteen texts, and a new run the
     whole set."""
-    from . import run_check
+    from . import at_work, run_check
     while not _stop.wait(SETTLE_BEAT_S):
         try:
             collections = collections_mod.load_all()
@@ -8685,10 +8738,14 @@ def _settle_runs_for_search() -> None:
             key = str(getattr(c, "manifest_path", c.name))
             if not run_check.applies(c) or not holds_vectors(c):
                 continue
-            if c.name in paused:
+            if c.name in paused or not at_work.held(c.name):
                 # PAUSED, STILL SEARCHED: its kept statements re-checked read
                 # only, nothing gated or written (`run_check.recheck_paused`);
-                # once per process, a deferral asked again at the next beat
+                # once per process, a deferral asked again at the next beat.
+                # AND ONE A `hold` COMMAND HOLDS (not paused: the worker stood
+                # aside for its write lock, 07 §7.7): the same read-only
+                # look, its lock never asked for — it was settled here, written
+                # under the command's lock (2026-12-19)
                 # A VERDICT, held or not, once per process and run heard; a
                 # DEFERRAL (raised: the encoder away, the re-check
                 # inconclusive) asked again at the next beat
@@ -8696,7 +8753,9 @@ def _settle_runs_for_search() -> None:
                     try:
                         _rechecked_paused[key] = run_check.recheck_paused(
                             c, stop=_stop.is_set,
-                            log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}"))
+                            log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}"),
+                            because=("the collection is paused" if c.name in paused
+                                     else "a command holds the collection"))
                     except Exception:   # noqa: BLE001 — a deferral: the next beat
                         pass
                 continue
@@ -8710,32 +8769,44 @@ def _settle_runs_for_search() -> None:
                 # dictionary lookup each beat otherwise, no connection opened
                 if not _settle_wanted(c):
                     continue
+                # A UNIT INTO A COLLECTION THE NODE RUNS (app/at_work.py `unit`,
+                # here and below): this thread asked "paused?" and nothing
+                # else, so a collection a `hold` command held — not paused —
+                # was settled under that command's lock, its connection made
+                # the manifest of one being made, and the retirement waited
+                # for nothing of this thread. Registered, THEN asked
+                with at_work.unit(c.name, "its run's settling") as mine:
+                    if not mine:
+                        continue
+                    con = None
+                    try:
+                        con = db.connect(c)
+                        _settle_the_run(con, c)
+                    except Exception:   # noqa: BLE001 — one collection, not the thread
+                        pass
+                    finally:
+                        if con is not None:
+                            con.close()
+                continue
+            if _endpoint_busy_holds(c):
+                continue            # held as busy by the embed stage: asked when the hold ends
+            with at_work.unit(c.name, "its run's settling") as mine:
+                if not mine:
+                    continue
                 con = None
                 try:
                     con = db.connect(c)
-                    _settle_the_run(con, c)
+                    if run_check.embed_allowed(con, c, stop=lambda n=c.name: _stop.is_set() or not at_work.held(n)):
+                        _settled_for_search.add(key)
+                        # the settle loaded the embedder: a collection on `off`
+                        # does not preload it, and it stays until LocalAI needs
+                        # the space (2026-11-08: nothing unloaded for being idle)
+                        _release_embedder(c, con, reason="the start-up run check")
                 except Exception:   # noqa: BLE001 — one collection, not the thread
                     pass
                 finally:
                     if con is not None:
                         con.close()
-                continue
-            if _endpoint_busy_holds(c):
-                continue            # held as busy by the embed stage: asked when the hold ends
-            con = None
-            try:
-                con = db.connect(c)
-                if run_check.embed_allowed(con, c, stop=_stop.is_set):
-                    _settled_for_search.add(key)
-                    # the settle loaded the embedder: a collection on `off`
-                    # does not preload it, and it stays until LocalAI needs
-                    # the space (2026-11-08: nothing unloaded for being idle)
-                    _release_embedder(c, con, reason="the start-up run check")
-            except Exception:   # noqa: BLE001 — one collection, not the thread
-                pass
-            finally:
-                if con is not None:
-                    con.close()
 
 
 #: how long a stopping worker waits for the resident keeper to give its pins
@@ -9633,14 +9704,26 @@ def _recheck_shares(prev, kept, current) -> None:
               flush=True)
 
 
-def retire_collection(name: str, timeout: float = 60.0) -> None:
+def retire_collection(name: str, timeout: float = 60.0, *, keep: bool = False) -> None:
     """`hold collection forget`, run by this worker's job thread (app/jobs.py,
     the DEPOSIT kind's op "forget"): the collection's threads told to stop
     and waited for, bounded — a pipeline thread finishes its document first
     (invariant 2) — so nothing of this process writes under a directory
     about to go. The held file is already gone, so no round starts them
-    again. Nothing to do for a collection this worker never ran."""
+    again. Nothing to do for a collection this worker never ran.
+
+    Its write lock goes at the end — or, with `keep`, stays this process's
+    until `let_go(name)`: a forget run here removes the folder AFTER this
+    returns, and the lock went at the next round's `_hold_locks`, whenever
+    that came — in the middle of the removal, where a maker of a collection
+    under the same name could take it (`lock.take` makes `state/` again)."""
     deadline = time.time() + timeout
+    # NO UNIT INTO IT BEGINS FROM NOW ON (app/at_work.py `unit`, `writing`):
+    # the maintainers, the publisher, the settling of runs and the jobs ask
+    # whether the node runs the collection AFTER they register, and the wait
+    # below is for the ones already in
+    from . import at_work
+    lock = _locks.pop(name, None)       # the node holds it only while it runs it; let go at the end
     threads: list[threading.Thread] = []
     pipe = _pipeline_threads.pop(name, None)
     if pipe is not None:
@@ -9655,7 +9738,10 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
         scan = _scan_threads.get(name)
     with _acquire_lock:
         fetch = _acquire_threads.get(name)
-    threads += [t for t in (scan, fetch) if t is not None]
+        # its archive fetch too (2026-12-19): told by the same event, and
+        # never waited for — a shard still landing when the lock went
+        archive = _archive_threads.get(name)
+    threads += [t for t in (scan, fetch, archive) if t is not None]
     # ITS RUN CHECK'S LOOK TOO (app/run_check.py `retire`): its stop was the
     # worker's alone, so a pause left its gate measuring for up to the rest of
     # the pass — the twin held, every other gate on it deferred — and its own
@@ -9686,7 +9772,6 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     # unit, and the unit each is in is waited for here, before the lock goes
     # (app/at_work.py: they register, THEN ask)
     try:
-        from . import at_work
         bound = max(0.0, deadline - time.time())
         if not at_work.wait_out(name, bound):
             print(f"[warn:worker] {name}: {', '.join(at_work.at(name)) or 'a unit'} is still in a unit after "
@@ -9695,6 +9780,17 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     except Exception as e:   # noqa: BLE001 — the retirement goes on
         print(f"[warn:worker] {name}: what is at work for it could not be waited for: "
               f"{type(e).__name__}: {e}", flush=True)
+    # WHAT A UNIT STARTED WHILE IT WAS WAITED FOR: a fetch asked again starts
+    # the collection's fetch from inside its unit (`_acquire_retried`), after
+    # the threads above were read. It was started with the event set above,
+    # so it stops at its first ask: waited for too, within the same bound
+    with _scan_lock:
+        late = [_scan_threads.get(name)]
+    with _acquire_lock:
+        late += [_acquire_threads.get(name), _archive_threads.get(name)]
+    for thread in late:
+        if thread is not None and thread not in threads and thread is not threading.current_thread():
+            thread.join(timeout=max(0.0, deadline - time.time()))
     # its catalog writer too, held by path: the directory goes, and a
     # collection made again under this name would inherit a writer on
     # deleted files (`catalog.release_under`). Its text index's writers too,
@@ -9716,15 +9812,43 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     except Exception:   # noqa: BLE001 — the forget goes on; the next start holds nothing
         pass
     _gone.pop(name, None)
-    lock = _locks.pop(name, None)       # the node holds it only while it runs it
     if lock is not None:
-        lock.release()
+        if keep:
+            _leaving[name] = lock
+        else:
+            lock.release()
+
+
+def let_go(name: str) -> None:
+    """The lock a retirement kept (`retire_collection(keep=True)`): released,
+    the removal it covered being over. Nothing to do where none was kept."""
+    lock = _leaving.pop(name, None)
+    if lock is not None:
+        try:
+            lock.release()
+        except Exception:   # noqa: BLE001 — its file went with the folder
+            pass
 
 
 # ---- the one writer per collection (07 §7.7) -------------------------------
 #: the write lock of every collection this worker runs, by name
 _locks: dict[str, object] = {}
+#: the lock of one the node runs no more and whose folder a job of this
+#: process is removing (`retire_collection(keep=True)`, `let_go`): no unit
+#: starts into it (it is out of `_locks`) and no other process takes it
+_leaving: dict[str, object] = {}
 _lock_nagged: dict[str, str] = {}
+
+
+def _node_holds(name: str) -> bool:
+    return name in _locks
+
+
+# how a unit of a thread that serves every collection asks whether the node
+# runs a collection now (app/at_work.py `unit`, `writing`): this table, read
+# when asked — a test that replaces the table is asked through the new one
+from . import at_work as _at_work  # noqa: E402
+_at_work.held_by(_node_holds)
 
 
 def _hold_locks(collections, paused: set[str], cons=None) -> list:
@@ -9745,7 +9869,7 @@ def _hold_locks(collections, paused: set[str], cons=None) -> list:
             if lock is not None:
                 lock.release()
     for name, c in live.items():
-        if name in paused or name in _locks:
+        if name in paused or name in _locks or name in _leaving:
             continue
         # A COLLECTION FORGOTTEN SINCE THIS ROUND'S LIST WAS READ: its folder is
         # gone, and taking its lock would make it again (`lock.take` creates the
@@ -9757,6 +9881,8 @@ def _hold_locks(collections, paused: set[str], cons=None) -> list:
         try:
             _locks[name] = lock_mod.take(Path(c.manifest_path).parent, name,
                                          "the node (worker)")
+            from . import at_work
+            at_work.took(name)          # a new holding: what was kept open for the last one is stale
             # the collection runs again: its run check's looks may start
             # (app/run_check.py `retire`'s tombstone)
             from . import run_check
@@ -9783,6 +9909,8 @@ def _hold_locks(collections, paused: set[str], cons=None) -> list:
 def _release_locks() -> None:
     for name in list(_locks):
         _locks.pop(name).release()
+    for name in list(_leaving):
+        let_go(name)
 
 if __name__ == "__main__":
     from . import log_file, process_exit

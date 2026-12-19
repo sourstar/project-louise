@@ -419,10 +419,16 @@ def _deposit(args: dict[str, Any]) -> dict[str, Any]:
         # collection's threads before a byte under its directory goes
         from . import worker
         from .hold import forget as forget_mod
-        return forget_mod.forget(louise._default_root(), name,
-                                 kinds=tuple(args.get("kinds") or ()),
-                                 retire=worker.retire_collection,
-                                 with_corpus=bool(args.get("with_corpus")))
+        # ...and its write lock stays this process's until the folder is gone
+        # (`retire_collection(keep=True)`, `let_go`): it went at the next
+        # round, in the middle of the removal
+        try:
+            return forget_mod.forget(louise._default_root(), name,
+                                     kinds=tuple(args.get("kinds") or ()),
+                                     retire=lambda n: worker.retire_collection(n, keep=True),
+                                     with_corpus=bool(args.get("with_corpus")))
+        finally:
+            worker.let_go(name)
     if op == "source-erase":
         from .hold import sources
         return sources.erase(name, args["url"])
