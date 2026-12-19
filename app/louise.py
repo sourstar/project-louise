@@ -1375,14 +1375,29 @@ def cmd_collection_refit(a) -> int:
     params = _layer_params(a.layer_param)
     given = getattr(a, "reliability", None)
     sister = getattr(a, "reliability_of", None)
-    if sum(map(bool, (params, given, sister))) != 1:
+    credits_of = getattr(a, "archive_credits_of", None)
+    if sum(map(bool, (params, given, sister, credits_of))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
                          "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (the index of "
-                         "her descriptions' author, held by SISTER or by herself), one of the three")
+                         "reliability index, 09 §9.3 version 14), --reliability-of SISTER (the index of "
+                         "her descriptions' author, held by SISTER or by herself) or --archive-credits-of "
+                         "SISTER (the archive entries her layers read, 02 §2.7), one of the four")
     old = refit_mod.predecessor(root, name)
     make = None
-    if given or sister:
+    genesis = None
+    if credits_of:
+        from app import collections as collections_mod
+        from app.hold import collection as col, deposit
+        of = col.resolve(root, credits_of)[1]
+        make = lambda c: refit_mod.with_archive_credits(c, of)     # noqa: E731
+        layers = old.layers
+        new = make(old)                                 # refused in words before anything
+        # what she imports stays what she imported: her sister's space's vectors are not hers
+        imported = collections_mod._load_one(deposit.held_file(root, name)).genesis_archive
+        first = [c.archive for c in cx.archive_credits(new)]
+        if (first[0] if first else None) != imported:
+            genesis = imported or ""
+    elif given or sister:
         if sister:
             from app.hold import collection as col
             of = old if sister == name else col.resolve(root, sister)[1]
@@ -1404,11 +1419,19 @@ def cmd_collection_refit(a) -> int:
     log = lambda m: print(m, flush=True)        # noqa: E731
     if a.dry_run:
         pl = refit_mod.plan(root, name, layers, key=key, processes=a.processes, dry=True,
-                            affected_max=a.affected_max, log=log, make=make)
+                            affected_max=a.affected_max, log=log, make=make, genesis=genesis)
         print(f"refit {name} (a dry run: nothing written)")
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
-        if make is not None:
+        if credits_of:
+            added = [c for c in cx.archive_credits(pl["codex"]) if c not in cx.archive_credits(old)]
+            for c in added:
+                print(f"  credit      archive {c.archive} from {credits_of}: coverage {json.dumps(c.coverage)}")
+            print(f"  space       {pl['codex'].space_id} (unchanged)")
+            print(f"  file        genesis_archive = {json.dumps(genesis)} (imports none of its vectors)"
+                  if genesis is not None else "  file        genesis_archive as it is")
+            print("  affected    none: a credit is in no record byte, and her stored cut is her sister's")
+        elif make is not None:
             author = rel.author_of((old.step_of or {}).get("method") or {})
             print(f"  author      {author['id']} — model {author['model'][:23]}…, prompt {author['prompt'][:23]}…")
             for e in pl["codex"].reliability or ():
@@ -1452,7 +1475,7 @@ def cmd_collection_refit(a) -> int:
               "replace the old id everywhere, re-key the others and platform.toml, attest; then restart the node")
         return 0
     refit_mod.run(root, name, layers, key=key, now=_utc_now(), processes=a.processes,
-                  affected_max=a.affected_max, log=log, make=make)
+                  affected_max=a.affected_max, log=log, make=make, genesis=genesis)
     return 0
 
 
@@ -1743,9 +1766,16 @@ def _sister_new(a, say) -> int:
                          f"{her_sister_name}'s space carries its vectors (`dev carry`)")
     # what cuts the chunks, compared as the carry compares it (hold/carry.py
     # A1h/A1i): the chunker whole, the rule, the input form — a layer written
-    # before version 5 names no `input`, and its form is text
+    # before version 5 names no `input`, and its form is text — and what the
+    # rule reads beyond the record (`layers.rule_input`, 2026-12-18: an
+    # `archive:` rule over her own credits, which a new space does not carry;
+    # wikipedia-nemo cut the archive-read articles by CDC under her sister's
+    # rule and read an index cut VERBATIM)
+    from app import layers as layers_mod
+
     def cut(c) -> list:
-        return [(l.chunker.to_dict(), l.rule, l.form) for l in c.layers]
+        return [(l.chunker.to_dict(), l.rule, l.form, layers_mod.rule_input(c, l.rule))
+                for l in c.layers]
     if source.cleaning_version != her_sister.cleaning_version:
         raise CodexError(f"--sister-of {her_sister_name}: its cleaning is {her_sister.cleaning_version}, "
                          f"{source_name}'s space's {source.cleaning_version}: a sister keeps her sister's "
@@ -1900,7 +1930,12 @@ def _sister_new(a, say) -> int:
         name = col.name_of(root, sister.collection_id)
         if sister.space_id != source.space_id:
             raise CodexError(f"{name}: made in space {sister.space_id[:23]}…, not {source_name}'s: forget it")
+        # the archives her layers read and her sister's encoder embedded: not
+        # imported into her (02 §2.7, amended 2026-12-18)
+        genesis = col.imported_archive(sister, her_sister, space_from=None if (
+            layer_params or truncate is not None or encoder_from) else source)
         held = _write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
+                                genesis_archive=genesis,
                                 **(_encoder_of(root, her_sister_name, {
                                     "encoder": a.encoder, "api": api, "embed_model": model})
                                                  if layer_params or truncate is not None else
@@ -3054,7 +3089,8 @@ def _write_held_file(root, codex, encoder: str | None = None,
                      query_encoder: str | None = None, *, source: str | None = None,
                      api: str = "openai", embed_model: str | None = None,
                      query_model: str | None = None, share: bool = False,
-                     embed: str = "off", selection: str | None = None) -> Path:
+                     embed: str = "off", selection: str | None = None,
+                     genesis_archive: str | None = None) -> Path:
     """07 §7.8: `hold collection create` writes `collections/<name>.toml`,
     and the file existing is the collection being held.
 
@@ -3082,6 +3118,11 @@ def _write_held_file(root, codex, encoder: str | None = None,
     `p2p` publishes, so it needs sharing: asked for on a collection that is
     not shared, it is written as `all`, which is how the worker would run it
     anyway (07 §7.8: "a file … p2p with share = false runs as all").
+
+    `genesis_archive`: stated only where the Codex's default is not what
+    this node imports (`col.imported_archive`): `""` for a sister in a new
+    space whose archive credit her layers read and whose vectors are her
+    sister's space's (02 §2.7, amended 2026-12-18).
     """
     embed = check_embed_mode(embed)
     if embed == "p2p" and not share:
@@ -3124,6 +3165,7 @@ def _write_held_file(root, codex, encoder: str | None = None,
                       else 'kinds = ["records", "vectors"]\n')
                    + f'embed = "{embed}"\n'
                    + f"share = {'true' if share else 'false'}\n"
+                   + (f"genesis_archive = {q(genesis_archive)}\n" if genesis_archive is not None else "")
                    # 07 §7.8 `source`: a fetched collection reads its documents
                    # from the shards it holds (app/plugins/shard.py)
                    + (f'source = "{source}"\n' if source else "")
@@ -3466,12 +3508,13 @@ def cmd_derive(a) -> int:
                         key=key, now=_utc_now(), pairs=pairs,
                         name=getattr(a, "name", None))
     _acceptance(her_sister, sister)
+    genesis = col.imported_archive(sister, her_sister, declared=a.archives or (), space_from=space_from)
     if encoder:
         held = _write_held_file(a.root, sister, encoder, query_encoder, api=api,
-                                embed_model=models[0], query_model=models[1])
+                                embed_model=models[0], query_model=models[1], genesis_archive=genesis)
     else:
-        held = _write_held_file(a.root, sister, **_inherited_encoder(a.root, sister, her_sister,
-                                                                     space_from))
+        held = _write_held_file(a.root, sister, genesis_archive=genesis,
+                                **_inherited_encoder(a.root, sister, her_sister, space_from))
     print(f"held: {held}", file=sys.stderr)
     print(sister.collection_id)
     return 0
@@ -5256,8 +5299,27 @@ def cmd_embedder_tree_diff(a) -> int:
 def cmd_node_release_oom(a) -> int:
     """`node release-oom --cause TEXT | --diagnostic TEXT` (07 §7.3): the
     worker's OOM hold lifted, naming which (app/oom_hold.py); its guard
-    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force."""
+    starts the worker within HOLD_POLL_S. Exit 2 where no hold is in force.
+    With `--check NAME`: that collection's scheduled check, held after the
+    kernel killed it for memory (app/scheduled_checks.py `release`); it runs
+    again at the worker's next beat."""
     from app import oom_hold
+    if getattr(a, "check", None):
+        from app import collections as collections_mod, scheduled_checks
+        try:
+            out = scheduled_checks.release(collections_mod.louise_root() / "collections", a.check,
+                                           cause=a.cause, diagnostic=a.diagnostic)
+        except ValueError as e:
+            print(f"louise node release-oom: {e}", file=sys.stderr)
+            return 2
+        if out is None:
+            print(f"louise node release-oom: {a.check}: its scheduled check is not held for memory",
+                  file=sys.stderr)
+            return 2
+        _print({"collection": a.check, "released": out["released"],
+                "says": "its scheduled check runs again at the worker's next beat, admitted at the default "
+                        "until it measures its own peak"})
+        return 0
     try:
         out = oom_hold.release(cause=a.cause, diagnostic=a.diagnostic)
     except ValueError as e:
@@ -6575,9 +6637,12 @@ def cmd_snapshot_create(a) -> int:
             held = seed.seed_holder(a.root, ref_name, source, from_snapshot=source_snapshot,
                                     log=lambda m: print(m, file=sys.stderr))
             print(held["snapshot"])
+            _attest_seeded(a.root, ref_name, ref_codex, seed.latest_snapshot(a.root, ref_name, src_snap.snapshot_id),
+                           source=source, verified=held["verified"])
             return 0
         seeded = seed.seed_shards(a.root, ref_name, source, from_snapshot=source_snapshot,
                                   log=lambda m: print(m, file=sys.stderr))
+        verified = seeded["verified"]
         snapshot_id = snapshot_id or seeded["snapshot_id"]
         # the parts are held to the SOURCE's snapshot, whose id the seeded one
         # need not share (seed.seeded_snapshot_id)
@@ -6607,7 +6672,30 @@ def cmd_snapshot_create(a) -> int:
         return 0
     doc = sn.sign_snapshot(a.root, name, snap, key, now=_utc_now())
     print(f"  signed by   {len(doc['signatures'])} key(s)")
+    if seeding:
+        _attest_seeded(a.root, name, ref_codex, snap, source=source, verified=verified, key=key)
     return 0
+
+
+def _attest_seeded(root, name: str, codex, snap, *, source: str, verified, key=None) -> dict:
+    """A seeded snapshot's checks from what its seed proved (03 §3.4, amended
+    2026-12-18; app/hold/seeded_checks.py): roots from the seed's own hashes,
+    the source's verdicts by this key carried. A peer with no key or no known
+    image attests nothing, and the scheduled plan checks it as before."""
+    from app.hold import equivalence, seeded_checks
+    if key is None:
+        from app.bundles import keys as node_keys
+        try:
+            key = node_keys.load_signing_key()
+        except Exception as e:                          # noqa: BLE001 — an unsigned peer still works
+            print(f"note: seeded checks not attested — {e}", file=sys.stderr)
+            return {}
+    got = seeded_checks.attest_seeded(root, name, codex, snap, source=source, verified=verified,
+                                      key=key, platform_image=equivalence.running_image(),
+                                      log=lambda m: print(m, file=sys.stderr))
+    if got.get("why"):
+        print(f"note: seeded checks — {got['why']}", file=sys.stderr)
+    return got
 
 
 def cmd_vectors_export(a) -> int:
@@ -7424,8 +7512,15 @@ def cmd_figures_embed(a) -> int:
     # writes the `figures` table, which the worker never touches, so it runs
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
-    _take_figures_lease(a.root, name)
     local = rec.local_collection(a.root, name, codex)
+    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
+    # model path of a collection; operator, 2026-12-18)
+    from app import db as db_mod
+    off = db_mod.model_work_off(local) if not a.dry_run else None
+    if off:
+        print(f"louise: {off} — its images are not embedded", file=sys.stderr)
+        return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
+    _take_figures_lease(a.root, name)
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -7452,7 +7547,7 @@ def cmd_figures_embed(a) -> int:
                              renditions=renditions, place=place, held=held)
 
     holder = _lease_holder("hold figures embed")
-    stop = threading.Event()
+    stop = _ModeStop(local) if not a.dry_run else threading.Event()
     seen: set = set()
     recipe = None
     embed = lambda images: []                       # noqa: E731 — a dry run asks nothing
@@ -7530,10 +7625,52 @@ def cmd_figures_embed(a) -> int:
         for line in out.faults[:10]:
             print(f"    {line}", file=sys.stderr)
     if out.interrupted:
+        why = getattr(stop, "off", None)
+        if why:
+            print(f"louise: {why} — set during the pass: stopped after the batch in flight, "
+                  f"what was answered was written", file=sys.stderr)
+            return 2
         print("  interrupted between requests; what was answered was written and a re-run "
               "continues (07 §7.7)", file=sys.stderr)
         return 130
     return 0
+
+
+class _ModeStop:
+    """`hold figures embed`'s stop: a signal, or the collection's embed mode
+    turned "off" during the pass (`db.model_work_off`, asked at most every
+    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    committed (invariant 2)."""
+
+    MODE_EVERY_S = 30.0
+
+    def __init__(self, collection) -> None:
+        import threading
+        self._event = threading.Event()
+        self._collection = collection
+        self._asked = 0.0
+        self.off: str | None = None
+
+    def set(self) -> None:
+        self._event.set()
+
+    def is_set(self) -> bool:
+        import time as _time
+        if self._event.is_set():
+            return True
+        now = _time.monotonic()
+        if now - self._asked >= self.MODE_EVERY_S:
+            self._asked = now
+            from app import db as db_mod
+            off = db_mod.model_work_off(self._collection, unread_is_off=False)
+            if off:
+                self.off = off
+                self._event.set()
+                return True
+        return False
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self._event.wait(timeout) or self.is_set()
 
 
 def _figures_count_only(a, name: str, codex) -> int:
@@ -7726,8 +7863,9 @@ def run_check(a):
     from app.hold import origin_run as origin_run_mod
     run = origin_run_mod.run_of(codex, snapshot)
     origin_dir = _check_origin(a, codex, local=local, run=run)
+    attest = _Attester(a.root, name, codex, snapshot)
     report = chk.run(
-        a.root, name, codex, snapshot, seed=seed,
+        a.root, name, codex, snapshot, seed=seed, keep=_kept_checks(a, name, codex, snapshot),
         checks=a.checks.split(",") if a.checks else None, sample=a.sample,
         embed=embed, reference=reference,
         reparse=_reparse_from(codex, name, origin_dir, run=run),
@@ -7742,46 +7880,93 @@ def run_check(a):
             ids, collection=local),
         origin_is_copy=_is_kept_copy(local, origin_dir, root=a.root, name=name),
         calibration_answers=calibration_answers,
+        on_outcome=attest,
         log=lambda m: print(m, file=sys.stderr))
+    report = dataclasses.replace(report, attestations=attest.written)
+    return name, codex, snapshot, seed, report
 
-    written: dict[str, str] = {}
-    if any(o.attestable for o in report.outcomes):
+
+class _Attester:
+    """Each check's attestation written AS THE CHECK ENDS (`chk.run`'s
+    `on_outcome`), not when the run ends: a run stopped at its bound or by a
+    signal keeps what it proved (2026-12-18: wikidata's roots and chunks
+    passed on 12-16 and the 3 h bound ended the run during the next check,
+    so neither was written, and the copy stayed in quarantine). The key and
+    the image are read at the first attestable outcome, and their notes
+    said once, as before."""
+
+    def __init__(self, root, name: str, codex, snapshot) -> None:
+        self.root, self.name, self.codex, self.snapshot = root, name, codex, snapshot
+        self.written: dict[str, str] = {}
+        self._ready = False
+        self._key = self._image = None
+
+    def _prepare(self) -> None:
+        self._ready = True
         from app.bundles import keys as node_keys
         try:
-            key = node_keys.load_signing_key()
+            self._key = node_keys.load_signing_key()
         except Exception as e:                          # noqa: BLE001
             # 07 §7.8: "`NODE_KEY_PATH` unset means this peer cannot sign …
             # import, check and search work without it". The report counts
             # on this peer alone, which is what §7.3 says it does.
             print(f"note: unsigned — {e}", file=sys.stderr)
-            key = None
+            return
         # 09 §9.8: `platform_image` is "the image the verifier ran" — never
         # the Codex's, which it wrote until 2026-09-21 and so turned a new
         # image's equivalence failure into the collection's own (03 §3.4).
         # A process that cannot name its image attests nothing.
         from app.hold import equivalence
-        ran_in = equivalence.running_image()
-        if key is not None and ran_in is None:
+        self._image = equivalence.running_image()
+        if self._image is None:
             print("note: unattested — this process does not know the image it "
                   "runs in (LOUISE_PLATFORM_IMAGE, which the deploy sets), and an "
                   "attestation names it (09 §9.8)", file=sys.stderr)
-        if key is not None and ran_in is not None:
-            # by identity at the end, not by the name the check started under
-            # (a scheduled check runs for up to half an hour; the gutenberg
-            # re-pin renamed its collection meanwhile, 2026-10-20)
-            name_now = col.where_now(a.root, name, codex.collection_id)
-            if name_now is None:
-                print(f"note: unattested — {name} is held under no name now (forgotten while it was "
-                      f"checked); nothing written", file=sys.stderr)
-            else:
-                if name_now != name:
-                    print(f"note: {name} was renamed {name_now} while it was checked; the attestations "
-                          f"are kept there", file=sys.stderr)
-                written = chk.write_attestations(
-                    a.root, name_now, report, codex, snapshot, key,
-                    platform_image=ran_in, now=_utc_now())
-    report = dataclasses.replace(report, attestations=written)
-    return name, codex, snapshot, seed, report
+
+    def __call__(self, outcome) -> None:
+        if not (outcome.attestable or outcome.kept):
+            return
+        if not self._ready:
+            self._prepare()
+        if self._key is None or self._image is None:
+            return
+        # by identity at each write, not by the name the check started under
+        # (a scheduled check runs for hours; the gutenberg re-pin renamed its
+        # collection meanwhile, 2026-10-20)
+        name_now = col.where_now(self.root, self.name, self.codex.collection_id)
+        if name_now is None:
+            print(f"note: unattested — {self.name} is held under no name now (forgotten while it was "
+                  f"checked); nothing written for {outcome.check}", file=sys.stderr)
+            return
+        if name_now != self.name:
+            print(f"note: {self.name} was renamed {name_now} while it was checked; the attestations "
+                  f"are kept there", file=sys.stderr)
+            self.name = name_now
+        from app.hold import check as chk
+        one = chk.Report(self.codex.collection_id, self.snapshot.snapshot_id, self.snapshot.hash,
+                         (outcome,))
+        self.written.update(chk.write_attestations(
+            self.root, name_now, one, self.codex, self.snapshot, self._key,
+            platform_image=self._image, now=_utc_now()))
+
+
+def _kept_checks(a, name: str, codex, snapshot):
+    """`--keep-attested` (the scheduled check's first run of a snapshot): a
+    check this peer's own PASS attestation of this very snapshot, younger than
+    one cadence, already covers is reported from it and not run again (03
+    §3.4, amended 2026-12-18; app/hold/seeded_checks.py `kept`). Without a
+    key nothing of this peer's is held, and every check runs."""
+    if not getattr(a, "keep_attested", False):
+        return None
+    from app import scheduled_checks
+    from app.bundles import keys as node_keys
+    from app.hold import envelope as env, seeded_checks
+    try:
+        key = node_keys.load_signing_key()
+    except Exception:                                   # noqa: BLE001 — nothing of ours to keep
+        return None
+    return seeded_checks.kept(a.root, name, codex, snapshot, key_text=env.key_text(key.verify_key),
+                              period_s=scheduled_checks.period_of(codex))
 
 
 def _check_build(a) -> int:
@@ -9667,6 +9852,9 @@ def build_parser() -> argparse.ArgumentParser:
     rel = p.add_mutually_exclusive_group(required=True)
     rel.add_argument("--cause", default=None, help="what it was processing and its measured peak, in words")
     rel.add_argument("--diagnostic", default=None, help="what was added that will name it the next time")
+    p.add_argument("--check", default=None, metavar="COLLECTION",
+                   help="lift the hold on this collection's scheduled check instead (the kernel killed it "
+                        "for memory; the worker went on)")
     p.set_defaults(fn=cmd_node_release_oom)
     p = nverbs.add_parser("resume", help="the node — back to what its mode runs — or one collection")
     p.add_argument("collection", nargs="?", default=None)
@@ -10079,6 +10267,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "prompt, 09 §9.3, 2026-12-12), taken from SISTER — a step-sister whose "
                         "descriptions the same author wrote — or from herself (re-keyed on the author); "
                         "another author is refused: it has no index until its own campaign")
+    p.add_argument("--archive-credits-of", dest="archive_credits_of", default=None, metavar="SISTER",
+                   help="instead of --layer-param: SISTER's archive entries for the archives her layers' "
+                        "`archive:` rules read, as `derive` keeps them for a sister in a new space (02 §2.7, "
+                        "amended 2026-12-18) — her identity replaced everywhere, no record or cut moved, and "
+                        "her file states genesis_archive = \"\" (those vectors are SISTER's space's)")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
@@ -10802,6 +10995,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "against the current trusted list and fresh revocation responses")
     p.add_argument("--json", action="store_true",
                    help="09 §9.8's report object")
+    p.add_argument("--keep-attested", dest="keep_attested", action="store_true",
+                   help="roots, records, chunks and records-vs-origin that this peer's own PASS attestation "
+                        "of this very snapshot, younger than one cadence, already covers are reported from it "
+                        "and not run again — the scheduled check's first run of a snapshot (03 §3.4, "
+                        "amended 2026-12-18)")
     p.add_argument("--build", action="store_true",
                    help="the BUILD's checks instead of the plan's: how the collection was made on this "
                         "node (one unit one live row; a document with no chunk states why), from its "

@@ -203,3 +203,76 @@ def test_a_carried_row_somewhere_else_is_relocated_without_a_fetch(con, monkeypa
     row = con.execute("SELECT path, mtime, error, rdf_done FROM documents").fetchone()
     assert p.fetched == [] and counts["relocated"] == 1
     assert tuple(row) == ("/d/1", T0, None, 1)
+
+
+# ── a ref with no stamp (wikidata, 2026-12-18) ───────────────────────────
+
+def _unstamped_row(con, path="/dump1#7", txt_hash=None):
+    """A row as wikidata's first scan writes it: no stamp, no hash, parsed."""
+    con.execute("INSERT INTO documents(uid,source,native_id,path,txt_hash,rdf_done,updated_at) "
+                "VALUES('t:1','t','1',?,?,1,0)", (path, txt_hash))
+    con.commit()
+
+
+class _MovesAlone(_Plugin):
+    ORIGIN_MOVES_ALONE = True
+
+
+@pytest.mark.parametrize("held_hash", [False, True])
+def test_a_changed_unit_of_the_next_dump_with_no_stamp_is_hashed_and_changed(con, monkeypatch, held_hash):
+    """Wikidata's refs carry no (mtime, size) and a dump the cursor never saw
+    gives no word: every entity of the 2026-11 dump read as RELOCATED, its
+    path moved and its marks kept, never hashed — the update then built
+    from the previous dump's lines."""
+    p = _MovesAlone()
+    p.bytes["/dump1#7"] = b'{"id":"Q1","claims":{}}'
+    p.bytes["/dump2#9"] = b'{"id":"Q1","claims":{"P31":[5]}}'
+    _unstamped_row(con, txt_hash=hashlib.sha256(p.bytes["/dump1#7"]).hexdigest() if held_hash else None)
+    ref = DocRef(source_id="t", native_id="1", locator="/dump2#9")
+    counts = _apply(con, p, [ref], monkeypatch, now=T0 + 200)
+    row = _row(con)
+    assert counts["changed"] == 1 and counts["relocated"] == 0, counts
+    assert row["path"] == "/dump2#9" and row["rdf_done"] == 0
+    assert row["txt_hash"] == hashlib.sha256(p.bytes["/dump2#9"]).hexdigest()
+
+
+def test_an_unchanged_unit_of_the_next_dump_with_no_stamp_keeps_its_stages(con, monkeypatch):
+    """The same bytes at the next dump's locator: hashed against the line the
+    row still names (`_held_hash`), relocated, every mark kept (RULE 1)."""
+    p = _MovesAlone()
+    p.bytes["/dump1#7"] = p.bytes["/dump2#9"] = b'{"id":"Q1"}'
+    _unstamped_row(con)
+    counts = _apply(con, p, [DocRef(source_id="t", native_id="1", locator="/dump2#9")], monkeypatch,
+                    now=T0 + 200)
+    row = _row(con)
+    assert counts["relocated"] == 1 and counts["changed"] == 0, counts
+    assert row["path"] == "/dump2#9" and row["rdf_done"] == 1
+    assert row["txt_hash"] == hashlib.sha256(b'{"id":"Q1"}').hexdigest()
+
+
+def test_a_ref_with_no_stamp_at_its_own_locator_is_not_fetched(con, monkeypatch):
+    p = _MovesAlone()
+    p.bytes["/dump1#7"] = b'{"id":"Q1"}'
+    _unstamped_row(con)
+    _apply(con, p, [DocRef(source_id="t", native_id="1", locator="/dump1#7")], monkeypatch, now=T0 + 200)
+    assert p.fetched == []
+
+
+def test_wikidata_compares_the_next_dump_with_the_line_the_row_names():
+    from app.plugins.wikidata.source import WikidataSource
+    assert WikidataSource.ORIGIN_MOVES_ALONE is True
+
+
+def test_a_batch_times_its_write_phase(con, monkeypatch):
+    # the scan's progress line splits a batch's write phase (München,
+    # 2026-12-18): lock wait, statements, commit — accumulated across batches
+    plugin = _Plugin()
+    plugin.bytes["/c/1"] = b"hello"
+    monkeypatch.setattr(discovery.time, "time", lambda: T0 + 0.5)
+    timing: dict = {}
+    for _ in range(2):
+        counts = {k: 0 for k in KEYS}
+        assert discovery._apply_batch(con, plugin, [_ref(T0 - 10)], counts, None, wait=True,
+                                      withdraw=None, collection=None, timing=timing)
+    assert timing["statements"] >= 1
+    assert all(timing[k] >= 0.0 for k in ("lock_s", "write_s", "commit_s"))

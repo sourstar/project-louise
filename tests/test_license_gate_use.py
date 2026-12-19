@@ -126,6 +126,11 @@ def test_seeding_withholds_an_unacknowledged_collection(tmp_path, monkeypatch):
 
     monkeypatch.setattr(seeding, "get_seeder", lambda: _FakeSeeder())
     monkeypatch.setattr(seeding, "read_published", lambda con: [{"name": "x"}])
+    # BOTH ARE SHARED: since 2026-12-17 the tick serves a collection only while
+    # it wants serving (`share.seeder.wants_serving`, share = false serves
+    # nothing). Here the licence alone decides between the two
+    from app.share import seeder as share_seeder
+    monkeypatch.setattr(share_seeder, "wants_serving", lambda collection: True)
     from app import db
     cons = {"pm": db.connect(withheld), "ok": db.connect(ok)}
     seeding.tick([withheld, ok], cons, cons["ok"], "running")

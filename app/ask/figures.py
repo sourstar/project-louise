@@ -339,18 +339,43 @@ def figure_place(collection: str, uid: str, hash_: str, *,
         raise FigureNotServed(403, f"{name}: a red-class collection's figures are never served (04 §4.4)")
     from app import licensing
     held = collections_mod.by_name(name)
-    if held is not None and licensing.state_for(held) == licensing.MISSING:
+    # judged on disk, so of a collection the loader holds none of as well (a
+    # peer copy whose file it refuses): until 2026-12-18 that one's plates
+    # were served unasked (`licensing.state_on_disk`)
+    if licensing.state_on_disk(root, name, codex) == licensing.MISSING:
         raise FigureNotServed(403, f"{name}: its terms are not acknowledged; nothing of it is used (04 §4.4)")
     shard_tree = col.shard_dir_of(root, name)
-    got = record_of(shard_tree, seeder.cached_snapshot(shard_tree), uid, _order(codex))
-    if got is None:
-        raise FigureNotServed(404, f"{uid}: no record held")
-    record, shard = got
     try:
         want = fig.bare(hash_)
     except fig.FigureError:
         # a hash that is no hash names no figure: 404, as any other this record does not name (it was a 500)
         raise FigureNotServed(404, f"{uid} names no figure {str(hash_)[:20]!r}: not a sha256") from None
+    try:
+        snap = seeder.cached_snapshot(shard_tree)
+    except Exception:   # noqa: BLE001 — no snapshot: the unpublished record below
+        snap = None
+    got = record_of(shard_tree, snap, uid, _order(codex)) if snap is not None else None
+    from app.ask import unpublished
+    if got is not None and unpublished.withheld_in(got[0]) and not any(
+            fig.bare(str(e["hash"])) == want for e in got[0].get("figures") or []):
+        got = None          # a picture the snapshot's rule withheld, held here since (2026-12-17)
+    if got is None:
+        # A RECORD NEWER THAN THE SNAPSHOT (app/ask/unpublished.py; operator,
+        # 2026-12-17): the one this node holds, its plate from its origin unit
+        from app.ask import unpublished
+        rec = unpublished.record(held, uid)
+        if rec is None:
+            raise FigureNotServed(404, f"{uid}: no record held")
+        entry = next((e for e in rec.get("figures") or [] if fig.bare(str(e["hash"])) == want), None)
+        if entry is None:
+            raise FigureNotServed(404, f"{uid} names no figure {want[:12]}…")
+        if not entry.get("carried", True):
+            raise FigureNotServed(404, f"{want[:12]}… is not carried by this collection: asking again never works")
+        path = unpublished.container(held, shard_tree, rec, want)
+        if path is None:
+            raise FigureNotServed(404, f"{want[:12]}… is not held here yet")
+        return path, want, entry, shard_tree
+    record, shard = got
     entry = next((e for e in record.get("figures") or [] if fig.bare(str(e["hash"])) == want), None)
     if entry is None:
         raise FigureNotServed(404, f"{uid} names no figure {want[:12]}…")

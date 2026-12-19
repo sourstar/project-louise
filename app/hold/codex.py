@@ -923,7 +923,11 @@ class Credit:
       archive    a pre-embedded archive whose vectors this collection
                  carries. Expanded from the platform's registry by the
                  recipe's `archives`. Follows the SPACE — a sister in a
-                 new space has her own, a corrective sister has none.
+                 new space has her own, a corrective sister has none —
+                 but for the archives her layers' `archive:` rules read,
+                 which a sister in a new space keeps for their coverage
+                 and her records' text, never for their vectors (02 §2.7,
+                 amended 2026-12-18).
       community  the peers who embed, as ONE collective and never a
                  roster: a roster is unbounded and changing and belongs
                  in the coverage map (02 §2.5), where it cannot fix at

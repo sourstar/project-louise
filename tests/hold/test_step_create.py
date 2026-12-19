@@ -188,21 +188,61 @@ def test_her_method_checks_the_makers_and_date_her_sources_plugin_states():
 
 def test_a_source_supplies_its_own_prompt_and_one_that_does_not_gets_the_platforms():
     """Operator, 2026-12-07: "each source supplies its own prompt, with an
-    operator option"."""
+    operator option"; 2026-12-17: "For the legal collections use a proper
+    prompt. Use by default the same prompt for the met, the louvre, gutenberg
+    and any future similar collection. A creator can adjust their
+    recommended prompts freely"."""
+    from app.plugins import eli
     platform = sc.defaults()["prompt"]
-    met = sc.describe_prompt("met")
-    assert met and sc.choose_prompt("met", platform) == (met, "met's own")
-    assert sc.describe_prompt("pubmed") is None and sc.describe_prompt(None) is None
-    text, whose = sc.choose_prompt("pubmed", platform)
-    assert text == platform and whose.startswith("the platform's: pubmed supplies none")
+    for legal in ("eurlex", "legi", "neuris", "normattiva"):
+        assert sc.describe_prompt(legal) == eli.DESCRIBE_PROMPT
+        assert sc.choose_prompt(legal, platform) == (eli.DESCRIBE_PROMPT, f"{legal}'s own")
+    for museum_or_book in ("met", "louvre", "gutenberg", "pubmed", None):
+        assert sc.describe_prompt(museum_or_book) is None
+        text, whose = sc.choose_prompt(museum_or_book, platform)
+        assert text == platform and whose.startswith("the platform's default")
     assert sc.choose_prompt("met", platform, operator="Say what you see.") == \
         ("Say what you see.", "the operator's file (--prompt-file)")
 
 
-def test_the_mets_prompt_is_the_platforms_text_until_the_test_names_another():
-    """No step-sister's bytes move with the change itself (RULE 1): the Met's
-    own prompt is the text every Met step-sister was made with."""
-    assert sc.describe_prompt("met") == sc.defaults()["prompt"]
+def test_the_legal_prompt_transcribes_printed_text_and_never_guesses():
+    from app.plugins import eli
+    p = eli.DESCRIBE_PROMPT
+    assert "Transcribe its printed text" in p and "instead of guessing" in p
+    assert "signatures and stamps: say only that they are there" in p
+    assert p != sc.defaults()["prompt"]
+
+
+def test_a_source_with_a_figures_side_gives_her_its_text_space(monkeypatch):
+    """2026-12-17 (München): `create step --of met` refused, "space: unknown
+    field(s) figures": the Met re-created at Codex 16. Her space is the
+    source's text space, one of the source's admitted spaces."""
+    from tests.hold.test_codex_figures import _figures
+    d = json.loads(_source().canonical())
+    d.update(version=16, record_line=2)
+    d["space"] = dict(d["space"], figures=_figures())
+    src = cx.from_dict(d)
+    m = sc.method(SimpleNamespace(weights="sha256:" + "4" * 64,
+                                  engine=dict(json.loads(src.canonical())["space"]["encoder"]["engine"],
+                                              **GOOD_ENGINE)),
+                  config="sha256:" + "3" * 64, label="d", set_id="sha256:" + "5" * 64,
+                  precision="F16", settings=dict(sc.defaults()))
+    her = cx.from_dict(sc.codex_dict(src, "2026-12", m, label="d", nonce="0" * 32))
+    assert her.space.figures is None and "figures" not in json.loads(her.canonical())["space"]
+    assert her.space_id in src.admitted_spaces and her.space_id != src.space_id
+
+
+
+    """The operator, 2026-12-17: "In general, in the description just mention
+    that there is an inscription, without deciphering it. The reliability is
+    too low." Both prompts, the description's and its correction's."""
+    d = sc.defaults()
+    for text in (d["prompt"], d["check"]["prompt"]):
+        assert "do not read" in text.lower() or "not read, quote or decipher" in text.lower()
+        assert "quoted exactly" not in text and "Quote an inscription" not in text
+    assert "do not name its script or language" in d["prompt"]
+    assert "unless it is written in the image" not in d["prompt"]
+    assert "museum labels, stickers, inventory numbers and scale bars" in d["prompt"]   # "A", the same day
 
 
 def test_the_operators_prompt_file_is_its_text_and_an_empty_or_unreadable_one_is_refused(tmp_path):
@@ -241,9 +281,10 @@ def _built(monkeypatch, plugin, **kw):
 def test_her_codex_carries_the_prompt_chosen_and_says_whose(monkeypatch):
     met, said = _built(monkeypatch, "met")
     m = met.step_of["method"]
-    assert m["prompt"]["text"] == sc.describe_prompt("met")
+    assert m["prompt"]["text"] == sc.defaults()["prompt"]          # the platform's default (2026-12-17)
     assert m["prompt"]["sha256"] == hashlib.sha256(m["prompt"]["text"].encode()).hexdigest()
-    assert said == [f"prompt: met's own (sha256 {m['prompt']['sha256'][:16]}…)"]
+    assert said == [f"prompt: the platform's default: met recommends none of its own (its plugin's "
+                    f"describe_prompt would) (sha256 {m['prompt']['sha256'][:16]}…)"]
     mine, said = _built(monkeypatch, "met", prompt="Say what you see.")
     assert mine.step_of["method"]["prompt"]["text"] == "Say what you see."
     assert said[0].startswith("prompt: the operator's file")

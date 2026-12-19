@@ -5547,7 +5547,16 @@ def collection_share(name: str, body: ShareBody):
     Sharing off while the embed mode is `p2p` switches the mode to `all`
     in the same rewrite — p2p publishes, and a node that does not share
     publishes nothing; the Library asked before sending (2026-10-19)."""
-    collection = _held_or_404(name)
+    # an OFFLINE (or locked) collection too: offline still seeds as `share`
+    # says (07 §7.8, Q3), and the Archive tab's card has the box (2026-12-17)
+    # an OFFLINE collection too (operator, 2026-12-17: "Boxed collections can
+    # be seeded or not, it shall be selectable in the archive tab"); a LOCKED
+    # one is refused as before
+    off = collections_mod.locked_by_name(name)
+    if off is not None and collections_mod.is_offline_collection(off) and not off.locked:
+        collection = off
+    else:
+        collection = _held_or_404(name)
     # an annotations collection embeds nothing: no [encoder], no embed mode
     # (02 §2.10) — the rewrite carries neither, as its file never had them
     annotations = collections_mod.is_annotations(collection)
@@ -5671,8 +5680,12 @@ def archive_page(request: Request):
     shelved and boxed, each with its acts — unshelf and box when shelved,
     unbox when boxed (app/archive.py)."""
     from . import archive
+    cards = archive.cards()
+    for a in cards:
+        c = collections_mod.locked_by_name(a["name"])
+        a["share_not_served"] = _share_not_served(c) if c is not None and a.get("share") else None
     return TEMPLATES.TemplateResponse(request, "archive.html", {
-        "active": "archive", "cards": archive.cards()})
+        "active": "archive", "cards": cards})
 
 
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}
@@ -5690,7 +5703,8 @@ def _share_not_served(collection) -> str | None:
     true` and the seeder serves nothing of it — why, from the same
     resolution the seeder asks (`share.seeder.wants_serving`, `refusal`).
     None where it is served, or not shared. Never breaks the page."""
-    if not getattr(collection, "share", False) or _share_refused(collection):
+    from .share import precision
+    if not precision.shares(collection) or _share_refused(collection):
         return None
     try:
         from . import copy_state
@@ -5702,8 +5716,11 @@ def _share_not_served(collection) -> str | None:
         if why:
             return f"not served: {why}"
         from .hold import collection as col
-        if seeder.current_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
-                                                    collection.name)) is None:
+        # the CACHED one, keyed on the file's identity: this runs for every
+        # card of the Library, and the uncached load hashes the snapshot
+        # again each time (~175 ms a collection, tests/test_ask_one_search.py)
+        if seeder.cached_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
+                                                   collection.name)) is None:
             return "not served yet: it holds no snapshot to serve"
     except Exception:  # noqa: BLE001 — a line, never the page
         return None

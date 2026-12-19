@@ -58,3 +58,17 @@ def test_new_records_or_nothing_held_is_no_source(tmp_path, monkeypatch, rebuilt
         _carried(tmp_path, "met", OLD, rebuilt=True)
     with pytest.raises(CodexError, match="held here under no name"):
         col.step_source(tmp_path, HER)
+
+
+def test_no_module_resolves_her_source_by_step_of_alone():
+    """München, 2026-12-17: `hold collection read --only` (read_run.read and
+    count_slices) still resolved `step_of.collection_id` alone after the 12-17
+    fix and refused the re-created Met. Every resolution goes through
+    `col.step_source`."""
+    import re
+    from pathlib import Path
+    app = Path(__file__).resolve().parents[2] / "app"
+    pat = re.compile(r"name_of\([^)]*(step_of|\bso)\[[\"']collection_id[\"']\]")
+    hits = [f"{p.relative_to(app)}:{i}" for p in app.rglob("*.py")
+            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if pat.search(line)]
+    assert hits == []

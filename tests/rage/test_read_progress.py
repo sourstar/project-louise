@@ -88,3 +88,22 @@ def test_her_parsed_indexed_and_embedded_rows_count_up_to_her_source_s_figures()
     assert got["rdf"].done == 788
     plain = status.from_counts(counts, fetched={"done": 3, "remote_total": 9})
     assert plain["rdf"].target == 788, "any other collection: its documents, as before"
+
+
+def test_the_show_carries_her_read_row_and_her_targets(monkeypatch):
+    """München, 2026-12-17: `hold collection show met-described` had no read
+    line and her own count as targets, while the card had her source's."""
+    from types import SimpleNamespace
+    from app import status
+    from app.hold import codex as cx
+    from app.rage import read_progress
+    monkeypatch.setattr(cx, "is_step", lambda c: True)
+    monkeypatch.setattr(read_progress, "row", lambda root, c, done: {
+        "label": "described (figures of met)", "done": done, "total": 186775, "records": 72954,
+        "expected": 186775, "counting": False, "no_snapshot": False})
+    stages = {k: status.StageStatus(k, target=2659, done=2659) for k in status.DOC_STAGES}
+    read = status._read_row(SimpleNamespace(name="met-described", codex=object()), stages)
+    assert read["target"] == 186775 and read["done"] == 2659 and read["objects"] == 72954
+    assert {k: stages[k].target for k in status.DOC_STAGES} == {k: 186775 for k in status.DOC_STAGES}
+    monkeypatch.setattr(cx, "is_step", lambda c: False)
+    assert status._read_row(SimpleNamespace(name="met", codex=object()), stages) is None

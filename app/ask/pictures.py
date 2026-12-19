@@ -334,10 +334,24 @@ def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | Non
     tree = col.shard_dir_of(root, name)
     try:
         snap = seeder.cached_snapshot(tree)
-    except Exception:   # noqa: BLE001 — no snapshot: nothing to read
-        return None
-    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex))
-    return got[0] if got else None
+    except Exception:   # noqa: BLE001 — no snapshot: the unpublished record below
+        snap = None
+    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex)) if snap is not None else None
+    from app import collections as collections_mod
+    from app.ask import unpublished
+    if got:
+        if not unpublished.withheld_in(got[0]):
+            return got[0]
+        # PICTURES THE SNAPSHOT'S RULE WITHHELD, held here since (operator,
+        # 2026-12-17: "The images are downloaded from the source for local
+        # use only, this fucking show them!!!"): the record this node holds
+        held = unpublished.record(collections_mod.by_name(name), uid)
+        return held if held and held.get("figures") else got[0]
+    # A RECORD NEWER THAN THE SNAPSHOT: the one this node holds, from its
+    # origin (app/ask/unpublished.py; operator, 2026-12-17)
+    # A step-sister's too: her reading, parsed by her plugin from her corpus
+    # (louvre-described has no snapshot at all)
+    return unpublished.record(collections_mod.by_name(name), uid)
 
 
 def attach_lists(lists: list[dict[str, Any]], source_of: dict[int, Any], *, root: Path | None = None,

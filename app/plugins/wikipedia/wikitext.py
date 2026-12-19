@@ -62,6 +62,12 @@ from mwparserfromhell.nodes import (
     Wikilink,
 )
 
+# the library's per-call imports out of its hottest function, ~8 % of a dump
+# page's parse (app/plugins/wikipedia/mwp_imports.py; same trees, same bytes)
+from app.plugins.wikipedia import mwp_imports as _mwp_imports
+
+_mwp_imports.install()
+
 # section titles that carry citations/navigation, not content. Their text
 # still leaves the PROSE — it is citation noise in a chunk — but it is
 # kept in `extra.apparatus` rather than discarded (promise 9).

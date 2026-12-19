@@ -32,8 +32,20 @@ def test_a_batch_costs_a_read_per_window_not_per_ref(tmp_path, monkeypatch):
     con = _con(tmp_path)
     reads = []
     con.set_trace_callback(lambda q: reads.append(q) if q.lstrip().upper().startswith("SELECT") else None)
+    # on the one connection (the windows' count; `Readers` spread them)
+    monkeypatch.setattr(discovery._rows, "readers_for", lambda c: None)
     discovery._rows_of(con, [f"fake:{i}" for i in range(1200)])
     assert len(reads) == -(-1200 // discovery.ROWS_AT_ONCE)
+
+
+def test_a_batch_of_several_windows_reads_them_at_once(tmp_path, monkeypatch):
+    con = _con(tmp_path)
+    used = []
+    real = discovery._rows.by_key
+    monkeypatch.setattr(discovery._rows, "by_key", lambda *a, **kw: used.append(kw.get("readers")) or real(*a, **kw))
+    discovery._rows_of(con, [f"fake:{i}" for i in range(1200)])
+    discovery._rows_of(con, [f"fake:{i}" for i in range(10)])
+    assert used[0] is not None and used[1] is None, "one window: on the connection itself"
 
 
 def test_the_window_read_walks_the_uid_index(tmp_path):

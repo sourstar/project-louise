@@ -152,6 +152,126 @@ def new_codex(old: Codex, layers) -> Codex:
     return new
 
 
+def with_archive_credits(old: Codex, sister: Codex) -> Codex:
+    """`hold collection refit <name> --archive-credits-of SISTER` (02 §2.7,
+    amended 2026-12-18, the operator's choice A for wikipedia-nemo): `old`
+    with SISTER's archive entries for the archives her own layers'
+    `archive:` rules read, as `derive` now keeps them for a sister in a new
+    space (`collection.archives_her_layers_read`) — nothing else changed: a
+    new `collection_id`, the same `space_id`, no record byte and, where her
+    stored cut is SISTER's, no cut moved. Refused where her layers are not
+    SISTER's (the entry would decide another cut than the one it came with)
+    and where her credits already name them."""
+    from . import codex as cx
+    from .collection import _merge_credits, archives_her_layers_read
+
+    def cut(c: Codex) -> list:
+        return [(l.chunker.to_dict(), l.rule, l.form) for l in c.layers]
+    if cut(old) != cut(sister):
+        raise CodexError("refit: her layers are not her sister's (chunker, rule, input), so the archive's "
+                         "coverage would decide another cut than the one it came with; nothing was written")
+    have = {c.archive for c in cx.archive_credits(old)}
+    read = [c for c in archives_her_layers_read(sister, old.layers) if c.archive not in have]
+    if not read:
+        raise CodexError("refit: her credits already name every archive her layers read that her sister "
+                         "credits (or her layers read none): there is nothing to write")
+    kept = tuple(c for c in old.credits if c.kind != cx.ARCHIVE)
+    new = dataclasses.replace(old, credits=_merge_credits(kept, cx.archive_credits(old) + tuple(read)))
+    cx.validate(new)
+    if new.space_id != old.space_id:
+        raise CodexError("refit: the credits would move her space_id; nothing was written")
+    return new
+
+
+def _cut_inputs(c: Codex) -> list:
+    """What decides a document's cut, layer by layer: the chunker, the rule,
+    the input form and what the rule reads beyond the record
+    (`layers.rule_input`, the archive's coverage)."""
+    from app import layers as layers_mod
+    return [(l.chunker.to_dict(), l.rule, l.form, layers_mod.rule_input(c, l.rule)) for l in c.layers]
+
+
+def moved_holdings(root, name: str, old: Codex, new: Codex, coll) -> str | None:
+    """Why a refit that writes no part again (`make`) cannot keep what she
+    holds, or None. Where the two Codexes decide every cut alike (the
+    reliability refit): None, nothing read. Where they do not (her archive
+    credit back, 2026-12-18): a vector row of hers — read from the table,
+    not the marks — or an entry of a text index she writes herself, whose
+    document the new Codex puts in another layer, was cut by the old one and
+    would be kept under the new: refused, counted. An index she reads is her
+    writer's, whose identity `shared_index_refusal` compared."""
+    from app import embeddings, layers as layers_mod, text_index
+    if _cut_inputs(old) == _cut_inputs(new):
+        return None
+
+    def moved(natives) -> tuple[int, str | None]:
+        n, first = 0, None
+        for nid in natives:
+            try:
+                if layers_mod.layer_index(old, nid) != layers_mod.layer_index(new, nid):
+                    n, first = n + 1, first or str(nid)
+            except ValueError as e:                 # LayerError, or an id no rule can read
+                return -1, f"{nid}: {e}"
+        return n, first
+    books: set[int] = set()
+    for batch in embeddings.scan_columns(coll, ["book_id"]):
+        books.update(int(b) for b in batch.column("book_id").to_pylist())
+    n, first = moved(sorted(books))
+    if n:
+        return (f"{name} holds vector rows of {n} document(s) the new Codex cuts in another layer (the first: "
+                f"{first}): cut by the old one, they would be kept under the new" if n > 0 else
+                f"{name}'s layers cannot be decided for a document it holds vectors of ({first})")
+    if text_index.placement(root, name) is None:
+        natives = []
+        manifest = Path(root) / name / "state" / "manifest.sqlite"
+        if manifest.is_file():
+            con = sqlite3.connect(f"file:{manifest}?mode=ro", uri=True)
+            try:
+                natives = [r[0] for r in con.execute("SELECT native_id FROM documents WHERE fts_done=1")]
+            finally:
+                con.close()
+        n, first = moved(natives)
+        if n:
+            return (f"{name}'s own text index holds {n} document(s) the new Codex cuts in another layer (the "
+                    f"first: {first}): cut by the old one, they would be kept under the new" if n > 0 else
+                    f"{name}'s layers cannot be decided for a document its text index holds ({first})")
+    return None
+
+
+def stored_cut_refusal(root, name: str, old: Codex, new: Codex, snap, *,
+                       log: Callable[[str], None] = print) -> str | None:
+    """Why a refit that writes no part again (`make`) cannot keep her parts
+    as they are, or None. Where the two Codexes decide every cut alike: None,
+    nothing read. Where they do not (her archive credit back, 2026-12-18),
+    every part of her latest snapshot she holds is re-cut by the NEW Codex —
+    03 §3.2's chunks check, whole and not sampled (`check._chunks_part`, in
+    the pass's processes) — and must reproduce its `chunks` and
+    `chunks_root`: her stored cut IS the one the new Codex decides
+    (wikipedia-nemo's parts are wikipedia's, VERBATIM where the archive is
+    read). Otherwise the refit would sign, under the new Codex, a snapshot
+    its own check fails: refused, the parts named. A part she does not hold
+    is counted and said: its entry is the one she was seeded with."""
+    if snap is None or _cut_inputs(old) == _cut_inputs(new):
+        return None
+    from . import check as chk, collection as col
+    tree = str(col.shard_dir_of(root, name))
+    tasks = [(tree, new, s.path, f"{s.slice}/{s.n:05d}", s.chunks, s.chunks_root) for s in snap.shards]
+    t0, seen, held, failed = time.monotonic(), 0, 0, []
+    for n, part_failed in chk._map_parts(chk._chunks_part, tasks):
+        if n is None:
+            continue
+        held, seen = held + 1, seen + n
+        failed.extend(part_failed)
+    log(f"[refit] {name}: {seen} record(s) of {held} part(s) re-cut by the new Codex, {len(failed)} failing"
+        f"{f', {len(tasks) - held} part(s) not held here' if held < len(tasks) else ''} "
+        f"({time.monotonic() - t0:.0f} s)")
+    if failed:
+        return (f"{name}'s stored cut is not the one the new Codex decides: {len(failed)} failing in its parts "
+                f"re-cut ({', '.join(sorted(failed)[:10])}{' …' if len(failed) > 10 else ''}) — the refit "
+                f"would sign a snapshot its own chunks check fails")
+    return None
+
+
 def planned_target(source_coll, planned: Codex):
     """The collection's local side read with the NEW Codex's layers, before
     the switch writes it: the change set is computed against it."""
@@ -443,16 +563,23 @@ def _release_index_writers(coll) -> None:
             writer.wait_merging_threads()
 
 
-def shared_index_refusal(root, name: str) -> str | None:
+def shared_index_refusal(root, name: str, new: Codex | None = None) -> str | None:
     """Why the collection cannot be refit in place, or None: a text index
     another reads (app/text_index.py, the static share) — its identity
     includes the layers, so a refit of the writer would leave each sister
     reading an index cut at another layer, and a refit of a sister would
-    leave her reading her sister's, cut at the old one. `unshare` first."""
+    leave her reading her sister's, cut at the old one. `unshare` first.
+
+    `new`, a refit that moves no cut (`make`): none where its index identity
+    IS the one shared — the writer's, for a sister who reads it (her archive
+    credit back, 2026-12-18: the refit is what makes her identity her
+    sister's again); her own, unchanged, for a writer whose sisters read it."""
     from app import text_index
     root = Path(root)
     text_index.invalidate()
     mine = text_index.placement(root, name)
+    if new is not None and _index_kept(root, name, new, (mine or {}).get("writer") or name):
+        return None
     if mine is not None:
         return (f"{name} reads {mine['dir']}: its identity includes the layers, so a refit of {name} would "
                 f"leave her reading an index cut at the old ones. First: `louise hold collection unshare "
@@ -464,6 +591,21 @@ def shared_index_refusal(root, name: str) -> str | None:
                 f"cut at another layer. First, for each: " + "; ".join(
                     f"`louise hold collection unshare {r}`" for r in reads) + "; nothing was written")
     return None
+
+
+def _index_kept(root: Path, name: str, new: Codex, writer: str) -> bool:
+    """Whether `name` with the Codex `new` has the text-index identity of
+    `writer`'s index as it is: its own, unchanged, where it writes one; its
+    writer's where it reads hers. False where either file does not load."""
+    from app import collections as collections_mod, text_index
+    from . import deposit
+    try:
+        her = collections_mod._load_one(deposit.held_file(root, name))
+        theirs = her if writer == name else collections_mod._load_one(deposit.held_file(root, writer))
+        mine = text_index.identity(dataclasses.replace(her, codex=new))
+    except Exception:   # noqa: BLE001 — unknown: refused as before
+        return False
+    return mine is not None and mine == text_index.identity(theirs)
 
 
 def official_publication(root, name: str, codex: Codex) -> str | None:
@@ -948,10 +1090,11 @@ def _quarantine_refusal(listed: list[str] | None) -> str | None:
     return None
 
 
-def _recodex_refusal(root: Path, name: str, new_id: str) -> str | None:
+def _recodex_refusal(root: Path, name: str, new_id: str, genesis: str | None = None) -> str | None:
     """The collection file's `codex` line rewritten on a COPY by its one
     writer (`collection_file.recodex`): a file it would refuse refuses here,
-    in words, before anything (the second independent read of 5a93b7c7, 3)."""
+    in words, before anything (the second independent read of 5a93b7c7, 3).
+    `genesis`: its `genesis_archive` stated after, on the copy too."""
     import shutil
     import tempfile
     from app import collection_file
@@ -964,6 +1107,8 @@ def _recodex_refusal(root: Path, name: str, new_id: str) -> str | None:
         shutil.copyfile(held, copy)
         try:
             collection_file.recodex(copy, new_id)
+            if genesis is not None:
+                collection_file.state_genesis(copy, genesis)
         except (collection_file.SetRefused, ValueError) as e:
             return f"{name}'s collection file cannot take the new id: {str(e).replace(str(copy), str(held))}"
     return None
@@ -1190,7 +1335,7 @@ def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None,
 def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: int | None = None,
          dry: bool = False, affected_max: int | None = None,
          log: Callable[[str], None] = print,
-         make: Callable[[Codex], Codex] | None = None) -> dict[str, Any]:
+         make: Callable[[Codex], Codex] | None = None, genesis: str | None = None) -> dict[str, Any]:
     """EVERYTHING THAT CAN REFUSE, decided before the first write (pin-run's
     rule, pin_run.py `plan`): the identity's rules (an official publication,
     a shared text index), the node key, the other collections naming the old
@@ -1214,14 +1359,17 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refusals.append((code, why))
     _, old = col.resolve(root, name)
     new = make(old) if make is not None else new_codex(old, layers)
+    for busy in other_change_under_way(root, name):     # a pinned run, a rename: left half done
+        refuse(busy)
     running = worker_runs(root) if dry else None
     if running:
         refuse(f"{running}: the refit is offline only — {STAY_DOWN}", 2)
     from .codex import JSONL, container_of
-    if container_of(old) != JSONL:
+    if container_of(old) != JSONL and make is None:     # `make` writes no part again
         refuse(f"{name}'s record parts are {container_of(old)}: a refit of a Parquet part is not built (its cells "
                f"are written from the record, not kept line by line)")
-    for why in (official_publication(root, name, old), shared_index_refusal(root, name),
+    for why in (official_publication(root, name, old),
+                shared_index_refusal(root, name, new if make is not None else None),
                 *tokenizer_refusals(old, "the collection's own"), *tokenizer_refusals(new, "the new")):
         if why:
             refuse(why.removesuffix("; nothing was written"))
@@ -1252,10 +1400,14 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     if why:
         refuse(why)
     for n, to in [(name, new.collection_id), *others_to.items()]:
-        why = _recodex_refusal(root, n, to)
+        why = _recodex_refusal(root, n, to, genesis if n == name else None)
         if why:
             refuse(why)
     if make is not None:                             # no cut moves: nothing to read
+        why = moved_holdings(root, name, old, new, rec._local_collection(root, name, old)) \
+            or stored_cut_refusal(root, name, old, new, snap, log=log)
+        if why:
+            refuse(why)
         changed, counts = [], {"documents": 0, "errors": 0, "first_error": None, "failed": [], "uncut": [],
                                "first_uncut": None}
     else:
@@ -1322,6 +1474,32 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
 
 
 # ---- the run ----------------------------------------------------------------------------
+
+def other_change_under_way(root, name: str, *, pin: bool = True) -> list[str]:
+    """ANOTHER change of `name` begun and not finished, in words, by its own
+    journal — read only: a pinned run (`state/pin-run.json`, not done) or a
+    rename (`state/rename.json`, its plan, removed when it is whole). A verb
+    that changes what a collection is asks before its first write and
+    refuses on any: it would rewrite a collection whose Codex is re-pointed
+    and whose state is not, or whose links still say the old name. Until
+    2026-12-19 a refit ran: the sweep skips the pinned run's journal by name
+    (`pin_run._sweep`) and no list knew the rename's. `pin=False` for the
+    pinned run itself, whose journal is its own to resume."""
+    from . import pin_run, rename
+    out: list[str] = []
+    if pin:
+        try:
+            body = pin_run.under_way(root, name)
+        except CodexError:
+            body = None             # a name that does not resolve has no pin under way; the caller says so
+        if body is not None:
+            out.append(f"a pinned run is under way (state/{pin_run.MARKER}: step {body.get('step')!r}): run "
+                       f"`louise dev pin-run {name} --yes` again to finish it")
+    if (Path(root) / name / "state" / rename.MARKER).is_file():
+        out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
+                   f"to finish it")
+    return out
+
 
 def boot_refusal(state_dir: Path) -> str | None:
     """Why the collection whose `state/` is `state_dir` may not be run now, or
@@ -1444,9 +1622,13 @@ def predecessor(root, name: str) -> Codex:
 
 def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, processes: int | None = None,
         affected_max: int | None = None, log: Callable[[str], None] = print,
-        make: Callable[[Codex], Codex] | None = None) -> dict[str, Any]:
+        make: Callable[[Codex], Codex] | None = None, genesis: str | None = None) -> dict[str, Any]:
     """The steps (module docstring), from where `state/refit.json` says,
-    under the worker's node-wide lock and every affected collection's."""
+    under the worker's node-wide lock and every affected collection's.
+
+    `genesis`: what the collection file states of `genesis_archive` after
+    the identity step (`collection_file.state_genesis`; `""`, none), kept in
+    the marker so a rerun states it too; None leaves the file's word."""
     from . import collection as col, records as rec
     root = Path(root)
     m = read_marker(root, name)
@@ -1466,13 +1648,14 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             raise _refused(NO_KEY)
         if m is None:
             p = plan(root, name, layers, key=key, window=window, processes=processes,
-                     affected_max=affected_max, log=log, make=make)
+                     affected_max=affected_max, log=log, make=make, genesis=genesis)
             # the index writers TAKEN before the marker is saved: decided first, saved after
             _index_writers(coll, p["changed"])
             m = {"kind": "louise-refit", "from": old.collection_id, "to": new.collection_id,
                  "changed": p["changed"], "parts": p["parts"], "latest": p["latest"], "others": p["others"],
                  "others_to": p["others_to"], "others_latest": p["others_latest"], "quarantine": p["quarantine"],
-                 "aside": p["aside"], "others_aside": p["others_aside"], "steps": {}, "done": False}
+                 "aside": p["aside"], "others_aside": p["others_aside"], "steps": {}, "done": False,
+                 **({"genesis_archive": genesis} if genesis is not None else {})}
             # THE FIRST WRITE, and the others' markers with it (the third read of
             # 141b1d2e, 5): each annotations collection is refused at boot from
             # this moment, as this one is — its target's id is about to change
@@ -1529,9 +1712,15 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
     if not steps.get("parts"):
         done("parts", snapshot=_parts(root, name, new, m, sa, key=key, now=now, log=log))
     if not steps.get("identity"):
-        done("identity", **rekey(root, name, old, new, key=key, now=now,
-                                 rewritten=[(p["slice"], p["n"]) for p in m["parts"]],
-                                 latest=(m.get("latest") or {}).get("hash"), folder=_folder(m), log=log))
+        got = rekey(root, name, old, new, key=key, now=now, rewritten=[(p["slice"], p["n"]) for p in m["parts"]],
+                    latest=(m.get("latest") or {}).get("hash"), folder=_folder(m), log=log)
+        if m.get("genesis_archive") is not None:
+            from app import collection_file
+            from . import deposit
+            got["genesis_archive"] = collection_file.state_genesis(deposit.held_file(root, name),
+                                                                   m["genesis_archive"])
+            log(f"[refit] {name}: {got['genesis_archive']}")
+        done("identity", **got)
     if not steps.get("others"):
         moved = {}
         for other in m["others"]:

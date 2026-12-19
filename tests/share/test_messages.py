@@ -46,6 +46,34 @@ def a_shard(node):  # noqa: F811
     return codex, name, d, snap
 
 
+def sharing(node, monkeypatch, codex, name):  # noqa: F811
+    """The node GIVES the collection `a_shard` made: its file says `share =
+    true`, its copy is in use and its terms are acknowledged — what a pull is
+    answered for (`messages.withheld`, 2026-12-18). The collection as the
+    node's file names it."""
+    from app import collections as collections_mod, copy_state, licensing, louise
+    louise._write_held_file(node, codex, "http://models:1/upstream/x")
+    assert louise.main(["share", "collection", name, "--root", str(node)]) == 0
+    monkeypatch.setattr(copy_state, "of", lambda collection: copy_state.ALWAYS_IN_USE)
+    monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: "acknowledged")
+    return collections_mod.by_name(name)
+
+
+def a_peer_that_gives(monkeypatch):
+    """For a test where ONE process plays both peers: its answering side
+    gives every collection it holds whose Codex may be given (`unserved`
+    still bars one). Whether THIS node gives a collection — its file, its
+    copy, its terms — is tests/share/test_pull_gate.py's subject, and the
+    node's file in such a test is the fetcher's."""
+    from types import SimpleNamespace
+
+    def withheld(name, codex):
+        if messages.unserved(codex):
+            return None, "its Codex is not public, or its space is below half precision"
+        return SimpleNamespace(name=name, codex=codex), None
+    monkeypatch.setattr(messages, "withheld", withheld)
+
+
 # ---- bodies and the receiver's rules ---------------------------------------------------
 
 def test_a_digest_round_trips_and_is_refused_from_the_future_or_under_another_domain():
@@ -98,8 +126,9 @@ def test_a_pull_names_what_it_wants():
 
 # ---- pulls answered with the exact bytes ------------------------------------------------
 
-def test_pulls_answer_the_exact_stored_bytes_and_items_verify(node):  # noqa: F811
+def test_pulls_answer_the_exact_stored_bytes_and_items_verify(node, monkeypatch):  # noqa: F811
     codex, name, d, snap = a_shard(node)
+    sharing(node, monkeypatch, codex, name)
     cid = codex.collection_id
     got = messages.answer_pull(node, messages.pull_body(key=PEER_KEY, what="codex",
                                                         collection_id=cid))

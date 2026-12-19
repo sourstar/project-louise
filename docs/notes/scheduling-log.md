@@ -4339,3 +4339,181 @@ to read; how many API searches in the window and from whom.
   end; the pass's `stands aside: a person's question or search` lines in
   that window, then its next gate or reading after it;
 - any 35B load (`cold start`) in the window: none expected.
+
+## 2026-12-18 — a seeded snapshot's checks from what is already proved (sister-check-reuse, #89)
+
+**What changed.** No round-loop stage, selection, pool or batch changed.
+What a check of a SEEDED snapshot (`hold snapshot create --shards-from`, a
+re-creation's carry) computes, and what the scheduled plan's FIRST run of a
+snapshot runs (03 §3.4, amended 2026-12-18; app/hold/seeded_checks.py):
+- `roots` reads no part whose listed root the seed hashed a moment ago
+  (`seed._copy` already hashes every part, copied or present); relations
+  parts and parts the seed did not hash are read;
+- `records`, `chunks`, `records-vs-origin` are carried from this key's own
+  PASS of the source snapshot when its seed draws the same parts from the
+  new snapshot, each equal and hashed by the seed, and the source still
+  holds that snapshot — the attestation by-the-book would write with that
+  seed, image and time;
+- the scheduler passes `hold check --keep-attested` on a snapshot's first
+  run only: a check this key attested PASS of that very snapshot within one
+  cadence is kept, not run. Every later run runs the whole plan.
+
+**BEFORE** (München, 2026-12-18, SHARDs on tank; the plan after a seed):
+
+| collection | roots | chunks | other |
+|---|---|---|---|
+| gutenberg-nemo.next | 1,643 parts, 250 s | 83 parts, 9 s | |
+| eurlex5-nemo-1024 | 26,177 parts, 96 s | 1,309 parts, 734 s | records-vs-origin 12,126 s |
+| normattiva-nemo-1024 | 7,461 parts, 28 s | 374 parts, 282 s | |
+
+Expected AFTER, from those rows: the seed's own roots instead of 250 / 96 /
+28 s; chunks 9 / 734 / 282 s carried where this key's source attestation
+names a seed drawing the same parts (a reproduced claim, or a sample drawn
+over a source with other parts, is not carried and runs in the plan);
+records-vs-origin 12,126 s on eurlex5-nemo-1024 carried when EUR-Lex5's
+PASS is this key's and within its cadence.
+
+**Scenario owed with the AFTER.** Node mode; which source attestations
+existed (check, seed or none, age); the SHARD's filesystem.
+
+**AFTER owed** (the next seed or re-creation, then its first scheduled run):
+- the `[seeded checks] <c>: roots …` line and its seconds; each `PASS
+  carried` / `not carried — <why>` line;
+- the first scheduled run's log line "its first run: what this peer
+  attested of it is kept" and its report's `kept:` lines, with the run's
+  seconds against the rows above;
+- `hold collection show`: out of quarantine at the seed's end where chunks
+  was carried.
+
+## 2026-12-18 — the update by cadence reads the collection's own switches (update-heeds-freeze)
+
+**What changed.** No stage, batch, pool or order. Which collections the
+update keeper (`worker._update_beat`) takes, and when it ends a pass:
+- a FROZEN collection gets no pass (07 §7.3: "only its updates stop"); said
+  once a freeze; a pause of the keeper's left on it is given back;
+- while a pass runs, the child's stop (polled every 1 s) also asks whether
+  the collection was frozen, paused by anyone but the keeper, or had its
+  file turn acquisition off — the pass then ends at its unit (SIGTERM, exit
+  130, the marker keeps the step), as at the night's end.
+
+Before, the keeper read the freeze nowhere, and the other two only where a
+pass starts.
+
+**Cost, measured** (this container, a node store of two keys): the poll's
+two reads are 202 µs (`frozen_collections`) and 128 µs (`pause_of`) — 0.33
+ms a second while a pass runs, beside the 202 µs `worker_state` it already
+read. Per beat: one `frozen_collections` read for each collection that has
+a step to run.
+
+**Scenario owed with the AFTER.** Which collections are frozen and whether
+any has an update due; the node mode and the night window.
+
+**AFTER owed** (München, the first night after the deploy): for a frozen
+collection with an update due, one line `<c>: frozen — its update (…) waits
+for louise node unfreeze <c>` and no `update pass` line; for every other
+collection the `update pass` / `update exit` lines as before. Nothing else
+of the round loop should move.
+
+
+## 2026-12-18 — the intake from peers and a deposit's sources read the collection's switches while they run (fetchers-heed-switches)
+
+**What changed.** No stage, batch, pool or order. When two of the node's own
+fetchers END, for one collection:
+- THE INTAKE FROM PEERS (`share/transport.beat`, `share/accept.beat`,
+  `from_digests`, `newer_from_digests`). The node's mode, the collection's
+  pause and its freeze were read once, at the beat's start, and in flight
+  only the process's stop. The worker now hands the intake one stop per
+  collection (`worker._intake_stop`: the list of its own fetch, without
+  `acquire_enabled`, which is of the origin): a member's fetch and a
+  bundle's end at their unit, the bundles still to come wait unacted, the
+  other collections keep their turn. A collection's retirement waits,
+  inside its own bound, for the unit the intake is in
+  (`transport.wait_out`) before its lock goes.
+- A DEPOSIT'S SUBSCRIBED SOURCES (`hold/sources.tick`). Only the node's
+  mode was read, once a tick, and the worker's stop not at all between two
+  sources. Now before each source: the stop, the mode, the collection's
+  pause and its freeze. A frozen collection is not refreshed; a source
+  never fetched is the `source add` a person typed and is fetched.
+
+**Cost, measured** (this container, a node store of four keys): the
+intake's check is 2.1 µs a collection and a bundle (five events), `working`
+1.4 µs a unit, the retirement's wait 0.5 µs with nothing at work. A due
+source costs 0.64 ms more (the mode 0.27, the pauses 0.18, the freezes
+0.19), beside a fetch over the network.
+
+**Scenario owed with the AFTER.** Which collections take members or bundles
+in, which are deposits with sources, and what is paused or frozen.
+
+**AFTER owed** (München, at the first pause or freeze of a collection that
+is taking something in): `[<c>] share: paused, frozen or the node's mode
+changed while its members were being fetched: the fetch ended at its unit`
+where members were in flight; no `share:` line of an accepted bundle for it
+after the pause answered; `[info:sources] <c>: paused: …` or `frozen: …`
+once for a deposit with due sources. Nothing else of the round loop should
+move, and `node pause <c>` should answer as fast as before (the intake's
+unit is waited for inside the retirement's own 60 s).
+
+## 2026-12-18 — the p2p embed window is two job batches, a swept part replaced at once (p2p-job-batch)
+
+**Operator**: "IT IS A FUCKING JOB BATCH"; "Agree on 2 10 minutes job
+batches, then after the first batch is done request another batch so that
+when one batch ends you have more material to process while requesting a
+new batch"; "This also ensures that if a node goes offline the timeouts are
+more effective".
+
+**Before** (gutenberg-nemo under `p2p`, the node, 2026-12-18 22:51–23:21
+CET): 10,692 chunks in 30 min, the encoder busy 974 s of 1,800, 12 idle
+rounds, 1–10 books per burst, gaps up to 3 min — against 55–62k chunks/h in
+the steady hours 04:00–10:00Z. Cause: the window was 2 parts (`JOBS`); a
+part stays open until its bundle is accepted (the publish pass, every 15
+min), so the window held parts already embedded here, the walk found
+nothing, idled `_BACKFILL_CURSOR_TTL_S` (120 s), and every accepted bundle
+reset the window to the head of the order — the same done parts.
+
+**Change** (`app/share/leading.py`, `app/worker.py`):
+- the window admits parts of `job_order` until their REAL work reaches
+  `BATCHES` (2) × `BATCH_S` (600 s) at this peer's benchmark, never fewer
+  than `JOBS`; a part's real work is its snapshot tokens (chunks × ctx, an
+  upper bound) × the measured fill (`_fill`: a bounded sample of embedded
+  documents, tokens per chunk / ctx, read once an hour) — 745 / 8,191 for
+  gutenberg-nemo, the bound alone was 11× too much;
+- a sweep of `_lead_walk` that keeps no row of a part admitted for the
+  whole sweep drains it (`sweep_ended`): it leaves the order until the hour
+  or the snapshot changes, and the next part enters while the other batch
+  is still embedding; a whole window drained moves on at once
+  (`next_batch`, the cursor dropped, no idle TTL).
+
+**Cost**: one set add per kept row; one `LIMIT 2000` read an hour per
+collection; no new per-round query. **After**: to measure — gutenberg-nemo
+chunks/h over the first full hour after the deploy, and the count of
+"embedding idle" lines.
+
+## 2026-12-18 — p2p: no idle while a candidate exists (p2p-no-idle)
+
+**Operator**: "The performance of local vs p2p embedding must be the same";
+"in p2p embedding there must be no idle slowdowns due to not having a job
+ready". After p2p-job-batch one idle remained: this peer's order exhausted
+(its parts drained, bundles not yet accepted) while candidates wait in parts
+another live peer leads — Perugia live but its gutenberg paused since 20:32Z,
+so those parts move at no one's pace. Now, when `next_batch` cannot move the
+view, `_backfill_rows` takes the head of the candidates unfiltered (the plain
+walk's index prefix, `LIMIT`): a part embedded twice costs less than an idle
+card, and the first bundle accepted closes it. **Cost**: one bounded page
+read per round in that state, as under `all`. **After**: with
+p2p-job-batch — gutenberg-nemo chunks/h under p2p against an hour under
+`all`, and zero "embedding idle" lines while candidates remain.
+
+## 2026-12-19 — p2p: every round filled to its limit (p2p-fill-round)
+
+**Before** (7506fd9 live, gutenberg-nemo, 00:00–00:02 CET): the card 25 %
+busy (`gpu_busy.py`, xe fdinfo); rounds of 1–4 documents; "no document waits
+for embedding" while 31,125 documents were through rdf and fts, unembedded,
+retries 0. Two causes: `_lead_walk` returned at the FIRST page holding a
+kept row (one of 512 → one document a round), and the unfiltered top-up of
+p2p-no-idle ran only when `next_batch` could not move the view — a round
+that drained the window embedded nothing. **Change**: the walk fills to
+`limit` within its deadline; a round short of `limit` is topped up from the
+head of the candidates, another peer's parts included, after this peer's own.
+Spec amendment named: 04 §4.5's "left to it" now reads "left to it unless
+this peer would otherwise wait" (operator, 2026-12-18). **After**: to
+measure with the GPU busy share and chunks/h.

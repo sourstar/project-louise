@@ -195,12 +195,11 @@ def differences(pred: Codex, new: Codex) -> dict[str, list[str]]:
                  descriptive block and the computed reference hashes left
                  out: `space.encoder.engine` for an engine's re-creation;
                  `[]` is the predecessor itself, nothing to re-create."""
-    from .carry import space_differences
+    from .carry import figures_side_lost, space_differences
     from .seed import record_differences
     space = space_differences(pred, new)
     if not space and not same_text_space(pred.space_id, new):
-        pf, nf = getattr(pred.space, "figures", None), getattr(new.space, "figures", None)
-        if pf is not None and (nf is None or pf.in_space_id() != nf.in_space_id()):
+        if figures_side_lost(pred, new):
             space = ["figures (the projector or the input rule its figure vectors were made with)"]
         else:
             space = ["layers (their chunkers, parameters, rules or input forms)"]
@@ -315,6 +314,14 @@ def seed_parts(root: Path, pred_name: str, name: str, *, now: str,
         log(f"[carry] {name}: snapshot {snap.snapshot_id} unsigned — {e}")
     else:
         signed = len(sn.sign_snapshot(root, name, snap, key, now=now)["signatures"])
+        # her checks from what the seed proved (03 §3.4, amended 2026-12-18):
+        # roots from its own hashes, the predecessor's verdicts by this key
+        # carried — so her quarantine ends here, not after the whole plan
+        from . import collection as col, equivalence, seeded_checks
+        seeded_checks.attest_seeded(root, name, col.resolve(root, name)[1], snap, source=pred_name,
+                                    verified=out["verified"], key=key,
+                                    platform_image=equivalence.running_image(),
+                                    log=lambda m: log(f"[carry] {m}"))
     return {"snapshot_id": snap.snapshot_id, "snapshot": snap.hash, "parts": out["parts"],
             "build_db": out["build_db"], "signatures": signed, "seeded": "seeded"}
 

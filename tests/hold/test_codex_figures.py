@@ -191,6 +191,26 @@ def test_a1m_a_carry_into_the_same_space_with_figures_finds_no_difference():
         "the text function is the same: its vectors cross, then only figures are embedded"
 
 
+def test_a_carry_asks_whether_the_figures_side_is_lost():
+    """2026-12-18: `space_differences` names the text function's fields and
+    not the figures side, and a carry moves `lance/` whole, the `figures`
+    table in it. Added is A1m; changed or removed is another function for
+    the rows that would cross. The side's engine and calibration are not the
+    function, as the text's are not."""
+    from app.hold import carry
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    sixteen = cx.from_dict(_v16())
+    projector = cx.from_dict(_v16(projector="sha256:" + "77" * 32))
+    resized = cx.from_dict(_v16(input={**INPUT, "max_side": 560}))
+    engine = cx.from_dict(_v16(engine={**ENGINE, "device": "another"},
+                               calibration={**CALIBRATION, "vectors": "sha256:" + "c3" * 32}))
+    for a, b in ((sixteen, projector), (sixteen, resized), (sixteen, eleven)):
+        assert carry.space_differences(a, b) == [], "the text function is one: it does not say"
+        assert carry.figures_side_lost(a, b)
+    for a, b in ((eleven, sixteen), (sixteen, sixteen), (sixteen, engine), (eleven, eleven)):
+        assert not carry.figures_side_lost(a, b)
+
+
 # ---- case F: a re-creation that adds the figures side (D7, 2026-12-15) ----
 # gutenberg-nemo, made by the default before D8 and holding 4.8 M text vectors:
 # `new --re-create` called the figures side "layers" and refused it, so D7's

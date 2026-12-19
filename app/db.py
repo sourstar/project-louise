@@ -8,6 +8,7 @@ single default collection when none is given.
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 from . import collections as collections_mod
 
@@ -494,16 +495,56 @@ def control(*, shared: bool = False) -> sqlite3.Connection:
     return con
 
 
-def read_only_control() -> sqlite3.Connection | None:
+def read_only_control(path: Path | None = None) -> sqlite3.Connection | None:
     """`control()` for the polling paths, as `read_only_connect` is for a
-    manifest: no DDL, no write lock; None before the file exists."""
+    manifest: no DDL, no write lock; None before the file exists. `path`:
+    the file as another thread resolved it (`node_lines`)."""
     from . import node_state
-    p = node_state.path()
+    p = node_state.path() if path is None else path
     if not p.exists():
         return None
     con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
+
+
+def node_lines(stage: str, *, since: float | None = None, until: float | None = None,
+               naming: str | None = None, limit: int | None = None,
+               path: Path | None = None) -> list[tuple[int, str, str]]:
+    """THE NODE'S LINES OF ONE STAGE, READ WHERE THEY ARE WRITTEN: the
+    `events` table of state/node.sqlite (`control`), newest first, as
+    (ts, level, message). [] before the file exists; nothing is made by
+    reading.
+
+    ONE READER, because the two that existed read the FIRST collection's
+    manifest, each agreeing with its own test and neither with the writer
+    (found 2026-12-18): `louise node show`'s last round read the `sched`
+    lines there, which the worker has written to the node's file since
+    2026-11-28; a question's trace read the `models` lines there, where
+    model_pins still wrote and model_load no longer did.
+
+    `since`, `until`: epoch seconds, both ends kept. `naming`: only lines
+    whose message contains it. `path`: the node's file as the asking thread
+    resolved it — a trace's sampler reads after its request has returned."""
+    con = read_only_control(path)
+    if con is None:
+        return []
+    where, args = ["stage = ?"], [stage]
+    if since is not None:
+        where.append("ts >= ?"); args.append(int(since))
+    if until is not None:
+        where.append("ts <= ?"); args.append(int(until))
+    if naming is not None:
+        where.append("instr(message, ?) > 0"); args.append(naming)
+    sql = f"SELECT ts, level, message FROM events WHERE {' AND '.join(where)} ORDER BY id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"; args.append(int(limit))
+    try:
+        return [(r[0] or 0, r[1], r[2]) for r in con.execute(sql, args)]
+    except sqlite3.OperationalError:     # a file made before its events table: no lines yet
+        return []
+    finally:
+        con.close()
 
 
 def connect(collection=None, *, shared: bool = False) -> sqlite3.Connection:
@@ -803,6 +844,49 @@ def get_scope(con) -> dict:
         except json.JSONDecodeError:
             pass
     return scope
+
+#: how `model_work_off`'s reason opens when the mode could not be read THIS
+#: time — a deferral (CLAUDE.md), never a verdict on the collection
+MODE_UNREAD = "its embed mode cannot be read now"
+
+
+def model_work_off(collection, *, unread_is_off: bool = True) -> str | None:
+    """THE ONE RULE for a collection's model work (operator, 2026-12-18:
+    "Embed off must shut off the description of the images as well"; "Fix
+    it at architectural level"): with its embed mode "off" nothing of it
+    goes to a model — no text embedded (the embed stage), no image described
+    (a step-sister's read stage and her read gate), no image embedded (`hold
+    figures embed`). The reason where it is off, None otherwise. The embed
+    mode is the embed stage's own resolution (`get_scope`: its file, or a
+    Library override until the next restart — invariant 10).
+
+    READ AS A POLL IS (`read_only_connect`): it is asked by the read stage
+    every turn and by the image pass every 30 s, so no schema script, no
+    write lock, and never a manifest MADE where there is none — `connect`
+    makes one in the worker and the hold tools (`never_make_manifests`'
+    defect: an empty manifest defeats `worker._unborn_paused`). No manifest:
+    nothing of it runs anyway, None. A mode that cannot be read FAILS CLOSED,
+    as her licence does in the read stage — off must mean off — with a
+    reason opening `MODE_UNREAD`, a deferral asked again at the next turn;
+    `unread_is_off=False` (a pass already admitted, asking again mid-way)
+    reads it as no change."""
+    name = getattr(collection, "name", "?")
+    try:
+        con = read_only_connect(collection)
+        if con is None:
+            return None
+        try:
+            mode = get_scope(con).get("embed_mode")
+        finally:
+            con.close()
+    except Exception as e:   # noqa: BLE001 — fail closed
+        if not unread_is_off:
+            return None
+        return f"{name}: {MODE_UNREAD} ({type(e).__name__}: {e}): no model work until it reads"
+    if mode == "off":
+        return f'{name}: embed is off (embed = "off"): no model work'
+    return None
+
 
 def set_scope(con, scope: dict):
     merged = dict(DEFAULT_SCOPE)

@@ -164,7 +164,7 @@ class DocRef:
     scope: Literal["document", "container"] = "document"
     #: 06 §6.1's DELETION SIGNAL (09 §9.17 `deleted`): the origin retracted
     #: this document — PubMed's `DeleteCitation` — with its reason in
-    #: `extra["reason"]` (09 §9.4: `retracted` or `withdrawn`). It travels
+    #: `extra["reason"]` (09 §9.4: `retracted`, `withdrawn` or `pruned`). It travels
     #: with an `error` too, the marker every stage's `error IS NULL` gate
     #: already keeps out; `deleted` is what tells discovery the document
     #: must also leave every index it is in (app/unindexable.py), which an

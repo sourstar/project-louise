@@ -472,6 +472,33 @@ def test_the_command_writes_one_attestation_per_completed_check(
     assert len(list(d.glob("*.json"))) == 1
 
 
+def test_a_check_is_attested_as_it_ends_and_a_run_stopped_later_keeps_it(
+        checkable, monkeypatch, capsys):
+    """2026-12-18: wikidata's roots and chunks PASSED on 12-16 and the run's
+    3 h bound ended it during the next check; attestations were written only
+    at the run's end, so none was, and the copy stayed in quarantine."""
+    from app import louise
+    from app.hold import check as chk
+    root, snapshot, codex = checkable
+    monkeypatch.setattr("app.bundles.keys.load_signing_key", lambda *a, **k: KEY)
+    monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", codex.toolchain.platform_image)
+
+    def stopped(ctx):
+        raise KeyboardInterrupt          # the SIGTERM of the scheduled check's bound
+    monkeypatch.setitem(chk.CHECKS, "centres", stopped)
+    try:
+        code = louise.main(["hold", "check", "gutenberg", "--root", str(root),
+                            "--checks", "roots,centres", "--seed", SEED.hex()])
+    except KeyboardInterrupt:
+        code = 130
+    assert code == 130, "stopped, as SIGTERM ends it"
+    d = (root / "gutenberg" / "state" / "attestations" /
+         shard_mod._hex(codex.collection_id))
+    body, = [json.loads(p.read_bytes()) for p in d.glob("*.json")]
+    body = body.get("body", body)
+    assert body["check"] == "roots", "the check that ended before the stop is attested"
+
+
 def test_an_attestation_names_the_image_that_ran_it(checkable, monkeypatch, capsys):
     """09 §9.8: `platform_image` is "the image the verifier ran". It was the
     Codex's, whatever ran — so on 2026-09-21 a new image's equivalence
@@ -1010,7 +1037,11 @@ def test_the_command_weighs_the_origin_files_it_is_given(checkable, corpus_dir):
     record = _records_of(root, snapshot)[0]
     unit, size = unit_of(record["origin"])
     assert not unit.startswith("/") and "#" not in unit
-    assert size == (corpus_dir / unit).stat().st_size > 0
+    # a unit that is a directory (a gutenberg book) weighs its files, never
+    # the directory's own st_size: 4096 here, its count of entries on ZFS
+    local = corpus_dir / unit
+    files = [local] if local.is_file() else [f for f in local.rglob("*") if f.is_file()]
+    assert size == sum(f.stat().st_size for f in files) > 0
     assert unit_of("no/such/file.txt#1")[1] is None
     # no local origin: gutenberg's is its mirrors, unweighed until the bound
     # reaches a unit (app/acquire/file_origin.py; the test below)
@@ -1262,6 +1293,31 @@ def test_the_bound_weighs_only_the_units_it_reaches():
     assert bound["origin_units_unlisted"] == chk.UNWEIGHED_STOP
 
 
+def test_units_the_origin_did_not_finish_in_their_bound_stop_the_asking_sooner_and_say_why():
+    """Review of be1d2cad, N1/B3: a unit whose re-fetch ran out its 120 s
+    bound is counted apart from an unlisted one, its reason said, and
+    AWAY_STOP of them in a row stop the check (3 × 120 s, not 8 × 120 s)."""
+    from types import SimpleNamespace
+    sizes = {f"u{i}": 100 << 20 for i in range(50)}
+    asked = []
+
+    class Origin:
+        def __init__(self):
+            self.unreachable: list[str] = []
+
+        def weigh(self, u):
+            asked.append(u)
+            self.unreachable.append(f"connection timed out: the re-fetch of {u}: its bound of 120 s passed")
+    o = Origin()
+    ctx = SimpleNamespace(origin_unit=lambda loc: (loc, None), origin_bytes=256 << 20,
+                          seed=SEED, weigh_unit=o.weigh)
+    keep, bound = chk._origin_units_taken(ctx, dict.fromkeys(sizes))
+    assert keep == set() and len(asked) == chk.AWAY_STOP
+    assert bound["origin_units_unreachable"] == chk.AWAY_STOP
+    assert "its bound of 120 s passed" in bound["origin_unreachable_why"]
+    assert "origin_units_unlisted" not in bound
+
+
 def test_every_check_03_names_answers():
     """03 §3.2's table, read from the document: every check it names is a
     key of CHECKS — a check not built answers INCONCLUSIVE with its reason
@@ -1455,3 +1511,96 @@ def test_a_unit_heavier_than_the_bound_is_compared_in_part_by_the_seed(checkable
     o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1", reparse=counted,
              origin_unit=lambda locator: ("the-one-dump", 1 << 20)).outcome("records-vs-origin")
     assert o.detail["compared"] == n and "origin_units_in_part" not in o.detail
+
+
+# ---- the check streams what it compares (2026-12-18) ----------------------
+
+def test_map_parts_is_an_iterator_never_a_list():
+    """wikipedia-nemo's scheduled check, one process at 18.8 GiB (München,
+    2026-12-18): `_map_parts` was `list(each_part(...))`, every result held
+    at once. It hands the pass's results over as they come."""
+    it = chk._map_parts(chk._root_part, [("/no/such/part", "sha256:0"), ("/no/such/other", "sha256:0")])
+    assert not isinstance(it, (list, tuple)) and iter(it) is it
+    assert list(it) == [None, None]
+
+
+def test_records_vs_origin_compares_a_frame_before_it_reads_the_last(checkable, corpus_dir, monkeypatch):
+    """The second pass held the canonical line of every record it would
+    compare before the first comparison. Now the first comparison happens
+    while frames are still to be read, and the outcome is the one it was."""
+    from app import config, louise
+    root, snapshot, codex = checkable
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 1)      # the frames read here, in order
+    reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
+    before = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
+                  reparse=reparse).outcome("records-vs-origin")
+    events: list[str] = []
+    real = chk._lines_part
+    monkeypatch.setattr(chk, "_lines_part", lambda *t: (events.append("read"), real(*t))[1])
+    o = _run(root, codex, snapshot, ["records-vs-origin"], sample="1",
+             reparse=lambda uid, loc: (events.append("compared"), reparse(uid, loc))[1]
+             ).outcome("records-vs-origin")
+    assert events.count("read") >= 2, "the fixture has frames enough to stream"
+    assert events.index("compared") < len(events) - 1 - events[::-1].index("read"), \
+        "a record compared before the last frame was read"
+    assert (o.result, o.detail, o.why) == (before.result, before.detail, before.why)
+
+
+def test_records_vs_origin_says_what_the_bound_took_before_comparing(checkable, corpus_dir):
+    """A check killed on the way leaves no outcome: what the bound took — the
+    records to compare, the units, the bytes, and every unit taken with no
+    size known (counted as 0 bytes, so a run of them bounds nothing) — is
+    said before the first comparison."""
+    from app import louise
+    root, snapshot, codex = checkable
+    reparse = louise._reparse_from(codex, "gutenberg", corpus_dir)
+    n = len([r for r in _all_records(root, snapshot) if r.get("origin")])
+    said: list[str] = []
+    _run(root, codex, snapshot, ["records-vs-origin"], sample="1", log=said.append,
+         reparse=lambda uid, loc: (said.append(f"compared {uid}"), reparse(uid, loc))[1],
+         origin_unit=lambda locator: (locator.partition("#")[0], None))
+    took = [i for i, s in enumerate(said) if s.startswith("records-vs-origin: ")]
+    first = next(i for i, s in enumerate(said) if s.startswith("compared "))
+    assert len(took) == 1 and took[0] < first
+    assert f"{n:,} of {n:,} sampled record(s) to compare" in said[took[0]]
+    assert "unit(s) taken with no size known, each counted as 0 bytes" in said[took[0]]
+    said.clear()
+    _run(root, codex, snapshot, ["records-vs-origin"], sample="1", log=said.append,
+         reparse=reparse, origin_unit=_unit_sizes(chk.ORIGIN_BYTES // 2 - 1))
+    line = next(s for s in said if s.startswith("records-vs-origin: "))
+    assert "to compare, from 2 of" in line and "no size known" not in line
+
+
+def test_each_check_says_its_start_and_the_peak_on_its_line(checkable):
+    """A check the kernel kills says nothing after: its start is said with
+    the time, and each outcome line carries the process's peak so far."""
+    root, snapshot, codex = checkable
+    said: list[str] = []
+    _run(root, codex, snapshot, ["roots", "license"], log=said.append)
+    starts = [s.split()[1] for s in said if s.startswith("started")]
+    assert starts == ["roots", "license"]
+    assert said.index(next(s for s in said if s.startswith("started") and " roots " in s)) \
+        < said.index(next(s for s in said if s.startswith("PASS") and " roots " in s))
+    ends = [s for s in said if s.startswith(("PASS", "FAIL", "INCON"))]
+    assert len(ends) == 2 and all("peak " in s and " GiB here" in s and s.endswith(" s)") for s in ends)
+
+
+def test_a_failing_check_names_its_failures_on_its_line_and_the_run_says_its_seed(checkable, monkeypatch):
+    """wikipedia-nemo, 2026-12-18: "FAIL chunks … 14 failing" in a run the
+    kernel killed later — the names were only in the JSON report it never
+    wrote, and the seed with them. Both are said as the run goes."""
+    root, snapshot, codex = checkable
+    from app import layers as layers_mod
+    real = layers_mod.chunks_for_document
+
+    def shifted(collection, row, sections, title=None):
+        return [dict(c, text=c["text"] + " ") for c in real(collection, row, sections, title=title)]
+    monkeypatch.setattr(layers_mod, "chunks_for_document", shifted)
+    said: list[str] = []
+    o = _run(root, codex, snapshot, ["chunks"], sample="1", log=said.append).outcome("chunks")
+    assert o.result == chk.FAIL and o.detail["failed"]
+    assert said[0].split() == ["seed", SEED.hex()], "the seed first: the same sample can be run again"
+    end = said.index(next(s for s in said if s.startswith("FAIL") and " chunks " in s))
+    assert said[end + 1].split()[:2] == ["chunks", "failing:"]
+    assert all(f in said[end + 1] for f in o.detail["failed"][:chk.FAILURES_SAID])
+    assert chk._failures({"failed": ["a"] * 50}) == ["a"] * 50 and chk._failures({"error": "x"}) == []

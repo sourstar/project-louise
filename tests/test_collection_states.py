@@ -70,13 +70,21 @@ def test_a_rewrite_carries_the_state(node):  # noqa: F811
     assert collections_mod._load_one(path).state == "boxed"
 
 
-def test_an_offline_file_changes_only_by_its_state_lock_and_name(node):  # noqa: F811
+def test_an_offline_file_changes_only_by_its_state_lock_name_and_seeding(node):  # noqa: F811
+    """Its seeding too since 2026-12-17 (the operator: "Boxed collections can
+    be seeded or not, it shall be selectable in the archive tab";
+    `collection_file.OFFLINE_SETTABLE`, 07 §7.8): offline still seeds as
+    `share` says. Everything else stays refused."""
     _, path, write = node
     write('state = "shelved"\n')
     before = path.read_text(encoding="utf-8")
     with pytest.raises(collection_file.SetRefused, match="offline"):
-        collection_file.set_values("gutenberg", {"share": "false"})
+        collection_file.set_values("gutenberg", {"embed": "none"})
+    with pytest.raises(collection_file.SetRefused, match="offline"):
+        collection_file.set_values("gutenberg", {"share": "false", "embed": "none"})
     assert path.read_text(encoding="utf-8") == before
+    assert collection_file.set_values("gutenberg", {"share": "true"})["share"] is True
+    assert collections_mod._load_one(path).share is True
     collection_file.set_values("gutenberg", {"title": "kept"})
     collection_file.set_values("gutenberg", {"locked": "true"})
     assert collections_mod.has_lock("gutenberg")

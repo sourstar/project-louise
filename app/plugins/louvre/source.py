@@ -237,10 +237,6 @@ class LouvreSource:
     attribution_fields = {"makers": ["creators"],
                           "begin": "extra.dateCreated.startYear", "end": "extra.dateCreated.endYear",
                           "date": "extra.displayDateCreated"}
-    #: the prompt a step-sister's describer reads each figure with (operator,
-    #: 2026-12-07: "each source supplies its own prompt"): the Met's, as the
-    #: Louvre's figures are a museum's objects as the Met's are
-    describe_prompt = MetSource.describe_prompt
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.collection", "kind": "flat", "separator": None, "authority": None},

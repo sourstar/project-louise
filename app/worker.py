@@ -1788,7 +1788,7 @@ _lead_cursor_lock = threading.Lock()
 _LEAD_PAGE = 512
 
 
-def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
+def _lead_walk(con, key: str, limit: int, keep, deadline: float, on_end=None) -> list:
     """The new walk when some candidates are another peer's (04 §4.5): ON
     THE SCOPE INDEX, by rowid from a cursor — the plain walk's prefix
     (in_scope, rdf_done, fts_done, embed_done=0) with `rowid>?`, so a sweep
@@ -1800,7 +1800,9 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
     again); a sweep that reaches the end having found work restarts at once
     from the top (documents below the cursor may have become candidates);
     one that found nothing waits `_BACKFILL_CURSOR_TTL_S` from its end. A
-    call stops at `deadline` and the sweep carries on at the next."""
+    call stops at `deadline` and the sweep carries on at the next. `on_end`
+    is told each time a sweep reaches the end of the candidates (the p2p job
+    batch drains the parts it found nothing in, `leading.sweep_ended`)."""
     sql = _BACKFILL_SQL.format(covered="")
     with _lead_cursor_lock:
         pos, found, idle = _lead_cursor.get(key, (-1, False, None))
@@ -1818,10 +1820,15 @@ def _lead_walk(con, key: str, limit: int, keep, deadline: float) -> list:
                 out.append(r)
                 if len(out) >= limit:
                     break
-        if out:
+        # a page with a few kept rows does not end the call: the round is
+        # filled to `limit` (operator, 2026-12-18: "no idle slowdowns"; one
+        # kept row in a page of 512 gave the card ONE document a round)
+        if out and (len(out) >= limit or not rows or time.monotonic() >= deadline):
             state = (int(out[0]["rid"]) - 1, True, None)
             break
         if not rows:                               # the end of the candidates
+            if on_end is not None:
+                on_end()
             if found and not restarted:
                 pos, found, restarted = -1, False, True
                 continue
@@ -1872,13 +1879,30 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                                (config.MAX_RETRIES, -1, limit)).fetchall()
         else:
             rows = _lead_walk(con, key, limit, keep,
-                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S)
+                              time.monotonic() + config.BACKFILL_WALK_BUDGET_S,
+                              on_end=lambda: leading.sweep_ended(collection))
             if not rows:
                 # 04 §4.5 (2026-10-20): nothing left among the parts at this
                 # rank — the bounty list has no leader, so the next rank's
                 # parts are this peer's at the next round; never idle while
-                # open parts remain
-                leading.widen(collection)
+                # open parts remain; the batch drained here, the next one is
+                # walked at once (no `_BACKFILL_CURSOR_TTL_S` idle in between)
+                if leading.next_batch(collection):
+                    with _lead_cursor_lock:
+                        _lead_cursor.pop(key, None)
+            if len(rows) < limit:
+                # NO IDLE WHILE A CANDIDATE EXISTS (operator, 2026-12-18: "in
+                # p2p embedding there must be no idle slowdowns due to not
+                # having a job ready"; "The performance of local vs p2p
+                # embedding must be the same"): the round is filled from the
+                # head of the candidates, another peer's parts included — this
+                # peer's batch first, then what would otherwise leave the card
+                # waiting; a part embedded twice costs less than an idle card,
+                # and the first bundle accepted closes it
+                taken = {r["uid"] for r in rows}
+                head = con.execute(_BACKFILL_SQL.format(covered=""),
+                                   (config.MAX_RETRIES, -1, limit + len(taken))).fetchall()
+                rows = list(rows) + [r for r in head if r["uid"] not in taken][:limit - len(rows)]
         # THE VERSION WALK IS WINDOWED HERE TOO. Its prefix ends at
         # embed_done=1, which is EVERY embedded document, and `embed_version`
         # is then tested row by row — so with no archive this read the whole
@@ -1920,7 +1944,7 @@ def _backfill_rows(con, collection, limit: int, mode: str | None = None) -> list
                 con, ver_sql, start, end, (config.EMBED_VERSION, config.MAX_RETRIES), n, keep),
             limit - len(rows), deadline, coverage)
     if not rows and keep is not None:
-        leading.widen(collection)             # as above, the archive-bounded walk
+        leading.next_batch(collection)        # as above, the archive-bounded walk
     return rows
 
 
@@ -2244,6 +2268,22 @@ def batch_rate(chunks: int, seconds: float) -> str:
     return f" in {took}, {chunks / seconds:.1f} chunks/s"
 
 
+def _execute_stream(con, collection, recipe, *, slots: int | None = None,
+                    keep_going=None, may_go_on=None) -> bool:
+    """`_embed_parallel`, NOTED (app/stage_progress.py, as `_execute_step`
+    is `_run_step`, noted): a step from the moment the stream has
+    candidates, each batch it commits noted while it runs, so that an embed
+    stage that commits nothing for the bound is said by the worker itself.
+    Until 2026-12-18 only rdf and fts were noted, and with the producers on
+    every document is embedded here. One dictionary write a batch committed;
+    nothing of what runs when changes."""
+    with stage_progress.step(getattr(collection, "name", str(collection)), "embed", None,
+                             begun=False) as noted:
+        noted.did = _embed_parallel(con, collection, recipe, slots=slots, keep_going=keep_going,
+                                    may_go_on=may_go_on)
+        return noted.did
+
+
 def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     keep_going=None, may_go_on=None) -> bool:
     """CPU-encoder collections (recipe.concurrency > 1) embed several WHOLE
@@ -2302,6 +2342,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     stats.recorder().set_backlog(collection.name, bool(rows))
     if not rows:
         return _idle(NO_CANDIDATES, repeat=False)
+    # it has work: a step of the stage from here (`_execute_stream` ends it)
+    stage_progress.begin(collection.name, "embed", rows[0]["uid"])
     sink = embeddings.PendingWrites()
     # WHY each document was deferred, counted by reason (München, 2026-12-02:
     # "65 document(s) deferred" every 6 s named six possible causes, not
@@ -2608,6 +2650,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         else:
             mark_done([row["uid"]])
             done += 1
+            stage_progress.committed(collection.name, "embed")
 
     # THE BATCH IS WRITTEN OFF THE STREAM (München, 2026-12-08; the operator:
     # "Fix the gpu idle"). The commit ran on THIS thread, and while it waited
@@ -2678,6 +2721,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         ok, dfr = fut.result()
         done += ok
         deferred += dfr
+        if ok:
+            stage_progress.committed(collection.name, "embed")
 
     def flush(block: bool = False, final: bool = False) -> None:
         """Hand what was embedded since the last batch to the writer, unless
@@ -2913,6 +2958,18 @@ _own_pauses: dict[str, threading.Event] = {}
 
 def _own_pause_event(name: str) -> threading.Event:
     return _own_pauses.setdefault(name, threading.Event())
+
+
+
+def _intake_stop(name: str) -> "_AnyStop":
+    """THE STOP `name`'s INTAKE FROM PEERS ENDS AT (app/share/transport.py
+    `stop_of`): the process's, the node's mode fetching nothing, the
+    collection's own pause, its retirement and its freeze — the list of the
+    worker's own fetch (`_acquire_worker`) without `acquire_enabled`, which
+    is of the ORIGIN alone (07 §7.3). Built at each asking: a collection
+    that runs again has fresh events (`_hold_locks`)."""
+    return _AnyStop(_stop, _paused, _own_pause_event(name), _gone_event(name), _frozen_event(name))
+
 
 _acquire_threads: dict[str, threading.Thread] = {}
 _acquire_done: dict[str, bool] = {}      # collection -> did it fetch anything
@@ -3852,6 +3909,42 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+#: the frozen collections the keeper has said it leaves alone: the line is
+#: said once a freeze, not once a beat
+_update_frozen_said: set[str] = set()
+
+
+def _update_frozen(name: str) -> bool:
+    """`name` is frozen (07 §7.3: "only its updates stop"), by the node's
+    store; one that cannot be read is answered by the set the round loop
+    last published — a freeze is never lifted by a read that failed."""
+    try:
+        return name in node_state.frozen_collections()
+    except Exception:   # noqa: BLE001 — the last set stands
+        return _is_frozen(name)
+
+
+def _update_switched_off(name: str) -> str | None:
+    """A SWITCH OF THE COLLECTION'S OWN THAT ENDS ITS UPDATE PASS IN FLIGHT,
+    in words, or None (2026-12-18). The keeper read the freeze nowhere, and
+    the operator's pause and the file's `acquire_enabled` only where a pass
+    STARTS — the omission the corpus fetch had three times (`_acquire_worker`:
+    seed-only's ten hours, the freeze, "do not fetch"), one fetcher further:
+    a collection frozen was updated by cadence, and one paused or turned off
+    while its pass ran was fetched and built to the pass's end. The keeper's
+    OWN pause is how its locked steps run, and ends nothing. Asked at every
+    poll of the child (1 s): two reads of the node's store, 0.33 ms together
+    (measured), and an event."""
+    if _update_frozen(name):
+        return "frozen (07 §7.3: only its updates stop)"
+    pause = node_state.pause_of(name)
+    if pause is not None and UPDATE_PAUSE_BY not in str(pause.get("by") or ""):
+        return f'paused by "{pause.get("by") or "unnamed"}" (it runs nothing for it)'
+    if _acquire_off_event(name).is_set():
+        return "its file turned acquisition off (`acquire_enabled = false` takes effect at once)"
+    return None
+
+
 def _pause_is_ours(name: str) -> bool:
     """Collection `name` is paused, and its latest pause is the keeper's."""
     pause = node_state.pause_of(name)
@@ -4013,7 +4106,16 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         ours = pause is not None and UPDATE_PAUSE_BY in str(pause.get("by") or "")
         if pause is not None and not ours:
             continue                        # the operator's pause: left alone
-        if nxt.step is None or not update_mod.step_allowed(nxt.step, node_state.worker_state()):
+        # FROZEN: NO UPDATE (operator, 2026-11-07: "no updated are fetched and
+        # it stays as it is"; 07 §7.3). A deferral, said once a freeze; the
+        # pass goes on where it stood when the collection is unfrozen
+        frozen = nxt.step is not None and _update_frozen(c.name)
+        if frozen and c.name not in _update_frozen_said:
+            _update_frozen_said.add(c.name)
+            log(f"{c.name}: frozen — its update ({nxt.why}) waits for `louise node unfreeze {c.name}`")
+        elif not frozen:
+            _update_frozen_said.discard(c.name)
+        if nxt.step is None or frozen or not update_mod.step_allowed(nxt.step, node_state.worker_state()):
             if ours:                        # a pause a stopped worker left: given back
                 node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
             continue
@@ -4046,9 +4148,17 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         admitted()
         log(f"{c.name}: update pass ({nxt.why}; {why}; {expected / 2 ** 30:.1f} GiB reserved for it)")
 
-        def stop(step: str = nxt.step) -> bool:
-            return (_stop.is_set() or not update_mod.window_open()[0]
-                    or not update_mod.step_allowed(step, node_state.worker_state()))
+        switched: list[str] = []
+
+        def stop(step: str = nxt.step, name: str = c.name) -> bool:
+            if (_stop.is_set() or not update_mod.window_open()[0]
+                    or not update_mod.step_allowed(step, node_state.worker_state())):
+                return True
+            why_off = _update_switched_off(name)
+            if why_off and not switched:
+                switched.append(why_off)
+                log(f"{name}: {why_off} while its update pass runs: the pass ends at its unit")
+            return bool(why_off)
         from . import oom_hold
         kills_before = oom_hold.oom_kills()
         try:
@@ -6054,6 +6164,22 @@ def _run_step(con, collection, stage, row) -> bool:
             # document, the fault of none — deferred, said once a while
             _say_platform_missing(con, collection, stage, e)
             return False
+        if transient_failure(e):
+            # ONE RULE FOR BOTH EMBED PATHS, ASKED LAST (2026-12-18). What the
+            # stream defers (`_embed_parallel`, by `transient_failure`), this
+            # step defers: the branches above add their own words and holds,
+            # and a kind that rule learns and this ladder does not name is no
+            # longer written as an ERROR on the document. One was: the vector
+            # table without its validity columns (`ValidityColumnsMissing`, a
+            # deferral in the stream since 2026-10-13), on the path taken with
+            # WORKER_EMBED_PRODUCERS=0 — every document of the collection out
+            # of every selection, one a round. The same row is said once a
+            # while (tests/test_deferral_matrix.py)
+            if _deferral_news(collection, stage, row["uid"]):
+                db.log_event(con, "warn", stage,
+                             f"{stage} deferred — {e}; the document is untouched and will be "
+                             f"retried"[:500], row["uid"])
+            return False
         # what is written from here is written on the row that FAILED: the
         # selected row, or the peer that led its batch in its place, the
         # selected row deferred (`_lead`) — never the deferred row, which
@@ -6200,7 +6326,7 @@ def _run_one_step(con, collection, last_idle_log: dict,
     if stage == "embed":
         recipe = collections_mod.recipe_for(collection)
         if recipe.concurrency > 1:
-            return _embed_parallel(con, collection, recipe)
+            return _execute_stream(con, collection, recipe)
     if row is None:
         now = time.time()
         if not pipeline_active and not cpu_paused and \
@@ -6930,7 +7056,7 @@ def _producer_step(con, collection) -> bool:
         # stream at its next refill: what is in flight finishes and is
         # committed, and the next `_embedding_allowed` stands aside until the
         # gate ends (app/run_check.py `gating_elsewhere`; München, 2026-11-11)
-        return _embed_parallel(
+        return _execute_stream(
             con, collection, recipe, slots=slots,
             keep_going=lambda: not _embedding_stands_down()
             and run_check.gating_elsewhere(collection) is None,
@@ -7083,6 +7209,11 @@ def _reader_stands_down(collection) -> str | None:
             return "her licence terms are not acknowledged (invariant 9)"
     except Exception as e:   # noqa: BLE001 — fail closed
         return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    # EMBED OFF DESCRIBES NOTHING, its read gate included (db.model_work_off,
+    # the one rule for every model path of a collection)
+    off = db.model_work_off(collection)
+    if off:
+        return f"{off} — no image is described"
     return None
 
 
@@ -9132,7 +9263,10 @@ def run_forever():
                      kwargs={"log": lambda m: print(f"{time.strftime('%H:%M:%S')} [node info:share] {m}", flush=True),
                              # record shards promoted: a plain scan, at once (9f)
                              "on_promoted": lambda name: _request_discovery(name, "members promoted",
-                                                                            acquire=False)},
+                                                                            acquire=False),
+                             # a pause, a freeze or the mode thrown WHILE a beat runs ends
+                             # that collection's intake at its unit (2026-12-18)
+                             "stop_for": _intake_stop},
                      name="share-fetch", daemon=True).start()
     job_thread = threading.Thread(target=_job_runner, name="jobs", daemon=True)
     job_thread.start()
@@ -9523,6 +9657,19 @@ def retire_collection(name: str, timeout: float = 60.0) -> None:
     for thread in threads:
         if thread is not threading.current_thread():
             thread.join(timeout=max(0.0, deadline - time.time()))
+    # THE INTAKE FROM PEERS TOO (2026-12-18): one thread for every collection,
+    # so there is nothing of this collection's to join — its stop is the
+    # events set above (`_intake_stop`), and the unit it is in is waited for
+    # here, before the lock goes (app/share/transport.py `wait_out`)
+    try:
+        from .share import transport as _intake
+        bound = max(0.0, deadline - time.time())
+        if not _intake.wait_out(name, bound):
+            print(f"[warn:worker] {name}: its intake from peers is still in a unit after the retirement's "
+                  f"bound of {bound:.1f} s; it ends at that unit and takes no other", flush=True)
+    except Exception as e:   # noqa: BLE001 — the retirement goes on
+        print(f"[warn:worker] {name}: its intake from peers could not be waited for: "
+              f"{type(e).__name__}: {e}", flush=True)
     # its catalog writer too, held by path: the directory goes, and a
     # collection made again under this name would inherit a writer on
     # deleted files (`catalog.release_under`). Its text index's writers too,

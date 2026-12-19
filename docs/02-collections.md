@@ -860,6 +860,12 @@ share crosses with the table: a space with figures ADMITS the space it would
 be without them (and, with an instruction, without either, `admitted_spaces`),
 so its text bundles stay filed and offered and no peer fetches them again.
 gutenberg, EUR-Lex, the Met and the Louvre are the case.
+ADDED only, in every route (*amended 2026-12-18*): a side CHANGED (another
+projector or input rule) or REMOVED is never crossed, because the source's
+figure vectors lie in the table that crosses and would be another function's
+in the target. A re-creation refused it from the start; `dev carry` by hand
+did not, and refuses now (`carry.figures_side_lost`). The side's engine and
+calibration are not the function and may differ, as the text's may (A1).
 *Amendment A1k (RULE 1; proposed 2026-11-21, ADOPTED by architecture
 2026-11-23 under RULE 1, the operator told; docs/notes/legal-chunker-v4.md
 §4.3. When the shared legal space moves is the operator's decision, M1 of
@@ -1490,6 +1496,23 @@ them at creation or not at all: `credits` is hashed into her
 already credited. So the archive entries are never a field a sister sets
 beside the others — they are determined by the space, and `--archives`
 reaches them only where the space is new.
+
+**Except where her layers read the archive** (amended 2026-12-18, the
+operator's choice A: "Give wikipedia-nemo the archive credit back"). An
+`archive:<id>` layer rule (06 §6.3) reads the coverage in the Codex's
+credits to decide which layer a document falls in. A sister in a new
+space keeps, from her sister, the archive entries her own layers' rules
+name, whatever else she declares: without them the rule matches nothing,
+and a sister who keeps her sister's layers — `--encoder-from` (07 §7.3,
+case J) — would cut her sister's archive-read documents by another layer
+while her records, whose text stands on that archive (06 §6.4), and her
+text index are her sister's. wikipedia-nemo, made before this amendment,
+failed her chunks check on 7 of 1,339 parts that way, and was given the
+entry by `hold collection refit --archive-credits-of wikipedia`. Such an
+entry credits the text and the coverage, not vectors: the archive's
+vectors are her sister's space's and inadmissible to hers (03 §3.5's
+same-function proof refuses them), so her collection file states
+`genesis_archive = ""` and her node never asks.
 
 **The other two kinds do not follow the space, and are not a choice
 either.** Her corpus entry is that of the collection she comes from on

@@ -8,6 +8,7 @@ identical records, different spaces.
 """
 import json
 import os
+import shutil
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -312,6 +313,55 @@ def test_carry_refuses_another_function(pair):
     assert carry.space_differences(old, other) == ["encoder.weights"]
     with pytest.raises(CodexError, match="encoder.weights"):
         carry.carry(root, "old", "other", apply=True, log=quiet)
+
+
+def _with_figures(codex, projector: str | None):
+    """`codex` with a figures side of that projector, or with none."""
+    from app.hold.codex import Figures
+    from tests.hold.conftest import ENGINE
+    side = None if projector is None else Figures(
+        projector="sha256:" + projector * 32, engine=ENGINE,
+        input={"max_side": 1120, "format": "png", "resizer": "pillow-11.3.0/lanczos"},
+        calibration={"set": "sha256:" + "c1" * 32, "vectors": "sha256:" + "c2" * 32})
+    return replace(codex, space=replace(codex.space, figures=side))
+
+
+@pytest.mark.parametrize("was, now, said", [
+    ("a1", "b2", "with another projector or input rule"),
+    ("a1", None, "not at all"),
+])
+def test_carry_refuses_a_figures_side_changed_or_removed(pair, monkeypatch, was, now, said):
+    """2026-12-18, found by moving every field of the Codex in turn
+    (docs/notes/architecture-layout.md, stage 2): the vector table crosses
+    with its `figures` rows, and `space_differences` does not name the side
+    that made them. Refused before anything moves."""
+    root, old, new = pair
+    _seeded(root)
+    _vectors(root, old)
+    held = {"old": _with_figures(old, was), "new": _with_figures(new, now)}
+    monkeypatch.setattr(col, "resolve", lambda _root, ref, **_k: (ref, held[ref]))
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    con.execute("UPDATE space SET space_id=?", (held["old"].space_id,))     # its table is its space's
+    con.commit()
+    con.close()
+    assert carry.space_differences(held["old"], held["new"]) == []
+    for kw in ({}, {"copy": True}, {"keep": "producer:" + ARCHIVE}):
+        with pytest.raises(CodexError, match=f"embeds them {said}"):
+            carry.carry(root, "old", "new", apply=True, log=quiet, **kw)
+    assert (root / "old" / "lance").is_dir() and not (root / "new" / "state" / carry.MARKER).exists()
+
+
+def test_carry_admits_a_figures_side_added(pair, monkeypatch):
+    """A1m: the source holds no figure row, the target embeds its own. The
+    guard is silent and the carry goes on (the side kept, or kept with
+    another engine, is tests/hold/test_codex_figures.py's)."""
+    root, old, new = pair
+    _seeded(root)
+    _vectors(root, old)
+    held = {"old": old, "new": _with_figures(new, "b2")}
+    monkeypatch.setattr(col, "resolve", lambda _root, ref, **_k: (ref, held[ref]))
+    plan = carry.carry(root, "old", "new", log=quiet)
+    assert plan["apply"] is False, "the dry run passes every refusal"
 
 
 def test_carry_refuses_a_table_pinned_to_another_space(pair):
@@ -2382,3 +2432,53 @@ def test_a_holder_also_takes_the_held_containers_its_snapshot_does_not_list(pair
     assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
                         "--shards-from", f"old:{snap.snapshot_id}"]) == 0
     assert "held figures container" in capsys.readouterr().err, "a rerun finds it in place, and says so"
+
+
+def test_the_successor_of_a_reader_reads_the_sister_index_it_read(pair, monkeypatch):
+    """gutenberg-nemo, 2026-12-17: remade through gutenberg-nemo.next, the
+    carry copied its own `index/` (a catalogue, no language group) and not
+    its placement — its text leg read an empty index while its marks said
+    "indexed". The successor of a reader reads what it read, where the
+    identities agree; where they do not, it holds a copy of the groups."""
+    from app import text_index
+    root, old, _new = pair
+    _seeded(root)
+    _vectors(root, old)
+    # `w` writes the shared index; `old` reads it (its own index: a catalogue)
+    (root / "w" / "state").mkdir(parents=True)
+    shutil.copy2(root / "old" / "state" / "manifest.sqlite", root / "w" / "state" / "manifest.sqlite")
+    group = root / "w" / "index" / "en"
+    group.mkdir(parents=True)
+    (group / "seg.store").write_bytes(b"the words")
+    (group / "meta.json").write_text("{}")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    (root / "old" / "index" / "_catalog" / "c.store").write_bytes(b"cat")
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    monkeypatch.setattr(carry, "_identities", lambda r, a, b: ("id1", "id1"))
+    out = carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert "reads w/index" in out["done"]["index"]
+    assert text_index.placement(root, "new") == {"dir": "w/index", "identity": "id1", "writer": "w"}
+    assert not (root / "new" / "index" / "en").exists(), "read where it lies, never copied"
+    assert (root / "new" / "index" / "_catalog" / "c.store").read_bytes() == b"cat"
+    assert text_index.base(root / "new" / "index") == root / "w" / "index"
+
+
+def test_the_successor_of_a_reader_whose_identity_differs_holds_a_copy_of_the_groups(pair, monkeypatch):
+    from app import text_index
+    root, old, _new = pair
+    _seeded(root)
+    _vectors(root, old)
+    group = root / "w" / "index" / "en"
+    group.mkdir(parents=True)
+    (group / "seg.store").write_bytes(b"the words")
+    (group / "meta.json").write_text("{}")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    monkeypatch.setattr(carry, "_identities", lambda r, a, b: ("id1", "id2"))
+    carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert text_index.placement(root, "new") is None
+    assert (root / "new" / "index" / "en" / "seg.store").read_bytes() == b"the words", \
+        "never an index without its groups under marks that say indexed"
+    assert os.stat(group / "seg.store").st_ino != os.stat(root / "new" / "index" / "en" / "seg.store").st_ino

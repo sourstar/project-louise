@@ -169,6 +169,8 @@ def test_the_hourly_pull_asks_the_neighbours_that_list_the_collection_once_an_in
     them AND from `pull attestations`; the worker's beat pulls once an
     interval from the neighbours whose digest lists the collection, from
     the newest attestation it holds less one interval."""
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
     from app import api
     from app.share import fetch

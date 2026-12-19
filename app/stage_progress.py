@@ -31,6 +31,17 @@ IT REPORTS; IT PAUSES NOTHING. The monitor paused the collection where a
 rule fired; the worker does not (operator, 2026-11-25, asked which: "keep
 report only").
 
+A LONG STEP COMMITS AS IT GOES (2026-12-18). The embed stream
+(`worker._embed_parallel`) is one call that selects, embeds and commits for
+as long as it may go on, and it is where every document of the node as
+configured is embedded: noted as a step from the moment it has candidates
+(`begin` — a call that selects nothing is not a try), each batch it commits
+noted while it runs (`committed`), so that the bound is counted from its last
+commit and never from its start. Until then the watcher saw rdf and fts only,
+and an embed stage that stood for hours was said by nobody (wikidata,
+2026-12-08, 3.4 h). A slice of a long document is not a commit of the stage:
+the document is not marked until its last.
+
 WHAT IT DOES NOT SEE: a stage with work pending whose steps are never
 started — held behind a wait. Each wait says its own line at every report
 (#885: the slice scope, the preload, a memory yield); a wait with no line is
@@ -63,13 +74,14 @@ def _flow(collection: str, stage: str) -> dict:
     flow = _flows.get((collection, stage))
     if flow is None:
         flow = _flows[(collection, stage)] = {
-            "in_step": None,        # (uid, since) while a step runs
+            "in_step": None,        # (uid, since, commits inside it) while a step runs
             "idle_since": None,     # when its tries began to commit nothing
             "last_try": None,       # when a step last started or ended
             "tries": 0,             # steps ended without a commit since the last that committed
             "last_uid": None,       # the document of the last such step
             "said": None,           # when the stall was last said; None: not said
             "said_since": None,     # the start of the stall that was said
+            "moved": False,         # a commit since the watcher last looked
         }
     return flow
 
@@ -77,25 +89,21 @@ def _flow(collection: str, stage: str) -> dict:
 class step:
     """One step of a stage, noted: `with stage_progress.step(name, stage,
     uid) as s: s.did = <the step committed>`. A step left by an exception
-    is a try that committed nothing."""
+    is a try that committed nothing.
 
-    def __init__(self, collection: str, stage: str, uid: str | None, *, now: float | None = None) -> None:
+    `begun=False`: a step that selects its own work (the embed stream) and
+    is a step only once it has some — `begin(name, stage, uid)` starts it
+    from inside; a call that never begins is not noted at all, neither a try
+    nor progress."""
+
+    def __init__(self, collection: str, stage: str, uid: str | None, *, now: float | None = None,
+                 begun: bool = True) -> None:
         self.key, self.uid, self.did = (collection, stage), uid, False
-        self._now = now
+        self._now, self._begun = now, begun
 
     def __enter__(self) -> "step":
-        at = time.monotonic() if self._now is None else self._now
-        with _lock:
-            flow = _flow(*self.key)
-            # NOT TRIED FOR A WHOLE BOUND (paused, held by a mode, nothing
-            # selected): what stood before is not a stall of the stage, and
-            # the clock starts again with this step
-            if flow["last_try"] is not None and at - flow["last_try"] > STALL_S:
-                flow["idle_since"], flow["tries"], flow["last_uid"] = None, 0, None
-            flow["in_step"] = (self.uid, at)
-            flow["last_try"] = at
-            if flow["idle_since"] is None:
-                flow["idle_since"] = at          # the first step since the last commit starts the clock
+        if self._begun:
+            begin(*self.key, self.uid, now=self._now)
         return self
 
     def __exit__(self, *exc) -> None:
@@ -104,16 +112,55 @@ class step:
     def end(self, *, now: float | None = None) -> None:
         at = time.monotonic() if now is None else now
         with _lock:
-            flow = _flow(*self.key)
+            flow = _flows.get(self.key)
+            if flow is None or flow["in_step"] is None:
+                return                  # it never began: it selected nothing
+            uid, _since, commits = flow["in_step"]
             flow["in_step"] = None
             flow["last_try"] = at
             if self.did:
                 flow["tries"], flow["last_uid"] = 0, None
                 flow["idle_since"] = None
-                # `said` is left for the watcher: it says the stage moves again
+                # `said` is left for the watcher: it says the stage moves
+                # again — at a commit, which a step that noted its own made
+                # when it made them, not by ending
+                if not commits:
+                    flow["moved"] = True
             else:
                 flow["tries"] += 1
-                flow["last_uid"] = self.uid
+                flow["last_uid"] = uid
+
+
+def begin(collection: str, stage: str, uid: str | None, *, now: float | None = None) -> None:
+    """A step of the stage starts, on `uid` — `step.__enter__`, or from
+    inside a `step(begun=False)` once it has selected work."""
+    at = time.monotonic() if now is None else now
+    with _lock:
+        flow = _flow(collection, stage)
+        # NOT TRIED FOR A WHOLE BOUND (paused, held by a mode, nothing
+        # selected): what stood before is not a stall of the stage, and
+        # the clock starts again with this step
+        if flow["last_try"] is not None and at - flow["last_try"] > STALL_S:
+            flow["idle_since"], flow["tries"], flow["last_uid"] = None, 0, None
+        flow["in_step"] = (uid, at, 0)
+        flow["last_try"] = at
+        if flow["idle_since"] is None:
+            flow["idle_since"] = at          # the first step since the last commit starts the clock
+
+
+def committed(collection: str, stage: str, *, now: float | None = None) -> None:
+    """The step in flight committed something and goes on (a stream's
+    batch): the bound is counted from here, as from the start of a new
+    step. Outside a step it notes nothing."""
+    at = time.monotonic() if now is None else now
+    with _lock:
+        flow = _flows.get((collection, stage))
+        if flow is None or flow["in_step"] is None:
+            return
+        uid, _since, commits = flow["in_step"]
+        flow["in_step"] = (uid, at, commits + 1)
+        flow["idle_since"], flow["last_try"] = at, at
+        flow["tries"], flow["last_uid"], flow["moved"] = 0, None, True
 
 
 def _for(seconds: float) -> str:
@@ -128,11 +175,12 @@ def look(say: Callable[[str], None], *, now: float | None = None) -> list[str]:
     with _lock:
         for (collection, stage), flow in sorted(_flows.items()):
             since = flow["idle_since"]
+            moved, flow["moved"] = flow["moved"], False
+            if moved and flow["said"] is not None:
+                out.append(f"{collection}: {stage} commits again — it had made no progress for "
+                           f"{_for(flow['said'] - flow['said_since'])} or more when last said")
+                flow["said"] = flow["said_since"] = None
             if since is None:
-                if flow["said"] is not None:
-                    out.append(f"{collection}: {stage} commits again — it had made no progress for "
-                               f"{_for(flow['said'] - flow['said_since'])} or more when last said")
-                    flow["said"] = flow["said_since"] = None
                 continue
             stood = at - since
             if stood < STALL_S or (flow["said"] is not None and at - flow["said"] < SAY_EVERY_S):
@@ -140,7 +188,10 @@ def look(say: Callable[[str], None], *, now: float | None = None) -> list[str]:
             running = flow["in_step"]
             if running is None and at - (flow["last_try"] or since) > STALL_S:
                 continue        # nobody tries it any more (paused, held): not a stall of the stage
-            if running is not None and flow["tries"] == 0:
+            if running is not None and flow["tries"] == 0 and running[2]:
+                line = (f"{collection}: {stage} has committed NOTHING for {_for(at - running[1])} in a step "
+                        f"that is still running — it committed {running[2]} time(s) before that")
+            elif running is not None and flow["tries"] == 0:
                 line = (f"{collection}: {stage} has been in ONE step for {_for(at - running[1])} — it started "
                         f"on {running[0] or 'a document it did not name'} and has not come back; nothing of "
                         f"the stage has been committed since")

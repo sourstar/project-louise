@@ -56,6 +56,12 @@ does with its file:
   manifest.sqlite `control` values      carry's reconcile and resign cursors — re-pointed
   state/attestations/<hex>/             check.write_attestations — removed: the checks run again
   state/origin-check.json               copy_state.note_origin_attempt — removed (step 6's, the defect)
+  state/ack.json                        `hold collection ack` — KEPT byte for byte: an acknowledgement
+                                        is of a TEXT (04 §4.4), which the pin does not change; its
+                                        `collection_id` records under which Codex the operator read
+                                        it (the refit's rule, refit.py `KEPT`). Until 2026-12-18 this
+                                        list said it named no id, and the sweep refused every
+                                        collection acknowledged by its own record
   state/origin-ack.json                 copy_state.record_origin_ack — removed: the operator's word on
                                         the Codex replaced, given again (if wanted) after the checks
   state/calibration.json,               embedder.statement (`embedder check --accept`, the gate) —
@@ -75,7 +81,7 @@ does with its file:
 Names no id (nothing to do): the record parts and figures containers, the
 calibration and slicing members, validation.json, LICENSE-TERMS, seals (none
 for a green origin), state/cpu-reference/ (the space's and the set's),
-gate-batching.json, ack.json, the scan cursors, the vector table and its
+gate-batching.json, the scan cursors, the vector table and its
 layout.json (outside shard/ and state/, keyed on the space).
 
 THE SWEEP reads every file of `shard/` and `state/` as a stream, whatever its
@@ -84,6 +90,12 @@ and figures containers (zstd, Parquet), SQLite databases (the manifest's
 control values and coverage rows are read above; a build database holds part
 rows), and binary members (`.safetensors`, `.npy`, `.zst`, `.parquet`). A
 file it cannot read refuses the pin.
+
+WHAT IT PASSES OVER: what a refit left — its journal (it names the id the
+refit GAVE, the very one this pass replaces), what it set aside, a
+discarded snapshot: the refit's own list (`refit._skipped`). They name an
+id the collection had, by design. Until 2026-12-19 the pin had no word for
+them and refused every collection once refit.
 
 WHAT IT REFUSES (nothing written): a Codex that names a run already; a
 plugin whose origin publishes no dated dumps; a run that is not the one its
@@ -95,7 +107,8 @@ of it this node published, a certifier's pointer, or another held
 collection naming its id. A digest announces only what the node serves
 (app/share/gossip.py `entries`: `share = true` and in use), so these cover
 it. A collection a peer may hold is superseded, never rewritten (01 promise
-8).
+8). And ANOTHER CHANGE LEFT HALF DONE: a refit not finished (its own, or its
+target's), a rename's plan still there (`refit.other_change_under_way`).
 
 AMENDED (RULE 1, named): 07 §7.8's "a name holds one collection for its
 life" yields here for a `.next`-style collection nothing official was
@@ -356,6 +369,15 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     name, codex = col.resolve(root, ref)
     if origin_run.named_run(codex) is not None:
         raise PinRefused(f"pin-run: {name}'s Codex names run {origin_run.named_run(codex)} already")
+    # ANOTHER CHANGE LEFT HALF DONE — a refit (its own, or its target's), a
+    # rename: the pin would re-point a collection another verb is rewriting.
+    # A refit's journal is passed over once it is done (`_known`), so one
+    # still under way is asked here
+    from . import refit
+    busy = [refit.boot_refusal(root / name / "state"), *refit.other_change_under_way(root, name, pin=False)]
+    busy = [b for b in busy if b]
+    if busy:
+        raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
@@ -452,6 +474,10 @@ _ORIGIN_ACK = "origin-ack.json"
 _SCHEDULED = ("scheduled-check.json", "scheduled-check.started.json", "scheduled-check.stderr")
 #: what a handling starts with when the pin removes the file
 REMOVED = "removed"
+#: ... when the file stays as it is, the old id in it: the operator's
+#: acknowledgement of the terms text (`hold collection ack`, 04 §4.4)
+KEPT = "kept"
+_ACK = "ack.json"
 #: ... and when it signs a rage-settings file again
 RESIGNED = "signed again"
 
@@ -479,6 +505,9 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
                                 f"again, if wanted, after the checks",
         "state/calibration.json": f"{REMOVED}: a gate statement made under the old id — the gate runs again "
                                   f"before any embed resumes (a carry carries none)",
+        f"state/{_ACK}": f"{KEPT}: the operator's acknowledgement of the terms text, which the pin does not "
+                         f"change — an acknowledgement is of a text (04 §4.4), its id a record of the Codex "
+                         f"it was read under",
     }
     known.update({f"state/{f}": f"{REMOVED}: the scheduled check of the Codex replaced; the new snapshot is due"
                   for f in _SCHEDULED})
@@ -498,6 +527,16 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
         return (f"{RESIGNED}: this node's RAGE settings for the new id, the entries kept (refused at the pin if "
                 f"another peer signed them)")
+    # WHAT A REFIT LEFT, naming an id the collection HAD by design: its own
+    # journal names the id it GAVE — the very one this pass replaces — and
+    # what it set aside names the one before. The refit's own list of what a
+    # sweep passes over (`refit._skipped`). Until 2026-12-19 the pin had no
+    # word for them and refused every collection once refit ("does not know
+    # what it is"). A refit still under way refuses in `plan`
+    from . import refit
+    if refit._skipped(rel, hexid):
+        return (f"{KEPT}: a refit's journal, what it set aside, or a discarded snapshot — names an id the "
+                f"collection had, by design")
     return None
 
 
@@ -832,7 +871,8 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         body["signatures"] = signed
         step("signed")
     # 4. NOTHING NAMES THE OLD ONE
-    left = _sweep(root, name, old)
+    kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
+    left = [rel for rel in _sweep(root, name, old) if rel not in kept]
     if left:
         raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
                          f"({marker} says where) — nothing else names an id this tool does not know")

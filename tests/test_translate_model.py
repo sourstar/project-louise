@@ -57,7 +57,7 @@ def _server(monkeypatch, known=("de", "en", "fr", "it", "la", "eo", "ja", "zh", 
         out = [f"{it['to']}:{it['text']}" if it["to"] in known else None
                for it in asked["items"]]
         return _Resp({"choices": [{"text": _json.dumps({"translations": out})}]})
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
 
 
 def test_unset_means_no_translation_model(monkeypatch):
@@ -226,7 +226,7 @@ def test_under_localai_it_speaks_completions_and_a_failure_is_still_empty(monkey
             json["prompt"])
         return httpx.Response(200, json={"choices": [{"text": next(answers)}]},
                               request=httpx.Request("POST", url))
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     assert mt.translate([("hello", "it")]) == ["ciao"]
     assert mt.translate([("hello", "it")]) == []
     assert mt.translate([("hello", "it")]) == []
@@ -261,7 +261,7 @@ def test_the_completion_names_translate_model_only_when_set(monkeypatch, model):
 
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://runner")
     monkeypatch.setattr(config, "TRANSLATE_MODEL", model)
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     assert mt._completion({"languages": True}, 1.0) == {"ok": True}
     assert seen["url"] == "http://runner/v1/completions"
     assert seen["body"].get("model") == (model or None)
@@ -284,7 +284,7 @@ def test_a_latin_passage_is_read_through_its_reading_model_and_the_rest_through_
     from app import model_load
     calls = []
     _server(monkeypatch, calls=calls)
-    madlad = mt.httpx.post
+    madlad = mt.httpc.post
     asked = []
 
     def post(url, json=None, timeout=None, headers=None):
@@ -292,7 +292,7 @@ def test_a_latin_passage_is_read_through_its_reading_model_and_the_rest_through_
             asked.append(json["prompt"])
             return _Resp({"choices": [{"text": "  Gallia est omnis divisa (it)  "}]})
         return madlad(url, json=json, timeout=timeout, headers=headers)
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: None)
     _reading(monkeypatch, {"la": "index-translate-9b"})
     d = client.post("/ask/translate", json={"lang": "it", "items": [
@@ -307,19 +307,61 @@ def test_a_reading_model_that_fails_hands_the_item_to_madlad(client, monkeypatch
     from app import model_load
     calls = []
     _server(monkeypatch, calls=calls)
-    madlad = mt.httpx.post
+    madlad = mt.httpc.post
 
     def post(url, json=None, timeout=None, headers=None):
         if json.get("model") == "index-translate-9b":
             raise httpx.ConnectError("refused")
         return madlad(url, json=json, timeout=timeout, headers=headers)
-    monkeypatch.setattr(mt.httpx, "post", post)
+    monkeypatch.setattr(mt.httpc, "post", post)
     monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: None)
     _reading(monkeypatch, {"la": "index-translate-9b"})
     d = client.post("/ask/translate", json={"lang": "it", "items": [
         {"id": "a", "text": "Gallia est omnis divisa", "src": "la"}]}).json()
     assert d["items"] == {"a": "it:Gallia est omnis divisa"} and d["missed"] == []
     assert calls == [[("Gallia est omnis divisa", "it")]]
+
+
+def test_a_reading_model_s_answer_is_its_use_and_a_request_that_failed_is_not(monkeypatch):
+    """THE KEEPER'S COUNT (app/model_use.py). A reading model's answers were
+    counted as nobody's until 2026-12-18 — `_touch` writes TRANSLATE_MODEL's
+    row alone — so a model translating a reader's Latin read as idle since
+    its load, and was the first chosen when room was wanted. The describer's
+    same omission was found 2026-12-15."""
+    from app import model_load, model_use
+    counted = []
+    monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
+    monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: None)
+    answers = [_Resp({"choices": [{"text": "Tutta la Gallia"}]}), httpx.ConnectError("refused"),
+               _Resp({"choices": [{"text": "  "}]})]
+
+    def post(url, json=None, timeout=None, headers=None):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(mt.httpc, "post", post)
+    ask = ("index-translate-9b", "Gallia est omnis divisa", "la", "it")
+    assert mt.translate_reading(*ask) == "Tutta la Gallia"
+    assert counted == [("http://gpu:30448", "index-translate-9b")]
+    assert mt.translate_reading(*ask) is None
+    assert len(counted) == 1, "a request that failed used nothing"
+    assert mt.translate_reading(*ask) is None, "an empty answer goes to TRANSLATE_MODEL"
+    assert len(counted) == 2, "and the model answered it all the same"
+
+
+def test_a_reading_model_s_warm_is_nobody_s_use(monkeypatch):
+    """The node's own request (the keeper's load): never a use, or a model
+    nobody asks would look used at every load."""
+    from app import model_use
+    counted = []
+    monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
+    monkeypatch.setattr(mt.httpc, "post",
+                        lambda url, json=None, timeout=None, headers=None: _Resp({"choices": [{"text": "OK"}]}))
+    mt._reading_warm("index-translate-9b", 30.0)
+    assert counted == []
 
 
 def test_a_search_never_uses_a_reading_model(monkeypatch):

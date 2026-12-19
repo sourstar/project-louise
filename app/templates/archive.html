@@ -18,6 +18,17 @@
   <div class="note" data-where>Its folder is on {{ a.where }}.{% if a.owed %} The worker owes it, in the background: {{ a.owed|join('; ') }}.{% endif %}{% if a.online %} It is back in the Library once that is done.{% endif %}</div>
   {% if a.progress %}<div class="note" data-progress>{{ a.progress }}</div>{% endif %}
   {% if a.said %}<div class="note" data-said>{{ a.said_at }}: {{ a.said }}</div>{% endif %}
+  {% if a.shareable and not a.online %}
+  {# OFFLINE STILL SEEDS as `share` says (07 §7.8, the operator's Q3), and is
+     switched here (operator, 2026-12-17: "Boxed collections can be seeded or
+     not, it shall be selectable in the archive tab"). A locked one is not #}
+  <div class="row" data-share>
+    {% if a.locked %}<div class="note">{{ 'Shared: it still seeds what it holds.' if a.share else 'Not shared: it seeds nothing.' }} Unlock it to change that.</div>
+    {% else %}<label class="check" title="offline, it still serves what it holds to peers while ticked (04 §4.3). Unticked: nothing new is served, the transfers under way finish first">
+      <input type="checkbox" {{ 'checked' if a.share }} onchange="setShare('{{ a.name }}', this.checked)">seed — {{ 'it still serves what it holds to peers' if a.share else 'it serves nothing' }}</label>{% endif %}
+    {% if a.share_not_served %}<span class="badge err" data-share-not-served title="{{ a.share_not_served }}">not served</span>{% endif %}
+  </div>
+  {% endif %}
   <div class="actions">
     {% for x in a.acts %}
     <button{% if x.act == 'box' %} class="danger"{% endif %} data-act="{{ x.act }}"
@@ -29,4 +40,12 @@
 {% endblock %}
 {% block scripts %}
 {% include "_fragments/state_change.html" %}
+<script>
+async function setShare(name,on){
+  try{await postJSON('/admin/library/'+encodeURIComponent(name)+'/share',{share:on});
+    toast(name+(on?': seeds what it holds':': seeding off — nothing new is served; the transfers under way finish first')+' — saved to collections/'+name+'.toml');
+    setTimeout(()=>location.reload(),1200)}
+  catch(e){toast('seeding not changed: '+e);location.reload()}
+}
+</script>
 {% endblock %}

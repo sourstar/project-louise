@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -197,7 +198,9 @@ def victim(details: dict[str, Any]) -> dict[str, Any] | None:
     part = next((p for p in parts if p.get("pid") is not None and p.get("pid") == dead.get("pid")), None)
     return {"certain": False, "pid": dead.get("pid"), "rss_anon": dead.get("rss_anon"),
             "sampled_at": before.get("at"), "part": _part_of(part) if part else None,
-            "in_flight": len(parts), "pool": dead.get("pool")}
+            "in_flight": len(parts), "pool": dead.get("pool"),
+            # its session and parent, for a kill an owner holds itself (`owner_of`)
+            **{k: dead[k] for k in ("sid", "ppid", "oom_score_adj") if dead.get(k) is not None}}
 
 
 def _part_of(part: dict[str, Any]) -> dict[str, Any]:
@@ -245,14 +248,97 @@ def victim_seen() -> dict[str, Any] | None:
     return _victim
 
 
-def _note_victim() -> None:
-    global _victim
+def _read_victim(cgroup: str | None = None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """`victim` as read now, and every process of the last sample gone since."""
     try:
         from . import parallel
-        _victim = victim({"in_flight": parallel.in_flight(), "processes_before": last_sample(),
-                          "processes_now": processes()})
+        before, now = last_sample(), processes(cgroup)
+        v = victim({"in_flight": parallel.in_flight(), "processes_before": before, "processes_now": now})
+        alive = {p.get("pid") for p in now}
+        gone = [p for p in before.get("processes") or []
+                if isinstance(p, dict) and p.get("pid") not in alive and p.get("pid") != os.getpid()]
+        return v, gone
     except Exception:   # noqa: BLE001 — the hold and the stop never wait on this reading
-        _victim = None
+        return None, []
+
+
+# A KILL ITS OWNER HOLDS ITSELF (2026-12-18, wikipedia-nemo's scheduled check:
+# the kernel killed it at 18.8 GiB at 03:15:34Z, and the worker's watcher,
+# reading the cgroup's counter, stopped EVERY stage of the node for 14 min —
+# the check's kill held as the worker's). A process the worker runs as a
+# child of its own and holds itself on a memory kill — the scheduled check
+# (app/scheduled_checks.py, a session of its own), an update pass (app/hold/
+# update.py `run_child`) — is registered here while it lives (`own`). A kill
+# whose victim is that process, a process of its session or a child of it is
+# THAT OWNER'S to hold: it is not run again until released, by its own
+# record, as the rule asks (CLAUDE.md, "AN OOM KILL IS NOT RELAUNCHED UNTIL
+# ITS CAUSE IS KNOWN"). The worker writes no hold, says it in one line, kept
+# in the hold log, and goes on; its baseline moves past that kill, so the
+# next one is read again. Where the reading is not sure — a part of the
+# worker's own ended by SIGKILL, the owner's own process ended another way,
+# or several kills at once and one of the processes gone is not the owner's
+# — the worker holds, as before.
+# THE STANDARD: systemd's per-unit OOMPolicy= — a unit's own OOM kill stops
+# that unit, never the manager. Its exact form here, a cgroup of each child's
+# own, needs the container's cgroup delegated (app/parallel.py).
+#: how long an owner's entry outlives its process: the watcher reads every 5 s
+OWNED_GRACE_S = 60.0
+_owned: dict[int, dict[str, Any]] = {}
+
+
+def own(pid: int, what: str, *, exit_of: Callable[[], int | None] | None = None) -> None:
+    """`pid` — with its session and its children — is `what`'s, which holds
+    its own memory kill; `exit_of` reads its exit code where it can."""
+    with _lock:
+        _owned[int(pid)] = {"what": what, "exit_of": exit_of, "ended": None}
+
+
+def disown(pid: int, *, now: float | None = None) -> None:
+    """`pid` ended: its entry stays OWNED_GRACE_S for a watcher that reads
+    the kill after the owner saw it."""
+    t = time.monotonic() if now is None else now
+    with _lock:
+        if int(pid) in _owned:
+            _owned[int(pid)]["ended"] = t
+        for k in [k for k, e in _owned.items() if e["ended"] is not None and t - e["ended"] > OWNED_GRACE_S]:
+            del _owned[k]
+
+
+def _owner_entry(p: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
+    for key in (p.get("pid"), p.get("sid"), p.get("ppid")):
+        if isinstance(key, int) and key in _owned:
+            return key, _owned[key]
+    return None
+
+
+def owner_of(v: dict[str, Any] | None, gone: list[dict[str, Any]], kills: int) -> str | None:
+    """Whose kill this is, where an owner holds it itself (`own`): its words;
+    None where it is the worker's to hold."""
+    if not v or v.get("certain"):
+        return None
+    with _lock:
+        hit = _owner_entry(v)
+        if hit is None:
+            return None
+        key, entry = hit
+        if kills > 1 and any(_owner_entry(p) is None for p in gone):
+            return None                 # several kills, and one of the gone is not an owner's
+    if key == v.get("pid") and entry.get("exit_of") is not None:
+        try:
+            code = entry["exit_of"]()
+        except Exception:   # noqa: BLE001 — unread is not a no
+            code = None
+        if code is not None and code != SIGKILLED:
+            return None                 # the owner's process ended another way
+    return entry["what"]
+
+
+#: the kills owners held themselves, as this process read them
+_owned_kills: list[dict[str, Any]] = []
+
+
+def owned_kills() -> list[dict[str, Any]]:
+    return list(_owned_kills)
 
 
 # THE PROCESS'S BASELINE: the counter as this process first read it — at its
@@ -260,6 +346,8 @@ def _note_victim() -> None:
 # A pool that sees a child die (BrokenProcessPool) asks `killed()` at once:
 # the kill is then known before anything is computed again, not 5 s later.
 _lock = threading.Lock()
+#: one thread reads a kill and decides whose it is (`killed`)
+_decide = threading.Lock()
 _base: dict[str, int | None] = {}
 _handler: Callable[[int, int], None] | None = None
 _fired: tuple[int, int] | None = None
@@ -285,7 +373,7 @@ def killed(cgroup: str | None = None) -> tuple[int, int] | None:
     """(before, after) once the cgroup's `oom_kill` has risen past this
     process's baseline, else None. The first time it has, the handler runs —
     once, whichever thread asked."""
-    global _fired
+    global _fired, _victim
     base = baseline(cgroup)
     if base is None:
         return None
@@ -294,12 +382,32 @@ def killed(cgroup: str | None = None) -> tuple[int, int] | None:
     now = oom_kills(cgroup)
     if now is None or now <= base:
         return None
-    with _lock:
+    with _decide:               # one reading of each kill, whichever thread asked
         if _fired is not None:
             return _fired
-        _fired = (base, now)
-        handler = _handler
-    _note_victim()              # FIRST, while its parts are still in flight
+        base, now = baseline(cgroup), oom_kills(cgroup)
+        if base is None or now is None or now <= base:
+            return None         # an owner's kill, read meanwhile by another thread
+        v, gone = _read_victim(cgroup)     # FIRST, while its parts are still in flight
+        whose = owner_of(v, gone, now - base)
+        if whose is not None:
+            with _lock:
+                _base[cgroup or CGROUP_DIR] = now
+            seen = {"oom_kill": [base, now], "owner": whose, "killed": v,
+                    "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "memory_peak": memory_peak(cgroup)}
+            _owned_kills.append(seen)
+            try:
+                _log({"owned_kill": seen})
+            except OSError:
+                pass
+            print(f"[oom] the kernel killed {whose} for memory (oom_kill {base} -> {now}; {said(v)}): "
+                  f"its owner holds it, not run again until released; the worker goes on",
+                  file=sys.stderr, flush=True)
+            return None
+        _victim = v
+        with _lock:
+            _fired = (base, now)
+            handler = _handler
     if handler is not None:
         handler(base, now)
     return _fired
@@ -315,6 +423,8 @@ def _reset() -> None:
         _victim = None
         _sample.clear()
         _series.clear()
+        _owned.clear()
+        _owned_kills.clear()
 
 
 #: the processes sampled last, for a hold: which one held what (2026-11-20:
@@ -345,9 +455,16 @@ def processes(cgroup: str | None = None, *, proc: str = "/proc") -> list[dict[st
             comm = Path(proc, str(pid), "comm").read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             comm = ""
+        ppid = sid = None
+        try:                            # after the command's ")": state, ppid, pgrp, session
+            stat = Path(proc, str(pid), "stat").read_bytes()
+            fields = stat[stat.rindex(b")") + 2:].split()
+            ppid, sid = int(fields[1]), int(fields[3])
+        except (OSError, ValueError, IndexError):
+            pass
         out.append({"pid": pid, "rss_anon": anon, "oom_score_adj": adj,
                     "cmd": " ".join(c.decode("utf-8", "replace") for c in cmd[:4] if c)[:120],
-                    "comm": comm, "pool": pool_of(pid, comm)})
+                    "comm": comm, "pool": pool_of(pid, comm), "ppid": ppid, "sid": sid})
     return sorted(out, key=lambda p: -(p["rss_anon"] or 0))
 
 

@@ -54,6 +54,10 @@ import re
 from pathlib import Path
 from typing import Iterator
 
+import numpy as np
+
+from app.rage.gone import tombstone_reason as _rage_tombstone_reason
+
 from app import derived
 from app.plugins import cursor
 from app.backend import OriginForm, Template
@@ -125,6 +129,31 @@ def split_locator(locator: str) -> tuple[Path, int]:
     return Path(path), int(index)
 
 
+#: the guideline that prunes an entity, as a withdrawal's note names it
+#: (`gone.pruned`): wikidata's D1, scholarly articles (pack.PRUNED_CLASSES)
+PRUNING_RULE = "D1 (scholarly articles: " + ", ".join(sorted(pack.PRUNED_CLASSES)) + ")"
+
+
+def previous_run_dump(dump: Path) -> Path | None:
+    """The newest dated run before `dump`'s whose pack is complete, by name
+    (the dump file itself may be gone: the update's old-run deletes it, a
+    pack can stay), or None (RAGE's `gone.previous_run`)."""
+    from app.rage import gone
+    m = _DUMP_RE.match(Path(dump).name)
+    if m is None:
+        return None
+    entities_dir = Path(dump).parent.parent
+
+    def complete(run: str) -> Path | None:
+        for z in ("bz2", "gz"):
+            prev = entities_dir / run / f"wikidata-{run}-all.json.{z}"
+            if (pack.read_meta(prev) or {}).get("complete"):
+                return prev
+        return None
+    run = gone.previous_run(entities_dir, m.group(1), lambda r: complete(r) is not None)
+    return None if run is None else complete(run)
+
+
 def find_dumps(corpus_root: Path, snapshot: str | None = None) -> list[Path]:
     """The entity dumps under the corpus, newest first by date; the pinned
     `snapshot` (a dump date, `YYYYMMDD`) alone when given."""
@@ -178,6 +207,16 @@ class WikidataSource:
     chunking_profile = "wikidata"
     #: entities change between dumps; a dated dump is immutable (D1)
     mutability = Mutability.MUTABLE
+    #: an entity of the next dump is at another locator (the dump, its
+    #: index): discovery hashes it (`_looks`: a ref with no stamp at another
+    #: locator) and, where the row never recorded a hash, compares it with the
+    #: line the row still names while that dump is on disk (`_held_hash`) —
+    #: an unchanged entity keeps its record, a changed one is parsed again
+    #: (2026-12-18: the 2026-11 update kept every entity's previous line)
+    ORIGIN_MOVES_ALONE = True
+    #: 09 §9.4's reason of a deletion the manifest holds: `pruned` for an
+    #: entity D1 now prunes (RAGE's deletion signal, app/rage/gone.py)
+    tombstone_reason = staticmethod(_rage_tombstone_reason)
     #: app/backend.py: a record is a line of the JSON dump, read from the pack's chunk files
     backend = (OriginForm("the JSON entity dump", Template.DUMP_PACK, ("wikidata-pack",)),)
     protocol_version = PROTOCOL_VERSION
@@ -467,9 +506,16 @@ class WikidataSource:
             # same dump moves no entity
             look = progress.moved(dump)
             last_index = -1
-            for path in pack.chunk_files(dump):
+            say = getattr(state, "say", None)
+            files = pack.chunk_files(dump)
+            for i, path in enumerate(files):
                 if chunks.unchanged(path):
                     continue
+                if say is not None:
+                    # WHERE THE WALK IS (München, 2026-12-18: "the source has not
+                    # said where it is" over a 100 h rescan): the platform keeps
+                    # one line a minute
+                    say(f"{dump.name}: chunk file {i + 1} of {len(files)}")
                 t = pack.index_columns(path)
                 for index, native_id, pruned, modified in zip(t.column("index").to_pylist(),
                                                                t.column("native_id").to_pylist(),
@@ -482,9 +528,60 @@ class WikidataSource:
                                  locator=f"{dump}{_LOCATOR_SEP}{index}", look=look,
                                  extra={"modified": modified})
                 chunks.stage(path, complete_at=state.received)
+            yield from self._gone_since(dump)
             progress.stage(dump, complete_at=state.received)
         chunks.flush()
         progress.flush()
+
+    def _gone_since(self, dump: Path) -> Iterator[DocRef]:
+        """06 §6.1's DELETION SIGNAL (RAGE's, app/rage/gone.py): every entity
+        the run before held unpruned and this run does not hold at all —
+        deleted, merged or redirected on Wikidata — withdrawn. Until
+        2026-12-18 wikidata had none: 29,459 entities 20261123 no longer
+        lists stayed live rows on the 20261012 lines and went into the
+        2026-11 snapshot. The run before is read from its PACK (its dump file
+        may be gone). An entity this run holds PRUNED that the run before
+        held as a record (reclassified a scholarly article on Wikidata: 799
+        between 20261012 and 20261123) is withdrawn too, its note naming D1
+        (`gone.pruned`, tombstone reason `pruned`; operator, 2026-12-18,
+        choice B)."""
+        from app.rage import gone
+        prev = previous_run_dump(dump)
+        if prev is None:
+            return
+        run = _DUMP_RE.match(dump.name).group(1)
+        before = _DUMP_RE.match(prev.name).group(1)
+        try:
+            held = gone.IdBitmap((0, ids.PROPERTY_BASE))           # this run's records
+            now_pruned = gone.IdBitmap((0, ids.PROPERTY_BASE))     # this run's, pruned by D1
+            for path in pack.chunk_files(dump):
+                t = pack.index_columns(path)
+                nids = pack.native_ids(path, table=t)
+                p = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
+                held.add(nids[~p])
+                now_pruned.add(nids[p])
+            for path in pack.chunk_files(prev):
+                t = pack.index_columns(path)
+                nids = pack.native_ids(path, table=t)
+                # a null `pruned` reads as not pruned (München's review: an
+                # object array would make `~pruned` raise TypeError at the
+                # walk's end, outside the except below)
+                pruned = t.column("pruned").fill_null(False).to_numpy(zero_copy_only=False).astype(bool)
+                index = t.column("index").to_numpy()
+                eids = t.column("id").to_pylist()
+                gone_now = ~held.has(nids) & ~pruned
+                moved = now_pruned.has(nids)
+                for k in np.flatnonzero(gone_now):
+                    where = f"{prev}{_LOCATOR_SEP}{int(index[k])}"
+                    if moved[k]:
+                        yield gone.pruned(self.source_id, str(int(nids[k])), where, origin="wikidata", run=run,
+                                          before=before, what=eids[k], rule=PRUNING_RULE)
+                    else:
+                        yield gone.withdrawn(self.source_id, str(int(nids[k])), where,
+                                             origin="wikidata", run=run, before=before, what=eids[k])
+        except (OSError, ValueError, pack.PackError) as e:
+            # a pack unreadable: nothing is withdrawn on its word
+            yield gone.unreadable(self.source_id, prev.name, str(prev), run=run, units="entities", e=e)
 
     # ---- fetch / parse ----------------------------------------------------------------------
 

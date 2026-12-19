@@ -109,6 +109,8 @@ def test_a_bundle_of_it_is_never_taken(tmp_path):
 
 
 def test_it_is_never_fetched_and_no_other_peer_is_asked(node, fetcher, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import a_peer_that_gives
+    a_peer_that_gives(monkeypatch)
     from fastapi.testclient import TestClient
 
     from app import api
@@ -189,6 +191,9 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
     allowed = {
         ("app/worker.py", "shared_moved"),          # the file's word moved: re-resolve the mode
         ("app/web.py", '"share": bool(getattr(collection, "share", False))'),  # the card's file word
+        # the Archive card's seed box: the file's word of an OFFLINE collection,
+        # which still seeds as it says (07 §7.8; the operator, 2026-12-17)
+        ("app/archive.py", '"share": bool(getattr(c, "share", False))'),
     }
     root = Path(__file__).resolve().parents[2]
     found = []
@@ -212,7 +217,9 @@ def test_a_pull_of_it_is_answered_with_nothing(node, monkeypatch, what, make):  
     2026-12-06): a peer that knows the id gets nothing, as for one not held."""
     from app.hold import collection as col
     from app.share import messages
-    codex, *_ = a_shard(node)
+    from tests.share.test_messages import sharing
+    codex, name, *_ = a_shard(node)
+    sharing(node, monkeypatch, codex, name)
     body = {"what": what, "collection_id": codex.collection_id}
     assert messages.answer_pull(node, body)["items"], "a public 16-bit collection is answered"
     real = col.read

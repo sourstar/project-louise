@@ -144,7 +144,7 @@ def _is_warm(body: dict) -> bool:
 @pytest.fixture(autouse=True)
 def published(monkeypatch):
     """What the publisher thread would write to the event log, kept here
-    instead (the real one opens the first collection's manifest)."""
+    instead (the real one writes the node's own log, state/node.sqlite)."""
     got: list = []
     monkeypatch.setattr(model_load, "publish", got.append)
     return got
@@ -254,7 +254,7 @@ def test_translation_timeout_excludes_the_load(runner, monkeypatch):
     monkeypatch.setattr(config, "TRANSLATE_URL", SERVER)
     monkeypatch.setattr(config, "TRANSLATE_MODEL", "louise-translate-madlad")
     monkeypatch.setattr(translate, "TIMEOUT_S", 0.1)
-    monkeypatch.setattr(translate.httpx, "post", runner.post)
+    monkeypatch.setattr(translate.httpc, "post", runner.post)
     assert translate.translate([("whale", "it")]) == ["[it] whale"]
     # the shape probe and the warm are bounded by the LOAD bound; the request keeps its own
     assert [c["timeout"] for c in runner.calls] == [5.0, 5.0, 0.1]

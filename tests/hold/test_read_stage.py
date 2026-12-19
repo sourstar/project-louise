@@ -297,6 +297,27 @@ def test_a_cut_reading_is_a_fault_and_the_rest_are_read(stage):
     assert r.asked == 2 and len(_readings(stage)) == 1
     [err] = dsc.read_errors(read_run.errors_path(stage["root"], NAME)).values()
     assert err["source"] == "met:1" and "max_tokens" in err["error"]
+    assert err["fragment"]["chars"] == 4 and not err["fragment"]["looping"]   # what was cut, kept
+    assert err["run_id"].startswith("sha256:")                     # and the run that cut it
+
+
+def test_a_cut_stands_under_its_own_run_and_is_read_again_under_another(stage):
+    """2026-12-17: 3 of 5 cut figures read whole once the engine moved; a cut
+    is a fact about the bytes AND the run (describer.stands)."""
+    import hashlib
+    f = _figs(3)
+    stage["src"].put(1, [("met:1", [f[0]]), ("met:2", [f[1]]), ("met:3", [f[2]])])
+    g = _gate(stage)
+    cut = "the reading stopped at the method's max_tokens (2048): a fragment, not written"
+    key = lambda uid, b: step_source.origin(uid, hashlib.sha256(b).hexdigest())   # noqa: E731
+    dsc.record_errors(read_run.errors_path(stage["root"], NAME), {
+        key("met:1", f[0]): {"source": "met:1", "error": cut, "run_id": g["run_id"]},
+        key("met:2", f[1]): {"source": "met:2", "error": cut, "run_id": "sha256:" + "0" * 64},
+        key("met:3", f[2]): {"source": "met:3", "error": cut}})          # recorded before runs were
+    r = _turn(_producer(stage))
+    assert r.asked == 2 and len(_readings(stage)) == 2               # met:2 and met:3 read again
+    left = dsc.read_errors(read_run.errors_path(stage["root"], NAME))
+    assert [v["source"] for v in left.values()] == ["met:1"]        # its own run's cut stands
 
 
 def test_an_undecodable_figure_is_a_fault_without_asking_the_model(stage):

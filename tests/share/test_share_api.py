@@ -77,8 +77,10 @@ def test_a_banned_peer_is_not_heard(client):
     assert client.post("/api/share/codex/fetch", json=pull).status_code == 403
 
 
-def test_pulls_answer_exact_bytes_and_a_route_answers_its_own_kind(client, node):  # noqa: F811
+def test_pulls_answer_exact_bytes_and_a_route_answers_its_own_kind(client, node, monkeypatch):  # noqa: F811
+    from tests.share.test_messages import sharing
     codex, name, d, snap = a_shard(node)
+    sharing(node, monkeypatch, codex, name)
     pull = env.sign(env.EVENT, messages.pull_body(key=PEER_KEY, what="codex",
                                                   collection_id=codex.collection_id), PEER)
     r = client.post("/api/share/codex/fetch", json=pull)

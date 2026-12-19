@@ -18,6 +18,277 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-18
+
+- **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN
+  (architecture, `reader-routes-ask-the-terms`; found filling in the layout's fifth door, what a reader
+  is given).** Invariant 9 gates a collection's data "before it is USED — however it arrived". The search,
+  the reader, the catalogue and a plate asked; probed route by route as a guest, four siblings did not:
+  - `GET /api/ask/facets/{collection}` (and `ask facets`) gave the fields, their values and counts of a
+    collection whose terms nobody had acknowledged;
+  - `POST /api/ask/traverse` (and MCP's `louise_traverse`, the answer's tool) walked its edges;
+  - a plate asked the terms only of a collection the LOADER held (`by_name`): a copy on disk whose file
+    it refuses (no encoder, vectors not reachable — a peer copy's usual first state) was served unasked;
+  - `GET /v1/vector_stores/{id}`, `…/files` and `…/files/{file_id}` answered the store, its records' ids
+    and sizes for a store the module's own listing left out and its own search refused with 403 —
+    terms not acknowledged, quarantine, refused at start or no manifest yet (07 §7.4: a store is a
+    collection "a search may use").
+  Now the three routes that read the collections on disk ask `licensing.state_on_disk`: the Codex's
+  class and pinned terms and the acknowledgement the copy's own state records, judged by `state_for`
+  itself (one resolution, never a copy), MISSING where it cannot be read. Facets and a named walk are
+  refused with the plate's own sentence; an unnamed walk does not walk the collection, and its
+  `collections` (what was searched) does not name it. A curated store answers by its id only where
+  `query_service.withheld_reason` is silent, with the reason its search gives. NOT EXPOSED ON THE NODE
+  as far as architecture can tell: every collection held there is acknowledged, and it would take a
+  terms text that changed under an acknowledgement, or a taken copy not yet acknowledged, to show.
+  NOT DECIDED HERE, and counted in the layout's table: whether a copy in quarantine or refused at start
+  — which no search enters — may still be read at `/read`, listed by `/api/books`, faceted, walked or
+  give its plates (03 §3.6: "using it waits for the tests"). Tests: tests/test_reader_terms.py (10: the
+  judgement on disk is the loaded collection's own, a yellow copy by its own record and by no other
+  terms', unreadable is MISSING; facets by route and by command; the walk named, unnamed and asked to
+  resolve in it; a plate of a copy the loader refuses; a store by id for terms and for quarantine, with
+  the listing and the search), seven failing on the tree before.
+
+- **A READING MODEL'S ANSWER IS ITS USE (`reading-use-counted`, on `translate-pooled-client`).** A
+  `[translate] reading` model (operator, 2026-10-12: a model per source language) answered and nobody
+  counted it: `translate._touch` writes TRANSLATE_MODEL's row alone, so the keeper read a model
+  translating a reader's Latin as idle since its load and chose it first when room was wanted — the
+  describer's omission of 2026-12-15, in the one caller left. `translate_reading` now calls
+  `model_use.touch` where the answer came; a request that failed counts nothing, the warm counts nothing.
+  Not measured on the node: whether a reading model is configured there is asked of München. Found by the
+  layout work's table of model calls (door 3: `use`, one of six rules). Tests:
+  `tests/test_translate_model.py` (two new).
+
+- **THE TRANSLATOR SENDS THROUGH THE PROCESS'S CLIENT (architecture, `translate-pooled-client`).** Every
+  request of app/translate.py went out by `httpx.post`, which builds a whole client for one request and
+  throws it away — a TLS context that parses the CA bundle, for an endpoint that speaks plain HTTP on the
+  LAN. app/httpc.py was written against exactly that on 2026-09-22 (the encoders: 16 % of the worker's
+  CPU) and says "the wrong call inside a loop"; the translator never moved onto it, and its loop is a
+  question's translation, one segment a thread: the threads of a wave built their clients one behind the
+  other. Now all seven call sites are `httpc.post`, and the module names `httpx` nowhere.
+  MEASURED OFF THE NODE, the model's time MODELLED (`python -m tools.measure.client_per_request`, a
+  loopback server that answers after a set time; 4 cores, nothing else running): a client built alone
+  35 ms; 40 segments on 7 threads, each answered after 400 ms, 3,571 ms against 2,431 ms; 12 segments
+  1,475 ms against 815 ms; the process's CPU for 40 segments 6.5 s against 0.07 s. NOT MEASURED ON THE
+  NODE: its gain is the web log's `info:translate` lines and `tools/measure/translation_waits.py` over
+  the query traces, before and after — München's reading, owed. Found by filling in the layout work's
+  table of model calls (door 3: every call of a model server answers for the pooled client, among six
+  rules); the chat's client, built once an answer, is a cell of that table and not this change.
+  Tests: `tests/test_translate_t5.py` (two new: nine requests build no client; the module names no
+  `httpx`), `tests/test_measure_client_per_request.py`.
+
+- **THE SEEDER PUBLISHES AND ANNOUNCES ONLY WHAT THIS PEER GIVES (`seeder-announce-asks-the-share`, on
+  `pull-answers-ask-the-share`).** `share.seeder.sync` asked `wants_serving` (the file's share, the
+  space, the Codex's privacy, the copy's use) and not the terms: a collection shared in its file whose
+  terms this peer has not acknowledged had its torrents hashed and its key announced through the DHT —
+  one announce in the probe — while the digest named nothing of it, the live set withheld its torrents
+  and a pull answered nothing. A searcher was led to a peer that gives it nothing (04 §4.2). `sync` now
+  asks `refusal`, as the digest and the pull answers do; a collection served whose terms stop being
+  acknowledged (an acknowledgement is of a text, by its hash) is unpublished, its transfers under way
+  finishing. NOT EXPOSED ON THE NODE: its one shared collection is acknowledged. Tests:
+  `tests/share/test_pull_gate.py` (three new, failing before); tests/share, the seeding and the licence
+  gate's tests: 443 passed.
+
+- **A PULL IS ANSWERED ONLY FOR WHAT THIS PEER GIVES (`pull-answers-ask-the-share`).** A neighbour that
+  named a collection's id was given its Codex, its snapshot — the parts, their roots and every uid of its
+  delta — and the attestations held for it, where the collection's file says `share = false` and where
+  this peer never acknowledged its terms. Probe on main fd456d3: of codex, snapshot and attestations,
+  each answered in both cases (attestations where any are held). The digest names no such collection
+  (2026-12-11), the seeder serves none of it, a part patch is refused (2026-12-11): the three other pull
+  answers had been left on the Codex's own bar (`unserved`: not public, below half precision —
+  2026-12-06). 04 §4.3 says a public collection is served "unless the collection's TOML says `share =
+  false`", §4.2 that announcing what is not served is a lie; the operator, 2026-12-17: share = false
+  serves nothing. Now every pull answer asks `messages.withheld`, which is the Codex's bar and then
+  `seeder.refusal` — THE resolution of the digest and the seeder (share = true, the copy in use, the
+  terms acknowledged here) — and answers what a collection not held answers. A gate that cannot be read
+  withholds. Nothing changes for a collection the digest announces. No node of this code emits a `flag`
+  (its receiver pulls the flagger's attestations): a flagger that does not share the collection would
+  answer none.
+  Found by filling in the layout work's table of what a peer is given (door 4), which is not this change.
+  Tests: `tests/share/test_pull_gate.py` (14 new: three pulls × share off, terms not acknowledged, copy
+  not in use, no file naming it; an unreadable share; what the digest names is what a pull answers), all
+  failing on the tree before.
+
+- **THE INTAKE FROM PEERS AND A DEPOSIT'S SOURCES END AT A SWITCH THROWN WHILE THEY RUN (architecture,
+  `fetchers-heed-switches`, on top of `update-heeds-freeze`).** The cells left open by the fetch-switch
+  measurement, read against 07 §7.3 and the freeze note:
+  - *the intake from peers* read the mode, the pause and the freeze once a beat, and in flight only the
+    process's stop. A beat is as long as what it fetches (a first snapshot's members are hours; one beat
+    took 291 bundles in over an hour, Perugia, 2026-10-19): a collection paused or frozen meanwhile was filled to
+    the beat's end, and `node pause <c>` answered while a bundle was still being written, the intake
+    being one thread for every collection and none the retirement joins. Now each collection's intake
+    ends at its own stop, at its unit, and the retirement waits for that unit inside its bound;
+  - *a deposit's subscribed sources* read the node's mode alone: a paused or frozen deposit collection
+    was refreshed at every interval. Now read before each source.
+  MY READING, where the documents do not say it: under a freeze a source never fetched IS fetched (the
+  `source add` a person typed: "freeze governs what the node does on its own"); a refresh is not.
+  Written into docs/notes/collection-freeze.md §1 and 06 §6.7; the operator's to overrule.
+  NOT COUNTED on the node: whether either ever happened there. By the code both could.
+  STILL OPEN, a rule nobody wrote: history on request (`ask/history.serve`) obeys the mode and the pause
+  and reads neither the freeze nor `acquire_enabled = false` ("the node fetches nothing for this
+  collection from its origin"). A reader's question is not the operator's command; a question for the
+  operator, not a fix.
+- **WHAT THE MANIFEST SAYS OF A DOCUMENT'S VECTORS GOES WITH THEM (branch `withdraw-leaves-nothing`;
+  found building the layout's first door, docs/notes/architecture-layout.md §5.8).** A document that
+  leaves the indexes has its vector rows deleted (`app/unindexable.py`); a withdrawn bundle's rows go
+  too (`share/withdraw.py`). Two things the manifest says of those rows stayed. (1) `embed_version`:
+  discovery's retraction and `hold.identity` cleared `embed_done` alone, so a retired document kept
+  the version of rows it no longer held and, listed again by its origin, read as holding an older
+  version's vectors (the card's grey) until embedded. (2) `chunk_verification`, who made an imported
+  vector: left by all four paths, so an archive or a bundle stayed credited with vectors that were
+  gone — what `genesis recount` and carry's keep read. Now each path writes, after its delete: not
+  embedded, version 0 where the table holds no row (`embed_marks.mark_dropped`), the rows' provenance
+  removed, and `chunk_hashes` where every row went (06 §6.3). A declined document keeps its mark.
+  Tests: `tests/test_withdraw_leaves_nothing.py`, `tests/share/test_withdraw.py`. Nothing of what runs
+  when changes: two more short write transactions a withdrawal. NOT REPAIRED: rows already left on
+  the node. `louise dev superseded-repair` finds the versions; the provenance of rows that are gone
+  has no repair pass (its two readers are `genesis recount`, an operator's command, and a carry).
+- **THE UPDATE BY CADENCE READS THE COLLECTION'S OWN SWITCHES (branch `update-heeds-freeze`; found
+  measuring the layout's second door, "which switch holds which fetch", architecture-layout.md §5.8).**
+  Seven things on this node fetch by themselves; each reads its own list of switches. The update keeper
+  (`worker._update_beat`, 2026-11-17) was written after the freeze (2026-11-07) and read it NOWHERE: a
+  frozen collection — "no updated are fetched and it stays as it is" — had its new run fetched and built
+  by cadence. And it read the operator's pause and `acquire_enabled` only where a pass STARTS: paused
+  or turned off while its pass ran, the collection was fetched and built to the pass's end (wikipedia,
+  2026-12-08: paused at 23:39, the pass ended 23:44 — the fix then kept the pause, not the promise).
+  The corpus fetch had this omission three times (seed-only's ten hours, the freeze, "do not fetch");
+  this is the same one, one fetcher further. Now a frozen collection gets no pass, said once, and the
+  three are asked at every poll of the child: the pass ends at its unit. Cost: 0.33 ms a second while a
+  pass runs (docs/notes/scheduling-log.md). Tests: `tests/test_update_keeper.py` (five fail without
+  it). STILL OPEN from the same measurement, each to be read against 07 before it is called a defect: a
+  deposit's source refresh reads neither a pause nor a freeze and has no stop in flight; the intake
+  from peers reads its switches once a beat; a past version fetched for a question reads neither the
+  freeze nor "do not fetch".
+
+- **THE NODE'S LINES ARE READ WHERE THEY ARE WRITTEN: ONE READER (architecture,
+  `models-lines-one-home`).** Since 2026-11-28 (operator, choice A) the node's lines live in
+  `state/node.sqlite`. Two readers still read the FIRST collection's manifest, each agreeing with its own
+  test and neither with the writer:
+  - `louise node show`'s last round read the `sched` lines there; the worker writes them to the node's
+    file (`_stats_publisher`). On the node (München, 2026-12-18, e03cf7c): `"last_round": []`.
+  - a question's trace (`query_trace._model_events`, `_last_event_of`) read the `models` lines there.
+    One writer was left writing there too — the pins' (`model_pins._publish`: the pins, and through
+    `node_event` the card's and the resident set's lines) — so the traces hold those. They lack what
+    `model_load.publish` writes to the node's file: a cold start with how long it took, and a parked
+    model's return. Counted by München over the trace files: 21 `cold start:` lines on 11-27, 10 and one
+    `parked:` on 11-28 (the last at 18:04:20Z), none on any day from 11-29 to 12-18.
+  MY FIRST READING WAS WRONG and München's count corrected it (22 trace files, 821 lines, 2026-11-27 to
+  12-18): I had written that the traces held the pins alone and no eviction. They hold the evictions and
+  the parks, every day; the commit message of 02e7db9 says otherwise and is not to be believed. Now:
+  the pins' writer writes `db.control()`, and `db.node_lines(stage, …)` is the one reader, used by the
+  trace and by `node show`. The System page's log already read both stores. The lines already in the
+  first collection's manifest stay and age out of its 5,000 rows. Not carried: a model stopped before
+  the deploy and asked after it has no `how` for that one cold start. Found by the layout work's walk
+  of a collection's folder (stage 2): a pin's line MADE the first collection's manifest under a test's
+  root, and its journal was the file no row claimed.
+- **THE EMBED STREAM IS SEEN BY THE NO-PROGRESS WATCH (branch `embed-stream-noted`; found by the
+  layout's rule tests, docs/notes/architecture-layout.md §5.6).** `app/stage_progress.py` says a stage
+  that commits nothing for thirty minutes, but only `worker._execute_step` noted its steps: rdf and
+  fts, and embed only with `WORKER_EMBED_PRODUCERS=0`. With the producers on — the node as
+  configured — every document is embedded inside `_embed_parallel`, which noted nothing: an embed
+  stage that stood was said by nobody (wikidata, 2026-12-08, 3.4 h, read off the card). Now the stream
+  is a step from the moment it has candidates, and each batch it commits is noted while it runs, so
+  the bound counts from its last commit: "embed has committed NOTHING for 31 min in a step that is
+  still running", or "embed has made NO PROGRESS for 31 min: 280 step(s) ended without a commit" where
+  every stream defers. A call that selects nothing is not noted. Cost, measured: 0.46 µs a batch
+  committed, 1.2 µs a stream; nothing of what runs when changes. It reports and pauses nothing, as
+  before. TO EXPECT ON THE NODE: one such line every thirty minutes for each collection whose encoder
+  has answered nothing for thirty minutes while it is still tried (a model not on the platform, a
+  card held by a long chat) — true, and new. Not noted, looked at: a bundle import, an archive pass
+  and a reader's copy of its writer's index marks are bounded passes of the pipeline thread; a slice
+  of a long document is not a commit of the stage.
+
+- **A CARRY NEVER CROSSES A FIGURES SIDE CHANGED OR REMOVED (architecture; branch
+  `carry-figures-side`; 02 §2.4 A1m amended 2026-12-18).** `dev carry` by hand admitted a target whose
+  space embeds its figures with another projector or input rule, or not at all, and moved the vector
+  store whole — the source's figure rows into a space that makes them otherwise (invariant 1). Only a
+  re-creation refused. Shown on the code before the fix (the carry went through), refused now before
+  anything moves; a side ADDED crosses as before. No held collection took that route. Not run on the
+  node. docs/notes/figure-embeddings.md, 2026-12-18.
+  THE SAME BRANCH, THE SAME CAUSE: a sister derived with `--space-from` a collection that embeds
+  figures took her OWN sister's calibration member — the first of the same text reference
+  (`_same_reference` does not hear the figures side) — which holds no `figure_vectors`, though her
+  Codex pins them; a figure run would have found it out, after her snapshots carried the member. Now
+  `carry_calibration` takes first the source that holds her figure reference and reads it back, as it
+  reads the text one, refusing in words where none holds it.
+- **MAIN HELD FOUR FAILING TESTS SINCE 2026-12-17, AND NO GATE SAID SO (branch
+  `suite-green-1217`).** The whole suite, run serially on main's tree for the layout work (16,321
+  tests, 74 min), ended `4 failed`; each fails alone on 76b09f1. All four come from the three
+  sharing changes of 2026-12-17 (7e2c7ac2, 84c76cc1, 63923bcc), each of which ran the files near it
+  (80, 159 and 358 tests) and not the suite. TWO WERE DEFECTS OF THE CODE: the Library's "not
+  served" line read the file's `share` raw instead of the resolution (`precision.shares`;
+  tests/share/test_precision.py holds every reader to it), and loaded the snapshot UNCACHED for
+  every card of the page (`seeder.current_snapshot`, ~175 ms a collection by München's reading of
+  2026-10-22, so about 3.7 s a Library page over 21 collections, inferred and not measured here;
+  now `cached_snapshot`, as tests/test_ask_one_search.py requires of web.py). TWO WERE TESTS LEFT
+  STATING THE RULE OF THE DAY BEFORE: an offline file refusing `share` (it takes it since "Boxed
+  collections can be seeded or not"), and the licence test of the seeding tick, whose two
+  collections no longer want serving since "share = false serves nothing" and so proved nothing
+  about the licence. The Archive card's file word is named in the rule test with its reason.
+  OPEN, for München: which gate let a red main be deployed — a change's own files are not the
+  suite.
+- **THE PINNED RUN REFUSED EVERY COLLECTION ACKNOWLEDGED BY ITS OWN RECORD (branch
+  `pin-run-ack-kept`).** `dev pin-run`'s own inventory of the files that name a collection's id
+  (app/hold/pin_run.py, "read from the code, 2026-11-17") listed `state/ack.json` under "names no
+  id". `hold collection ack` writes the id into it, so the sweep met a file it did not know and
+  refused, nothing written. Not met on the node: wikidata, the one collection pinned, is green and
+  has no such file. FOUND by walking 4,261 collections the test suite leaves behind for the files
+  that hold their own id (the layout's files table, architecture-layout.md §5.1): 88 hold it in
+  `ack.json`. Now KEPT byte for byte, as a refit keeps it (refit.py `KEPT`): an acknowledgement
+  is of a text (04 §4.4), which the pin does not change. THE LESSON is the layout note's own: a
+  list written from a reading of the code is right the day it is written.
+- **A SEEDED SNAPSHOT'S CHECKS FROM WHAT IS ALREADY PROVED (architecture; branch
+  `sister-check-reuse`, #89; 03 §3.4 amended 2026-12-18, RULE 1).** München's readings: the plan
+  after a seed re-read bytes the seed had just hashed — eurlex5-nemo-1024 roots 96 s, chunks 734 s,
+  records-vs-origin 12,126 s; gutenberg-nemo.next roots 250 s; normattiva-nemo-1024 roots 28 s,
+  chunks 282 s. Now: roots from the seed's own hash of each part; records, chunks and
+  records-vs-origin CARRIED from this key's PASS of the source where its seed draws the same parts,
+  each equal (byte-identical to the attestation by the book with that seed, image and time; never
+  another key's, never a fail; no wire change); the scheduler's first run of a snapshot keeps what
+  this key attested of it within one cadence (`hold check --keep-attested`), every later run runs
+  the plan. Quarantine clears at the seed's end where chunks is carried. Standard: a
+  content-addressed result cache (Bazel's action cache, Nix). AFTER owed: docs/notes/scheduling-log.md
+  2026-12-18.
+
+### 2026-12-17
+
+- **EUR-LEX'S COMPLETE LISTING: UNDATED FOR A MONTH, AND NEVER FINISHED (architecture; branch
+  `listing-dates`).** Found while explaining eurlex5-nemo-1024's 221 "changed" units of 1,820.
+  - **D4, no dates.** Virtuoso binds no `?modified` inside `OPTIONAL { {…} UNION {…} UNION {…} }`,
+    the form of 318e6cd8 (2026-11-19). Asked from the architecture container: 0 of 12,709 rows
+    dated (2005 sv, 1990 it, 2021 nl), the fingerprint's `max` unbound. München counted the node's
+    kept windows: every window up to 11-19 dated (240,776 rows), every window from 11-26 undated
+    (1,473,066 rows), no mixed day. So it never bound: our regression, not Cellar's change. For a
+    month a held window was judged by its count alone and no changed unit was seen. MAX over three
+    plain OPTIONALs is wrong too (28 of 30 sampled units). Fixed: a plain UNION with a fourth branch
+    `NO_DATE` (1000-01-01, read as no date), 30 of 30 right; the fingerprint's max equal to its
+    pages' on four windows (0.7-3.0 s). Through the code, live: 2005 sv 4,285 of 4,285 dated (8.5 s),
+    2021 nl 3,065 of 3,065 (4.7 s). `cellar_listing.SHAPE` is bumped: every kept window is listed
+    once again.
+  - **D1, Cellar's 202.** "202 to the 1958 page at offset 0 (hu): b''" was not an episode: the pass
+    failed, logged as an error, and was not re-asked until the next discovery. Now it is retried, and
+    after the attempts it is an episode.
+  - **D2, one window ended the pass.** The complete listing went one year at a time, 24 languages a
+    window, in sequence. One window's episode threw the whole pass away. On 12-16: a 500 to the 1968
+    page at offset 10000 (18:43Z), then the 202 (18:52Z). No complete pass had finished since the Data
+    Dump (fetch_files: 282 rows). Now:
+    - a window is one language;
+    - windows run at most `LISTING_SLOTS` at once, on the endpoint's slots, in the listing's order;
+    - a window's episode is said and left to the next pass;
+    - a pass where no window answered is the origin's episode.
+    - Measured at four languages: a page answered 500, four times of four. At one language, 2-9 s.
+    - The no-year window (F2, prepare's alone until now) is in the complete listing too: 16-17 works a
+      language, 12-19 s.
+  - **D2 SHIPS ONLY WITH D4.** With every unit undated, a complete pass would re-ask every held unit's
+    tree: an undated mtime skips TreeUnits.fetch's "held ≥ listing date" shortcut.
+  - **D3, docs.** The Data Dump's MTD trees lag its `created`. sv 32005R1967, held against live: every
+    item identical; only tree.json differs (expression and XHTML dates 2026-02-03, one sameAs, an NBSP
+    in the title, build_info "manual loading SDCC-2325"). 61 of 64 examined are dated 2025-10..2026-02.
+    These are Cellar's re-ingestions, not a builder defect. The claim that the dump's unit is "byte for
+    byte the one Cellar serves" is corrected in source.py, `fetch_unit_from_tree` and eurlex_dump.py.
+    The bulk tree's own date against the listing's (`_bulk_tree`) is the guarantee, never `created`.
+    The dated complete listing refetches these 221.
+
 ### 2026-12-15
 
 - **DECIDED (operator, via München): Wikipedia's rebuild drops a declined article's vectors where keeping them

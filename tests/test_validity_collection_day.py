@@ -53,7 +53,7 @@ def test_discovery_s_retirement_forgets_on_the_collection_s_day(monkeypatch):
     discovery._forget_validity(None, "e:x", DAY)
     assert seen == [DAY]
     import inspect
-    src = inspect.getsource(discovery._apply_batch)
+    src = inspect.getsource(discovery._decide)          # the batch's decide phase
     # the batch's retirements forget once, on the collection's day (2026-11-25)
     assert "(forgotten, vday)" in src and "_validity.today(collection)" in src
     seen.clear()
