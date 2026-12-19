@@ -139,19 +139,9 @@ def run_turn(p: Producer, *, may_continue: Callable[[], bool], spent: Callable[[
              stop: Callable[[], bool], question: Callable[[], bool],
              cheap_quota: int = CHEAP_PER_TURN, clock: Callable[[], float] = time.monotonic) -> TurnResult:
     """One turn of one producer: units until its budget is spent, nothing is
-    left, a check defers, a question comes or the worker stops.
-
-    SEVERAL UNITS AT ONCE where the producer says so (`slots`, 2026-12-14:
-    "Make the describer read several figures at once"): up to `slots` asks in
-    flight on the model's slots, each COMMITTED IN THE ORDER `next` gave them
-    (a cursor never passes a unit not written), each with its own check after
-    it (R4). A unit done without the model waits for those in flight first,
-    for the same reason. The budget is asked after each commit; the asks
-    already in flight then land (they were asked). One slot is the unit at a
-    time it always was."""
+    left, a check defers, a question comes or the worker stops."""
     res = TurnResult()
     taken: list[Any] = []            # given by `next`, not done yet, in order
-    slots = max(1, int(getattr(p, "slots", 1) or 1))
 
     lost: list[Any] = []             # a unit whose `prepare` raised: given back
 
@@ -166,35 +156,12 @@ def run_turn(p: Producer, *, may_continue: Callable[[], bool], spent: Callable[[
             raise
     token: Hashable | None = None
     pool: ThreadPoolExecutor | None = None
-    asker: ThreadPoolExecutor | None = None
     fut: Future | None = None
-    flying: list[tuple[Any, Any, Future, float]] = []     # asked, in `next`'s order
-
-    def land() -> bool:
-        """Commit the oldest unit in flight; False once the budget is spent."""
-        nonlocal token
-        unit, prepared, f, t0 = flying.pop(0)
-        answer = f.result()
-        after = p.check(False)
-        if after != token:
-            raise Deferred("the model's file or load moved while a unit was asked: "
-                           "nothing of it is written")
-        p.commit(unit, prepared, answer)
-        taken.remove(unit)
-        token = after
-        dt = clock() - t0
-        res.model_s += dt
-        res.asked += 1
-        spent(dt, 1)
-        return may_continue()
     try:
         # inside the try: whatever fails, `end_turn` runs (it lets go of what
         # `blocked` took, the read lock among them)
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"prepare-{p.name}"[:40])
-        if slots > 1:
-            asker = ThreadPoolExecutor(max_workers=slots, thread_name_prefix=f"ask-{p.name}"[:40])
         fut = pool.submit(fetch)
-        spent_up = False
         while True:
             assert fut is not None
             got, fut = fut.result(), None
@@ -212,71 +179,51 @@ def run_turn(p: Producer, *, may_continue: Callable[[], bool], spent: Callable[[
             fut = pool.submit(fetch)                      # N+1 prepared while N is asked (R5)
             t0 = clock()
             if not p.needs_model(unit, prepared):
-                while flying:                             # the cursor never passes a unit in flight
-                    spent_up = not land() or spent_up
                 p.settle(unit, prepared)
-                taken.remove(unit)
+                taken.pop()
                 res.cheap += 1
                 spent(clock() - t0, 0)                    # its time, never a floor sample
-                if spent_up or res.cheap >= cheap_quota or not may_continue():
+                if res.cheap >= cheap_quota or not may_continue():
                     break
                 continue
             if token is None:
                 token = p.check(True)
-            if asker is None:
-                flying.append((unit, prepared, _done_future(p.ask(unit, prepared, question)), t0))
-            else:
-                flying.append((unit, prepared, asker.submit(p.ask, unit, prepared, question), t0))
-            if len(flying) >= slots:
-                if not land():
-                    break
+            answer = p.ask(unit, prepared, question)
+            after = p.check(False)
+            if after != token:
+                raise Deferred("the model's file or load moved while a unit was asked: "
+                               "nothing of it is written")
+            p.commit(unit, prepared, answer)
+            taken.pop()
+            token = after
+            dt = clock() - t0
+            res.model_s += dt
+            res.asked += 1
+            spent(dt, 1)
+            if not may_continue():
+                break
     except Deferred as e:
         res.deferred = str(e) or "deferred"
     except Cancelled:
         res.cancelled = True
     finally:
-        try:
-            # the asks in flight land, in order: a stop lets them finish
-            # (invariant 2); a question cancels them; a deferral writes none
-            while flying and not (res.deferred or res.cancelled):
-                try:
-                    land()
-                except Deferred as e:
-                    res.deferred = str(e) or "deferred"
-                except Cancelled:
-                    res.cancelled = True
-            for _u, _p, f, _t in flying:
-                try:
-                    f.result()
-                except BaseException:                    # noqa: BLE001 — its unit is given back
-                    pass
-            flying.clear()
-        finally:
-            if asker is not None:
-                asker.shutdown(wait=True)
-            if fut is not None:
-                # the unit prepared ahead: given back with whatever was not done.
-                # Waited for: `prepare` is local CPU over one bounded unit, and the
-                # producer's walk is never left to two threads at once
-                try:
-                    ahead = fut.result()
-                except Exception:                        # noqa: BLE001 — its unit is walked again
-                    ahead = None
-                if ahead is not None:
-                    taken.append(ahead[0])
-            if pool is not None:
-                pool.shutdown(wait=True)
-            taken.extend(lost)
-            if taken:
-                p.put_back(taken)
-            p.end_turn(res)
+        if fut is not None:
+            # the unit prepared ahead: given back with whatever was not done.
+            # Waited for: `prepare` is local CPU over one bounded unit, and the
+            # producer's walk is never left to two threads at once
+            try:
+                ahead = fut.result()
+            except Exception:                            # noqa: BLE001 — its unit is walked again
+                ahead = None
+            if ahead is not None:
+                taken.append(ahead[0])
+        if pool is not None:
+            pool.shutdown(wait=True)
+        taken.extend(lost)
+        if taken:
+            p.put_back(taken)
+        p.end_turn(res)
     return res
-
-
-def _done_future(value: Any) -> Future:
-    f: Future = Future()
-    f.set_result(value)
-    return f
 
 
 # --------------------------------------------------------------------------
