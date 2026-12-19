@@ -473,6 +473,77 @@ def test_a_claim_on_a_chunk_of_the_book_cut_otherwise_refuses_in_the_plan(held_g
     _refused_untouched(root, capsys, "point at chunks of " + dense)
 
 
+def test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through_the_refit(held_gb, capsys):
+    """The users tab hides by collection id (07 §7.4), and the refit gives
+    the collection — and the annotations collection naming it — a new one.
+    Until 2026-12-19 the refit re-keyed platform.toml's list and never looked
+    at users.toml: the lists went on naming ids nothing held, and a
+    collection hidden from a reader was shown to them at the restart."""
+    import os
+    import types
+
+    from app import auth, collections as collections_mod, users
+    root, old, _h, ed = held_gb
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    users.set_guest(hide_collections=[old.collection_id], hide_annotations=[ed.collection_id])
+    assert collections_mod.hidden_from(bea, types.SimpleNamespace(codex=old, hidden=False))
+    before = users.path().read_bytes()
+    assert _refit(root, *FIT, extra=("--dry-run",)) == 0
+    out = capsys.readouterr().out
+    assert "users.toml: the hide lists of [guest], bea name the new ids" in out, "said by the dry run"
+    assert f"users.toml: {os.path.realpath(users.path())}" in out, "and its dataset named with the others"
+    assert users.path().read_bytes() == before, "a dry run writes nothing"
+    assert _refit(root, *FIT) == 0
+    _, new = col.resolve(root, NAME)
+    _, new_ed = col.resolve(root, "gb-editions")
+    users._cache = None
+    assert users.hidden_ids(bea) == {new.collection_id}
+    assert users.hidden_ids(auth.GUEST) == {new.collection_id, new_ed.collection_id}
+    for viewer in (bea, auth.GUEST):
+        assert collections_mod.hidden_from(viewer, types.SimpleNamespace(codex=new, hidden=False)), viewer
+    (filed,) = (root / NAME / "state" / refit_mod.ASIDE).glob(f"*/{refit_mod.MARKER}")
+    assert json.loads(filed.read_text())["steps"]["platform"]["hides"] == ["[guest]", "bea"], "and journaled"
+
+
+def test_a_users_file_that_does_not_read_refuses_in_the_plan(held_gb, capsys):
+    """Whether a reader's hides name the old id is then not known."""
+    from app import users
+    root, _old, _h, _e = held_gb
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    _refused_untouched(root, capsys, "users.toml does not read", "hide lists name the old id is not known")
+
+
+def test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun_finishes(held_gb, monkeypatch,
+                                                                                         capsys):
+    """It read at the plan; broken by the time the `platform` step re-points
+    it, the refit stops in words with the step unmarked, and a rerun — the
+    file mended — follows the hides and finishes."""
+    from app import auth, users
+    root, old, _h, _e = held_gb
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    good = users.path().read_bytes()
+    real = refit_mod._rekey_quarantine
+
+    def breaking(listed, log):
+        users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+        return real(listed, log)
+    monkeypatch.setattr(refit_mod, "_rekey_quarantine", breaking)
+    assert _refit(root, *FIT) == 2
+    assert "users.toml does not read" in capsys.readouterr().err
+    assert "platform" not in json.loads((root / NAME / "state" / refit_mod.MARKER).read_text())["steps"]
+    monkeypatch.setattr(refit_mod, "_rekey_quarantine", real)
+    users.path().write_bytes(good)
+    users._cache = None
+    assert _refit(root, *FIT) == 0
+    users._cache = None
+    assert users.hidden_ids(auth.Viewer("bea", "user")) == {col.resolve(root, NAME)[1].collection_id}
+
+
 def test_a_platform_file_its_writer_cannot_rewrite_refuses_in_the_plan(held_gb, capsys):
     from app import platform_config
     root, old, _h, ed = held_gb

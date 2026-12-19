@@ -1125,6 +1125,38 @@ def _rekey_quarantine(listed: list[str] | None, log) -> bool:
     return bool(changed)
 
 
+def _hides_of(ids: dict[str, str]) -> tuple[list[str], str | None]:
+    """`(the entries, the refusal)`: the readers' entries of users.toml whose
+    hide lists name an old id of `ids` (07 §7.4, the users tab hides by
+    collection id; `users.hides_naming`), and why nothing may be written where
+    the file does not read — whether a reader's hides name the old id is then
+    not known, and an id changed under them shows the collection to a reader
+    it was hidden from."""
+    from app import users
+    try:
+        return users.hides_naming(ids), None
+    except users.UserError as e:
+        return [], (f"users.toml does not read ({e}), so whether a reader's hide lists name the old id is not "
+                    f"known; mend it first (`louise user list` reads it)")
+
+
+def _follow_hides(ids: dict[str, str] | None, log, *, tag: str = "refit") -> list[str]:
+    """The users tab's hide lists re-pointed from each old id to its new one,
+    through their writer (`users.follow`). Repeatable: a list naming the new
+    id already is left. A file that stopped reading since the plan refuses
+    (`CodexError`), the step unmarked: a rerun continues at it."""
+    from app import users
+    try:
+        got = users.follow(ids or {})
+    except users.UserError as e:                    # it read at the plan: said, and the step is not marked
+        raise CodexError(f"{tag}: users.toml does not read ({e}), so the hide lists naming the old id are not "
+                         f"re-pointed; mend it (`louise user list` reads it) and run this again: it continues "
+                         f"here") from None
+    if got:
+        log(f"[{tag}] users.toml: the hide lists of {', '.join(got)} name the new ids")
+    return got
+
+
 def _unescape(field: str) -> str:
     """mountinfo's octal escapes (`\\040` a space, proc(5))."""
     import re
@@ -1174,7 +1206,8 @@ def where(path: str, table: list[dict[str, str]] | None = None) -> str:
             + (f" from {m['root']}" if m["root"] not in ("/", "") else ""))
 
 
-def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> list[tuple[str, str]]:
+def datasets(root: Path, name: str, others: list[str], *, platform: bool,
+             users: bool = False) -> list[tuple[str, str]]:
     """Every place the refit writes, resolved to its real path (each link
     followed — the vector table under LOUISE_LANCE_ROOT, a SHARD on its own
     dataset), each said with the host's source and mount point holding it
@@ -1202,6 +1235,9 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> lis
     add("node.sqlite", node_state.path())
     if platform:
         add("platform.toml", platform_config.platform_path())
+    if users:
+        from app import users as users_mod
+        add("users.toml", users_mod.path())
     return out
 
 
@@ -1211,7 +1247,7 @@ def _enforced() -> bool:
 
 
 def effects(name: str, snap_id: str | None, others: list[str], listed: list[str] | None, *,
-            enforced: bool) -> list[str]:
+            enforced: bool, hides: list[str] | None = None) -> list[str]:
     """What else changes, in words (the independent read of d40a4731, 9) —
     what happens to search at restart as THIS node's quarantine switch says
     (platform.toml `[node] quarantine`): withheld only where it enforces."""
@@ -1229,6 +1265,9 @@ def effects(name: str, snap_id: str | None, others: list[str], listed: list[str]
     out += [f"{o}: re-keyed to the new id, with a new identity of its own" for o in others]
     if listed is not None:
         out.append("platform.toml: quarantine_in_use_before names the new ids (through its writer)")
+    if hides:
+        out.append(f"users.toml: the hide lists of {', '.join(hides)} name the new ids (through its writer): "
+                   f"hidden from them as before")
     return out
 
 
@@ -1399,6 +1438,9 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     why = _quarantine_refusal(listed)
     if why:
         refuse(why)
+    hides, why = _hides_of(ids)
+    if why:
+        refuse(why)
     for n, to in [(name, new.collection_id), *others_to.items()]:
         why = _recodex_refusal(root, n, to, genesis if n == name else None)
         if why:
@@ -1468,8 +1510,10 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
             "others_aside": {o: aside_name(root, o, col.resolve(root, o)[1].collection_id) for o in others},
             "parts": parts, "snapshot": latest["id"] if latest else None, "latest": latest, "others": others,
             "others_to": others_to, "others_latest": others_latest, "sweep": sweep, "quarantine": listed,
-            "datasets": datasets(root, name, others, platform=listed is not None),
-            "effects": effects(name, latest["id"] if latest else None, others, listed, enforced=_enforced()),
+            "ids": ids, "hides": hides,
+            "datasets": datasets(root, name, others, platform=listed is not None, users=bool(hides)),
+            "effects": effects(name, latest["id"] if latest else None, others, listed, enforced=_enforced(),
+                               hides=hides),
             "refusals": refusals, "codex": new}
 
 
@@ -1654,6 +1698,7 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             m = {"kind": "louise-refit", "from": old.collection_id, "to": new.collection_id,
                  "changed": p["changed"], "parts": p["parts"], "latest": p["latest"], "others": p["others"],
                  "others_to": p["others_to"], "others_latest": p["others_latest"], "quarantine": p["quarantine"],
+                 "ids": p["ids"],
                  "aside": p["aside"], "others_aside": p["others_aside"], "steps": {}, "done": False,
                  **({"genesis_archive": genesis} if genesis is not None else {})}
             # THE FIRST WRITE, and the others' markers with it (the third read of
@@ -1728,7 +1773,9 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
                                              latest=(m["others_latest"].get(other) or {}).get("hash"), log=log)
         done("others", moved=moved)
     if not steps.get("platform"):
-        done("platform", quarantine=_rekey_quarantine(m.get("quarantine"), log))
+        # `ids`: a journal begun before 2026-12-19 names none — its own id then
+        done("platform", quarantine=_rekey_quarantine(m.get("quarantine"), log),
+             hides=_follow_hides(m.get("ids") or {m["from"]: m["to"]}, log))
     if not steps.get("attest"):
         done("attest", **_attest(root, name, new, [p["path"] for p in m["parts"]], key, log))
     m["done"] = True

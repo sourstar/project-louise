@@ -129,7 +129,7 @@ def predecessor_of(state_dir: Path) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
-def predecessor_display(root: Path, name: str) -> dict[str, str]:
+def predecessor_display(root: Path, name: str) -> dict[str, Any]:
     """THE PREDECESSOR'S DISPLAY KEYS, for a collection created under the
     interim name of a re-creation (`<pred>.next`) while `<pred>` is held: its
     collection file's `title` (07 §7.8; the operator's own label on this
@@ -142,17 +142,82 @@ def predecessor_display(root: Path, name: str) -> dict[str, str]:
     DESIRED STATE, never runtime state (invariant 10): a file's key into a
     file. Nothing else is taken here — sharing, slices, kinds, embedding and
     a method stay the create's until the operator sets them (case F's swap
-    carries the whole file, `carried_file`). `{}` for any other name."""
+    carries the whole file, `carried_file`). `{}` for any other name.
+
+    AND `hidden = true` (2026-12-19): a re-creation of a collection hidden
+    from the readers who are not admins (07 §7.8) is hidden as it is, from the
+    file it is created with. Until this the interim was made visible — the
+    very state `hidden` exists for (the operator, 2026-11-28: "collections
+    whose embedding is in progress and still too low to produce results") —
+    and stayed so until the swap carried the predecessor's file. Never
+    `hidden = false`: only the hiding is taken, the create's default
+    otherwise."""
+    raw = _predecessor_file(root, name)
+    out: dict[str, Any] = {k: raw[k] for k in DISPLAY_KEYS if isinstance(raw.get(k), str) and raw[k]}
+    if raw.get("hidden") is True:
+        out["hidden"] = True
+    return out
+
+
+def _predecessor_file(root: Path, name: str) -> dict[str, Any]:
+    """The collection file of the collection `name` re-creates, where `name`
+    is an interim name and that file reads; `{}` otherwise."""
     from .deposit import held_file
     if not name.endswith(INTERIM) or len(name) <= len(INTERIM):
         return {}
     path = held_file(Path(root), name[:-len(INTERIM)])
     try:
         with open(path, "rb") as f:
-            raw = tomllib.load(f)
+            return tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
-    return {k: raw[k] for k in DISPLAY_KEYS if isinstance(raw.get(k), str) and raw[k]}
+
+
+def follow_hides(root: Path, name: str, collection_id: str, log=None, *,
+                 predecessor_id: str | None = None) -> list[str]:
+    """THE USERS TAB'S HIDES, for a collection created under the interim name
+    of a re-creation while its predecessor is held (2026-12-19): every
+    reader's hide list naming the predecessor's id names this one BESIDE it
+    (`users.follow`; 07 §7.4 hides by collection id) — called before the
+    interim's own file is written, at the one step where both exist. The
+    swap then leaves this id alone in the lists (`hides_after_swap`). The
+    predecessor's id is its collection file's `codex` line — a file's key into
+    a file — or `predecessor_id`, the run's own record of one forgotten since.
+    A users file that does not read REFUSES the create (`CodexError`):
+    whether a reader's hides name the predecessor is not known."""
+    from app import users
+    pred = predecessor_id or _predecessor_file(root, name).get("codex")
+    if not isinstance(pred, str) or not pred or pred == collection_id:
+        return []
+    try:
+        got = users.follow({pred: collection_id}, beside=True)
+    except users.UserError as e:
+        raise CodexError(f"{name}: users.toml does not read ({e}), so whether a reader's hide lists name "
+                         f"the collection it re-creates is not known, and a re-creation is not shown to "
+                         f"them by a guess; mend it first (`louise user list` reads it)") from None
+    if got and log is not None:
+        log(f"{name}: hidden from {', '.join(got)} as the collection it re-creates is (the users tab's "
+            f"lists name both ids until the swap)")
+    return got
+
+
+def hides_after_swap(predecessor_id: str | None, collection_id: str, log=None) -> list[str]:
+    """After the swap the predecessor is forgotten: the lists that named both
+    ids name the re-created collection's alone (`users.follow`, in place).
+    Repeatable; a users file that does not read is said and left — the
+    re-created collection is hidden already (`follow_hides`), and a stale id
+    hides nothing."""
+    from app import users
+    if not predecessor_id or predecessor_id == collection_id:
+        return []
+    try:
+        got = users.follow({predecessor_id: collection_id})
+    except users.UserError as e:
+        if log is not None:
+            log(f"users.toml does not read ({e}): its hide lists still name the forgotten "
+                f"{predecessor_id[:23]}… beside {collection_id[:23]}…")
+        return []
+    return got
 
 
 def display_lines(root: Path, name: str, log=None) -> str:

@@ -78,6 +78,12 @@ does with its file:
   state/chain/<hex>.json                share fetch — REFUSED: fetched from a peer
   manifest.sqlite `coverage` rows       coverage.record — REFUSED: shared parts
 
+OUTSIDE ITS FOLDER (2026-12-19), each through its own writer:
+  platform.toml quarantine_in_use_before  platform_config.set_keys — re-keyed (refit's `_rekey_quarantine`):
+                                        the copy this peer used before quarantine is the same copy
+  users.toml hide_collections,          users.follow — re-pointed: a collection hidden from a reader
+  hide_annotations                      by the users tab (07 §7.4, by id) stays hidden from them
+
 Names no id (nothing to do): the record parts and figures containers, the
 calibration and slicing members, validation.json, LICENSE-TERMS, seals (none
 for a green origin), state/cpu-reference/ (the space's and the set's),
@@ -423,6 +429,18 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     evidence = _run_evidence(root, name, codex, facts)
     run, said = _decide_run(run, evidence)
     new = corrected(codex, run)
+    # WHAT NAMES THE ID FROM OUTSIDE ITS FOLDER AND FOLLOWS IT (2026-12-19):
+    # platform.toml's quarantine_in_use_before and the users tab's hide lists
+    # (07 §7.4, by collection id) — the copy and what a reader may see are the
+    # same after the pin. Until this, neither was looked at: the pin dropped a
+    # copy out of "in use before", and showed a hidden collection to the
+    # readers it was hidden from. A file its writer cannot rewrite refuses here
+    ids = {codex.collection_id: new.collection_id}
+    listed = refit._quarantine_listed(ids)
+    hides, unread = refit._hides_of(ids)
+    for refusal in (refit._quarantine_refusal(listed), unread):
+        if refusal:
+            raise PinRefused(f"pin-run: {name}: {refusal}; nothing written")
     shard_dir = col.shard_dir_of(root, name)
     snap = latest_snapshot(root, name)
     snaps = sorted(p for p in (shard_dir / "snapshots").glob("*.json") if not p.name.endswith(".sig.json"))
@@ -458,7 +476,7 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
                         "attestations": sorted(str(p) for p in attest.glob("*.json")) if attest.is_dir() else [],
                         "origin_attempt": str(tried) if tried.is_file() else None},
             "naming": {rel: kinds[rel] for rel in sorted(kinds)}, "swept_s": round(swept_s, 3),
-            "not_swept": not_swept,
+            "not_swept": not_swept, "quarantine": listed is not None, "hides": hides,
             "dump": dump, "rowids": facts["rowids"],
             "evidence": {k: v for k, v in evidence.items() if k != "locators"}}
 
@@ -830,6 +848,12 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
             moved.append(f"state/{line_carry.MARKER}")
         moved += [f"manifest control {k}" for k in _repoint_manifest(state / "manifest.sqlite", old,
                                                                      new.collection_id)]
+        # outside the folder, each through its writer, each repeatable
+        from . import refit
+        if refit._rekey_quarantine(refit._quarantine_listed({old: new.collection_id}), log):
+            moved.append("platform.toml quarantine_in_use_before")
+        moved += [f"users.toml hide lists of {entry}"
+                  for entry in refit._follow_hides({old: new.collection_id}, log, tag="pin-run")]
         attest = state / "attestations" / shard_mod._hex(old)
         gone = 0
         if attest.is_dir():

@@ -227,6 +227,41 @@ def test_after_the_operators_forget_the_swap_takes_the_name_and_the_file(held, s
         {made.collection_id, old.collection_id}
 
 
+def test_a_re_creation_of_a_hidden_collection_is_hidden_from_its_make_to_after_the_swap(held, steps, tmp_path,
+                                                                                       capsys):
+    """HIDDEN IS WHAT A READER MAY SEE, AND A RE-CREATION IS THE SAME
+    COLLECTION TO ITS READERS (found 2026-12-19). The interim was created
+    with a file of its own — no `hidden = true` (07 §7.8), and an id the
+    users tab's lists (07 §7.4, by id) did not name — so the re-creation of a
+    hidden collection was shown to every reader from its make, and by the
+    users tab still after the swap. It is hidden from the file it is created
+    with, the lists name both ids while both are held, and its own alone
+    after the swap."""
+    import tomllib
+
+    from app import auth, collections as collections_mod, users
+    root, old, _chunks = held
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[old.collection_id])
+    text = (root / "old.toml").read_text(encoding="utf-8")
+    (root / "old.toml").write_text(text.replace("\n", "\nhidden = true\n", 1), encoding="utf-8")
+    assert tomllib.loads((root / "old.toml").read_text())["hidden"] is True, "after its codex line"
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    made = col.read(root, "old.next")
+    assert tomllib.loads((root / "old.next.toml").read_text())["hidden"] is True, "by its file, from the create"
+    users._cache = None
+    assert users.hidden_ids(bea) == {old.collection_id, made.collection_id}, "by the tab: both, while both are held"
+    assert "old.next: hidden from bea as the collection it re-creates is" in capsys.readouterr().err
+    forget_mod.forget(root, "old")
+    assert _new(root, recipe_path) == 0
+    users._cache = None
+    assert users.hidden_ids(bea) == {made.collection_id}, "the forgotten id is gone from the lists"
+    assert tomllib.loads((root / "old.toml").read_text())["hidden"] is True
+    assert collections_mod.hidden_from(bea, SimpleNamespace(codex=col.read(root, "old"), hidden=False))
+
+
 def test_a_stop_after_the_carry_resumes_without_carrying_again(held, steps, tmp_path):
     root, _old, _n = held
     steps["cpu_rc"] = 1
