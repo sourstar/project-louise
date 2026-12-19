@@ -1919,6 +1919,8 @@ staged `*.series` files are records of engines built before, and P1–P8 above a
 | `0059` `0059-feat-llama-cpp-rank-with-nvidia-Nemotron-3.5-Rerank.patch` | 1060 | feat(llama-cpp): rank with nvidia/Nemotron-3.5-Rerank-1B |
 | `0064` `0064-fix-llama-cpp-the-CUDA-HIP-unroll-helper-is-inlined-.patch` | 1054 | fix(llama-cpp): the CUDA/HIP unroll helper is inlined (llama.cpp 32178, gfx1200 flash attention) |
 | `0065` `0065-fix-llama-cpp-LOUISE_HIP_FATTN_TILE-1-keeps-an-AMD-c.patch` | 1055 | fix(llama-cpp): LOUISE_HIP_FATTN_TILE=1 keeps an AMD card's flash attention off WMMA |
+| `0066` `0066-fix-llama-cpp-an-empty-KV-cache-places-a-task-from-c.patch` | 1061 | fix(llama-cpp): an empty KV cache places a task from cell 0 (byte-exact embeddings) |
+| `0067` `0067-fix-llama-cpp-RDNA4-flash-attention-accumulates-V-softmax-in-float.patch` | 1062 | fix(llama-cpp): RDNA4 flash attention accumulates V*softmax in float |
 
 ## Patches retired into the base
 
