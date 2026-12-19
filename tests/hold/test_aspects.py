@@ -351,7 +351,7 @@ NOT_A_COMPARISON = {
     "hold.collection:imported_archive", "hold.collection:derive", "hold.collection:_truncated_reference",
     "hold.recreate:refusal", "hold.recreate:rebuilt", "hold.refit:with_archive_credits",
     "hold.refit:moved_holdings", "hold.refit:stored_cut_refusal", "hold.refit:_changed_of",
-    "hold.refit:_replace_codex", "hold.refit:_steps", "hold.refit:rekey",
+    "hold.refit:_replace_codex", "hold.refit:_steps", "hold.refit:_acts", "hold.refit:rekey",
     "hold.refit:_resign_attestations", "hold.refit:_spaces_of", "hold.seed:refuse_unless_same_records",
     "louise:_inherited_encoder", "louise:_acceptance",
 }
