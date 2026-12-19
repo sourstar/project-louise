@@ -47,7 +47,7 @@ def test_pylance_threads_inherit_it_and_lancedbs_do_not(tmp_path):
     script = tmp_path / "probe.py"
     script.write_text(textwrap.dedent(f"""
         import os, threading, lancedb
-        from app import worker
+        from app import worker, worker_shared, worker_maintain
         db = lancedb.connect({str(tmp_path / "db")!r})
         tbl = db.create_table("t", data=[{{"vector": [1.0, 2.0], "id": 1}}])
         def maintainer():

@@ -3,7 +3,7 @@
     <span class="badge brass">profile: {{ c.profile }}</span>
     {# THE EMBEDDER (operator, 2026-11-02): the model `recipe_for` resolves —
        the worker's own resolution — without VeGa's `vega-` prefix, and the
-       weights' quantization where the Codex states it (web._embedder_tag);
+       weights' quantization where the Codex states it (collection_card._embedder_tag);
        the full served name in the tooltip. No encoder, no tag. #}
     {% if c.embedder %}
     <span class="badge lapis embedder" title="served model: {{ c.embedder.served }}">embedder: {{ c.embedder.name }}{% if c.embedder.quant %} · {{ c.embedder.quant }}{% endif %}</span>
@@ -44,7 +44,7 @@
      it is internally split in text (upper half) and images (lower half)";
      then: "Just make the img/txt for the embedded progress, leave the rest
      as it is, just make the numbers consistent"). A collection whose
-     records carry figures (web._figures_view) has both; its image line reads
+     records carry figures (collection_card._figures_view) has both; its image line reads
      done / total · share as the text line does. #}
   {% set fg = c.figures or none %}
   {% set both = fg is not none %}
