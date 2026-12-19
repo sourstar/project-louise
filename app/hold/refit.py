@@ -1398,7 +1398,8 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refusals.append((code, why))
     _, old = col.resolve(root, name)
     new = make(old) if make is not None else new_codex(old, layers)
-    for busy in other_change_under_way(root, name):     # a pinned run, a rename: left half done
+    # a pinned run, a rename, a weights refit, its target's refit: left half done
+    for busy in other_change_under_way(root, name, but="refit"):
         refuse(busy)
     running = worker_runs(root) if dry else None
     if running:
@@ -1428,6 +1429,10 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refuse(why)
     others_to, others_latest = {}, {}
     for o in others:
+        # it is re-targeted and given a new id of its own: a change of its own
+        # left half done there is the same unknown state
+        for busy in other_change_under_way(root, o):
+            refuse(f"{o}, which annotates {name}: {busy}")
         _, ocx = col.resolve(root, o)
         others_to[o] = _retargeted(ocx, old.collection_id, new.collection_id).collection_id
         osnap = _snapshot_of(root, o, ocx)
@@ -1519,19 +1524,70 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
 
 # ---- the run ----------------------------------------------------------------------------
 
-def other_change_under_way(root, name: str, *, pin: bool = True) -> list[str]:
+def changes_under_way(state_dir: Path) -> dict[str, str]:
+    """The refits begun and not finished on the collection whose `state/` is
+    `state_dir`, each in words, by whose journal it is — read only:
+
+      "refit"          its own refit of the layers (`refit.json`, not done)
+      "target"         the refit of the collection it annotates
+                       (`refit-target.json`): ANOTHER collection's, which
+                       only a rerun on that collection ends
+      "refit-weights"  a weights refit of its family (`refit-family.json`)
+
+    Three journals, and a verb resumes only its own
+    (`other_change_under_way`)."""
+    d = Path(state_dir)
+    out: dict[str, str] = {}
+    try:
+        m = json.loads((d / MARKER).read_text(encoding="utf-8")) if (d / MARKER).is_file() else None
+    except (OSError, ValueError):
+        m = {"steps": {}, "to": "?"}
+    if m is not None and not m.get("done"):
+        done = [s for s in STEPS if (m.get("steps") or {}).get(s, {}).get("done")]
+        out["refit"] = (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
+                        f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to "
+                        f"finish it, with the node down, before this collection is served")
+    if (d / TARGET_MARKER).is_file():
+        out["target"] = (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run "
+                         f"`louise hold collection refit` on that collection again to finish it, before this "
+                         f"one is served")
+    try:
+        f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
+    except (OSError, ValueError):
+        f = {"now": "?"}
+    if f is not None and not f.get("done"):
+        out["refit-weights"] = (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights "
+                                f"{str(f.get('now'))[:23]}…): run `louise hold collection refit-weights` again "
+                                f"to finish it, with the node down, before this collection is served")
+    return out
+
+
+def other_change_under_way(root, name: str, *, but: str | None = None) -> list[str]:
     """ANOTHER change of `name` begun and not finished, in words, by its own
-    journal — read only: a pinned run (`state/pin-run.json`, not done) or a
-    rename (`state/rename.json`, its plan, removed when it is whole). A verb
-    that changes what a collection is asks before its first write and
-    refuses on any: it would rewrite a collection whose Codex is re-pointed
-    and whose state is not, or whose links still say the old name. Until
-    2026-12-19 a refit ran: the sweep skips the pinned run's journal by name
-    (`pin_run._sweep`) and no list knew the rename's. `pin=False` for the
-    pinned run itself, whose journal is its own to resume."""
+    journal — read only. A verb that changes what a collection is asks before
+    its first write and refuses on any: two changes at once are each other's
+    unknown state.
+
+      a refit of the layers, of the weights, its target's   `changes_under_way`
+      a pinned run                                          `state/pin-run.json`, not done
+      a rename                                              its plan, `state/rename.json`
+
+    `but`: the verb asking — "refit" (of the layers), "refit-weights",
+    "pin-run", "rename" — whose own journal is its to resume. Its own and no
+    other: the marker a refit leaves in the collections that ANNOTATE the one
+    it changes is that other collection's refit, nobody's to resume from
+    here. `but=None`: every one of them — what a verb asks of a collection it
+    re-targets, and a forget by kind of the one it leaves held.
+
+    Until 2026-12-19 a refit ran over a pinned run and a rename left half
+    done; until 2026-12-20 a refit of the layers ran — rc 0, a new id — over
+    a weights refit left half done and over its target's marker, and a
+    rename asked nothing (measured: the annotations collection renamed
+    between a stopped refit and its rerun ends the rerun rc 2, "No such file
+    … shard/codex.json", and is itself refused at every boot)."""
     from . import pin_run, rename
-    out: list[str] = []
-    if pin:
+    out = [why for kind, why in changes_under_way(Path(root) / name / "state").items() if kind != but]
+    if but != "pin-run":
         try:
             body = pin_run.under_way(root, name)
         except CodexError:
@@ -1539,6 +1595,41 @@ def other_change_under_way(root, name: str, *, pin: bool = True) -> list[str]:
         if body is not None:
             out.append(f"a pinned run is under way (state/{pin_run.MARKER}: step {body.get('step')!r}): run "
                        f"`louise dev pin-run {name} --yes` again to finish it")
+    if but != "rename" and (Path(root) / name / "state" / rename.MARKER).is_file():
+        out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
+                   f"to finish it")
+    return out
+
+
+def stranded(root, name: str) -> list[str]:
+    """The changes under way that FORGETTING `name` whole would leave nobody
+    able to finish, in words — read only. A forget is the way out of a change
+    that involves this collection alone (its own refit with nothing to
+    re-target, its own pinned run): what is half done goes with the folder.
+    It is no way out of one whose journal names ANOTHER collection, or lies
+    under another name:
+
+      the marker of its target's refit   the rerun re-targets it BY NAME
+                                         (measured 2026-12-19: rc 2, "No such
+                                         file … shard/codex.json", for good,
+                                         and a folder holding one `state/lock`)
+      its own refit, re-targeting others each of them is refused at boot until
+                                         a rerun nobody can make ends it
+      a weights refit                    its journal lists the family by name
+      a rename                           half of it is under the other name
+
+    A forget BY KIND leaves the collection held: it asks
+    `other_change_under_way`, whole."""
+    from . import rename
+    ways = changes_under_way(Path(root) / name / "state")
+    out = [why for kind, why in ways.items() if kind in ("target", "refit-weights")]
+    if "refit" in ways:
+        try:
+            others = sorted((read_marker(root, name) or {}).get("others") or ())
+        except (OSError, ValueError):   # a journal that does not read names nobody we can clear
+            others = ["?"]
+        if others:
+            out.append(f"{ways['refit']} — it re-targets {', '.join(others)}, refused at every boot until it ends")
     if (Path(root) / name / "state" / rename.MARKER).is_file():
         out.append(f"a rename is under way (state/{rename.MARKER}): run `louise hold collection rename` again "
                    f"to finish it")
@@ -1548,34 +1639,14 @@ def other_change_under_way(root, name: str, *, pin: bool = True) -> list[str]:
 def boot_refusal(state_dir: Path) -> str | None:
     """Why the collection whose `state/` is `state_dir` may not be run now, or
     None: a refit begun and not finished — its own (`refit.json`, not done)
-    or, for an annotations collection, its target's (`refit-target.json`).
+    or, for an annotations collection, its target's (`refit-target.json`),
+    or a weights refit of its family (`changes_under_way`, the first).
     The worker started on it would cut, index and embed at the OLD layers
     what the refit reset, and the rerun skips the reset (the second
     independent read of 5a93b7c7, 2). Invariant 1's per-collection refusal:
     that collection is not served, the others run (`spaces._validate_one`),
     and `hold collection show` names it."""
-    d = Path(state_dir)
-    try:
-        m = json.loads((d / MARKER).read_text(encoding="utf-8")) if (d / MARKER).is_file() else None
-    except (OSError, ValueError):
-        m = {"steps": {}, "to": "?"}
-    if m is not None and not m.get("done"):
-        done = [s for s in STEPS if (m.get("steps") or {}).get(s, {}).get("done")]
-        return (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
-                f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to finish it, "
-                f"with the node down, before this collection is served")
-    if (d / TARGET_MARKER).is_file():
-        return (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run `louise hold "
-                f"collection refit` on that collection again to finish it, before this one is served")
-    try:
-        f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
-    except (OSError, ValueError):
-        f = {"now": "?"}
-    if f is not None and not f.get("done"):
-        return (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights {str(f.get('now'))[:23]}…): "
-                f"run `louise hold collection refit-weights` again to finish it, with the node down, before this "
-                f"collection is served")
-    return None
+    return next(iter(changes_under_way(state_dir).values()), None)
 
 
 def read_marker(root, name: str) -> dict | None:

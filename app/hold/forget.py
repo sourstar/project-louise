@@ -652,6 +652,18 @@ def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     hand-over moves things under (finding H of the second read): taken
     before anything is removed — one held refuses (exit 3), nothing done —
     and let go when it ends."""
+    # A CHANGE LEFT HALF DONE. A forget is the way out of one that involves
+    # this collection alone; it is no way out of one whose journal names
+    # another collection (`refit.stranded`: measured 2026-12-19, an
+    # annotations collection forgotten under its target's stopped refit left
+    # the rerun ending rc 2, for good). By kind the collection stays held,
+    # and every change left half done refuses: two at once
+    if (Path(root) / name).is_dir():
+        from . import refit
+        for busy in (refit.other_change_under_way(root, name) if kinds else refit.stranded(root, name)):
+            raise CodexError(f"forget {name}: {busy}. " + (
+                "Two changes at once are each other's unknown state: nothing was changed" if kinds else
+                "That change names another collection, or another name: finish it first. Nothing was removed"))
     locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
     try:
         return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire, with_corpus=with_corpus)

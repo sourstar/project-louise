@@ -68,6 +68,21 @@ def _origin_shared(root: Path, name: str, target: Path) -> list[str]:
     return out
 
 
+def cut_short_from(root: Path, name: str) -> str | None:
+    """The name a rename CUT SHORT was moving the folder now at `name` from,
+    by the plan still lying in it — or None. A collection is found by its
+    folder, so once the folder has moved a caller that looks it up finds it
+    under the new name with the rest of the rename not done: the manifest's
+    paths, the pause, the collection file. Whoever began that rename finishes
+    it: `rename(root, <this>, name)`."""
+    marker = Path(root) / name / "state" / MARKER
+    try:
+        m = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return m.get("from") if isinstance(m, dict) and m.get("to") == name and m.get("from") != name else None
+
+
 def plan(root: Path, old: str, new: str) -> dict[str, Any]:
     """What a rename of `old` to `new` would move, refused before anything
     moves when the new name is taken or not a name."""
@@ -298,6 +313,17 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     from app import node_state
     root = Path(root)
     if (root / old).is_dir():
+        # ANOTHER CHANGE LEFT HALF DONE (`refit.other_change_under_way`): a
+        # refit's journal names the annotations collections it re-targets BY
+        # NAME, and a pinned run's lies in the folder. Renamed between a
+        # stopped refit and its rerun (measured 2026-12-19), the annotations
+        # collection left the rerun ending rc 2 ("No such file …
+        # shard/codex.json") and was itself refused at every boot, for a
+        # refit nobody could finish. Its own plan is its to resume
+        from . import refit
+        for busy in refit.other_change_under_way(root, old, but="rename"):
+            raise CodexError(f"rename {old}: {busy}. Two changes at once are each other's unknown state: "
+                             f"nothing was changed")
         # what another collection reads where it lies, by a path under this
         # directory, is not moved from under it (never a hard link:
         # operator, 2026-11-27): its text index, its origin directory

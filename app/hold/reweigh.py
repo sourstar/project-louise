@@ -1097,6 +1097,10 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
                            f"not of the family (its Codex does not read, or names it otherwise)")
     others_to: dict[str, str] = {}
     for o, targets in others.items():
+        # re-keyed, with a new id of its own: a change of its own left half
+        # done there is the same unknown state
+        for busy in rf.other_change_under_way(root, o):
+            refuse(f"{o}, which annotates {', '.join(targets)}: {busy}")
         c = held[o]
         for t in targets:
             m = next(x for x in members if x.name == t)
@@ -1119,10 +1123,8 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
                     rf._recodex_refusal(root, m.name, m.new.collection_id)):
             if why:
                 refuse(why.removesuffix("; nothing was written"))
-        mk = rf.read_marker(root, m.name)
-        if mk is not None and not mk.get("done"):
-            refuse(f"{m.name}: a refit is under way (state/{rf.MARKER}): finish it first")
-        for busy in rf.other_change_under_way(root, m.name):     # a pinned run, a rename: left half done
+        # a refit of the layers, a pinned run, a rename, its target's refit: left half done
+        for busy in rf.other_change_under_way(root, m.name, but="refit-weights"):
             refuse(f"{m.name}: {busy}")
         for why in calibration_refusal(shard, m, proof.was, proof.now, me):
             refuse(why)

@@ -2881,7 +2881,13 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
     release = bool(kept.get("release_pause"))
-    if name != a.name:
+    # A RENAME OF THIS SWAP CUT SHORT AFTER THE FOLDER MOVED: the collection
+    # is found by its folder, so it answers to the name already — with the
+    # manifest's paths, the pause and the collection file still to move
+    # (`rename.cut_short_from`). Until 2026-12-20 the swap renamed nothing
+    # then and said done over documents pointing at a folder that was gone
+    interim = name if name != a.name else rename_mod.cut_short_from(root, a.name)
+    if interim:
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
         except lock_mod.Held as e:
@@ -2889,11 +2895,11 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         try:
             # the rename carries the pause under its own `by`: whether it is
             # case F's own is read BEFORE, and kept for a resumed swap
-            release = release or _paused_until_swap(name)
+            release = release or _paused_until_swap(interim)
             if release:
                 kept = {**kept, "release_pause": True}
                 run.record("swap", {**kept, "done": False})
-            rename_mod.rename(root, name, a.name)
+            rename_mod.rename(root, interim, a.name)
         finally:
             lk.release()
     mode = None

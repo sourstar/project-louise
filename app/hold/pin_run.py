@@ -380,8 +380,7 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     # A refit's journal is passed over once it is done (`_known`), so one
     # still under way is asked here
     from . import refit
-    busy = [refit.boot_refusal(root / name / "state"), *refit.other_change_under_way(root, name, pin=False)]
-    busy = [b for b in busy if b]
+    busy = refit.other_change_under_way(root, name, but="pin-run")
     if busy:
         raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
