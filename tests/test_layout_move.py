@@ -1,0 +1,342 @@
+"""THE MOVER (tools/layout_move.py; docs/notes/architecture-layout.md §10):
+definitions moved from one module to another with what they use, every use
+re-pointed, and the whole thing re-runnable. Held here on a small package:
+the scope rules it applies are Python's, the moved package still answers
+what it answered, and a run after a merge replaces in place."""
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from tools import layout_move as lm
+
+WEB = '''\
+"""The page."""
+from __future__ import annotations
+
+import json
+import os
+from . import db, config as cfg
+
+app = object()
+
+#: how long a card is kept
+_TTL = 30
+_cache: dict = {}
+
+
+def _helper(x):
+    from . import db as local_db
+    return json.dumps(x) + str(_TTL) + local_db.NAME
+
+
+# what the card says
+def card(name, _TTL=1):
+    said = _helper(name)
+    return _cache.setdefault(name, said)
+
+
+def unrelated():
+    return os.getcwd() and cfg.X
+
+
+def page(name):
+    _TTL = 5                                    # a local of the same name
+    return card(name), _helper(name), _TTL
+
+
+def other_page():
+    return [card(n) for n in ("a",)], (lambda _helper: _helper)(1), [_cache for _cache in (1, 2)]
+
+
+app_card = card
+'''
+
+OTHER = '''\
+from . import web
+
+
+def both():
+    return web.card("b"), web.unrelated()
+'''
+
+DEEP = '''\
+def deep():
+    from .. import web
+    return web.card("d")
+'''
+
+TEST = '''\
+from pkg import web
+from pkg.web import card, unrelated
+import pkg.web as web_again
+
+
+def test_it(monkeypatch):
+    monkeypatch.setattr(web, "_helper", lambda x: "h")      # web._helper is what the card calls
+    monkeypatch.setattr("pkg.web._TTL", 1)
+    web._cache.clear()
+    assert web.card("x") == "h" and card and unrelated and web.unrelated() and web_again.card
+    assert getattr(web, "card") and "web.card(" in "a pattern: web.card("
+
+
+def local():
+    from pkg import web as w
+    return w.card("l")
+'''
+
+ONLY = '''\
+from pkg import web
+
+
+def target():
+    return web.card("o")
+'''
+
+ROW = {"name": "toy", "source": "pkg/web.py", "target": "pkg/target.py", "roots": ["card"],
+       "doc": "What a card says."}
+
+
+@pytest.fixture
+def tree(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    (tmp_path / "tests").mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "sub" / "__init__.py").write_text("")
+    (pkg / "db.py").write_text('NAME = "db"\n')
+    (pkg / "config.py").write_text("X = 1\n")
+    (pkg / "web.py").write_text(WEB)
+    (pkg / "other.py").write_text(OTHER)
+    (pkg / "sub" / "deep.py").write_text(DEEP)
+    (tmp_path / "tests" / "test_toy.py").write_text(TEST)
+    (tmp_path / "tests" / "test_only.py").write_text(ONLY)
+    return tmp_path
+
+
+def _run(tree, row=None, **more):
+    return lm.run(row or ROW, tree, also=("pkg", "tests"), **more)
+
+
+def _answers(tree) -> str:
+    code = ("from pkg import web, other; from pkg.sub import deep; "
+            "print(web.page('a'), web.other_page(), other.both()[0], deep.deep(), web.app_card('z'))")
+    got = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True)
+    assert got.returncode == 0, got.stderr
+    return got.stdout
+
+
+def test_the_moved_package_answers_what_it_answered(tree):
+    before = _answers(tree)
+    out = _run(tree)
+    assert out["moved"] == ["_TTL", "_cache", "_helper", "card"], "the root and what it uses, nothing else"
+    assert _answers(tree) == before
+    target = (tree / "pkg" / "target.py").read_text()
+    assert target.startswith('"""What a card says."""\nfrom __future__ import annotations\n\nimport json\n')
+    assert "import os" not in target and "config" not in target, "an import is carried only where the moved code names it"
+    assert "#: how long a card is kept\n_TTL = 30\n_cache: dict = {}\n" in target, "the comment above, and what stood together"
+    assert "# what the card says\ndef card(name, _TTL=1):" in target
+    web = (tree / "pkg" / "web.py").read_text()
+    assert "def card" not in web and "_TTL = 30" not in web and "from . import target\n" in web
+    assert "    _TTL = 5 " in web and "return target.card(name), target._helper(name), _TTL" in web, \
+        "a local of the same name is the function's"
+    assert "(lambda _helper: _helper)(1), [_cache for _cache in (1, 2)]" in web, "a parameter and a comprehension's own"
+    assert "app_card = target.card" in web
+
+
+def test_every_other_file_is_re_pointed(tree):
+    _run(tree)
+    other = (tree / "pkg" / "other.py").read_text()
+    assert other.startswith("from . import web\nfrom . import target\n") and "target.card(\"b\"), web.unrelated()" in other
+    deep = (tree / "pkg" / "sub" / "deep.py").read_text()
+    assert "    from .. import web\n    from .. import target\n    return target.card(\"d\")" in deep
+    t = (tree / "tests" / "test_toy.py").read_text()
+    assert "from pkg import web\nfrom pkg import target\n" in t
+    assert "from pkg.web import unrelated\nfrom pkg.target import card\n" in t
+    assert 'monkeypatch.setattr(target, "_helper", lambda x: "h")      # target._helper is what the card calls' in t
+    assert 'monkeypatch.setattr("pkg.target._TTL", 1)' in t and "target._cache.clear()" in t
+    assert 'target.card("x") == "h"' in t and "web.unrelated()" in t and "web_again.card" not in t
+    assert 'getattr(target, "card") and "target.card(" in "a pattern: target.card("' in t
+    assert "    from pkg import web as w\n    from pkg import target\n    return target.card(\"l\")" in t
+    only = (tree / "tests" / "test_only.py").read_text()
+    assert only.startswith("from pkg import target as target_mod\n") and "from pkg import web" not in only, \
+        "in the source's place where nothing else of it is used — and under another word where the file has that one"
+    assert "return target_mod.card(\"o\")" in only
+    for f in ("pkg/other.py", "pkg/sub/deep.py", "tests/test_toy.py", "tests/test_only.py"):
+        ast.parse((tree / f).read_text())
+
+
+def test_run_again_it_moves_nothing(tree):
+    _run(tree)
+    before = {p: p.read_text() for p in tree.rglob("*.py")}
+    out = _run(tree)
+    assert out["moved"] == [] and "nothing to move" in out["says"]
+    assert {p: p.read_text() for p in tree.rglob("*.py")} == before
+
+
+def test_after_a_merge_brought_one_back_it_replaces_it_where_it_lies(tree):
+    """`main` changed a moved function in the source: the merge puts it back
+    there. The run moves it again, in the place of the target's copy, and
+    says which it replaced."""
+    _run(tree)
+    web = tree / "pkg" / "web.py"
+    web.write_text(web.read_text() + textwrap.dedent('''
+
+        def card(name, _TTL=1):
+            return "from main: " + _helper(name)
+
+
+        def card_too(name):
+            return card(name) + target._helper(name)
+        '''))
+    out = _run(tree, {**ROW, "roots": ["card", "card_too"]})
+    assert out["replaced"] == ["card"] and out["moved"] == ["card", "card_too"]
+    target = (tree / "pkg" / "target.py").read_text()
+    assert target.count("def card(") == 1 and 'return "from main: " + _helper(name)' in target
+    assert "return card(name) + _helper(name)" in target and "import target" not in target, \
+        "inside the target a moved name is its own again"
+    assert target.index("def _helper") < target.index("def card(") < target.index("def card_too"), \
+        "replaced where it lay, the new one after"
+    assert "def card" not in web.read_text()
+    assert "from main: " in _answers(tree)
+
+
+def test_what_named_a_moved_name_through_the_source_since_is_re_pointed_by_a_run_again(tree):
+    """After the move `main` adds a test that says `web.card`, and a function
+    to the source that calls `card`: merged, both name what the source no
+    longer has. A run again moves nothing and re-points them."""
+    _run(tree)
+    (tree / "tests" / "test_since.py").write_text("from pkg import web\n\n\ndef test_since():\n    assert web.card('s')\n")
+    web = tree / "pkg" / "web.py"
+    web.write_text(web.read_text() + "\n\ndef since(name):\n    return card(name)\n")
+    out = _run(tree)
+    assert out["moved"] == [] and "re-pointed" in out["says"] and out["rewritten"] == ["tests/test_since.py"]
+    assert "from pkg import target\n\n\ndef test_since():\n    assert target.card('s')" in \
+        (tree / "tests" / "test_since.py").read_text()
+    text = web.read_text()
+    assert "def since(name):\n    return target.card(name)" in text and text.count("from . import target\n") == 1
+    assert "nothing to move —" in _run(tree)["says"]
+
+
+def test_a_dry_run_writes_nothing(tree):
+    before = {p: p.read_text() for p in tree.rglob("*.py")}
+    out = _run(tree, dry_run=True)
+    assert out["moved"] and len(out["rewritten"]) == 4
+    assert {p: p.read_text() for p in tree.rglob("*.py")} == before and not (tree / "pkg" / "target.py").exists()
+
+
+def test_into_another_package_the_relative_imports_are_written_for_it(tree):
+    before = _answers(tree)
+    _run(tree, {**ROW, "target": "pkg/sub/target.py"})
+    target = (tree / "pkg" / "sub" / "target.py").read_text()
+    assert "    from pkg import db as local_db\n" in target, "a function's own relative import"
+    assert "from pkg.sub import target\n" in (tree / "pkg" / "web.py").read_text()
+    assert _answers(tree) == before
+
+
+@pytest.mark.parametrize("change, says", [
+    (lambda w: w, "the closure reaches what must stay in pkg/web.py: _cache <- card"),
+    (lambda w: w + "\n\ndef reset():\n    global _cache\n    _cache = {}\n",
+     "reset .* rebinds _cache with `global`, and stays: add it to the roots"),
+    (lambda w: w.replace("said = _helper(name)", "said = _helper(name) + __name__"),
+     "card .* names __name__, which means another thing in pkg/target.py"),
+])
+def test_a_move_that_may_not_be_made_is_refused_and_nothing_is_written(tree, change, says):
+    web = tree / "pkg" / "web.py"
+    web.write_text(change(web.read_text()))
+    before = {p: p.read_text() for p in tree.rglob("*.py")}
+    row = {**ROW, "stay": ["_cache"]} if "closure" in says else ROW
+    with pytest.raises(lm.Refused, match=says):
+        _run(tree, row)
+    assert {p: p.read_text() for p in tree.rglob("*.py")} == before
+
+
+def test_what_does_not_hold_together_is_not_written(tree, monkeypatch):
+    """The run's own check: a module that would name what nothing binds in it."""
+    monkeypatch.setattr(lm, "write_source", lambda p, names=None: p.source.text.replace("import os\n", ""))
+    before = {p: p.read_text() for p in tree.rglob("*.py")}
+    with pytest.raises(lm.Refused, match=r"pkg/web.py: names os \(line \d+\), bound nowhere in it"):
+        _run(tree)
+    assert {p: p.read_text() for p in tree.rglob("*.py")} == before
+
+
+SCOPES = '''\
+import m
+G = 1
+H = 2
+
+
+def f(a, G=G, *rest, **more):          # the default is the module's, the parameter the function's
+    for H in a: pass
+    with m.x() as K: pass
+    try: pass
+    except Exception as E: pass
+    return G, H, K, E, rest, more
+
+
+def g():
+    global G
+    G = 3
+    def inner():
+        return G, H                     # the module's: g gave G back with `global`
+    return inner
+
+
+def h():
+    H = 0
+    def inner():
+        nonlocal H
+        H = 1
+        return [G for G in (1,)], (W := H), {K: H for K in ()}
+    return inner, W if False else None
+
+
+class C:
+    G = 5
+    def meth(self):
+        return G                        # a class body binds for itself alone
+    def other(self, H): return H
+
+
+def k(x):
+    match x:
+        case {"a": G, **H}: return G, H
+        case [G, *H]: return G, H
+    import m as G
+    return G
+'''
+
+
+def test_a_name_is_the_module_s_as_python_says():
+    tree = ast.parse(SCOPES)
+    got = sorted({(n.id, n.lineno) for n in lm.names_of_module(tree.body).module if n.id in ("G", "H", "K", "E", "W")})
+    src = SCOPES.split("\n")
+
+    def line(text: str) -> int:
+        return next(i for i, s in enumerate(src, 1) if text in s)
+    assert got == sorted([
+        ("G", 2), ("H", 3),                                            # their own definitions
+        ("G", line("def f(a, G=G")),                                    # the default
+        ("G", line("    G = 3")),                                       # rebound by `global`
+        ("G", line("return G, H                     # the module's")),
+        ("H", line("return G, H                     # the module's")),
+        ("W", line("return inner, W if False")),                        # bound in inner, read in h: the module's
+        ("G", line("return G                        # a class body")),
+    ])
+
+
+def test_the_moves_of_the_layout_read_and_name_what_is_there():
+    """tools/layout_moves.toml: every row names a source that exists and a
+    root the source or the target defines — a root that is nowhere is a
+    move that silently does nothing."""
+    rows = lm.rows()
+    assert rows, "no move is declared"
+    for name, r in rows.items():
+        src = lm.Module(lm.ROOT / r["source"])
+        target = lm.ROOT / r["target"]
+        there = set(src.defined()) | (set(lm.Module(target).defined()) if target.exists() else set())
+        assert not [x for x in r["roots"] if x not in there], name
