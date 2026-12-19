@@ -20,6 +20,35 @@ measured (published figures disagree).
 
 ### 2026-12-18
 
+- **FACETS, THE GRAPH WALK AND A VECTOR STORE BY ITS ID ASK BEFORE A COLLECTION'S DATA IS GIVEN
+  (architecture, `reader-routes-ask-the-terms`; found filling in the layout's fifth door, what a reader
+  is given).** Invariant 9 gates a collection's data "before it is USED — however it arrived". The search,
+  the reader, the catalogue and a plate asked; probed route by route as a guest, four siblings did not:
+  - `GET /api/ask/facets/{collection}` (and `ask facets`) gave the fields, their values and counts of a
+    collection whose terms nobody had acknowledged;
+  - `POST /api/ask/traverse` (and MCP's `louise_traverse`, the answer's tool) walked its edges;
+  - a plate asked the terms only of a collection the LOADER held (`by_name`): a copy on disk whose file
+    it refuses (no encoder, vectors not reachable — a peer copy's usual first state) was served unasked;
+  - `GET /v1/vector_stores/{id}`, `…/files` and `…/files/{file_id}` answered the store, its records' ids
+    and sizes for a store the module's own listing left out and its own search refused with 403 —
+    terms not acknowledged, quarantine, refused at start or no manifest yet (07 §7.4: a store is a
+    collection "a search may use").
+  Now the three routes that read the collections on disk ask `licensing.state_on_disk`: the Codex's
+  class and pinned terms and the acknowledgement the copy's own state records, judged by `state_for`
+  itself (one resolution, never a copy), MISSING where it cannot be read. Facets and a named walk are
+  refused with the plate's own sentence; an unnamed walk does not walk the collection, and its
+  `collections` (what was searched) does not name it. A curated store answers by its id only where
+  `query_service.withheld_reason` is silent, with the reason its search gives. NOT EXPOSED ON THE NODE
+  as far as architecture can tell: every collection held there is acknowledged, and it would take a
+  terms text that changed under an acknowledgement, or a taken copy not yet acknowledged, to show.
+  NOT DECIDED HERE, and counted in the layout's table: whether a copy in quarantine or refused at start
+  — which no search enters — may still be read at `/read`, listed by `/api/books`, faceted, walked or
+  give its plates (03 §3.6: "using it waits for the tests"). Tests: tests/test_reader_terms.py (10: the
+  judgement on disk is the loaded collection's own, a yellow copy by its own record and by no other
+  terms', unreadable is MISSING; facets by route and by command; the walk named, unnamed and asked to
+  resolve in it; a plate of a copy the loader refuses; a store by id for terms and for quarantine, with
+  the listing and the search), seven failing on the tree before.
+
 - **A READING MODEL'S ANSWER IS ITS USE (`reading-use-counted`, on `translate-pooled-client`).** A
   `[translate] reading` model (operator, 2026-10-12: a model per source language) answered and nobody
   counted it: `translate._touch` writes TRANSLATE_MODEL's row alone, so the keeper read a model

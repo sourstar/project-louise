@@ -556,6 +556,37 @@ def _copy_tree(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def _identities(root, from_name: str, to_name: str) -> tuple[str | None, str | None]:
+    """Both collections' text-index identities from their held files, the
+    target's run read as the source's (it seeds from the source's latest, as
+    `louise._index_identities` reads it); (None, None) where either cannot be
+    computed."""
+    import dataclasses
+    from app import collections as collections_mod, text_index
+    from app.hold import deposit
+    try:
+        a = collections_mod._load_one(deposit.held_file(root, from_name))
+        b = dataclasses.replace(collections_mod._load_one(deposit.held_file(root, to_name)),
+                                snapshot=a.snapshot)
+        return text_index.identity(a), text_index.identity(b)
+    except Exception:   # noqa: BLE001 — unknown: she holds a copy of her own
+        return None, None
+
+
+def _reader_join(root, from_name: str, to_name: str) -> tuple[bool, str | None]:
+    """(is the source a READER of a sister's text index, the identity the
+    target joins it with or None). THE SUCCESSOR OF A READER READS WHAT IT
+    READ (gutenberg-nemo, 2026-12-17: remade through gutenberg-nemo.next, the
+    carry took its own `index/` — a catalogue and facets, no language group —
+    and not its placement; for two days its text leg read an empty index while
+    79,866 marks said "indexed"; operator, 2026-12-19: "Do it")."""
+    from app import text_index
+    if text_index.placement(Path(root), from_name) is None:
+        return False, None
+    a, b = _identities(root, from_name, to_name)
+    return True, (a if a is not None and a == b else None)
+
+
 def _sister_index(src: Path, dst: Path, *, groups: bool = True) -> str:
     """Her sister's index directory for a sister (case J, same layers): the
     rest of it (the catalogue, keyed on the manifest copied with it; the
@@ -1205,6 +1236,8 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         return {**plan, "begun": True}
 
     done: dict[str, Any] = {}
+    reader, joins = (False, None) if sister or relayered or rechunked else \
+        _reader_join(root, from_name, to_name)
     # A1h: no vector crosses spaces; the target's table is its own, of its width
     # (A1k: the re-key writes the target's, row by row; its text index is cut again)
     for k in (() if relayered or rechunked else ("index",) if unembedded or sister else ("lance", "index")):
@@ -1216,6 +1249,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             # her (`text_index.share`); True, their identities
             # differ and she holds a copy of her own
             done[k] = _sister_index(sp[k], tp[k], groups=index_groups)
+            continue
+        if k == "index" and reader:
+            # the source reads a sister's index: its own directory holds no
+            # language group. The target reads the same one where the
+            # identities agree (`text_index.share`, after the manifest),
+            # else it holds a copy of the groups, from wherever they lie
+            done[k] = _sister_index(sp[k], tp[k], groups=joins is None)
             continue
         done[k] = _transfer(sp[k], tp[k], copy=copy)
     if "index" in done and [f.to_dict() for f in src.facets] != [f.to_dict() for f in to.facets]:
@@ -1280,6 +1320,12 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"carry: {tp['manifest']} holds {_documents(tp['manifest'])} document(s) and "
             f"{from_name}'s manifest {src_docs}: the copy is not the source's. Nothing is "
             f"marked done; pause both collections and run the carry again")
+    # placed once the manifest is hers: `share` reconciles her marks
+    if joins is not None:
+        from app import text_index
+        joined = text_index.share(Path(root), from_name, to_name, joins, log=log)
+        done["index"] = f"{done.get('index')}; reads {joined}, as {from_name} did"
+        log(f"[carry] {to_name} reads {joined}, as {from_name} did")
     # the copied paths read the source's corpus through the TARGET's own link
     # (share_origin: Normattiva on parser 10, 2026-11-15)
     # ONE WALK (München, 2026-12-16, wikipedia-nemo: a second 50-min read of an
