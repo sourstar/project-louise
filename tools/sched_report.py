@@ -130,6 +130,13 @@ def queries(names) -> bool:
              (1_000_000, 1_999_999)),
             ("local-archive seed window", genesis._CANDIDATES_PAGE_SQL,
              (0, genesis._SEED_WINDOW)),
+            # by primary key, AT THE SIZE THE WORKER SENDS (pitfall 20: a list
+            # of 500 is not planned like one of 2). Uids no manifest holds
+            # cost a lookup each, as real ones do — and the whole range of
+            # documents waiting for embedding if the scope's index is chosen
+            (f"local-archive residuals ({worker._RESIDUAL_PART} uids)",
+             worker._RESIDUAL_SQL.format(marks=",".join("?" * worker._RESIDUAL_PART)),
+             (*(f"no-such-uid-{i}" for i in range(worker._RESIDUAL_PART)), config.MAX_RETRIES)),
         ]
         # the encoder's backfill with the archive's range held back — the
         # worker's own predicate, ONE window from the cursor's cold start

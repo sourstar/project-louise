@@ -1001,3 +1001,88 @@ def test_a_window_over_an_embedded_layer_reads_its_candidates_not_its_rows(tmp_p
     con.set_progress_handler(None, 0)
     assert got == []
     assert len(steps) * 100 < 2_000, f"{len(steps) * 100} steps for a window of 20,000 embedded rows"
+
+
+# --- pitfall 20's siblings: a list of keys keeps its key ----------------------
+
+def _instructions(con, sql, params) -> int:
+    """What SQLite RAN for the statement, counted by its own progress handler
+    (every 4 instructions of the statement's program): the same on any
+    machine, busy or not, where a timing is neither. A statement that writes
+    is rolled back."""
+    n = [0]
+
+    def tick() -> int:
+        n[0] += 1
+        return 0
+    con.execute("SAVEPOINT counted")
+    con.set_progress_handler(tick, 4)
+    try:
+        con.execute(sql, params).fetchall()
+    finally:
+        con.set_progress_handler(None, 0)
+        con.execute("ROLLBACK TO counted")
+        con.execute("RELEASE counted")
+    return n[0] * 4
+
+
+def _more_waiting(con, n: int) -> list[str]:
+    """`n` more documents through rdf and fts and waiting for embedding — what
+    a collection embedded on demand, or behind its archive, is made of."""
+    start = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    uids = [f"waiting:{start + i}" for i in range(n)]
+    con.executemany("INSERT INTO documents(uid,source,native_id,path,in_scope,rdf_done,fts_done,embed_done) "
+                    "VALUES(?,'w',?,?,1,1,1,0)", [(u, u, u) for u in uids])
+    con.commit()
+    return uids
+
+
+def test_the_residuals_are_read_by_their_key_whatever_waits_for_embedding(tmp_path):
+    """`_RESIDUAL_SQL` said "by primary key … never a walk" and was planned,
+    from about 50 uids up, on idx_documents_scope's four equalities: every
+    document waiting for embedding read to find the residuals among them
+    (pitfall 20, fixed for the fts lookup on 2026-11-03; this sibling found
+    2026-12-19). Checked AT THE SIZE THE WORKER SENDS, and by what the
+    statement costs as more documents wait — the plan alone read as indexed."""
+    c, con = _discovered(tmp_path)
+    uids = _more_waiting(con, 2_000)[:worker._RESIDUAL_PART]
+    for n in (2, 50, worker._RESIDUAL_PART):
+        plan = _plan(con, worker._RESIDUAL_SQL.format(marks=",".join("?" * n)), (*uids[:n], config.MAX_RETRIES))
+        assert "USING INDEX sqlite_autoindex_documents_1 (uid=?)" in plan and "idx_documents_scope" not in plan, \
+            f"{n} uids: {plan}"
+    sql = worker._RESIDUAL_SQL.format(marks=",".join("?" * len(uids)))
+    params = (*uids, config.MAX_RETRIES)
+    assert len(con.execute(sql, params).fetchall()) == len(uids) == worker._RESIDUAL_PART
+    few = _instructions(con, sql, params)
+    _more_waiting(con, 6_000)                       # four times as many wait
+    many = _instructions(con, sql, params)
+    assert many <= few * 1.1 + 200, (f"the residuals' lookup follows what waits for embedding: {few} instructions "
+                                     f"beside 2,000 waiting documents, {many} beside 8,000")
+    # and it still leaves out what it always left out
+    con.execute("UPDATE documents SET error='boom' WHERE uid=?", (uids[0],))
+    con.execute("UPDATE documents SET embed_done=1 WHERE uid=?", (uids[1],))
+    con.execute("UPDATE documents SET in_scope=0 WHERE uid=?", (uids[2],))
+    con.execute("UPDATE documents SET retries=? WHERE uid=?", (config.MAX_RETRIES, uids[3]))
+    assert {r["uid"] for r in con.execute(sql, params)} == set(uids[4:])
+
+
+def test_dev_reindex_reads_its_list_by_key_whatever_the_corpus(tmp_path):
+    """The same shape in a command: `uid IN (900 uids) AND in_scope=1 AND
+    rdf_done=1` was planned on the scope index's first two columns — every
+    document in scope and extracted read for each part of the list, the
+    second statement under the manifest's write lock."""
+    from app import louise
+    c, con = _discovered(tmp_path)
+    uids = _more_waiting(con, 2_000)[:louise._REINDEX_PART]
+    marks = ",".join("?" * len(uids))
+    statements = ((louise._REINDEX_ELIGIBLE.format(marks=marks), tuple(uids)),
+                  (louise._REINDEX_QUEUE.format(marks=marks), (0, *uids)))
+    for sql, params in statements:
+        plan = _plan(con, sql, params)
+        assert "USING INDEX sqlite_autoindex_documents_1 (uid=?)" in plan and "idx_documents_scope" not in plan, plan
+    assert con.execute(*statements[0]).fetchone()[0] == len(uids)
+    few = [_instructions(con, sql, params) for sql, params in statements]
+    _more_waiting(con, 6_000)
+    many = [_instructions(con, sql, params) for sql, params in statements]
+    for a, b in zip(few, many):
+        assert b <= a * 1.1 + 200, f"dev reindex follows the corpus: {few} then {many}"
