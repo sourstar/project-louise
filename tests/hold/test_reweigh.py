@@ -620,7 +620,7 @@ def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_si
 
 @pytest.mark.own_files("state/something.json")
 @pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file", "pin-half-done",
-                                  "rename-half-done"])
+                                  "rename-half-done", "refit-half-done", "target-refit-half-done"])
 def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
     from app.hold import envelope as env, update_state
     root, old = nemo["root"], nemo["old"]
@@ -646,6 +646,13 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
         (root / NAME / "state" / rename.MARKER).write_text(json.dumps({"from": "before", "to": NAME}),
                                                            encoding="utf-8")
         why = "a rename is under way"
+    elif kind == "refit-half-done":
+        (root / NAME / "state" / rf.MARKER).write_text(json.dumps({"to": "sha256:" + "ab" * 32, "steps": {}}),
+                                                       encoding="utf-8")
+        why = "a refit is under way"
+    elif kind == "target-refit-half-done":     # another collection's refit: nobody's to resume from here
+        (root / NAME / "state" / rf.TARGET_MARKER).write_text("{}", encoding="utf-8")
+        why = "the refit of the collection it annotates is under way"
     else:
         (root / NAME / "state" / "something.json").write_text(json.dumps({"w": nemo["was"]}), encoding="utf-8")
         why = "does not know what to do with it"

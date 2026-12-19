@@ -287,22 +287,22 @@ def under_way(root: Path, name: str, *, but: str | None = None) -> list[str]:
     other's unknown state, and their journals are `past` rows a sweep passes
     over, so nothing else would say so.
 
-      a refit, a weights refit, its target's   `refit.boot_refusal`
+      a refit, a weights refit, its target's   `refit.changes_under_way`
       the pinned run                           `pin_run.under_way`
       a rename                                 its plan, `state/rename.json`
 
-    `but`: the verb asking — "refit" (either kind), "pin-run", "rename" —
-    whose own journal is its to resume. An update under way is each verb's
-    own rule (`state/update.json`: retired where it had done nothing,
-    refused otherwise)."""
+    `but`: the verb asking — "refit" (of the layers), "refit-weights",
+    "pin-run", "rename" — whose own journal is its to resume. Its own and no
+    other: the two refits keep two journals (a refit of the layers ran over
+    a weights refit left half done until this was asked), and the marker a
+    refit leaves in the collections that ANNOTATE the one it changes is that
+    other collection's refit — nobody's to resume from here. An update under
+    way is each verb's own rule (`state/update.json`: retired where it had
+    done nothing, refused otherwise)."""
     from . import pin_run, refit, rename
     root = Path(root)
     marker = cf.at(root / name, f"state/{rename.MARKER}")
-    out: list[str] = []
-    if but != "refit":
-        why = refit.boot_refusal(marker.parent)
-        if why:
-            out.append(why)
+    out: list[str] = [why for kind, why in refit.changes_under_way(marker.parent).items() if kind != but]
     if but != "pin-run":
         try:
             pin = pin_run.under_way(root, name)

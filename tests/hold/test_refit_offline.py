@@ -484,6 +484,17 @@ def test_another_change_left_half_done_refuses_in_the_plan_and_one_finished_does
     (state / rename.MARKER).write_text(json.dumps({"from": "gb-before", "to": NAME}))
     _refused_untouched(root, capsys, "a rename is under way")
     (state / rename.MARKER).unlink()
+    # THE OTHER REFIT'S JOURNAL IS NOT THIS ONE'S (`refit.changes_under_way`):
+    # until 2026-12-19 `under_way(but="refit")` passed over all three refit
+    # journals, and this refit ran — rc 0, a new id — over a weights refit
+    # left half done and over the refit of the collection this one annotates
+    family, target = state / refit_mod.FAMILY_MARKER, state / refit_mod.TARGET_MARKER
+    family.write_text(json.dumps({"now": "sha256:" + "ab" * 32}))
+    _refused_untouched(root, capsys, "a weights refit is under way", "refit-weights` again")
+    family.unlink()
+    target.write_text("{}")
+    _refused_untouched(root, capsys, "the refit of the collection it annotates is under way")
+    target.unlink()
     assert _refit(root, *FIT) == 0
     _, new = col.resolve(root, NAME)
     assert new.collection_id != old.collection_id

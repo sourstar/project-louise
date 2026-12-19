@@ -1106,7 +1106,8 @@ def plan(root, was_path, now_path, *, key=None, label: str | None = None, dry: b
         if mk is not None and not mk.get("done"):
             refuse(f"{m.name}: a refit is under way (state/{rf.MARKER}): finish it first")
         from . import change
-        for busy in change.under_way(root, m.name, but="refit"):     # a pinned run, a rename
+        for busy in change.under_way(root, m.name, but="refit-weights"):  # a pinned run, a rename, its
+            #                                                              target's refit
             refuse(f"{m.name}: {busy}")
         for why in calibration_refusal(shard, m, proof.was, proof.now, me):
             refuse(why)

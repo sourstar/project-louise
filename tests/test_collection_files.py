@@ -179,8 +179,9 @@ _BY_HAND = re.compile(r'''/\s*["'](?:state|shard|index|lance|origin)["']|["'](?:
 _THROUGH_THE_TABLE = re.compile(r'''\b(?:cf|collection_files)\.at\([^()]*(?:\([^()]*\)[^()]*)*\)''')
 #: 2026-12-18: 311 places in 88 modules (architecture-layout.md §3 counted 258
 #: with a looser pattern, and the same 89 modules); 310 since the refit's list
-#: of what is set aside is the table's (stage 4)
-PLACES_BY_HAND, MODULES_BY_HAND = 310, 88
+#: of what is set aside is the table's (stage 4); 307 since the rename is one
+#: step (app/hold/step.py) and names its plan and its manifest by the table
+PLACES_BY_HAND, MODULES_BY_HAND = 307, 88
 
 
 def test_the_places_that_join_a_collection_s_folder_by_hand_only_go_down():

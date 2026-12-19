@@ -1416,12 +1416,63 @@ design covers it").
   a 2026-10 source, in gutenberg-book-editions) — a row of
   `collection_files.toml` to check against a change of the SOURCE's id.
 
-**Next in this stage.** The step: plan, refusals, locks, set-aside,
-rewrite by the table, re-key what refers to it (`collection_refs`),
-checks, release, with one journal. Then rename, re-create's swap and a
-step-sister's replacement onto it, each run on the same fixture against
-the same post-conditions: every check passes, `left` is empty, no file
-is unclaimed, nothing outside names what the collection no longer is.
+**6. The step** (`app/hold/step.py`), begun: the frame, and the rename
+on it.
+
+- *What it was.* Each verb refuses, writes down what it is about to do,
+  does it, and asks whether the collection is whole — in an order of its
+  own. Read against each other, each order had a hole another had
+  closed: three verbs refuse a change of another kind left half done and
+  a rename never asked; each asks its own list at the end.
+- *The frame.* A verb hands `step.run` a PLAN — the collections it starts
+  and ends with, its own refusals, its journal, its acts, what each
+  collection was (`Was`: the id and the space it leaves) — and `run` does
+  the one order: the refusals, read only (another change left half done
+  on any collection of the plan, then the verb's own); what was already
+  broken (`change.known`); the journal opened; the acts, one the journal
+  marks done not done again; the post-conditions of 2, 3 and 5, the same
+  for every verb; the journal closed, by `run`. A post-condition that
+  does not hold ends the verb in words with nothing undone and THE
+  JOURNAL KEPT, so every other verb refuses and a rerun comes straight
+  back to the checks. A journal keeps the verb's own format behind four
+  calls (`open`, `done`, `mark`, `close`): no file of 09 changes. The
+  standard is a saga (Garcia-Molina & Salem, 1987; Temporal, AWS Step
+  Functions): not adopted, an engine is a service of its own and these
+  verbs undo nothing.
+- *Three journals, not one.* `change.under_way` read a refit's files as
+  one kind, so `but="refit"` let a weights refit resume over a layers
+  refit and the reverse. `refit.changes_under_way` names each: the layers
+  (`refit.json`), the weights (`refit-family.json`), and the marker in a
+  collection whose TARGET is being refit (`refit-target.json`), which is
+  no verb's own to resume.
+- *The rename on it.* It kept its plan file and its moves; three things
+  change. It refuses a refit or a pinned run left half done. Its plan is
+  removed by the frame AFTER the renamed collection is whole — before, it
+  was removed first, and a rename that ended in words left nothing to say
+  it was not finished. A rerun does not walk the manifest's paths again
+  where the plan says the walk ended (44 min on wikipedia, 2026-12-16).
+- *Measured on main's side* (729a655, throw-away tests; fixes on their
+  own branch from main):
+
+  | between a refit stopped half way and its rerun | what happens |
+  |---|---|
+  | the annotations collection is renamed | the rename runs; the rerun ends rc 2, `No such file … gb-editions/shard/codex.json`; the renamed collection is refused at every boot |
+  | the annotations collection is forgotten, corpus too | the forget runs; the rerun ends rc 2 the same way and leaves a folder holding one `state/lock`; the target's journal never ends |
+  | a layers refit, with a weights refit left half done | runs, rc 0, the id changes |
+  | a layers refit, with its target's refit under way | runs, rc 0, the id changes |
+
+- *Counts.* tests/hold/test_step.py: 15 tests (the frame on a toy plan,
+  the rename's three changes). The verbs' own files, 18 of them: 864
+  passed. Hand joins 307 in 88 modules (310): the rename names its plan
+  and its manifest by the table. The layout holds, 144 and 15 as before.
+
+**Next in this stage.** The other verbs onto the frame, one at a time:
+the forget (its question narrower — a forget is the way out of a change
+that involves that collection alone, and refuses only where it would
+strand ANOTHER one), re-creation's swap, a step-sister's replacement,
+then the three that change an id in place, each keeping its journal
+behind the four calls. Then every kind of plan on the same fixture
+against the same post-conditions.
 
 ## Appendix. The table
 

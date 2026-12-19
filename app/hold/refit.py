@@ -1597,37 +1597,55 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
 
 # ---- the run ----------------------------------------------------------------------------
 
-def boot_refusal(state_dir: Path) -> str | None:
-    """Why the collection whose `state/` is `state_dir` may not be run now, or
-    None: a refit begun and not finished — its own (`refit.json`, not done)
-    or, for an annotations collection, its target's (`refit-target.json`).
-    The worker started on it would cut, index and embed at the OLD layers
-    what the refit reset, and the rerun skips the reset (the second
-    independent read of 5a93b7c7, 2). Invariant 1's per-collection refusal:
-    that collection is not served, the others run (`spaces._validate_one`),
-    and `hold collection show` names it."""
+def changes_under_way(state_dir: Path) -> dict[str, str]:
+    """The refits begun and not finished on the collection whose `state/` is
+    `state_dir`, each in words, by whose journal it is — read only:
+
+      "refit"          its own refit of the layers (`refit.json`, not done)
+      "target"         the refit of the collection it annotates
+                       (`refit-target.json`): ANOTHER collection's, which
+                       only a rerun on that collection ends
+      "refit-weights"  a weights refit of its family (`refit-family.json`)
+
+    Three journals, and a verb resumes only its own: `change.under_way`
+    asks this of every other."""
     d = Path(state_dir)
+    out: dict[str, str] = {}
     try:
         m = json.loads((d / MARKER).read_text(encoding="utf-8")) if (d / MARKER).is_file() else None
     except (OSError, ValueError):
         m = {"steps": {}, "to": "?"}
     if m is not None and not m.get("done"):
         done = [s for s in STEPS if (m.get("steps") or {}).get(s, {}).get("done")]
-        return (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
-                f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to finish it, "
-                f"with the node down, before this collection is served")
+        out["refit"] = (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
+                        f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to "
+                        f"finish it, with the node down, before this collection is served")
     if (d / TARGET_MARKER).is_file():
-        return (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run `louise hold "
-                f"collection refit` on that collection again to finish it, before this one is served")
+        out["target"] = (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run "
+                         f"`louise hold collection refit` on that collection again to finish it, before this "
+                         f"one is served")
     try:
         f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
     except (OSError, ValueError):
         f = {"now": "?"}
     if f is not None and not f.get("done"):
-        return (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights {str(f.get('now'))[:23]}…): "
-                f"run `louise hold collection refit-weights` again to finish it, with the node down, before this "
-                f"collection is served")
-    return None
+        out["refit-weights"] = (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights "
+                                f"{str(f.get('now'))[:23]}…): run `louise hold collection refit-weights` again "
+                                f"to finish it, with the node down, before this collection is served")
+    return out
+
+
+def boot_refusal(state_dir: Path) -> str | None:
+    """Why the collection whose `state/` is `state_dir` may not be run now, or
+    None: a refit begun and not finished — its own (`refit.json`, not done),
+    for an annotations collection its target's (`refit-target.json`), or a
+    weights refit of its family (`changes_under_way`, the first).
+    The worker started on it would cut, index and embed at the OLD layers
+    what the refit reset, and the rerun skips the reset (the second
+    independent read of 5a93b7c7, 2). Invariant 1's per-collection refusal:
+    that collection is not served, the others run (`spaces._validate_one`),
+    and `hold collection show` names it."""
+    return next(iter(changes_under_way(state_dir).values()), None)
 
 
 def read_marker(root, name: str) -> dict | None:
