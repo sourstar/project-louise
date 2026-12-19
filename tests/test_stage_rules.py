@@ -223,7 +223,6 @@ def test_the_units_not_noted_only_go_down():
 
 WAITS: dict[str, tuple[int, str]] = {
     "acquire.block_origin:BlockOrigin.many_with.many.routed.settle:result": (1, "threads"),
-    "acquire.cellar:listing:result": (1, "threads"),
     "acquire.cellar:TreeUnits._prepare_bulk.run_listing:result": (1, "done"),
     "acquire.range_origin:RangeOrigin.many_with.many.routed.settle:result": (1, "threads"),
     "acquire.transport_https:_fetch_segmented:result": (1, "threads"),
@@ -242,8 +241,7 @@ WAITS: dict[str, tuple[int, str]] = {
     "hold.figure_embed:build.take:result": (1, "threads"),
     "hold.figure_embed:build:result": (1, "threads"),
     "hold.figures:reproduced:result": (1, "threads"),
-    "hold.model_pass:run_turn.land:result": (1, "threads"),
-    "hold.model_pass:run_turn:result": (3, "threads"),
+    "hold.model_pass:run_turn:result": (2, "threads"),
     "hold.seed:_copy_parts:result": (1, "threads"),
     "hold.sources:_metered_clone:wait": (1, "killed"),
     "hold.truncate:derive_vectors:result": (1, "threads"),
