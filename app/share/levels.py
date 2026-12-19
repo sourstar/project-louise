@@ -22,7 +22,7 @@ bundles it has accepted. Migration step 9e.
   the second on the chunk ids the first named.
 - Thresholds are advisory (keys are free, 08 §8.1): they say how many
   strangers said the same thing. What protects a peer is its own checks —
-  quarantine (app/copy_state.py) comes before any of this.
+  quarantine (app/hold/copy_state.py) comes before any of this.
 """
 from __future__ import annotations
 

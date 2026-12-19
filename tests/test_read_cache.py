@@ -1,4 +1,4 @@
-"""THE READ CACHE, one per process (app/backend.py `READ_CACHE`): every
+"""THE READ CACHE, one per process (app/engines/backend.py `READ_CACHE`): every
 reader's decoded units under ONE byte budget. Five readers kept five
 budgets, 704 MiB of possible cache a process; a parse child serves several
 collections, and eleven of them at ~1.05 GB RssAnon each put the worker over
@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from app import backend, config
-from app.backend import GroupCache
+from app.engines import backend
+from app.store import config
+from app.engines.backend import GroupCache
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -187,21 +188,22 @@ def test_the_beat_logs_this_process_s_read_cache(monkeypatch):
     """Published by the stats beat's `_log_shares`, never by the reading
     thread (CLAUDE.md: telemetry is published by someone other than the
     thread doing the work)."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker_publish
     c = GroupCache(256 << 20)
     monkeypatch.setattr(backend, "READ_CACHE", c)
     lines = []
     monkeypatch.setattr(db, "log_event", lambda con, level, stage, msg, *a, **k: lines.append((stage, msg)))
-    monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-    worker._log_shares(None)
+    monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+    worker_publish._log_shares(None)
     assert not [m for _s, m in lines if m.startswith("read cache")], "nothing read, nothing to say"
 
     archive, frames = c.reader("wikipedia archive"), c.reader("records frames")
     archive.put(("shard", 0), "table", 49 << 20)
     archive.get(("shard", 0))
     frames.get(("part", 3))
-    monkeypatch.setattr(worker, "_last_shares_log", 0.0)
-    worker._log_shares(None)
+    monkeypatch.setattr(worker_publish, "_last_shares_log", 0.0)
+    worker_publish._log_shares(None)
     got = [(s, m) for s, m in lines if m.startswith("read cache")]
     assert len(got) == 1 and got[0][0] == "sched"
     msg = got[0][1]

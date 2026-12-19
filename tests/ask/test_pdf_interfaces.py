@@ -1,7 +1,7 @@
 """The saved PDF through the other interfaces (operator, 2026-11-11: "Since we
 produce it internally, make it available through the other interfaces
 too"): `ask pdf` on the command line, `POST /api/ask/pdf`, and the MCP tool
-`louise_pdf` — the same document the Ask page saves (app/ask_pdf.py), from
+`louise_pdf` — the same document the Ask page saves (app/ask/ask_pdf.py), from
 Louise's own answer or from a client's own answer and the hits it used.
 `louise_pdf` is for a person's file: offered to MCP clients, never to
 Louise's chat model."""
@@ -13,7 +13,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, ask_pdf, config, louise
+from app.surfaces import api, louise
+from app.ask import ask_pdf
+from app.store import config
 from app.ask import chat, mcp
 from tests.ask.test_chat import SEARCH_RESULT, scripted
 

@@ -46,7 +46,7 @@ accents (§2.5):
 A cited article resolves to every version the table holds of it, as facts
 (the date asked chooses among them), never ranked.
 
-IT RUNS ON EVERY CHUNK during indexing (app/entities.py), whatever the
+IT RUNS ON EVERY CHUNK during indexing (app/engines/entities.py), whatever the
 collection, so it costs nothing where it cannot match: no `texte` row (a
 node without LEGI) returns at once; then every match holds a DIGIT RUN, and
 the patterns are tried only from a trigger word (art., loi, décret,

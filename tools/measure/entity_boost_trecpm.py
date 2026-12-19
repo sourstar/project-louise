@@ -177,7 +177,7 @@ def pmid_of(hit: dict) -> str:
 
 def run(data: list[dict], collection: str = "pubmed") -> list[dict]:
     import time
-    from app import query_service, retrieval
+    from app.ask import query_service, retrieval
     seen: dict = {}
     restriction: list = [None]
     orig_one, orig_reranked = retrieval._search_one_collection, retrieval._reranked

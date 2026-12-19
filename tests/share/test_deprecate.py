@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from app import embeddings
+from app.engines import embeddings
 from app.hold import envelope as env, export as exp
 from app.share import accept, attest, contribute, coverage as cov, deprecate, holdings, members as mem, \
     messages, peers, rendezvous
@@ -156,10 +156,10 @@ def test_a_leecher_never_starts_a_deprecated_fetch_and_falls_back_when_the_curre
 
 
 def test_a_fetch_in_flight_is_finished_past_half_and_dropped_before(ready, monkeypatch):
-    # the disk floor (app/disk_guard.py) is the host's business, not what is
+    # the disk floor (app/store/disk_guard.py) is the host's business, not what is
     # tested here: a runner with 19.6 GiB free deferred the finished bundle
     # (2026-10-23; test_accept.py's survivor, 2026-10-19)
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_GB", 0.0)
     monkeypatch.setattr(config, "VECTORS_MIN_FREE_FRACTION", 0.0)
     root, snapshot, codex, kw, sid, kept, dup = _pair(ready)
@@ -256,7 +256,8 @@ def test_two_equal_copies_of_a_partial_part_count_once(ready):
 
 
 def test_the_dev_command_lists_asks_and_deprecates(ready, monkeypatch, capsys):
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     root, snapshot, codex, kw, sid, kept, dup = _pair(ready)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda path=None: OURS)
@@ -431,7 +432,8 @@ def test_a_copy_of_another_producer_s_rows_is_deprecated_in_favour_of_the_origin
         {"expired": 1, "kept": 0}
     assert not contribute.bundle_dir(root, "gutenberg", codex, sid, mine).exists() and cov.row(kw["con"], theirs)
     # the command finds the same, and reports it apart
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     theirs2 = _foreign_copy(root, snapshot, codex, kw, other_sid, created_at=int(time.time()) - 7200)
     monkeypatch.setattr(node_keys, "load_signing_key", lambda path=None: OURS)

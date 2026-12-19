@@ -43,14 +43,14 @@ were more recently used than MADLAD. Chat ↔ MADLAD cold loads of 5.5–15.2 s 
 
 | Spec | Where | Test |
 |---|---|---|
-| 1 at rest: chat, MADLAD, TTS, rerankers; STT/VAD on the CPU | app/resident.py `TIER_OF` (MADLAD moves from the last tier to 1,1) | tests/test_resident.py order tests |
-| 2 corpus encoders unloaded, idle first, busy retried (4 × 2 s), gate/pass pins kept | app/question_card.py `free_card`, `on_question` (stand-aside hook) and `watch` (1 s, whether corpus work runs or not) | tests/test_question_card.py |
+| 1 at rest: chat, MADLAD, TTS, rerankers; STT/VAD on the CPU | app/engines/resident.py `TIER_OF` (MADLAD moves from the last tier to 1,1) | tests/test_resident.py order tests |
+| 2 corpus encoders unloaded, idle first, busy retried (4 × 2 s), gate/pass pins kept | app/ask/question_card.py `free_card`, `on_question` (stand-aside hook) and `watch` (1 s, whether corpus work runs or not) | tests/test_question_card.py |
 | 2 the cut batch is a deferral | the existing classification (embeddings `_endpoint_fault`): LocalAI's gRPC 500, a dropped connection | tests/test_endpoint_classification.py, worker path, documents untouched |
 | 3 MADLAD before the search | confirmed: language_plan translates the query before it (Quality); the chat model does it under Speed | tests/test_relay.py |
 | 3 short of space → TTS unloaded | `question_card.before_search`: only if the SEARCH'S SET — its query encoders, chat (it reads the query's language restriction) and, under Quality, MADLAD (it translates the query before the embedding) — cannot fit in the free space PLUS what the question does not use (amended twice after the measurements below) | tests/test_question_card.py |
 | 4 the answer's models loaded behind; query encoders unloaded only for their room | `question_card.after_search`: chat, MADLAD (not under Speed), TTS, rerankers that are missing; a query encoder goes only if they do not fit — the smallest that gives the room alone, else the largest first (amended below); no probe reading → they go | tests/test_question_card.py, tests/test_relay.py |
 | 5 nothing evicted mid-question | the keeper loads nothing while the claim is held (`resident.beat`); corpus stands aside and its encoders are off | tests/test_question_card.py |
-| 6 resume after 5 min with no activity | dispatch `QUESTION_LINGER_S` 15 → 300 s for the search, the answer, the results' translation, every sentence read (the 30 s and the last sentence's 0 retired); `POST /ask/active` from voice.js on the microphone and on each clip played (one a minute at most); *2026-12-12* (operator: "When a user starts typing a query, or recording an audio for a query, I would like to preload MADLAD"): `?starting=typing` on the question box's first keystroke (one a minute at most) and `?starting=mic` on the tap that opens the microphone — after the claim, the speech models pinned for the clip on its way (mic) and the translator loaded on a thread (app/warmup.py `translator_ahead`, one at a time, held back where the mode preloads nothing); a hands-free clip heard addressed starts the same load | tests/test_speech.py, tests/test_relay.py, tests/test_translator_ahead.py |
+| 6 resume after 5 min with no activity | dispatch `QUESTION_LINGER_S` 15 → 300 s for the search, the answer, the results' translation, every sentence read (the 30 s and the last sentence's 0 retired); `POST /ask/active` from voice.js on the microphone and on each clip played (one a minute at most); *2026-12-12* (operator: "When a user starts typing a query, or recording an audio for a query, I would like to preload MADLAD"): `?starting=typing` on the question box's first keystroke (one a minute at most) and `?starting=mic` on the tap that opens the microphone — after the claim, the speech models pinned for the clip on its way (mic) and the translator loaded on a thread (app/ask/warmup.py `translator_ahead`, one at a time, held back where the mode preloads nothing); a hands-free clip heard addressed starts the same load | tests/test_speech.py, tests/test_relay.py, tests/test_translator_ahead.py |
 | 8 Quality / Speed | ask.html group, `translate.speed`, `AskQueryBody.speed`, `TranslateBody.speed` | tests/test_relay.py, tests/test_ask_switch_browser.py |
 
 The Ask relay only: `/ask/query` and `/v1/chat/completions` keep their behaviour for other clients. Pins are not used
@@ -99,7 +99,7 @@ TTS kept and tap → sound 2–3 ms in all three Asks. The search's own line, ve
 29,465 ms and 37,894 ms for the next two, wikipedia's fts 19.0–24.9 s each time. München's probe of wikipedia's ten
 language groups (Q1's query): reload 0–1 ms warm (not the cost), the searches 13,204 ms one after the other per
 variant (en 3,280, fr 2,254, it 2,004 … other 215), two variants an Ask. **Fixed**: the text leg runs its groups and
-variants at once (app/retrieval.py `FTS_THREADS`; tantivy releases the GIL, measured 3.2× on 4 cores), the lists
+variants at once (app/ask/retrieval.py `FTS_THREADS`; tantivy releases the GIL, measured 3.2× on 4 cores), the lists
 fused in the serial order (tests/test_fts_parallel.py): expected ~3.3 s, the slowest group. Fewer segments (en 30,
 fr 34) would cut the slowest group further: a merge, measured on its own.
 

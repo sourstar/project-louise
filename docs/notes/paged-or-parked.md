@@ -20,7 +20,7 @@ stopped, except where the host floor refuses (412).
 ## What is recorded
 
 An admin's question line in `state/query-traces/<day>.jsonl`
-(app/query_trace.py) has a `models_used` field. It holds one entry per model
+(app/ask/query_trace.py) has a `models_used` field. It holds one entry per model
 the question asked, with these fields:
 
 | field | meaning |

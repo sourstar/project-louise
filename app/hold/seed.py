@@ -4,7 +4,7 @@
 docs/notes/v5-migration.md G3). RULE 1: a new collection whose records are, by
 its Codex, the records another collection already holds does not parse its
 origin again. Its parts are the source snapshot's parts, COPIED (never a
-hard link: operator, 2026-11-27, app/file_copy.py; a reflink where the
+hard link: operator, 2026-11-27, app/format/file_copy.py; a reflink where the
 filesystem clones blocks), after a preflight of the bytes they need, each one
 checked against the source snapshot's own `root` before it is put in place;
 its staging claim and build database are written as a build of it would have
@@ -86,7 +86,7 @@ def record_differences(a: Codex, b: Codex) -> list[str]:
     params), rule and what that rule reads beyond the record
     (`layers.rule_input`: an `archive:` rule's coverage, from the credits).
     `[]` means their records are the same records, cut the same way."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
 
     def fields(c: Codex) -> dict[str, Any]:
         return {
@@ -190,7 +190,7 @@ def _copy(src: Path, dst: Path, root: str) -> str:
     """`dst` as a COPY of `src`'s bytes, checked against `root` before it
     appears: "copied", or "present" when it already was."""
     from . import shard as shard_mod
-    from ..file_copy import _cp
+    from ..format.file_copy import _cp
     if dst.exists():
         if shard_mod.pieces_root_of(dst) == root:
             return "present"
@@ -252,7 +252,7 @@ def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
     THE STANDARD: `concurrent.futures.ThreadPoolExecutor` with
     `shutdown(cancel_futures=True)`; the house pattern is `forget.stores_under`."""
     from concurrent.futures import ThreadPoolExecutor
-    from app import parallel
+    from app.engines import parallel
     if not jobs:
         return
     n = max(1, min(int(copies or SEED_COPIES), parallel.processes(), len(jobs)))
@@ -298,9 +298,9 @@ def _copy_unlisted(src: Path, dst: Path) -> str:
 
 def _preflight(src_shard: Path, dst_shard: Path, parts: list[tuple[str, int, str]], what: str) -> None:
     """The bytes of the parts the target does not hold yet, against the free
-    space on its SHARD's filesystem (app/file_copy.py): nothing is copied
+    space on its SHARD's filesystem (app/format/file_copy.py): nothing is copied
     when they do not fit."""
-    from ..file_copy import preflight
+    from ..format.file_copy import preflight
     need = sum(int(b) for path, b, _r in parts
                if not (dst_shard / path).exists() and (src_shard / path).is_file())
     preflight(need, dst_shard, what)
@@ -353,7 +353,7 @@ def _record_dates(plugin: str, dst_shard: Path, snap) -> tuple[str, str]:
     the snapshot's parts in the build's order of parts, as the build folds
     them: the newest key ("" for none dated) and the first record kept with
     none ("" for none). A plugin with no per-record rule has neither."""
-    from app import parallel
+    from app.engines import parallel
     from app.pack import cutoff as cutoff_mod
     if plugin not in cutoff_mod.KEY_OF:
         return "", ""

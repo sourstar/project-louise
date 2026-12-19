@@ -8,7 +8,8 @@ partial answer each say which they were."""
 import httpx
 import pytest
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 from app.rage import dispatch
 
 RECIPE = collections_mod.RerankRecipe(url="http://reranker/v1/rerank", api="jina", model="")
@@ -122,7 +123,7 @@ def test_the_ask_page_says_which_lists_kept_their_fused_order():
     """München, 2026-12-15: two gutenberg searches minutes apart shared 1 hit
     of 10 — one reranked, one not — and the page said neither; the API's
     `rerank_withheld` had the reason. The page now shows it (05 §5.6)."""
-    from app import web
+    from app.surfaces import web
     t = web.TEMPLATES.env.get_template("_ask_results.html")
     why = "the reranker was evicted before the request and loaded again inside its 9.6 s budget"
     html = t.render(result={"hits": [], "withheld": [], "timings": {}, "legs_withheld": [],

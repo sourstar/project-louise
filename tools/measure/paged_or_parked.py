@@ -5,7 +5,7 @@ do some logging of only augusto and admin to collect some evidence and decide
 in some days"; docs/notes/paged-or-parked.md).
 
 Reads the admin's question traces (`state/query-traces/*.jsonl`,
-app/query_trace.py `models_used`) and prints, per model and per the state the
+app/ask/query_trace.py `models_used`) and prints, per model and per the state the
 question met it in (resident / paged / parked / cold), how many uses, the
 time to the model's first useful output (median, p90, max) and the bytes its
 process took back on the card (median). Nothing is asked of the node: the
@@ -22,13 +22,13 @@ import sys
 from pathlib import Path
 
 MIB = 1 << 20
-#: app/gpu.py GpuProcess.PUSHED_OUT_FLOOR (this tool runs with -I, outside the app)
+#: app/engines/gpu.py GpuProcess.PUSHED_OUT_FLOOR (this tool runs with -I, outside the app)
 PUSHED_OUT_FLOOR = 256 << 20
 
 
 def state_of(u: dict) -> str:
     """The state the entry says, but a `paged` written before 2026-12-11 is
-    judged again (app/query_trace.py `_state`). Those lines have no `rest_bytes`.
+    judged again (app/ask/query_trace.py `_state`). Those lines have no `rest_bytes`.
     They said `paged` for any 256 MiB in host memory, and the 9B chat holds
     680.9 MB there by design. Judged again by the rule kept where the rest is
     unknown: more of it in host memory than on the card."""
@@ -85,7 +85,7 @@ def summary(entries: list[dict]) -> list[dict]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("traces", nargs="?", default="/data/state/query-traces",
-                    help="the traces directory: <LOUISE_ROOT>/state/query-traces (app/query_trace.py trace_dir)")
+                    help="the traces directory: <LOUISE_ROOT>/state/query-traces (app/ask/query_trace.py trace_dir)")
     ap.add_argument("--since", help="the first UTC day read (YYYY-MM-DD)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

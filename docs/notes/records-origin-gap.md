@@ -138,7 +138,7 @@ table nor 03 §3.2, which says a document's layer is derived "from the
 Codex's rules, never reading it from the record, **which carries none**"
 (02 §2.3, 06 §6.3). Ours carries one.
 
-Nothing in the new code reads them — `app/layers.py` derives the layer,
+Nothing in the new code reads them — `app/format/layers.py` derives the layer,
 as invariant 1 requires. What does read `layer` is the LEGACY pack
 verifier (`app/pack/verify.py`, `app/cli.py`) and the `packed` plugin, all
 of which retire with the old names at step 12. So the shape of the fix is

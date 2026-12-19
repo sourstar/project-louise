@@ -361,7 +361,7 @@ def _map_parts(fn, tasks: list[tuple]):
     the worker cgroup's memory limit after 2,649 s (München, 2026-12-18).
     The standard is the bounded producer–consumer pipeline (backpressure):
     the children compute ahead by the window and wait for the caller."""
-    from app import parallel
+    from app.engines import parallel
     return parallel.each_part(fn, tasks)
 
 
@@ -504,7 +504,7 @@ def _chunks_part(tree: str, codex, path: str, name: str, chunks: int,
                  chunks_root: str) -> tuple[int | None, list[str]]:
     """One sampled part's chunks check: `(records seen, failures)`, or
     `(None, [])` where the part is not held."""
-    from .. import layers as layers_mod
+    from ..format import layers as layers_mod
     from app.pack import records as pack_records
     p = Path(tree) / path
     if not p.is_file():

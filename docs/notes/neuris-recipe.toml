@@ -103,7 +103,7 @@ projector = "sha256:4f0eace17a7ad68f10dfd65970ded4980a02a3f8f3ef715186e374ba049a
 set = "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"
 # [space.figures.engine]: not typed — `new` reads it from the node's figure load
 # (`vega-nemotron-3-embed-1b-figures`: the text GGUF + the projector, the same
-# env, engine 35b2f17b5952; app/louise.py `_figures_engine`).
+# env, engine 35b2f17b5952; app/surfaces/louise.py `_figures_engine`).
 
 # The ONGOING work per month, in chunks x ctx: TO MEASURE a month after the
 # first fetch. Draft: NeuRIS lists ~5,511 expressions; federal law in force
@@ -158,7 +158,7 @@ shards = "0.05"
 
 # THE SHARED LEGAL LAYER, byte-identical in the three legal recipes (legi,
 # neuris, eurlex) — the chunker is inside space_id. `legal_article`
-# (app/chunking_legal.py; docs/notes/legal-chunking-retrieval.md, operator
+# (app/format/chunking_legal.py; docs/notes/legal-chunking-retrieval.md, operator
 # 2026-11-08: no truncation, the four systems' own numbering; pieces 1 and 2
 # "by design"): one chunk per article, a longer one split at its paragraphs,
 # points, sentences, then token windows; the act's title and the article's

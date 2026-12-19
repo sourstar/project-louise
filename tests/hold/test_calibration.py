@@ -226,7 +226,7 @@ def test_the_shipped_set_reaches_the_largest_context_window():
     chars per real token ran 1.02 (CJK) to 5.70 (Latin prose), median 3.68.
     So `//4` is a good median and no bound in either direction, and 67 of
     the 512 texts really exceed an 8192 window — they are truncated to fit
-    by `app/embeddings.py` before they reach an encoder (09 §9.12), which
+    by `app/engines/embeddings.py` before they reach an encoder (09 §9.12), which
     is what makes an overshooting text a better full-window probe than one
     built to a guess. Nothing here can assert real tokens: the platform
     holds no tokenizer (invariant 7), and the estimate is the only unit a

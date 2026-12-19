@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
 from app.pack import build as pack_build
 from app.pack import cutoff
 

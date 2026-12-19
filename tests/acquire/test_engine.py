@@ -7,7 +7,8 @@ import hashlib
 
 import pytest
 
-from app import collections as collections_mod, db, fetch_identity
+from app.engines import collections as collections_mod
+from app.store import db, fetch_identity
 from app.acquire import engine
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, DiskPreflightError,
                                Endpoint, Filter, LicenseAckRequiredError, RemoteFile, Transport)
@@ -190,7 +191,7 @@ def test_https_fetch_sends_descriptive_user_agent(tmp_path, mock_server):
     result = engine.run_acquisition(con, collection, spec, "demo")
     assert result["fetched"] == 1
     ua = mock_server.last_user_agent["a.txt"]
-    assert ua.startswith(fetch_identity.name() + " (+")   # app/fetch_identity.py (operator, 2026-12-08)
+    assert ua.startswith(fetch_identity.name() + " (+")   # app/store/fetch_identity.py (operator, 2026-12-08)
     assert "https://github.com/sourstar/project-louise" in ua
     assert "httpx/" in ua                 # underlying library, per the policy
 
@@ -313,7 +314,7 @@ def test_staged_fetch_streams_into_staging_and_lands_in_the_corpus(tmp_path, moc
     stays in the staging area; the manifest row is the same as an in-place
     fetch. An interrupted file's .part lives in staging and resumes from
     there; a file the area cannot hold lands in place."""
-    from app import config as config_mod
+    from app.store import config as config_mod
     staging = tmp_path / "ssd-staging"
     monkeypatch.setattr(config_mod, "ACQUIRE_STAGING_DIR", staging)
     content = bytes((i % 251 for i in range(300_000)))
@@ -347,7 +348,7 @@ def test_staged_fetch_streams_into_staging_and_lands_in_the_corpus(tmp_path, moc
 
 
 def test_a_file_the_staging_area_cannot_hold_lands_in_place(tmp_path, mock_server, monkeypatch):
-    from app import config as config_mod
+    from app.store import config as config_mod
     import shutil as shutil_mod
     from app.acquire import engine as engine_mod
     staging = tmp_path / "ssd-staging"

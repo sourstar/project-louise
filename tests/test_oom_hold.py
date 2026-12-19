@@ -1,5 +1,5 @@
 """tests/test_oom_hold.py — AN OOM KILL IS NOT RELAUNCHED UNTIL ITS CAUSE IS
-KNOWN (operator, 2026-11-19, "A"; app/oom_hold.py, app/worker_guard.py): the
+KNOWN (operator, 2026-11-19, "A"; app/engines/oom_hold.py, app/node/worker_guard.py): the
 first memory kill in the worker's cgroup writes a hold naming what it was
 doing; while it is in force no worker starts; a release names the cause or
 the diagnostic and is kept. Every other end of the worker is as before."""
@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from app import oom_hold, worker_guard
+from app.engines import oom_hold
+from app.node import worker_guard
 
 
 def _cgroup(tmp_path, kills: int = 0) -> Path:
@@ -192,9 +193,11 @@ def test_the_watcher_samples_which_process_holds_what(tmp_path, monkeypatch):
 
 
 def test_the_worker_watcher_writes_the_hold_with_what_was_in_flight(monkeypatch):
-    from app import parallel, worker
+    from app.engines import parallel
+    from app.node import worker
+    from app.node import worker_shared
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     stopped: list[int] = []
     monkeypatch.setattr(worker, "_handle_sigterm", lambda signum, frame: stopped.append(signum))
 
@@ -214,7 +217,8 @@ def test_the_worker_watcher_writes_the_hold_with_what_was_in_flight(monkeypatch)
 
 
 def test_release_oom_and_node_show(isolated_config, capsys):
-    from app import louise, node_show
+    from app.surfaces import louise
+    from app.node import node_show
     assert louise.main(["node", "release-oom", "--cause", "x"]) == 2, "no hold in force"
     with pytest.raises(SystemExit):
         louise.main(["node", "release-oom", "--cause", "x", "--diagnostic", "y"])
@@ -228,7 +232,8 @@ def test_release_oom_and_node_show(isolated_config, capsys):
 
 
 def test_a_pass_whose_child_was_killed_for_memory_exits_137(monkeypatch, capsys):
-    from app import louise, parallel
+    from app.surfaces import louise
+    from app.engines import parallel
     monkeypatch.setattr(louise, "_run_releasing", lambda a: (_ for _ in ()).throw(
         parallel.MemoryKilled(0, 1, "record of eurlex5")))
     assert louise.main(["node", "show"]) == 137
@@ -238,7 +243,7 @@ def test_a_pass_whose_child_was_killed_for_memory_exits_137(monkeypatch, capsys)
 def test_a_batch_held_for_memory_is_never_said_to_be_computed_in_process(capsys):
     """München, 2026-11-20 21:44Z: "computing this batch in-process" was
     printed for a batch `compute` then held, the main process at 4.37 GB."""
-    from app import parallel
+    from app.engines import parallel
     parallel._note_failure(RuntimeError("x"), None, killed=True)
     err = capsys.readouterr().err
     assert "NOT computed again" in err and "computing this batch in-process" not in err
@@ -307,7 +312,7 @@ def test_nothing_sampled_and_no_exit_code_names_nobody():
 
 
 def test_the_pool_reads_a_large_parts_exit_code_only_for_a_part_with_its_own_process():
-    from app import parallel
+    from app.engines import parallel
 
     class C:
         name = "eurlex5"
@@ -327,11 +332,13 @@ def test_the_pool_reads_a_large_parts_exit_code_only_for_a_part_with_its_own_pro
 
 
 def test_the_victim_is_read_before_the_handler_runs_and_the_hold_says_it(tmp_path, monkeypatch):
-    from app import parallel, worker
+    from app.engines import parallel
+    from app.node import worker
+    from app.node import worker_shared
     cg = _cgroup(tmp_path, kills=4)
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
     monkeypatch.setattr(worker, "_oom_held", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
     monkeypatch.setattr(worker, "_handle_sigterm", lambda signum, frame: None)
     oom_hold.on_kill(worker._on_oom_kill)
     assert oom_hold.killed() is None and oom_hold.victim_seen() is None
@@ -360,7 +367,7 @@ def test_the_victim_is_read_before_the_handler_runs_and_the_hold_says_it(tmp_pat
 
 
 def test_a_kill_nobody_could_read_says_so_on_every_row():
-    from app import parallel
+    from app.engines import parallel
     e = parallel.MemoryKilled(4, 5, "fts of eurlex5")
     assert e.victim is None and "the process killed" not in str(e)
     assert e.role_of("any") == "which document the killed process held is not known"
@@ -372,7 +379,7 @@ def test_each_sample_says_what_the_kernel_counts_and_what_the_pool_reserved(tmp_
     cgroup's memory.current and memory.stat (dirty and writeback pages, the
     kernel's own) and the parse pool's reservations and parts in flight, so
     the next hold says which filled the cap."""
-    from app import parallel
+    from app.engines import parallel
     cg = _cgroup(tmp_path)
     (cg / "memory.current").write_text(f"{24 * 2 ** 30}\n")
     (cg / "memory.stat").write_text("anon 21000\nfile 3000\nfile_dirty 700\nfile_writeback 50\n"
@@ -413,7 +420,7 @@ def test_the_watcher_writes_the_cgroup_s_climb_down_and_every_hold_carries_it(tm
     the highest against the cap, who held it and what was in flight."""
     from collections import deque
 
-    from app import parallel
+    from app.engines import parallel
     cg = _cgroup(tmp_path)
     (cg / "memory.max").write_text(f"{16 * 2 ** 30}\n")
     (cg / "memory.current").write_text(f"{10 * 2 ** 30}\n")
@@ -466,7 +473,8 @@ def test_a_part_writer_killed_for_memory_ends_the_pass_with_137_whatever_raised(
     from concurrent.futures import Future
     from concurrent.futures.process import BrokenProcessPool
 
-    from app import louise, parallel
+    from app.surfaces import louise
+    from app.engines import parallel
     from app.pack import build
     cg = _cgroup(tmp_path, kills=0)
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
@@ -491,7 +499,7 @@ def test_a_part_writer_killed_for_memory_ends_the_pass_with_137_whatever_raised(
 def test_a_broken_pool_without_a_kill_is_still_a_crash(tmp_path, monkeypatch):
     from concurrent.futures.process import BrokenProcessPool
 
-    from app import louise
+    from app.surfaces import louise
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(_cgroup(tmp_path, kills=4)))
     monkeypatch.setattr(louise, "_run_releasing", lambda a: (_ for _ in ()).throw(BrokenProcessPool("x")))
     with pytest.raises(BrokenProcessPool):

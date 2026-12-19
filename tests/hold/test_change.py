@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from app import collection_files as cf
+from app.store import collection_files as cf
 from app.hold import change, pin_run, refit
 from app.hold import shard as shard_mod
 

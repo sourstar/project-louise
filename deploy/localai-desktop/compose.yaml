@@ -42,17 +42,52 @@ services:
       # the memory reclaimer evicts every model when another process holds
       # the card (localai-bugs B4) — on a desktop GPU something always does
       LOCALAI_MEMORY_RECLAIMER: "false"
+      # A backend can hang with the card idle: its main thread spins in a libhsa
+      # signal wait (ROCm 7.2 on WSL2, ROCm issue #16012), it ignores SIGTERM and
+      # answers "model is still busy" forever (Perugia, 2026-12-18: four hangs in
+      # one evening). LocalAI's own busy watchdog stops a backend busy past the
+      # timeout; VeGa's stop then SIGKILLs the llama child after GRACE_S. 5m is
+      # LocalAI's default and leaves room for a long reply from the chat model
+      # served here; an embedding call takes seconds.
+      LOCALAI_WATCHDOG_BUSY: "true"
+      LOCALAI_WATCHDOG_BUSY_TIMEOUT: 5m
     volumes:
       - /usr/lib/wsl/lib/libdxcore.so:/usr/lib/libdxcore.so:ro
       - ./models:/models
       - ${LOUISE_WEIGHTS:?set LOUISE_WEIGHTS to the weights folder}:/models/weights:ro
       - localai-backends:/backends
+      # v5.2.0 keeps its own state here (home, downloads, uploads), as its image declares
+      - localai-data:/data
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 60s
+
+  # The System page's GPU panel and the worker's card record (app/engines/gpu_probe.py)
+  # on a WSL2 host: the card through amdsmi (app/engines/gpu_amdsmi.py), its memory
+  # and busy share — never who holds it. Local only: the node's .env sets
+  #   GPU_PROBE_URL=http://host.docker.internal:30291
+  # Build: docker build -f deploy/localai-desktop/Dockerfile.gpu-probe -t louise-gpu-probe:wsl .
+  gpu-probe:
+    image: louise-gpu-probe:wsl
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    read_only: true
+    # its own, not the LocalAI image's (/readyz, which the probe has not)
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ports:
+      - "127.0.0.1:30291:8080"
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl/lib/libdxcore.so:/usr/lib/libdxcore.so:ro
 
   # VeGa's receipts (docs/notes/vega.md): the wrapper in front of
   # rocm-llama-cpp writes a receipt per vector to the socket in its
@@ -80,4 +115,5 @@ services:
 volumes:
   localai-backends:
     name: localai_backends     # where rocm-llama-cpp and vega-louise-llama-cpp are installed
+  localai-data:
   vega-state:

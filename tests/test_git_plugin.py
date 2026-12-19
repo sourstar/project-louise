@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.acquire import git as acquire_git
 from app.acquire.spec import RemoteFile, TransportError
 from app.acquire.specs import ACQUIRE_REGISTRY

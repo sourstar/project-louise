@@ -78,7 +78,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import quote
 
-from app import fetch_identity
+from app.store import fetch_identity
 
 import httpx
 
@@ -1654,7 +1654,7 @@ def held_languages(collection) -> list[str]:
     """The languages a collection's file holds, in the base or the history
     (`slices`; every language where it names none). Not slice_scope.held,
     which is None for an origin that divides by slice itself."""
-    from .. import slice_scope
+    from ..engines import slice_scope
     from ..plugins.eurlex.source import LANGUAGES
     slices = getattr(collection, "slices", None)
     if slices is None or slices == "all":
@@ -2155,7 +2155,7 @@ class TreeUnits(CellarUnits):
         re-used — the stop asked between windows; a window that cannot be
         listed leaves its units waiting. An MTD that does not open holds the
         pass back."""
-        from app import parallel
+        from app.engines import parallel
         from . import cellar_listing, datadump, eurlex_dump, work_trees
         from .spec import HeldBack
         from ..plugins.eurlex.source import LANGUAGES

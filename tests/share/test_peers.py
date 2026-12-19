@@ -10,7 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 from nacl import signing
 
-from app import api, louise, platform_config
+from app.surfaces import api, louise
+from app.store import platform_config
 from app.hold import envelope as env
 from app.share import api as share_api, gossip, messages, peers
 from app.transfer import schedule
@@ -229,7 +230,7 @@ def test_the_digest_names_the_swarm_port_the_file_gives_and_none_otherwise(node,
 
 
 def test_the_announced_port_is_the_one_peers_reach(node, monkeypatch):  # noqa: F811
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "PORT", 8742)
     p = platform_config.platform_path()
     assert gossip.own_port() == 8742, "no [node] address: the process's own"

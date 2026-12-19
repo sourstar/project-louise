@@ -1,12 +1,13 @@
-"""tests/test_node_show.py — `louise node show` (07 §7.3; app/node_show.py):
+"""tests/test_node_show.py — `louise node show` (07 §7.3; app/node/node_show.py):
 the mode and every runtime override in force, each collection's state and
 stage, the last round as the worker logged it, the verbs running under the
 node; read-only — a show on a node that never booted creates nothing."""
 import json
 from types import SimpleNamespace
 
-from app import db, jobs, node_show, node_state
-from app import collections as collections_mod
+from app.store import db, node_state
+from app.node import jobs, node_show
+from app.engines import collections as collections_mod
 
 
 def test_a_show_on_a_node_that_never_booted_creates_nothing(isolated_config):
@@ -17,7 +18,7 @@ def test_a_show_on_a_node_that_never_booted_creates_nothing(isolated_config):
                                                             "bandwidth_bps": None,
                                                             "mode_writes": [], "paused_by": {}}
     (row,) = out["collections"]
-    from app import copy_state
+    from app.hold import copy_state
     c = collections_mod.by_name("gutenberg")
     assert row["name"] == "gutenberg" and row["collection_id"] == c.codex.collection_id
     assert row["state"] == copy_state.of(c).state, "the state is the copy's own (07 §7.8)"
@@ -43,7 +44,7 @@ def test_overrides_jobs_and_the_last_round_are_shown(isolated_config, capsys):
     assert [l["line"] for l in out["last_round"]] == ["embed — gutenberg: 100% in 3 turns",
                                                      "parse pool — 4 in flight"], "the newest round, in order"
     assert out["collections"][0]["paused"] is True
-    from app import louise
+    from app.surfaces import louise
     capsys.readouterr()                        # the log lines above went to stdout too
     assert louise.main(["node", "show"]) == 0
     printed = json.loads(capsys.readouterr().out)
@@ -51,7 +52,7 @@ def test_overrides_jobs_and_the_last_round_are_shown(isolated_config, capsys):
 
 
 def test_the_route_is_registered_behind_the_admin_token():
-    from app import api
+    from app.surfaces import api
     route = next(r for r in api.app.routes if getattr(r, "path", "") == "/api/node/show")
     assert "GET" in route.methods and route.dependant.dependencies, "admin only"
 
@@ -61,7 +62,9 @@ def test_a_shelved_collection_is_reported_offline_never_paused(monkeypatch, isol
     Normattiva-DAR was boxed on 11-29 with `node pause` as one of its steps,
     and every override reader listed it as paused."""
     from types import SimpleNamespace
-    from app import collections as collections_mod, node_show, node_state
+    from app.engines import collections as collections_mod
+    from app.node import node_show
+    from app.store import node_state
     node_state.set_paused("Normattiva-DAR", True, by="louise node pause Normattiva-DAR (user root)")
     node_state.set_paused("wikipedia", True, by="louise node pause wikipedia (the operator)")
     monkeypatch.setattr(collections_mod, "load_offline",
@@ -75,7 +78,9 @@ def test_a_shelved_collection_is_reported_offline_never_paused(monkeypatch, isol
 def test_a_kept_collections_pause_can_be_lifted_and_it_stays_kept(monkeypatch, isolated_config):
     """Operator, 2026-12-07, "A": Normattiva-DAR's pause, left by its boxing,
     was refused by `node resume` ("offline, so it is not worked on")."""
-    from app import collection_lock, louise, node_state
+    from app.hold import collection_lock
+    from app.surfaces import louise
+    from app.store import node_state
     node_state.set_paused("Normattiva-DAR", True, by="louise node pause Normattiva-DAR (user root)")
     monkeypatch.setattr(collection_lock, "refusal",
                         lambda name, what: "Normattiva-DAR is offline (boxed), so it is not worked on")

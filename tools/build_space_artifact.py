@@ -35,7 +35,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import collections as collections_mod, db, embeddings, spaces   # noqa: E402
+from app.engines import collections as collections_mod, embeddings, spaces
+from app.store import db   # noqa: E402
 from app.bundles.format import uid_of                                     # noqa: E402
 from app.verify import artifact as artifact_mod                           # noqa: E402
 
@@ -56,7 +57,7 @@ def _batches(collection, columns):
     """Stream the vector table in Arrow batches without materializing it.
     (query-builder path: table.to_lance() needs the pylance package, which
     lancedb does not pull in; to_batches on a full-scan query does not.)"""
-    from app import vector_parts
+    from app.store import vector_parts
     tables = [embeddings._committed_table(embeddings._conn(p)) for p in vector_parts.views(collection)]
     tables = [t for t in tables if t is not None]
     if not tables:
@@ -383,7 +384,7 @@ def main(argv=None) -> int:
     collection = collections_mod.by_name(args.collection)
     if collection is None:
         raise SystemExit(f"no such collection: {args.collection!r}")
-    from app import licensing        # invariant 9: a signed, publishable artifact (audit)
+    from app.engines import licensing        # invariant 9: a signed, publishable artifact (audit)
     licensing.require_ack_or_exit(collection, use="its vectors are published as an artifact")
     signing_key = None
     if args.key:

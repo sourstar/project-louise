@@ -19,7 +19,7 @@ order, so every domain is represented and the pick is deterministic.
 
 THE CALL PATH. `translate`, run once per variant in the node's image with
 TRANSLATE_MODEL set to the variant's LocalAI model, goes through Louise's own
-`app.translate.translate` (segmenting, `<2xx>` prompts, greedy), BATCH items at
+`app.engines.translate.translate` (segmenting, `<2xx>` prompts, greedy), BATCH items at
 a time, one call after the other: what a results page costs.
 
     python -m tools.measure.madlad_variants translate --data DIR --pairs it_IT,de_DE
@@ -90,7 +90,8 @@ def load_pair(data: Path, locale: str) -> list[dict]:
 
 
 def run_translate(args: argparse.Namespace) -> int:
-    from app import config, translate                    # the node's image
+    from app.store import config
+    from app.engines import translate                    # the node's image
     todo: list[dict] = []
     for locale in args.pairs.split(","):
         todo.extend(jobs(locale, select_rows(load_pair(args.data, locale), args.n)))

@@ -14,7 +14,7 @@ import threading
 import httpx
 import pytest
 
-from app import httpc
+from app.engines import httpc
 from app.vega import client
 
 

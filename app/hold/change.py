@@ -70,7 +70,7 @@ written is held to it without anyone remembering to list it:
 
 asked by every verb that changes what a collection is at its end (`held_to`),
 by the worker's boot and every search for the text leg
-(app/text_index.py `marks_without_index`), and by every TEST that leaves a
+(app/hold/text_index.py `marks_without_index`), and by every TEST that leaves a
 collection behind (tests/conftest.py). The table says which rows may lie or
 point outside the folder (`elsewhere`), checked as `names` is.
 
@@ -88,7 +88,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable
 
-from app import collection_files as cf
+from app.store import collection_files as cf
 
 REWRITE, REKEY, RESIGN, KEEP, RETIRE, REFUSE, PAST, UNKNOWN = cf.ID_CHANGES
 #: the sweep's readers, and the piece each reads at a time (a snapshot can be
@@ -257,7 +257,7 @@ def outside_left(root: Path, ids, *, word: str = "id_change") -> list[str]:
     "nothing names it": it is said. `word` "successor": the same question
     after a re-creation's swap, of the predecessor's id, over the rows that
     say `carry`."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     try:
         left = refs.left(ids, root=root, verb=word)
     except refs.Unreadable as e:
@@ -276,7 +276,7 @@ def outside_named(root: Path, name: str, word: str) -> list[str]:
     pause and freeze, the publisher's record, a fetch trial's outcome, the
     run that made it. [] after a verb that is whole (the publisher's record
     outlived both until 2026-12-19)."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     try:
         left = refs.left_named(name, word, root=root, path=str(Path(root) / name))
     except refs.Unreadable as e:
@@ -403,7 +403,8 @@ def _marked_not_held(manifest: Path, held: set[str]) -> list[str]:
     which reads every document and is hand-over's)."""
     import sqlite3
 
-    from app import fts, text_index
+    from app.store import fts
+    from app.hold import text_index
     if not manifest.is_file():
         return []
     out: set[str] = set()
@@ -447,7 +448,8 @@ def broken(root: Path, name: str, *, every_group: bool = False) -> dict[str, str
     collection, the kind does not."""
     from types import SimpleNamespace
 
-    from app import spaces, text_index
+    from app.engines import spaces
+    from app.hold import text_index
     root, out = Path(root), {}
     folder = root / name
     for rel, row in cf.walk(folder):

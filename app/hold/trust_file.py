@@ -23,7 +23,7 @@ KIND, VERSION = "louise-trust", 1
 def path(root: Path | None = None) -> Path:
     """`<louise root>/state/trust.json`, beside node.sqlite. `root` is the
     louise root, not its `collections/`."""
-    from app import config
+    from app.store import config
     root = config.louise_root() if root is None else Path(root)
     return root / "state" / "trust.json"
 

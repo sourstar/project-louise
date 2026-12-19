@@ -1,4 +1,4 @@
-"""Some documents embedded first (app/embed_first.py; operator, 2026-12-02,
+"""Some documents embedded first (app/engines/embed_first.py; operator, 2026-12-02,
 "7. I agree": wikidata's 2,832 property records not yet embedded, first):
 queued in the worker's embed queue, which every embed selection reads before
 its rowid order — held and not embedded only — and a numeric range read as
@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import pytest
 
-from app import collections as collections_mod, db, embed_first, licensing, worker
+from app.engines import collections as collections_mod, embed_first, licensing
+from app.store import db
+from app.node import worker_embed
 
 
 def _collection(tmp_path):
@@ -57,7 +59,7 @@ def test_the_properties_are_queued_and_the_worker_embeds_them_first(isolated_con
 
     # the worker's own selection: the queue first, then the rowid order
     monkeypatch.setattr(licensing, "state_for", lambda col: licensing.NOT_REQUIRED)
-    first = [r["uid"] for r in worker._embed_candidates(con, {"embed_mode": "all"}, 4, c)]
+    first = [r["uid"] for r in worker_embed._embed_candidates(con, {"embed_mode": "all"}, 4, c)]
     assert set(first[:3]) == set(queued) and first[3] == "wikidata:42"
 
 

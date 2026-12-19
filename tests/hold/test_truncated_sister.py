@@ -11,7 +11,7 @@ import json
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embeddings
+from app.engines import collections as collections_mod, embeddings
 from app.hold import calibration as cal, codex as cx, collection as col, shard as shard_mod
 from app.hold.truncate import cut
 from app.hold.codex import CodexError
@@ -99,7 +99,9 @@ def test_every_answer_of_her_encoder_is_cut_before_it_is_normalised(monkeypatch)
 
 # ---- case J, `--truncate N`: end to end on real collections -----------------
 
-from app import config, louise, spaces  # noqa: E402
+from app.store import config
+from app.surfaces import louise
+from app.engines import spaces  # noqa: E402
 from tests.hold.test_carry import _local, _vectors  # noqa: E402
 from tests.hold.test_collection_new_sister import card  # noqa: E402,F401  (the fixture)
 
@@ -132,7 +134,7 @@ def _new_half(root, *extra):
 
 
 def _table(root, name):
-    from app import embeddings
+    from app.engines import embeddings
     coll = _local(root, name)
     tbl = embeddings._committed_table(embeddings._conn(coll))
     at = tbl.to_arrow().sort_by("id")
@@ -144,7 +146,7 @@ def _table(root, name):
 def test_her_vectors_are_her_sister_s_cut_her_index_her_own_and_her_sister_untouched(pair, card, monkeypatch):
     import sqlite3
 
-    from app import text_index
+    from app.hold import text_index
     root, old, _ = pair
     ids = _ready_old(root, old, card, monkeypatch)
     before = _table(root, "old")
@@ -170,7 +172,7 @@ def test_her_vectors_are_her_sister_s_cut_her_index_her_own_and_her_sister_untou
     assert np.array_equal(_table(root, "old")[1], src), "her sister keeps hers, untouched"
     assert card["order"] == [("cpu-reference", "half"), ("gate", "half")]
     # every answer of her encoder is cut to her width: documents, questions, the gate's
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     enc = {"url": "http://localai:8080", "api": "vega", "embed_model": "vega-nemo", "query_model": "vega-nemo"}
     assert collections_mod._codex_encoder(enc, half, "half.toml").keep == KEEP
     assert collections_mod._codex_encoder(enc, old, "old.toml").keep is None
@@ -224,7 +226,7 @@ def test_a_pass_killed_between_its_write_and_its_cursor_is_undone_and_resumed(pa
     it wrote before cutting it again — the table ends with each row once."""
     import threading
 
-    from app import embed_marks
+    from app.store import embed_marks
     from app.hold import lock as lock_mod, truncate as tr
     root, old, _ = pair
     ids = _ready_old(root, old, card, monkeypatch)
@@ -287,7 +289,7 @@ def test_a_rerun_keeps_her_paused_for_the_whole_carry(pair, card, monkeypatch): 
     carry, but a rerun found her as an earlier run (or the operator) left her —
     resumed — and the worker opened her while the carry wrote. The carry runs
     with her paused, a rerun's too; her finish resumes her."""
-    from app import node_state
+    from app.store import node_state
     from app.hold import carry as carry_mod
     from app.hold import recreate
     root, old, _ = pair

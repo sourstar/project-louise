@@ -39,7 +39,7 @@ def of(root: Path, name: str) -> dict[str, str]:
     """{an id the collection held as `name` had: how that is known}, its own
     id of today left out by the caller (a refit back to an earlier Codex sets
     aside the id it returns to)."""
-    from app import collection_files as cf
+    from app.store import collection_files as cf
     from . import collection as col
     from . import pin_run, recreate, refit
     root = Path(root)

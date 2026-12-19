@@ -31,7 +31,7 @@ def register_tokenizer() -> None:
 
 
 def recipe(*, shard_records: int = 2, parser: int = 2) -> dict:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import template
     from tests.hold.test_template import SPACE, VALIDATION
     source = collections_mod.PLUGIN_REGISTRY["wikidata"]
@@ -54,8 +54,9 @@ def live(data_dir: Path, config_dir: Path, *, name: str = "wikidata", run: str |
     Returns (root, corpus, codex)."""
     from unittest import mock
 
-    from app import collections as collections_mod
-    from app import db, discovery
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.engines import discovery
     from app.hold import collection as col
     from app.hold import records as rec
     from app.hold import snapshot as sn
@@ -92,7 +93,7 @@ def whole_recipe(root: Path, tmp: Path, *, name: str = "wikidata", parser: int |
     image changed (docs/notes/wikidata-entity-origin.md) — to the parser
     this image writes unless `parser`: a carry writes the registry's
     (parser 3 in 2026-11, 4 since 2026-12-12, keys sorted)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from tests.hold.conftest import PLATFORM  # noqa: F401 — the image is another one
     c = json.loads((root / name / "shard" / "codex.json").read_bytes())
     c["parser"]["version"] = int(parser if parser is not None

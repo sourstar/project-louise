@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 
 
 def _recipe(window=2048, api="jina"):
@@ -85,7 +86,7 @@ def test_the_reranker_is_warmed_before_its_tokenizer_cuts(monkeypatch):
     assert order[:2] == ["warm", "cut"]
 
     order.clear()
-    from app import model_load
+    from app.engines import model_load
 
     def cold(r):
         raise model_load.LoadTimeout("model loading took longer than 60 s", model="m", bound_s=60)

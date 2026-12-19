@@ -14,7 +14,8 @@ switching a live 27 GB corpus to new paths would orphan every file.
 """
 import pytest
 
-from app import collections as collections_mod, fetch_identity
+from app.engines import collections as collections_mod
+from app.store import fetch_identity
 from app.acquire import engine, specs
 from app.acquire.specs import WIKIPEDIA_SPEC
 from tests.conftest import codex_collection

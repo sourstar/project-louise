@@ -34,7 +34,7 @@ REL = f"wikidatawiki/entities/{RUN}/wikidata-{RUN}-all.json.bz2"
 
 
 def _lines():
-    from app import bz2_blocks
+    from app.engines import bz2_blocks
     return bz2_blocks.Lines(opens=b"{", head=b"[", tail=b"]")
 
 
@@ -145,7 +145,7 @@ def cmd_dump(a) -> dict:
 
 
 def cmd_index(a) -> dict:
-    from app import bz2_blocks as bb
+    from app.engines import bz2_blocks as bb
     dump = Path(a.dump)
     if a.segment:
         bb.SEGMENT = int(a.segment)

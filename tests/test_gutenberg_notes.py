@@ -47,7 +47,7 @@ def test_the_same_texts_give_the_same_result():
 
 
 def test_the_reader_shows_the_notes_at_their_markers_and_renders_its_text_byte_for_byte():
-    from app import reader
+    from app.ask import reader
     doc = {"header": {"source": "gutenberg"},
            "chunks": [{"chunk_id": "g:1:0:1", "seq": 0, "text": CH2},
                       {"chunk_id": "g:1:1:1", "seq": 1, "text": NOTES}]}
@@ -71,7 +71,7 @@ def test_the_reader_template_renders_the_note_as_its_text():
     src = Path("app/templates/reader.html").read_text(encoding="utf-8")
     line = next(x for x in src.splitlines() if 'class="reader-chunk' in x)
     tpl = env.from_string("{% for ch in doc.chunks %}" + line + "{% endfor %}")
-    from app import reader
+    from app.ask import reader
     doc = {"header": {"source": "gutenberg"}, "chunks": [{"chunk_id": "c", "seq": 0, "text": CH1}]}
     reader.footnotes(doc)
     html = tpl.render(doc=doc, highlights=[])
@@ -81,7 +81,7 @@ def test_the_reader_template_renders_the_note_as_its_text():
 
 
 def test_the_pilot_reads_the_chunk_with_its_notes_and_keeps_the_chunk_s_hash():
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     from tools.measure import gutenberg_data_pilot as pilot
     pieces = [CH1]
     f = n.find(pieces)
@@ -121,7 +121,7 @@ def test_a_heading_is_never_a_note():
 
 
 def test_the_reader_shows_a_heading_s_note_in_the_heading_alike_on_every_chunk():
-    from app import reader
+    from app.ask import reader
     doc = {"header": {"source": "gutenberg"},
            "chunks": [{"chunk_id": "a", "seq": 0, "chapter": "GOETHE[1]", "text": "Primo."},
                       {"chunk_id": "b", "seq": 1, "chapter": "GOETHE[1]", "text": "Secondo.\n\n1. Del 1885."}]}
@@ -132,7 +132,7 @@ def test_the_reader_shows_a_heading_s_note_in_the_heading_alike_on_every_chunk()
 
 
 def test_the_pilot_s_headings_are_pieces_and_its_chunks_map_to_theirs(monkeypatch):
-    from app import layers
+    from app.format import layers
     from tools.measure import gutenberg_data_pilot as pilot
 
     def chunker(codex, row, sections, title=None):

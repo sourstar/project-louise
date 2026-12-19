@@ -10,7 +10,7 @@
 # The hold supervise-pass.sh wrote ($OOM_HOLD, beside its hold file) is kept,
 # with the release, in oom-holds.log in the same directory; the pass may then
 # be started again. The worker's own hold is released by
-# `louise node release-oom` (app/oom_hold.py).
+# `louise node release-oom` (app/engines/oom_hold.py).
 set -u
 NAME=${1:?usage: release-oom.sh <name> --cause TEXT | --diagnostic TEXT}
 KIND=${2:-}

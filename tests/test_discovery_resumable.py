@@ -33,7 +33,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import collections as collections_mod, db, discovery, licensing, worker
+from app.engines import collections as collections_mod, discovery, licensing
+from app.store import db
+from app.node import worker
+from app.node import worker_scan
+from app.node import worker_acquire
 from app.plugins import cursor
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.embedded.source import EmbeddedSource, split_locator
@@ -377,17 +381,17 @@ def test_the_scan_runs_beside_the_pipeline_thread(corpus, tmp_path, monkeypatch)
         assert release.wait(5), "test harness"
         return real(con, collection, stop=stop)
     monkeypatch.setattr(discovery, "sync_collection", slow_scan)
-    monkeypatch.setattr(worker, "_acquire", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda *a, **k: None)
 
-    assert worker._start_scan(c, "test", False, gone) is True
+    assert worker_scan._start_scan(c, "test", False, gone) is True
     assert started.wait(5)
-    assert worker.scan_running(c.name) is True, "the caller is not blocked: the scan is on its own thread"
-    assert worker._start_scan(c, "test", False, gone) is False, "one scan per collection at a time"
+    assert worker_scan.scan_running(c.name) is True, "the caller is not blocked: the scan is on its own thread"
+    assert worker_scan._start_scan(c, "test", False, gone) is False, "one scan per collection at a time"
     release.set()
-    t = worker._scan_threads.get(c.name)
+    t = worker_scan._scan_threads.get(c.name)
     t.join(10)
-    assert worker.scan_running(c.name) is False
-    assert c.name in worker._last_discover
+    assert worker_scan.scan_running(c.name) is False
+    assert c.name in worker_scan._last_discover
     assert set(_docs(db.connect(c))) == {_uid(a) for a in EXPECTED}
 
 
@@ -395,7 +399,7 @@ def test_a_stop_request_ends_the_scan_with_progress_committed(corpus, tmp_path, 
     c = _collection(tmp_path)
     db.connect(c).close()
     gone = threading.Event()
-    monkeypatch.setattr(worker, "_acquire", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_acquire", lambda *a, **k: None)
     # the stop lands MID-SCAN every time: the source gives two refs, then waits
     # for the stop before the third. It was a 0.12 s sleep, and under the
     # staged full suite's load (c08910d6) the stop came before any ref did
@@ -409,10 +413,10 @@ def test_a_stop_request_ends_the_scan_with_progress_committed(corpus, tmp_path, 
                 gone.wait(10)
             yield ref
     monkeypatch.setattr(EmbeddedSource, "discover", gated_discover)
-    assert worker._start_scan(c, "test", False, gone)
+    assert worker_scan._start_scan(c, "test", False, gone)
     assert reached.wait(20), "the scan never asked for its third ref"
     gone.set()
-    worker._scan_threads[c.name].join(10)
+    worker_scan._scan_threads[c.name].join(10)
     con = db.connect(c)
     partial = _docs(con)
     assert 0 < len(partial) < len(EXPECTED), partial

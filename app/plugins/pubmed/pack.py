@@ -39,9 +39,9 @@ from xml.etree import ElementTree as ET
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ... import config
-from ...backend import read_cache
-from ...container_pack import ContainerPack, signature
+from ...store import config
+from ...engines.backend import read_cache
+from ...engines.container_pack import ContainerPack, signature
 from . import medline
 
 PACK_VERSION = 1
@@ -66,7 +66,7 @@ SCHEMA = pa.schema([
 
 _files_lock = threading.Lock()              # guards the dict caches below
 #: (pack path, row group) -> {index: xml}, in the process's one read budget
-#: (app/backend.py `READ_CACHE`); it held 4 groups, ~10 MB each, then 64 MiB
+#: (app/engines/backend.py `READ_CACHE`); it held 4 groups, ~10 MB each, then 64 MiB
 #: of its own
 _groups = read_cache("pubmed pack")
 
@@ -78,12 +78,12 @@ def open_container(path: Path):
 def pack_path(container: Path) -> Path:
     """PUBMED_PACK_DIR when set; else the fast drive's `pubmed-pack/<tag of
     the containers' folder>/` when the node names one (LOUISE_CACHE_DIR,
-    app/derived.py — a pack already built beside the containers is carried
+    app/store/derived.py — a pack already built beside the containers is carried
     there once); else `.pack/` beside the containers."""
     name = container.name + SUFFIX
     if config.PUBMED_PACK_DIR is not None:
         return Path(config.PUBMED_PACK_DIR) / name
-    from app import derived
+    from app.store import derived
     beside = container.parent / derived.BESIDE
     cached = derived.place_kept("pubmed-pack", container.parent)
     if cached is None:
@@ -92,7 +92,7 @@ def pack_path(container: Path) -> Path:
     return cached / name
 
 
-#: the CONTAINER_PACK template's machinery (app/container_pack.py): freshness,
+#: the CONTAINER_PACK template's machinery (app/engines/container_pack.py): freshness,
 #: one builder across processes, the pack written whole
 _PACK = ContainerPack("pubmed pack", "records", _META_VERSION)
 
@@ -107,7 +107,7 @@ def is_fresh(container: Path, path: Path) -> bool:
 
 def build(container: Path, dest: Path) -> int:
     """One streaming pass over the container into `dest`, written whole
-    (app/container_pack.py). Raises what the XML/gzip layer raises on a
+    (app/engines/container_pack.py). Raises what the XML/gzip layer raises on a
     corrupt container — the caller records ONE container error, exactly as
     before."""
     return _PACK.write(container, dest, SCHEMA, _tables(container), PACK_VERSION)
@@ -183,10 +183,10 @@ def authors_of(elem: ET.Element) -> str:
 def ensure(container: Path, content=None) -> Path:
     """The pack for `container`, built or rebuilt if missing or stale —
     one builder across threads and processes, the others wait and reuse
-    (app/container_pack.py). `content`: the scan cursor's word that the
+    (app/engines/container_pack.py). `content`: the scan cursor's word that the
     container's bytes moved, with what it read of them — a pack not built
     from those bytes is built again (container_pack, "THE CONTENT RULE")."""
-    from app import derived
+    from app.store import derived
     return _PACK.ensure(container, lambda: [pack_path(container)], version=PACK_VERSION,
                         build=lambda c, d: build(c, d), ready=_forget, content=content,
                         where=(config.PUBMED_PACK_DIR, derived.place_kept("pubmed-pack", container.parent)))
@@ -244,7 +244,7 @@ def record_xml(container: Path, index: int) -> bytes:
             table = pf.read_row_group(rg, columns=["index", "xml"])
         return (dict(zip(table.column("index").to_pylist(), table.column("xml").to_pylist())),
                 table.column("xml").nbytes)
-    # one read per group at a time (app/backend.py `get_or_load`)
+    # one read per group at a time (app/engines/backend.py `get_or_load`)
     group = _groups.get_or_load((str(path), rg), load)
     try:
         return group[index]

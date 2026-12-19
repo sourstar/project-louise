@@ -7,7 +7,8 @@ listing or transport call" (audit, 2026-09-13). It never raises: the plan
 reports `license_state='missing'` and lists nothing, and the CLI prints
 "BLOCKS acquisition".
 """
-from app import collections as collections_mod, db, licensing
+from app.engines import collections as collections_mod, licensing
+from app.store import db
 from app.acquire import engine
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint,
                               Filter, Transport)

@@ -225,7 +225,7 @@ def form(codex) -> str:
     """`text` or `pair`: the form the space's layers feed the encoder, and so
     the form its calibration set is in. A space whose layers feed both has
     no one set (`layers.form_of`) and is refused."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     try:
         return layers_mod.form_of(codex)
     except layers_mod.LayerError as e:
@@ -482,7 +482,7 @@ def pair_set_from_shard(shard_dir, codex, snapshot, *,
     from dataclasses import replace as _replace
     from types import SimpleNamespace
 
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     from app.pack import records as pack_records
 
     from .codex import sample
@@ -531,7 +531,7 @@ def pair_candidates(collection, records: Iterable[dict]) -> Iterator[Candidate]:
     feeds the encoder: the chunk `layers.chunks_for_document` cuts — never a
     plugin's chunker directly (invariant 1) — and the `fields` it carries.
     A record whose layer feeds text yields nothing."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     for rec in records:
         uid = rec["uid"]
         row = {"uid": uid, "native_id": rec.get("native_id", 0)}

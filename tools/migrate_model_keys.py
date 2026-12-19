@@ -6,7 +6,7 @@
 `[encoder]` lost `model` and names both sides: `embed_model` (documents) and
 `query_model` (questions). `[reranker]` names `rerank_model`. There is no
 alias, so a file still in the old shape is refused by the node for that
-collection (app/collections.py, `ModelKeys`) until this has run on it.
+collection (app/engines/collections.py, `ModelKeys`) until this has run on it.
 
 PER FILE, IN PLACE, LINE BY LINE — no TOML round-trip, so every comment and
 the layout stay as written:
@@ -49,7 +49,7 @@ class Refused(Exception):
 
 
 def model_named_by(url: str | None) -> str | None:
-    """app.collections.model_named_by, restated so the tool runs without the
+    """app.engines.collections.model_named_by, restated so the tool runs without the
     app's dependencies: `http://<node>:<port>/upstream/<model>[/…]`."""
     if not url:
         return None

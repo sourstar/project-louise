@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.plugins.base import DiscoverState
 from app.plugins.neuris import SOURCE, ldml
 from app.plugins.neuris import source as nsrc
@@ -150,7 +150,7 @@ def test_the_recipe_carries_figures_and_keeps_the_shared_text_space():
     legi and eurlex hold (A1m: the space without its figures is admitted)."""
     import copy
 
-    from app import node_create
+    from app.node import node_create
     from app.hold import collection as col
     from tests import test_eurlex_recipe as eu
 

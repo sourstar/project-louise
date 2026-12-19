@@ -130,7 +130,7 @@ def picked_inputs(shard_tree: str, codex, path: str, seed: bytes, n: int
                   ) -> tuple[list[str], dict[str, Any]]:
     """One sampled part, cut and sampled: `(the picked chunk ids, what is
     re-embedded for each)`. Module-level, so the pool's children run it
-    (app/parallel.py `each_part`): cutting a part is the expensive half of
+    (app/engines/parallel.py `each_part`): cutting a part is the expensive half of
     this check, and only sixteen ids and their inputs come back.
 
     ONE RECORD AT A TIME (2026-11-17, measured on a wikidata-shaped part):
@@ -184,7 +184,7 @@ def check(codex, snapshot: snap.Snapshot, *, seed: bytes,
                           "outcome, neither a failure nor a pass")
 
     if shard_tree is not None:
-        from app import parallel
+        from app.engines import parallel
         prepared = parallel.each_part(picked_inputs, [(str(shard_tree), codex, e.path, seed, n)
                                                       for e in sampled])
     else:

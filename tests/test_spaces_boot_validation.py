@@ -5,7 +5,8 @@ embed endpoint.
 """
 import pytest
 
-from app import collections as collections_mod, db, spaces
+from app.engines import collections as collections_mod, spaces
+from app.store import db
 
 
 def _patch_hash(monkeypatch, value="abc123", weak=False):

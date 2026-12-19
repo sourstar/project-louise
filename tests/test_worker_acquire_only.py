@@ -20,8 +20,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, discovery, worker
-from app.api import app
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
+from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_shared
+from app.surfaces.api import app
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -69,11 +73,11 @@ def test_pipeline_thread_still_discovers_but_does_no_stage_work(collection,
     con.execute("UPDATE documents SET rdf_done=0, fts_done=0")
 
     discovered = []
-    monkeypatch.setattr(worker, "_discover",
+    monkeypatch.setattr(worker_acquire, "_discover",
                         lambda c, coll, reason, stop=None: discovered.append(reason))
 
-    worker._acquire_only.set()
-    worker._request_discovery("alpha", "interval")
+    worker_shared._acquire_only.set()
+    worker_acquire._request_discovery("alpha", "interval")
     gone = threading.Event()
     thread = threading.Thread(target=worker._pipeline_worker, args=(collection, gone))
     thread.start()
@@ -87,7 +91,7 @@ def test_pipeline_thread_still_discovers_but_does_no_stage_work(collection,
             "SELECT COALESCE(SUM(rdf_done),0) FROM documents").fetchone()[0]
         assert done == 0, "rdf/fts must stand down in acquire-only"
     finally:
-        worker._acquire_only.clear()
+        worker_shared._acquire_only.clear()
         gone.set()
         thread.join(timeout=10)
 
@@ -95,7 +99,7 @@ def test_pipeline_thread_still_discovers_but_does_no_stage_work(collection,
 def test_leaving_the_mode_resumes_stage_work(collection, monkeypatch):
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.05)
     con = db.connect(collection)
-    worker._acquire_only.set()
+    worker_shared._acquire_only.set()
     gone = threading.Event()
     thread = threading.Thread(target=worker._pipeline_worker, args=(collection, gone))
     thread.start()
@@ -103,7 +107,7 @@ def test_leaving_the_mode_resumes_stage_work(collection, monkeypatch):
         time.sleep(0.4)
         assert con.execute(
             "SELECT COALESCE(SUM(rdf_done),0) FROM documents").fetchone()[0] == 0
-        worker._acquire_only.clear()          # "run everything" again
+        worker_shared._acquire_only.clear()          # "run everything" again
         deadline = time.time() + 20
         while time.time() < deadline:
             if con.execute("SELECT SUM(rdf_done) FROM documents").fetchone()[0] == 3:
@@ -111,7 +115,7 @@ def test_leaving_the_mode_resumes_stage_work(collection, monkeypatch):
             time.sleep(0.1)
         assert con.execute("SELECT SUM(rdf_done) FROM documents").fetchone()[0] == 3
     finally:
-        worker._acquire_only.clear()
+        worker_shared._acquire_only.clear()
         gone.set()
         thread.join(timeout=10)
 

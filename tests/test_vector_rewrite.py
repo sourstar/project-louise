@@ -1,4 +1,4 @@
-"""`louise dev rewrite-vectors` (app/vector_rewrite.py; operator, 2026-10-31:
+"""`louise dev rewrite-vectors` (app/store/vector_rewrite.py; operator, 2026-10-31:
 "Rewrite wikipedia now"): a table created before stable row ids is copied
 row for row into one that has them, indexed, verified and swapped in —
 resumable, refused when the source moved, the old table kept until asked."""
@@ -16,7 +16,8 @@ import pytest
 lancedb = pytest.importorskip("lancedb")
 lance = pytest.importorskip("lance")
 
-from app import embeddings, vector_index, vector_rewrite  # noqa: E402
+from app.engines import embeddings
+from app.store import vector_index, vector_rewrite  # noqa: E402
 
 DIM = 16
 
@@ -169,7 +170,7 @@ def test_the_old_table_is_not_dropped_while_the_live_one_lacks_stable_ids(legacy
 
 
 def test_the_command_plans_without_yes_and_refuses_an_unpaused_collection(isolated_config, capsys):
-    from app import louise
+    from app.surfaces import louise
     assert louise.main(["dev", "rewrite-vectors", "gutenberg"]) == 0
     assert '"table": null' in capsys.readouterr().out
     assert louise.main(["dev", "rewrite-vectors", "gutenberg", "--yes"]) == 2

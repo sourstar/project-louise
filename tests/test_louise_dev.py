@@ -5,7 +5,7 @@ tools.<module>` keeps working until step 12); `migrate schema` over a
 collection's state database by name."""
 import sys
 
-from app import louise
+from app.surfaces import louise
 
 
 def test_an_instrument_gets_its_own_flags_whole(monkeypatch):
@@ -29,7 +29,7 @@ def test_an_instrument_gets_its_own_flags_whole(monkeypatch):
 
 def test_migrate_schema_runs_over_the_named_collection(isolated_config, monkeypatch, capsys):
     import tools.migrate_manifest as mm
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     calls = []
     monkeypatch.setattr(mm, "run", lambda db, source, dry, backup: calls.append((db, source, dry, backup)) or {"ok": 1})
     assert louise.main(["dev", "migrate", "schema", "gutenberg", "--dry-run"]) == 0

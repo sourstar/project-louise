@@ -180,7 +180,8 @@ def http_embed(ctx: int, *, document_instruction: str | None = None,
 
     import httpx
 
-    from app import collections as collections_mod, config, embeddings, encoder_use, run_check
+    from app.engines import collections as collections_mod, embeddings, encoder_use, run_check
+    from app.store import config
     from . import cpu_reference as cpu_ref
     from .embedder import GateDeferred
     kept: dict[str, dict[str, str]] = {}

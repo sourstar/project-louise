@@ -164,7 +164,7 @@ def _sections(record: dict[str, Any]) -> list[tuple[str, str]]:
 
 def _seq_indices(collection, record: dict[str, Any], sections) -> dict[int, list[int]]:
     """`seq -> indices into record["figures"]` for every chunk of the record."""
-    from app import layers
+    from app.format import layers
     entries = record.get("figures") or []
     uid = str(record["uid"])
     row = {"uid": uid, "native_id": str(record.get("native_id") or uid.split(":", 1)[1]),
@@ -330,14 +330,14 @@ def figure_place(collection: str, uid: str, hash_: str, *,
     plate's TYPE AND SIZE before it decides to hold its bytes at all: a
     preview is rendered in a child (app/ask/preview.py), and EUR-Lex's
     largest plate is 565 MB."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col, figures as fig
     from app.share import seeder
     root = Path(root) if root is not None else collections_mod.louise_root() / "collections"
     name, codex = collections_mod.resolve_seen(root, collection)    # never a hidden one's (07 §7.8)
     if codex.license.cls == "red":
         raise FigureNotServed(403, f"{name}: a red-class collection's figures are never served (04 §4.4)")
-    from app import licensing
+    from app.engines import licensing
     held = collections_mod.by_name(name)
     # judged on disk, so of a collection the loader holds none of as well (a
     # peer copy whose file it refuses): until 2026-12-18 that one's plates

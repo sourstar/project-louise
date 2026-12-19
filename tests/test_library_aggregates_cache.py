@@ -1,5 +1,5 @@
 """The Library card's aggregates (genesis_imports' SUMs, the issue counts)
-are served from the web's cache and refreshed behind (app/web.py `_aggregate`;
+are served from the web's cache and refreshed behind (app/surfaces/web.py `_aggregate`;
 München's py-spy, 2026-11-29: warm /admin/library views of 3-12 s among 0.3 s
 ones, the genesis aggregate and issues.counts run per collection on every view)."""
 from __future__ import annotations
@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import web
-from app import collection_card
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +81,7 @@ def test_the_interval_follows_its_own_time_at_a_tenth(monkeypatch):
 
 
 def test_the_issue_counts_of_a_card_go_through_the_cache(monkeypatch):
-    from app import issues
+    from app.store import issues
     calls = []
     monkeypatch.setattr(issues, "counts", lambda con: calls.append(1) or {"x": 1})
     c = _coll()

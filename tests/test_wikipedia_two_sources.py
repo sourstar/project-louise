@@ -11,7 +11,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import chunking, collections as collections_mod, db, discovery, plugin_io
+from app.format import chunking
+from app.engines import collections as collections_mod, discovery, plugin_io
+from app.store import db
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.embedded.source import EmbeddedSource
 from app.plugins.wikipedia import archive

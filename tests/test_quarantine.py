@@ -31,8 +31,14 @@ from contextlib import closing
 import pytest
 from fastapi import HTTPException
 
-from app import (collections as collections_mod, copy_state, db, embeddings, health,
-                 louise, platform_config, query_service, run_check, worker)
+from app.engines import collections as collections_mod, embeddings, run_check
+from app.hold import copy_state
+from app.store import db, platform_config
+from app.node import health, worker
+from app.node import worker_publish
+from app.node import worker_acquire
+from app.surfaces import louise
+from app.ask import query_service
 from app.hold import collection as col, shard as shard_mod, envelope as env, runs as hold_runs
 from app.hold.codex import canonical_json
 from app.verify import backend_gate
@@ -51,7 +57,7 @@ OTHER_URL = f"{ENDPOINT}/upstream/another-encoder"
 def fresh():
     copy_state.reset_cache()
     copy_state._switch.clear()
-    worker._quarantine_nagged.clear()
+    worker_acquire._quarantine_nagged.clear()
     yield
     copy_state.reset_cache()
 
@@ -292,7 +298,7 @@ def test_a_changed_run_requarantines_every_collection_of_that_encoder_and_only_t
 
     # the gate runs AT ONCE, with nothing to embed and nobody asking
     con = db.connect(loaded["sister"])
-    worker._settle_the_run(con, loaded["sister"])
+    worker_publish._settle_the_run(con, loaded["sister"])
     assert R2 in hold_runs.statements(root, "sister", made["sister"], signer=ME)
     for name in ("gutenberg", "sister"):
         assert state_of(loaded[name]).state == "in-use", \
@@ -304,12 +310,12 @@ def test_a_copy_that_arrived_whole_is_gated_without_any_embed_work(node, endpoin
     attest(root, codex, "roots"); attest(root, codex, "chunks")
     attest(root, codex, "records-vs-origin")
     assert state_of(collection).test("gate").status == "open"
-    worker._settle_the_run(db.connect(collection), collection)
+    worker_publish._settle_the_run(db.connect(collection), collection)
     assert state_of(collection).state == "in-use"
 
     cost = endpoint.texts
     for _ in range(10):
-        worker._settle_the_run(db.connect(collection), collection)
+        worker_publish._settle_the_run(db.connect(collection), collection)
     assert endpoint.texts == cost, "settling a settled run costs the encoder nothing"
 
 
@@ -343,7 +349,7 @@ def test_a_failed_run_withholds_the_vector_leg_and_quarantines_nothing(node, end
 
 
 def test_the_search_says_that_the_vector_leg_was_withheld(node, endpoint, tmp_path):
-    from app import retrieval
+    from app.ask import retrieval
     root, collection, codex = node
     endpoint.tag = b"another model"
     tested_but_failed = [attest(root, codex, c) for c in
@@ -392,7 +398,7 @@ def test_in_the_reporting_deploy_nothing_is_withheld(node, endpoint):
     assert collection in query_service.resolve_collections(None)
 
     con = db.connect(collection)
-    assert worker._quarantine_allows(con, collection, "embedding") is True
+    assert worker_acquire._quarantine_allows(con, collection, "embedding") is True
     said = [r["message"] for r in con.execute(
         "SELECT message FROM events WHERE stage='control'")]
     assert any("REPORT ONLY" in m and "quarantine" in m for m in said), \
@@ -416,7 +422,7 @@ def test_enforced_a_quarantined_copy_enters_no_list_and_is_named(node, endpoint,
 
     con = db.connect(collection)
     for use in ("embedding", "bundle import", "archive import"):
-        assert worker._quarantine_allows(con, collection, use) is False
+        assert worker_acquire._quarantine_allows(con, collection, use) is False
     assert health._copy_state(collection)[0].startswith("withheld: quarantine")
 
 
@@ -561,7 +567,7 @@ def test_a_verdict_clears_the_note_of_an_attempt_that_could_not_run(node, endpoi
     state/, the copy's last word to anyone reading it. A pass or a fail
     removes it; an inconclusive run writes it, as before."""
     from types import SimpleNamespace as NS
-    from app import louise
+    from app.surfaces import louise
     from app.hold import check as chk
     root, collection, codex = node
     copy_state.note_origin_attempt(root, "gutenberg", codex, why="none re-fetched", now=NOW)
@@ -609,11 +615,11 @@ def test_a_command_asks_the_same_licence_resolution_as_the_worker(tmp_path, monk
     """Found on the reference node the day this was deployed: `hold collection
     show wikipedia` said "the licence is not acknowledged" while the worker
     said acknowledged. The command had no collection object to hand to
-    `app/licensing.py` — the builder refuses a yellow collection with no
+    `app/engines/licensing.py` — the builder refuses a yellow collection with no
     `ack.json` of its own — and judged from the Codex's class instead. But a
     Codex collection is acknowledged by ANY record of its pinned terms on this
     peer (04 §4.4), which only THE resolution knows."""
-    from app import licensing
+    from app.engines import licensing
     from tests.hold.conftest import pubmed
     codex = pubmed()
     assert codex.license.cls != "green" and codex.license.terms_sha256
@@ -668,7 +674,7 @@ def test_a_copy_in_use_before_enforcement_stays_in_use_and_says_by_whose_decisio
 
     assert copy_state.withholds(collection) is None
     assert collection in query_service.resolve_collections(None)
-    assert worker._quarantine_allows(db.connect(collection), collection, "embedding") is True
+    assert worker_acquire._quarantine_allows(db.connect(collection), collection, "embedding") is True
     assert health._copy_state(collection) == ("", "")
     held = copy_state.held(root, "gutenberg", codex)
     assert (held.state, held.reasons) == (s.state, s.reasons), "the command reads the same"
@@ -868,7 +874,7 @@ def test_an_image_running_the_codexs_versions_is_equivalent_by_invariant_3(node,
     version and every layer's chunker at its version make the same records
     and chunks (invariant 3), so such an image needs no per-image proof; an
     image whose parser version differs still does."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import equivalence
     root, collection, codex = node
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", NEWER)

@@ -5,7 +5,7 @@ went unreranked, unsaid)."""
 import tomllib
 from types import SimpleNamespace
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import held_file
 from app.hold import collection as col
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed

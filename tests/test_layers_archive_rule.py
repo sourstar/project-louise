@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from app import layers as layers_mod
-from app.layers import Layer
+from app.format import layers as layers_mod
+from app.format.layers import Layer
 
 
 @dataclass

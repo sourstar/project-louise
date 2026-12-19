@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import engine, seeding
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, Endpoint, Filter,
                                Transport)
@@ -143,7 +144,7 @@ def test_seeder_serves_published_torrents_and_credits_the_up_bucket(
 def test_network_page_has_a_real_seeding_table(isolated_config):
     """The seeding panel is no longer a placeholder: it renders the rows the
     worker's seeder publishes (the SSE payload's `seeding`)."""
-    from app import web
+    from app.surfaces import web
     html = web.TEMPLATES.env.get_template("network.html").render(request=None, active="network")
     assert "seed-table" in html and "seed-scope" in html
     assert "d.seeding" in html, "the page consumes the seeding rows from the stream"
@@ -189,7 +190,7 @@ def test_the_seeds_upload_no_faster_than_the_up_budget(tmp_path, isolated_config
     the seeder only counted what had gone out, so `[bandwidth] up_max` in
     platform.toml capped no seed (2026-10-19: 100 Mbit of upload, the
     operator's 20 % share of it is the ceiling). Unlimited is 0."""
-    from app import platform_config as pc
+    from app.store import platform_config as pc
     from app.acquire import transport_torrent as tt
     from app.transfer import manager as tm
 

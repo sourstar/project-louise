@@ -1,4 +1,4 @@
-"""The GPU governor (app/gpu_governor.py, docs/notes/scheduling.md §12).
+"""The GPU governor (app/engines/gpu_governor.py, docs/notes/scheduling.md §12).
 
 Measured live (2026-09-20): alone on the card, a chat call took 87 s at a
 mean of 990 MHz, and 64 s with the card's min_freq held at its maximum. The
@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from app import config, gpu, gpu_clock, gpu_governor, node_state
+from app.store import config, node_state
+from app.engines import gpu, gpu_clock, gpu_governor
 from app.rage import dispatch
 
 
@@ -148,7 +149,7 @@ def test_no_heartbeat_reads_as_absent(tmp_path, store, monkeypatch):
 def test_the_system_tab_says_when_the_governor_is_absent(tmp_path, isolated_config):
     """The operator (2026-09-20): if the governor is not available, say so in
     the System tab — it costs only performance."""
-    from app import web
+    from app.surfaces import web
     body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
         state="unset", url="", governor={"state": "absent"})
     assert "GPU governor not running" in body and "87 s against 64 s" in body

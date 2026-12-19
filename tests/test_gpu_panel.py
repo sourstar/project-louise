@@ -1,4 +1,4 @@
-"""The System page's GPU panel (app/gpu.py, /admin/system/gpu): the web
+"""The System page's GPU panel (app/engines/gpu.py, /admin/system/gpu): the web
 asks the probe over HTTP and never reads /proc itself."""
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, gpu, spaces, web
+from app.store import config
+from app.engines import gpu, spaces
+from app.surfaces import web
 
 ARC = gpu.GpuDevice(
     card="card0", pdev="0000:03:00.0", driver="xe", vendor_id="8086", device_id="e223",
@@ -26,7 +28,7 @@ def client(isolated_config, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("h", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
-    from app.api import app
+    from app.surfaces.api import app
     with TestClient(app) as c:
         c.headers["X-Admin-Token"] = "sekrit"
         yield c
@@ -128,7 +130,7 @@ def test_a_model_pushed_off_the_card_is_logged_never_shown_on_the_page(client, m
     and two models died. The page named it until 2026-12-01 (operator: "This
     is something that belongs to logging"): the keeper logs it once when it
     happens and once when it ends; the page says nothing of it."""
-    from app import resident
+    from app.engines import resident
     qwen, medcpt = ARC.processes
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
     assert "pushed off the card" not in client.get("/admin/system/gpu").text
@@ -181,10 +183,10 @@ def test_the_bar_says_what_the_processes_hold_and_what_no_process_shown_holds(cl
 
 def test_the_card_is_broken_down_by_model_louise_or_other(client, monkeypatch):
     """Operator, 2026-10-12: the panel lists every model on the card as
-    Louise's or another's, from LocalAI's own count (app/gpu_models.py)."""
+    Louise's or another's, from LocalAI's own count (app/engines/gpu_models.py)."""
     from dataclasses import replace
 
-    from app import gpu_models
+    from app.engines import gpu_models
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=()),)))
     monkeypatch.setattr(config, "CHAT_URL", "http://nas:30286/v1")
     monkeypatch.setattr(config, "CHAT_MODEL", "louise-chat-qwen3-8b")
@@ -199,10 +201,10 @@ def test_the_card_is_broken_down_by_model_louise_or_other(client, monkeypatch):
 
 def test_a_model_is_shown_on_its_own_card_and_the_cpu_has_a_card(client, monkeypatch):
     """Operator, 2026-11-11: each GPU card's models under "models", and a CPU
-    card with the models loaded there (app/gpu_models.py `by_card`)."""
+    card with the models loaded there (app/engines/gpu_models.py `by_card`)."""
     from dataclasses import replace
 
-    from app import gpu_models
+    from app.engines import gpu_models
     igpu = gpu.GpuDevice(card="card1", pdev="0000:c5:00.0", driver="amdgpu", vendor_id="1002",
                          device_id="13c0", vendor="AMD", name="Radeon 610M",
                          vram_total=516 << 20, vram_used=400 << 20,
@@ -271,7 +273,7 @@ def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(mon
     names the model LocalAI last listed at that backend's pid."""
     from dataclasses import replace
 
-    from app import model_load, resident
+    from app.engines import model_load, resident
     off = gpu.GpuProcess(371292, "llama-cpp-fallback", "llama-cpp-fallback", "localai",
                          416 * 1024, 423928 * 1024, ns_pid=301)
     said: list[tuple[str, str]] = []

@@ -6,7 +6,7 @@ entry with its reason.
 
 A module "does network I/O" when its CODE (not a comment, not a string)
 calls a network client: httpx's client or module-level verbs, the pooled
-model client app/httpc.py, requests / urllib.request / ftplib / a raw
+model client app/engines/httpc.py, requests / urllib.request / ftplib / a raw
 socket, libtorrent, or a subprocess whose argv is git / rsync / curl /
 wget / ssh / scp / sftp / aria2c. A module that only names httpx's
 exception classes, or that hands a URL to a transport, is not one.
@@ -26,20 +26,20 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent / "app"
 
 #: Model-server calls are not bulk transfer: they carry a model's input and
-#: output, which the budget has never covered (app/httpc.py says so), and
+#: output, which the budget has never covered (app/engines/httpc.py says so), and
 #: metering them would put a query's encoder call behind a backfill
 #: download. Every entry is a module that talks ONLY to a model server or to
 #: the node's own services — never to an origin or a peer.
 MODEL_CALLS = "model-server call (encoder, chat, rerank, translate): not bulk transfer"
 EXEMPT: dict[str, str] = {
-    "app/httpc.py": f"{MODEL_CALLS} — the pooled client every model call shares",
+    "app/engines/httpc.py": f"{MODEL_CALLS} — the pooled client every model call shares",
     "app/rage/origin_client.py": "it MAKES the one client per origin and moves no byte itself: every "
                                  "request through it is made, and drawn, by its caller "
                                  "(app/acquire/transport_https.py, app/acquire/met.py)",
-    "app/embeddings.py": f"{MODEL_CALLS} — the encoder",
-    "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
-    "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
-    "app/llm.py": f"{MODEL_CALLS} — the chat model",
+    "app/engines/embeddings.py": f"{MODEL_CALLS} — the encoder",
+    "app/engines/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
+    "app/ask/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
+    "app/engines/llm.py": f"{MODEL_CALLS} — the chat model",
     "app/hold/step_create.py": f"{MODEL_CALLS} — at a step-sister's create: the describer's served file "
                                f"(/api/models/edit) and its load in force (VeGa's /vega/loads, /vega/runs)",
     "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out) and "
@@ -48,29 +48,29 @@ EXEMPT: dict[str, str] = {
                               f"for its weights and concurrency group, kept 5 minutes",
     "app/hold/read_stage.py": f"{MODEL_CALLS} — the describer's load in force (VeGa's /vega/loads), asked "
                               f"after each figure the read stage reads",
-    "app/translate.py": f"{MODEL_CALLS} — the translation model",
-    "app/model_load.py": f"{MODEL_CALLS} — the runner's /system, a model's config (/api/models/config-json, "
+    "app/engines/translate.py": f"{MODEL_CALLS} — the translation model",
+    "app/engines/model_load.py": f"{MODEL_CALLS} — the runner's /system, a model's config (/api/models/config-json, "
                          f"its backend read without a load) and its backend (/backend/shutdown, /backend/park, "
                          f"/backend/monitor)",
-    "app/localai_reclaimer.py": f"{MODEL_CALLS} — the runner's own settings, read and written back to turn its "
+    "app/engines/localai_reclaimer.py": f"{MODEL_CALLS} — the runner's own settings, read and written back to turn its "
                                 f"memory reclaimer on or off with the node's rule: a few kB, at a change of mode",
-    "app/model_pins.py": f"{MODEL_CALLS} — LocalAI's pin API",
-    "app/translate_slots.py": f"{MODEL_CALLS} — LocalAI's model-config API, MADLAD's slots",
-    "app/gate_twin.py": f"{MODEL_CALLS} — LocalAI's model-config API, the gate's twin load",
-    "app/run_check.py": f"{MODEL_CALLS} — the run an encoder states (Louise-Run)",
+    "app/engines/model_pins.py": f"{MODEL_CALLS} — LocalAI's pin API",
+    "app/engines/translate_slots.py": f"{MODEL_CALLS} — LocalAI's model-config API, MADLAD's slots",
+    "app/engines/gate_twin.py": f"{MODEL_CALLS} — LocalAI's model-config API, the gate's twin load",
+    "app/engines/run_check.py": f"{MODEL_CALLS} — the run an encoder states (Louise-Run)",
     "app/vega/client.py": f"{MODEL_CALLS} — VeGa, the encoders' wrapper",
     "app/vega/trees.py": f"{MODEL_CALLS} — VeGa's image tree of an encoder's engine",
-    "app/gpu.py": f"{MODEL_CALLS} — the GPU probe beside the model containers",
-    "app/gpu_models.py": f"{MODEL_CALLS} — the models the runner lists",
-    "app/api.py": f"{MODEL_CALLS} — `GET /v1/models` of the node's model container",
-    "app/web.py": f"{MODEL_CALLS} — the System page's health pings of the model endpoints",
-    "app/speech.py": f"{MODEL_CALLS} — the speech model and its voice profiles",
-    "app/synthetic_voice.py": f"{MODEL_CALLS} — a synthetic voice made: the speech models and the voice profiles",
-    "app/transcribe.py": f"{MODEL_CALLS} — the speech-to-text model and LocalAI's voice-activity /vad",
-    "app/voice.py": f"{MODEL_CALLS} — the model server's /v1/models, for `node speech show`",
-    "app/speaker.py": f"{MODEL_CALLS} — the speaker encoder, LocalAI's /v1/voice/embed: one spoken "
+    "app/engines/gpu.py": f"{MODEL_CALLS} — the GPU probe beside the model containers",
+    "app/engines/gpu_models.py": f"{MODEL_CALLS} — the models the runner lists",
+    "app/surfaces/api.py": f"{MODEL_CALLS} — `GET /v1/models` of the node's model container",
+    "app/surfaces/web.py": f"{MODEL_CALLS} — the System page's health pings of the model endpoints",
+    "app/ask/speech.py": f"{MODEL_CALLS} — the speech model and its voice profiles",
+    "app/ask/synthetic_voice.py": f"{MODEL_CALLS} — a synthetic voice made: the speech models and the voice profiles",
+    "app/ask/transcribe.py": f"{MODEL_CALLS} — the speech-to-text model and LocalAI's voice-activity /vad",
+    "app/ask/voice.py": f"{MODEL_CALLS} — the model server's /v1/models, for `node speech show`",
+    "app/ask/speaker.py": f"{MODEL_CALLS} — the speaker encoder, LocalAI's /v1/voice/embed: one spoken "
                       f"question's or one enrolment clip's speech in, one voice vector out",
-    "app/resident.py": f"{MODEL_CALLS} — the speech models' one-request preload and the "
+    "app/engines/resident.py": f"{MODEL_CALLS} — the speech models' one-request preload and the "
                        f"reclaimer's threshold (/api/settings)",
 }
 
@@ -80,7 +80,7 @@ _NET_BINARIES = {"git", "rsync", "curl", "wget", "ssh", "scp", "sftp", "aria2c"}
 _CLIENT_CALLS = {
     "httpx": {"Client", "AsyncClient", "get", "post", "put", "patch", "delete", "head",
               "options", "request", "stream"},
-    "app.httpc": {"client", "get", "post", "put", "patch"},
+    "app.engines.httpc": {"client", "get", "post", "put", "patch"},
     # RAGE's one client per origin (app/rage/origin_client.py): its user draws
     "app.rage.origin_client": {"client_for"},
     "requests": {"Session", "get", "post", "put", "patch", "delete", "head", "options", "request"},
@@ -236,8 +236,8 @@ def test_the_detector_sees_calls_not_comments_and_not_exception_classes():
     assert network_io("import httpx\nhttpx.get('http://x')\n") == {"httpx.get"}
     assert network_io("def f():\n    import httpx\n    with httpx.Client() as c:\n        c.get('u')\n") \
         == {"httpx.Client"}
-    assert network_io("from . import httpc\nhttpc.post('u')\n", "app.embeddings") == {"app.httpc.post"}
-    assert network_io("from .. import httpc\nhttpc.get('u')\n", "app.vega.client") == {"app.httpc.get"}
+    assert network_io("from . import httpc\nhttpc.post('u')\n", "app.engines.embeddings") == {"app.engines.httpc.post"}
+    assert network_io("from ..engines import httpc\nhttpc.get('u')\n", "app.vega.client") == {"app.engines.httpc.get"}
     assert network_io("import subprocess\nsubprocess.run(['git', 'clone', u])\n") == {"subprocess git"}
     assert network_io("import subprocess\nsubprocess.run(['cp', '-a', a, b])\n") == set()
     assert network_io("x = ['rsync', '-a']\n") == set(), "no subprocess, no rsync run"
@@ -261,11 +261,11 @@ def test_the_detector_sees_each_way_of_drawing():
 
 def test_the_runner_exemption_names_every_route_it_asks():
     """An exemption's reason says what the module asks of the model server:
-    a route added to app/model_load.py (2026-11-26: the model's config, read
+    a route added to app/engines/model_load.py (2026-11-26: the model's config, read
     for its engine) is named there, or this fails."""
     import re
-    src = (APP / "model_load.py").read_text(encoding="utf-8")
+    src = (APP / "engines" / "model_load.py").read_text(encoding="utf-8")
     routes = {m.rstrip("/") for m in re.findall(r'f"\{[^}]+\}(/[a-z/-]+)', src)}
     assert routes >= {"/system", "/api/models/config-json"}, routes
-    missing = sorted(r for r in routes if r not in EXEMPT["app/model_load.py"])
-    assert not missing, f"app/model_load.py asks {missing} of the runner and its exemption does not say so"
+    missing = sorted(r for r in routes if r not in EXEMPT["app/engines/model_load.py"])
+    assert not missing, f"app/engines/model_load.py asks {missing} of the runner and its exemption does not say so"

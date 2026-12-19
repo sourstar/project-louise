@@ -10,7 +10,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, config, db, worker
+from app.engines import collections as collections_mod
+from app.store import config, db
+from app.node import worker_embed
 from app.verify import backend_gate
 
 
@@ -179,10 +181,10 @@ def test_next_book_skips_embed_when_gate_blocks(tmp_path):
     con.execute("INSERT INTO embed_queue(uid, priority, ts) VALUES('gutenberg:1', 1, 1)")
     scope = {"embed_mode": "all"}
 
-    stage, row = worker._next_book(con, scope)
+    stage, row = worker_embed._next_book(con, scope)
     assert stage == "embed" and row["uid"] == "gutenberg:1"
 
-    stage, row = worker._next_book(con, scope, embed_allowed=False)
+    stage, row = worker_embed._next_book(con, scope, embed_allowed=False)
     assert stage == "rdf" and row["uid"] == "gutenberg:2"
 
 
@@ -204,7 +206,7 @@ def _cli_collection(tmp_path, monkeypatch, version: int, embed=True):
 
 
 def _rebaseline(tmp_path, *extra):
-    from app import louise
+    from app.surfaces import louise
     return louise.main(["hold", "embedder", "rebaseline", "test",
                         "--root", str(tmp_path), *extra])
 

@@ -7,7 +7,8 @@ are the Codex's space (02 §2.4, 07 §7.8). There is no default encoder.
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, embeddings, spaces
+from app.engines import collections as collections_mod, embeddings, spaces
+from app.store import config
 from tests.conftest import codex_collection
 
 #: the test Codex's space is MedCPT's: f16, ctx 512, dim 768
@@ -84,7 +85,7 @@ def test_a_file_without_its_model_keys_is_refused_for_that_collection_only(
     served, unreadable = collections_mod.load_all(skip_unreadable=True)
     assert "good" in {c.name for c in served} and unreadable == []
     # and `hold config show` names it with its reason
-    from app import effective_config
+    from app.hold import effective_config
     shown = {r["name"]: r["reason"] for r in effective_config.show()["refused"]}
     assert why in shown["old"]
 

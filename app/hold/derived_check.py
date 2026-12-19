@@ -6,7 +6,7 @@ no longer held, so no snapshot comparison is possible).
 
 For every document the stages marked done, on the parse pool
 (`parallel.compute_pages`, the worker's own `chunks` and `metadata`):
-  * the chunks the fts stage would write now (`worker._load_chunks`, from
+  * the chunks the fts stage would write now (`worker_embed._load_chunks`, from
     the document's current record — one parse) against the rows the text
     index holds IN THE GROUPS ITS LANGUAGE NAMES NOW, by id, heading and
     text — read from every group (`fts.stored_by_group`, a page at a time),
@@ -44,7 +44,7 @@ _DOC_FIELDS = ("title", "authors", "lang", "subjects", "bookshelves")
 
 
 def _groups(collection, lang: str | None) -> list[str]:
-    from app import fts
+    from app.store import fts
     return fts.groups_for_lang(collection, lang)
 
 
@@ -131,7 +131,8 @@ def verify(root, name: str, *, apply: bool = False, every: int = 1, limit: int |
     over); a dry run or a sample keeps none."""
     import json
     from contextlib import closing
-    from app import db, fts, parallel, validity as validity_mod
+    from app.store import db, fts
+    from app.engines import parallel, validity as validity_mod
     from . import collection as col, records as rec
     from .carry import REDERIVE_MARKS
     root = Path(root)

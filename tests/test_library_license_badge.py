@@ -5,8 +5,9 @@ get it, an unacknowledged yellow one does not. It used to follow
 a ✓ and every green one looked unchecked (operator, 2026-09-15)."""
 import pytest
 
-from app import collections as collections_mod, licensing, web
-from app import collection_card
+from app.engines import collections as collections_mod, licensing
+from app.surfaces import web
+from app.node import collection_card
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def test_the_template_draws_the_check_mark_from_ok():
     from pathlib import Path
     # the card's top is its own fragment since 2026-11-16 (library.html and
     # user_library.html both include it)
-    library = (Path(web.__file__).parent / "templates" / "_fragments"
+    library = (Path(web.__file__).parents[1] / "templates" / "_fragments"
                / "collection_card_top.html").read_text(encoding="utf-8")
     assert "' ✓' if c.license.ok" in library
     assert "' ✓' if c.license.ack_recorded" not in library

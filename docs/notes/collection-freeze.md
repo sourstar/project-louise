@@ -22,11 +22,11 @@ lost):
 
 | what stops | where | why it is an update |
 |---|---|---|
-| **acquisition from the origin**: the fetch stage (06 §6.6) does nothing — no corpus fetch, no remote archive download; a fetch already running ends at its unit (07 §7.7: rsync's `.part` kept, the byte offset committed) | `worker._acquire`, `_acquire_archive`, the fetch's stop | it is how origin updates arrive |
-| **discovery's scan of the origin**: the corpus is not enumerated, so no document is re-opened because its origin file changed on disk and none is added; a scan already running ends at its next batch, its cursor committed that far | `worker._scan_only` | a corpus mounted from elsewhere changes under Louise without a fetch; "it stays as it is" covers that too |
+| **acquisition from the origin**: the fetch stage (06 §6.6) does nothing — no corpus fetch, no remote archive download; a fetch already running ends at its unit (07 §7.7: rsync's `.part` kept, the byte offset committed) | `worker_acquire._acquire`, `_acquire_archive`, the fetch's stop | it is how origin updates arrive |
+| **discovery's scan of the origin**: the corpus is not enumerated, so no document is re-opened because its origin file changed on disk and none is added; a scan already running ends at its next batch, its cursor committed that far | `worker_acquire._scan_only` | a corpus mounted from elsewhere changes under Louise without a fetch; "it stays as it is" covers that too |
 | **intake from peers**: no member of the snapshot is fetched, no newer snapshot is pulled into the copy, no bundle is taken in — by event or by digest | `share/transport.beat`, `share/accept.beat` | a peer's newer snapshot and its members are the collection's next version |
 | **a deposit collection's subscribed sources** (06 §6.7) are not refreshed. *Added 2026-12-18 (architecture's reading, the operator's to overrule):* a source never fetched is fetched once — it is the `source add` a person typed, below | `hold/sources.py` `held` | a refresh is how a subscribed page's update arrives |
-| **the update by cadence** (`hold collection update`, docs/notes/collection-updates.md): no pass starts, and one running ends at its unit. *Added 2026-12-18* | `worker._update_beat` | it is the origin's next version, fetched on the node's own clock |
+| **the update by cadence** (`hold collection update`, docs/notes/collection-updates.md): no pass starts, and one running ends at its unit. *Added 2026-12-18* | `worker_maintain._update_beat` | it is the origin's next version, fetched on the node's own clock |
 
 *Each ends at its unit when the freeze is thrown WHILE it runs (2026-12-18):
 the worker's own fetch has since 2026-11-26; the intake from peers, the
@@ -40,7 +40,7 @@ the document alone would move the cursor past the change, and the scan after
 the unfreeze would skip it for good: the change lost, not owed. Not scanning
 at all is the only form that is both "stays as it is" and "catches up". What
 the scan does after it — the slice scope and the embed selection, both over
-the manifest as it is (app/slice_scope.py, app/embed_select.py) — still
+the manifest as it is (app/engines/slice_scope.py, app/engines/embed_select.py) — still
 runs, so a change to `slices`, `embed_slices` or the embed policy applies to
 the version held.
 
@@ -265,7 +265,7 @@ the other.
 stops processing (§7.5 rule 2: a verb is §7.2's). **07 §7.3**, the tree
 under `louise node` and the notes beside `pause`; the routes follow (`POST
 /api/node/freeze`, `/api/node/unfreeze`: one route per command of the tree,
-app/api_commands.py). **07 §7.8**, the state-database row and the exception
+app/surfaces/api_commands.py). **07 §7.8**, the state-database row and the exception
 (the mode, a collection's pause, a collection's freeze), and `frozen/` in
 the state directory's line. In 07's tree, `snapshot create`'s help said
 "freeze the current records as this month's snapshot"; it says "fix" now,
@@ -275,7 +275,7 @@ so the word has one meaning. **01**, the vocabulary: *frozen*.
 survives a restart; the freeze is the third, by the same reason. CLAUDE.md
 is the operator's to edit; the text it would take: "A paused or FROZEN
 collection (`node pause|freeze <collection>`) survives a restart for the
-same reason (app/node_state.py)."
+same reason (app/store/node_state.py)."
 
 **09 §9.9**, the `benchmarks` and `members` rows: a frozen collection does
 not count toward `benchmarks`, and its `members` are the aligned ones (04
@@ -321,11 +321,11 @@ an encoder unfreezes to receive peers' vectors.
 
 ## 11. What the Library card and the status display should show
 
-*Built 2026-11-08: the badge, who and when under Details (app/status.py
+*Built 2026-11-08: the badge, who and when under Details (app/hold/status.py
 `frozen`) and Unfreeze (07 §7.3). Not yet on the card: the snapshot
 sentence and the shared line from `share.frozen.summary`.*
 
-Left to the worker building app/status.py (not touched here). From
+Left to the worker building app/hold/status.py (not touched here). From
 `node_state.frozen_since(name)` (who and when, read creating nothing) and
 `share.frozen.summary(root, collection, snapshot)` (`snapshot_id`,
 `newest_read`, `aligned_files` of `files`):

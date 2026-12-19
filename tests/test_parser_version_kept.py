@@ -5,7 +5,7 @@ whose `at_parser_version` named its own version by number ("13 is this one")
 kept answering for 13 after a bump to 14: the image would claim the Codex's
 parser without carrying it, and the per-image proof would be skipped
 (test_quarantine's invariant-3 test, red on main c7065dbe)."""
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 
 
 def test_whatever_plugin_at_answers_parses_at_the_version_asked():

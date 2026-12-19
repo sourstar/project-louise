@@ -1,4 +1,4 @@
-"""`louise user hides` (app/hide_lists.py, app/hold/past_ids.py; 2026-12-19).
+"""`louise user hides` (app/ask/hide_lists.py, app/hold/past_ids.py; 2026-12-19).
 The users tab hides by collection id (07 §7.4); until that day no change of
 id re-pointed the lists, and on the node three readers each hid seven ids
 nothing held. What an id of a list is today is read from the collections'
@@ -9,7 +9,8 @@ import json
 
 import pytest
 
-from app import auth, hide_lists, louise, users
+from app.ask import auth, hide_lists, users
+from app.surfaces import louise
 from app.hold import collection as col, past_ids, pin_run, recreate, refit
 from app.hold.codex import Codex
 from tests.hold.conftest import pubmed

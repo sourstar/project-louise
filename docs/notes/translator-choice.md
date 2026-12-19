@@ -9,7 +9,7 @@ Local copies and raw outputs: `tools/measure/out/xlate_choice/`.*
 
 **Built 2026-10-12 (operator: "do it"):** `[translate] reading` in
 platform.toml (07 §7.8) sends what is read in Latin and Ancient Greek to
-Index-Translate-9B (app/translate.py `translate_reading`, the template
+Index-Translate-9B (app/engines/translate.py `translate_reading`, the template
 measured here); everything else, and every search, stays on MADLAD.
 
 **Complete (2026-10-11).** The operator's GPU pause stopped the first run
@@ -41,7 +41,7 @@ before Index-Translate-9B and TranslateGemma-12B; both ran on 2026-10-10/11
 
 | model | where | file | languages (card) | how it is asked |
 |---|---|---|---|---|
-| MADLAD-400-3B-MT (today) | `louise-translate-madlad` | bf16, torch XPU | 400+ | one `/v1/completions` per batch, the JSON `{"items": [...]}` (app/translate.py) |
+| MADLAD-400-3B-MT (today) | `louise-translate-madlad` | bf16, torch XPU | 400+ | one `/v1/completions` per batch, the JSON `{"items": [...]}` (app/engines/translate.py) |
 | Hy-MT2-1.8B | LocalAI gallery `hy-mt2-1.8b-q8` | Q8_0, 1.9 GB | 33, **no Finnish** | chat: "Translate the following text into {lang}. Note that you should only output the translated result without any additional explanation:\n\n{text}" |
 | Hy-MT2-7B | gallery `hy-mt2-7b-q4`, which **resolves to the Q8_0 file** | Q8_0, 8.0 GB | 33, no Finnish | the same |
 | EuroLLM-9B-Instruct | gallery `eurollm-9b-instruct` | Q4_K_M, 5.6 GB | EU 24 + zh, ja, ko, … | chat: "Translate the following {src} source text to {tgt}:\n{src}: {text} \n{tgt}: " |
@@ -176,7 +176,7 @@ torch backend had the same exposure ("[n] citations at risk", above); the
 switch did not cause it, the all-languages answer (3,913 characters, many
 citations) exposed it.
 
-So app/translate.py's t5 path keeps them out of the model's sight — the
+So app/engines/translate.py's t5 path keeps them out of the model's sight — the
 standard handling of inline codes in machine translation (XLIFF/Okapi: the
 codes are removed before the engine and restored after): the cut closes a
 segment after a sentence that carries a citation, the segment's `[n]` are
@@ -279,7 +279,7 @@ with `cache_ram:0`. Neither the 7B (1.0 GB) nor EuroLLM (0.7 GB) showed it.
    and gains nothing for it; it reads Ancient Greek worse than MADLAD, and
    its weights carry the Gemma terms.
 5. **Code changes if an LLM translator is ever used** (none now):
-   - `app/translate.py` speaks the louise-madlad batch shape. An llama.cpp
+   - `app/engines/translate.py` speaks the louise-madlad batch shape. An llama.cpp
      translator needs one request per item in that model's prompt shape (the
      table above), the items of a batch sent concurrently up to the slot
      count, and the language list from config, since `{"languages": true}`
@@ -372,7 +372,7 @@ Nothing below is built.*
 llama.cpp to use madlad model, without breaking the existing interfaces …
 implement and test the code, I give you the exclusive use of the CPU/GPU
 tonight"). BUILT as P4 (localai-bugs.md): the wave scheduler in the server,
-under P3's guard, plus Louise's client side — app/translate.py's t5 shape
+under P3's guard, plus Louise's client side — app/engines/translate.py's t5 shape
 (one raw `<2xx> segment` prompt per segment, the torch backend's cut, a
 call's segments sent at once, the clean-up; the shape determined from the
 server, never configured). The model runs on its OWN backend
@@ -514,7 +514,7 @@ load MADLAD in query mode and page it eventually".
 
 **The preload.** Query mode's 35B left MADLAD outside the keeper's budget, so
 each Quality search paid MADLAD's cold load. Query mode now preloads it past
-the card and pages it, never unloading anything for it (app/resident.py, "IN
+the card and pages it, never unloading anything for it (app/engines/resident.py, "IN
 QUERY MODE THE TRANSLATION MODEL IS PRELOADED OVER THE CARD";
 `model_evict.make_room(page_only=True)`).
 

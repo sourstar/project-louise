@@ -85,6 +85,24 @@ def test_the_merge_through_the_mover_lands_mains_edit_in_the_moved_function(repo
     assert _git(repo, "worktree", "list").count("\n") == 0, "the throwaway worktrees are gone"
 
 
+def test_a_file_of_mains_the_mover_cannot_follow_is_merged_as_it_is_and_said(repo):
+    """main wrote a test that takes the module from a fixture's value and
+    calls a moved name through it. The mover leaves such a file and says so
+    (tools/layout_move.py `ByHand`); the merge must not stop on it, and must
+    not keep it to itself: the line is in what the merge says of main."""
+    _git(repo, "checkout", "-q", "main")
+    (repo / "tests" / "test_fixture.py").write_text(
+        "def events():\n    from pkg import web\n    return web, 'n'\n\n\n"
+        "def test_it():\n    web, name = events()\n    assert web.card(name)\n")
+    main = _commit(repo, "main reaches the card through a fixture")
+    _git(repo, "checkout", "-q", "layout")
+    got = mg.merge(repo, "main", rows=[ROW], also=ALSO)
+    assert got["conflicts"] == [] and got["theirs"] == main
+    said = [line for side in got["said"].values() for line in side]
+    assert any(line.startswith("change it by hand: tests/test_fixture.py") for line in said), said
+    assert "web.card(name)" in (repo / "tests" / "test_fixture.py").read_text(), "as main has it"
+
+
 def test_a_dry_run_changes_nothing(repo):
     head = _git(repo, "rev-parse", "HEAD")
     got = mg.merge(repo, "main", rows=[ROW], also=ALSO, dry_run=True)
@@ -101,6 +119,53 @@ def test_two_edits_of_the_same_lines_conflict_where_the_function_is_now(repo):
     assert got["conflicts"] == ["pkg/target.py"]
     assert "<<<<<<<" in target.read_text() and "main's edit" in target.read_text()
     assert mg.main(["main", "--repo", str(repo), "--dry-run"]) == 2, "a merge is under way: not clean"
+
+
+def test_main_merged_what_this_branch_had_merged_and_the_bases_are_merged_first(repo):
+    """A criss-cross: two fixes cut from main, each merged here and then by
+    main — two merge bases. Over either one alone the other fix reads as
+    made by both sides, and where this branch went on changing its lines
+    that is a conflict; over the two merged, git's own virtual ancestor,
+    nothing is."""
+    mg.merge(repo, "main", rows=[ROW], also=ALSO)
+    _commit(repo, "main merged across the move")
+    heads = {}
+    for name, path, old, new in (("fix-a", "pkg/web.py", "cfg.X\n", "cfg.X and 'a'\n"),
+                                 ("fix-b", "pkg/db.py", '"db"', '"db-b"')):
+        _git(repo, "checkout", "-q", "-b", name, "main")
+        f = repo / path
+        assert old in f.read_text()
+        f.write_text(f.read_text().replace(old, new))
+        heads[name] = _commit(repo, name)
+    _git(repo, "checkout", "-q", "layout")
+    for name in heads:
+        assert mg.merge(repo, name, rows=[ROW], also=ALSO)["conflicts"] == []
+        _commit(repo, f"{name} merged here")
+    for path, old, new in (("pkg/web.py", "'a'", "'a2'"), ("pkg/db.py", "db-b", "db-b-here")):
+        f = repo / path
+        assert old in f.read_text()
+        f.write_text(f.read_text().replace(old, new))
+    _commit(repo, "this branch goes on changing the lines of both fixes")
+    _git(repo, "checkout", "-q", "main")
+    for name in heads:
+        _git(repo, "merge", "-q", "--no-ff", "-m", f"main merges {name}", name)
+    (repo / "pkg" / "config.py").write_text("X = 2\n")
+    main = _commit(repo, "main, after")
+    _git(repo, "checkout", "-q", "layout")
+
+    assert sorted(_git(repo, "merge-base", "--all", "HEAD", "main").split()) == sorted(heads.values())
+    for name, path in (("fix-a", "pkg/db.py"), ("fix-b", "pkg/web.py")):
+        over_one = mg.merge(repo, "main", rows=[ROW], also=ALSO, dry_run=True, base=heads[name])
+        assert over_one["conflicts"] == [path] and over_one["bases"] == [heads[name]]
+    got = mg.merge(repo, "main", rows=[ROW], also=ALSO)
+    assert got["conflicts"] == [] and got["base_conflicts"] == []
+    assert sorted(got["bases"]) == sorted(heads.values()) and got["base"] not in heads.values()
+    assert "'a2'" in (repo / "pkg" / "web.py").read_text() and "db-b-here" in (repo / "pkg" / "db.py").read_text()
+    assert (repo / "pkg" / "config.py").read_text() == "X = 2\n", "what main did since is merged"
+    assert _git(repo, "rev-parse", "MERGE_HEAD") == main
+    assert mg.git("branch", "--contains", got["base"], cwd=repo)[1] == "", "the merged bases are on no branch"
+    _commit(repo, "main merged")
+    assert mg.main(["main", "--repo", str(repo)]) == 2, "merged already"
 
 
 def test_it_refuses_a_checkout_with_changes_and_a_branch_merged_already(repo):

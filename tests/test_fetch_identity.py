@@ -1,7 +1,7 @@
 """Who the node says it is to an origin that asks (operator, 2026-12-08):
 the operator's own name (platform.toml `[node] fetch_identity`), else the
 peer id, else "Project Louise"; resolved at every request, written in ONE
-module (app/fetch_identity.py)."""
+module (app/store/fetch_identity.py)."""
 from __future__ import annotations
 
 import re
@@ -10,11 +10,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import fetch_identity, platform_config
+from app.store import fetch_identity, platform_config
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
-#: a declared identity written as a literal anywhere but app/fetch_identity.py
+#: a declared identity written as a literal anywhere but app/store/fetch_identity.py
 _LITERAL = [
     re.compile(r"""["']User-Agent["']\s*:\s*f?["']"""),          # {"User-Agent": "..."}
     re.compile(r"""["']user_agent["']\s*:\s*f?["']"""),          # libtorrent's setting
@@ -117,7 +117,7 @@ def test_every_declared_identity_comes_from_the_one_module():
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
             if any(r.search(line) for r in _LITERAL):
                 found.append(f"{p.relative_to(APP.parent)}:{i}: {line.strip()}")
-    assert not found, "an identity written outside app/fetch_identity.py:\n" + "\n".join(found)
+    assert not found, "an identity written outside app/store/fetch_identity.py:\n" + "\n".join(found)
 
 
 def test_the_fetchers_declare_it(node):
@@ -134,7 +134,7 @@ def test_the_fetchers_declare_it(node):
 
 def test_the_command_shows_sets_and_resets(node, capsys):
     import json
-    from app import louise
+    from app.surfaces import louise
     node.peer = PEER
     assert louise.main(["node", "identity", "set", "Project Louise"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -151,8 +151,9 @@ def test_the_command_shows_sets_and_resets(node, capsys):
 def test_the_network_tab_shows_sets_and_resets_it_for_an_admin_only(isolated_config, node, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app import config, model_pins
-    from app.api import app
+    from app.store import config
+    from app.engines import model_pins
+    from app.surfaces.api import app
     said = []
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     monkeypatch.setattr(model_pins, "node_event", lambda level, text: said.append(text))

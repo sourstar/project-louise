@@ -8,7 +8,10 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, embeddings, worker
+from app.engines import collections as collections_mod, embeddings
+from app.store import db
+from app.node import worker
+from app.node import worker_embed
 
 
 class FakePlugin:
@@ -74,7 +77,7 @@ def test_documents_embed_concurrently_and_queue_drains(collection, monkeypatch):
     active = _concurrent_embed(monkeypatch, observed)
     recipe = collections_mod.recipe_for(collection)
 
-    assert worker._embed_parallel(con, collection, recipe) is True
+    assert worker_embed._embed_parallel(con, collection, recipe) is True
     assert active["peak"] >= 2, "documents must actually overlap in flight"
     done = con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0]
     # a sliding window: one call streams through EVERY candidate (it used to
@@ -85,7 +88,7 @@ def test_documents_embed_concurrently_and_queue_drains(collection, monkeypatch):
 
     # nothing left: the next call finds no work
     assert con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=0").fetchone()[0] == 0
-    assert worker._embed_parallel(con, collection, recipe) is False
+    assert worker_embed._embed_parallel(con, collection, recipe) is False
 
 
 def test_one_bad_document_is_isolated(collection, monkeypatch):
@@ -98,8 +101,8 @@ def test_one_bad_document_is_isolated(collection, monkeypatch):
     monkeypatch.setattr(embeddings, "_embed_texts", flaky)
     recipe = collections_mod.recipe_for(collection)
 
-    worker._embed_parallel(con, collection, recipe)
-    worker._embed_parallel(con, collection, recipe)
+    worker_embed._embed_parallel(con, collection, recipe)
+    worker_embed._embed_parallel(con, collection, recipe)
     bad = con.execute("SELECT error, retries FROM documents WHERE uid='fake:2'").fetchone()
     assert bad["error"] and "hiccup" in bad["error"] and bad["retries"] >= 1
     done = con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0]
@@ -234,7 +237,7 @@ def test_transient_failures_leave_documents_untouched_in_the_parallel_path(
             raise RuntimeError("embed server HTTP 503: Loading model") from e
     monkeypatch.setattr(embeddings, "_embed_texts", fail)
 
-    assert worker._embed_parallel(con, collection, collections_mod.recipe_for(collection)) is False
+    assert worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection)) is False
     rows = con.execute("SELECT error, retries, embed_done FROM documents").fetchall()
     assert all(r["error"] is None and r["retries"] == 0 and r["embed_done"] == 0
                for r in rows), "a deferral writes nothing onto a document"
@@ -284,7 +287,7 @@ def test_a_batch_is_one_read_and_one_commit_not_one_per_document(collection, mon
     monkeypatch.setattr(embeddings, "_written_chunks", per_document_read)
     con = db.connect(collection)
 
-    assert worker._embed_parallel(con, collection, collections_mod.recipe_for(collection)) is True
+    assert worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection)) is True
     assert _marked(con) == 8
     tbl = embeddings._conn(collection).open_table(embeddings.TABLE)
     assert tbl.count_rows() == 8
@@ -300,14 +303,14 @@ def test_a_batch_resumes_and_rebuilds_as_one_document_at_a_time_would(collection
     texts = []
     _counting_vectors(monkeypatch, texts)
     now = {n: _chunks_of(n, parts=3) for n in range(1, 9)}
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: now[int(row["native_id"])])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: now[int(row["native_id"])])
     embeddings.upsert_book(1, "en", now[1][:1], collection)            # partial
     embeddings.upsert_book(2, "en", [dict(c, id=f"fake:2:{c['seq'] + 10}:1")
                                      for c in now[2]], collection)      # recut: other ids
     texts.clear()
     con = db.connect(collection)
 
-    worker._embed_parallel(con, collection, collections_mod.recipe_for(collection))
+    worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection))
     assert _marked(con) == 8
     assert _stored_ids(collection) == sorted(c["id"] for n in now for c in now[n]), \
         "each current chunk once; the recut document's old ids gone"
@@ -333,13 +336,13 @@ def test_a_batch_written_but_not_marked_is_marked_later_without_the_encoder(
     con = db.connect(collection)
     recipe = collections_mod.recipe_for(collection)
 
-    worker._embed_parallel(con, collection, recipe)
+    worker_embed._embed_parallel(con, collection, recipe)
     assert _marked(con) == 0, "a mark that failed marks nothing"
     written = embeddings._conn(collection).open_table(embeddings.TABLE).count_rows()
     assert written >= 1
 
     monkeypatch.setattr(worker.bundle_ledger, "clear_verification", real_clear)
-    worker._embed_parallel(con, collection, recipe)
+    worker_embed._embed_parallel(con, collection, recipe)
     assert _marked(con) == 8
     assert len(texts) == 8, "each text reached the encoder once, over both passes"
     assert len(_stored_ids(collection)) == 8
@@ -351,7 +354,7 @@ def test_an_import_between_a_batchs_read_and_its_commit_is_checked(collection, m
     batch checks those chunks and stores each once."""
     _fixed_vectors(monkeypatch)
     now = {n: _chunks_of(n, parts=2) for n in range(1, 9)}
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: now[int(row["native_id"])])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: now[int(row["native_id"])])
     imported = [dict(c, book_id=3, lang="en", vector=[0.0, 1.0] + [0.0] * 6) for c in now[3]]
     real_write, pending = embeddings.write_pending, [True]
 
@@ -363,7 +366,7 @@ def test_an_import_between_a_batchs_read_and_its_commit_is_checked(collection, m
     monkeypatch.setattr(embeddings, "write_pending", import_first)
     con = db.connect(collection)
 
-    worker._embed_parallel(con, collection, collections_mod.recipe_for(collection))
+    worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection))
     assert _marked(con) == 8
     assert _stored_ids(collection) == sorted(c["id"] for n in now for c in now[n])
 
@@ -381,7 +384,7 @@ def test_a_batch_that_fails_is_retried_one_document_at_a_time(collection, monkey
     monkeypatch.setattr(embeddings, "write_pending", refuse_3)
     con = db.connect(collection)
 
-    worker._embed_parallel(con, collection, collections_mod.recipe_for(collection))
+    worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection))
     bad = con.execute("SELECT error, retries, embed_done FROM documents "
                       "WHERE uid='fake:3'").fetchone()
     assert "malformed" in bad["error"] and bad["retries"] == 1 and bad["embed_done"] == 0
@@ -395,14 +398,14 @@ def test_a_document_longer_than_a_slice_still_writes_its_own_slices(collection, 
     _fixed_vectors(monkeypatch)
     monkeypatch.setattr(worker.config, "EMBED_SLICE_CHUNKS", 2)
     now = {n: _chunks_of(n, parts=3 if n == 5 else 1) for n in range(1, 9)}
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: now[int(row["native_id"])])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: now[int(row["native_id"])])
     buffered = []
     real_put = embeddings.PendingWrites.put
     monkeypatch.setattr(embeddings.PendingWrites, "put",
                         lambda self, d: (buffered.append(d.book_id), real_put(self, d))[1])
     con = db.connect(collection)
 
-    worker._embed_parallel(con, collection, collections_mod.recipe_for(collection))
+    worker_embed._embed_parallel(con, collection, collections_mod.recipe_for(collection))
     assert 5 not in buffered and len(buffered) == 7
     assert _marked(con) == 8
     assert _stored_ids(collection) == sorted(c["id"] for n in now for c in now[n])

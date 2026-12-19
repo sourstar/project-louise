@@ -122,7 +122,7 @@ def link_shared_roots(root: Path, name: str) -> bool:
     (`<LOUISE_ROOT>/collections`): a `--root` elsewhere is untouched.
     Returns whether the SHARD directory was linked (and so exists)."""
     import os
-    from app import config
+    from app.store import config
     if Path(root).resolve() != (config.louise_root() / "collections").resolve():
         return False
     base = dir_of(root, name)
@@ -389,13 +389,14 @@ def _not_exact(root: Path, held: list, ref: str) -> str:
 
 
 def _by_display_name(held, ref: str) -> list:
-    """The collections whose DISPLAY NAME is `ref` (app/display_names.py: the
+    """The collections whose DISPLAY NAME is `ref` (app/store/display_names.py: the
     collection file's title, else the Codex's; operator, 2026-11-13: the
     pages' name is apart from the folders'), so `hold check Gutenberg` finds
     the collection the Library shows as Gutenberg. Never raises: a file that
     cannot be read gives no title."""
     import tomllib
-    from app import collections as collections_mod, display_names
+    from app.engines import collections as collections_mod
+    from app.store import display_names
     entries = []
     for n, c in held:
         path = collections_mod.config_toml_path(n)
@@ -1452,7 +1453,7 @@ def complete_step_terms(root: Path, codex: Codex, d: Path) -> list[tuple[str, st
     its own pin. [(member, from)] for what was written."""
     import hashlib
 
-    from app.licensing import STEP_TERMS
+    from app.engines.licensing import STEP_TERMS
 
     from . import shard as shard_mod
     done: list[tuple[str, str]] = []
@@ -1769,15 +1770,15 @@ def show(root: Path, ref: str) -> dict[str, Any]:
                     for t, n in zip(codex.annotates or (), _target_names(root, codex))],
         "codex": json.loads(codex.canonical()),
         # the encoder pin calls that failed for this collection's processing:
-        # each a defect signal (app/model_pins.py; operator, 2026-10-23)
+        # each a defect signal (app/engines/model_pins.py; operator, 2026-10-23)
         "model_pin_failures": _pin_failures(name),
-        # sisters share one text index (app/text_index.py): its own, or whose
+        # sisters share one text index (app/hold/text_index.py): its own, or whose
         "text_index": _text_index(root, name),
     }
 
 
 def _text_index(root: Path, name: str) -> dict:
-    from app import text_index
+    from app.hold import text_index
     try:
         return text_index.describe(root, name)
     except Exception as e:   # noqa: BLE001 — show never fails on it
@@ -1785,7 +1786,7 @@ def _text_index(root: Path, name: str) -> dict:
 
 
 def _pin_failures(name: str) -> list[dict]:
-    from app import model_pins
+    from app.engines import model_pins
     try:
         return model_pins.failures_for(name)
     except Exception:   # noqa: BLE001 — `show` reports the rest

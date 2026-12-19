@@ -137,7 +137,7 @@ def refused(query: str, passage: str, title: str) -> str | None:
 
 
 def records_of(name: str, rng: random.Random, lang: str | None = "it"):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask.results import _root
     from app.hold import collection as col, shard as shard_mod
     from app.pack import records as pack_records
@@ -242,7 +242,9 @@ def stratum(spec: str) -> tuple[str, int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     import hashlib
-    from app import config, llm, reading
+    from app.store import config
+    from app.engines import llm
+    from app.ask import reading
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stratum", action="append", required=True, type=stratum,
                     help="<collection>:<from year>:<to year>")

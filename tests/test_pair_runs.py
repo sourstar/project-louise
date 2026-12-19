@@ -15,7 +15,8 @@ import json
 
 import pytest
 
-from app import model_load, collections as collections_mod, db, embeddings, run_check
+from app.engines import model_load, collections as collections_mod, embeddings, run_check
+from app.store import db
 from app.hold import calibration as cal, collection as col, shard as shard_mod, export as exp, \
     runs as hold_runs
 from app.verify import backend_gate
@@ -185,7 +186,7 @@ def test_the_probe_of_a_text_space_is_still_a_text():
 # ---- the behavioural backend gate and the importer's probe -----------------------------
 
 def _legacy(tmp_path, layers=None):
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     d = tmp_path / "corpus"
     d.mkdir(parents=True, exist_ok=True)
     return collections_mod.Collection(

@@ -10,7 +10,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from app import embeddings, louise
+from app.engines import embeddings
+from app.surfaces import louise
 from app.hold import collection as col, land, vectors_check as vck
 from app.hold.vectors_check import VectorsCheckError
 from tests.hold.test_admit import (chunk_texts, made,  # noqa: F401
@@ -125,7 +126,8 @@ def test_the_sampled_parts_are_cut_in_processes_and_draw_what_the_serial_run_dra
     sampled part decoded and re-cut by the parent to draw sixteen ids. The
     parts are cut and drawn in the pool's processes while this one embeds;
     the report is the one cut here."""
-    from app import config, parallel
+    from app.store import config
+    from app.engines import parallel
     from app.hold import records as rec
     root, snapshot, codex, _ = stocked
     local = rec.local_collection(root, "gutenberg", codex)
@@ -256,7 +258,7 @@ def test_the_command_s_drop_marks_its_documents_to_embed_again(stocked, monkeypa
     search would miss the row without a word (2026-11-07). Rows left: not
     done, the version kept; none left: not embedded, version 0; the rest
     untouched."""
-    from app import db
+    from app.store import db
     from app.hold import records as rec
     root, snapshot, codex, ids = stocked
     local = rec.local_collection(root, "gutenberg", codex)

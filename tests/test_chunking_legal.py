@@ -1,4 +1,4 @@
-"""The `legal_article` chunker (app/chunking_legal.py; legal-chunking-retrieval.md):
+"""The `legal_article` chunker (app/format/chunking_legal.py; legal-chunking-retrieval.md):
 one chunk per article, a longer one split at its own paragraph and point
 numbering in the four systems, then sentences, then token windows — every
 piece within `max_tokens` of the pinned tokenizer, the header counted, and
@@ -8,7 +8,7 @@ import re
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import chunking, chunking_legal as cl, layers
+from app.format import chunking, chunking_legal as cl, layers
 from app.plugins.wikidata import chunker as wd
 
 SHA = "sha256:" + "cd" * 32
@@ -204,7 +204,7 @@ _SECTIONS = [("CAPO I — DISPOSIZIONI GENERALI › Art. 1. — (Delega al Gover
 
 
 def _cut(version):
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     return list(cl.chunk_legal_article("normattiva:1", 1, _SECTIONS, version,
                                        {**cl.SHARED_LAYER["chunker"]["params"]}, title=_LAW))
 
@@ -239,7 +239,7 @@ def test_v1_cuts_as_it_always_did():
 
 
 def test_an_unknown_version_is_refused():
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     with pytest.raises(cl.LegalChunkerError, match="versions"):
         _cut(5)          # 4 exists since 2026-11-21 (tests/test_chunking_legal_v4.py)
 

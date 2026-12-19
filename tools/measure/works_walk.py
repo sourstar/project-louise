@@ -91,7 +91,7 @@ class _Clock:
 
 def candidates(collection, query: str, k: int) -> list[str]:
     """The text leg's first `k` records for `query`, ungrouped."""
-    from app import retrieval
+    from app.ask import retrieval
     kept = (retrieval._reranked, retrieval._one_hit_per_work, retrieval.verify_on_use.cite,
             retrieval._enqueue_lazy_embed)
     retrieval._reranked = lambda query, hits, *a, **kw: (hits, False, "measurement: no reranker asked")
@@ -194,7 +194,7 @@ def walk_once(collection, uids: list[str], *, root=None, annotations=None) -> di
 
 
 def measure(name: str, query: str, *, k: int = 50, times: int = 2, root=None, annotations=None) -> dict[str, Any]:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     collection = collections_mod.by_name(name)
     if collection is None:
         raise SystemExit(f"{name}: no collection of that name is held here")

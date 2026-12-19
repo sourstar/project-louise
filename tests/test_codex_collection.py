@@ -4,7 +4,7 @@ THE SEAM between the `hold` tree and the running node, and the one piece
 that stood between "migrated" and "in use". Step 8 produced complete,
 verified Codex collections under `<LOUISE_ROOT>/collections/<name>/` that
 nothing in the worker could see: `Collection` was built entirely from a
-legacy TOML's `[paths]` block, and `app/collections.py` had never heard
+legacy TOML's `[paths]` block, and `app/engines/collections.py` had never heard
 of a Codex.
 
 07 §7.8 specifies the bridge — a `codex = "sha256:…"` key in
@@ -15,7 +15,8 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, db, spaces
+from app.engines import collections as collections_mod, spaces
+from app.store import db
 from app.hold import collection as col
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed

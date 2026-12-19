@@ -51,7 +51,7 @@ of the query if available. Profile to find the best combination."
 - **If one index language per work were wanted anyway** (to save embedding, say),
   C is the least bad. It beats A on 48 queries vs 22 (p = 0.003) and B on 49 vs
   25 (p = 0.007), and it still loses 22% of MRR to no collapsing.
-- **Today's rule (`app/work_dedup.py`, "cur") also costs recall.** MRR falls
+- **Today's rule (`app/ask/work_dedup.py`, "cur") also costs recall.** MRR falls
   0.231 → 0.207: 21 queries worse, 2 better. It drops a translation whenever the
   original is a candidate, and the translation is often the edition that
   matched.
@@ -377,7 +377,7 @@ gains nothing over no collapsing, because they already count each record once.
 2. **The work key** should be the origin's statement: the record's Wikipedia
    line, joined across languages by Wikidata sitelinks (775 cross-language
    works), plus PG's editions note. The (author, LCSH) key of
-   `app/work_dedup.py` should go. The identical URL alone gives 434 works
+   `app/ask/work_dedup.py` should go. The identical URL alone gives 434 works
    without any external lookup. The sitelink join is a reference lookup, so it
    belongs in a reference source (05 §5.1), not in the record.
 3. **Fix the two fusion defects first.** They cost more than any language rule
@@ -679,7 +679,7 @@ variant went deep; all variants together 54 → 164 ms median (300
 chunks). Each list doubles while short, capped at 8× the depth.
 
 **3. Query language without the chat model** (05 §5.2):
-`app/query_language.py`, word lists in `app/lang_words/` (written from
+`app/ask/query_language.py`, word lists in `app/lang_words/` (written from
 general knowledge; six omissions — French "à", the elided "l'", … —
 added after a first pass). On all 490 labelled queries: right 86.9 %,
 wrong 0.8 % (4), no guess 12.2 % (60, bare titles mostly). Edition shown
@@ -855,10 +855,10 @@ That is 45 % of the search.
 
 - **Dropping translation** saves all of it, and leaves MADLAD on the card
   only for the Ask page's own translation of titles, entries and answers
-  (`app/translate.py`). Query translation is not its only job.
+  (`app/engines/translate.py`). Query translation is not its only job.
 - **Four targets instead of 18** saves less than in proportion. The backend
   translates a batch in one pass: idle, 51 languages took 1.5 s
-  (`app/translate.py`). The 4 s is mostly waiting on a shared card. How
+  (`app/engines/translate.py`). The 4 s is mostly waiting on a shared card. How
   much 4 targets save was not measured. It needs one live timing.
 
 ### Recommendation

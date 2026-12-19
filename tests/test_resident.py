@@ -3,7 +3,7 @@
 load all is a test"; the final rule: "It applies to any collection, on demand
 or all embedding preloads the model. Chat, speech, rerankers, madlad are
 preloaded too, nothing is evicted only because it's idle, only if space is
-claimed."; app/resident.py).
+claimed."; app/engines/resident.py).
 
 The set is the system's: the chat, translation and reranking models, the
 encoders of every served collection whose embed is on-demand, all or p2p,
@@ -23,8 +23,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import (collections as collections_mod, config, cpu_limit, db, embeddings, gpu, llm, model_load,
-                 model_pins, node_state, resident, retrieval, translate, worker)
+from app.engines import (
+    collections as collections_mod, embeddings, gpu, llm, model_load, model_pins, resident, translate)
+from app.store import config, cpu_limit, db, node_state
+from app.ask import retrieval
+from app.node import worker
+from app.node import worker_publish
+from app.node import worker_shared
 from tests.test_config_tiers_embed_mode import _collection
 from tests.test_model_pins import REAL_APPLIES, Runner
 
@@ -51,7 +56,7 @@ def _mode(c) -> str:
 def node(monkeypatch, tmp_path, isolated_config, config_dir):
     """A LocalAI that lists what it holds, pins and unpins, and loads on a
     warm; the node running; the chat and translation models set."""
-    from app import httpc
+    from app.engines import httpc
     r = Runner()
     held: set[str] = set()
     warmed: list[str] = []
@@ -125,7 +130,7 @@ def _beat(served, **kw):
 
 
 def _card(monkeypatch, total_mib: int, used_mib: int):
-    """A GPU probe answering one card, as app/gpu_probe.py's GET /gpu does."""
+    """A GPU probe answering one card, as app/engines/gpu_probe.py's GET /gpu does."""
     card = {"used": used_mib}
     monkeypatch.setattr(config, "GPU_PROBE_URL", "http://gpu-probe:8080")
 
@@ -194,7 +199,7 @@ def test_each_switch_off_takes_its_part_out(tmp_path, node):
 
 
 def test_a_switch_that_is_not_a_bool_is_refused_at_load(node):
-    from app import platform_config
+    from app.store import platform_config
     node.platform.write_text('[models]\nkeep_ask_resident = "yes"\n')
     with pytest.raises(platform_config.schedule_mod.ScheduleError, match="keep_ask_resident"):
         platform_config.load()
@@ -205,11 +210,11 @@ def test_served_is_neither_refused_nor_paused(tmp_path, node, monkeypatch):
     a = _with(_collection(tmp_path, "a"), "vega-a", "lazy")
     b = _with(_collection(tmp_path, "b"), "vega-b", "lazy")
     refused = _with(_collection(tmp_path, "r"), "vega-r", "lazy")
-    monkeypatch.setattr(worker, "_live_collections", {"a": a, "b": b})     # the boot check refused r
+    monkeypatch.setattr(worker_shared, "_live_collections", {"a": a, "b": b})     # the boot check refused r
     node_state.set_paused("b", True)
-    assert [c.name for c in worker._served_now([a, b, refused])] == ["a"]
+    assert [c.name for c in worker_publish._served_now([a, b, refused])] == ["a"]
     node_state.set_paused("b", False)
-    assert [c.name for c in worker._served_now([a, b, refused])] == ["a", "b"]
+    assert [c.name for c in worker_publish._served_now([a, b, refused])] == ["a", "b"]
 
 
 # ---- preloading -------------------------------------------------------------------
@@ -234,7 +239,7 @@ def test_the_set_is_never_pinned(tmp_path, node, monkeypatch):
     """"nothing is evicted only because it's idle, ONLY IF SPACE IS CLAIMED"
     (operator, 2026-11-08): a pinned model is never evicted by the
     reclaimer, so the set is not pinned — not by a beat, a mode change, a
-    switch to off, a pause or a stop. app/model_pins.py is the processing's."""
+    switch to off, a pause or a stop. app/engines/model_pins.py is the processing's."""
     c = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy", reranker="rerank-bge")
     modes = {"gutenberg": "lazy"}
     _beat([c], embed_mode=lambda c: modes[c.name])
@@ -440,7 +445,7 @@ def test_a_model_never_seen_loaded_or_an_unread_card_is_loaded(tmp_path, node, m
 def test_a_model_s_size_is_remembered_after_it_goes(monkeypatch):
     """`/system`'s `size_vram`, the largest seen, kept when the model leaves
     the card: the size the room check needs is a model's that is not loaded."""
-    from app import httpc
+    from app.engines import httpc
     rows = [{"id": "louise-translate", "size_vram": 7_000 * MIB, "process": {"pid": 9}}]
     monkeypatch.setattr(httpc, "get", lambda url, **kw: SimpleNamespace(
         status_code=200, json=lambda: {"loaded_models": [dict(r) for r in rows]}))
@@ -537,9 +542,9 @@ def test_neither_unload_path_unloads_a_model_a_held_collection_names(tmp_path, n
     off = _with(_collection(tmp_path, "wikipedia"), "vega-bge-m3", "off")
     node.held |= {"vega-4b", "vega-bge-m3", "vega-granite"}
     _beat([lazy, off])
-    assert worker._release_embedder(lazy) == [], "on-demand: preloaded, nothing dropped"
-    assert worker._release_embedder(off) == [], "off: its query encoder stays in the set"
-    assert worker._sweep_unheld_embedders([lazy, off]) == ["vega-granite"]
+    assert worker_publish._release_embedder(lazy) == [], "on-demand: preloaded, nothing dropped"
+    assert worker_publish._release_embedder(off) == [], "off: its query encoder stays in the set"
+    assert worker_publish._sweep_unheld_embedders([lazy, off]) == ["vega-granite"]
     assert {"vega-4b", "vega-bge-m3"} <= node.held and node.unloads == ["vega-granite"]
     assert node.runner.puts() == []
 
@@ -556,7 +561,7 @@ def test_a_switch_to_off_drops_it_from_the_set_at_once_and_unloads_nothing(tmp_p
     scope = db.get_scope(con)
     scope["embed_mode"] = "off"                                    # the Library's switch
     db.set_scope(con, scope)
-    assert worker._release_embedder(c, con, reason="the switch") == ["vega-4b"]
+    assert worker_publish._release_embedder(c, con, reason="the switch") == ["vega-4b"]
     assert (SERVER, "vega-4b") not in resident._last, "dropped now, not at the next beat"
     assert (SERVER, "vega-4b-query") in resident._last, "its query encoder: searched still (2026-11-09)"
     assert resident.forget("gutenberg-plates") == [], "a symmetric space's one encoder is its query encoder"
@@ -583,7 +588,7 @@ def test_with_the_node_paused_nothing_is_preloaded_and_nothing_unloaded(tmp_path
     _beat([lazy, full])
     node_state.set_worker_state("paused")
     assert _beat([lazy, full])["set"] == []
-    assert worker._sweep_unheld_embedders([lazy, full]) == ["vega-granite"]
+    assert worker_publish._sweep_unheld_embedders([lazy, full]) == ["vega-granite"]
     assert {"vega-4b", "vega-nemotron"} <= node.held
 
 
@@ -593,7 +598,7 @@ def test_switched_off_nothing_is_preloaded_and_nothing_unloaded(tmp_path, node):
     node.held.add("vega-4b")
     _beat([lazy])
     assert node.runner.puts() == [] and node.warmed == []
-    assert worker._release_embedder(lazy) == [] and worker._sweep_unheld_embedders([lazy]) == []
+    assert worker_publish._release_embedder(lazy) == [] and worker_publish._sweep_unheld_embedders([lazy]) == []
     assert node.unloads == [] and "vega-4b" in node.held
 
 
@@ -606,7 +611,7 @@ def test_the_keeper_beats_at_once_reads_the_library_s_mode_and_forgets_at_stop(t
     db.set_scope(con, scope)
     con.close()
     monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [c])
-    monkeypatch.setattr(worker, "_live_collections", {"gutenberg": c})
+    monkeypatch.setattr(worker_shared, "_live_collections", {"gutenberg": c})
     beats: list[float] = []
     set_at_beat: list[set] = []
 
@@ -618,8 +623,8 @@ def test_the_keeper_beats_at_once_reads_the_library_s_mode_and_forgets_at_stop(t
 
         def is_set(self):
             return bool(beats)
-    monkeypatch.setattr(worker, "_stop", Stop())
-    worker._resident_keeper()
+    monkeypatch.setattr(worker_shared, "_stop", Stop())
+    worker_publish._resident_keeper()
     resident.wait_warm(5)
     assert (SERVER, "vega-4b") not in set_at_beat[0], "the Library's off, not the file's all"
     assert (SERVER, "vega-4b-query") in set_at_beat[0], "off: its query encoder, searched still"
@@ -658,7 +663,7 @@ def test_node_resident_show(tmp_path, node, monkeypatch):
 def _system(monkeypatch, node, sizes_mib: dict[str, int]):
     """LocalAI's `/system` as it is: every model it holds, with its backend's
     pid and `size_vram` (0 for one on the CPU) — read by the real reader."""
-    from app import httpc
+    from app.engines import httpc
     inner = httpc.get
     pids: dict[str, int] = {}
     monkeypatch.setattr(model_load, "_fetch_system", REAL_FETCH)
@@ -948,7 +953,7 @@ def test_a_beat_s_reads_do_not_grow_with_the_set(tmp_path, node, monkeypatch):
     beat reads the probe once, LocalAI's settings once per server, `/system`
     three times per server (the TTL'd check, and the margin's two around the
     card) — for two collections as for twenty."""
-    from app import httpc
+    from app.engines import httpc
     counts: dict[int, dict[str, int]] = {}
     plain = httpc.get                                                # the fixture's runner
     for n in (2, 20):
@@ -1166,7 +1171,7 @@ def test_a_partial_reading_never_becomes_the_processes_at_rest_size(monkeypatch,
 
 
 def test_the_beat_releases_orphan_pins_of_the_set_every_ten_minutes(tmp_path, node, monkeypatch):
-    from app import model_pins
+    from app.engines import model_pins
     asked = []
     monkeypatch.setattr(model_pins, "release_orphans", lambda keys, **kw: asked.append(sorted(keys)) or [])
     clock = {"mono": 1_000.0}
@@ -1424,7 +1429,7 @@ def test_the_shared_budget_is_the_two_largest_contexts_never_under_its_floor(mon
 
 def _rows(monkeypatch, held: dict[str, tuple[int, int]]) -> None:
     """LocalAI's `/system` from a table a test edits: {model: (pid, MiB)}."""
-    from app import httpc
+    from app.engines import httpc
     inner = httpc.get
     monkeypatch.setattr(model_load, "_fetch_system", REAL_FETCH)
 
@@ -1644,7 +1649,7 @@ def test_thirteen_models_at_rest_on_a_card_that_holds_them_are_not_over_committe
 def test_an_over_committed_card_is_said_not_warned_of_where_the_rule_in_force_pages(tmp_path, node, monkeypatch):
     # the operator, 2026-11-25: "A for paging" — in query mode the card holding more than its size is the
     # card as it is meant to be; München's first line after 881caff was at "warn"
-    from app import node_mode
+    from app.store import node_mode
     # embed mode pages too since 2026-12-02 (the models used in the last 30 min); custom: the file's unload
     for mode, level in (("query", "info"), ("embed", "info"), ("custom", "warn")):
         resident.reset()
@@ -1700,7 +1705,7 @@ def test_the_chat_model_is_never_preloaded_over_the_card(tmp_path, node):
 
 
 def test_only_query_mode_preloads_over_the_card(tmp_path, node, monkeypatch):
-    from app import model_evict
+    from app.engines import model_evict
     now = resident._wall()
     mem, _budget = _query_budget_mem(now)
     want = [_r("louise-chat", "chat"), _r("louise-translate", "translation")]
@@ -1713,7 +1718,7 @@ def test_only_query_mode_preloads_over_the_card(tmp_path, node, monkeypatch):
 
 def _query_card(monkeypatch, node):
     """The node in query mode: the 35B loaded, the card 4,000 MiB fuller than its models, MADLAD out."""
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("query", by="test")
     node.held |= {"louise-chat"}
     _system(monkeypatch, node, {"louise-chat": 21_449})
@@ -1722,7 +1727,7 @@ def _query_card(monkeypatch, node):
 
 
 def test_the_keepers_preload_over_the_card_is_made_only_by_paging(tmp_path, node, monkeypatch):
-    from app import model_evict
+    from app.engines import model_evict
     _query_card(monkeypatch, node)
     asked = []
 
@@ -1745,7 +1750,7 @@ def test_the_keepers_preload_over_the_card_is_made_only_by_paging(tmp_path, node
 
 
 def test_a_preload_over_the_card_that_cannot_page_stays_unloaded_and_unloads_nothing(tmp_path, node, monkeypatch):
-    from app import model_evict
+    from app.engines import model_evict
     _query_card(monkeypatch, node)
     monkeypatch.setattr(model_evict, "make_room", lambda server, **kw: model_evict.Outcome(
         False, kw["need"], 0, host="the host is short",
@@ -1781,7 +1786,7 @@ def test_in_embed_mode_the_set_is_the_document_encoders_of_the_collections_embed
 
 
 def test_in_embed_mode_a_beat_preloads_the_all_encoder_and_never_the_chat(tmp_path, node, monkeypatch):
-    from app import model_evict
+    from app.engines import model_evict
     monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
     lazy = _with(_collection(tmp_path, "gutenberg"), "vega-4b", "lazy")
     full = _with(_collection(tmp_path, "wikidata"), "vega-nemotron", "all")

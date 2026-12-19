@@ -327,8 +327,8 @@ def dumps() -> Dumps:
 
 
 def _staged(p: Path, log) -> Path:
-    """A dump zip read from the files cache (app/derived.py `staged`): its
+    """A dump zip read from the files cache (app/store/derived.py `staged`): its
     members are asked for unit by unit, a seek each, which tank's spinning
     disks pay per unit (operator, 2026-11-15: ssd3 caching "the norm")."""
-    from app import derived
+    from app.store import derived
     return derived.staged(p, log=log)

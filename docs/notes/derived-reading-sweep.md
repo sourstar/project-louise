@@ -9,8 +9,8 @@ What still binds the annotations route is below.*
 
 ## Findings that bind ANY reading of figures into a collection
 
-1. **Every `native_id` is an integer.** The text index (`app/fts.py` `book_id`),
-   the vector table (`app/embeddings.py` `upsert_book(book_id: int)`) and the
+1. **Every `native_id` is an integer.** The text index (`app/store/fts.py` `book_id`),
+   the vector table (`app/engines/embeddings.py` `upsert_book(book_id: int)`) and the
    chunk-id regex (`_CHUNK_ID`, one colon, numeric) all assume it. A uid such as
    `reading:<uid>:<hex>` is refused at upsert. Legal plugins hash to an int
    (`app/plugins/eli.py:139`). Annotations' `annotations:<n>` is already fine.
@@ -30,7 +30,7 @@ What still binds the annotations route is below.*
    `tests/hold/test_codex.py:356-366`, `tests/hold/test_backend_engine.py:192-194`;
    and `deploy/16f/deploy-louise-madlad-t5.sh:223` greps the exact
    `CODEX_VERSIONS` line.
-8. **Licence is one class and one terms hash** (`app/licensing.py`): "the
+8. **Licence is one class and one terms hash** (`app/engines/licensing.py`): "the
    stricter of two" needs a precedence function.
 
 Stale, outside the amendment: 09 §9.18 still says "record line | 2", while

@@ -2,7 +2,7 @@
 was served, who was waiting.
 
 Instruments I1–I3 of docs/notes/gpu-saturation-plan.md, joined:
-- I1, the card: the GPU probe's busy samples (GET /busy, app/gpu_busy.py),
+- I1, the card: the GPU probe's busy samples (GET /busy, app/engines/gpu_busy.py),
   fetched every FLUSH_S;
 - I2, who used it: each encoder gate's seconds held per collection
   (`dispatch.Gate.snapshot()["plugins"]`), the requests still running
@@ -55,7 +55,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from .. import config, gpu, stats
+from ..store import config, stats
+from ..engines import gpu
 from . import dispatch
 
 TICK_S = 1.0

@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from app import identity
+from app.store import identity
 from app.bundles import keys as node_keys
 from app.hold import node_key, trust_file
 
@@ -25,7 +25,7 @@ def test_create_once_never_overwritten_public_half_beside(tmp_path, monkeypatch)
     with pytest.raises(node_key.KeyError_, match="never overwritten"):
         node_key.create(p)
     assert identity.public_text(node_keys.load_signing_key(p)) == text
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "NODE_KEY_PATH", None)
     with pytest.raises(node_key.KeyError_, match="NODE_KEY_PATH is not set"):
         node_key.create()
@@ -52,7 +52,7 @@ def test_trust_allow_deny_remove_and_a_burn_lifted(tmp_path, monkeypatch):
 
 
 def test_the_verbs_are_in_the_tree():
-    from app import louise
+    from app.surfaces import louise
     p = louise.build_parser()
     a = p.parse_args(["hold", "key", "trust", K1, "--deny"])
     assert a.fn is louise.cmd_key_trust and a.key == K1 and a.deny and not a.restore

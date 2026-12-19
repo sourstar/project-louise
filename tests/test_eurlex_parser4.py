@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.pack import slicing
 from app.plugins.base import DiscoverState, UnindexableDocument
 from app.plugins.eurlex import SOURCE, from_tree, notice, rdf
@@ -134,7 +134,7 @@ def test_the_history_slice_is_the_units_place(tmp_path):
     """A consolidation, which the dump never holds, under `history/`: its
     slice opens with `history/`, the hint from the path agrees, and `lang=it`
     alone does not hold it."""
-    from app import slice_scope
+    from app.engines import slice_scope
     root = tmp_path / "c"
     _lay(root, "31972R1473")
     _lay(root, "01979D0491-20061025", history=True)

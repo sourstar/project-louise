@@ -15,7 +15,8 @@ import threading
 import numpy as np
 import pytest
 
-from app import catalog, collections as collections_mod, db, discovery, embed_select, embeddings, fts
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod, discovery, embed_select, embeddings
 from app.plugins.wikipedia import SOURCE
 from app.plugins.wikipedia.ids import native_id_of
 from tests.test_wikipedia_parser7 import corpus  # noqa: F401 — the fixture: archive 10, 11, 12; run 10, 11, 20

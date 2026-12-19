@@ -1,5 +1,5 @@
 """What names a collection from outside its folder: the table held to the
-code (app/collection_refs.toml, app/collection_refs.py;
+code (app/collection_refs.toml, app/store/collection_refs.py;
 docs/notes/architecture-layout.md §5.2, stage 4).
 
 The table is what a rename, a change of id, a re-creation and a forget are
@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_refs as refs
-from app import users
+from app.store import collection_refs as refs
+from app.ask import users
 
-ROOT = Path(refs.__file__).parent.parent
+ROOT = Path(refs.__file__).parents[1].parent
 ROWS = refs.rows()
 CELLS = [(r, v) for r in ROWS for v in refs.VERBS]
 
@@ -80,17 +80,17 @@ def test_the_cells_nobody_decided_are_named_and_only_go_down():
 
 #: THE CALLS BY NAME the table declares, each one. The three of `hide lists`
 #: go UP the layers (`ask`): `hold` reaches them through
-#: app/collection_refs.py and imports none (app/layout.toml).
+#: app/store/collection_refs.py and imports none (app/layout.toml).
 BY_NAME = {
     ("collection file", "naming_under"): "app.hold.deposit:files_naming",
     ("collection file", "named_under"): "app.hold.deposit:file_named",
     ("creation run", "named_under"): "app.hold.forget:run_named",
-    ("hide lists", "naming"): "app.users:hides_naming",
-    ("hide lists", "follower"): "app.users:follow",
-    ("hide lists", "at"): "app.users:path",
-    ("quarantine list", "naming"): "app.platform_config:quarantine_naming",
-    ("begun move of the folder", "named_under"): "app.shelf:named",
-    ("shelf mover's word", "named_under"): "app.shelf_mover:named",
+    ("hide lists", "naming"): "app.ask.users:hides_naming",
+    ("hide lists", "follower"): "app.ask.users:follow",
+    ("hide lists", "at"): "app.ask.users:path",
+    ("quarantine list", "naming"): "app.store.platform_config:quarantine_naming",
+    ("begun move of the folder", "named_under"): "app.hold.shelf:named",
+    ("shelf mover's word", "named_under"): "app.hold.shelf_mover:named",
 }
 
 
@@ -118,14 +118,14 @@ def test_a_row_followed_by_name_is_followed_by_every_verb_that_changes_an_id():
     for r in ROWS:
         if r.follower:
             assert r.word("id_change").does == "follow" and "id" in r.by, r.name
-            assert r.word("id_change").how == ("app.collection_refs:follow",), r.name
+            assert r.word("id_change").how == ("app.store.collection_refs:follow",), r.name
             assert r.word("successor").does == "carry", r.name
             assert r.naming and r.at, f"{r.name}: a followed row is read before it is written, and says where"
 
 
 def test_no_custody_module_names_the_users_tab_itself():
     """`hold` asks the table (`collection_refs.naming`, `follow`): a module of
-    app/hold/ importing app.users is the upward import the table is for."""
+    app/hold/ importing app.ask.users is the upward import the table is for."""
     said = []
     for p in sorted((ROOT / "app" / "hold").rglob("*.py")):
         if re.search(r"^\s*(from app import (\w+, )*users\b|import app\.users|from app\.users import|"
@@ -200,7 +200,7 @@ def test_no_file_is_nothing_to_follow_and_none_is_made(isolated_config):
 A, B, K, A2 = (f"sha256:{c * 64}" for c in "abc9")
 
 def test_left_is_what_still_names_an_old_id_in_each_row_that_follows_it(isolated_config, tmp_path):
-    from app import platform_config
+    from app.store import platform_config
     root = tmp_path / "held"
     for name, cid in (("a", A), ("b", B)):
         (root / name).mkdir(parents=True)
@@ -216,7 +216,7 @@ def test_left_is_what_still_names_an_old_id_in_each_row_that_follows_it(isolated
         "no root: the things that lie under one are not asked")
     assert refs.naming(ids, only=refs.HIDE_LISTS, root=root) == {refs.HIDE_LISTS: ["bea"]}
     # each mended by its own writer: nothing is left
-    from app import collection_file
+    from app.engines import collection_file
     collection_file.recodex(root / "a.toml", A2)
     refs.follow(ids)
     platform_config.set_keys(platform_config.platform_path(), "node",
@@ -240,7 +240,7 @@ def test_a_row_that_does_not_read_is_said_never_passed(isolated_config, tmp_path
 def test_named_is_what_names_a_collection_by_its_name_or_its_path(tmp_path, monkeypatch):
     import json
 
-    from app import db, node_state
+    from app.store import db, node_state
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path / "louise"))
     root = tmp_path / "held"
     (root / "old").mkdir(parents=True)

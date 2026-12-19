@@ -8,7 +8,9 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, fts, retrieval
+from app.engines import collections as collections_mod
+from app.store import fts
+from app.ask import retrieval
 from tools.measure import search_memory
 
 

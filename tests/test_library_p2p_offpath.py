@@ -1,4 +1,4 @@
-"""The Library card's p2p line is computed off the request path (app/web.py
+"""The Library card's p2p line is computed off the request path (app/surfaces/web.py
 `_p2p_summary`). On it, every bundle gutenberg accepted made the next view
 recompute coverage over 1,639 parts — 6-14 s each, every 1-3 min, seven
 views stacked on the same rebuild (München, 2026-10-27)."""
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collection_card
+from app.node import collection_card
 
 
 @pytest.fixture

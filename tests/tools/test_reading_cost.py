@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app import reading
+from app.ask import reading
 from app.refs import readings
 from tools.measure import reading_cost
 

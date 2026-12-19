@@ -1,11 +1,13 @@
-"""app/superseded.py: a hit on a degraded document answers as the document
+"""app/ask/superseded.py: a hit on a degraded document answers as the document
 in its place (operator, 2026-12-13: "The articles remain searchable until
 then; the updated version is returned")."""
 from __future__ import annotations
 
 import pytest
 
-from app import collections as collections_mod, db, retrieval, superseded
+from app.engines import collections as collections_mod
+from app.store import db
+from app.ask import retrieval, superseded
 
 OLD, NEW, ORPHAN, LOST = "wikipedia:10000000010", "wikipedia:1000010000000010", "wikipedia:11", "wikipedia:12"
 

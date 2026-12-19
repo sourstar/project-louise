@@ -27,7 +27,9 @@ import sys
 
 import pytest
 
-from app import collection_files as cf, louise, text_index
+from app.store import collection_files as cf
+from app.surfaces import louise
+from app.hold import text_index
 from app.hold import held_file
 from app.hold import carry as carry_mod, change, collection as col, forget as forget_mod, \
     records as rec, recreate, rename as rename_mod, snapshot as sn

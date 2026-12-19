@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 from types import SimpleNamespace
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import snapshot as sn
 from app.plugins.wikipedia.ids import native_id_of
 from app.share import seeder

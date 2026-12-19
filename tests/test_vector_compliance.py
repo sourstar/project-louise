@@ -10,7 +10,9 @@ import hashlib
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, db, discovery, embeddings, worker
+from app.engines import collections as collections_mod, discovery, embeddings
+from app.store import db
+from app.node import worker_embed
 from tools import vector_compliance as vc
 
 
@@ -50,7 +52,7 @@ def embed_everything(collection, monkeypatch):
     con = db.connect(collection)
     rows = con.execute("SELECT * FROM documents").fetchall()
     for row in rows:
-        chunks = worker._load_chunks(row, collection)
+        chunks = worker_embed._load_chunks(row, collection)
         embeddings.upsert_book(int(row["native_id"]), row["lang"], chunks,
                                collection)
         con.execute("UPDATE documents SET embed_done=1, updated_at=? WHERE uid=?",
@@ -109,7 +111,7 @@ def test_a_rechunked_document_is_visible_as_such(collection, monkeypatch):
     reporting it as endpoint drift would send someone hunting a ghost."""
     embed_as(stable, monkeypatch)
     embed_everything(collection, monkeypatch)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, c: [
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, c: [
         {"id": f"{row['uid']}:{i}:99", "seq": i, "chapter": "",
          "text": f"rechunked {i}"} for i in range(4)])
     report = vc.check_stored(collection, books=1, chunks=10, tau=0.995)

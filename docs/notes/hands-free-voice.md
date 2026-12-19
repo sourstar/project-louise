@@ -13,7 +13,7 @@ source is named.*
 
 ## 1. What exists today
 
-- **In (app/static/voice.js, app/transcribe.py):**
+- **In (app/static/voice.js, app/ask/transcribe.py):**
   - The reader taps the microphone. The page records and ends the
     recording itself after `AUTO_STOP_MS` = 1.5 s of quiet once speech was
     heard, using a plain energy check.
@@ -36,7 +36,7 @@ source is named.*
   - The Ask page sends ONE turn: `messages: [{role: user, content: q}]`.
   - Its search uses `q` alone.
   - The answer API already keeps up to `HISTORY_TURNS` = 6 prior turns
-    when they are sent (app/api.py `_build_answer`). The Ask page never
+    when they are sent (app/surfaces/api.py `_build_answer`). The Ask page never
     sends them.
 - **The car (voice.js, 2026-11-25):**
   - Opening the microphone switches a Bluetooth car from its media
@@ -179,7 +179,7 @@ How it runs:
     person's search. A new question cancels every pre-run of the
     reader's that has not finished. They follow the same quiet rule as the
     waiting phrases, so none runs beside a person's search or reading
-    (app/fillers.py's quietness, reused).
+    (app/ask/fillers.py's quietness, reused).
 - **WHAT IS REUSED, AND ONLY THIS:** the reader PICKS a suggestion (tap, or
   its spoken number). Its answer then starts from the kept search, saving
   the search's ~13 s, of which 11.9 s is the rerank. A follow-up the
@@ -228,7 +228,7 @@ off, or where no phrase is ready.
 How it runs:
 - **THE SET:** a small text file per language, beside the commands' table,
   of phrase TEXTS in two kinds (*as built:* `app/filler_phrases/<lang>.toml`,
-  five texts a kind, read and checked by `app/fillers.py` `load`: none
+  five texts a kind, read and checked by `app/ask/fillers.py` `load`: none
   claims a result, none in both kinds, no "mmm" (heard as "yum"), none
   that presumes sources, no bare plea for patience, a hesitation only
   inside a longer phrase, each read as written and in its file's language;
@@ -242,13 +242,13 @@ How it runs:
   - The disfluencies ("uhm", "mmm") are what TTS renders worst, so each
     TEXT is heard once in each voice before it joins the set (M5).
 - **THE LANGUAGES:** the five main ones, the first five of the result
-  languages (app/web.py `RESULT_LANGUAGES`): English, German, French,
+  languages (app/surfaces/web.py `RESULT_LANGUAGES`): English, German, French,
   Italian, Spanish. An answer in any other language gets the tone.
 - **THE POOL, two clips ready per voice and language:** one SHORT and one
   LONG, for every voice profile on the node and its default voice. That is
   10 clips a voice: 5 languages × 2. *As built:* for each voice and language
   a reader is actually given (the voice resolved as the answer's,
-  app/speech.py `reader_voice`), made when first asked for (below).
+  app/ask/speech.py `reader_voice`), made when first asked for (below).
   - A clip is played ONCE. Once used it is deleted and never played again.
   - **REGENERATED AFTER EACH ANSWER:** when the answer's reading ends (or
     the answer, where it is not read), the node makes as many fresh clips
@@ -261,7 +261,7 @@ How it runs:
       back sounds different.
     - Made at low priority, when no question holds the card (dispatch's
       levels), never during a search.
-      - *As built:* one synthesis at a time, through app/speech.py's own
+      - *As built:* one synthesis at a time, through app/ask/speech.py's own
         path but never its kept clips (`synthesize_timed(keep=False)`),
         holding no question's claim and no linger, at the corpus level
         (`background=True`). It starts only while nothing holds the card
@@ -295,7 +295,7 @@ How it runs:
       deletes every pool of another engine or model (`fillers._sweep`),
       never on a request's thread.
   - **WHERE:** derived, re-creatable data. It goes under
-    `LOUISE_CACHE_DIR` through app/derived.py (invariant 6), keyed on the
+    `LOUISE_CACHE_DIR` through app/store/derived.py (invariant 6), keyed on the
     voice's physical identity (its profile's file), never on its name.
     - *As built:* the profile's id with its recording as LocalAI lists it
       (size, length, `updated_at`: `voice_ping.clip_of`; LocalAI gives no
@@ -332,7 +332,7 @@ How it runs:
   - a switch in the Ask page's Settings, beside the voice, for an admin
     AND a regular user alike; off gives C's tone instead;
   - kept with the account where the reader has one, as the voice is
-    (POST /ask/voice, app/users.py), so every browser and client of the
+    (POST /ask/voice, app/ask/users.py), so every browser and client of the
     account follows it; else in this browser;
   - a regular user hears the phrases in the synthetic voice of the
     language, as their answers;
@@ -387,10 +387,10 @@ How it runs:
 ## 9. The steps
 
 1. **Hands-free, the name and the commands** (Decisions 1A, 2A, 3):
-   - *As built (2026-11-27, operator: "Build: 1A, 2A, 3"):* app/voice_wake.py
+   - *As built (2026-11-27, operator: "Build: 1A, 2A, 3"):* app/ask/voice_wake.py
      (the name's forms, the commands, continuation, the echo guard: a share
      of 0.8 of the utterance's words among those read in the last 30 s, never
-     under three words); `POST /ask/voice/heard` (app/web.py); the page's
+     under three words); `POST /ask/voice/heard` (app/surfaces/web.py); the page's
      "hands-free" switch beside the microphone (app/static/voice.js
      "HANDS-FREE"): 300 ms before the first loud window to 1.5 s of quiet,
      20 s at most, at least 300 ms loud; one clip in flight, a newer one
@@ -476,10 +476,10 @@ measurement it names; nothing here is measured yet.*
   written>}`, kept in sessionStorage beside the relay's state, so a reload
   keeps it. Both of a question's jobs send the last `HISTORY_TURNS` (6):
   the search's as `history`, the answer's as `messages`, as the API
-  already takes them (app/api.py `_build_answer`). A **"new
+  already takes them (app/surfaces/api.py `_build_answer`). A **"new
   conversation"** control beside Ask empties it; nothing else does. A
   question asked with no turns costs nothing more than today.
-- **THE SEARCH CONDENSES** (new app/condense.py, called from
+- **THE SEARCH CONDENSES** (new app/ask/condense.py, called from
   `web._ask_result` and from `api.chat_completions` when it has no kept
   search):
   - one call to the mode's chat model (`config.CHAT_MODEL`, the answer's
@@ -509,7 +509,7 @@ measurement it names; nothing here is measured yet.*
   and the MCP send their conversation to `/v1/chat/completions`, whose
   search today reads the last message alone, the same defect. Con: their
   follow-ups also pay the condense call.
-- *As built (2026-12-09):* app/condense.py (`standalone`, `turns_of`, `mark`,
+- *As built (2026-12-09):* app/ask/condense.py (`standalone`, `turns_of`, `mark`,
   `searched`); `/ask/query`'s `history` (`web.Turn`, at most 12) and the
   page's answer job (`web._relay_answer`) and `/v1` without a kept search
   (`api.chat_completions`) condense alike; `api._build_answer` asks
@@ -537,9 +537,9 @@ measurement it names; nothing here is measured yet.*
 ### 10.2 Proactive follow-ups (Decision 6) — the second PR
 
 - **THE SETTING**: `followups` in users.toml beside `phrases`
-  (`POST /ask/followups {on}`, app/users.py `set_followups`), else
+  (`POST /ask/followups {on}`, app/ask/users.py `set_followups`), else
   localStorage; off by default; "suggest follow-up questions" in Settings.
-- **THE SUGGESTIONS** (new app/followups.py, `POST /ask/suggest
+- **THE SUGGESTIONS** (new app/ask/followups.py, `POST /ask/suggest
   {question, answer, lang}` → `{suggestions: [..]}`):
   - one chat call at `Level.CHAT`, inside the question's claim: 2–3
     questions in the answer's language, each written to stand alone;
@@ -561,7 +561,7 @@ measurement it names; nothing here is measured yet.*
 - **PRE-RUN**: for each suggestion, in the order shown, the page starts a
   relay job of a new kind, `ahead`, with the last question's search body
   (its scope, kind, limit, depth, languages, `show_in`, Quick) and the
-  suggestion's text. On the node (app/followups.py):
+  suggestion's text. On the node (app/ask/followups.py):
   - one pre-run at a time for the node, first come first served;
   - each STARTS only when nothing holds the card for a person, the
     phrases' rule (`fillers._busy`, moved to dispatch as
@@ -591,7 +591,7 @@ measurement it names; nothing here is measured yet.*
   typed identical question searched fresh; a voice pick only with
   `choices`; the setting with an account and without; the suggestions'
   check.
-- *As built (2026-12-09, operator: Q1 A, Q2 A):* app/followups.py
+- *As built (2026-12-09, operator: Q1 A, Q2 A):* app/ask/followups.py
   (`suggest`, `parse`, `check`, `spoken`, `run`, `promote`, `cancel_for`,
   the tally, `week`); app/rage/dispatch.py `Level.AHEAD` (between corpus and
   translate; 09 §9.12 amended), `ahead()`, `declared()`, `person_busy()`

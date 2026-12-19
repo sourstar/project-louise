@@ -324,7 +324,7 @@ def index_batch(root: str, paths: list[tuple[str, str]]) -> list[tuple[str, File
 def index(root: Path, commit: str) -> TreeIndex:
     """The tree's index, built once per process per mark (path + mtime):
     every `.py` file parsed once, in the parse pool — the cores the node
-    profile allows (CLAUDE.md, multi-threading; app/parallel.py)."""
+    profile allows (CLAUDE.md, multi-threading; app/engines/parallel.py)."""
     mark = Path(root) / mark_path(commit)
     key = (str(mark), mark.stat().st_mtime_ns)
     with _lock:
@@ -349,7 +349,7 @@ def index(root: Path, commit: str) -> TreeIndex:
     for path in ti.files:
         if path not in py:
             ti.qualnames[path] = [""]
-    from app import parallel
+    from app.engines import parallel
     tasks = [(str(root), [(p, files[p]["git_blob"]) for p in py[i:i + BATCH]])
              for i in range(0, len(py), BATCH)]
     for batch in parallel.each_part(index_batch, tasks):

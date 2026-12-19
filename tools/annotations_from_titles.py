@@ -54,22 +54,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# THE RULE lives in app/gutenberg_titles.py since 2026-11-17, unchanged: the
-# node's own method (`gutenberg-editions`, app/gutenberg_editions.py)
+# THE RULE lives in app/hold/gutenberg_titles.py since 2026-11-17, unchanged: the
+# node's own method (`gutenberg-editions`, app/hold/gutenberg_editions.py)
 # re-derives these claims every month; this command keeps making the file
-from app.gutenberg_titles import (  # noqa: F401
-    AUTHOR_ROLES,
-    CONFIDENCE,
-    CONTRIBUTOR,
-    METHOD,
-    NOBODY,
-    base_title,
-    claims_of,
-    groups_of,
-    is_genre,
-    people,
-    split_title,
-)
+# noqa: F401
+from app.hold.gutenberg_titles import (
+    AUTHOR_ROLES, CONFIDENCE, CONTRIBUTOR, METHOD, NOBODY, base_title, claims_of, groups_of, is_genre, people,
+    split_title)
 
 
 def main(argv: list[str] | None = None) -> int:

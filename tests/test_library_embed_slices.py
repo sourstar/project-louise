@@ -25,11 +25,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, louise, node_state, slice_scope, spaces, web
-from app import collection_card
+from app.engines import collections as collections_mod, slice_scope, spaces
+from app.store import config, db, node_state
+from app.surfaces import louise, web
+from app.node import collection_card
 from app.acquire.spec import Filter
 from app.acquire.specs import ACQUIRE_REGISTRY
-from app.api import app
+from app.surfaces.api import app
 
 #: a document's family, as the pack's codes would give it
 FAMILY = {1: "person", 2: "work", 3: "taxon", 4: "person", 5: "internal", 6: "work", 7: "taxon"}

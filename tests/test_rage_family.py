@@ -76,8 +76,9 @@ def test_an_annotation_about_one_relative_applies_to_every_one(tmp_path):
 def test_an_annotation_says_every_collection_it_applies_to(monkeypatch):
     """The one it was made for first, then its family held here — never "a
     collection this node does not hold" while a relative is served."""
-    from app import collections as collections_mod, web
-    from app import collection_card
+    from app.engines import collections as collections_mod
+    from app.surfaces import web
+    from app.node import collection_card
     held = [C("gutenberg", "G"), C("gutenberg-nemo", "N", derived_from="G"), C("pubmed", "P")]
     monkeypatch.setattr(collections_mod, "louise_root", lambda: __import__("pathlib").Path("/nonexistent"))
     assert collection_card._applies_to("G", held, held) == ["gutenberg", "gutenberg-nemo"]

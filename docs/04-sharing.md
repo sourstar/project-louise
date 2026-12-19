@@ -484,7 +484,7 @@ export|import`) — none of that is p2p. "A peer for performance purposes
 can lower locally the precision of a fetched collection with a cheap
 numerical conversion" (operator, 2026-12-06), in two forms: the vector
 index's product-quantised codes, which every node builds and never
-shares (app/vector_index.py: 96 B a vector, re-ranked on the 16-bit
+shares (app/store/vector_index.py: 96 B a vector, re-ranked on the 16-bit
 vectors, which stay, so the collection is still shared); or a quantised
 sister (02 §2.7) that keeps only 8- or 4-bit vectors, which that peer
 then holds locally and does not share. Why: for quantized weights the

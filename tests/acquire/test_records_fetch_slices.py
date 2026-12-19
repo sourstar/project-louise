@@ -18,7 +18,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import collections as collections_mod, db, louise
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import louise
 from app.acquire import engine
 from app.acquire import spec as acquire_spec
 from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter,
@@ -175,8 +177,8 @@ def test_an_incomplete_fetch_records_nothing(origin, monkeypatch, capsys, result
 def test_the_licence_gate_stays_first(origin, monkeypatch, capsys):
     """Invariant 9: a yellow collection without its acknowledgement moves no
     byte — and records no slice. (The class is the Codex's; the test Codex
-    is green, so app/licensing.py, THE resolution, is told otherwise.)"""
-    from app import licensing
+    is green, so app/engines/licensing.py, THE resolution, is told otherwise.)"""
+    from app.engines import licensing
     monkeypatch.setattr(licensing, "license_class_for", lambda *a, **k: "yellow")
     before = _file().read_bytes()
     assert louise.main(["hold", "records", "fetch", "gutenberg", "--slice", "lang=it"]) == 2

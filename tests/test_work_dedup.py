@@ -6,7 +6,7 @@ saturate the results returned".
 """
 import pytest
 
-from app import work_dedup
+from app.ask import work_dedup
 
 
 def hit(title, lang, *, author="a:1", subjects=("Fiction",), translated=False):

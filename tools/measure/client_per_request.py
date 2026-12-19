@@ -2,10 +2,10 @@
 
 THE QUESTION IT ANSWERS. `httpx.post(url, …)` builds a whole `Client` for one
 request and throws it away: a TLS context that parses the system CA bundle,
-and a new connection (app/httpc.py, measured for the encoders on 2026-09-22:
+and a new connection (app/engines/httpc.py, measured for the encoders on 2026-09-22:
 16 % of the worker's CPU). A module that still sends that way pays it per
 request; where the requests go out as a wave on threads — a question's
-translation, one segment a thread (app/translate.py `_t5_translate`) — the
+translation, one segment a thread (app/engines/translate.py `_t5_translate`) — the
 threads build their clients beside each other. This says how much of the
 wave's time that is, on the machine it runs on.
 
@@ -45,7 +45,7 @@ from typing import Any, Callable
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from app import httpc  # noqa: E402
+from app.engines import httpc  # noqa: E402
 
 
 def _server(model_s: float) -> ThreadingHTTPServer:

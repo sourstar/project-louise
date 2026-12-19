@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:30:22 +0100
+Subject: [PATCH] fix(llama-cpp): the CUDA/HIP unroll helper is inlined
+ (llama.cpp 32178, gfx1200 flash attention)
+
+Carried as llama.cpp patch 1054 (patches/1054-cuda-unroll-forceinline.patch), for
+llama.cpp issue 32178: ggml_cuda_unroll is __forceinline__, so that the HIP flash-attention
+kernel on gfx1200 does not spill its loop helpers. CUDA and HIP builds only.
+
+Assisted-by: Claude Code
+---
+ .../1054-cuda-unroll-forceinline.patch        | 24 +++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1054-cuda-unroll-forceinline.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1054-cuda-unroll-forceinline.patch b/backend/cpp/llama-cpp/patches/1054-cuda-unroll-forceinline.patch
+new file mode 100644
+index 0000000..73a01a9
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1054-cuda-unroll-forceinline.patch
+@@ -0,0 +1,24 @@
++diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
++--- a/ggml/src/ggml-cuda/common.cuh
+++++ b/ggml/src/ggml-cuda/common.cuh
++@@ -510,7 +510,10 @@
++ template <int n>
++ struct ggml_cuda_unroll {
++     template <typename Func, typename... Args>
++-    __device__ void operator()(const Func & f, Args... args) const {
+++    // Louise 1054 (llama.cpp issue 32178): inlined, so the HIP flash-attention kernel on gfx1200 neither
+++    // spills its loop helpers nor drifts (RX 9060 XT: 162 of 512 Nemotron texts off the space's
+++    // 0.999995 with it out of line).
+++    __device__ __forceinline__ void operator()(const Func & f, Args... args) const {
++         f(n - 1, args...);
++         ggml_cuda_unroll<n - 1>{}(f, args...);
++     }
++@@ -519,7 +522,7 @@
++ template <>
++ struct ggml_cuda_unroll<1> {
++     template <typename Func, typename... Args>
++-    __device__ void operator()(const Func & f, Args... args) const {
+++    __device__ __forceinline__ void operator()(const Func & f, Args... args) const {
++         f(0, args...);
++     }
++ };
+-- 
+2.55.0.windows.5
+

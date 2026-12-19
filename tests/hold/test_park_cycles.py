@@ -36,8 +36,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import (collections as collections_mod, embeddings, gate_twin, httpc, localai_reclaimer,
-                 model_evict, model_load, own_unloads, platform_config, resident, run_check)
+from app.engines import (
+    collections as collections_mod, embeddings, gate_twin, httpc, localai_reclaimer, model_evict, model_load,
+    own_unloads, resident, run_check)
+from app.store import platform_config
 from app.hold import embedder as emb, runs as hold_runs
 from tests.hold.conftest import fake_embed
 from tests.hold.test_backend_engine import BACKEND, _vega_run
@@ -269,7 +271,7 @@ def test_counts_that_started_again_between_the_park_and_the_answer_refuse_the_ru
 def test_a_parked_model_louise_itself_stopped_is_not_a_failed_return():
     """A question took the card while the gate's model was parked, or another
     gate reloaded the shared load: Louise's own stop, noted where every
-    process reads it (app/own_unloads.py)."""
+    process reads it (app/engines/own_unloads.py)."""
     model = Parking(restart={12}, by_node=True)
     _codex, run = _gate(model)
     assert run.park_cycles == 64 and model.attempts == 65
@@ -1069,7 +1071,8 @@ def test_the_evictors_line_says_how_long_the_park_took(localai):
 
 def test_the_gate_report_says_the_cycles(tmp_path, monkeypatch, capsys):
     import contextlib
-    from app import encoder_use, louise
+    from app.engines import encoder_use
+    from app.surfaces import louise
     codex, run = _gate(Parking())
     now = {"run": run, "body": emb.statement(run, codex, a_key(), now="2026-11-26T09:00:00Z")["body"]}
 
@@ -1100,7 +1103,7 @@ def test_the_log_says_why_a_run_failed_and_what_the_cycles_cost(caplog):
     passed: list = []
     _, good = _gate(Parking())
     failed = __import__("dataclasses").replace(good, load_variation=0.5, park_cycles=0)
-    with caplog.at_level(logging.INFO, logger="app.run_check"):
+    with caplog.at_level(logging.INFO, logger="app.engines.run_check"):
         run_check._said("c", "document", "sha256:" + "ab" * 32, passed.append)(good)
         run_check._said("c", "document", "sha256:" + "ab" * 32, None)(failed)
     text = caplog.text

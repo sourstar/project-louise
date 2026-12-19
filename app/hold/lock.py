@@ -13,13 +13,13 @@ share nothing (§7.7) — and the kernel drops it with its holder, so a crash
 leaves no stale lock, only the holder's last words in the file for the next
 taker to read. `node pause <collection>` makes the worker release it at the
 end of the current unit; `node resume <collection>` makes it take it again
-(app/worker.py). The pause waits for that release, bounded, and so does a
+(app/node/worker.py). The pause waits for that release, bounded, and so does a
 writer that finds a paused collection still the worker's (`take_waiting`).
 
 THE FIGURES PASS'S OWN LEASE (München, 2026-12-17: met's figures, ~10 h,
 would otherwise stop its fetch — 168,549 objects left at ~17 a minute —
 for as long). `hold figures embed` writes one thing the worker never
-touches: the `figures` table beside `chunks` (app/figure_vectors.py; the
+touches: the `figures` table beside `chunks` (app/store/figure_vectors.py; the
 worker writes `chunks` only) and its own progress and fault files. So it
 takes `state/figures.lock` (`FIGURES_LOCK`), never `state/lock`, and runs
 beside the worker. Every OTHER taker of `state/lock` — a `hold` command,
@@ -227,7 +227,7 @@ def _take(state: Path, name: str, what: str, *, exit_code: int, file: str) -> Lo
 
 #: THE WORKER'S NODE-WIDE LOCK (the independent read of d40a4731, 3): taken
 #: by the worker at boot, before any writer starts, and held for its life
-#: (app/worker.py `main`); an OFFLINE pass (`hold collection refit`) takes it
+#: (app/node/worker.py `main`); an OFFLINE pass (`hold collection refit`) takes it
 #: for its own run, so a free lock means no worker, and a worker the
 #: container's restart policy brings back meanwhile refuses to start (exit 3)
 #: until the pass is done. Under `<LOUISE_ROOT>/state/`, beside node.sqlite.
@@ -272,7 +272,7 @@ def holder(state: Path, *, file: str = LOCK) -> dict[str, Any] | None:
 # München, 2026-11-28: `node pause gutenberg` returned 0, and the jobs POSTed
 # 1-5 s after it were refused, "held by the node (worker) … retry when it is
 # done": the worker lets go at the end of the collection's current unit
-# (app/worker.py `_hold_locks`, `retire_collection`), 80 s after the pause
+# (app/node/worker.py `_hold_locks`, `retire_collection`), 80 s after the pause
 # that time, so "by the book" was a wait of unknown length by hand.
 
 #: how often a bounded wait probes the lock: a probe is one flock call, and

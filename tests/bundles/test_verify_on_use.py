@@ -7,7 +7,10 @@ retrieval surfaces it; at that moment we know exactly which chunks to check.
 import numpy as np
 import pytest
 
-from app import embeddings, worker
+from app.engines import embeddings
+from app.node import worker
+from app.node import worker_maintain
+from app.node import worker_acquire
 from app.bundles import export as exp, importer, ledger, trust, verify_on_use
 from tests.bundles.helpers import seed_document, unit_vectors
 
@@ -35,7 +38,7 @@ def imported(con, collection, producer_key, monkeypatch):
     by_text = {r["text"]: np.asarray(r["vector"], dtype=np.float32) for r in rows}
     monkeypatch.setattr(embeddings, "_embed_texts",
                         lambda batch, **kw: [by_text[t] for t in batch])
-    assert worker._drain_bundle_inbox(con, collection) == 1
+    assert worker_acquire._drain_bundle_inbox(con, collection) == 1
     return rows, by_text
 
 
@@ -174,7 +177,7 @@ def test_annotate_reflects_a_verified_chunk(imported, con, collection):
 def test_a_search_cites_its_imported_chunks_for_the_worker(imported, con, collection):
     """Every chunk a search returns is queued — the imported ones: a local
     chunk has nothing to verify."""
-    from app import retrieval
+    from app.ask import retrieval
     rows, _ = imported
     local = seed_document(con, collection, "gutenberg:9", 9, n_chunks=2, seed=2)
     hits = [{"chunk_id": r["id"], "book_id": 1} for r in rows[:2]] + [{"chunk_id": local[0]["id"], "book_id": 9}]
@@ -250,17 +253,17 @@ def test_the_worker_verifies_cited_chunks_only_in_a_mode_that_embeds(imported, c
     rows, by_text = imported
     verify_on_use.cite(con, _chunk_ids(rows))
     monkeypatch.setattr(worker.node_state, "worker_state", lambda: "acquire-only")
-    assert worker._verify_cited(con, collection) is False and len(verify_on_use.queued(con, 10)) == len(rows)
+    assert worker_maintain._verify_cited(con, collection) is False and len(verify_on_use.queued(con, 10)) == len(rows)
     monkeypatch.setattr(worker.node_state, "worker_state", lambda: "running")
     monkeypatch.setattr(embeddings, "_embed_texts", lambda batch, **kw: [by_text[t] for t in batch])
-    assert worker._verify_cited(con, collection) is True
+    assert worker_maintain._verify_cited(con, collection) is True
     assert verify_on_use.queued(con, 10) == []
-    assert worker._verify_cited(con, collection) is False, "nothing queued: nothing done"
+    assert worker_maintain._verify_cited(con, collection) is False, "nothing queued: nothing done"
 
 
 def test_a_reproduced_miss_burns_the_key_in_the_trust_file(imported, con, collection, producer_key, monkeypatch,
                                                             tmp_path):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import trust_file
     rows, by_text = imported
     bad = unit_vectors(1, seed=99)[0]
@@ -270,7 +273,7 @@ def test_a_reproduced_miss_burns_the_key_in_the_trust_file(imported, con, collec
     monkeypatch.setattr(embeddings, "_embed_texts",
                         lambda batch, **kw: [bad if t == rows[0]["text"] else by_text[t] for t in batch])
     verify_on_use.cite(con, _chunk_ids(rows))
-    assert worker._verify_cited(con, collection) is True
+    assert worker_maintain._verify_cited(con, collection) is True
     producer = bytes(producer_key.verify_key).hex()
     entry, = trust_file.read(root)["quarantined"]
     assert entry["key"] == "ed25519:" + producer and entry["attestation"] is None, \

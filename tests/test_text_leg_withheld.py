@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from app import fts as fts_mod
-from app import language_plan, retrieval
+from app.store import fts as fts_mod
+from app.ask import language_plan, retrieval
 from tests.test_catalog_index import col  # noqa: F401 — the fixture
 
 LOCKED = ('Failed to acquire Lockfile: IoError(Os { code: 30, kind: ReadOnlyFilesystem, '
@@ -86,7 +86,7 @@ def test_the_answers_sources_say_which_leg_was_missing(leg, says):
 
 
 def test_the_ask_page_shows_every_withheld_leg():
-    from app import web
+    from app.surfaces import web
     t = web.TEMPLATES.env.get_template("_ask_results.html")
     html = t.render(result={"hits": [], "withheld": [], "timings": {}, "legs_withheld": [
         {"collection": "wikipedia", "leg": "text", "reason": "1 of its 10 text index(es) could not be searched"},
@@ -101,7 +101,7 @@ def test_the_ask_page_shows_every_withheld_leg():
 def test_a_sister_whose_read_index_is_gone_says_why_never_an_empty_leg(col, monkeypatch):  # noqa: F811
     """The read of eef52262, 4: the folder she reads is gone (or her
     placement is withheld): `legs_withheld` says it, never a silent []."""
-    from app import text_index
+    from app.hold import text_index
     c, con = col
     monkeypatch.setattr(text_index, "unread", lambda collection: "alpha/index, the index she reads, is gone: "
                                                                   "`louise hold collection unshare x`")

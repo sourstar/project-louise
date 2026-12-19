@@ -28,7 +28,7 @@ import secrets
 import time
 from pathlib import Path
 
-from .. import config, db
+from ..store import config, db
 
 # Passing bar for probe reproduction. Observed same-backend jitter across
 # restarts and concurrency is <= 1e-4 (cos >= 0.9998); a quant/build change
@@ -93,7 +93,7 @@ def _probes_for(collection) -> dict:
     """PROBES, or PAIR_PROBES for a collection whose layers feed pairs. A
     collection that declares no layers has its plugin's one chunker, which
     feeds text."""
-    from .. import layers as layers_mod
+    from ..format import layers as layers_mod
     if collection is None or not layers_mod.has_pair_layer(collection):
         return PROBES
     try:
@@ -115,8 +115,8 @@ class BackendUnavailable(RuntimeError):
 def _default_embed_fn(collection=None):
     """The COLLECTION'S recipe, not the node's — a multi-space node gates
     each collection against its own endpoint (doc amendment 9)."""
-    from .. import embeddings
-    from ..collections import recipe_for
+    from ..engines import embeddings
+    from ..engines.collections import recipe_for
     recipe = recipe_for(collection)
     # the probes are not chunks: fixed inputs in the collection's form — a
     # text, or a pair sent as a pair (`embed_calibration`)
@@ -154,7 +154,7 @@ def _embed_single(embed_fn, text) -> list[float]:
 
 
 def record_baseline(collection, embed_fn=None) -> dict:
-    from ..collections import recipe_for
+    from ..engines.collections import recipe_for
     embed_fn = embed_fn or _default_embed_fn(collection)
     recipe = recipe_for(collection)
     probes = {}
@@ -265,7 +265,7 @@ def _endpoint(collection) -> tuple:
     """What a verdict is about: the collection's encoder as its file states it
     now (url, api, model). No recipe: a key no verdict can match."""
     try:
-        from ..collections import recipe_for
+        from ..engines.collections import recipe_for
         r = recipe_for(collection)
         return (r.url, r.api, r.model, getattr(r, "query_model", None))
     except Exception:   # noqa: BLE001 — unknown endpoint: never a cached pass
@@ -298,13 +298,13 @@ def embed_allowed(con, collection, embed_fn=None, *, stop=None) -> bool:
     event log; never raises.
 
     A VERSION-3 COLLECTION IS HELD TO A VALIDATED RUN INSTEAD (03 §3.3,
-    app/run_check.py): "what keeps later work honest is not a test repeated
+    app/engines/run_check.py): "what keeps later work honest is not a test repeated
     during the work" but the run every answer names, checked before every
     write. So this baseline is not taken for it, and BACKEND_GATE=off does
     not switch that check off — nothing does. `stop` lets a node that is
     stopping leave the calibration gate between two slices."""
     if getattr(collection, "codex", None) is not None:
-        from .. import run_check
+        from ..engines import run_check
         if run_check.applies(collection):
             return run_check.embed_allowed(con, collection, stop=stop)
     if config.BACKEND_GATE == "off":

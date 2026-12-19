@@ -34,7 +34,7 @@ embedding option"). A unit built from the dump is the base, `lang=<l>/…`.
 `carry` takes the units an earlier per-unit fetch landed (parser 3: notice,
 tree, items) that the dump did not give, keeps their items and tree — the
 same bytes, COPIED (RULE 1 reuses the bytes, never by a hard link: operator,
-2026-11-27, app/file_copy.py; the earlier corpus is left whole) — and drops
+2026-11-27, app/format/file_copy.py; the earlier corpus is left whole) — and drops
 the notice, which parser 4 reads for nothing.
 Their place: `history/lang=<l>/…` (a consolidated version, or an act its tree
 does not state in force) or the base (an act in force the dump lacked: one
@@ -1184,7 +1184,7 @@ def build(dump_dir: Path, corpus: Path, languages: list[str] | None = None, *,
 def _build(dump_dir: Path, corpus: Path, languages: list[str] | None, *, log: Callable[[str], None],
            chunk: int, refresh: bool, stop: Callable[[], bool] | None) -> dict[str, Counter]:
     import contextlib
-    from .. import parallel
+    from ..engines import parallel
     from .datadump import Dumps
     found = Dumps(dump_dir, log=log)._scan()
     langs = sorted(found) if languages is None else [l for l in languages if l in found]
@@ -1312,7 +1312,7 @@ def carry_chunk(units: list[str], corpus: str) -> Counter:
 
 
 def _copy_unit(unit: Path, dest: Path, names: list[str]) -> None:
-    """The files COPIED (never hard-linked: app/file_copy.py) into a staging
+    """The files COPIED (never hard-linked: app/format/file_copy.py) into a staging
     folder beside `dest`, then swapped in; the tree last, as a landing
     writes it. The earlier corpus keeps its own."""
     import shutil
@@ -1329,17 +1329,17 @@ def _copy_unit(unit: Path, dest: Path, names: list[str]) -> None:
 def bytes_chunk(units: list[str]) -> int:
     """The bytes of the files under each unit: what `carry` copies at most
     (it leaves the notice, other forms and the units held already)."""
-    from ..file_copy import tree_bytes
+    from ..format.file_copy import tree_bytes
     return sum(tree_bytes(u) for u in units)
 
 
 def carry(old: Path, corpus: Path, *, log: Callable[[str], None] = print, chunk: int = 2000) -> Counter:
     """`carry_chunk` over every unit of `old` (a parser-3 corpus), in chunks
     over the parse pool — after a preflight: the units' bytes, an upper
-    bound of what is copied, must fit where the corpus is (app/file_copy.py
+    bound of what is copied, must fit where the corpus is (app/format/file_copy.py
     `preflight`)."""
-    from .. import parallel
-    from ..file_copy import preflight
+    from ..engines import parallel
+    from ..format.file_copy import preflight
     units = sorted(str(p) for lang in sorted(old.glob("lang=*")) for p in lang.glob("*/*") if p.is_dir()
                    and not p.name.startswith("."))
     chunks = [units[i:i + chunk] for i in range(0, len(units), chunk)]

@@ -184,7 +184,7 @@ def corrected(codex: Codex, run: str) -> Codex:
 def _node_rows(sql: str, args: tuple, what: str) -> list | None:
     """`sql` on node.sqlite, read-only; None where the node database or the
     table does not exist (nothing was ever published from here)."""
-    from app import node_state
+    from app.store import node_state
     db = node_state.path()
     if not db.exists():
         return None
@@ -208,7 +208,7 @@ def _node_rows(sql: str, args: tuple, what: str) -> list | None:
 
 
 def _publisher_ran(name: str) -> str | None:
-    """node.sqlite's `publish:<name>` (app/worker.py PUBLISH_KEY): the
+    """node.sqlite's `publish:<name>` (app/node/worker.py PUBLISH_KEY): the
     publisher made a pass for this name, which it does only for a collection
     whose file says `share = true`. None where it never did."""
     rows = _node_rows("SELECT value FROM control WHERE key=?", (f"publish:{name}",),
@@ -296,7 +296,7 @@ def _run_evidence(root: Path, name: str, codex: Codex, facts: dict[str, Any]) ->
     """The runs that say which run the records were read in: the manifest's
     locators (a sample), the line carry's source as this node resolves it,
     and the collection's own file."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     from . import collection as col
     from . import origin_run
@@ -385,7 +385,7 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     why: list[str] = []
     try:
         import tomllib
@@ -480,14 +480,14 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
             "evidence": {k: v for k, v in evidence.items() if k != "locators"}}
 
 
-#: the state note of a records-vs-origin that could not run (app/copy_state.py
+#: the state note of a records-vs-origin that could not run (app/hold/copy_state.py
 #: ORIGIN_TRIED) — on wikidata.next, the step-6 check's: the defect itself
 _ORIGIN_TRIED = "origin-check.json"
 #: ... and the operator's acknowledgement of one (ORIGIN_ACK)
 _ORIGIN_ACK = "origin-ack.json"
 
 
-#: the scheduled check's own files (app/scheduled_checks.py)
+#: the scheduled check's own files (app/node/scheduled_checks.py)
 _SCHEDULED = ("scheduled-check.json", "scheduled-check.started.json", "scheduled-check.stderr")
 #: what a handling starts with when the pin removes the file
 REMOVED = "removed"
@@ -670,7 +670,7 @@ def _repoint_manifest(manifest: Path, old: str, new: str) -> list[str]:
         return []
     con = sqlite3.connect(manifest, timeout=60, isolation_level=None)
     try:
-        from app import db
+        from app.store import db
         db.wal(con)
         con.execute("BEGIN IMMEDIATE")
         moved = []
@@ -690,7 +690,7 @@ def _repoint_manifest(manifest: Path, old: str, new: str) -> list[str]:
 
 def _repoint_file(name: str, old: str, new: str) -> None:
     """The collection file's `codex = "<old>"` line, the only line naming it."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     p = collections_mod.collections_dir() / f"{name}.toml"
     lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
 

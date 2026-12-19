@@ -349,8 +349,8 @@ def test_the_met_described_golden_reads_as_the_cli_shows_it(monkeypatch):
 
 def test_the_webs_start_warms_every_entry_so_no_ask_pays_its_interval(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     monkeypatch.setattr(collection_card, "_document_counts", lambda c: ({}, 0.0))
     monkeypatch.setattr(rel, "_SHOWN", {})
     e = _entry(units=[[3, 1, 0]] * 5 + [[2, 2, 0]] * 5)

@@ -65,7 +65,7 @@ completes the uploader's open leases whose uid sets it covers
 **Test:** `test_upload_completes_the_lease_it_fulfils`.
 
 ### F1-D4 — A weak first boot bricked the node when the endpoint came up
-**Seam:** `app/spaces.py` boot validation × deployment startup ordering.
+**Seam:** `app/engines/spaces.py` boot validation × deployment startup ordering.
 **Symptom:** a node whose *first* boot ran while the embed endpoint was down
 pinned a weak (name-derived) model hash. When the endpoint came up, the
 confirmed hash differed from the pin and `validate_boot` refused to start —
@@ -92,7 +92,7 @@ coordinator, which excludes covered uids — but the node kept reporting it.)
 **Test:** `test_import_clears_the_lazy_queue_entries_it_satisfies`.
 
 ### F1-D6 — The consumer role could not search its own imported vectors
-**Seam:** `app/retrieval.py` × §14's role model × the import path.
+**Seam:** `app/ask/retrieval.py` × §14's role model × the import path.
 **Symptom:** found by the two-node flow itself — the consumer imported
 everything and then answered dense queries with nothing.
 **Root cause:** retrieval gated its dense leg on `embed_mode != "off"`,

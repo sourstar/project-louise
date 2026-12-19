@@ -7,7 +7,7 @@ __init__.py files under tests/).
 """
 import numpy as np
 
-from app import collections as collections_mod, embeddings
+from app.engines import collections as collections_mod, embeddings
 
 DIM = 8
 
@@ -57,7 +57,7 @@ def isotropic_vectors(n, dim=DIM, seed=0):
 
 
 def chunkable_text(n_chunks: int, salt: str = "") -> str:
-    """Text that app/chunking.py genuinely splits into ~n_chunks chunks.
+    """Text that app/format/chunking.py genuinely splits into ~n_chunks chunks.
 
     Each paragraph is sized just under the chunk window (CHUNK_TOKENS * 4
     chars), so adding a second would overflow it and each becomes its own
@@ -68,7 +68,7 @@ def chunkable_text(n_chunks: int, salt: str = "") -> str:
     embedder keyed on text silently returns the other document's vectors —
     which looks exactly like a wrong-model bundle.
     """
-    from app import config
+    from app.store import config
     width = int(config.CHUNK_TOKENS * 4 * 0.9)
     paragraphs = []
     for i in range(max(1, n_chunks)):
@@ -80,7 +80,7 @@ def chunkable_text(n_chunks: int, salt: str = "") -> str:
 def local_chunks(collection, uid, native_id):
     """The chunks this node derives from its own copy of the raw document —
     the same call the importer makes."""
-    from app import chunking
+    from app.format import chunking
     from pathlib import Path
     plugin = collection.plugin_instance()
     chapters = plugin.read_chapters(Path(collection.corpus_dir / str(native_id)),

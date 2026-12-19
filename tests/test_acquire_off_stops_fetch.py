@@ -12,19 +12,23 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    monkeypatch.setattr(worker, "_acquire_off_events", {})
-    worker._acquire_done.clear()
+    monkeypatch.setattr(worker_shared, "_acquire_off_events", {})
+    worker_acquire._acquire_done.clear()
     yield
-    worker._acquire_done.clear()
-    worker._paused_aborts.clear()
-    worker._acquire_threads.clear()
+    worker_acquire._acquire_done.clear()
+    worker_acquire._paused_aborts.clear()
+    worker_acquire._acquire_threads.clear()
 
 
 @pytest.fixture
@@ -48,14 +52,14 @@ def test_a_fetch_in_flight_ends_at_its_unit_when_the_file_turns_acquisition_off(
 
     def a_long_fetch(con_, coll, spec, profile, stop=None):
         seen["before"] = stop.is_set()
-        worker._apply_acquire_switch(con, collection, off)      # the worker applies the edited file
+        worker_acquire._apply_acquire_switch(con, collection, off)      # the worker applies the edited file
         seen["after"] = stop.is_set()
         return {"fetched": ["half.part"], "aborted": 4}
 
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", a_long_fetch)
-    worker._acquire_worker(collection, None, "demo", "config-changed")
+    worker_acquire._acquire_worker(collection, None, "demo", "config-changed")
     assert seen == {"before": False, "after": True}
-    assert "alpha" not in worker._paused_aborts, "turned off is not paused: nothing re-arms it"
+    assert "alpha" not in worker_acquire._paused_aborts, "turned off is not paused: nothing re-arms it"
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
 
 
@@ -65,16 +69,16 @@ def test_the_switch_is_said_once_with_what_it_stops(collection):
     release = threading.Event()
     t = threading.Thread(target=release.wait, args=(10,))
     t.start()
-    worker._acquire_threads["alpha"] = t
+    worker_acquire._acquire_threads["alpha"] = t
     try:
-        worker._apply_acquire_switch(con, collection, off)
+        worker_acquire._apply_acquire_switch(con, collection, off)
     finally:
         release.set()
         t.join(5)
     said = [m for m in events(con) if "acquisition turned off" in m]
     assert len(said) == 1 and "the corpus fetch in flight end(s) at the next unit" in said[0]
     assert "nothing is marked failed" in said[0] and "still scanned, parsed, indexed and embedded" in said[0]
-    worker._apply_acquire_switch(con, off, off)                  # no change: nothing said
+    worker_acquire._apply_acquire_switch(con, off, off)                  # no change: nothing said
     assert len([m for m in events(con) if "acquisition turned off" in m]) == 1
 
 
@@ -83,15 +87,15 @@ def test_turned_on_again_the_next_fetch_starts_and_is_not_stopped_by_the_old_swi
     off = dataclasses.replace(collection, acquire_enabled=False)
     started: list[bool] = []
     monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "gutenberg", types.SimpleNamespace(profiles={"demo": None}))
-    monkeypatch.setattr(worker, "_acquire_worker",
-                        lambda c, spec, profile, reason: started.append(worker._acquire_off_event(c.name).is_set()))
-    worker._apply_acquire_switch(con, collection, off)
-    assert worker._acquire_off_event("alpha").is_set()
-    worker._acquire(con, off, "config-changed")
+    monkeypatch.setattr(worker_acquire, "_acquire_worker",
+                        lambda c, spec, profile, reason: started.append(worker_shared._acquire_off_event(c.name).is_set()))
+    worker_acquire._apply_acquire_switch(con, collection, off)
+    assert worker_shared._acquire_off_event("alpha").is_set()
+    worker_acquire._acquire(con, off, "config-changed")
     assert started == [], "off: nothing starts"
-    worker._apply_acquire_switch(con, off, collection)
-    worker._acquire(con, collection, "config-changed")
-    for t in list(worker._acquire_threads.values()):
+    worker_acquire._apply_acquire_switch(con, off, collection)
+    worker_acquire._acquire(con, collection, "config-changed")
+    for t in list(worker_acquire._acquire_threads.values()):
         t.join(timeout=10)
     assert started == [False], "on again: the fetch starts with the switch lifted"
 
@@ -106,12 +110,12 @@ def test_off_and_on_while_the_stopped_fetch_unwinds_is_asked_again_and_not_in_si
     release = threading.Event()
     unwinding = threading.Thread(target=release.wait, args=(10,))
     unwinding.start()
-    worker._acquire_threads["alpha"] = unwinding
+    worker_acquire._acquire_threads["alpha"] = unwinding
     try:
-        worker._apply_acquire_switch(con, collection, off)       # off: the fetch is told to stop
-        worker._acquire(con, collection, "config-changed")       # on again before it has gone
-        assert "alpha" in worker._paused_aborts, "asked again when the thread is gone"
-        assert not worker._acquire_off_event("alpha").is_set(), "and the new fetch will not be stopped by the old word"
+        worker_acquire._apply_acquire_switch(con, collection, off)       # off: the fetch is told to stop
+        worker_acquire._acquire(con, collection, "config-changed")       # on again before it has gone
+        assert "alpha" in worker_acquire._paused_aborts, "asked again when the thread is gone"
+        assert not worker_shared._acquire_off_event("alpha").is_set(), "and the new fetch will not be stopped by the old word"
     finally:
         release.set()
         unwinding.join(5)
@@ -121,20 +125,20 @@ def test_every_fetch_stop_carries_the_switch():
     """The corpus fetch and the archive fetch: the omission that let seed-only
     download for ten hours (2026-09-13) was a stop that did not carry the
     pause; this one did not carry the file's own "do not fetch"."""
-    from app import fetch_switches
-    for fn, fetcher in ((worker._acquire_worker, fetch_switches.CORPUS),
-                        (worker._archive_worker, fetch_switches.ARCHIVE)):
+    from app.store import fetch_switches
+    for fn, fetcher in ((worker_acquire._acquire_worker, fetch_switches.CORPUS),
+                        (worker_acquire._archive_worker, fetch_switches.ARCHIVE)):
         # its stop is composed from its row (stage 3, door 2), which heeds the switch...
         assert f"_fetch_stop(fetch_switches.{fetcher.upper()}, collection.name" in inspect.getsource(fn), fn.__name__
         assert fetch_switches.ORIGIN_OFF in fetch_switches.in_flight(fetcher)
         # ...and the stop so composed fires on the collection's own event
-        stop = worker._fetch_stop(fetcher, "carries-the-switch")
+        stop = worker_acquire._fetch_stop(fetcher, "carries-the-switch")
         assert not stop.is_set()
-        worker._acquire_off_event("carries-the-switch").set()
+        worker_shared._acquire_off_event("carries-the-switch").set()
         try:
-            assert stop.is_set() and stop.fired is worker._acquire_off_event("carries-the-switch")
+            assert stop.is_set() and stop.fired is worker_shared._acquire_off_event("carries-the-switch")
         finally:
-            worker._acquire_off_event("carries-the-switch").clear()
+            worker_shared._acquire_off_event("carries-the-switch").clear()
 
 
 def test_the_documented_key_is_no_longer_called_not_a_key(isolated_config, tmp_path, capsys):

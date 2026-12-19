@@ -39,7 +39,7 @@ def test_a_one_slice_scheme_is_planned_from_the_row_alone():
 
 
 def test_the_plan_never_fetches_a_one_slice_plugin(monkeypatch):
-    from app import plugin_io
+    from app.engines import plugin_io
     monkeypatch.setattr(plugin_io, "canonical_doc", lambda *a: pytest.fail("the plan parsed a document"))
     page = [{"uid": "met:1", "native_id": "1", "path": "p", "lang": None, "in_scope": 1, "error": None}]
     rows, skipped = pack_build._plan_rows(page, SOURCE, "met", slicing.scheme_for("met"), None)

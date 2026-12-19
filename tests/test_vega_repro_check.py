@@ -45,7 +45,7 @@ def test_every_text_alone_over_fresh_loads_and_orders_is_one_byte_string():
     out = vega_repro_check.measure(TEXTS, url="http://localai:30286/", model="vega-bge-m3",
                                    loads=2, repeats=2, window=1024, post=post, sleep=lambda s: None)
     assert out == {"texts": 3, "vectors": 12, "identical": 3, "differ": [], "max_abs": {},
-                   "non_finite": []}
+                   "non_finite": [], "first": None}
     assert log["shutdowns"] == 2, "each load begins afresh"
     assert sorted(log["sent"]) == sorted([(t, 1024) for t in TEXTS] * 4), "alone, with the window"
     orders = [tuple(c for c, _ in log["sent"][i:i + 3]) for i in range(0, 12, 3)]
@@ -58,6 +58,19 @@ def test_a_text_that_changes_on_a_fresh_load_is_named():
                                    loads=2, repeats=1, window=None, post=post, sleep=lambda s: None)
     assert out["differ"] == [2] and out["identical"] == 2
     assert out["max_abs"][2] > 0
+
+
+def test_stop_first_ends_at_the_first_text_with_other_bytes_and_names_its_history():
+    post, log = backend(drift_on_load=("Fra den Tid", 2))
+    out = vega_repro_check.measure(TEXTS, url="http://localai:30286", model="m", loads=3,
+                                   repeats=2, window=None, post=post, sleep=lambda s: None,
+                                   stop_first=True)
+    first = out["first"]
+    assert out["differ"] == [2] and first["text"] == 2 and first["load"] == 1
+    assert log["shutdowns"] == 2, "no third load after the discrepancy"
+    assert first["vectors"] == len(log["sent"]), "nothing sent after it"
+    assert [TEXTS.index(c) for c, _ in log["sent"][6:-1]] == first["before"], \
+        "the history is what that load sent before it"
 
 
 def test_a_refused_text_stops_the_measurement():
@@ -184,7 +197,7 @@ def test_the_model_is_leased_for_the_whole_measurement(tmp_path, monkeypatch, ca
     import sys
     import types
     from contextlib import contextmanager
-    from app import encoder_use
+    from app.engines import encoder_use
     held = []
 
     @contextmanager

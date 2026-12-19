@@ -201,7 +201,7 @@ def test_a_re_creation_waiting_for_its_forget_is_not_asked_again(tmp_path):
     its swap waits for the operator's `forget` (EXIT_SWAP_WAITS), and says the
     same however often it is asked; the supervisor ran it three times and
     called it a defect. 4 is `new`'s verdict, and no other pass's."""
-    from app.louise import EXIT_SWAP_WAITS
+    from app.surfaces.louise import EXIT_SWAP_WAITS
     assert EXIT_SWAP_WAITS == 4
     env = _fake_docker(tmp_path, [4, 0])
     p, calls = _run(tmp_path, env, "--memory=8g", "img", "louise", "hold", "collection", "new", "legi",
@@ -313,7 +313,7 @@ def test_the_same_error_twice_in_a_row_is_a_defect_however_long_each_run_took(tm
     LegalChunkerError after ~27 min, and the supervisor ran it 20 times in
     9 h — too slow for the fast-failure rule. The same exit and the same last
     line twice in a row is a defect: not run a third time, its output kept."""
-    err = "app.chunking_legal.LegalChunkerError: normattiva:1: the header leaves -24 tokens of 1000"
+    err = "app.format.chunking_legal.LegalChunkerError: normattiva:1: the header leaves -24 tokens of 1000"
     env = _talking_docker(tmp_path, [(1, err), (1, err), (0, "done")])
     p, calls = _run(tmp_path, env, "--memory=8g", "img")
     assert p.returncode == 1 and len(calls) == 2 and "same last line twice in a row" in p.stdout, p.stdout
@@ -365,7 +365,7 @@ def test_deferrals_have_their_own_limit(tmp_path):
 
 
 def test_the_cli_exits_3_for_an_origin_away_and_1_for_a_fault():
-    from app import louise
+    from app.surfaces import louise
     from app.acquire import backoff
     from app.acquire.spec import TransferAborted, TransportError
     assert louise._is_deferral(TransportError("cellar: connection timed out on the count of 1954"))

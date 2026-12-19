@@ -98,7 +98,7 @@ def test_a_question_before_the_first_token_closes_the_waiting_stream():
 def test_no_room_on_device_makes_room_once_and_asks_again(monkeypatch):
     from types import SimpleNamespace
 
-    from app import model_evict
+    from app.engines import model_evict
     refused = SSE('{"error": {"type": "no_room_on_device"}}', status=503)
     answers = iter([refused, SSE("read after room")])
     made = []

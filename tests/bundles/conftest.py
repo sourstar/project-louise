@@ -5,7 +5,8 @@ tests/, matching tests/acquire/'s layout).
 import pytest
 from nacl import signing
 
-from app import db, spaces
+from app.store import db
+from app.engines import spaces
 from app.bundles import genesis
 from tests.bundles.helpers import DIM, make_collection
 
@@ -58,7 +59,7 @@ def other_key():
 
 @pytest.fixture
 def collection(tmp_path, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.delenv("LOUISE_ROOT", raising=False)   # the trust file sits under DATA_DIR
     monkeypatch.setattr(config, "CORPUS_DIR", tmp_path / "corpus")

@@ -1,5 +1,5 @@
 """The question path's models, warmed in the background at the web's start
-and when a model server comes back (app/warmup.py; operator, 2026-10-27:
+and when a model server comes back (app/ask/warmup.py; operator, 2026-10-27:
 option A, after a first question that waited ~65 s for cold loads)."""
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, config, llm, model_load, retrieval, translate, warmup
+from app.engines import collections as collections_mod, llm, model_load, translate
+from app.store import config
+from app.ask import retrieval, warmup
 
 
 @pytest.fixture
@@ -24,7 +26,7 @@ def path(monkeypatch):
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: held)
     monkeypatch.setattr(config, "RERANK_URL", "")
     done: list[str] = []
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "running")     # a node that runs: it warms
     monkeypatch.setattr(translate, "warm", lambda: done.append("translate"))
     monkeypatch.setattr(llm, "warm", lambda: done.append("chat"))
@@ -43,7 +45,8 @@ def test_a_paused_node_warms_nothing_and_says_why(path, monkeypatch, capsys):
     """The node's mode decides, as for the keeper (München, 2026-11-25: on a
     PAUSED node, after the model server's restart, the web loaded MADLAD, a
     reranker and the chat model by itself onto a card a pass had emptied)."""
-    from app import node_state, resident
+    from app.store import node_state
+    from app.engines import resident
     monkeypatch.setattr(node_state, "peek_worker_state", lambda: "paused")
     warmup.warm_all("model server back: http://ai:8080")
     assert path == [], "nothing loaded: the GPU is the operator's"
@@ -100,7 +103,7 @@ def test_in_embed_mode_nothing_is_warmed_at_start_nor_when_a_server_comes_back(p
     """The operator, 2026-12-17 (verbatim): "In embed mode chat related
     models shall not even be preloaded" — München: nor the web's "model
     server back" re-warm. One line each time, nothing loaded."""
-    from app import model_evict
+    from app.engines import model_evict
     monkeypatch.setattr(model_evict, "embed_mode", lambda: True)
     warmup.warm_all("web start")
     warmup.warm_all("model server back: http://ai:8080", only={"http://ai:8080"})

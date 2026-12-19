@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from tests.test_fts_batching import _discovered, _pending
 
-from app import discovery, fts, worker
+from app.engines import discovery
+from app.store import fts
+from app.node import worker
 
 
 def _run_all(con, c):

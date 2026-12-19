@@ -1,6 +1,6 @@
 """Louise adopts what it finds, and a refused question encoder gets its room
-(operator, 2026-11-29, "B" for both; app/model_evict.py `hand_use`,
-`room_for_refused`; app/embeddings.py `embed_query`).
+(operator, 2026-11-29, "B" for both; app/engines/model_evict.py `hand_use`,
+`room_for_refused`; app/engines/embeddings.py `embed_query`).
 
 11:05Z that day: a Lightning arm loaded by hand sat beside the 35B; Louise
 never touched a model it did not know, LocalAI's reclaimer is off where the
@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, config, embeddings, model_evict, model_load
+from app.engines import collections as collections_mod, embeddings, model_evict, model_load
+from app.store import config
 from tests.test_model_evict import MIB, S, H, _in_set, _known, _used, card  # noqa: F401 — `card` is a fixture
 import tests.test_model_evict as base
 

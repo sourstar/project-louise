@@ -72,7 +72,7 @@ def _trimmed() -> dict[str, int]:
     """Collect, give the freed heap back as the web's idle trim does, read."""
     gc.collect()
     try:
-        from app import backend, idle_trim
+        from app.engines import backend, idle_trim
         backend.release_arrow_memory()
         idle_trim.trim(log=lambda *a, **k: None)
     except Exception:   # noqa: BLE001 — no trim here: the reading says what it is
@@ -101,7 +101,7 @@ def measure(query: str, names: list[str] | None = None, *, k: int = 10, times: i
     if trace:
         import tracemalloc
         tracemalloc.start(1)
-    from app import retrieval
+    from app.ask import retrieval
 
     left_out = ["the vector leg and the reranker (models)", "the query's translation (a model)",
                 "the citations queue and the lazy-embed queue (writes)"]
@@ -124,7 +124,8 @@ def measure(query: str, names: list[str] | None = None, *, k: int = 10, times: i
 
 def _measured(query: str, names: list[str] | None, *, k: int, times: int, trace: bool,
               left_out: list[str]) -> dict[str, Any]:
-    from app import collections as collections_mod, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
 
     out: dict[str, Any] = {"query": query, "k": k, "left_out": left_out, "trace": trace,
                            "start": rss(), "steps": []}

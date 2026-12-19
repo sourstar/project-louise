@@ -35,7 +35,7 @@ never SILENTLY excluded either (operator, 2026-10-25, "Dateless records,
 choice A": "A record a dated snapshot cannot place is a defect to fix,
 never a silent exclusion"): `undated` names it, and `hold records build`
 records it as the platform's issue `cutoff-undated` on every build, with or
-without a cutoff (app/issues.py), so it is logged and flagged before any
+without a cutoff (app/store/issues.py), so it is logged and flagged before any
 dated snapshot needs it.
 """
 import re

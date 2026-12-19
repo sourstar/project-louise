@@ -84,7 +84,7 @@ def _migrate_books(con: sqlite3.Connection, source: str) -> tuple[int, int]:
 
 def _migrate_catalog_fts(con: sqlite3.Connection, source: str) -> tuple[int, int] | None:
     """The pre-refactor FTS5 catalog is dropped, not migrated. The catalog is
-    the tantivy index of app/catalog.py since 2026-09-19, and the worker
+    the tantivy index of app/store/catalog.py since 2026-09-19, and the worker
     builds it from `documents`, which this migration carries. Nothing to
     count across, so it reports nothing to `_verify`."""
     if _table_exists(con, "catalog_fts"):

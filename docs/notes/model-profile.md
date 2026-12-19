@@ -4,7 +4,7 @@
 a profiling of the cold/warm start and of the real memory occupancy for
 future improvements." Tool: `tools/profile_models.py`. Raw result:
 `deploy/vega/profile/2026-10-09.json` (08:46–09:01 UTC). The load bounds
-derived from it: `app/model_loads.json`, read by `app/model_load.py`.*
+derived from it: `app/model_loads.json`, read by `app/engines/model_load.py`.*
 
 ## How it was measured
 
@@ -127,7 +127,7 @@ under 30 s, rounded up to 5 s.
    was listed before 95 % of its VRAM was there. Every `listed` time falls
    between 1.2 s before the answer and 0.15 s after it, with a poll every
    0.2 s. So a model someone else
-   is loading reads as not loaded. `app/model_load.py` relies on this: its
+   is loading reads as not loaded. `app/engines/model_load.py` relies on this: its
    warm then simply joins that load.
 6. **LocalAI's `size_vram` equals the tree's fdinfo `vram0`** in all 22
    readings, child included. vega.md §10 finding 5 holds for the pid that
@@ -199,7 +199,7 @@ it.
 
 ## What changed in the code (same day)
 
-`app/model_load.py`:
+`app/engines/model_load.py`:
 - Before a request to a model on a runner that answers `GET /system` (the
   embedding client, both the `openai` and the `vega` paths, the reranker,
   chat, translation and the language list), a model the runner does not

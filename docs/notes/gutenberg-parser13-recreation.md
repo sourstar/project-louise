@@ -23,7 +23,7 @@ deletion is the operator's yes, with the size its dry run prints.*
 | gutenberg-book-editions (annotations) | no records of its own; its Codex names its target's `collection_id` | re-created against the new target (step 10) |
 
 **The obstacle.** gutenberg-nemo reads gutenberg's text index where it lies (`gutenberg/index`, 54 GB, by her
-placement; app/text_index.py). The parser is part of the index identity, so the two must be on one parser for
+placement; app/hold/text_index.py). The parser is part of the index identity, so the two must be on one parser for
 her to read it.
 - `dev carry gutenberg … --rebuilt` refuses to move an index a sister reads (hold/carry.py), and so does
   `rename`.

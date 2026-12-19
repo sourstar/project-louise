@@ -8,7 +8,7 @@ that turns an hour of re-parsing ~1,270 × 16 MB XML files per scan into a
 stat pass, and keeps discovery's in-memory ref buffer proportional to what
 actually changed instead of to the whole corpus.
 
-Safe by construction: the orchestrator (app/discovery.py) only upserts what
+Safe by construction: the orchestrator (app/engines/discovery.py) only upserts what
 discover() yields and never prunes unseen documents, so skipping yields
 nothing to un-know. The cursor lives beside the manifest, so wiping a
 collection's data directory wipes its cursor with it.
@@ -292,7 +292,7 @@ def _fstat(path: Path) -> tuple[int, int, int, int]:
 
 
 #: the public name: what a cache DERIVED from a container keys on where its
-#: stale hit must be caught (app/container_pack.py, pubmed's .md5 check)
+#: stale hit must be caught (app/engines/container_pack.py, pubmed's .md5 check)
 full_stat = _fstat
 
 
@@ -457,7 +457,7 @@ def save_positions(state_dir: Path | None, plugin: str, positions: dict) -> None
 
 def _threads() -> int:
     try:
-        from app.config import available_cpus
+        from app.store.config import available_cpus
         return available_cpus()
     except Exception:   # noqa: BLE001 — a bare test import: a few threads
         return 4
@@ -792,7 +792,7 @@ class Progress:
             container's first digest on; before it the cursor itself takes the
             bytes on trust (its scrub records the first digest, compared with
             nothing), and a look at a row that never recorded a hash reads as
-            changed (app/discovery.py `_held_hash`) — a corpus moved to another
+            changed (app/engines/discovery.py `_held_hash`) — a corpus moved to another
             drive (new inodes) in the week before its scrub was re-derived
             whole;
           - an entry recorded before members were kept (gutenberg before
@@ -824,7 +824,7 @@ class Progress:
         """What this scan read of `path` — `hashed`'s answer: its SHA-256,
         its full stat then, when the read began — for a cache DERIVED from
         the container, asked when `moved` says its bytes moved
-        (app/container_pack.py `ensure(content=)`: a pack built before them
+        (app/engines/container_pack.py `ensure(content=)`: a pack built before them
         is not read). Reused where the stat has not moved since, else read
         now and kept, so `stage` does not read it again. None where it
         cannot be had (the stop, a read error) or for a container with

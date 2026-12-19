@@ -1,5 +1,5 @@
 """tests/test_wikipedia_coverage.py — `louise dev wikipedia-coverage`
-(app/wikipedia_coverage.py; 2026-11-17): the pages of a wikipedia
+(app/engines/wikipedia_coverage.py; 2026-11-17): the pages of a wikipedia
 collection's run against the rows its manifest holds, per wiki, read-only.
 
 The fixture is tests/test_wikipedia_titles.py's: layer 1 holds pages 10, 20,
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import wikipedia_coverage as wc
+from app.engines import wikipedia_coverage as wc
 from app.plugins.base import DiscoverState
 from app.plugins.wikipedia import archive
 # PARSER 6's layers: every page the archive covers is read from the archive
@@ -71,7 +71,7 @@ def test_a_page_missing_from_both_layers_is_reported_and_a_covered_page_is_not(w
 
 
 def test_the_sample_is_bounded_and_the_same_every_time(wiki, monkeypatch):
-    from app import config
+    from app.store import config
     a = wc.coverage(wiki, samples=3, log=lambda m: None)["wikis"]["enwiki"]
     monkeypatch.setattr(config, "PARSE_PROCESSES", 2)
     monkeypatch.setattr(wc, "TASK_ROWS", 3)
@@ -87,8 +87,8 @@ def test_a_wiki_without_its_runs_index_says_so(wiki):
 
 
 def test_the_command_prints_the_check(wiki, monkeypatch, capsys):
-    from app import collections as collections_mod
-    from app import louise
+    from app.engines import collections as collections_mod
+    from app.surfaces import louise
     monkeypatch.setattr(collections_mod, "by_name", lambda name: wiki if name == "wikipedia" else None)
     assert louise.main(["dev", "wikipedia-coverage", "wikipedia", "--lang", "en", "--samples", "2"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -97,7 +97,7 @@ def test_the_command_prints_the_check(wiki, monkeypatch, capsys):
 
 def test_the_manifests_pass_reads_by_rowid_windows(tmp_path):
     """By the primary key, never a sort (CLAUDE.md's selection-query rules)."""
-    from app import db
+    from app.store import db
     m = tmp_path / "m.db"
     sqlite3.connect(m).executescript(db.SCHEMA)
     con = sqlite3.connect(m)

@@ -10,7 +10,8 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from app import collections as collections_mod, db
+from app.engines import collections as collections_mod
+from app.store import db
 from app.acquire import budget, engine, specs, transport_https
 from app.acquire.spec import Endpoint, LicenseAckRequiredError, TransportError, Transport
 from app.plugins.base import LicenseClass

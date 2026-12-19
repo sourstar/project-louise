@@ -35,7 +35,7 @@ WORK = [c for c in CALLS if c["kind"] == "work"]
 KINDS = ("work", "own", "admin")
 UNHEEDED = ("not", "reading", "open")
 #: the client itself: it IS the door's first rule, and calls no model
-THE_CLIENT = "app/httpc.py"
+THE_CLIENT = "app/engines/httpc.py"
 
 
 # ---- reading the code ---------------------------------------------------------
@@ -184,20 +184,20 @@ def test_a_pooled_request_is_sent_by_no_client_of_its_own(c):
     for where in c["at"]:
         path, function = _at(where)
         named = _clients(path).get(function, set())
-        other = sorted(n for n in named if not n.startswith("app.httpc."))
+        other = sorted(n for n in named if not n.startswith("app.engines.httpc."))
         assert other == [], f"{c['name']}: {where} names {other}, a client that is not the process's"
 
 
 def test_a_level_the_client_puts_on_is_a_pooled_request_s():
-    """A row whose level is the client's (`app/httpc.py:_level`) sends every
+    """A row whose level is the client's (`app/engines/httpc.py:_level`) sends every
     request through that client: the hook is on no other path."""
     for c in WORK:
-        if (c.get("heeds") or {}).get("level", "").startswith("app/httpc.py:_level"):
+        if (c.get("heeds") or {}).get("level", "").startswith("app/engines/httpc.py:_level"):
             assert "pool" in c["heeds"], f"{c['name']}: its level is the pooled client's, and it is not pooled"
 
 
 def test_the_node_s_own_requests_count_no_use():
-    """REAL USE ONLY (app/model_use.py): a warm or a ping that counted would
+    """REAL USE ONLY (app/engines/model_use.py): a warm or a ping that counted would
     keep an idle model "recent" to the eviction — LocalAI's own `lastUsed`
     did, and MADLAD was evicted 9 times out of 10 (2026-11-16)."""
     counted = ("model_use.touch(", "_touch(", "_used(")
@@ -243,7 +243,7 @@ def sent(monkeypatch):
     that answers and keeps what it was sent."""
     import httpx
 
-    from app import httpc
+    from app.engines import httpc
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -262,7 +262,7 @@ def test_a_request_that_names_no_level_carries_its_caller_s(sent):
     Four callers read it themselves; the ones written after them sent none
     (the describer, the voice path, the reranker's tokenizer). The pooled
     client now puts on the level of the thread that sends."""
-    from app import httpc
+    from app.engines import httpc
     from app.rage import dispatch
     url = "http://gpu:8080/v1/audio/speech"
     with dispatch.working_as(dispatch.Level.CHAT):
@@ -278,9 +278,9 @@ def test_a_request_that_names_no_level_carries_its_caller_s(sent):
 
 def test_a_caller_that_names_its_level_is_left_as_it_said(sent):
     """A segment's request runs on a pool thread, which carries no level,
-    and names its own (app/translate.py `_t5_translate`): the client does
+    and names its own (app/engines/translate.py `_t5_translate`): the client does
     not put the thread's over it."""
-    from app import httpc
+    from app.engines import httpc
     from app.rage import dispatch
     with dispatch.working_as(dispatch.Level.CORPUS):
         httpc.post("http://gpu:8080/v1/completions", json={},

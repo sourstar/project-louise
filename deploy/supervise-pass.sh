@@ -110,7 +110,7 @@
 # cgroup — memory.current against memory.max, memory.peak, memory.stat's
 # anon / file / file_dirty / kernel, memory.events' oom_kill — its four
 # largest processes by RssAnon with the names their pools gave them
-# (app/oom_hold.py POOL_OF_COMM), and its STEP: the pass's last line. The
+# (app/engines/oom_hold.py POOL_OF_COMM), and its STEP: the pass's last line. The
 # container's id comes from `docker run --cidfile` (Docker's own); its
 # cgroup is $DOCKER_CGROUP/<id> (the cgroupfs driver, as the ceiling above)
 # or system.slice/docker-<id>.scope (the systemd driver), and where neither
@@ -119,7 +119,7 @@
 # the log moves to .1 before the next run starts, never within one. After every run the supervisor says its highest
 # sample, and a memory hold carries the highest, the step it was in, the
 # cgroup's own peak and the last MEM_HOLD_SAMPLES (12) samples. The worker's
-# own watcher does the same (app/oom_hold.py `watch`, state/memory-cgroup.json).
+# own watcher does the same (app/engines/oom_hold.py `watch`, state/memory-cgroup.json).
 #
 # A KILL IS A KILL WHATEVER THE EXIT (München, 2026-12-09, 18:20:32Z): the
 # kernel killed the wikidata retry's part writer (louise-write, 2.41 GB
@@ -170,7 +170,7 @@ for a in "$@"; do
 done
 [ -n "$capped" ] || { echo "== $NAME: no --memory cap; every pass carries one (CLAUDE.md, \"Louise survives a crash\")"; exit 2; }
 # the codes that are a pass's answer, unless VERDICTS says otherwise: a
-# gate's exit 1, and case F's EXIT_SWAP_WAITS (app/louise.py, 4)
+# gate's exit 1, and case F's EXIT_SWAP_WAITS (app/surfaces/louise.py, 4)
 gate=
 for ((i = 1; i < $#; i++)); do
     a=${!i}; j=$((i + 1)); b=${!j}

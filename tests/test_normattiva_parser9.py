@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.plugins.base import DiscoverState
 from app.plugins.normattiva import SOURCE, akn, rendition
 from app.plugins.normattiva import source as nsrc
@@ -152,7 +152,7 @@ def test_the_parser_8_lines_parser_9_moves_are_named_off_the_line(root, xml, mov
 def test_a_collection_parses_at_its_codexs_parser():
     from types import SimpleNamespace
 
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     class C(SimpleNamespace):
         plugin_instance = collections_mod.Collection.plugin_instance

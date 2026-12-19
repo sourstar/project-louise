@@ -14,7 +14,10 @@ import dataclasses
 import numpy as np
 import pytest
 
-from app import db, embeddings, layers as layers_mod, plugin_io, spaces, worker
+from app.store import db
+from app.engines import embeddings, plugin_io, spaces
+from app.format import layers as layers_mod
+from app.node import worker_acquire
 from app.bundles import export as exp, importer, ledger, verify_on_use
 from tests.bundles.helpers import DIM, make_collection, unit_vectors
 
@@ -30,7 +33,8 @@ def no_collection_files(tmp_path, monkeypatch):
 def collection(tmp_path, monkeypatch):
     """A collection whose one layer feeds the encoder PAIRS (09 §9.3), on an
     OpenAI-style endpoint — the one body that can say a pair."""
-    from app import collections as collections_mod, config
+    from app.engines import collections as collections_mod
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.delenv("LOUISE_ROOT", raising=False)
     monkeypatch.setattr(config, "CORPUS_DIR", tmp_path / "corpus")
@@ -96,7 +100,7 @@ def imported(con, collection, producer_key, monkeypatch):
     inbox.mkdir(parents=True, exist_ok=True)
     exp.export_bundle(con, collection, [c["id"].rsplit(":", 2)[0] for c in chunks],
                       inbox / "b1", signing_key=producer_key)
-    assert worker._drain_bundle_inbox(con, collection) == 1
+    assert worker_acquire._drain_bundle_inbox(con, collection) == 1
     assert ledger.verification_states(con, [c["id"] for c in chunks]), "imported"
     assert fed and all(isinstance(x, tuple) for x in fed), \
         "the import's re-embed proof fed the encoder the records' pairs"
@@ -151,5 +155,5 @@ def test_a_bundle_whose_vectors_another_function_made_is_refused(con, collection
     inbox.mkdir(parents=True, exist_ok=True)
     exp.export_bundle(con, collection, [c["id"].rsplit(":", 2)[0] for c in chunks],
                       inbox / "b1", signing_key=producer_key)
-    assert worker._drain_bundle_inbox(con, collection) == 1, "processed: refused, not retried"
+    assert worker_acquire._drain_bundle_inbox(con, collection) == 1, "processed: refused, not retried"
     assert not ledger.verification_states(con, [c["id"] for c in chunks]), "nothing imported"

@@ -274,7 +274,7 @@ def test_a_space_from_copy_of_a_version_6_space_is_6_and_the_same_space():
 def test_create_space_from_a_version_6_source(tmp_path, monkeypatch):
     """The whole `create --space-from` path: the copy is version 6, carries
     the source's engine, and is the source's space."""
-    from app import node_create
+    from app.node import node_create
     from app.bundles import keys as node_keys
     root = tmp_path / "collections"
     source = col.create(root, _with(BACKEND, version=6), name="pubmed-vega")

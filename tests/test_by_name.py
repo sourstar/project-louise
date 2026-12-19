@@ -3,7 +3,7 @@ its fault (found 2026-09-21 — `hold check pubmed` died on gutenberg's
 missing SHARD before checking anything), and its own fault still raises."""
 import pytest
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tests.conftest import codex_collection
 
 

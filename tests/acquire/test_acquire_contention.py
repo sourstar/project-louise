@@ -8,7 +8,10 @@ nothing was inconsistent: the claim was never taken.
 """
 import sqlite3
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
+from app.node import worker_acquire
 from app.acquire.specs import GUTENBERG_SPEC
 
 
@@ -31,7 +34,7 @@ def test_locked_manifest_is_a_deferral_not_a_failure(isolated_config, tmp_path,
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", locked)
 
-    worker._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
+    worker_acquire._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
 
     con = db.connect(collection)
     rows = con.execute(
@@ -42,8 +45,8 @@ def test_locked_manifest_is_a_deferral_not_a_failure(isolated_config, tmp_path,
     assert "deferred" in rows[0]["message"]
     assert "retrying" in rows[0]["message"]
     # and the collection is still queued for another attempt
-    assert collection.name in worker._acquire_done
-    worker._acquire_done.pop(collection.name, None)
+    assert collection.name in worker_acquire._acquire_done
+    worker_acquire._acquire_done.pop(collection.name, None)
 
 
 def test_a_real_failure_is_still_an_error(isolated_config, tmp_path, monkeypatch):
@@ -54,14 +57,14 @@ def test_a_real_failure_is_still_an_error(isolated_config, tmp_path, monkeypatch
         raise RuntimeError("mirror refused the connection")
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", boom)
 
-    worker._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
+    worker_acquire._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
 
     con = db.connect(collection)
     row = con.execute(
         "SELECT level, message FROM events WHERE stage='acquire' "
         "ORDER BY id DESC LIMIT 1").fetchone()
     assert row["level"] == "error" and "failed" in row["message"]
-    worker._acquire_done.pop(collection.name, None)
+    worker_acquire._acquire_done.pop(collection.name, None)
 
 
 def test_busy_timeout_gives_writers_room(isolated_config, tmp_path):
@@ -79,8 +82,8 @@ def test_an_origin_that_does_not_answer_is_a_deferral(isolated_config, tmp_path,
     def slow(*a, **kw):
         raise httpx.ReadTimeout("The read operation timed out")
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", slow)
-    worker._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
+    worker_acquire._acquire_worker(collection, GUTENBERG_SPEC, "demo", "test")
     row = db.connect(collection).execute(
         "SELECT level, message FROM events WHERE stage='acquire' ORDER BY id DESC LIMIT 1").fetchone()
     assert row["level"] == "warn" and "deferred" in row["message"] and "ReadTimeout" in row["message"]
-    worker._acquire_done.pop(collection.name, None)
+    worker_acquire._acquire_done.pop(collection.name, None)

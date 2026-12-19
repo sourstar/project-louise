@@ -9,7 +9,7 @@ import sqlite3
 
 import pytest
 
-from app import db
+from app.store import db
 
 
 class Flaky:

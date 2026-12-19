@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import db, discovery, louise
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
+from app.surfaces import louise
 from app.hold import annotations as ann
 from app.hold import annotations_export, cascade, line_carry
 from app.hold import carry as carry_mod
@@ -73,7 +75,7 @@ def node(isolated_config, data_dir, config_dir, monkeypatch):
     # THE 5 -> 6 LINE CARRY, an image whose parser is 6: a line is carried
     # only onto the parser the image runs (records.parser_carried), and this
     # image runs 7, whose lines differ from 6's (no carry: wikipedia-archive-refresh.md)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     monkeypatch.setitem(collections_mod.PLUGIN_REGISTRY, "wikipedia", wsrc._V6)
     root, w5 = wiki_runs.node_collection(data_dir, config_dir, "wikipedia", parser=5, shard_records=3)
     corpus = root / "wikipedia" / "origin"
@@ -190,7 +192,7 @@ def test_a_stopped_carry_resumes_to_the_same_bytes(node):
 
     def log(m: str) -> None:
         seen.append(m)
-    from app import parallel
+    from app.engines import parallel
     orig = parallel.each_part
 
     def each_part(fn, tasks, **kw):
@@ -198,7 +200,7 @@ def test_a_stopped_carry_resumes_to_the_same_bytes(node):
             if i == 0:
                 stop.set()
             yield r
-    import app.parallel as par
+    import app.engines.parallel as par
     par.each_part, keep = each_part, orig
     try:
         got = line_carry.carry(root, "wikipedia.next", "wikipedia", stop=stop, log=log)

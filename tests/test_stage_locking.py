@@ -28,7 +28,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, parallel, worker
+from app.engines import collections as collections_mod, discovery, parallel
+from app.store import db
+from app.node import worker
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 

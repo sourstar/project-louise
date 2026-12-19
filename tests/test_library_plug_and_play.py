@@ -2,7 +2,7 @@
 name — and the source, or the claims file — and the node determines the
 rest. The encoder is found on the node's model server BY WEIGHTS: a model
 counts only if the weights its stated run loads are the Codex's
-(app/encoder_resolve.py); where none does, the node says so in plain words.
+(app/engines/encoder_resolve.py); where none does, the node says so in plain words.
 
 The fake model server here is the embedding client and the run description
 (`embeddings.embed_calibration` states a run per model, `run_check.
@@ -15,8 +15,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import api, collections as collections_mod, embeddings, encoder_resolve, jobs, louise, run_check
-from app import node_create
+from app.surfaces import api, louise
+from app.engines import collections as collections_mod, embeddings, encoder_resolve, run_check
+from app.node import jobs
+from app.node import node_create
 from app.hold import embedder as emb
 from tests.hold.conftest import Q_WEIGHTS, WEIGHTS
 from tests.hold.test_template import recipe
@@ -38,7 +40,7 @@ SERVED = {"vega-medcpt-article-old": OTHER, "vega-medcpt-article": WEIGHTS,
 def server(monkeypatch):
     """The node's model server: LocalAI behind VeGa at `LOCALAI`, named by
     the platform's [deposit] (nothing held names one), serving `SERVED`."""
-    from app import platform_config
+    from app.store import platform_config
     encoder_resolve.reset_cache()
     served = dict(SERVED)
     asked: list[str] = []
@@ -191,7 +193,7 @@ def test_the_library_page_says_which_plugins_the_node_has_a_recipe_for(client):
 
 def test_the_take_finds_the_encoder_on_the_server_by_weights(server, monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
-    from app import config
+    from app.store import config
     from tests.hold.conftest import pubmed
     from tests.test_web_offer import announced
     root = tmp_path / "louise"

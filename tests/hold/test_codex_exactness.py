@@ -89,7 +89,7 @@ def test_a_near_exact_run_contributes_nothing_to_a_collection_that_requires_exac
 
 
 def test_the_gate_holds_a_node_to_the_codex_whatever_its_own_setting(monkeypatch, tmp_path):
-    from app import run_check
+    from app.engines import run_check
     from types import SimpleNamespace
     seen = {}
     monkeypatch.setattr(run_check, "reference", lambda *a, **k: [[1.0]] * 512)

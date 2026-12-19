@@ -29,15 +29,18 @@ modules name nothing they do not bind — but for a name the source already left
 unbound (an annotation never evaluated), which is said and not the move's.
 
 WHAT IS RE-POINTED. In the source, every use left behind: `name` becomes
-`<target>.name`. In every other file under `also` (app, tests, tools, deploy):
+`<target>.name`, and the target's import stands at the end of the imports the
+source opens with (a name used at its top level is bound before it is read).
+In every other file under `also` (app, tests, tools, deploy):
 `<source>.name`, `setattr(<source>, "name", …)` and its kin, `from <source>
 import name`, the dotted string `"app.<source>.name"`, and the same words in
 comments and strings — the import of the target added beside the source's, or
 in its place where nothing else of the source is used through it, at the top
 of a file or inside the one function that made it (an import left unused is
-still an import to the layers check). And the two spellings
+still an import to the layers check). And the three spellings
 the tables and the structural tests give a function, in a `.py` or a `.toml`
-there: `app/<source>.py:name` and `app.<source>:name` (`exact_forms`). And a
+there: `app/<source>.py:name`, `app.<source>:name` and the bare
+`<source>:name` (`exact_forms`). And a
 shell script's line that looks for a moved name in the source's FILE — the
 deploy's check of the tree it stages, `grep -q "^def name(" "…/app/<source>.py"`
 — looks in the target's (`script_checks`).
@@ -72,6 +75,7 @@ import ast
 import builtins
 import io
 import re
+import subprocess
 import sys
 import tokenize
 import tomllib
@@ -91,6 +95,11 @@ _OF_THE_MODULE = ("__file__", "__name__", "__package__", "__spec__", "__loader__
 
 class Refused(Exception):
     """The move may not be made as asked; the words say why and what to change."""
+
+
+class ByHand(Refused):
+    """ONE FILE the move cannot re-point, and the move goes on without it: the
+    file is left as it is and named (`by_hand`)."""
 
 
 # ---- scopes -------------------------------------------------------------------------------------
@@ -595,9 +604,19 @@ def write_source(p: Plan, names: frozenset[str] | None = None) -> str:
     edits = [_name_edit(n, f"{alias}.{n.id}") for u in stays for n in names_of_module([u.node]).module
              if n.id in names]
     lines = apply(src.lines, edits)
-    # the import of the target, after the last top-level import that stays
+    # the import of the target: at the end of the imports the module OPENS with — never after a later
+    # one. A moved name may be used at the top level (a table of functions, `STAGES = {"rdf": stage_rdf}`)
+    # long before an import made late in the file is reached, and the module would not import
     imports = [u for u in stays if u.kind == "import"]
-    at = max((u.end for u in imports), default=0)
+    head: list[Unit] = []
+    for u in src.units:
+        if u.kind == "import":
+            head.append(u)
+        elif head or not (isinstance(u.node, ast.Expr) and isinstance(u.node.value, ast.Constant)
+                          and isinstance(u.node.value.value, str)):
+            break
+    at = max((u.end for u in head if id(u) not in moved_ids),
+             default=max((u.end for u in imports), default=0))
     add = {at: _sibling_import(src, p.target_path, p.root, alias)} if edits and not has else {}
     out: list[str] = []
     gone = sorted((u.start, u.end) for u in p.moved)
@@ -644,9 +663,13 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
     dotted_word = re.compile(rf"\b{re.escape(source)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     # …or only through `setattr(web, "NAME", …)`: the module's word and the name quoted, apart
     quoted = re.compile(rf"""["']({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})["']""")
+    # …or through a RELATIVE import, which says the source's last word and the name bare and nothing
+    # else of either (`from ..node.worker import vector_store_contended` inside a function of
+    # app/bundles/genesis.py was read past, and the import failed when the function ran, 2026-12-19)
+    bare = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
     if not (word.search(text) or dotted_word.search(text) or source in text
-            or (re.search(rf"\b{re.escape(src_base)}\b", text) and quoted.search(text))):
-        return None
+            or (re.search(rf"\b{re.escape(src_base)}\b", text) and (quoted.search(text) or bare.search(text)))):
+        return _mended(text, names, src_base, dst_base)
     tree = ast.parse(text, filename=str(path))
     lines = text.split("\n")
     here = path.resolve().relative_to(root.resolve()).with_suffix("").parts[:-1]
@@ -691,7 +714,7 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
                 new.insert(0, f"{indent}from {'.' * n.level}{n.module or ''} import {fmt(stay)}")
             from_edits.append((n.lineno, n.end_lineno or n.lineno, new))
     if not edits and not from_edits and not word.search(text) and not dotted_word.search(text):
-        return None
+        return _mended(text, names, src_base, dst_base)
     # the import of the target: beside each import of the source that a rewritten use relies on,
     # or in its place where nothing else of the source is used through it
     left = [(n.id, n.lineno) for n in ast.walk(tree)
@@ -753,7 +776,8 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
         if need_top and not any(s[3] for s in spans):
             # used through an import this file does not make at its top (a star import, a fixture's):
             # nothing to stand beside
-            raise Refused(f"{path}: names {src_base}.<moved> with no import of {source} to stand beside")
+            raise ByHand(f"{path.resolve().relative_to(root.resolve()).as_posix()}: names {src_base}.<moved> through a name it "
+                         f"does not import at its top (a fixture's value, a star import): left as it is")
     lines = apply(lines, edits)
     out: list[str] = []
     replace = {a: (b, new) for a, b, new in from_edits}
@@ -774,11 +798,11 @@ def rewrite_other(path: Path, text: str, *, source: str, target: str, names: fro
         i += 1
     text = "\n".join(out)
     # 4. the same words in comments and strings (a dotted patch target, a pattern a test greps for)
-    return _in_comments_and_strings(text, word, dotted_word, src_base, dst_base, source, target)
+    return _in_comments_and_strings(text, word, dotted_word, src_base, dst_base, source, target, names)
 
 
 def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.Pattern[str], src_base: str,
-                             dst_base: str, source: str, target: str) -> str:
+                             dst_base: str, source: str, target: str, names: Iterable[str] = ()) -> str:
     lines = text.split("\n")
     edits: list[tuple[int, int, int, str]] = []
     try:
@@ -804,44 +828,136 @@ def _in_comments_and_strings(text: str, word: re.Pattern[str], dotted_word: re.P
                     edits.append((ln, a, b, part))
     for ln, a, b, new in sorted(edits, reverse=True):
         lines[ln - 1] = lines[ln - 1][:a] + new + lines[ln - 1][b:]
+    return _code_strings("\n".join(lines), names, src_base, dst_base)
+
+
+def _mended(text: str, names: Iterable[str], src_base: str, dst_base: str) -> str | None:
+    """Nothing of the source to re-point in this file — but a string that is
+    code may still import the source for what it now reaches through the
+    target (`_code_strings`, asked of the text as it is). None where not."""
+    if not re.search(rf"\b{re.escape(src_base)}\b", text):
+        return None
+    mended = _code_strings(text, names, src_base, dst_base)
+    return mended if mended != text else None
+
+
+def _code_strings(text: str, names: Iterable[str], src_base: str, dst_base: str) -> str:
+    """A STRING THAT IS CODE — a script a test writes and runs in a process of
+    its own — imports the source by a line of ITS OWN, which no rewrite of the
+    file's imports reaches: its words became `<target>.name` and the script
+    still said `from app import <source>` (a NameError in the child,
+    2026-12-19: tests/test_index_maintainer_priority.py). A string that names a
+    moved name through the target, imports the source on a line and the target
+    on none has the target added to that line. Asked of the text as it IS, not
+    of what this run changed: a run again mends a string an earlier mover left."""
+    names = sorted(names, key=len, reverse=True)
+    moved = re.compile(rf"(?<![\w.]){re.escape(dst_base)}\.({'|'.join(map(re.escape, names))})\b")
+    if not names or not moved.search(text):
+        return text
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, IndentationError):
+        return text
+    start, end = getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -1)
+    spans: list[tuple[int, int]] = []           # (first line, last line) of each string, an f-string whole
+    opened: list[int] = []
+    for tok in toks:
+        if tok.type == start:
+            opened.append(tok.start[0])
+        elif tok.type == end and opened:
+            first = opened.pop()
+            if not opened:
+                spans.append((first, tok.end[0]))
+        elif tok.type == tokenize.STRING and not opened and tok.end[0] > tok.start[0]:
+            spans.append((tok.start[0], tok.end[0]))
+    lines = text.split("\n")
+    line_import = re.compile(rf"^\s*from\s+[\w.]+\s+import\s+([\w ,]*\b{re.escape(src_base)}\b[\w ,]*?)\s*$")
+    for first, last in spans:
+        body = lines[first - 1:last]
+        if not any(moved.search(line) for line in body) \
+                or any(re.search(rf"\bimport\b.*\b{re.escape(dst_base)}\b", line) for line in body):
+            continue
+        for ln, line in enumerate(body, first):
+            m = line_import.match(line)
+            if m and " as " not in m.group(1):
+                lines[ln - 1] = line[:m.end(1)] + f", {dst_base}" + line[m.end(1):]
+                break
     return "\n".join(lines)
 
 
 def exact_forms(row: dict[str, Any], source: str, target: str, names: Iterable[str]) -> Callable[[str], str]:
-    """THE TABLES' TWO SPELLINGS of a function, re-pointed wherever they are
+    """THE TABLES' THREE SPELLINGS of a function, re-pointed wherever they are
     written — a string of a test, a row of a table under app/ — since they
     can be nothing else: `app/web.py:name` (the file, as the structural tests
-    and the tables of the doors list a call site) and `app.web:name` (the
-    module, as the tables of files and references name a function to call).
+    and the tables of the doors list a call site), `app.web:name` (the
+    module, as the tables of files and references name a function to call)
+    and `web:name` (the module under app/, as the tables of the stages and of
+    the manifest's queries name a runner or a statement, tools/stages.py).
     What follows the name stays: `app/web.py:name: the call made there`."""
     alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     by_path = re.compile(rf"(?<![\w./]){re.escape(row['source'])}:({alt})\b")
     by_module = re.compile(rf"(?<![\w.]){re.escape(source)}:({alt})\b")
+    bare_source, bare_target = source.removeprefix("app."), target.removeprefix("app.")
+    by_bare = re.compile(rf"(?<![\w./]){re.escape(bare_source)}:({alt})\b")
 
     def put(text: str) -> str:
         text = by_path.sub(lambda m: f"{row['target']}:{m.group(1)}", text)
-        return by_module.sub(lambda m: f"{target}:{m.group(1)}", text)
+        text = by_module.sub(lambda m: f"{target}:{m.group(1)}", text)
+        return by_bare.sub(lambda m: f"{bare_target}:{m.group(1)}", text)
     return put
 
 
-def script_checks(text: str, source: str, target: str, names: Iterable[str]) -> str:
+#: one check of a file's text in a script, as the deploy's stage-1 checks are written: `grep -q`, the
+#: pattern ONE quoted word that the shell expands nothing in, then the file in double quotes
+_GREP = re.compile(r"""grep -q(?P<flag>[EF]?) (?P<pat>"(?:[^"\\$`]|\\[^$`])*"|'[^']*') "(?P<file>[^"]*)\"""")
+
+
+def _has(check: re.Match[str], body: str) -> bool:
+    """Whether the check's own pattern is in `body` — ASKED OF GREP ITSELF: the
+    pattern is grep's (a basic expression, an extended one under -E), and
+    nothing here reads it another way than the deploy will."""
+    made = subprocess.run(["bash", "-c", f"grep -q{check['flag']} -- {check['pat']}"],
+                          input=body, text=True, capture_output=True)
+    return made.returncode == 0
+
+
+def script_checks(text: str, source: str, target: str, names: Iterable[str],
+                  now: tuple[str, str] | None = None) -> str:
     """A SHELL SCRIPT'S LINE that looks for a moved name in the source's file
     looks in the target's: the deploy checks the tree it stages line by line
     (`grep -q "^def name(" "$ROOT/src.new/app/web.py"`), and a check left on
     the file a definition moved out of stops the deploy at its first stage
     (tests/test_deploy_stage1_checks.py). The name is looked for BEFORE the
     path, where a check has its pattern: a trailing comment that names a moved
-    function moves nothing."""
+    function moves nothing.
+
+    AND A CHECK FOLLOWS ITS TEXT (`now`: the source's text and the target's,
+    as the move leaves them): most checks look for no name at all — a
+    comment's words, a call made inside a function that moved (five of the
+    seven on the worker's file, 2026-12-19). One whose pattern is no longer in
+    the source's file and is in the target's looks in the target's. A pattern
+    still in the source stays, whatever the target holds; one in neither is
+    left for tests/test_deploy_stage1_checks.py to name."""
     alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     if not alt:
         return text
     word = re.compile(rf"(?<![\w.])({alt})\b")
     path = re.compile(rf"(?<![\w.-]){re.escape(source)}(?![\w.])")
+
+    def by_text(check: re.Match[str]) -> str:
+        at = path.search(check["file"])
+        if now is None or at is None or at.end() != len(check["file"]) or _has(check, now[0]) \
+                or not _has(check, now[1]):
+            return check.group(0)
+        return check.group(0)[:check.start("file") - check.start() + at.start()] + target + '"'
+
     out: list[str] = []
     for line in text.splitlines(keepends=True):
         at = path.search(line)
         if at is not None and word.search(line, 0, at.start()):
             line = line[:at.start()] + target + line[at.end():]
+        elif at is not None:
+            line = _GREP.sub(by_text, line)
         out.append(line)
     return "".join(out)
 
@@ -874,11 +990,39 @@ def rows(path: Path = MOVES) -> dict[str, dict[str, Any]]:
         return {r["name"]: r for r in tomllib.load(f).get("move", [])}
 
 
+def here(row: dict[str, Any], root: Path) -> dict[str, Any]:
+    """`row` with its two files WHERE THEY ARE on `root`. The table names
+    them as they were directly under app/, which is where `main` has them;
+    on a tree whose modules are in their packages (tools/layout_modules.py)
+    the same row is about the same two modules, where they went."""
+    from tools import layout_modules
+    moved = layout_modules.table()
+    out = dict(row)
+    for key in ("source", "target"):
+        m = re.fullmatch(r"app/(\w+)\.py", row[key])
+        if m and m.group(1) in moved and not (root / row[key]).exists():
+            now = f"app/{moved[m.group(1)].replace('.', '/')}.py"
+            if (root / now).exists() or key == "target" and out["source"] != row["source"]:
+                out[key] = now
+    return out
+
+
 def files(root: Path, also: Iterable[str] = ALSO) -> list[Path]:
     out: list[Path] = []
     for d in also:
         out += sorted(p for p in (root / d).rglob("*.py") if "__pycache__" not in p.parts)
     return out
+
+
+#: where the prose is: the documents, the rules at the root, and the pages' templates, whose
+#: comments say which function gives a value (the page's module and a function of it)
+PROSE = (("docs", "*.md"), ("app", "*.html"))
+PROSE_FILES = ("CLAUDE.md", "README.md")
+
+
+def prose(root: Path) -> list[Path]:
+    out = [p for d, glob in PROSE if (root / d).is_dir() for p in sorted((root / d).rglob(glob))]
+    return out + [root / f for f in PROSE_FILES if (root / f).is_file()]
 
 
 def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: Iterable[str] = ALSO
@@ -887,9 +1031,19 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     the target already had, "rewritten": other files changed, "tables": the
     non-Python files that name a moved name, for a hand}. `Refused` where it
     may not be made, and where the result does not hold together."""
+    if row.get("kind") == "modules":
+        # the modules directly under app/ into their packages: its own script, the last row
+        from tools import layout_modules
+        try:
+            made = layout_modules.run(root, dry_run=dry_run, also=also)
+        except layout_modules.Refused as e:
+            raise Refused(str(e)) from None
+        return {"replaced": [], "tables": [], "statements": [], **made}
+    row = here(row, root)
     p = plan(row, root)
     names = p.names | orphans(p, row["roots"])
-    out: dict[str, Any] = {"says": p.says(), "moved": sorted(p.names), "replaced": [], "rewritten": [],
+    out: dict[str, Any] = {"says": p.says(), "moved": sorted(p.names), "replaced": [], "rewritten": [], "unread": [],
+                           "by_hand": [],
                            "tables": [], "statements": [p.source.path.relative_to(root).as_posix() + f":{u.node.lineno}"
                                                         for u in p.moved]}
     nothing = f"{p.name}: nothing to move — {row['source']} defines none of the roots"
@@ -909,7 +1063,19 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         if f.resolve() in (p.source.path.resolve(), p.target_path.resolve()):
             continue
         text = f.read_text(encoding="utf-8")
-        new = exact(rewrite_other(f, text, source=source, target=target, names=names, root=root) or text)
+        try:
+            new = exact(rewrite_other(f, text, source=source, target=target, names=names, root=root) or text)
+        except SyntaxError:
+            # not Python as it stands — a file the merge of two merge bases left with its markers
+            # (tools/layout_merge.py `one_base`): as it is, and said
+            out["unread"].append(f.relative_to(root).as_posix())
+            continue
+        except ByHand as e:
+            # the module reached through a name this file never imported: nothing to put the target's
+            # import beside. Left as it is and SAID — a refusal here would stop the merge of a `main`
+            # that wrote such a test, and the file as `main` has it merges under the hand-made one
+            out["by_hand"].append(str(e))
+            continue
         if new != text:
             texts[f] = new
             out["rewritten"].append(f.relative_to(root).as_posix())
@@ -924,10 +1090,26 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
     for d in also:
         for f in sorted((root / d).rglob("*.sh")):
             text = f.read_text(encoding="utf-8")
-            new = script_checks(text, row["source"], row["target"], names)
+            new = script_checks(text, row["source"], row["target"], names,
+                                (texts[p.source.path], texts[p.target_path]))
             if new != text:
                 texts[f] = new
                 out["rewritten"].append(f.relative_to(root).as_posix())
+    # PROSE that names a moved name through the source's word — a note on what holds the embedding
+    # back, a rule of CLAUDE.md that points at the function it is enforced by — says the target's: the documents fix the code's
+    # vocabulary (docs/README.md), and a reference left on the module a function was in sends the
+    # next reader to a file that no longer has it. Only `<word>.<name>` and `<dotted>.<name>`: a
+    # PATH in prose is a module's, and the modules' mover's to follow.
+    by_word = re.compile(rf"(?<![\w./]){re.escape(source.rpartition('.')[2])}\."
+                         rf"({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
+    by_dotted = re.compile(rf"\b{re.escape(source)}\.({'|'.join(map(re.escape, sorted(names, key=len, reverse=True)))})\b")
+    for f in prose(root):
+        text = f.read_text(encoding="utf-8")
+        new = by_dotted.sub(lambda m: f"{target}.{m.group(1)}", text)
+        new = by_word.sub(lambda m: f"{target.rpartition('.')[2]}.{m.group(1)}", new)
+        if new != text:
+            texts[f] = new
+            out["rewritten"].append(f.relative_to(root).as_posix())
     changed = {f: text for f, text in texts.items()
                if not f.exists() or f.read_text(encoding="utf-8") != text}
     if not changed:
@@ -950,8 +1132,8 @@ def run(row: dict[str, Any], root: Path = ROOT, *, dry_run: bool = False, also: 
         try:
             if f.suffix == ".toml":
                 tomllib.loads(text)
-            elif f.suffix == ".sh":
-                continue                    # one path of one line changed: nothing of it to parse
+            elif f.suffix in (".sh", ".md", ".html"):
+                continue                    # a path of a line, a word of a sentence: nothing of it to parse
             else:
                 compile(text, str(f), "exec", dont_inherit=True)
         except SyntaxError as e:
@@ -985,6 +1167,9 @@ def main(argv: list[str] | None = None) -> int:
     table = rows()
     if a.list or not a.move:
         for name, r in table.items():
+            if r.get("kind") == "modules":
+                print(f"{name}: every module directly under app/ into the package of its layer")
+                continue
             print(f"{name}: {r['source']} -> {r['target']} ({len(r['roots'])} roots)")
         return 0
     todo = list(table) if a.move == "all" else [a.move]
@@ -1004,6 +1189,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(out['rewritten'])} other files re-pointed")
         for t in out["tables"]:
             print(f"a table names a moved name, change it by hand: {t}")
+        for t in out.get("by_hand", []):
+            print(f"change it by hand: {t}")
         if out.get("unbound_before"):
             print(f"{table[name]['source']} already named, bound nowhere (not the move's): "
                   f"{', '.join(out['unbound_before'])}")

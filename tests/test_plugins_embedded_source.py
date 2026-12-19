@@ -8,7 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app import chunking
+from app.format import chunking
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.embedded.source import (EmbeddedSource, decode_native_id,
                                           embed_input, encode_native_id,

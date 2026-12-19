@@ -518,7 +518,7 @@ def test_create_passes_the_name_given_to_the_collection(tmp_path, monkeypatch):
     there until 2026-10-07: the first certified collection came up under
     the default `gutenberg-<12 hex>` name."""
     from types import SimpleNamespace
-    from app import node_create
+    from app.node import node_create
     from app.hold import held_file
     from app.hold import collection as col
     seen = {}

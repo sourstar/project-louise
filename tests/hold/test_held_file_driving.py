@@ -7,7 +7,8 @@ batching before a batched answer is written, so nothing carried is trusted."""
 import tomllib
 from types import SimpleNamespace
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
 from app.hold import held_file
 from tests.hold.test_held_file_reranker import URL, _made
 

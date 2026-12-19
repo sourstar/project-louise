@@ -11,7 +11,7 @@ does, so a record per article alone would hold less than the origin gives
 
   * `article` — a LEGIARTI file, ONE VERSION OF ONE ARTICLE, with its
     validity (`version_from`, `work_key`: the platform's versions-per-work
-    axis, app/validity.py) and its text as one section; its context (the
+    axis, app/engines/validity.py) and its text as one section; its context (the
     text and headings above it), its sibling versions, its NOTA and its
     LIENS kept in `extra`;
   * `texte_version` — a TEXTE_VERSION file: a text's titles, état, dates,
@@ -25,7 +25,7 @@ does, so a record per article alone would hold less than the origin gives
 
 ONLY AN ARTICLE IS A VERSION. The profile's validity axis reads
 `extra.version_from` and `extra.work_key`, which only an article (and
-never a MODIFIE_MORT_NE one) carries; app/validity.py records nothing for
+never a MODIFIE_MORT_NE one) carries; app/engines/validity.py records nothing for
 a record without them (`of_doc` → None), so a text, section or structure
 record is never a version of any Work, never ends one and never hides
 one. Its index columns are the default every record the version table
@@ -56,8 +56,8 @@ THE ORIGIN FORM, and why — invariant 11 wants it beside the plugin:
     BEFORE the latest baseline is not applied because it is INSIDE that
     baseline (the baseline is the state the origin had built up to its
     own date): that is not a skipped increment.
-  * ONE CONTAINER PACK PER TARBALL (app/container_pack.py, placed by
-    app/derived.py; ./pack.py): a gzip stream cannot be read at a member,
+  * ONE CONTAINER PACK PER TARBALL (app/engines/container_pack.py, placed by
+    app/store/derived.py; ./pack.py): a gzip stream cannot be read at a member,
     so each tarball is read once into Parquet. `origin` is
     `<tarball>#<member>`, `origin_hash` BLAKE2b-128 over the member's
     bytes exactly as the tarball holds them.
@@ -98,7 +98,7 @@ start day (the id width, template §2) and what the ~241,000 empty ETATs are.
 
 A RE-KEY IS A WITHDRAWAL AND A NEW RECORD. A placeholder date the origin
 later fixes moves the file's sort day, so its id moves: the old id is
-withdrawn (a DocRef with `deleted`, app/discovery.py: out of every index,
+withdrawn (a DocRef with `deleted`, app/engines/discovery.py: out of every index,
 a tombstone, never a record that still answers) and the new one
 discovered. The orchestrator never removes a document a scan does not
 report, so every disappearance is reported: a file a deletion list names,
@@ -158,9 +158,9 @@ import zlib
 from datetime import date
 from pathlib import Path
 
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 
-from app import chunking_legal
+from app.format import chunking_legal
 from .. import eli
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc,
@@ -315,7 +315,7 @@ class LegiSource:
                           "the tarball its date")
     privacy_class = PrivacyClass.PUBLIC
     chunking_profile = "legal_article"            # the shared legal space (decision 8)
-    #: the shared legal layer, its tokenizer and window (app/chunking_legal.py)
+    #: the shared legal layer, its tokenizer and window (app/format/chunking_legal.py)
     default_layers = [chunking_legal.SHARED_LAYER]
     mutability = Mutability.MUTABLE             # a version is rewritten when the origin closes it
     backend = (OriginForm("the LEGI tarballs", Template.CONTAINER_PACK,
@@ -334,7 +334,7 @@ class LegiSource:
     #: on the record's own fields. Status: `in_force`, from ETAT — `true`
     #: VIGUEUR, `false` ABROGE, ANNULE, PERIME …, absent for MODIFIE and the
     #: deferred states; "not yet in force" is a date, answered by `--as-of`
-    #: (app/validity.py). Act type: `eli_type_document`, the text's NATURE
+    #: (app/engines/validity.py). Act type: `eli_type_document`, the text's NATURE
     #: (CODE, LOI, DECRET …). Code: `eli_title`, the text's title ("Code
     #: civil"), a name a reader knows where the LEGITEXT id is not. Year:
     #: `date` (DATE_TEXTE, absent on a code: DILA's placeholder) and
@@ -601,7 +601,7 @@ class LegiSource:
             yield Edge(to=got[1], type=got[0])
 
     def closures(self, doc: CanonicalDoc):
-        """app/validity.py's hook: a version whose ETAT ends its article and
+        """app/engines/validity.py's hook: a version whose ETAT ends its article and
         whose chain lists no later version states its own end, DATE_FIN,
         against its own key — the origin's last word on the article (the
         module docstring). Nothing else closes: a LIEN carries no date, and
@@ -646,7 +646,7 @@ def chain(versions: list[dict]) -> list[dict]:
 def next_start(extra: dict) -> str | None:
     """The start of the next version the article's chain lists after this
     one's, a MODIFIE_MORT_NE one never counted (it never entered into
-    force): what ends this version, derived (app/validity.py does the same
+    force): what ends this version, derived (app/engines/validity.py does the same
     over the versions it holds)."""
     start = extra.get("version_from")
     if not start:
@@ -839,7 +839,7 @@ def structure_sections(struct: list[dict]) -> list[tuple[str, str]]:
     one), each article as "Article <num>". Nothing is chunked from them;
     the `legal_article` layer's outline is cut from their labels, so a
     question about a whole code reaches it (each article is its own
-    record, app/chunking_legal.py)."""
+    record, app/format/chunking_legal.py)."""
     out: list[tuple[str, str]] = []
     for link in struct:
         etat = str(link.get("etat") or "")

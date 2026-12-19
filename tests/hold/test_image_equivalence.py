@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import check as chk, equivalence
 from tests.hold.test_check import SEED, _run, checkable  # noqa: F401
 from tools import reparse_lines

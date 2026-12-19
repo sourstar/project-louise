@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import query_service
+from app.ask import query_service
 from app.ask import asof, results
 from app.hold import collection as col, snapshot as sn
 from app.hold.codex import Update

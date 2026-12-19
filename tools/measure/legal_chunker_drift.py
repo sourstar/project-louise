@@ -1,5 +1,5 @@
 """What `legal_article` version 4 changes, on a collection's REAL documents
-(2026-11-21; app/chunking_legal.py, docs/notes/legal-chunker-v4.md): every
+(2026-11-21; app/format/chunking_legal.py, docs/notes/legal-chunker-v4.md): every
 document cut at its layer's version (3 on the shared legal space) and at 4,
 per language — the documents and chunks, the documents whose chunk TEXTS
 differ and those chunks, and the chunks that fell to `_windows` (a sentence
@@ -10,7 +10,7 @@ past the window, cut mid-sentence) at each version — with a few examples.
 
 The cut is the text index stage's: each document's `[title, sections]`
 through `record_source.title_sections_and_source` (its fresh record, the
-parse otherwise; app/parallel.py kind "chunks"), its layer through
+parse otherwise; app/engines/parallel.py kind "chunks"), its layer through
 `layers.chunks_for_document` at the layer's version, and the same layer at
 `--to` through `layers._chunker_of`, the stages' own binding. Documents in
 scope and without an error, walked by rowid in windows (`--window`), each
@@ -64,7 +64,7 @@ def _counting_windows():
     """`chunking_legal._windows` counted for the cut inside: each piece it
     returns is one chunk (`split` returns its pieces as they are). Wrapped in
     this tool's own process — a child of its pass, or itself — and restored."""
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     seen = [0]
     plain = cl._windows
 
@@ -83,7 +83,8 @@ def cut_both(collection, row: dict, plugin, to_version: int) -> tuple[list[dict]
     """`(current chunks, chunks at to_version, windowed current, windowed at
     to_version)` of one document, or None when its layer is not a
     `legal_article` one."""
-    from app import chunking, layers, record_source
+    from app.format import chunking, layers
+    from app.hold import record_source
     native_id = int(row["native_id"])
     layer = layers.layer_of(collection, native_id, row)
     if layer.chunker != chunking.LEGAL_ARTICLE:
@@ -114,7 +115,7 @@ def cut_window(collection, lo: int, hi: int, to_version: int, keep: int) -> dict
     """One task of the pass, in a child of the parse pool: the documents of
     rowids (lo, hi], each cut both ways, summed per language; `keep`
     examples a language at most."""
-    from app import db
+    from app.store import db
     per: dict[str, Counter] = {}
     examples: list[dict] = []
     kept: Counter = Counter()
@@ -169,9 +170,9 @@ def cut_window(collection, lo: int, hi: int, to_version: int, keep: int) -> dict
 
 
 def _processes(asked: int | None) -> tuple[int | None, str]:
-    """The pool's bound: the node profile's cores (app/cpu_limit.py), `asked`
+    """The pool's bound: the node profile's cores (app/store/cpu_limit.py), `asked`
     when it is fewer; None is the pool's own size."""
-    from app import cpu_limit
+    from app.store import cpu_limit
     lim = cpu_limit.current()
     cores = lim.cores
     if asked is not None:
@@ -190,7 +191,8 @@ def measure(collection, *, to_version: int = 4, window: int = 5000, examples: in
     windows answered from it (the same collection, window, limit and
     version, else refused): a stop costs the windows in flight, never the
     pass."""
-    from app import db, parallel
+    from app.store import db
+    from app.engines import parallel
     from tools.measure import legal_chunker_drift as me      # by name: a spawned child imports it
     con = db.read_only_connect(collection)
     if con is None:
@@ -308,8 +310,8 @@ def main(argv: list[str] | None = None) -> int:
                         "config/collections-stopped/, 2026-11-21: never put back to be measured); its "
                         "name must be the one given")
     a = p.parse_args(argv)
-    from app import chunking_legal as cl
-    from app import collections as collections_mod
+    from app.format import chunking_legal as cl
+    from app.engines import collections as collections_mod
     if a.to not in cl.VERSIONS:
         print(f"legal_chunker_drift: legal_article has versions {list(cl.VERSIONS)}", file=sys.stderr)
         return 2

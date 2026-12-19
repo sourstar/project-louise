@@ -10,7 +10,7 @@ version, a names index commit) changes the version: every entry misses, and
 nothing stale is read.
 
 It is a measurement tool's derived, re-creatable data (invariant 6): under
-the fast cache (`app/derived.py`, kind `pilot-search`, keyed on the
+the fast cache (`app/store/derived.py`, kind `pilot-search`, keyed on the
 collection's vector directory) when the node names one, else beside the
 run (`<out>/search-cache.sqlite`), or where `--cache` puts it. It is
 never held as information, published or shared.
@@ -110,7 +110,8 @@ def version_of(collection) -> str:
     """The searched collection's version: each vector part's Lance table
     version, its names index state (each tantivy commit's meta.json, by
     size and time), and its query encoder."""
-    from app import collections as collections_mod, embeddings, vector_parts
+    from app.engines import collections as collections_mod, embeddings
+    from app.store import vector_parts
     parts = vector_parts.views(collection) if vector_parts.is_split(collection) else [collection]
     lance = []
     for part in parts:
@@ -128,6 +129,6 @@ def place(collection, out: Path, given: Path | None = None) -> Path:
     """Where the cache file lives: `given`, else the fast cache, else beside the run."""
     if given is not None:
         return Path(given)
-    from app import derived
+    from app.store import derived
     at = derived.place(KIND, Path(collection.lance_dir))
     return (at / FILE) if at is not None else Path(out) / FILE

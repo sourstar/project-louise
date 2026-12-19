@@ -7,12 +7,13 @@ ContextVar. Their asks went unnoted, and the stage's own ask then met the model
 resident: the paged-against-parked comparison biased toward resident. Each now
 runs working for the question it loads for (`query_trace.ahead`): the model's
 state is taken at that first ask, its time is `ahead_ms`, the stage's own ask
-`asked_ms` beside it (app/query_trace.py)."""
+`asked_ms` beside it (app/ask/query_trace.py)."""
 from __future__ import annotations
 
 import time
 
-from app import model_load, query_trace, question_card, resident
+from app.engines import model_load, resident
+from app.ask import query_trace, question_card
 from tests.test_query_trace_models import (
     _line,
     _use,
@@ -36,7 +37,7 @@ def _asks_then_loads(card: Card, model: str):
 
 
 def test_the_loads_ahead_of_the_stages_are_the_question_s_and_say_so(traced, monkeypatch, isolated_config):  # noqa: F811
-    from app import translate
+    from app.engines import translate
     card = Card(loaded={"chat", "omnivoice"}).install(monkeypatch)
     _ahead_setup(monkeypatch, card, free_mib=20_000)
     _loaded_from(card, monkeypatch)
@@ -63,7 +64,7 @@ def test_the_loads_ahead_of_the_stages_are_the_question_s_and_say_so(traced, mon
 
 
 def test_the_answer_s_models_loaded_after_the_search_are_the_question_s(traced, monkeypatch, isolated_config):  # noqa: F811
-    from app import llm, translate
+    from app.engines import llm, translate
     card = Card(loaded={"vega-4b", "bge-m3", "gate-q", "omnivoice", "rerank"}, pinned={"gate-q"}).install(monkeypatch)
     _answer_setup(monkeypatch, card)
     _loaded_from(card, monkeypatch)
@@ -84,7 +85,7 @@ def test_the_answer_s_models_loaded_after_the_search_are_the_question_s(traced, 
 
 
 def test_a_load_behind_its_caller_is_the_question_s_with_its_room(traced, monkeypatch):  # noqa: F811
-    from app import model_evict
+    from app.engines import model_evict
     loaded: set[str] = set()
     monkeypatch.setattr(model_load, "_fetch_system", lambda server: frozenset(loaded))
     monkeypatch.setattr(model_load, "cached_models", lambda server: (frozenset(loaded), 0.5))

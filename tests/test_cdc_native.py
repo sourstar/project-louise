@@ -1,6 +1,6 @@
 """The compiled `cdc` boundary loop cuts EXACTLY where the Python loop cuts.
 
-app/chunking.py hands its per-character `cdc` loop to native/louise_cdc
+app/format/chunking.py hands its per-character `cdc` loop to native/louise_cdc
 (Rust, PyO3; docs/notes/python-hot-spots.md, "D") when the wheel is
 installed. One moved boundary is a different chunk under the same space id
 (invariant 3: wikipedia's tens of millions of chunks), so the Python loop
@@ -39,7 +39,7 @@ from pathlib import Path
 
 import pytest
 
-from app import chunking, layers
+from app.format import chunking, layers
 from tools.measure import cdc_identity as ident
 
 REPO = Path(__file__).resolve().parents[1]
@@ -102,7 +102,7 @@ def _golden_texts() -> tuple[str, ...]:
 
 
 #: sha256 of json.dumps of the boundaries ([[…] per sizes] per text), from
-#: `_cdc_boundaries` as b1d6bc1 holds it (its app/chunking.py, the commit
+#: `_cdc_boundaries` as b1d6bc1 holds it (its app/format/chunking.py, the commit
 #: before the extension): the version-1 cut, 5,777 boundaries over 611,204
 #: code points
 GOLDEN_SIZES = (V1, (200, 600, 900), (16, 64, 128))

@@ -14,7 +14,9 @@ import secrets
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embeddings, fts, layers
+from app.engines import collections as collections_mod, embeddings
+from app.store import fts
+from app.format import layers
 from app.hold import deposit
 from app.plugins.base import DocRef, RawDoc
 from tests.deposit.test_deposit_identity import make, node  # noqa: F401
@@ -180,7 +182,7 @@ def test_a_document_sharing_a_segment_is_gone_only_after_the_rewrite(node):  # n
 
 
 def test_the_catalog_rewrite_keeps_only_the_rows_it_is_given(node):  # noqa: F811
-    from app import catalog
+    from app.store import catalog
     make(node, "alice")
     c = collections_mod.by_name("alice")
     gone, kept = _marker("g"), _marker("s")

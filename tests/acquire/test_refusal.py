@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine
 from app.acquire.spec import RateLimit, RemoteFile, TransportError
 from tests.acquire.test_common_engine import FakeInventory, FakeUnits, _spec

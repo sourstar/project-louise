@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, jobs, louise
+from app.engines import collections as collections_mod
+from app.node import jobs
+from app.surfaces import louise
 from app.hold import held_file
 from app.hold import codex as cx, collection as col, deposit, forget as forget_mod
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
@@ -100,7 +102,7 @@ def test_kinds_vectors_takes_the_vector_side_only(node):  # noqa: F811
 
 
 def _marks(node, codex, name="alice"):  # noqa: F811
-    from app import db
+    from app.store import db
     from app.hold import records as rec
     con = db.connect(rec.local_collection(node, name, codex))
     try:
@@ -117,7 +119,7 @@ def test_kinds_vectors_leaves_no_document_marked_embedded(node):  # noqa: F811
     embedded, its version 0 (nothing earlier is held); the output says what
     the worker does next under the collection's embed setting, which the
     command does not change."""
-    from app import config, db
+    from app.store import config, db
     from app.hold import records as rec
     codex = held_with_deposits(node)
     con = db.connect(rec.local_collection(node, "alice", codex))
@@ -157,7 +159,7 @@ def test_other_kinds_are_refused(node):  # noqa: F811
 
 def test_the_worker_route_retires_the_threads_then_forgets(node, monkeypatch):  # noqa: F811
     held_with_deposits(node)
-    from app import worker
+    from app.node import worker
     retired: list[str] = []
     # its lock kept until the folder is gone, then let go (2026-12-19)
     monkeypatch.setattr(worker, "retire_collection",
@@ -171,7 +173,8 @@ def test_the_worker_route_retires_the_threads_then_forgets(node, monkeypatch):  
 
 
 def test_retire_collection_stops_the_collections_threads_and_waits(monkeypatch):
-    from app import worker
+    from app.node import worker
+    from app.node import worker_acquire
     gone, stopped = threading.Event(), threading.Event()
 
     def run():
@@ -183,7 +186,7 @@ def test_retire_collection_stops_the_collections_threads_and_waits(monkeypatch):
     monkeypatch.setitem(worker._pipeline_threads, "zed", (t, gone))
     worker.retire_collection("zed", timeout=5)
     assert stopped.is_set() and not t.is_alive()
-    assert "zed" not in worker._pipeline_threads and "zed" not in worker._gone
+    assert "zed" not in worker._pipeline_threads and "zed" not in worker_acquire._gone
 
 
 # ---- the command ----------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""An origin's bulk file read from the files cache (app/derived.py `staged`).
+"""An origin's bulk file read from the files cache (app/store/derived.py `staged`).
 
 Operator, 2026-11-15: "Whatever reading is actively ongoing on bulk, you can
 use ssd3 as cache", then "Make this kind of ssd3 caching the norm". A file a
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from app import config, derived
+from app.store import config, derived
 from app.acquire import datadump
 
 
@@ -123,7 +123,7 @@ def test_the_data_dump_reads_its_zips_from_the_files_cache(caches, tmp_path):
 
 # ---- the copy is never made inside a pool child, and a killed copy resumes -------------
 #
-# München, 2026-12-08: wikipedia's isolated parts (app/parallel.py `_isolated`,
+# München, 2026-12-08: wikipedia's isolated parts (app/engines/parallel.py `_isolated`,
 # a 130 s bound each) each began the whole 27 GB copy of enwiki's dump, were
 # killed at ~7.5 GB, and the next began from zero — the build never ended.
 
@@ -149,7 +149,7 @@ def test_a_pool_child_starts_a_copier_and_reads_the_origin(caches, tmp_path, mon
     assert derived.staged(o) == o, "the child reads the origin, never copies"
     assert outs[0] not in (subprocess.DEVNULL, None) and kw_is_file(outs[0])
     assert derived.staged(o) == o
-    assert len(started) == 1 and started[0][-3:] == ["app.derived", "stage", str(o)][-3:], started
+    assert len(started) == 1 and started[0][-4:] == ["-m", "app.derived", "stage", str(o)], started
     copy = derived.place(derived.ORIGIN_COPY, o) / o.name
     assert derived.copier_log(copy).exists(), "its lines go to a file beside the copy"
     assert not (derived.place(derived.ORIGIN_COPY, o) / o.name).exists()
@@ -220,10 +220,10 @@ def test_the_detached_copier_makes_the_copy(caches, room, tmp_path, monkeypatch)
     import warnings
     o = _origin(tmp_path, b"bulk" * 1000)
     assert derived.COPIER[:2] == ("-m", "app.derived")
-    monkeypatch.setattr(sys, "argv", ["app/derived.py", *derived.COPIER[2:], str(o)])
+    monkeypatch.setattr(sys, "argv", ["app/store/derived.py", *derived.COPIER[2:], str(o)])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)     # app.derived is already imported
-        runpy.run_module("app.derived", run_name="__main__")
+        warnings.simplefilter("ignore", RuntimeWarning)     # app.store.derived is already imported
+        runpy.run_module("app.store.derived", run_name="__main__")
     copy = derived.place(derived.ORIGIN_COPY, o) / o.name
     assert copy.read_bytes() == o.read_bytes()
 

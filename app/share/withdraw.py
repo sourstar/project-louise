@@ -151,7 +151,7 @@ def withdrawn(root: Path, name: str, codex) -> dict[str, frozenset[str]]:
     """bundle id -> the keys whose held withdraw attestations name it (09
     §9.8; cached with the attestations). Whose word counts is `by_producer`'s
     question: only the bundle's producer withdraws it."""
-    from app import copy_state
+    from app.hold import copy_state
     out: dict[str, set[str]] = {}
     if not getattr(codex, "collection_id", None):
         return {}
@@ -195,7 +195,7 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
     cached read of the attestations.
 
     THE DOCUMENTS WHOSE VECTORS GO ARE NOT EMBEDDED ANY MORE (2026-11-07;
-    through the one door since 2026-12-18, app/vector_removal.py): their
+    through the one door since 2026-12-18, app/engines/vector_removal.py): their
     `embed_done` is cleared and the rows' provenance removed, then the rows
     go, then the table is asked what is left
     — version 0 where the table holds no row of theirs, kept where some
@@ -256,10 +256,10 @@ def drop_withdrawn(root: Path, name: str, codex, con, *, delete_chunks: Callable
                 chunk_ids = _chunk_ids(d, orphan)
                 if chunk_ids:
                     # the rows and what the manifest says of them, through the
-                    # one door (app/vector_removal.py, 2026-12-18): not done
+                    # one door (app/engines/vector_removal.py, 2026-12-18): not done
                     # FIRST, the rows by the deleter this was handed, then the
                     # table asked what is left — before the directory goes
-                    from app import vector_removal
+                    from app.engines import vector_removal
                     if collection is None:
                         from app.hold import records as rec
                         collection = rec.local_collection(root, name, codex)

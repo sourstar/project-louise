@@ -7,7 +7,7 @@ Three things are held here: the reading is asked BEFORE the counts (it needs
 the query alone); where a question must count, the collections are counted
 AT ONCE; a stale count is served as it is and counted again OFF THE
 QUESTION'S PATH, once no question runs (RFC 5861's stale-while-revalidate).
-And the web counts every collection at its start (app/warmup.py)."""
+And the web counts every collection at its start (app/ask/warmup.py)."""
 from __future__ import annotations
 
 import dataclasses
@@ -17,7 +17,9 @@ import time
 
 import pytest
 
-from app import fts, language_plan, llm, warmup
+from app.store import fts
+from app.ask import language_plan, warmup
+from app.engines import llm
 
 
 class _C:
@@ -175,7 +177,7 @@ def test_the_web_counts_every_collection_at_its_start_and_a_question_counts_none
 
 
 def test_a_count_that_fails_at_the_start_fails_nothing(monkeypatch):
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     monkeypatch.setattr(collections_mod, "load_all", lambda *a, **k: (_ for _ in ()).throw(OSError("no file")))
     assert language_plan.warm()[0] == 0
 
@@ -185,7 +187,7 @@ def test_a_cached_plan_says_its_model_calls_took_nothing(cols, monkeypatch):
     languages_reading 42,948.5 and languages_translation 69,979.8 — the first
     run's waits, carried by the cached plan into every later search's
     timings. A plan its cache answers asked nothing: 0, and no split."""
-    from app import retrieval
+    from app.ask import retrieval
     monkeypatch.setattr(fts, "group_documents", lambda c=None: {"en": 9, "fr": 1})
 
     def slow_reading(q):

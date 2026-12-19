@@ -1,5 +1,5 @@
 """A leg contributes its top records to the depth — RECORDS, not chunks
-(05 §5.1, amended 2026-10-10; app/leg_depth.py).
+(05 §5.1, amended 2026-10-10; app/format/leg_depth.py).
 
 Found live on 906f06b: each list asked the index for 50 CHUNKS, so the
 vector leg brought a median of 38 books, not 50, and a text variant whose
@@ -7,7 +7,9 @@ first 50 chunks fell in three books gave the leg three records. Measured on
 118 live queries: 50 vector chunks hold a median 43 records; the text leg's
 top 50 records changed on 51 of 118 queries once its variants went deep
 enough."""
-from app import embeddings, fts, leg_depth
+from app.engines import embeddings
+from app.store import fts
+from app.format import leg_depth
 
 
 def chunks(spec: list[int]) -> list[dict]:

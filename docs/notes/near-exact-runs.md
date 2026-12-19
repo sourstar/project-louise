@@ -27,7 +27,7 @@ The rates are texts/s.
 - Exact costs nothing measurable at production's shape.
 - The speed mode is not even near-exact for two of the three models.
 
-So `exactness` defaults to `"exact"` (app/collections.py), and `"near"` is a
+So `exactness` defaults to `"exact"` (app/engines/collections.py), and `"near"` is a
 collection's explicit opt-in. Everything below about near-exact runs holds for
 a collection that opts in.
 

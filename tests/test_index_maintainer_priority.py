@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from app import worker
+from app.node import worker_maintain
+from app.node import worker_shared
 
 ROOT = Path(__file__).resolve().parent.parent
 linux_only = pytest.mark.skipif(not hasattr(os, "setpriority") or sys.platform != "linux",
@@ -29,11 +30,11 @@ def test_the_maintainer_lowers_its_own_thread_and_no_other(monkeypatch):
         tid = threading.get_native_id()
         seen["maintainer"] = os.getpriority(os.PRIO_PROCESS, tid)
         return True                                  # stop at once
-    monkeypatch.setattr(worker._stop, "wait", first_wait)
-    t = threading.Thread(target=worker._index_maintainer)
+    monkeypatch.setattr(worker_shared._stop, "wait", first_wait)
+    t = threading.Thread(target=worker_maintain._index_maintainer)
     t.start()
     t.join(10)
-    assert seen["maintainer"] == min(19, main_before + worker.INDEX_MAINTAINER_NICE)
+    assert seen["maintainer"] == min(19, main_before + worker_maintain.INDEX_MAINTAINER_NICE)
     assert os.getpriority(os.PRIO_PROCESS, threading.get_native_id()) == main_before
 
 
@@ -46,11 +47,11 @@ def test_pylance_threads_inherit_it_and_lancedbs_do_not(tmp_path):
     script = tmp_path / "probe.py"
     script.write_text(textwrap.dedent(f"""
         import os, threading, lancedb
-        from app import worker
+        from app import worker, worker_shared, worker_maintain
         db = lancedb.connect({str(tmp_path / "db")!r})
         tbl = db.create_table("t", data=[{{"vector": [1.0, 2.0], "id": 1}}])
         def maintainer():
-            worker._lower_own_priority(worker.INDEX_MAINTAINER_NICE)
+            worker_shared._lower_own_priority(worker_maintain.INDEX_MAINTAINER_NICE)
             tbl.to_lance().count_rows()
         t = threading.Thread(target=maintainer); t.start(); t.join()
         print("BASE", os.getpriority(os.PRIO_PROCESS, threading.get_native_id()))
@@ -72,5 +73,5 @@ def test_pylance_threads_inherit_it_and_lancedbs_do_not(tmp_path):
         name, value = line.rsplit(" ", 1)
         nice.setdefault(name, set()).add(int(value))
     base = nice.pop("BASE").pop()
-    assert nice.get("lance_backgroun") == {base + worker.INDEX_MAINTAINER_NICE}, nice
+    assert nice.get("lance_backgroun") == {base + worker_maintain.INDEX_MAINTAINER_NICE}, nice
     assert nice.get("lancedb-tokio-w") == {base}, nice

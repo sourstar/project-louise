@@ -2,12 +2,14 @@
 2026-12-12: Normattiva's summary said "[reference][1]"; "This fix must be
 architectural"). The model echoes a block's label as a citation; the server
 removes it from the whole answer and from the stream — a label split across
-deltas included — so no page, client or PDF ever sees it (app/citations.py)."""
+deltas included — so no page, client or PDF ever sees it (app/ask/citations.py)."""
 from __future__ import annotations
 
 import pytest
 
-from app import api, ask_pdf, citations, llm
+from app.surfaces import api
+from app.ask import ask_pdf, citations
+from app.engines import llm
 
 
 def test_a_label_before_a_citation_and_alone_is_removed():
@@ -114,6 +116,6 @@ def test_the_stream_writes_what_the_whole_answer_would(text, want, size):
 
 
 def test_the_prompt_forbids_the_words():
-    from app import retrieval
+    from app.ask import retrieval
     assert "never write the words REFERENCE FACT" in retrieval.ANSWER_SYSTEM
     assert retrieval.FACT_HEAD.rstrip(":").lower() in citations.LABELS

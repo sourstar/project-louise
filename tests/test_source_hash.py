@@ -20,7 +20,10 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
-from app import db, embeddings, layers as layers_mod, vector_sources
+from app.store import db
+from app.engines import embeddings
+from app.format import layers as layers_mod
+from app.hold import vector_sources
 from app.hold import land
 from tests.hold.test_history_until_baseline import pubmed_root  # noqa: F401
 from tests.test_embed_reuse import _pair, collection, encoder, pair_layer  # noqa: F401
@@ -227,7 +230,8 @@ def test_the_cut_of_a_held_record_names_its_hash():
 def test_a_pair_parse_gives_the_records_build_hash(tmp_path):
     """The embed stage's parse hashes the record as `hold records build`
     does (09 §9.5), so a backfilled row and a freshly embedded one agree."""
-    from app import plugin_io, record_source
+    from app.engines import plugin_io
+    from app.hold import record_source
     from app.hold import records as hold_records
     from app.plugins.pubmed import SOURCE
     from tests.test_pubmed_updatefiles import _article, _container
@@ -327,7 +331,7 @@ def _legacy_table(local, rows, schema) -> list[str]:
     group: what Lance's merge refuses) and 20 short documents scattered,
     each written again into a fragment of its own."""
     import lance
-    from app import vector_index
+    from app.store import vector_index
     path = str(Path(local.lance_dir) / f"{embeddings.TABLE}.lance")
     first = pa.Table.from_pylist(rows + _filler(LONG, 2000), schema=schema)
     lance.write_dataset(first, path, mode="create", data_storage_version="legacy",
@@ -502,7 +506,7 @@ def _answers(local) -> list:
 
 
 def _plans(local) -> tuple[str, str]:
-    from app import vector_index
+    from app.store import vector_index
     tbl = embeddings._conn(local).open_table(embeddings.TABLE)
     ann = vector_index.query(tbl.search(QUERIES[0]), local).limit(10).explain_plan(True)
     scalar = tbl.search().where("book_id IN (1, 2, 31000001)", prefilter=True).limit(10).explain_plan(True)
@@ -517,7 +521,7 @@ def _deleted(local) -> int:
 def test_a_legacy_table_with_deletions_refuses_the_merge(held_legacy):
     """THE NODE'S DEFECT, reproduced (2026-11-07): Lance's add_columns on a
     legacy-format table whose deletions empty a row group."""
-    from app import vector_index
+    from app.store import vector_index
     root, local, con, *_ = held_legacy
     version = embeddings._conn(local).open_table(embeddings.TABLE).version
     with pytest.raises(OSError, match=vector_index.MERGE_REFUSED):
@@ -543,7 +547,7 @@ def test_the_compacting_backfill_changes_nothing_that_matters(held_legacy, tmp_p
     the search answers on a fixed query set, the vector index and the
     book_id index still used (the plans, the index statistics), and every
     bundle byte, the SHARD and space_id as they were."""
-    from app import vector_index
+    from app.store import vector_index
     from app.hold import collection as col
     root, local, con, snap, shard_dir, hashes, ids = held_legacy
     rows_before, answers_before = _rows_by_id(local), _answers(local)
@@ -577,7 +581,7 @@ def test_the_compacting_backfill_changes_nothing_that_matters(held_legacy, tmp_p
 
 
 def test_a_stop_after_the_compaction_reruns_into_the_merge_alone(held_legacy, tmp_path, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     root, local, con, *_ = held_legacy
     state = tmp_path / "work"
     real = vector_sources._add_column
@@ -642,7 +646,7 @@ def test_a_later_format_with_a_deleted_fragment_head_is_merged_in_longer_batches
     deleted. The planner reads the longest deleted head and the merge reads
     longer batches: no compaction, nothing rewritten, every row given its
     source."""
-    from app import vector_index
+    from app.store import vector_index
     root, local, con, *_ = held_big
     _with_a_deleted_head(local, 1500)
     plan = vector_index.deletions_plan(local)
@@ -664,13 +668,13 @@ def test_a_later_format_with_a_deleted_fragment_head_is_merged_in_longer_batches
 
 
 def test_merge_batch_rows():
-    from app import vector_index as vi
+    from app.store import vector_index as vi
     assert [vi.merge_batch_rows(h) for h in (0, 1023, 1024, 1500, 4095, 4096)] == \
         [1024, 1024, 2048, 2048, 4096, 8192]
 
 
 def test_a_later_format_merges_beside_its_deletions(held, tmp_path, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     root, local, con, *_ = held
     _with_a_deletion(local)
     assert vector_index.deletions_plan(local)["needed"] is False
@@ -681,7 +685,7 @@ def test_a_later_format_merges_beside_its_deletions(held, tmp_path, monkeypatch)
 
 
 def test_a_refused_merge_is_compacted_and_tried_once_more(held, tmp_path, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     root, local, con, *_ = held
     _with_a_deletion(local)
     real, calls = vector_sources._add_column, []
@@ -697,7 +701,8 @@ def test_a_refused_merge_is_compacted_and_tried_once_more(held, tmp_path, monkey
 
 
 def test_no_room_for_the_compaction_writes_nothing(held_legacy, tmp_path, monkeypatch, capsys):
-    from app import louise, node_state, vector_index
+    from app.surfaces import louise
+    from app.store import node_state, vector_index
     root, local, con, *_ = held_legacy
     version = embeddings._conn(local).open_table(embeddings.TABLE).version
     monkeypatch.setattr(vector_index, "free_bytes", lambda c: 1024)
@@ -709,7 +714,8 @@ def test_no_room_for_the_compaction_writes_nothing(held_legacy, tmp_path, monkey
 
 
 def test_the_command_is_a_dry_run_and_asks_for_a_pause(held, capsys):
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     root, local, con, snap, shard_dir, hashes, ids = held
     assert louise.main(["hold", "vectors", "source-hashes", "pubmed", "--root", str(root)]) == 0
     said = json.loads(capsys.readouterr().out)

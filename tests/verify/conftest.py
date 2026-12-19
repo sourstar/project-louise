@@ -5,7 +5,8 @@ tests/, matching tests/acquire/'s layout).
 import pytest
 from nacl import signing
 
-from app import db, spaces
+from app.store import db
+from app.engines import spaces
 from tests.bundles.helpers import DIM, make_collection
 
 PRODUCER_SEED = bytes(range(32))
@@ -39,7 +40,7 @@ def other_key():
 
 @pytest.fixture
 def collection(tmp_path, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "CORPUS_DIR", tmp_path / "corpus")
     return make_collection(tmp_path)

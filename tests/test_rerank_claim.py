@@ -13,7 +13,9 @@ import time
 
 import pytest
 
-from app import cancel, collections as collections_mod, db, language_plan, node_state, retrieval
+from app.ask import cancel, language_plan, retrieval
+from app.engines import collections as collections_mod
+from app.store import db, node_state
 from app.rage import dispatch
 
 JINA = collections_mod.RerankRecipe(url="http://gpu:30447/v1/rerank", api="jina",

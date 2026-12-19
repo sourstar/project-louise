@@ -2,7 +2,7 @@
 
 **Status in this project:** replaced, not worked around. Greek is listed in
 `config.PYSTEM_LANGS`, so it is stemmed by **PyStemmer** (libstemmer, the
-Snowball project's own C implementation) in `app/stemming.py`, and tantivy
+Snowball project's own C implementation) in `app/format/stemming.py`, and tantivy
 is told not to stem it. Greek keeps full stemming; nothing is lost.
 
 The first fix was weaker — drop stemming for Greek entirely — on the

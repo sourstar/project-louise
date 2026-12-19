@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app import copy_state, web
-from app import collection_card
+from app.hold import copy_state
+from app.surfaces import web
+from app.node import collection_card
 from app.share import seeder
 
 

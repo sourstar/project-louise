@@ -23,8 +23,8 @@ import dataclasses
 import pytest
 from tests.hold.conftest import fake_query_embed
 
-from app import collections as collections_mod
-from app.web import _codex_id, _write_collection_toml
+from app.engines import collections as collections_mod
+from app.surfaces.web import _codex_id, _write_collection_toml
 
 
 def write(path, c):
@@ -257,7 +257,7 @@ _UNPOPULATED: dict[str, str] = {
                    "such key, and since 2026-10-08 every file is a Codex file",
     "embed_mode_note": "derived at load — `embed = \"p2p\"` with `share = false` runs as "
                        "`all` and this says so (07 §7.8, 2026-10-19); never a file key",
-    "vector_part": "set only on a PART of a split vector store (app/vector_parts.py `view`); "
+    "vector_part": "set only on a PART of a split vector store (app/store/vector_parts.py `view`); "
                    "never a file key",
     "method": "an annotations collection's key alone (07 §7.8, 2026-11-12), refused in a records "
               "collection's file; its round trip is tests/hold/test_annotation_methods.py's",
@@ -293,7 +293,7 @@ def test_the_fetch_table_survives_the_apps_own_rewrite(origin_loaded):
     Until staging 8a62d0c no fixture stated [fetch] and no rewrite carried
     it: the operator's connections, retry delay and requests a day were
     lifted by the next unrelated toggle."""
-    from app import collection_file
+    from app.engines import collection_file
     path, before, _ = origin_loaded
     assert before.fetch is not None and before.fetch.stated()
     collection_file.rewrite(before, hidden=True)

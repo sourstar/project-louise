@@ -15,8 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, health, licensing, spaces, \
-    web, worker
+from app.engines import collections as collections_mod, licensing, spaces
+from app.store import config, db
+from app.node import health
+from app.node import worker_shared
+from app.surfaces import web
 from app.acquire.spec import LicenseAckRequiredError
 
 
@@ -51,7 +54,7 @@ def test_a_codex_collection_is_told_the_command_that_records_its_ack():
 
 def test_health_search_and_the_worker_agree_when_the_gate_itself_fails(isolated_config,
                                                                       monkeypatch):
-    from app import query_service
+    from app.ask import query_service
 
     def broken(collection, spec=None):
         raise PermissionError("terms unreadable")
@@ -60,7 +63,7 @@ def test_health_search_and_the_worker_agree_when_the_gate_itself_fails(isolated_
     c = collections_mod.load_all()[0]
     assert query_service.withheld_reason(c), "search withholds"
     assert "cannot be judged" in health._withheld(c), "health says so"
-    assert worker._license_allows(db.connect(c), c, "indexing") is False, \
+    assert worker_shared._license_allows(db.connect(c), c, "indexing") is False, \
         "the worker withholds, rather than raising into its round"
 
 
@@ -70,7 +73,7 @@ def test_the_librarys_ack_button_does_not_pretend_for_a_codex_collection(isolate
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     monkeypatch.setattr(web, "_collection_or_404", lambda name: _codex_collection("yellow"))
-    from app.api import app
+    from app.surfaces.api import app
     with TestClient(app) as client:
         r = client.post("/admin/library/cx/ack", headers={"X-Admin-Token": "sekrit"})
     assert r.status_code == 400

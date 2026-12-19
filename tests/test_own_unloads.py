@@ -1,5 +1,5 @@
-"""An unload Louise made itself is no eviction (app/own_unloads.py; the
-keeper's back-off and penalty, app/resident.py `_due`).
+"""An unload Louise made itself is no eviction (app/engines/own_unloads.py; the
+keeper's back-off and penalty, app/engines/resident.py `_due`).
 
 München, 2026-11-25 22:40Z, embed mode, ten minutes after the switch: a
 question took the card, the encoders it unloaded were taken by the keeper for
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import httpc, model_load, own_unloads, resident
+from app.engines import httpc, model_load, own_unloads, resident
 
 S = "http://localai:8080"
 
@@ -115,7 +115,7 @@ def test_a_warm_that_left_its_model_unloaded_is_no_load_to_be_evicted_from(isola
             assert resident._track[r.key].fails == 0 and resident._track[r.key].warmed_at is not None
     finally:
         resident.reset()
-        from app import model_pins
+        from app.engines import model_pins
         resident.set_log(model_pins.node_event)
 
 
@@ -156,5 +156,5 @@ def test_a_model_louise_unloaded_itself_is_due_at_once_with_no_strike_and_no_pen
         assert resident._due(dar, now) is False and len(penalized) == 1, "evicted 30 s after a load made since"
     finally:
         resident.reset()
-        from app import model_pins
+        from app.engines import model_pins
         resident.set_log(model_pins.node_event)

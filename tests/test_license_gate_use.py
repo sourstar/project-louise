@@ -9,7 +9,7 @@ reachable without ever touching acquisition:
     queries.
   * the ROUND — rdf/fts/embed ran on whatever was in the manifest, so
     "withheld" meant "scan withheld, everything else proceeds".
-  * EXCHANGE — the outbound seeding path never consulted app/licensing.py,
+  * EXCHANGE — the outbound seeding path never consulted app/engines/licensing.py,
     so this peer served a corpus whose terms it had not accepted. That is
     the "not exchanged" clause, and it had no code behind it anywhere.
 
@@ -22,7 +22,8 @@ import dataclasses
 import pytest
 from fastapi import HTTPException
 
-from app import collections as collections_mod, licensing, query_service
+from app.engines import collections as collections_mod, licensing
+from app.ask import query_service
 
 
 def _yellow(tmp_path, name="pm", acked=False):
@@ -85,20 +86,22 @@ def test_an_explicit_request_reports_no_withholding(tmp_path, monkeypatch):
 
 def test_the_round_is_withheld_not_only_the_scan(tmp_path, monkeypatch):
     """rdf/fts/embed used to run on whatever was already in the manifest."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker_embed
     c = _yellow(tmp_path, "pm", acked=False)
     con = db.connect(c)
-    stage, row = worker._next_book(con, {"embed_mode": "all"}, collection=c)
+    stage, row = worker_embed._next_book(con, {"embed_mode": "all"}, collection=c)
     assert stage is None and row is None
 
 
 def test_an_acknowledged_collection_still_rounds(tmp_path):
-    from app import db, worker
+    from app.store import db
+    from app.node import worker_shared
     c = _yellow(tmp_path, "pm", acked=True)
     con = db.connect(c)
     # nothing to do in an empty manifest, but it must not be REFUSED — the
     # gate has to distinguish "withheld" from "idle"
-    assert worker._license_allows(con, c, "indexing") is True
+    assert worker_shared._license_allows(con, c, "indexing") is True
 
 
 # ---- exchange -----------------------------------------------------------
@@ -131,7 +134,7 @@ def test_seeding_withholds_an_unacknowledged_collection(tmp_path, monkeypatch):
     # nothing). Here the licence alone decides between the two
     from app.share import seeder as share_seeder
     monkeypatch.setattr(share_seeder, "wants_serving", lambda collection: True)
-    from app import db
+    from app.store import db
     cons = {"pm": db.connect(withheld), "ok": db.connect(ok)}
     seeding.tick([withheld, ok], cons, cons["ok"], "running")
 

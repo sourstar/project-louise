@@ -15,8 +15,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm, web
-from app.api import app
+from app.engines import llm
+from app.surfaces import web
+from app.surfaces.api import app
 
 LONG = "The whale rose beside the ship, and the sea closed over it again. " * 10   # over _STREAM_OVER
 

@@ -21,7 +21,8 @@ lt = pytest.importorskip("libtorrent")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import api, db  # noqa: E402
+from app.surfaces import api
+from app.store import db  # noqa: E402
 from app.acquire import seeding, transport_torrent as tt  # noqa: E402
 from app.hold import collection as col, snapshot as sn  # noqa: E402
 from app.hold.codex import canonical_json  # noqa: E402

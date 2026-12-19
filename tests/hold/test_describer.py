@@ -368,7 +368,7 @@ def test_another_method_is_never_carried(tmp_path):
 # host into the kernel's global OOM.
 
 def test_a_cold_describer_is_loaded_through_the_room_before_its_request():
-    from app import model_load
+    from app.engines import model_load
     calls = []
 
     def post(url, json, timeout):
@@ -387,7 +387,7 @@ def test_a_cold_describer_is_loaded_through_the_room_before_its_request():
 
 
 def test_a_load_the_room_defers_is_a_deferral_and_the_image_is_never_sent():
-    from app import model_load
+    from app.engines import model_load
     sent = []
 
     def ensure(server, model, send, *, caller):
@@ -400,7 +400,7 @@ def test_a_load_the_room_defers_is_a_deferral_and_the_image_is_never_sent():
 
 
 def test_without_an_injected_post_the_load_hook_is_louise_s(monkeypatch):
-    from app import httpc, model_load
+    from app.engines import httpc, model_load
     seen = []
     monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: seen.append((a[:2], k)))
     monkeypatch.setattr(httpc, "post", lambda *a, **k: SimpleNamespace(

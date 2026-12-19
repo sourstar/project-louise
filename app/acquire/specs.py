@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from app import fetch_identity
+from app.store import fetch_identity
 
 from ..plugins.base import LicenseClass
 from . import cellar, git, louvre, met
@@ -570,7 +570,7 @@ WIKIDATA_SPEC = AcquisitionSpec(
     # the grow profile should drive what's fetched and processed"). Each
     # fetches the one dump — every family is in it — and what differs is
     # what the node PROCESSES: the collection file's slices narrow in_scope
-    # (app/slice_scope.py). Additive, as Wikipedia's languages: the Library
+    # (app/engines/slice_scope.py). Additive, as Wikipedia's languages: the Library
     # grows a collection by a family. `all` first: it is the everything
     # profile (`everything_profile` takes the first unfiltered one).
     profiles={"all": Filter(), **{f: Filter() for f in _WIKIDATA_FAMILIES}},

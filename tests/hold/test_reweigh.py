@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold import (bundle as bd, codex as cx, collection as col, refit as rf, reweigh, shard as shard_mod,
                       snapshot as sn, vectors as vec)
 from app.hold.codex import CodexError
@@ -283,7 +283,8 @@ def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsy
     them under its new id."""
     import types
 
-    from app import auth, collections as collections_mod, users
+    from app.ask import auth, users
+    from app.engines import collections as collections_mod
     root, old, half = nemo["root"], nemo["old"], nemo["half"]
     bea = auth.Viewer("bea", "user")
     users.add("bea")
@@ -304,7 +305,7 @@ def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsy
 
 
 def test_a_users_file_that_does_not_read_refuses_the_weights_refit_before_anything(nemo, capsys):
-    from app import users
+    from app.ask import users
     root = nemo["root"]
     users.path().parent.mkdir(parents=True, exist_ok=True)
     users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")

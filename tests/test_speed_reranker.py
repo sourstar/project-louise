@@ -14,8 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app import cancel, language_plan, platform_config, reading, retrieval
-from app import collections as collections_mod
+from app.ask import cancel, language_plan, reading, retrieval
+from app.store import platform_config
+from app.engines import collections as collections_mod
 from tests.test_rerank_per_collection import _col, _hits, _server, _stub_pipeline
 
 NEMO = collections_mod.RerankRecipe(url="http://gpu:30447/v1/rerank", api="jina",
@@ -119,7 +120,8 @@ def test_a_federated_speed_search_asks_bge_and_merges_by_rank(mapped, isolated_c
 
 
 def test_the_answer_loads_speed_s_reranker_ahead(mapped, isolated_config, monkeypatch, tmp_path):
-    from app import config, question_card
+    from app.store import config
+    from app.ask import question_card
     monkeypatch.setattr(config, "CHAT_URL", "")
     monkeypatch.setattr(config, "TRANSLATE_URL", "")
     monkeypatch.setattr(question_card, "_tts", lambda: None)
@@ -131,7 +133,8 @@ def test_the_answer_loads_speed_s_reranker_ahead(mapped, isolated_config, monkey
 
 
 def test_the_config_views_say_speed_s_reranker(mapped, isolated_config, tmp_path):
-    from app import effective_config, web
+    from app.hold import effective_config
+    from app.surfaces import web
     c = _col(tmp_path, "gutenberg", NEMO)
     shown = effective_config._reranker(c)
     assert shown["value"]["rerank_model"] == NEMO.model

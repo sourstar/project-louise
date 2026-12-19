@@ -9,7 +9,11 @@ A sliding window hands a freed worker the next document immediately.
 import threading
 import time
 
-from app import collections as collections_mod, db, worker
+from app.engines import collections as collections_mod
+from app.store import db
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 
 
 def _seed(con, n):
@@ -28,7 +32,7 @@ def test_window_stays_full_and_streams_past_the_first_batch(isolated_config, mon
 
     recipe = collections_mod.EmbedRecipe(url="u", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=3)
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, col: [{"text": "t" * 10, "tokens": 3}] * 3)
     lock = threading.Lock()
     state = {"active": 0, "max_active": 0, "starts": []}
@@ -47,7 +51,7 @@ def test_window_stays_full_and_streams_past_the_first_batch(isolated_config, mon
     monkeypatch.setattr(worker.config, "EMBED_STREAM_S", 5.0)
 
     t0 = time.time()
-    assert worker._embed_parallel(con, c, recipe) is True
+    assert worker_embed._embed_parallel(con, c, recipe) is True
     elapsed = time.time() - t0
 
     done = con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0]
@@ -67,7 +71,7 @@ def test_a_deferral_stops_refilling_the_window(isolated_config, monkeypatch):
     scope = db.get_scope(con); scope["embed_mode"] = "all"; db.set_scope(con, scope)
     recipe = collections_mod.EmbedRecipe(url="u", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=2)
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda row, col: [{"text": "t", "tokens": 1}])
     calls = []
 
@@ -75,9 +79,9 @@ def test_a_deferral_stops_refilling_the_window(isolated_config, monkeypatch):
         calls.append(native_id)
         raise ConnectionError("encoder down")
     monkeypatch.setattr(worker.embeddings, "upsert_book", dead)
-    monkeypatch.setattr(worker, "endpoint_unavailable", lambda e: True)
+    monkeypatch.setattr(worker_deferrals, "endpoint_unavailable", lambda e: True)
 
-    assert worker._embed_parallel(con, c, recipe) is False
+    assert worker_embed._embed_parallel(con, c, recipe) is False
     assert len(calls) <= recipe.concurrency * 2, \
         f"walked {len(calls)} documents against a dead encoder"
     rows = con.execute("SELECT error, retries FROM documents").fetchall()
@@ -93,7 +97,9 @@ def test_short_documents_are_cut_by_the_parse_pool_and_connections_are_lent(isol
     encoder answered in 5–36 ms. Short candidates are cut by the parse
     pool's children for the whole group; connections are lent, one per
     document in flight. The chunks are the ones the thread would cut."""
-    from app import config, discovery, layers, parallel, plugin_io
+    from app.store import config
+    from app.engines import discovery, parallel, plugin_io
+    from app.format import layers
     d = tmp_path / "g"
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None, corpus_dir=corpus_dir,
@@ -108,7 +114,7 @@ def test_short_documents_are_cut_by_the_parse_pool_and_connections_are_lent(isol
 
     def never(row, col):
         raise AssertionError("a short document was cut by its embed thread")
-    monkeypatch.setattr(worker, "_load_chunks", never)
+    monkeypatch.setattr(worker_embed, "_load_chunks", never)
     got: dict = {}
 
     def fake_upsert(native_id, lang, chunks, collection, lock_con=None, **kw):
@@ -124,7 +130,7 @@ def test_short_documents_are_cut_by_the_parse_pool_and_connections_are_lent(isol
     recipe = collections_mod.EmbedRecipe(url="u", api="openai", model="m", dtype="f16",
                                          ctx=512, concurrency=2)
     try:
-        assert worker._embed_parallel(con, c, recipe) is True
+        assert worker_embed._embed_parallel(con, c, recipe) is True
     finally:
         parallel.shutdown()
     assert got == want and len(got) == len(rows) > 2

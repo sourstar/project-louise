@@ -113,7 +113,7 @@ No code change; the measurement the next row is compared against.
 **Scenario.** Node running everything. wikipedia: the only collection with
 parse work (rdf + fts on its one pipeline thread). gutenberg: embedding
 only, its pipeline thread logging "rdf/fts caught up"; its chunking is
-in-process (`worker._load_chunks`) and never enters the pool. pubmed:
+in-process (`worker_embed._load_chunks`) and never enters the pool. pubmed:
 caught up, idle. The model pool serving bge-m3 and qwen3-embedding-4b; a 7 GiB
 stranger had been on the card earlier in the day. `PARSE_PROCESSES=11`.
 
@@ -374,7 +374,7 @@ Neither is an admission or a partitioning question any more.
 ### 2026-10-08 — scheduled checks: the plan in the background (03 §3.2)
 
 **The change.** A new worker thread, `scheduled-checks`
-(`app/scheduled_checks.py`), runs `louise hold check <name> --origin
+(`app/node/scheduled_checks.py`), runs `louise hold check <name> --origin
 <corpus> --json` as a CHILD PROCESS at nice 10, one at a time on the node,
 for each Codex collection whose snapshot has no scheduled check yet or whose
 last one is a cadence old; only in a mode that parses. Nothing in the round
@@ -418,7 +418,7 @@ gutenberg's rdf scan had work, too little to read a difference from).
 
 ### 2026-10-19 — the embed stage leaves another peer's parts to it (04 §4.5) — PREPARED, not deployed
 
-`app/share/leading.py`; `worker._backfill_rows`; `contribute.leaders` (the
+`app/share/leading.py`; `worker_embed._backfill_rows`; `contribute.leaders` (the
 cascade, read-only, shared with `shards_i_lead`). Under `embed = "all"` a
 shared collection's open parts whose rendezvous leader is ANOTHER live peer
 are not embed candidates here; the new walk then goes by the cursor so the
@@ -454,7 +454,7 @@ chunks embedded per peer per day against its share, and the duplicate rate.
 
 ### 2026-10-19 — the embedder sweep honours an encoder lease (pitfall 17) — PREPARED, not deployed
 
-`worker._sweep_unheld_embedders`; `node_state.encoder_leases`;
+`worker_publish._sweep_unheld_embedders`; `node_state.encoder_leases`;
 `louise._leasing` on `share contribute` and `hold vectors build`. Found and
 measured by the Perugia session, read-only, during the a894a3f contribute
 pass; review: the architecture session.
@@ -544,7 +544,7 @@ contribute-gutenberg.log over one night's pass (expect 0, against 12).
 
 ### 2026-10-19 — the publisher: contribute's pass as a worker stage under its lock (07 §7.8 "all p2p") — PREPARED, not deployed
 
-`worker._publisher` / `_publisher_beat` / `_publish_pass`;
+`worker_publish._publisher` / `_publisher_beat` / `_publish_pass`;
 `contribute.once(build=False)`; knobs `PUBLISH_BEAT_S` 300, `PUBLISH_BUDGET_S`
 600. Operator's go, 2026-10-19 night ("tell me when I can run everything on
 Perugia"). Review: the architecture session; the Perugia session measures.
@@ -1109,7 +1109,7 @@ for the byte check.
 the highest; the subsequent steps of a query in process shall be processed
 first to avoid wasting the effort spent for the previous steps."
 
-**Change (app/rage/dispatch.py, app/embeddings.py):**
+**Change (app/rage/dispatch.py, app/engines/embeddings.py):**
 - The levels are a query's steps in order: CORPUS < TRANSLATE < QUERY
   (embedding) < RERANK < CHAT (the answer). The 2026-09-19 order put query
   embedding on top and chat below the rerank. Where a query's steps meet at
@@ -1282,7 +1282,7 @@ On 4 cpus the arms were 544–630 s. Live since 15:20: 572 rec/s and 1,750 chunk
 tracker), 10.8 GiB RSS together, ~1.0 GiB each, idle since the quiet profile
 stopped parsing at 17:00 (cpu_cores 0, at the end of its unit) and through a
 node pause at 17:41. They would have stayed until 22:30: the pool lives for
-the process's life (`app/parallel.py` `pool()`, created on first use). The
+the process's life (`app/engines/parallel.py` `pool()`, created on first use). The
 node (61 GB, ARC ~16 GB) had 18 GB available, and wikipedia-v8's first
 snapshot could not start; a worker restart in paused mode gave 0.5 GiB.
 
@@ -1637,7 +1637,7 @@ to 2.45 s (mean ~1.3 s).
 
 **The change.** Between the index's passes, the maintainer asks each table
 for its small fragments every VECTOR_INDEX_LIGHT_CHECK_S (60 s;
-`worker._light_compact` → `vector_index.light`). It light-compacts at 256 or
+`worker_maintain._light_compact` → `vector_index.light`). It light-compacts at 256 or
 more, unless a build, refresh or rewrite holds the table. The check reads
 `tbl.stats()`' fragment statistics alone, with no row count and no index
 statistics. The pass itself is unchanged and still runs the light pass first.
@@ -2227,7 +2227,7 @@ other: the children idle while the thread writes.
 1. The marks: one `executemany`, `WHERE rowid=? AND +uid=?` (the peer queries now select `rowid AS rid`), sorted by
    rowid, marks before tags; the tags: one delete and one insert statement for the batch (`entities.write_tags_many`).
    The same columns and values (tests/test_fts_overlap.py holds main's per-document writes as the oracle).
-2. The look-ahead (app/lookahead.py): once batch k's parse is in hand, batch k+1 — k's unwritten rows (the peers past
+2. The look-ahead (app/node/lookahead.py): once batch k's parse is in hand, batch k+1 — k's unwritten rows (the peers past
    the chunk cap, their parse CARRIED instead of thrown away; failed peers, parsed again) and then the pending rows
    after k's last rowid (`_FTS_NEXT`) — goes to the pool on a daemon thread, before k's index commit and marks. The
    next round takes it only if it starts at the round's own row, after re-reading its rows by rowid; a changed row is
@@ -2558,7 +2558,7 @@ it recorded nothing for a run its worker died under. The worker came back by its
 same check from zero. Check → OOM kill → restart → check: it never completes, and each round costs the whole node a
 restart.
 
-**The change (one deploy, `app/scheduled_checks.py`).**
+**The change (one deploy, `app/node/scheduled_checks.py`).**
 1. **A crash-loop bound** (systemd's StartLimitBurst within StartLimitIntervalSec; Kubernetes' CrashLoopBackOff).
    Before a run, `state/scheduled-check.started.json` is written atomically: the snapshot id and hash, the time, the
    pid and a run id. The run removes it when it ends, and removes it at a stop as soon as the run sees the stop, before
@@ -2629,7 +2629,7 @@ The cap costs nothing measurable on either rate. The children's ~1 GB each is
 NOT arenas: 3 sampled at 969/953/1010 MB at the start, 911/859/813 at the end
 (respawned). That stays open.
 
-## 2026-11-08 — the resident set preloaded within a measured budget (app/resident.py) — BEFORE (deploy pending)
+## 2026-11-08 — the resident set preloaded within a measured budget (app/engines/resident.py) — BEFORE (deploy pending)
 
 **Scenario (BEFORE, München, 03:25).** Every collection on on-demand, so every encoder in the resident set: 11
 models, 28.3–28.5 GB resident on the 32.7 GB B70. Each preload passed the room check ("needs 1,113 MiB, 8,572 MiB
@@ -2656,7 +2656,7 @@ Reclaimer "evicting LRU backend" lines per hour; the keeper's back-offs; first-q
 | BEFORE (live, 2026-11-08 03:25) | 11 of 11 | 95.9 % | 4 models, idle | 2 (11–15 s) |
 | AFTER | | | | |
 
-## 2026-11-08 — the vector index refresh capped at 500k unindexed rows, and a quiet table folded in (app/vector_index.py `refresh_due`, `_quiet`) — deployed 9bb6714, measured
+## 2026-11-08 — the vector index refresh capped at 500k unindexed rows, and a quiet table folded in (app/store/vector_index.py `refresh_due`, `_quiet`) — deployed 9bb6714, measured
 
 **Scenario (BEFORE, München, vec_latency.py, 36 runs, node paused, warm pass first, the 10-31 script).** Wikipedia is
 embedding. `index_stats`: 147,662,989 rows. vector_idx IVF_PQ has 146,226,722 indexed and 1,436,267 unindexed, in 2
@@ -2700,7 +2700,7 @@ The filtered search is now faster than on 10-31 (86 against 202 ms). The unfilte
 the plan, is not measured here; the next merge of the deltas (`VECTOR_INDEX_MAX_INDICES` = 4) would tell. Worker
 restarts over the pass: 0. Files: /root/measure/refresh-9bb6714.txt, lat-9bb6714.txt.
 
-## 2026-11-09 — the text index's look-ahead holds the pool's window, and its batch line splits its time (app/worker.py `_fts_ahead_rows`) — BEFORE (deploy pending)
+## 2026-11-09 — the text index's look-ahead holds the pool's window, and its batch line splits its time (app/node/worker.py `_fts_ahead_rows`) — BEFORE (deploy pending)
 
 **SCENARIO (BEFORE, München, from the worker log, 2026-11-08 23:51 → 11-09 03:45Z).** normattiva-nemo's text-index
 stage, the whole collection: 341,959 documents, 7,931,687 chunks, 0 errors, 13,310 s of fts stage time, ~26 docs/s and
@@ -2720,7 +2720,7 @@ The stage ran continuously (~1,100–1,200 s of stage time per 20-min bucket); e
 In the slow hours the batches held 1–2 documents: "indexed 2 documents / 444 chunks in one commit (25.2s, parsed
 ahead); since the last line: 33 batches, 34 documents, 3476 chunks in 114.0s".
 
-**Reading.** The sizer sizes the batch by DOCUMENT (app/sizing.py), and a long document costs seconds, so it took 1–2.
+**Reading.** The sizer sizes the batch by DOCUMENT (app/node/sizing.py), and a long document costs seconds, so it took 1–2.
 The look-ahead held two batches' rows (`_FTS_AHEAD_BATCHES * want`), so 2–4 documents were parsed ahead, ~2 of the
 pool's 11 children. The wait for those parses counted in the batch's time, which kept the next batch as small. Whether
 the commit (München's reading: 1.6–25 s per commit on the single writer) or the parse wait dominated cannot be read
@@ -2736,7 +2736,7 @@ the bound, and a batch sized by chunks is the next change.
 **AFTER.** Owed: the next long-document fts pass (the FR/DE/EU collections, or a `dev reindex` sample of
 normattiva-nemo), with the split lines and pool occupancy.
 
-## 2026-11-09 — a person's question holds the card whole, and the corpus pins go meanwhile (operator, choice B; app/rage/dispatch.py `question`, app/model_pins.py `release_for_question`) — BEFORE (deploy pending)
+## 2026-11-09 — a person's question holds the card whole, and the corpus pins go meanwhile (operator, choice B; app/rage/dispatch.py `question`, app/engines/model_pins.py `release_for_question`) — BEFORE (deploy pending)
 
 **SCENARIO (BEFORE, München, deploys 3c0ba7c #441 and 8b26a9c #442, node running).** wikidata embedding (Nemotron,
 pinned), normattiva-nemo and others idle or indexing; one Italian Ask on gutenberg per deploy, through the tunnel.
@@ -2768,7 +2768,7 @@ Nemotron were used later. Not this change's defect: the card cannot hold the que
 by the operator's corrected workflow ([ask-card-workflow.md](ask-card-workflow.md)): corpus encoders unloaded
 actively for a question.
 
-## 2026-11-12 — the text index's batch sized in CHUNKS, not documents (app/worker.py `fts_sizes`) — BEFORE (deploy pending)
+## 2026-11-12 — the text index's batch sized in CHUNKS, not documents (app/node/worker.py `fts_sizes`) — BEFORE (deploy pending)
 
 **The change.** The sizer's affine fit for the index stage is now `fixed + per chunk`; it was `fixed + per
 document`. The batch is cut at the chunk budget it gives. The document count, which bounds the look-ahead, is
@@ -2803,7 +2803,7 @@ more chunks per commit.
 
 **AFTER:** pending.
 
-## 2026-11-14 — idle tables compacted (operator: "Always compact tables regularly during idle times"; app/vector_index.py `idle_compact_due`) — BEFORE (deploy pending)
+## 2026-11-14 — idle tables compacted (operator: "Always compact tables regularly during idle times"; app/store/vector_index.py `idle_compact_due`) — BEFORE (deploy pending)
 
 **Scenario (BEFORE).** The index maintainer compacts a table only past a count of SMALL fragments (under
 100,000 rows each, lancedb's measure): 256 for the light pass, 4,000 for the full one. A finished table under both
@@ -2829,7 +2829,7 @@ maintainer thread at nice 10, when no writer waits.
 **AFTER.** To fill after the deploy: the first idle compaction's log line per table (fragments before and after,
 seconds), the dense-leg latency on normattiva and wikidata with the same grid, and worker restarts over the pass.
 
-## 2026-11-14 — a searched table left in the build area moves to the data pool by itself (app/vector_index.py `take_over_due`, `take_over`) — BEFORE (deploy pending)
+## 2026-11-14 — a searched table left in the build area moves to the data pool by itself (app/store/vector_index.py `take_over_due`, `take_over`) — BEFORE (deploy pending)
 
 **Scenario (BEFORE, München, 2026-11-14, the same 20 vectors, refine 30, mean ms).** Normattiva was made as
 `normattiva-nemo` in the build area (ssd3, Samsung 870 QVO SATA) and renamed onto the searched name by hand on 11-13
@@ -2855,7 +2855,7 @@ what moves it.
 **AFTER.** To fill after the deploy: EUR-Lex's move line once its embedding drains (bytes, seconds), and a dense
 search on it before and after.
 
-## 2026-11-16 — the card's eviction by the oldest REAL use, chosen by Louise before the reclaimer (app/model_evict.py, app/model_use.py) — BEFORE (deploy pending)
+## 2026-11-16 — the card's eviction by the oldest REAL use, chosen by Louise before the reclaimer (app/engines/model_evict.py, app/engines/model_use.py) — BEFORE (deploy pending)
 
 **The operator's rule (2026-11-16, verbatim).** "Evinction policy: some embedders have not been used in a long time;
 those ones shall always be evincted instead of the ones that are actively used, either for embedding of for
@@ -2872,7 +2872,7 @@ at 0.95. It evicts the unpinned model with the oldest `lastUsed`, and `lastUsed`
 | loaded and unused for hours meanwhile | omnivoice-cpp (1.7 GB), the rerankers, vega-medcpt-*, vega-qwen3-embedding-4b (2.9 GB), vega-dar-legal-it (2.3 GB) |
 | non-work requests since the 07:31Z worker restart (run check at start) | 36 to qwen3-4b, 17 to dar-legal-it and to medcpt |
 
-Cause: Louise's own traffic counted as use in LocalAI's LRU — the keeper's preload warms (app/resident.py) and the
+Cause: Louise's own traffic counted as use in LocalAI's LRU — the keeper's preload warms (app/engines/resident.py) and the
 worker's run check of 16 texts per encoder at every start — so the idle models looked recent and MADLAD, really
 used minutes earlier, looked the oldest; the keeper then preloaded it again, and the next load evicted it: a thrash.
 
@@ -2904,7 +2904,7 @@ in six of seven minutes, and one unexplained minute at 42 % (21:55Z). Engine gap
 (0.5 %, from 3.9 %). GIL held 9.3 s of 30 s, with `_keyed` gone from the top. The next holders are
 stats-publisher (34 %) and share-fetch (14 %), both re-reading and re-serialising Codex files. vega-batch.md §6.
 
-## 2026-11-17 — the update by cadence: a maintainer that runs each collection's update at night (app/hold/update.py, app/worker.py `_update_keeper`) — BEFORE (deploy pending)
+## 2026-11-17 — the update by cadence: a maintainer that runs each collection's update at night (app/hold/update.py, app/node/worker.py `_update_keeper`) — BEFORE (deploy pending)
 
 **Scenario (BEFORE).** Nothing acts on a Codex's `update` block. wikipedia holds its 2026-10 snapshot (records of
 the Codex's first run; STATUS has 2026-09's: 74,811,753 records, 37,501 parts, `snapshot create` 39 min 15 s, peak
@@ -3032,7 +3032,7 @@ fetched again (~86 min at 20 MB/s, ~5.8 h at 5 MB/s; the node's rate from Wikime
 27.1 GB multistream ~5.5 min. **AFTER, on the node:** the first mend's `counts.mended` in `state/update.json` (bytes
 fetched again, seconds) and the keeper round's time from the worker log.
 
-## 2026-11-17 — the scheduled check holds a collection paused on its own (app/scheduled_checks.py `turn`, `summary`) — BEFORE (deploy pending)
+## 2026-11-17 — the scheduled check holds a collection paused on its own (app/node/scheduled_checks.py `turn`, `summary`) — BEFORE (deploy pending)
 
 **Why.** `turn` asked only the node's mode. After `dev pin-run`, the paused wikidata.next has a new snapshot,
 so it is due. The worker would then check it inside its own 24 GiB cgroup while München checks it in its
@@ -3060,7 +3060,7 @@ its due test. No query was added to a manifest.
 over a night, and `hold collection show <it>` says it is held.
 
 
-## 2026-11-19 — the parse pool's large-document lane (app/parallel.py `compute`; EUR-Lex `PARSE_PEAK_PER_BYTE`) — BEFORE (deploy pending)
+## 2026-11-19 — the parse pool's large-document lane (app/engines/parallel.py `compute`; EUR-Lex `PARSE_PEAK_PER_BYTE`) — BEFORE (deploy pending)
 
 **Scenario (München, the node, 2026-11-19).**
 - The worker's container has a 24 GiB cap and the profile "quiet: 12 cores", so 11 parse slots.
@@ -3105,7 +3105,7 @@ over a night, and `hold collection show <it>` says it is held.
   - 9 documents / 142 chunks, 179.4 s (parse 140.0).
 - The lane did what it was built for, but it counts one row of ≥ ~82 MB. The 40–82 MB acts went through the ordinary pool, several to a part, eleven slots of them, and a child holds every result of its part beside the parse in hand.
 
-## 2026-11-20 — the parse pool's memory: parts cut by estimate, one budget (app/parallel.py `compute`) — BEFORE (deploy pending)
+## 2026-11-20 — the parse pool's memory: parts cut by estimate, one budget (app/engines/parallel.py `compute`) — BEFORE (deploy pending)
 
 **The change** (the commit after #780):
 - A part of a plugin that declares `PARSE_PEAK_PER_BYTE` is cut where its rows' estimates sum past 2 GiB (`PART_PEAK_BYTES`). Its estimate is the sum of its rows', which covers the results a child keeps.
@@ -3122,7 +3122,7 @@ over a night, and `hold collection show <it>` says it is held.
 - EUR-Lex5 fts docs/s against the 232 documents in 122.5 s above;
 - the largest process in the samples.
 
-## 2026-11-20 — the parse pool admits by the cgroup's measured room (app/parallel.py `_reserve`) — BEFORE (deploy pending)
+## 2026-11-20 — the parse pool admits by the cgroup's measured room (app/engines/parallel.py `_reserve`) — BEFORE (deploy pending)
 
 **BEFORE, the first OOM hold (ba84645, #781's budget live; München, oom-hold.json).**
 - Held since 14:42:50Z. The kernel killed two parse children, 2.9 and 2.5 GB anon RSS, oom_score_adj 500. The cgroup's peak was 24.0 GB; memory.events since the deploy: oom 4, oom_kill 2.
@@ -3145,7 +3145,7 @@ over a night, and `hold collection show <it>` says it is held.
 - EUR-Lex5 fts docs/s against 232 documents in 122.5 s;
 - the largest process in the samples.
 
-## 2026-11-20 — a large part in a bounded process of its own; the chunker's encode bounded (app/parallel.py `_LaneTask`, app/chunking_legal.py `_spans`) — BEFORE (deploy pending for the lane)
+## 2026-11-20 — a large part in a bounded process of its own; the chunker's encode bounded (app/engines/parallel.py `_LaneTask`, app/format/chunking_legal.py `_spans`) — BEFORE (deploy pending for the lane)
 
 **BEFORE, the second OOM hold (05cc32a, 21:44:03Z; München).**
 - One kill; the cgroup at 24.0 GB.
@@ -3405,7 +3405,7 @@ pauses since it was set (04:35Z). The one real kill of these days (11-23) was
 a records build run by `docker exec` inside the worker's cgroup: memory that
 was not the pool's.
 
-**CHANGE.** Scheduling pitfall 24, `app/memory_yield.py`: a watcher of the
+**CHANGE.** Scheduling pitfall 24, `app/engines/memory_yield.py`: a watcher of the
 worker's own cgroup every 10 s; at 87.5 % of the limit (21,504 MiB) the
 collection holding the most of the parse pool in flight yields, the next
 heaviest after 120 s still over; all go on under 73 % (17,940 MiB); a yield
@@ -3526,7 +3526,7 @@ free). "embedding PAUSED"; "10:20:41Z embedding enabled: run sha256:38c8791b…
 is validated for this space — gated again". FORTY MINUTES of gutenberg's
 embedding, and both of the run's statements set aside, for one start.
 
-**THE CHANGE.** `resident.holds_embedding` / `worker._preload_holds`: within
+**THE CHANGE.** `resident.holds_embedding` / `worker_publish._preload_holds`: within
 ten minutes of the worker's start (or of a resume from a mode that preloads
 nothing), a collection's embedding, its gate and the at-once gate of an
 untested copy wait while the keeper has not made its first beat (at most two
@@ -3789,7 +3789,7 @@ an offline pass under the node-wide worker lock — the node stopped for each cl
 **THE SCENARIO.** The operator shelves, boxes, unshelves or unboxes a collection from the Archive tab while the
 node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
 
-**THE CHANGE.** A worker thread, `shelf_mover.loop` (app/shelf_mover.py), a beat a minute:
+**THE CHANGE.** A worker thread, `shelf_mover.loop` (app/hold/shelf_mover.py), a beat a minute:
 - each collection file read once; a collection that owes nothing costs about three stats (its folder, its
   move record, its `.back`; a boxed one also walks its emptied `index/` and each table's `_indices`);
 - one owed collection at a time: the missing mount and the room asked BEFORE anything is taken; then its own
@@ -3837,7 +3837,7 @@ a fetch lands, and every DISCOVER_INTERVAL_MIN (360). Owed from München with
 the AFTER, for both windows: the node's mode and what else was running.
 
 **THE CHANGE.** `sys.setswitchinterval(GIL_SWITCH_S)`, 0.5 ms, as the first
-line of the worker's `main` (app/worker.py; scheduling.md pitfall 29). One
+line of the worker's `main` (app/node/worker.py; scheduling.md pitfall 29). One
 change, alone in its deploy (§6, 8).
 
 **AFTER.** Owed, the first passes after the deploy, against the BEFORE lines:
@@ -4122,7 +4122,7 @@ the kill):
   by hand.
 
 **THE CAUSE**, from these numbers and the code:
-1. **D1, a memory kill relaunched.** `worker._update_beat` logs "update
+1. **D1, a memory kill relaunched.** `worker_maintain._update_beat` logs "update
    exit -9" and records nothing. That breaks the OOM rule, which
    `supervise-pass.sh` keeps since 594b897; the hand pause is the only
    hold.
@@ -4388,7 +4388,7 @@ existed (check, seed or none, age); the SHARD's filesystem.
 ## 2026-12-18 — the update by cadence reads the collection's own switches (update-heeds-freeze)
 
 **What changed.** No stage, batch, pool or order. Which collections the
-update keeper (`worker._update_beat`) takes, and when it ends a pass:
+update keeper (`worker_maintain._update_beat`) takes, and when it ends a pass:
 - a FROZEN collection gets no pass (07 §7.3: "only its updates stop"); said
   once a freeze; a pause of the keeper's left on it is given back;
 - while a pass runs, the child's stop (polled every 1 s) also asks whether
@@ -4468,7 +4468,7 @@ three instead of one:
 - A DEPOSIT'S SOURCES (`hold/sources.held`): before each source, whether the
   collection is still held (`collections.by_name`).
 - THE RETIREMENT'S WAIT (`worker.retire_collection`) is for everything
-  registered in `app/at_work.py` — the intake's unit, a question's version,
+  registered in `app/store/at_work.py` — the intake's unit, a question's version,
   a source's refresh — once, inside its own 60 s, and it names what is still
   at work. Each registers its unit BEFORE it asks its stop.
 - THE INTAKE's fetching units ask once at work (`transport.unit`); its
@@ -4516,7 +4516,7 @@ min), so the window held parts already embedded here, the walk found
 nothing, idled `_BACKFILL_CURSOR_TTL_S` (120 s), and every accepted bundle
 reset the window to the head of the order — the same done parts.
 
-**Change** (`app/share/leading.py`, `app/worker.py`):
+**Change** (`app/share/leading.py`, `app/node/worker.py`):
 - the window admits parts of `job_order` until their REAL work reaches
   `BATCHES` (2) × `BATCH_S` (600 s) at this peer's benchmark, never fewer
   than `JOBS`; a part's real work is its snapshot tokens (chunks × ctx, an
@@ -4578,7 +4578,7 @@ three instead of one:
 - A DEPOSIT'S SOURCES (`hold/sources.held`): before each source, whether the
   collection is still held (`collections.by_name`).
 - THE RETIREMENT'S WAIT (`worker.retire_collection`) is for everything
-  registered in `app/at_work.py` — the intake's unit, a question's version,
+  registered in `app/store/at_work.py` — the intake's unit, a question's version,
   a source's refresh — once, inside its own 60 s, and it names what is still
   at work. Each registers its unit BEFORE it asks its stop.
 - THE INTAKE's fetching units ask once at work (`transport.unit`); its
@@ -4659,7 +4659,7 @@ the retirement's bound` only for an index build or a publish longer than
 ## 2026-12-19 — a list of keys keeps its key: the archive residuals and `dev reindex` (key-lists-keep-their-key)
 
 **What changed.** No stage, batch, pool or order; three statements return
-the rows they returned. `worker._RESIDUAL_SQL` (the documents inside a LOCAL
+the rows they returned. `worker_embed._RESIDUAL_SQL` (the documents inside a LOCAL
 archive's range that its reads could not cover, asked 500 uids a statement by
 the embed selection of a collection that has such residuals) and `louise dev
 reindex`'s count and update (900 uids each) take the scope's columns out of

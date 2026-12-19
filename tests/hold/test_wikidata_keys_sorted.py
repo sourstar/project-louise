@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
 from app.hold import carry as carry_mod
 from app.hold import collection as col
 from app.hold import line_carry

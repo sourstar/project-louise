@@ -122,19 +122,20 @@ def record_live(urls: list[str], collection_name: str, out_dir: Path) -> dict:
     is never exercised by tests (the F2 constraint, kept structural: tests
     read the recorded file, and this function is the only thing that talks to
     a network)."""
-    from app import collections as collections_mod, config, db, embeddings
+    from app.engines import collections as collections_mod, embeddings
+    from app.store import config, db
 
     collection = collections_mod.by_name(collection_name)
     if collection is None:
         raise SystemExit(f"no such collection: {collection_name!r}")
-    from app import licensing        # invariant 9: stored text is embedded (audit)
+    from app.engines import licensing        # invariant 9: stored text is embedded (audit)
     licensing.require_ack_or_exit(collection, use="its stored text is embedded")
     con = db.connect(collection)
     rows = con.execute(
         "SELECT uid FROM documents WHERE embed_done=1 LIMIT 64").fetchall()
     if not rows:
         raise SystemExit("no embedded documents to sample chunk text from")
-    from app import vector_parts
+    from app.store import vector_parts
     texts: list = []
     for part in vector_parts.views(collection):      # a split collection's parts in turn
         table = embeddings._committed_table(embeddings._conn(part))

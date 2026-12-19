@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from app import db
+from app.store import db
 from app.acquire import engine, specs
 from app.acquire import neuris_listing as nl
 from app.acquire import neuris_snapshot as nsnap

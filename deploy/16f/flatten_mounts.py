@@ -35,7 +35,7 @@ SERVICES = ("web", "worker")
 
 #: THE BUILD AREA (operator, 2026-11-07, docs/notes/storage-tiering.md §8:
 #: "B, ssd3 as the build area"): a dataset on ssd3 mounted at /build in web
-#: and worker, LOUISE_BUILD_DIR=/build (app/vector_place.py). Read and
+#: and worker, LOUISE_BUILD_DIR=/build (app/store/vector_place.py). Read and
 #: written by both, as /data is: a table built there is searched from there
 #: until it moves. The dataset's NAME IS MÜNCHEN'S TO REPORT: until it is
 #: written here (or given as LOUISE_BUILD_HOST to the deploy), `build_area`
@@ -48,7 +48,7 @@ BUILD_TARGET = "/build"
 #: THE LANCE ROOT (operator, 2026-11-22: "Ssd4 is for lancedb only"; 2026-11-23:
 #: "A", then "B", storage-tiering.md §12): the searched vector tables, in this
 #: folder of the ssd4 dataset, bound at /data/lance in web and worker with
-#: LOUISE_LANCE_ROOT=/data/lance (app/vector_place.py), while /data itself is
+#: LOUISE_LANCE_ROOT=/data/lance (app/store/vector_place.py), while /data itself is
 #: ssd3/louise-data since 2026-11-23 04:57Z (München). The deploy owns the bind:
 #: lost, /data/lance would still be a directory — the empty mount point on
 #: ssd3 — every collection refused and a new one's table made on ssd3.
@@ -74,7 +74,7 @@ def lance_root(host: str | None = None, *, isdir=None) -> tuple[tuple, dict]:
 #: caching (a decompressed corpus archive to be parsed)"; storage-tiering.md §10).
 #: Each a dataset whose subfolders are mounted in web and worker:
 #: - FAST (ssd5): `cache/` over `/data/cache`, the path LOUISE_CACHE_DIR already
-#:   names — the kinds read at random or memory-mapped (app/derived.py);
+#:   names — the kinds read at random or memory-mapped (app/store/derived.py);
 #: - FILES (ssd3): `cache/` at `/data/files-cache`, LOUISE_FILES_CACHE_DIR — the
 #:   FILES kinds, decompressed archives a parse streams through — and
 #:   `pubmed-pack/` over `/data/pubmed-pack`, PUBMED_PACK_DIR's path.
@@ -89,7 +89,7 @@ def lance_root(host: str | None = None, *, isdir=None) -> tuple[tuple, dict]:
 #: it: without it the packs would be built on ssd5. The FILES area needs no
 #: copy: its packs are kept only upon need and built again by their readers
 #: (operator 2026-11-14: "don't permanently use the solid state caching for
-#: them, only upon need"; app/derived.py `evict_idle`).
+#: them, only upon need"; app/store/derived.py `evict_idle`).
 #: The datasets' NAMES ARE MÜNCHEN'S TO REPORT (LOUISE_FAST_HOST and
 #: LOUISE_FILES_HOST at the deploy override them). Reported 2026-11-14; neither
 #: is mounted before its dataset holds READY.
@@ -103,7 +103,7 @@ FILES_ENV = {"LOUISE_FILES_CACHE_DIR": "/data/files-cache"}
 #: written by the operator's session in a dataset AFTER its copy is compared:
 #: a half copy is never mounted over the whole
 READY = "READY"
-#: app/derived.py `FILES`, the kinds of the files cache (tests/test_deploy_
+#: app/store/derived.py `FILES`, the kinds of the files cache (tests/test_deploy_
 #: flatten_mounts.py holds the two equal): this runs on the host, without the app
 FILES_KINDS = frozenset({"pubmed-pack", "legi-pack", "wikipedia-page-props", "wikidata-pack",
                          "neuris-snapshot", "origin-copy"})
@@ -211,7 +211,7 @@ def cache_areas(fast_host: str | None = None, files_host: str | None = None, *, 
     said = []
     old = f"{data}/cache" if data else None
     # the FILES area needs no copy: its packs are kept only upon need and
-    # built again by their readers (operator 2026-11-14; app/derived.py
+    # built again by their readers (operator 2026-11-14; app/store/derived.py
     # `evict_idle`) — it may start empty
     if fast:
         host = fast_host or FAST_HOST
@@ -281,7 +281,7 @@ def apply(cfg: dict, shared=SHARED, env=ENV) -> list[str]:
 def main(argv: list[str]) -> int:
     from truenas_api_client import Client
     with Client() as c:
-        cfg = c.call("app.config", APP)
+        cfg = c.call("app.store.config", APP)
         try:
             said = apply(cfg)
         except ValueError as e:

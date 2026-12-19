@@ -122,7 +122,7 @@ def test_the_pass_syncs_the_named_source_alone_one_source_a_child(tmp_path, monk
     """tools/sync_refs.py: `--ack eurovoc` acknowledges and syncs eurovoc
     alone; each source is a task of the pass's pool (parallel.each_part)."""
     import sys
-    from app import parallel
+    from app.engines import parallel
     from tools import sync_refs
     base = tmp_path / "refs" / eurovoc.DIR
     base.mkdir(parents=True)

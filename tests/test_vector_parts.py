@@ -1,4 +1,4 @@
-"""One vector table per value of a search key (app/vector_parts.py;
+"""One vector table per value of a search key (app/store/vector_parts.py;
 operator, 2026-11-01: "Different tables, make it a standard practice when
 separated searches might be done"; docs/notes/vector-tables-split.md).
 
@@ -16,7 +16,8 @@ import pytest
 
 pytest.importorskip("lancedb")
 
-from app import collections as collections_mod, embeddings, vector_index, vector_parts  # noqa: E402
+from app.engines import collections as collections_mod, embeddings
+from app.store import vector_index, vector_parts  # noqa: E402
 from app.pack import slicing  # noqa: E402
 from app.plugins.wikipedia.source import native_id_of  # noqa: E402
 
@@ -287,7 +288,7 @@ def test_two_writers_creating_the_layout_agree(tmp_path, isolated_config, declar
 def test_a_plugin_whose_slice_needs_the_manifest_routes_by_one_read(tmp_path, isolated_config, monkeypatch):
     """Wikidata's family needs the manifest row (the dump locator); gutenberg's
     `lang` slice reads the manifest row the same way, without parsing."""
-    from app import db
+    from app.store import db
     monkeypatch.setitem(slicing.TABLE_KEYS, "gutenberg", "lang")
     c = collections_mod.Collection(
         name="g", plugin="gutenberg", profile=None, embed_mode_default=None,
@@ -311,7 +312,7 @@ def test_a_plugin_whose_slice_needs_the_manifest_routes_by_one_read(tmp_path, is
 # ---- the index, the checks, the bundles, per part ----------------------------------
 
 def test_index_maintenance_runs_part_by_part(split, monkeypatch):
-    from app import config
+    from app.store import config
     _fill(split)
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 4)
     out = vector_index.ensure(split)
@@ -322,7 +323,7 @@ def test_index_maintenance_runs_part_by_part(split, monkeypatch):
 
 
 def test_parts_of_two_widths_refuse_the_collection(split):
-    from app import spaces
+    from app.engines import spaces
     _fill(split)
     assert spaces.known_lance_dims(split.lance_dir) == {DIM}
     assert spaces.known_lance_rows(split.lance_dir) == len(DOCS) * 3
@@ -356,7 +357,7 @@ def test_an_imported_bundle_lands_in_its_documents_part(split):
 
 
 def test_the_worker_sees_a_split_store_as_holding_vectors(split):
-    from app import worker
-    assert not worker.holds_vectors(split)
+    from app.node import worker_publish
+    assert not worker_publish.holds_vectors(split)
     _fill(split)
-    assert worker.holds_vectors(split)
+    assert worker_publish.holds_vectors(split)

@@ -2,7 +2,7 @@
 
 *2026-11-17. Operator: "Choice B", then "Do the wikidata step as well" (docs/notes/collection-updates.md
 §6). Branch `wikidata-entity-origin`, stacked on `wikipedia-page-origin`; the mechanism is
-[wikipedia's](wikipedia-page-origin.md) (app/keyed_origin.py). NOTHING HERE RUNS WITHOUT THE OPERATOR'S
+[wikipedia's](wikipedia-page-origin.md) (app/engines/keyed_origin.py). NOTHING HERE RUNS WITHOUT THE OPERATOR'S
 WORD. Every deletion is named with its size and is the operator's yes, given in München's session.*
 
 ## 2026-11-18: verifying against the origin, by the dump's blocks (operator: "A")
@@ -13,7 +13,7 @@ WORD. Every deletion is named with its size and is the operator's yes, given in 
 kept copy and said INCONCLUSIVE "kept copy" (München, 2026-11-18: 9,795 records reproduced, 0 differing). It
 could never PASS.
 
-**Now** (app/bz2_blocks.py, app/acquire/block_origin.py; `_member_origin` picks it for a Codex whose plugin's
+**Now** (app/engines/bz2_blocks.py, app/acquire/block_origin.py; `_member_origin` picks it for a Codex whose plugin's
 spec is a dated single-file HTTPS dump, whose `origin.spec` names its run, whose run's data file is a `.bz2`,
 and whose plugin frames it one unit a line, `origin_lines`):
 

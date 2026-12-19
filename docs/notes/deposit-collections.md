@@ -219,7 +219,7 @@ from it, on this node, before the call returns success**:
    §2.3's "a superseded version is kept" and 02 §2.2's
    `delta.tombstoned` never arise. Promise 7 is about what is
    *published*; a never-share collection publishes nothing.
-6. SQLite: the build has `SECURE_DELETE` on (`app/db.py`), so freed
+6. SQLite: the build has `SECURE_DELETE` on (`app/store/db.py`), so freed
    pages are zeroed; the deposit manifests must never turn it off the
    way the catalog drop does.
 

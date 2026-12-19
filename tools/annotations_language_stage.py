@@ -15,7 +15,7 @@ ONE PASS OVER THE TARGET'S HELD SNAPSHOT, its parts on the parse pool
 (`parallel.each_part`: the multi-threading rule), each part's claims kept in
 `--work` as it ends, so a pass stopped or killed resumes at the first part
 not done (invariant 2; SIGTERM ends the current part and exits 130). A
-claim is the matcher's (`app/historical.py` `stage_claim`, method
+claim is the matcher's (`app/ask/historical.py` `stage_claim`, method
 historical-markers 1): the medieval markers over the WHOLE record, its
 first publication where stated, never a translation.
 
@@ -42,13 +42,13 @@ _STOP = {"asked": False}
 
 def historical_version() -> int:
     """The matcher's version: a part scanned by another is scanned again."""
-    from app import historical
+    from app.ask import historical
     return int(historical.MATCHER["version"])
 
 
 def scan_part(path: str, contributor: str) -> list[dict[str, Any]]:
     """The matcher's claims about one target part's records (a pool task)."""
-    from app import historical
+    from app.ask import historical
     from app.pack import records as pack_records
     out = []
     for r in pack_records.iter_records(Path(path)):
@@ -74,7 +74,7 @@ def _parts(root: Path, target: str) -> list[tuple[str, str]]:
 def claims_of_target(root: Path, target: str, work: Path, contributor: str, log=print) -> list[dict[str, Any]]:
     """Every part scanned, resumably: a part's claims kept in `work` once
     its scan ends, read back on the next run."""
-    from app import parallel
+    from app.engines import parallel
     work.mkdir(parents=True, exist_ok=True)
     parts = _parts(root, target)
     done = {p.stem for p in work.glob("*.json")}
@@ -101,7 +101,7 @@ def claims_of_target(root: Path, target: str, work: Path, contributor: str, log=
 def merge(existing: list[bytes], stage_claims: list[dict[str, Any]]) -> tuple[list[bytes], dict[str, Any]]:
     """(the merged claims file's lines, a summary): the existing lines as
     they were, less the matcher's earlier stage claims, then the new ones."""
-    from app import historical
+    from app.ask import historical
     from app.hold import codex as cx
     def ours(c: dict[str, Any]) -> bool:
         m = c.get("method") or {}
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: _STOP.__setitem__("asked", True))
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     root = a.root or collections_mod.louise_root() / "collections"
     work = a.work or a.out.with_name(a.out.name + ".parts")
     stage = claims_of_target(root, a.target, work, a.contributor)

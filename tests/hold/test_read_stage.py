@@ -572,7 +572,7 @@ def test_the_stage_reads_only_her_held_slices_and_a_slice_added_begins_a_pass(st
     """The grow dialog's slices (operator, 2026-11-30) bind the worker's stage
     as they bind a hand read: what she does not hold is not read, the pass is
     whole within them, and a slice added begins a pass that carries the rest."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     where = {"met:1": "view=on/photo=first", "met:2": "view=off/department=x/photo=first"}
     monkeypatch.setitem(PLUGIN_REGISTRY, "met-fake",
                         SimpleNamespace(read_slices=lambda rec: {0: where[rec["uid"]]}))
@@ -603,7 +603,7 @@ def test_the_stage_reads_only_her_held_slices_and_a_slice_added_begins_a_pass(st
 def test_slices_that_shrink_keep_the_readings_of_the_slice_dropped(stage, monkeypatch):
     """Slices limit what is READ, never what is kept (Architecture's B2): a
     deletion is the operator's, with its size."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     where = {"met:1": "view=on/photo=first", "met:2": "view=off/department=x/photo=first"}
     monkeypatch.setitem(PLUGIN_REGISTRY, "met-fake",
                         SimpleNamespace(read_slices=lambda rec: {0: where[rec["uid"]]}))
@@ -652,7 +652,7 @@ def test_a_new_step_sister_s_file_reads_every_figure(stage, monkeypatch, tmp_pat
     showing all the elements"): `slices = "all"`, never the `[]` that read
     nothing until a hand grew her."""
     import tomllib
-    from app import louise
+    from app.surfaces import louise
     from app.hold import held_file
     from app.hold import recreate
     monkeypatch.setattr(louise.col, "name_of", lambda root, cid: NAME)
@@ -706,9 +706,10 @@ def test_a_figure_described_is_the_describer_s_real_use_and_its_gate_is_not(isol
     """#228 (2026-12-15): the describer wrote no use row, so the eviction took
     it for a model loaded by hand and read its use off its CPU — a refused
     re-check found it "used more recently, +1 s from the horizon". A figure
-    the stage describes writes the row (app/model_use.py); the gate's readings
+    the stage describes writes the row (app/engines/model_use.py); the gate's readings
     (`model_use.not_work`) write none."""
-    from app import model_use, node_state
+    from app.engines import model_use
+    from app.store import node_state
     node_state.set_worker_state("running")              # the node's store, as on the node
     model_use.reset()
     stage["src"].put(1, [("met:1", _figs(2))])
@@ -774,5 +775,5 @@ def test_a_describer_gone_by_the_turn_s_check_is_not_woken_and_nothing_is_writte
 
 def test_the_worker_gives_the_reader_the_node_s_quiet():
     import inspect
-    from app import worker
-    assert "quiet=dispatch.question_quiet_s" in inspect.getsource(worker._sync_model_pass)
+    from app.node import worker_models
+    assert "quiet=dispatch.question_quiet_s" in inspect.getsource(worker_models._sync_model_pass)

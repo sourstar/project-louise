@@ -391,14 +391,14 @@ def skip_test(collection, con, *, root: Path | None = None, now: float | None = 
         # statements, the coverage map) are read at most once a REBUILD_S
         return None if hit[2] is None else hit[2].skips_row
     try:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         from app.hold import collection as col
         from app.share import contribute, coverage as cov, seeder
         root = Path(root) if root is not None else collections_mod.louise_root() / "collections"
         if snapshot is None:
             snapshot = seeder.current_snapshot(col.shard_dir_of(root, collection.name))
         if own_key is None:
-            from app import identity
+            from app.store import identity
             own_key = identity.own()
         if live is None:
             from contextlib import closing

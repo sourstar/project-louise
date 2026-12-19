@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from app import node_create
+from app.node import node_create
 from app.hold import codex as cx
 from app.hold import collection as col
 
@@ -58,7 +58,7 @@ DUMMY_ENGINE = {"name": "localai/llama-cpp", "build": "0" * 12, "image": "sha256
 def _with_engine() -> dict:
     recipe = copy.deepcopy(node_create._recipe(str(RECIPE)))
     recipe["space"]["encoder"]["engine"] = dict(DUMMY_ENGINE)
-    # as `new` does for its dry Codex (app/louise.py): the tolerance is
+    # as `new` does for its dry Codex (app/surfaces/louise.py): the tolerance is
     # outside space_id (02 §2.4) and measured by `new`, never typed
     recipe["space"].setdefault("tolerance", "0.99")
     return recipe
@@ -83,7 +83,7 @@ def test_the_recipe_loads_through_the_real_loader_into_a_version_11_codex():
     assert sp.calibration.set == "sha256:7d06a2f6a4a773da01a517cb30571cac421753df3e30b20fca4716e5441fbf0f"
     assert dry.plugin == "eurlex" and dry.license.cls == "yellow" and \
         dry.license.terms_sha256 == "sha256:080b40b605f79a9468dc9ddb532868ee067928ffea036990e410199c7cf613db"
-    from app import chunking_legal
+    from app.format import chunking_legal
     assert [layer.to_dict() for layer in dry.layers] == [chunking_legal.SHARED_LAYER]
     assert dry.slicing["keys"] == ["lang", "type", "year"]
     assert dry.profile["validity"]["work"] == "extra.validity_work"

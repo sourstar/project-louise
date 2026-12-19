@@ -94,7 +94,7 @@ def test_plain_create_refuses_the_default_naming_the_workflow_that_measures_it()
 
 
 def test_the_command_refuses_it_before_anything_is_asked_or_written(tmp_path, monkeypatch):
-    from app import node_create
+    from app.node import node_create
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", "sha256:" + "9a" * 32)
     monkeypatch.setattr(node_create, "_embed_for_recipe", lambda *a, **k: pytest.fail("nothing is embedded"))
     with pytest.raises(CodexError, match="default encoder, Nemotron"):
@@ -165,7 +165,7 @@ def test_an_own_nemotron_space_whose_records_carry_figures_gets_the_figures_side
 
 
 def test_new_gives_an_own_space_the_figures_side_without_calling_it_defaulted():
-    from app import louise
+    from app.surfaces import louise
     from app.hold import default_space
     said = []
     own = {"record_line": 3, "space": default_space.space()}

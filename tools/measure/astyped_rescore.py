@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sys
 
-from app import retrieval
+from app.ask import retrieval
 
 
 def main(path: str) -> None:

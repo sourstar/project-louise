@@ -21,8 +21,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import db, embeddings, louise, run_check
-from app import node_create
+from app.store import db
+from app.engines import embeddings, run_check
+from app.surfaces import louise
+from app.node import node_create
 from app.hold import held_file
 from app.hold import calibrate as calib, carry as carry_mod, codex as cx, collection as col, \
     forget as forget_mod, land, records as rec, recreate, snapshot as sn, workflow as wf
@@ -185,7 +187,7 @@ def test_a_re_creation_carries_the_vectors_and_stops_before_the_swap_deleting_no
 
 
 def test_after_the_operators_forget_the_swap_takes_the_name_and_the_file(held, steps, tmp_path, capsys):
-    from app import node_state
+    from app.store import node_state
     root, old, chunks = held
     recipe_path = _new_recipe(tmp_path)
     assert _new(root, recipe_path) == SWAP_WAITS
@@ -241,7 +243,8 @@ def test_a_re_creation_of_a_hidden_collection_is_hidden_from_its_make_to_after_t
     after the swap."""
     import tomllib
 
-    from app import auth, collections as collections_mod, users
+    from app.ask import auth, users
+    from app.engines import collections as collections_mod
     root, old, _chunks = held
     bea = auth.Viewer("bea", "user")
     users.add("bea")
@@ -550,7 +553,7 @@ def test_the_forget_plan_names_the_shared_folders_and_frees_only_what_is_not_lin
 def _the_nodes_own(root, monkeypatch) -> None:
     """`root` made the node's own (`<LOUISE_ROOT>/collections`): the build
     area places only there; its collection files then live in CONFIG_DIR."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     monkeypatch.setenv("LOUISE_ROOT", str(root.parent))
     dst = collections_mod.config_toml_path("old")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -563,7 +566,7 @@ def test_with_a_build_area_the_copy_is_built_there_and_the_swap_moves_it_to_the_
     byte for byte there; at the swap, after the operator's forget, it moves
     to the data pool under the name — the same bytes, the build area
     emptied."""
-    from app import config, node_state, vector_place
+    from app.store import config, node_state, vector_place
     root, _old, chunks = held
     _the_nodes_own(root, monkeypatch)
     build = tmp_path / "ssd3"
@@ -595,7 +598,7 @@ def test_with_a_build_area_the_copy_is_built_there_and_the_swap_moves_it_to_the_
 
 
 def test_a_swap_whose_move_is_refused_is_not_done_and_resumes(held, steps, tmp_path, monkeypatch, capsys):
-    from app import config, vector_place
+    from app.store import config, vector_place
     root, _old, chunks = held
     _the_nodes_own(root, monkeypatch)
     build = tmp_path / "ssd3"
@@ -612,7 +615,7 @@ def test_a_swap_whose_move_is_refused_is_not_done_and_resumes(held, steps, tmp_p
     assert link.is_symlink() and recreate.counts(root, "old")["vectors"] == chunks, \
         "renamed, searched from the build area meanwhile"
     assert not (json.loads(wf.progress_path("old").read_text())["steps"].get("swap") or {}).get("result", {}).get("done")
-    from app import node_state
+    from app.store import node_state
     assert "old" in node_state.paused_collections(), "the swap is not done: its pause stands"
     monkeypatch.setattr(vector_place, "_free", real)
     assert _new(root, recipe_path) == 0
@@ -622,7 +625,7 @@ def test_a_swap_whose_move_is_refused_is_not_done_and_resumes(held, steps, tmp_p
 
 
 def test_the_swap_ends_case_fs_pause_only_never_an_operators(held, steps, tmp_path, capsys):
-    from app import node_state
+    from app.store import node_state
     root, _old, _chunks = held
     recipe_path = _new_recipe(tmp_path)
     assert _new(root, recipe_path) == SWAP_WAITS
@@ -640,7 +643,7 @@ def test_only_the_swap_waits_with_its_own_exit_and_a_refused_run_is_never_mistak
     engine was not the live run's) was read by a script as "the swap waits",
     and the predecessor was forgotten with nothing to take its place. The swap
     has its own exit code; a refusal never returns it."""
-    from app import louise
+    from app.surfaces import louise
     root, _old, _chunks = held
     assert louise.EXIT_SWAP_WAITS == SWAP_WAITS != 2
     assert _new(root, _new_recipe(tmp_path), "--encoder", "http://elsewhere:9") == 2, \
@@ -654,7 +657,7 @@ def _drop_vectors(root, name: str, *, marked: bool = False) -> None:
     forget), every embed mark reset — or, `marked`, one left set."""
     import shutil
 
-    from app import vector_place
+    from app.store import vector_place
     shutil.rmtree(vector_place.physical(vector_place.table_dir(root, name)), ignore_errors=True)
     con = sqlite3.connect(root / name / "state" / "manifest.sqlite")
     try:
@@ -874,7 +877,7 @@ def test_the_swap_pauses_a_fetching_predecessor_and_waits_for_its_fetch(held, st
     """München, 2026-12-17: louvre.next's gate passed and step 9 was refused,
     louvre's own fetch still running (forget's guard). The swap pauses the
     predecessor itself, waits for its fetch, and plans its forget."""
-    from app import node_state
+    from app.store import node_state
     from app.acquire import claim as claim_mod
     root, old, _ = held
     seen = iter(["a process holding its acquire.lock", "a process holding its acquire.lock"])
@@ -896,82 +899,6 @@ def test_a_fetch_that_outlives_the_wait_defers_the_swap(held, steps, tmp_path, m
     assert (root / "old.toml").is_file(), "nothing deleted"
     monkeypatch.setattr(claim_mod, "held_elsewhere", lambda m: None)
     assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS, "resumed at the swap"
-
-
-# ---- a predecessor that READS a sister's text index (app/text_index.py) -------------------
-
-@pytest.fixture
-def reader(held):
-    """`old` reads `w`'s text index, as gutenberg-nemo read gutenberg's: the
-    language groups under `w/index`, `old`'s own `index/` a catalogue, its
-    documents marked indexed."""
-    from app import text_index
-    root, _old, _chunks = held
-    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
-    con.execute("UPDATE documents SET rdf_done=1, fts_done=1, chunks=3")
-    con.commit()
-    (root / "w" / "state").mkdir(parents=True)
-    hers = sqlite3.connect(root / "w" / "state" / "manifest.sqlite")
-    con.backup(hers)                                 # `w` marks the same documents: it wrote the index
-    hers.close()
-    con.close()
-    for lang in ("en", "fr"):
-        g = root / "w" / "index" / lang
-        g.mkdir(parents=True)
-        (g / "meta.json").write_text("{}", encoding="utf-8")
-        (g / "seg.store").write_bytes(b"the words")
-    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
-    (root / "old" / "index" / "_catalog" / "c.store").write_bytes(b"cat")
-    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
-    text_index.invalidate()
-    return root
-
-
-def test_a_reader_s_copy_that_holds_the_groups_itself_is_proven_as_each_reads_it(reader, steps, tmp_path, monkeypatch):
-    """Identities unknown or different, the successor holds a copy of the
-    groups (ecbcd9c4): its own folder then holds what its predecessor's
-    never did. The proof compared the two folders and refused this copy
-    ("index/ (1 files … against 5 files)"); it is of the index AS EACH ONE
-    READS IT."""
-    from app import text_index
-    root = reader
-    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("one", "another"))
-    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
-    assert text_index.placement(root, "old.next") is None
-    assert {g.name for g in text_index.group_dirs(root / "old.next" / "index")} == {"en", "fr"}
-    assert text_index.index_digest(root, "old.next") == text_index.index_digest(root, "old")
-    kept = json.loads(wf.progress_path("old").read_text())["steps"]["carry"]["result"]
-    assert kept["index"] == text_index.index_digest(root, "old.next")
-
-
-def test_a_reader_s_copy_that_joins_the_same_index_is_proven_by_its_own_folder(reader, steps, tmp_path, monkeypatch):
-    from app import text_index
-    root = reader
-    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("id1", "id1"))
-    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
-    assert text_index.placement(root, "old.next")["dir"] == "w/index"
-    assert not text_index.group_dirs(root / "old.next" / "index"), "the same files: nothing to hash twice"
-
-
-def test_a_copy_that_does_not_read_what_its_predecessor_read_is_refused_by_the_proof(
-        reader, steps, tmp_path, monkeypatch, capsys):
-    """gutenberg-nemo, 2026-12-17, as the carry was then: the two folders
-    are byte for byte the same — a catalogue and no group — and the copy
-    searches nothing. The proof refuses it, and nothing is recorded: the
-    swap cannot follow."""
-    root = reader
-    monkeypatch.setattr(carry_mod, "_reader_join", lambda r, a, b: (False, None))
-    # the carry's own end says it first (app/hold/change.py `held_to`,
-    # tests/hold/test_reads_elsewhere.py); the proof is the second net, alone here
-    from app.hold import change
-    monkeypatch.setattr(change, "held_to", lambda *a, **k: None)
-    capsys.readouterr()
-    assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
-    err = capsys.readouterr().err
-    assert "old.next is not old's copy" in err and "index/" in err
-    assert recreate.tree_digest(root / "old" / "index") == recreate.tree_digest(root / "old.next" / "index"), \
-        "the folders are the same: it is what they READ that differs"
-    assert "carry" not in json.loads(wf.progress_path("old").read_text())["steps"]
 
 
 class _Kill(Exception):
@@ -1018,6 +945,82 @@ def test_a_swap_whose_rename_was_cut_after_the_folder_moved_finishes_the_rename(
     assert recreate.counts(root, "old")["vectors"] == chunks
 
 
+# ---- a predecessor that READS a sister's text index (app/hold/text_index.py) -------------------
+
+@pytest.fixture
+def reader(held):
+    """`old` reads `w`'s text index, as gutenberg-nemo read gutenberg's: the
+    language groups under `w/index`, `old`'s own `index/` a catalogue, its
+    documents marked indexed."""
+    from app.hold import text_index
+    root, _old, _chunks = held
+    con = sqlite3.connect(root / "old" / "state" / "manifest.sqlite")
+    con.execute("UPDATE documents SET rdf_done=1, fts_done=1, chunks=3")
+    con.commit()
+    (root / "w" / "state").mkdir(parents=True)
+    hers = sqlite3.connect(root / "w" / "state" / "manifest.sqlite")
+    con.backup(hers)                                 # `w` marks the same documents: it wrote the index
+    hers.close()
+    con.close()
+    for lang in ("en", "fr"):
+        g = root / "w" / "index" / lang
+        g.mkdir(parents=True)
+        (g / "meta.json").write_text("{}", encoding="utf-8")
+        (g / "seg.store").write_bytes(b"the words")
+    (root / "old" / "index" / "_catalog").mkdir(parents=True, exist_ok=True)
+    (root / "old" / "index" / "_catalog" / "c.store").write_bytes(b"cat")
+    text_index.write_placement(root, "old", "w/index", "id1", writer="w")
+    text_index.invalidate()
+    return root
+
+
+def test_a_reader_s_copy_that_holds_the_groups_itself_is_proven_as_each_reads_it(reader, steps, tmp_path, monkeypatch):
+    """Identities unknown or different, the successor holds a copy of the
+    groups (ecbcd9c4): its own folder then holds what its predecessor's
+    never did. The proof compared the two folders and refused this copy
+    ("index/ (1 files … against 5 files)"); it is of the index AS EACH ONE
+    READS IT."""
+    from app.hold import text_index
+    root = reader
+    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("one", "another"))
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
+    assert text_index.placement(root, "old.next") is None
+    assert {g.name for g in text_index.group_dirs(root / "old.next" / "index")} == {"en", "fr"}
+    assert text_index.index_digest(root, "old.next") == text_index.index_digest(root, "old")
+    kept = json.loads(wf.progress_path("old").read_text())["steps"]["carry"]["result"]
+    assert kept["index"] == text_index.index_digest(root, "old.next")
+
+
+def test_a_reader_s_copy_that_joins_the_same_index_is_proven_by_its_own_folder(reader, steps, tmp_path, monkeypatch):
+    from app.hold import text_index
+    root = reader
+    monkeypatch.setattr(carry_mod, "_identities", lambda r, a, b: ("id1", "id1"))
+    assert _new(root, _new_recipe(tmp_path)) == SWAP_WAITS
+    assert text_index.placement(root, "old.next")["dir"] == "w/index"
+    assert not text_index.group_dirs(root / "old.next" / "index"), "the same files: nothing to hash twice"
+
+
+def test_a_copy_that_does_not_read_what_its_predecessor_read_is_refused_by_the_proof(
+        reader, steps, tmp_path, monkeypatch, capsys):
+    """gutenberg-nemo, 2026-12-17, as the carry was then: the two folders
+    are byte for byte the same — a catalogue and no group — and the copy
+    searches nothing. The proof refuses it, and nothing is recorded: the
+    swap cannot follow."""
+    root = reader
+    monkeypatch.setattr(carry_mod, "_reader_join", lambda r, a, b: (False, None))
+    # the carry's own end says it first (app/hold/change.py `held_to`,
+    # tests/hold/test_reads_elsewhere.py); the proof is the second net, alone here
+    from app.hold import change
+    monkeypatch.setattr(change, "held_to", lambda *a, **k: None)
+    capsys.readouterr()
+    assert _new(root, _new_recipe(tmp_path)) not in (0, SWAP_WAITS)
+    err = capsys.readouterr().err
+    assert "old.next is not old's copy" in err and "index/" in err
+    assert recreate.tree_digest(root / "old" / "index") == recreate.tree_digest(root / "old.next" / "index"), \
+        "the folders are the same: it is what they READ that differs"
+    assert "carry" not in json.loads(wf.progress_path("old").read_text())["steps"]
+
+
 def test_a_swap_that_leaves_the_predecessor_s_id_named_outside_ends_in_words_and_resumes(held, steps, tmp_path,
                                                                                          monkeypatch, capsys):
     """THE ONE STEP's post-condition for a successor (app/hold/step.py;
@@ -1026,7 +1029,7 @@ def test_a_swap_that_leaves_the_predecessor_s_id_named_outside_ends_in_words_and
     hide lists were not followed — here the follower doing nothing — said
     done, and the reader's list named an id nothing holds beside the new one.
     It ends in words, the step not done, and the rerun mends and ends it."""
-    from app import auth, users
+    from app.ask import auth, users
     root, old, _chunks = held
     users.add("bea")
     users.set_profile("bea", hide_collections=[old.collection_id])

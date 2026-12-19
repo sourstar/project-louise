@@ -28,7 +28,7 @@ import json
 import time
 from pathlib import Path
 
-from .. import db
+from ..store import db
 from .spec import Endpoint, RemoteFile, Transport, TransportError
 
 KIND = "louise-torrent-collection"

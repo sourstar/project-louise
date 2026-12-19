@@ -2,7 +2,7 @@
 
 Every hostile input must raise BundleFormatError (or BundleSignatureError).
 It must NEVER raise UnicodeEncodeError, TypeError, MemoryError or anything
-else uncaught: app/worker.py logs exception text to stdout, to the events
+else uncaught: app/node/worker.py logs exception text to stdout, to the events
 table, and (for other stages) into documents.error which renders in the web
 UI, so an unhandled crash here is a remote log-injection and DoS surface.
 """

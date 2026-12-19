@@ -3,7 +3,8 @@ one point read per ref (München, 2026-12-09 07:57Z: wikidata's scan at 26k
 refs/min, its top stack the per-ref SELECT, the index cold on HDD)."""
 from __future__ import annotations
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 
 
 def _con(tmp_path):

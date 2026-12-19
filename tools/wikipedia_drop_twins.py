@@ -59,7 +59,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from app import catalog, collections as collections_mod, db, embeddings, fts
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod, embeddings
 from app.plugins.wikipedia.ids import DUMP_BASE
 
 #: twins removed per round of deletes: a tantivy commit per index per batch
@@ -76,7 +77,7 @@ _TWINS = ("SELECT d.rowid AS rowid, d.uid AS uid, d.native_id AS native_id, d.la
           "WHERE d.rowid > ? AND d.rowid <= ? AND CAST(d.native_id AS INTEGER) >= ?")
 _DELETE = ("DELETE FROM documents WHERE uid=? AND embed_done=0 "
            "AND EXISTS (SELECT 1 FROM documents WHERE uid=?)")
-#: the per-document tables, keyed on the uid (app/db.py); `events` is a log
+#: the per-document tables, keyed on the uid (app/store/db.py); `events` is a log
 #: and keeps what happened
 _BY_UID = ("embed_queue", "summaries", "doc_keys", "chunk_verification", "issues")
 
@@ -261,11 +262,11 @@ def main(argv: list[str] | None = None) -> int:
                          f"(have {[c.name for c in cols]})")
     if col.plugin != "wikipedia":
         raise SystemExit(f"{col.name} is a {col.plugin!r} collection, not wikipedia")
-    from app import licensing        # invariant 9: the collection's data is used
+    from app.engines import licensing        # invariant 9: the collection's data is used
     licensing.require_ack_or_exit(col, use="its manifest and indexes are rewritten")
     lock = None
     if args.apply:
-        from app import node_create
+        from app.node import node_create
         from app.hold import lock as lock_mod
         try:
             lock = lock_mod.take(lock_mod.state_dir(node_create._default_root(), col.name), col.name,

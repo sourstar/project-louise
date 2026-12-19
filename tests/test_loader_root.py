@@ -17,12 +17,12 @@ import re
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from app.hold import codex as cx
 from tests.conftest import codex_collection
 from tools import layout as lt
 
-APP = Path(collections_mod.__file__).parent
+APP = Path(collections_mod.__file__).parents[1]
 
 
 def _under(path, root: Path) -> bool:
@@ -73,14 +73,16 @@ def test_a_collection_is_loaded_at_the_root_given(tmp_path, monkeypatch):
 #: its own and is listed for its calls.
 READS_THE_AMBIENT_ROOT = {
     "share": {"share.gossip", "share.leading", "share.seeder", "share.transport"},
-    "ask": {"ask.facets", "ask.figures", "ask.history", "ask.results", "ask.traverse", "fillers",
-            "query_service", "query_trace", "speech", "users", "voiceprints"},
-    "hold": {"archive", "collection_lock", "copy_state", "hold.collection", "hold.deposit", "hold.records",
-             "hold.sources", "hold.trust_file", "hold.workflow", "record_source", "shelf_mover"},
-    "engines": {"acquire.cellar_listing", "acquire.cutoff_hold", "collection_file", "collections",
-                "hold.cpu_reference", "hold.origin_run", "licensing", "model_evict", "model_pins", "oom_hold",
-                "own_unloads", "rage.card_record", "rage.settings", "resident", "run_check"},
-    "store": {"node_state", "vector_place"},
+    "ask": {"ask.facets", "ask.figures", "ask.history", "ask.results", "ask.traverse", "ask.fillers",
+            "ask.query_service", "ask.query_trace", "ask.speech", "ask.users", "ask.voiceprints"},
+    "hold": {"hold.archive", "hold.collection_lock", "hold.copy_state", "hold.collection", "hold.deposit",
+             "hold.records", "hold.sources", "hold.trust_file", "hold.workflow", "hold.record_source",
+             "hold.shelf_mover"},
+    "engines": {"acquire.cellar_listing", "acquire.cutoff_hold", "engines.collection_file",
+                "engines.collections", "hold.cpu_reference", "hold.origin_run", "engines.licensing",
+                "engines.model_evict", "engines.model_pins", "engines.oom_hold", "engines.own_unloads",
+                "rage.card_record", "rage.settings", "engines.resident", "engines.run_check"},
+    "store": {"store.node_state", "store.vector_place"},
     "format": set(),
 }
 ABOVE = ("surfaces", "node")

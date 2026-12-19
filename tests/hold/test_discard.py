@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from app import db
+from app.store import db
 from app.hold import collection as col, discard as discard_mod, records as rec, snapshot as sn
 from app.hold.codex import CodexError
 from app.pack import build as pack_build
@@ -18,7 +18,7 @@ from tests.hold.test_build_and_snapshot import _build, _collection
 
 def _manifest(root, corpus_dir):
     coll = rec._local_collection(root, "gutenberg", col.read(root, "gutenberg"), corpus_dir=corpus_dir)
-    from app import discovery
+    from app.engines import discovery
     con = db.connect(coll)
     if not con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]:
         discovery.sync_collection(con, coll)

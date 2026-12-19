@@ -6,7 +6,8 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import collections as collections_mod, retrieval
+from app.engines import collections as collections_mod
+from app.ask import retrieval
 
 BGE = collections_mod.RerankRecipe(url="http://ai/v1/rerank", api="jina", model="bge")
 MEDCPT = collections_mod.RerankRecipe(url="http://ai/v1/rerank", api="jina", model="medcpt")
@@ -38,7 +39,7 @@ def test_a_search_nobody_waits_for_stops_between_two_lists_of_one_reranker(monke
     # München, 2026-11-25: a search replaced by a second one went on for 9 s inside the rerank
     # of its lists, and the second queued behind it on the same reranker (`parallel:1`)
     import pytest
-    from app import cancel
+    from app.ask import cancel
     cols = [SimpleNamespace(name=n, reranker=BGE) for n in ("gutenberg", "wikidata", "wikipedia", "eurlex")]
     monkeypatch.setattr(collections_mod, "reranker_for", lambda c: c.reranker)
     token, called = cancel.Token(), []
@@ -54,7 +55,7 @@ def test_a_search_nobody_waits_for_stops_between_two_lists_of_one_reranker(monke
 
 
 def test_with_its_caller_there_every_list_is_reranked(monkeypatch):
-    from app import cancel
+    from app.ask import cancel
     cols = [SimpleNamespace(name=n, reranker=BGE) for n in ("gutenberg", "wikidata", "wikipedia")]
     monkeypatch.setattr(collections_mod, "reranker_for", lambda c: c.reranker)
     token = cancel.Token()

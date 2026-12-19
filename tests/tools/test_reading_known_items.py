@@ -32,7 +32,9 @@ def test_a_passage_is_a_sections_text_cut_at_a_sentence_end():
 
 def test_the_set_records_its_writer_and_counts_its_strata(monkeypatch, tmp_path):
     import json
-    from app import config, llm, reading
+    from app.store import config
+    from app.engines import llm
+    from app.ask import reading
     recs = [{"uid": f"gutenberg:{i}", "lang": "it", "title": "Rime",
              "sections": [["I", " ".join(f"Una frase lunga {i} che continua sul mercante." for i in range(60))]]} for i in range(5)]
     monkeypatch.setattr(k, "records_of", lambda name, rng: iter(recs))
@@ -57,7 +59,8 @@ def test_the_set_records_its_writer_and_counts_its_strata(monkeypatch, tmp_path)
 
 def test_several_passages_per_record_fill_a_stratum_of_few_books(monkeypatch, tmp_path):
     import json
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     recs = [{"uid": "gutenberg:1", "lang": "it", "title": "Commedia",
              "sections": [["I", " ".join(f"Una frase lunga {i} che continua sul mercante." for i in range(60))]]}]
     monkeypatch.setattr(k, "records_of", lambda name, rng: iter(recs))
@@ -73,7 +76,8 @@ def test_several_passages_per_record_fill_a_stratum_of_few_books(monkeypatch, tm
 
 def test_translations_are_left_out_and_counted(monkeypatch, tmp_path):
     import json
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     recs = [{"uid": f"gutenberg:{i}", "lang": "it", "title": "T",
              "sections": [["I", " ".join(f"Una frase lunga {i} che continua sul mercante." for i in range(60))]]} for i in range(2)]
     monkeypatch.setattr(k, "records_of", lambda name, rng: iter(recs))
@@ -89,7 +93,8 @@ def test_translations_are_left_out_and_counted(monkeypatch, tmp_path):
 
 def test_a_multi_volume_work_and_one_author_cannot_fill_a_stratum(monkeypatch, tmp_path):
     import json
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     vol = lambda i: {"uid": f"gutenberg:{i}", "lang": "it", "title": f"Istoria civile del regno di Napoli, Vol. {i}",
                      "extra": {"creators_detail": [{"role": "aut", "name": "Giannone, Pietro"}]},
                      "sections": [["I", " ".join(f"Una frase lunga {i} che continua sul regno." for i in range(60))]] * 4}
@@ -126,7 +131,8 @@ def test_editorial_notes_and_other_languages_are_never_passages():
 
 def test_several_passages_of_one_record_are_distinct(monkeypatch, tmp_path):
     import json
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     rec = {"uid": "gutenberg:1", "lang": "it", "title": "T",
            "sections": [["I", "x"], ["II", "y"], ["III", ("Il re entrò nella sala e tutti tacquero, che non era più "
                                                        "tempo di ridere per una sola parola. ") * 12]]}

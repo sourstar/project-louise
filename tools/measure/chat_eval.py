@@ -45,7 +45,7 @@ same works, so `score --works` knows them.
 WHAT IS SCORED, DETERMINISTICALLY (no LLM judge, as the legal pilot):
 - tool use: calls per answer, calls that failed (unknown tool, refused
   arguments), loops that hit the round bound;
-- the answer's language: `app.query_language.guess` (the node's own
+- the answer's language: `app.ask.query_language.guess` (the node's own
   deterministic guess) sentence by sentence, titles and quoted spans out,
   the majority by words (`language_mix`), set against the query's label.
   "No guess" is counted apart, never as right; an answer more than a
@@ -439,14 +439,15 @@ def settle(collections: list[str] | None) -> dict[str, bool]:
     """THE VECTOR LEG, SETTLED IN THIS PROCESS before a run (2026-11-06: 314
     of the contest's 320 recorded searches were text only). The worker
     re-checks a run's kept statement only while the node's mode embeds
-    (app/worker.py, the search settle: paused or seed-only, the encoder is
+    (app/node/worker.py, the search settle: paused or seed-only, the encoder is
     not loaded for it), and every deploy restarts it; a search answered
     meanwhile says "Searched on its text only". The very check the worker
     makes, `run_check.embed_allowed` (sixteen texts re-embedded, a whole set
     for a run new to this peer), made here: the searches of this process are
     then answered with every leg. {collection: settled}."""
-    from app import collections as collections_mod
-    from app import db, run_check
+    from app.engines import collections as collections_mod
+    from app.store import db
+    from app.engines import run_check
     wanted = set(collections) if collections else None
     out: dict[str, bool] = {}
     for c in collections_mod.load_all():
@@ -616,7 +617,7 @@ def parse_sampling(text: str) -> dict[str, float | int]:
     """`temperature=0.1,top_p=0.8` as the values an arm sends; a name the
     chat client does not send, a value that is not a number, or a penalty
     of 0 (UNSETTABLE_ZERO) is refused with the reason."""
-    from app.llm import SAMPLING_KEYS
+    from app.engines.llm import SAMPLING_KEYS
     out: dict[str, float | int] = {}
     for part in (p.strip() for p in text.split(",")):
         if not part:
@@ -641,7 +642,7 @@ def arm_model(sampling: dict[str, float | int] | None):
     round; None (the model file's own sampling) without one."""
     if not sampling:
         return None
-    from app import llm
+    from app.engines import llm
     return lambda messages, tools: llm.chat_tools(messages, tools, sampling=sampling)
 
 
@@ -785,7 +786,7 @@ def language_mix(text: str) -> dict[str, Any]:
 
     {"lang": the majority or None, "words": {lang: words}, "other": share
     of the guessed words in other languages, "mixed": other > MIXED_SHARE}"""
-    from app import query_language
+    from app.ask import query_language
     held = query_language.guessable()
     plain = _EMPHASIS.sub(" ", _QUOTE_SPAN.sub(" ", _LOOP_CITE.sub(" ", text or "")))
     words: dict[str, int] = {}
@@ -896,7 +897,8 @@ def run(out: Path, name: str, *, model: str, queries: list[dict[str, str]],
     if ask is None:
         import os
 
-        from app import config, model_load, model_pins
+        from app.store import config
+        from app.engines import model_load, model_pins
         from app.ask import chat
         config.CHAT_MODEL = model          # this process asks the candidate only
         arm = arm_model(sampling)
@@ -969,7 +971,7 @@ def run(out: Path, name: str, *, model: str, queries: list[dict[str, str]],
     return 0
 
 
-#: the search's own timings (app/retrieval.py `timings`, milliseconds) an
+#: the search's own timings (app/ask/retrieval.py `timings`, milliseconds) an
 #: answer's time is split by; "total" is the search's whole
 SEARCH_PARTS = ("languages", "catalog", "fts", "dense", "rerank", "total")
 
@@ -1228,7 +1230,8 @@ def prompt_sizes(model: str, queries: list[dict[str, str]], *, collections: list
     the Qwens serve 16,384; does Ask's request fit?). The body Ask sends,
     tools declared, with `max_tokens` 1: `usage.prompt_tokens` is read, or
     the count a refusal over the context names. Nothing is generated."""
-    from app import config, llm
+    from app.store import config
+    from app.engines import llm
     from app.ask import chat
     from tools.measure import sampling_probe as sp
     post = post or sp.http_post
@@ -1484,7 +1487,7 @@ def main(argv: list[str] | None = None) -> int:
         print(sizes_report(rows, window=a.window) + f"\n{where}")
         return 0
     if a.cmd == "wire":
-        from app import config
+        from app.store import config
         from tools.measure import wire_check
         cols = [c for c in a.collections.split(",") if c] or None
         wanted = [k for k in a.keys.split(",") if k]

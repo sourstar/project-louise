@@ -192,10 +192,10 @@ def test_the_listing_says_on_STDOUT_that_something_was_skipped(written, capsys):
     stdout and exited 0 — indistinguishable, to any caller reading only
     stdout, from "this node holds no collections". The detail belongs on
     stderr; the FACT that something was skipped has to reach stdout, or
-    silence and success look alike (the same rule app/health.py follows
+    silence and success look alike (the same rule app/node/health.py follows
     for a stage whose count raises)."""
     import argparse
-    from app import louise
+    from app.surfaces import louise
     root, name, _, _ = written
     louise.cmd_list(argparse.Namespace(root=root))
     out = capsys.readouterr()

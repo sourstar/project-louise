@@ -2,7 +2,8 @@
 name exactly what was tampered with, and never execute anything."""
 import json
 
-from app import db, discovery, collections as collections_mod
+from app.store import db
+from app.engines import discovery, collections as collections_mod
 from app.pack import build as pack_build, manifest as manifest_mod, records, verify
 
 

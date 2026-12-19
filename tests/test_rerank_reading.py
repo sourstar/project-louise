@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import reading, retrieval
+from app.ask import reading, retrieval
 from app.refs.readings import REPLACE, Reading
 
 RECIPE = SimpleNamespace(api="tei", model=None, url="http://reranker/v1/rerank")

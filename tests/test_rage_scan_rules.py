@@ -59,7 +59,7 @@ def test_the_gate_records_every_stamp_through_the_racy_rule():
     """Every write of a ref's stamp in discovery goes through
     `scan.recorded`: a stamp written raw would be trusted while its second
     was not over (git's racy-git rule)."""
-    src = (ROOT / "app" / "discovery.py").read_text(encoding="utf-8")
+    src = (ROOT / "app" / "engines" / "discovery.py").read_text(encoding="utf-8")
     raw = [ln.strip() for ln in src.splitlines()
            if re.search(r"(?<!scan\.recorded\()\bref\.mtime\s*,\s*ref\.size", ln)
            and "!=" not in ln]

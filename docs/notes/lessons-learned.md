@@ -11,7 +11,7 @@ One entry per case that cost time, newest first. Each entry gives what happened,
 - **Lessons.**
   - Reproducibility compares an engine with itself. A broken kernel reproduces its errors exactly, so invariant 12's measurement says nothing about correctness: only the gate, which compares with the reference, does.
   - A candidate is gated BEFORE the live model moves to it, not after.
-- **Fix.** `hold embedder check <collection> --model N [--query-model N]` gates a candidate model name (app/louise.py `_as_candidate`, 07 `embedder check`). A run is its engine and not its name, so the statement already holds when the live YAML takes the candidate's settings. The gate and the repro check both run on the candidate before any YAML moves.
+- **Fix.** `hold embedder check <collection> --model N [--query-model N]` gates a candidate model name (app/surfaces/louise.py `_as_candidate`, 07 `embedder check`). A run is its engine and not its name, so the statement already holds when the live YAML takes the candidate's settings. The gate and the repro check both run on the candidate before any YAML moves.
 
 ### A copy that changed every file's mode and nothing else
 
@@ -38,7 +38,7 @@ One entry per case that cost time, newest first. Each entry gives what happened,
 - **Lessons.**
   - A rewrite of a stored value rewrites every occurrence; its test holds the compound case and a sibling name.
   - A file that is not where the manifest says is far more often the node's condition (a rename, a mount gone, a corpus moved) than the document's. As a silent error it removes documents en masse, and only a human brings them back.
-- **Fix (operator's choice: the self-healing error).** The error names its file (`<stage>: origin missing: <path>`) and is said once per path, loudly. The maintainer clears it by itself once the file is back, checked every 10 minutes (`app/origin_missing.py`).
+- **Fix (operator's choice: the self-healing error).** The error names its file (`<stage>: origin missing: <path>`) and is said once per path, loudly. The maintainer clears it by itself once the file is back, checked every 10 minutes (`app/node/origin_missing.py`).
 
 ### A thread lock guarding work that moved to processes
 

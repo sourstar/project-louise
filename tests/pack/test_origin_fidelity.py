@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from app import db, plugin_io
+from app.store import db
+from app.engines import plugin_io
 from app.pack import build as pack_build, manifest as manifest_mod, records, verify
 
 from test_build import _discovered      # tests/pack is on the path, not a package

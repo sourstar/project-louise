@@ -6,6 +6,7 @@ what it answered, and a run after a merge replaces in place."""
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 import textwrap
@@ -290,7 +291,7 @@ def test_what_named_a_moved_name_through_the_source_since_is_re_pointed_by_a_run
 
 def test_what_the_target_was_given_since_is_not_a_moved_name(tree):
     """After the move the target gains a function of its own, never the
-    source's (the card's `card`, written in app/collection_card.py). A run
+    source's (the card's `card`, written in app/node/collection_card.py). A run
     again re-points what the roots reach, as before, and leaves alone a text
     that says `web.<that name>`: it never meant the target's."""
     _run(tree)
@@ -325,10 +326,57 @@ def test_the_tables_two_spellings_of_a_function_are_re_pointed_and_nothing_else_
     assert again["rewritten"] == ["tests/test_listed.py"] and "target.py:card" in listed.read_text()
 
 
+def test_the_bare_spelling_of_the_stage_tables_follows_too(tree):
+    """`web:name`, the module under its package: how the tables of the stages
+    and of the manifest's queries name a runner or a statement
+    (tools/stages.py). Of a moved name it follows; `sub.web:card` is another
+    module's, and `pkg.web:card` is the dotted spelling, re-pointed once."""
+    top = "app"                 # the bare spelling is the module's name under THIS package: the toy is renamed to it
+    row = {**ROW, "source": f"{top}/web.py", "target": f"{top}/target.py"}
+    (tree / "pkg").rename(tree / top)
+    for f in (tree / "tests").glob("*.py"):
+        f.write_text(f.read_text().replace("pkg", top))
+    table = tree / top / "stages.toml"
+    table.write_text('runs = "web:card"\nclear = ["unit web:card handed", "follows web:page"]\n'
+                     f'other = "sub.web:card"\nhow = "{top}.web:card"\n')
+    got = lm.run(row, tree, also=(top, "tests"))
+    assert table.read_text() == ('runs = "target:card"\nclear = ["unit target:card handed", "follows web:page"]\n'
+                                 f'other = "sub.web:card"\nhow = "{top}.target:card"\n')
+    assert f"{top}/stages.toml" in got["rewritten"]
+
+
+def test_the_targets_import_stands_where_the_source_opens_not_after_a_late_one(tree):
+    """A source with an import made late in the file, and a moved name used at
+    its top level before it (the worker's `STAGES = {"rdf": stage_rdf, …}`,
+    two thousand lines above its last import): the target's import goes with
+    the imports the module opens with, or the module does not import."""
+    web = tree / "pkg" / "web.py"
+    web.write_text(web.read_text() + "\n\nTABLE = {\"card\": card}\n\nfrom . import config as late  # noqa: E402\n")
+    _run(tree)
+    text = web.read_text()
+    assert text.index("from . import target") < text.index("TABLE = {\"card\": target.card}") < text.index("as late")
+    assert "page('a')" not in _answers(tree) and _answers(tree)        # it imports, and answers
+
+
+def test_a_file_that_reaches_the_source_through_a_name_it_never_imported_is_left_and_said(tree):
+    """A test that takes the module from a fixture (`web, name = events`) and
+    calls a moved name through it: there is no import to put the target's
+    beside. The move goes on — a refusal would stop every merge of a `main`
+    that holds such a file — and the file is named for a hand."""
+    odd = tree / "tests" / "test_fixture.py"
+    odd.write_text("def events():\n    from pkg import web\n    return web, 'n'\n\n\n"
+                   "def test_it():\n    web, name = events()\n    assert web.card(name)\n")
+    before = odd.read_text()
+    got = _run(tree)
+    assert got["by_hand"] and got["by_hand"][0].startswith("tests/test_fixture.py: names web.<moved> through a name")
+    assert odd.read_text() == before, "left as it is"
+    assert "target.card" in (tree / "tests" / "test_toy.py").read_text(), "and the rest of the move is made"
+
+
 def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
     """The deploy checks the tree it stages, one `grep -q` a line, and a check
     left on the file a definition moved out of stops it (the card's move left
-    `_profile_held` looked for in app/web.py, 2026-12-19). The line that looks
+    `_profile_held` looked for in app/surfaces/web.py, 2026-12-19). The line that looks
     for a moved name in the source's file looks in the target's; a name that
     stays, a moved name only in the line's comment, another file of that name
     and a path alone are left as they were — and a run again finds it done."""
@@ -353,6 +401,146 @@ def test_a_script_s_check_of_the_source_s_file_follows_the_name(tree):
     # written since, by a merge: a run again re-points it
     sh.write_text(lines[0] + "\n")
     assert _run(tree)["rewritten"] == ["pkg/deploy.sh"] and "pkg/target.py" in sh.read_text()
+
+
+def test_a_script_s_check_follows_its_text_where_it_looks_for_no_name(tree):
+    """Most of the deploy's checks look for words, not for a name: a comment's,
+    a call made inside a function (five of the seven on the worker's file,
+    2026-12-19 — the deploy would have stopped at its first stage). A check
+    whose pattern is no longer in the source's file and is in the target's
+    looks in the target's — asked of grep itself, as the deploy will ask. One
+    still in the source stays, one in neither is left for the deploy's own
+    test to name, and a pattern the shell would expand is not asked."""
+    sh = tree / "pkg" / "deploy.sh"
+    lines = ['grep -q "# what the card says" "$ROOT/src.new/pkg/web.py"   # a comment that went with it',
+             "grep -q 'setdefault(name, said)' \"$ROOT/src.new/pkg/web.py\"",
+             'grep -q "os.getcwd() and" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "in neither of the two" "$ROOT/src.new/pkg/web.py"',
+             'test -s "$ROOT/src.new/pkg/db.py" && grep -qE "said = .helper\\(name\\)" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "said = .helper(name)$" "$ROOT/src.new/pkg/web.py"',
+             'grep -q "setdefault(name, said)" "$ROOT/src.new/pkg/web.py.bak"']
+    sh.write_text("\n".join(lines) + "\n")
+    got = _run(tree)
+    there = '"$ROOT/src.new/pkg/target.py"'
+    assert sh.read_text().splitlines() == [
+        f'grep -q "# what the card says" {there}   # a comment that went with it',
+        f"grep -q 'setdefault(name, said)' {there}",
+        lines[2], lines[3],
+        f'test -s "$ROOT/src.new/pkg/db.py" && grep -qE "said = .helper\\(name\\)" {there}',
+        lines[5], lines[6]]
+    assert "pkg/deploy.sh" in got["rewritten"]
+    for line in (sh.read_text().splitlines()[i] for i in (0, 1, 2, 4)):
+        check = line.replace('"$ROOT/src.new/', f'"{tree}/')
+        assert subprocess.run(["bash", "-c", check]).returncode == 0, line
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+    # written since, by a merge, for the file the function was in: a run again re-points it
+    sh.write_text(lines[1] + "\n")
+    assert _run(tree)["rewritten"] == ["pkg/deploy.sh"] and there in sh.read_text()
+
+
+def test_a_relative_import_of_the_name_alone_is_followed(tree):
+    """`from ..web import card` inside a function, and nothing else of the
+    page in the file: it says neither `web.card` nor `pkg.web`, and the
+    reading that decides whether a file is worth parsing passed it by —
+    app/bundles/genesis.py kept `from ..node.worker import
+    vector_store_contended` after the classifiers left the worker, and the
+    import failed when the function ran (2026-12-19)."""
+    lazy = tree / "pkg" / "sub" / "lazy.py"
+    lazy.write_text("def lazy():\n    from ..web import card\n    return card('z')\n")
+    got = _run(tree)
+    assert lazy.read_text() == "def lazy():\n    from ..target import card\n    return card('z')\n"
+    assert "pkg/sub/lazy.py" in got["rewritten"]
+    code = "from pkg.sub import lazy; print(lazy.lazy())"
+    made = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+
+
+def test_prose_that_names_a_moved_name_says_where_it_is(tree):
+    """The documents fix the code's vocabulary, and a note says `web.card`
+    the way the code does. After the move it says `target.card` — in the
+    documents and in the rules at the root; a name that stayed, a path (the
+    modules' mover's) and another module's word are left."""
+    (tree / "docs" / "notes").mkdir(parents=True)
+    note = tree / "docs" / "notes" / "cards.md"
+    note.write_text("The card is `web.card` (pkg/web.py), cached by `web._helper`; `pkg.web.card` to an\n"
+                    "importer. `web.unrelated` reads the configuration, and `cobweb.card` is not ours.\n")
+    rules = tree / "CLAUDE.md"
+    rules.write_text("- the card comes from one function (`web.card`).\n")
+    got = _run(tree)
+    assert note.read_text() == (
+        "The card is `target.card` (pkg/web.py), cached by `target._helper`; `pkg.target.card` to an\n"
+        "importer. `web.unrelated` reads the configuration, and `cobweb.card` is not ours.\n")
+    assert rules.read_text() == "- the card comes from one function (`target.card`).\n"
+    assert {"docs/notes/cards.md", "CLAUDE.md"} <= set(got["rewritten"])
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+
+
+CHILD = '''\
+import subprocess, sys, textwrap
+
+
+def script(path, arg):
+    path.write_text(textwrap.dedent(f"""
+        import json
+        from pkg import web
+        print(json.dumps({arg!r}), web.card({arg!r}), web.unrelated())
+    """))
+    return subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
+
+
+PLAIN = """
+from pkg import web
+print(web._helper("p"))
+"""
+NOT_CODE = "the card is web.card, cached"
+ITS_OWN = """
+from pkg import web, target
+print(target.card("q"), web.card("q"))
+"""
+'''
+
+
+def test_a_string_that_is_code_imports_what_its_words_now_name(tree):
+    """A test writes a script and runs it in a process of its own. The words
+    in the string follow the move like any string's; the script's own import
+    is a line of the STRING, which no rewrite of the file's imports reaches —
+    the child said `target.card` and had imported only `web` (a NameError in
+    a thread of the child, and a test that failed on what it never reached:
+    tests/test_index_maintainer_priority.py, 2026-12-19). In an f-string the
+    import and the word lie in two pieces of it; in a plain one, in one."""
+    (tree / "tests" / "test_child.py").write_text(CHILD)
+    _run(tree)
+    text = (tree / "tests" / "test_child.py").read_text()
+    assert ("        from pkg import web, target\n"
+            "        print(json.dumps({arg!r}), target.card({arg!r}), web.unrelated())") in text
+    assert 'PLAIN = """\nfrom pkg import web, target\nprint(target._helper("p"))\n"""' in text
+    assert 'NOT_CODE = "the card is target.card, cached"' in text
+    assert 'from pkg import web, target\nprint(target.card("q"), target.card("q"))' in text, "one import, not two"
+    # and the child runs: what the string says is what the package answers
+    probe = ("import pathlib, sys; sys.path.insert(0, 'tests'); import test_child; "
+             "got = test_child.script(pathlib.Path('child.py'), 'x'); print(got.returncode, got.stdout, got.stderr)")
+    got = subprocess.run([sys.executable, "-c", probe], cwd=tree, capture_output=True, text=True,
+                         env=dict(os.environ, PYTHONPATH=str(tree)))
+    assert got.returncode == 0 and got.stdout.startswith('0 "x" '), (got.stdout, got.stderr)
+    assert _run(tree)["rewritten"] == [], "a run again finds it done"
+    # a string an earlier mover left half done — its words moved, its import not — is mended by a run again
+    (tree / "tests" / "test_child.py").write_text(text.replace("from pkg import web, target\nprint(target._helper", "from pkg import web\nprint(target._helper"))
+    assert _run(tree)["rewritten"] == ["tests/test_child.py"]
+    assert (tree / "tests" / "test_child.py").read_text() == text
+
+
+def test_a_template_s_comment_is_prose(tree, monkeypatch):
+    """A page's template says in a comment which function gives a value
+    (its module, a dot, a function); it follows like a note's sentence, and what is not
+    the module's word is left."""
+    monkeypatch.setattr(lm, "PROSE", (("docs", "*.md"), ("pkg", "*.html")))
+    page = tree / "pkg" / "templates" / "card.html"
+    page.parent.mkdir()
+    page.write_text("{# the card's words (web.card), cached by web._helper; cobweb.card is another's #}\n<p>{{ card }}</p>\n")
+    got = _run(tree)
+    assert page.read_text() == ("{# the card's words (target.card), cached by target._helper; cobweb.card is another's #}\n"
+                                "<p>{{ card }}</p>\n")
+    assert "pkg/templates/card.html" in got["rewritten"]
 
 
 def test_a_dry_run_writes_nothing(tree):
@@ -468,7 +656,12 @@ def test_the_moves_of_the_layout_read_and_name_what_is_there():
     move that silently does nothing."""
     rows = lm.rows()
     assert rows, "no move is declared"
+    assert list(rows)[-1] == "packages" and rows["packages"]["kind"] == "modules", (
+        "the modules into their packages is the last row: the rows before it name files as `main` has them")
     for name, r in rows.items():
+        if r.get("kind") == "modules":
+            continue
+        r = lm.here(r, lm.ROOT)                 # where the two files are on this tree
         src = lm.Module(lm.ROOT / r["source"])
         target = lm.ROOT / r["target"]
         there = set(src.defined()) | (set(lm.Module(target).defined()) if target.exists() else set())

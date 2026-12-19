@@ -63,7 +63,8 @@ def test_stop_ends_the_run_before_the_next_query(tmp_path):
 
 
 def test_the_node_targets_are_each_collections_main_languages_and_cjk_where_held(monkeypatch):
-    from app import fts, language_plan
+    from app.store import fts
+    from app.ask import language_plan
 
     class C:
         def __init__(self, name):

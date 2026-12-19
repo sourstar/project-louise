@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
-from app.bz2_blocks import Lines
+from app.engines.bz2_blocks import Lines
 
 #: a line this long is not an entity of any dump published so far (the
 #: largest items are a few MB); a longer one is a corrupt stream, not data
@@ -53,7 +53,7 @@ class ReadResult:
     stopped: bool = False           # `stop` asked while the resumed pass was still skipping
 
 
-#: THE DUMP'S FRAMING as the block index counts it (app/bz2_blocks.py): `[`,
+#: THE DUMP'S FRAMING as the block index counts it (app/engines/bz2_blocks.py): `[`,
 #: one entity a line opening with `{`, `]` — so an entity's index here is the
 #: file's unit line of that ordinal (source.py `origin_lines`, pack.py's
 #: resume)

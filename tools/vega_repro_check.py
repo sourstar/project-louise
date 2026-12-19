@@ -114,7 +114,8 @@ def _max_abs(vectors: set[bytes]) -> float:
 def measure(texts: list[str], *, url: str, model: str, loads: int, repeats: int,
             window: int | None, post: Callable[..., Any], seed: int = 0,
             sleep: Callable[[float], None] | None = None,
-            clock: Callable[[], float] | None = None) -> dict[str, Any]:
+            clock: Callable[[], float] | None = None,
+            stop_first: bool = False) -> dict[str, Any]:
     """{texts, vectors, identical, differ: [index…], max_abs: {index: float}}:
     `differ` lists the texts that came back as more than one byte string.
 
@@ -124,12 +125,20 @@ def measure(texts: list[str], *, url: str, model: str, loads: int, repeats: int,
     a harness that took "no `differ` printed" for clean would have resumed
     the collection on eight failed runs (München). The first text waits
     SETTLE_S; a text answered "loading" is asked again for up to LOAD_WAIT_S;
-    any other refusal fails the measurement."""
+    any other refusal fails the measurement.
+
+    `stop_first` (operator, 2026-12-19: "retest stopping at the first
+    discrepancy"): the measurement ends at the first text that comes back as a
+    second byte string, and `first` says where: its load, its pass, and the
+    texts sent before it in that load (the history it ran after)."""
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     base = url.rstrip("/")
     seen: list[set[bytes]] = [set() for _ in texts]
+    first: dict[str, Any] | None = None
+    done = 0
     for load in range(loads):
+        before: list[int] = []
         post(f"{base}/backend/shutdown", json={"model": model}, timeout=120)
         sleep(SETTLE_S)
         for repeat in range(repeats):
@@ -143,11 +152,21 @@ def measure(texts: list[str], *, url: str, model: str, loads: int, repeats: int,
                     raise RuntimeError(f"text {k}: the answer is numbers, not the float32 "
                                        f"bytes (base64) a byte compare needs")
                 seen[k].add(vector)
+                before.append(k)
+                done += 1
+                if stop_first and len(seen[k]) > 1:
+                    first = {"text": k, "load": load, "repeat": repeat, "vectors": done,
+                             "before": before[:-1]}
+                    break
+            if first:
+                break
+        if first:
+            break
     differ = [k for k, s in enumerate(seen) if len(s) > 1]
     # A NaN that comes back the same on every load is one byte string and so
     # "identical": it is a wrong answer all the same (P5 with FA on, 2026-10-31)
     non_finite = [k for k, s in enumerate(seen) if any(_non_finite(v) for v in s)]
-    return {"texts": len(texts), "vectors": len(texts) * loads * repeats,
+    return {"texts": len(texts), "vectors": done, "first": first,
             "identical": len(texts) - len(differ), "differ": differ,
             "max_abs": {k: _max_abs(seen[k]) for k in differ}, "non_finite": non_finite}
 
@@ -168,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--window", type=int, default=None, help="tokens, the space's ctx")
     p.add_argument("--texts", type=Path, default=Path("calibration/text.jsonl"),
                    help="JSON lines with `text`, or `pair`: [first, second]")
+    p.add_argument("--stop-first", action="store_true",
+                   help="stop at the first text that comes back as other bytes, and say where")
     p.add_argument("--sweep", type=int, default=512,
                    help="prefixes of the longest text, one word up to the window (0: none)")
     args = p.parse_args(argv)
@@ -176,17 +197,18 @@ def main(argv: list[str] | None = None) -> int:
              args.texts.read_text(encoding="utf-8").splitlines() if line.strip()]
     texts = spread(every, args.n) + sweep(every, args.sweep, args.window)
     from types import SimpleNamespace
-    from app import encoder_use
+    from app.engines import encoder_use
     try:
         # LEASED for the whole measurement (2026-11-02): each beat, the
         # worker unloads every vega- model no held collection names unless
-        # a process leases it (app/encoder_use.py). harrier, named by none,
+        # a process leases it (app/engines/encoder_use.py). harrier, named by none,
         # was stopped 112 times in two hours under this check, a reload per
         # minute, and two runs ran out of time with no verdict.
         with encoder_use.held(SimpleNamespace(model=args.model, url=args.url),
                               holder=encoder_use.holder("vega_repro_check")):
             out = measure(texts, url=args.url, model=args.model, loads=args.loads,
-                          repeats=args.repeats, window=args.window, post=httpx.post)
+                          repeats=args.repeats, window=args.window, post=httpx.post,
+                          stop_first=args.stop_first)
     except Exception as e:                       # noqa: BLE001 — said, and not clean
         print(f"{args.model}: NOT MEASURED: {type(e).__name__}: {e}")
         return 2
@@ -200,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
           f"{out['texts'] - min(args.n, len(every))} swept) bit-identical over "
           f"{out['vectors']} vectors ({args.loads} fresh loads x {args.repeats} shuffled "
           f"passes){differ}")
+    if out["first"]:
+        f = out["first"]
+        print(f"first discrepancy: text {f['text']} on load {f['load'] + 1}, pass {f['repeat'] + 1}, "
+              f"vector {f['vectors']}; sent before it in that load: {f['before']}")
     return 1 if bad else 0
 
 

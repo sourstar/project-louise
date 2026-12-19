@@ -1,4 +1,4 @@
-"""The vector store's caches are bounded per PROCESS (app/embeddings.py
+"""The vector store's caches are bounded per PROCESS (app/engines/embeddings.py
 `lance_session`; docs/notes/STATUS.md, 2026-11-08).
 
 The defect: every LanceDB connection the worker kept — one per collection
@@ -20,8 +20,10 @@ import pytest
 
 lancedb = pytest.importorskip("lancedb")
 
-from app import collections as collections_mod
-from app import config, embeddings, vector_parts, worker
+from app.engines import collections as collections_mod
+from app.store import config, vector_parts
+from app.engines import embeddings
+from app.node import worker_publish
 
 DIM = 16
 
@@ -140,8 +142,8 @@ def test_the_web_role_shares_one_session_at_its_own_budget(tmp_path, monkeypatch
 def test_the_web_takes_its_role_at_start(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app import warmup
-    from app.api import app
+    from app.ask import warmup
+    from app.surfaces.api import app
     monkeypatch.setattr(embeddings, "_shared", None)
     # the start's model warm-up is not this test's: a thread of it left running
     # allocates under the next test's heap measurement
@@ -230,6 +232,6 @@ def test_the_caches_stay_within_their_budget_whatever_the_commits(tmp_path, fres
 
 def test_the_worker_reports_what_the_caches_hold():
     """Published by the reporter (`_log_shares`), never the working thread."""
-    assert worker.lance_cache_line(None) is None
-    line = worker.lance_cache_line({"bytes": 3 << 20, "items": 41, "budget": 1280 << 20})
+    assert worker_publish.lance_cache_line(None) is None
+    line = worker_publish.lance_cache_line({"bytes": 3 << 20, "items": 41, "budget": 1280 << 20})
     assert line == "vector store caches (this process) — 3.0 of 1280 MiB, 41 items"

@@ -1,7 +1,9 @@
-"""app/entities.py: tag_document() — the generic doc_keys population hook."""
+"""app/engines/entities.py: tag_document() — the generic doc_keys population hook."""
 from pathlib import Path
 
-from app import collections as collections_mod, db, entities, refs
+from app.engines import collections as collections_mod, entities
+from app.store import db
+from app import refs
 from app.refs import store as refs_store
 
 FIXTURE_REFS = Path(__file__).parent / "fixtures" / "refs-mini"

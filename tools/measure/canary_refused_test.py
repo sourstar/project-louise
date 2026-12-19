@@ -35,7 +35,7 @@ park = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(park)
 binary, model = sys.argv[2], sys.argv[3]
 
-#: what Louise's embedding client reads the engine's answer for (app/embeddings.py CANARY_FAILED)
+#: what Louise's embedding client reads the engine's answer for (app/engines/embeddings.py CANARY_FAILED)
 CANARY_FAILED = "context canary failed"
 REFUSED_AT_REQUEST = "the device had no memory for the canary of the context created, it is discarded"
 REFUSED_AT_LOAD = "the device had no memory for the context canary: the load fails rather than serve"

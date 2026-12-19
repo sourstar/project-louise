@@ -319,7 +319,7 @@ def table(rows: list[dict]) -> str:
 # on the node
 
 def _collections(names: list[str]) -> tuple[Any, Any]:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     cs = [collections_mod.by_name(x) for x in names]
     if any(c is None for c in cs):
         raise SystemExit(f"not held here: {[x for x, c in zip(names, cs) if c is None]}")
@@ -448,7 +448,7 @@ def gold(spec: list[dict], out: Path, names: list[str], *, lists_unchecked: bool
 
 
 def capture(queries: list[dict], out: Path, names: list[str], *, k: int) -> int:
-    from app import query_service, retrieval
+    from app.ask import query_service, retrieval
     wp, wd = _collections(names)
     done = {r["id"] for r in kc.read_jsonl(out)}
 

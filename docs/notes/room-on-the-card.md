@@ -70,7 +70,7 @@ it writes a vector.
 
 ## 3. Page instead of unload — what is built
 
-`[models] make_room = "page"` (07 §7.8; app/model_evict.py; off by default).
+`[models] make_room = "page"` (07 §7.8; app/engines/model_evict.py; off by default).
 A load WORK is waiting on that does not fit under the line unloads nothing
 while the host can hold the difference — MemAvailable less the shortfall
 at or above `page_floor_gib` — and the xe driver moves idle models' memory
@@ -166,7 +166,7 @@ is staged, `staged/0013-llama-cpp-sycl-pool-refusal.patch` (localai-bugs.md
 B18 / P14): the pool throws, the graph fails with
 `GGML_STATUS_ALLOC_FAILED`, llama.cpp's decode returns -2, its server
 answers that request "Compute error." and goes on; Louise reads any 5xx
-from an encoder as a deferral (app/embeddings.py `_endpoint_error`), never
+from an encoder as a deferral (app/engines/embeddings.py `_endpoint_error`), never
 an error on a document. A model with context on demand then frees its
 context and makes a new one at the next request.
 

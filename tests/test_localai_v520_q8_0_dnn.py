@@ -18,8 +18,8 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 VAD62 = PATCHES / "staged" / "engine-520-speech-vad62.series"
 Q8DNN = PATCHES / "staged" / "engine-520-q8-dnn.series"
 MAIL = "v520/engine/0055-perf-llama-cpp-Q8_0-past-the-8-bit-kernels-through-o.patch"
-INNER = "backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch"
-NAME = "276c6daa661e"
+INNER = "backend/cpp/llama-cpp/patches/1056-sycl-q8_0-onednn-s8-weights.patch"
+NAME = "d98d0d17069f"  # 2026-12-19, the one series: its inner patch renumbered (1053-1057 to 1056-1060), code unchanged; built as 276c6daa661e
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
            "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
 

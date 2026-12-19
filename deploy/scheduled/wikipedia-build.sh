@@ -16,7 +16,7 @@ start)
   if docker ps -q --filter "name=^${C}$" | grep -q .; then echo "== $(date '+%F %T') start: already running"; exit 0; fi
   if [ -e /root/hold-wikipedia-build ]; then echo "== $(date '+%F %T') start: held ($(cat /root/hold-wikipedia-build))"; exit 0; fi
   extra=""
-  if ! grep -q "gh-115634" /mnt/ssd4/apps/louise-rag/src/app/parallel.py; then
+  if ! grep -q "gh-115634" /mnt/ssd4/apps/louise-rag/src/app/engines/parallel.py; then
     extra="-v ${BUILD_SRC:-/root/louise-build-src}:/srv:ro -w /srv -e PYTHONPATH=/srv -e PYTHONDONTWRITEBYTECODE=1"
   fi
   # the pool takes the whole quota: 8 cores (the operator, 2026-10-26; "Use all the cores" before;

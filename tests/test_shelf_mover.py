@@ -1,6 +1,6 @@
 """THE SHELF MOVER (operator, 2026-12-07, "C": the running worker moves an
 offline collection's folder in the background, no node stop;
-app/shelf_mover.py). On a real folder — a Lance table, a manifest, a SHARD
+app/hold/shelf_mover.py). On a real folder — a Lance table, a manifest, a SHARD
 link — moved by the worker's beat to the archive root and back, the same
 rows and nearest neighbours after each way; never while a command holds the
 collection's lock, the seeder its manifest, or this process a SQLite file of
@@ -14,8 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod
-from app import config, shelf, shelf_mover, vector_place
+from app.engines import collections as collections_mod
+from app.store import config, vector_place
+from app.hold import shelf, shelf_mover
 from app.hold import lock as lock_mod
 from tests.test_shelf import _indexed, _same_folder, shelvable  # noqa: F401
 from tests.test_vector_place import Killed, _kill_at, node, rooted  # noqa: F401
@@ -156,7 +157,7 @@ def test_the_seeder_lets_go_of_the_manifest_before_a_byte_moves(shelvable, monke
     manifest; once the mover marks it, the seeder's next listing keeps it
     (its torrents go on) without a connection, closing the one it held, and
     only then does the copy start."""
-    from app import db
+    from app.store import db
     from app.share import seeder
     n = shelvable
     _state("c", "shelved")
@@ -303,7 +304,7 @@ def test_the_back_off_ends_with_the_word_a_forget_took(shelvable, monkeypatch): 
 
 def test_the_worker_starts_and_joins_the_mover():
     import inspect
-    from app import worker
+    from app.node import worker
     src = inspect.getsource(worker)
     assert 'target=shelf_mover.loop' in src and "shelf_thread.join(timeout=SHELF_STOP_WAIT_S)" in src
 

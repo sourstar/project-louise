@@ -18,8 +18,8 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 LIVE = PATCHES / "staged" / "engine-520-speech-vad62.series"
 BUCKET = PATCHES / "staged" / "engine-520-fa-bucket.series"
 MAIL = "v520/engine/0058-perf-llama-cpp-oneDNN-attention-compiled-per-bucket.patch"
-INNER = "backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch"
-NAME = "ff7e15f1e2d0"
+INNER = "backend/cpp/llama-cpp/patches/1059-sycl-fa-onednn-bucket.patch"
+NAME = "b00ee13ac49d"  # 2026-12-19, the one series: its inner patch renumbered (1053-1057 to 1056-1060), code unchanged; built as ff7e15f1e2d0
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
            "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
 ONEDNN = "ggml/src/ggml-sycl/fattn-onednn.cpp"
@@ -137,5 +137,5 @@ def test_nothing_else_is_touched_and_the_description_says_what_it_does():
         "ggml/src/ggml-sycl/fattn.cpp", "ggml/src/ggml-sycl/fattn.hpp", "ggml/src/ggml-sycl/ggml-sycl.cpp"]
     flat = " ".join(inner.split())
     for said in ("GGML_SYCL_FA_ONEDNN_BUCKET=N", "Off by default (0)",
-                 "The inner patch applies with patch -p1 after 1052."):
+                 "The inner patch applies with patch -p1 after 1058"):
         assert said in flat, said

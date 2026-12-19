@@ -42,7 +42,7 @@ def scratch(tsv: Path, tlio_root: Path | None = None):
 def use(tsv: Path | None, tlio_root: Path | None = None) -> str:
     """Install the scratch tables when `tsv` is given; the version of the
     tables the run reads ("" when none is held), said on stderr."""
-    from app import reading
+    from app.ask import reading
     if tsv is not None:
         reading.STORE_OVERRIDE = scratch(tsv, tlio_root)
     v = reading.tables_held()

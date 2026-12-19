@@ -1,5 +1,5 @@
 """Wikipedia: one version per article in search (operator, 2026-11-10;
-docs/notes/wikipedia-one-version.md, app/wiki_versions.py). The version
+docs/notes/wikipedia-one-version.md, app/hold/wiki_versions.py). The version
 shown is the largest, English on a tie or when its length is unknown; the
 operator chose A: the shown version with its best passage."""
 from __future__ import annotations
@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from app import config, wiki_versions
+from app.store import config
+from app.hold import wiki_versions
 from app.plugins.wikipedia import ids
 
 EN, DE, FR, IT = (ids.LANG_ORDINAL[c] for c in ("en", "de", "fr", "it"))
@@ -62,7 +63,9 @@ def test_nothing_in_search_or_the_worker_groups_wikipedia_by_itself():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     users = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
-                   if "wiki_versions" in p.read_text(encoding="utf-8") and p.name != "wiki_versions.py")
+                   if "wiki_versions" in p.read_text(encoding="utf-8")
+                   # itself, and the table of where each module went (app/_moved.py), which names them all
+                   and p.name not in ("wiki_versions.py", "_moved.py"))
     assert users == ["hold/annotation_methods.py"], users
 
 
@@ -74,7 +77,7 @@ def test_the_claims_name_only_documents_the_records_hold_never_a_degraded_one():
     `from_manifest` called a reader embed_select no longer has (548f039c), so
     the method could not run at all. Then (the same day) two WITHDRAWN pages —
     in scope, an error, no text — refused the create: no record either."""
-    from app import db
+    from app.store import db
     con = sqlite3.connect(":memory:")
     con.execute("CREATE TABLE documents (native_id TEXT, tokens INTEGER, in_scope INTEGER, error TEXT)")
     archive_en = ids.native_id_of("en", 5, archive=True)
@@ -113,7 +116,7 @@ def test_the_method_names_exactly_the_documents_the_records_build_plans():
     """One rule for both (`db.makes_a_record`): every in_scope the manifest
     holds (unset, scoped out, in use, HELD, DEGRADED) with and without an
     error — the method keeps a row iff the records build plans it."""
-    from app import db
+    from app.store import db
     from app.pack import build as pack_build, slicing
     from app.plugins.met import SOURCE
     con = sqlite3.connect(":memory:")

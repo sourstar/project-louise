@@ -16,7 +16,8 @@ with 884,176 documents waiting.
 """
 import time
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.plugins import cursor
 
 

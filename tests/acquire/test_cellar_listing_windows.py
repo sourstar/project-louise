@@ -135,12 +135,12 @@ def test_a_202_is_asked_again(no_backoff):
 
 
 def test_a_202_after_the_attempts_is_the_origin_s_episode_never_a_verdict(no_backoff):
-    from app import worker
+    from app.node import worker_acquire
     client = _Client([])
     with pytest.raises(TransportError) as e:
         cellar.sparql(client, "http://x", "SELECT 1", what="the 1958 page at offset 0 (hu)", charge=lambda n: None)
     assert client.asked > 1 and "202 to the 1958 page" in str(e.value)
-    assert cellar._episode(e.value) and engine.transient(str(e.value)) and worker._origins_episode(e.value)
+    assert cellar._episode(e.value) and engine.transient(str(e.value)) and worker_acquire._origins_episode(e.value)
 
 
 # ---- D2: windows, several at once, an episode its own ---------------------------------------
@@ -223,7 +223,7 @@ def test_a_window_s_episode_is_said_and_the_others_listed(mock, monkeypatch):
 
 
 def test_no_window_answering_is_the_origin_s_episode(mock, monkeypatch):
-    from app import worker
+    from app.node import worker_acquire
 
     def fail(year, languages):
         raise backoff.Deferred(f"cellar: the {year} window ({languages[0]}) answered 3 of the 4 rows its count "
@@ -233,7 +233,7 @@ def test_no_window_answering_is_the_origin_s_episode(mock, monkeypatch):
     with pytest.raises(backoff.Deferred) as e:
         list(cellar.listing(spec.endpoints[0], spec, _flt("en", "fr"), years=range(2016, 2017)))
     assert "no window of the complete listing answered (2 asked" in str(e.value)
-    assert engine.transient(str(e.value)) and worker._origins_episode(e.value)
+    assert engine.transient(str(e.value)) and worker_acquire._origins_episode(e.value)
 
 
 def test_a_fault_not_the_origin_s_episode_ends_the_pass(mock, monkeypatch):

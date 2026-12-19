@@ -23,7 +23,7 @@ def test_a_modern_partner_is_an_english_record_or_an_italian_translation(tmp_pat
 
 
 def test_the_judges_reply_is_read_and_a_bad_one_kept_for_review(monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: 'ok {"agreement": 4, "contradictions": 1}')
     assert e.judge("q", "gold", "cand") == {"agreement": 4.0, "contradictions": 1}
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: "no json")
@@ -38,7 +38,8 @@ def test_the_paired_statistics():
 
 
 def test_a_judge_of_another_family_is_asked_by_its_own_model_name(monkeypatch):
-    from app import config, llm
+    from app.store import config
+    from app.engines import llm
     seen = []
     monkeypatch.setattr(config, "CHAT_MODEL", "louise-chat-qwen3.5-9b-q4-p0")
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: seen.append(config.CHAT_MODEL) or
@@ -50,7 +51,7 @@ def test_a_judge_of_another_family_is_asked_by_its_own_model_name(monkeypatch):
 
 
 def test_alignment_is_read(monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: '{"alignment": 2}')
     assert e.align("old", "new") == 2.0
 
@@ -68,7 +69,8 @@ def test_a_same_work_claim_pairs_in_either_direction(tmp_path):
 def test_an_answer_goes_through_the_ask_paths_own_steps(monkeypatch):
     """The real historical.prepare and retrieval.build_answer_messages, on a
     result shaped as the search makes it (the node's crash: KeyError 'catalog')."""
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     seen = []
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: seen.append(m) or "La risposta.")
     monkeypatch.setattr(reading, "years", lambda hits, collection=None: {})
@@ -83,7 +85,8 @@ def test_the_on_arm_reads_the_glossary_and_the_off_arm_does_not(monkeypatch):
     """München's check (9160bf1, ON and OFF byte-identical): the ON arm's
     prompt carries the glossary's text, the OFF arm's does not."""
     from types import SimpleNamespace
-    from app import llm, reading
+    from app.engines import llm
+    from app.ask import reading
     seen = []
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: seen.append(str(m)) or "R.")
     monkeypatch.setattr(reading, "years", lambda hits, collection=None: {0: reading.Year(1350, "x")})
@@ -100,7 +103,7 @@ def test_the_on_arm_reads_the_glossary_and_the_off_arm_does_not(monkeypatch):
 
 
 def test_the_search_is_never_translated(monkeypatch):
-    from app import retrieval
+    from app.ask import retrieval
     asked = []
     monkeypatch.setattr(retrieval, "search", lambda con, q, **kw: asked.append(kw) or {"hits": [{"x": 1}], "catalog": []})
     got = e.best_passage(None, object(), "q", "gutenberg:5")
@@ -109,7 +112,7 @@ def test_the_search_is_never_translated(monkeypatch):
 
 def test_its_own_pairs_and_each_judge_over_all_answers_before_the_next(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from app import collections as collections_mod, llm
+    from app.engines import collections as collections_mod, llm
     from tools.measure import reading_known_items as ki
     rec = {"uid": f"gutenberg:{1}", "lang": "it", "title": "Commedia",
            "sections": [["I", "x"], ["II", "y"], ["III", " ".join(f"Il re {i} entrò nella sala che non era più tempo."
@@ -119,7 +122,7 @@ def test_its_own_pairs_and_each_judge_over_all_answers_before_the_next(monkeypat
                                                                                       "historical_in_span": 2}))
     monkeypatch.setattr(e, "texts_of", lambda name, uids: {u: dict(rec, uid=u) for u in uids})
     monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(name=n))
-    from app import reading
+    from app.ask import reading
     monkeypatch.setattr(reading, "tables_held", lambda store=None: "wikisource-readings 3 abc")
     monkeypatch.setattr(e, "ro_connect", lambda c: None)
     monkeypatch.setattr(llm, "chat", lambda m, temperature, max_tokens: "Che cosa accadde nella sala?")
@@ -145,7 +148,8 @@ def test_its_own_pairs_and_each_judge_over_all_answers_before_the_next(monkeypat
 
 def test_it_refuses_without_reading_tables_and_says_why_when_nothing_was_judged(monkeypatch, tmp_path, capsys):
     from types import SimpleNamespace
-    from app import collections as collections_mod, reading
+    from app.engines import collections as collections_mod
+    from app.ask import reading
     monkeypatch.setattr(reading, "tables_held", lambda store=None: "")
     assert e.main(["--collection", "g", "--claims", str(tmp_path / "c"), "--out", str(tmp_path / "o"),
                    "--weights-sha256", "a"]) == 2
@@ -164,7 +168,7 @@ def test_it_refuses_without_reading_tables_and_says_why_when_nothing_was_judged(
 
 def test_pairing_keeps_claimed_records_light_and_reads_only_the_sampled_texts(monkeypatch, tmp_path):
     from tools.measure import reading_known_items as ki
-    from app import reading
+    from app.ask import reading
     claims = tmp_path / "c.jsonl"
     claims.write_text(json.dumps({"type": "same-work", "subject": "gutenberg:2", "object": "gutenberg:1"}) + "\n",
                       encoding="utf-8")
@@ -186,7 +190,8 @@ def test_passages_without_a_word_the_tables_read_are_not_drawn_and_unchanged_ans
     """The node at 9160bf1: 14 judged, ON == OFF byte for byte — random
     passages held no word the tables read."""
     from types import SimpleNamespace
-    from app import collections as collections_mod, llm, reading
+    from app.engines import collections as collections_mod, llm
+    from app.ask import reading
     text = " ".join(f"Il re {i} entrò nella sala che non era più tempo." for i in range(40))
     rec = {"uid": "gutenberg:1", "lang": "it", "title": "Commedia", "sections": [["I", "x"], ["II", "y"], ["III", text]]}
     plain = dict(rec, uid="gutenberg:3")
@@ -218,7 +223,7 @@ def test_passages_without_a_word_the_tables_read_are_not_drawn_and_unchanged_ans
 
 
 def test_each_row_names_the_readings_the_glossary_applied(monkeypatch):
-    from app import reading
+    from app.ask import reading
     from app.refs.readings import Reading
     r = Reading(orig="huomo", reg="uomo", kind="replace", lemma="", gloss="", lang="it", period_from=1400,
                 period_to=1899, method="m", source="wikisource-readings")
@@ -233,7 +238,7 @@ def test_the_passage_draw_reads_tlio_as_the_on_arm_does(monkeypatch):
     """The node at e133b0c: the draw ran under CHAT_TLIO's default (off) and
     found TLIO's words in no passage."""
     from types import SimpleNamespace
-    from app import reading
+    from app.ask import reading
     from app.refs.readings import Reading
     g = Reading(orig="talpe", reg="", kind="gloss", lemma="talpa", gloss="", lang="it", period_from=1100,
                 period_to=1400, method="t", source="tlio")

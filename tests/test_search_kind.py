@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import question_kind, query_trace, retrieval, work_kind
+from app.ask import question_kind, query_trace, retrieval, work_kind
 from tests.test_work_kind import _staged
 
 IDS = (2600, 5, 151)          # War and Peace, the US Constitution, Moby Dick
@@ -106,7 +106,7 @@ def test_the_legs_over_fetch_and_fuse_what_the_filter_kept_at_the_normal_depth(s
 
 def test_the_question_is_asked_after_the_language_plan_and_before_the_legs(searched, monkeypatch):
     c, con, seen = searched
-    from app import language_plan
+    from app.ask import language_plan
     real = language_plan.plan
     monkeypatch.setattr(language_plan, "plan", lambda *a, **kw: (seen["order"].append("plan"), real(*a, **kw))[1])
     monkeypatch.setattr(question_kind, "start",
@@ -166,9 +166,9 @@ def test_a_row_of_another_rules_version_is_judged_by_the_current_rules(searched,
 
 def test_the_node_in_acquire_only_still_filters(searched, monkeypatch):
     c, con, _ = searched
-    from app import worker
+    from app.node import worker_maintain
     _blank(con)
-    monkeypatch.setattr(worker, "_maintenance_allowed", lambda *a, **kw: False, raising=False)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda *a, **kw: False, raising=False)
     out = _search(con, c, kind="facts")
     assert out["left_out"]["count"] == 2
 
@@ -185,7 +185,8 @@ def test_the_catalogue_matches_are_filtered_and_counted(searched, monkeypatch):
 
 def test_federated_a_collection_without_kinds_is_never_thinned(isolated_config, monkeypatch, tmp_path, searched):
     c, con, seen = searched
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     other = collections_mod.Collection(name="eurlex", plugin="eurlex", profile=None, embed_mode_default=None,
                                        corpus_dir=tmp_path / "corpus_e", manifest_path=tmp_path / "e" / "manifest.db",
                                        fts_dir=tmp_path / "e" / "fts", lance_dir=tmp_path / "e" / "lancedb")
@@ -222,13 +223,13 @@ def _fresh():
     ("no idea", "all", "not decided"),
 ])
 def test_the_question_kind_from_the_chat_models_answer(monkeypatch, reply, kind, by):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(llm, "chat", lambda *a, **kw: reply)
     assert question_kind.start("q")() == (kind, by)
 
 
 def test_an_answer_is_remembered_and_a_failure_is_not(monkeypatch):
-    from app import llm
+    from app.engines import llm
     calls = []
 
     def chat(*a, **kw):
@@ -244,7 +245,7 @@ def test_an_answer_is_remembered_and_a_failure_is_not(monkeypatch):
 
 
 def test_no_answer_in_time_is_all(monkeypatch):
-    from app import llm
+    from app.engines import llm
     monkeypatch.setattr(question_kind, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(llm, "chat", lambda *a, **kw: (time.sleep(1.0), '{"kind": "facts"}')[1])
     t0 = time.monotonic()
@@ -257,7 +258,7 @@ def test_no_answer_in_time_is_all(monkeypatch):
 def test_a_late_answer_is_remembered_with_one_chat_call(monkeypatch):
     """Architecture's read of 2643e7d8, 4: TIMEOUT 0.2 s, a 0.4 s answer:
     late once, then the answer remembered, one call to the chat model."""
-    from app import llm
+    from app.engines import llm
     calls = []
     monkeypatch.setattr(question_kind, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(llm, "chat", lambda *a, **kw: (calls.append(1), time.sleep(0.4), '{"kind": "facts"}')[2])
@@ -271,7 +272,7 @@ def test_a_late_answer_is_remembered_with_one_chat_call(monkeypatch):
 
 
 def test_a_call_still_queued_when_the_bound_is_missed_never_runs(monkeypatch):
-    from app import llm
+    from app.engines import llm
     import threading
     gate, ran = threading.Event(), []
     monkeypatch.setattr(question_kind, "TIMEOUT_S", 0.1)
@@ -288,7 +289,7 @@ def test_a_call_still_queued_when_the_bound_is_missed_never_runs(monkeypatch):
 
 
 def test_run_search_starts_auto_beside_the_legs_and_refuses_an_unknown_kind(monkeypatch):
-    from app import query_service
+    from app.ask import query_service
     got = {}
     monkeypatch.setattr(query_service, "resolve_collections", lambda names, private=False: [SimpleNamespace(name="g")])
     monkeypatch.setattr(query_service, "withheld_from", lambda names, private=False: [])
@@ -313,7 +314,7 @@ def test_run_search_starts_auto_beside_the_legs_and_refuses_an_unknown_kind(monk
 # ---- every way in takes it; the trace records it -----------------------------
 
 def test_every_way_in_takes_the_kind_automatic_by_default():
-    from app import api, web
+    from app.surfaces import api, web
     from app.ask import api as ask_api, mcp
     for body in (api.SearchBody(query="q"), api.ChatBody(messages=[]), web.AskQueryBody(query="q"),
                  ask_api.SearchBody(query="q")):
@@ -338,7 +339,7 @@ def test_ask_search_carries_the_kind_and_left_out(monkeypatch):
         return {"hits": [], "kind_applied": "facts", "kind_by": "the question",
                 "left_out": {"count": 1, "by_basis": {"by its Gutenberg category": 1}}}
     monkeypatch.setattr(results, "context_for", lambda c, **kw: {"space_id": "s"})
-    from app import query_service
+    from app.ask import query_service
     monkeypatch.setattr(query_service, "resolve_collections",
                         lambda names=None, private=False: [SimpleNamespace(name="g", codex=None, source="origin",
                                                                            corpus_dir="/nonexistent")])
@@ -353,7 +354,7 @@ def test_ask_search_carries_the_kind_and_left_out(monkeypatch):
 # ---- the page: the chip, and the tap -----------------------------------------
 
 def _chip(result):
-    from app import web
+    from app.surfaces import web
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(
         result={"hits": [], "catalog": [], "facts": [], "timings": {}, **result})
     start = html.find('id="search-kind"')
@@ -402,7 +403,7 @@ def test_the_page_always_asks_auto_and_has_no_kind_buttons():
 
 
 def _tagged(work):
-    from app import web
+    from app.surfaces import web
     hit = {"chunk_id": "c:1:0:1", "book_id": 1, "source_collection": "c", "lang": "en", "title": "T",
            "authors": "", "chapter": "", "text": "x", "origin_url": None, "work": work}
     return web.TEMPLATES.env.get_template("_ask_results.html").render(
@@ -419,7 +420,7 @@ def test_each_result_carries_its_own_tag_and_the_basis_in_its_title():
 
 
 def test_ask_search_on_the_command_line_takes_the_kind(monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     from app.ask import results
     got = {}
     monkeypatch.setattr(results, "search", lambda q, **kw: got.update(kw) or {})
@@ -435,7 +436,9 @@ def test_ask_search_on_the_command_line_takes_the_kind(monkeypatch):
 @pytest.fixture
 def v1(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api, llm, query_service
+    from app.surfaces import api
+    from app.engines import llm
+    from app.ask import query_service
     from tests.test_web_pages import _patch_hash
     _patch_hash(monkeypatch)
     state = {"result": {}}
@@ -501,7 +504,7 @@ def test_a_leg_of_several_chunks_a_record_under_auto_to_all_is_today_s(searched,
     """A: a leg is `limit` RECORDS (leg_depth.cut_at_records); a record
     brings several chunks, and a cut by chunks fused shallower legs."""
     c, con, seen = searched
-    from app import leg_depth
+    from app.format import leg_depth
 
     def records(group, q, limit, collection=None, **kw):
         seen["depth"].append(limit)
@@ -624,7 +627,7 @@ def test_a_crowded_leg_under_auto_to_all_is_today_s(searched, monkeypatch):
     leg holds fewer than `limit` records, and the deeper fetch cut at records
     must stop where today's did."""
     c, con, seen = searched
-    from app import leg_depth
+    from app.format import leg_depth
     monkeypatch.setattr(retrieval.fts, "existing_groups", lambda c: ["en"])
 
     def records(group, q, limit, collection=None, **kw):
@@ -644,7 +647,7 @@ def test_a_crowded_leg_under_auto_to_all_is_today_s(searched, monkeypatch):
 
 
 def test_federated_left_out_counts_what_the_federation_s_cut_leaves(monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "FEDERATION_CANDIDATE_BUDGET", 40)
     assert retrieval._federated_want(2, 20, 50) == 50, "max(40, depth) of max(80, 50)"
     assert retrieval._federated_want(1, 20, 50) == 80
@@ -658,7 +661,7 @@ def test_federated_left_out_counts_what_the_federation_s_cut_leaves(monkeypatch)
     ("en", "[literature only: this search left out 1 other work and"),
 ])
 def test_the_note_takes_the_language_whole_and_says_one_in_the_singular(lang, start):
-    from app import api
+    from app.surfaces import api
     r = {"hits": [], "kind_applied": "literature", "left_out": {"count": 1, "by_basis": {"x": 1}}}
     assert api.kind_note(r, lang).startswith(start)
 
@@ -668,7 +671,8 @@ def test_the_note_takes_the_language_whole_and_says_one_in_the_singular(lang, st
 def _long_book(tmp_path, name="gutenberg"):
     """War and Peace's real record, with a text that cuts into many chunks:
     paragraph n says "Paragraph n." and words enough to fill chunks."""
-    from app import discovery, worker
+    from app.engines import discovery
+    from app.node import worker_rdf
     import dataclasses
     from tests.test_work_kind import _collection
     c = _collection(tmp_path, ids=(2600,))
@@ -680,20 +684,21 @@ def _long_book(tmp_path, name="gutenberg"):
     con = db_connect(c)
     discovery.sync_collection(con, c)
     for row in con.execute("SELECT * FROM documents").fetchall():
-        worker.stage_rdf(con, row, c)
+        worker_rdf.stage_rdf(con, row, c)
     if con.in_transaction:
         con.execute("COMMIT")
-    from app import layers, plugin_io
+    from app.format import layers
+    from app.engines import plugin_io
     row = dict(con.execute("SELECT uid, source, native_id, path, lang FROM documents").fetchone())
     title, sections = plugin_io.title_and_sections(c.plugin_instance(), row, c)
     cut = layers.chunks_for_document(c, row, sections, title=title)
-    from app import fts
+    from app.store import fts
     fts.index_book(row["lang"] or "en", 2600, cut, collection=c)   # the text index holds them, as the worker's stage does
     return c, con, row, cut
 
 
 def db_connect(c):
-    from app import db
+    from app.store import db
     return db.connect(c)
 
 
@@ -790,7 +795,8 @@ def test_the_search_says_what_reading_around_took(isolated_config, tmp_path, mon
 def test_a_neighbour_that_is_itself_a_hit_is_read_and_the_lookup_is_by_id(isolated_config, tmp_path, monkeypatch):
     """The neighbours come from the text index by id (`fts.chunks_by_id`): no
     record read, no cut (re-cutting measured 300 ms warm, 770 ms cold a hit)."""
-    from app import fts, layers
+    from app.store import fts
+    from app.format import layers
     c, con, row, cut = _long_book(tmp_path)
     monkeypatch.setattr(layers, "chunks_for_document", lambda *a, **kw: pytest.fail("no record is cut again"))
     asked = []
@@ -836,7 +842,7 @@ def test_a_federated_search_of_both_kinds_reads_around_only_its_literary_works(
 def test_a_result_with_no_record_verdict_carries_its_sources_genre():
     """Operator, 2026-12-16: source-genre tags for the facts label — what the
     collection IS, never "fact"; a record's own fiction/opinion wins."""
-    from app import web
+    from app.surfaces import web
     hit = {"chunk_id": "c:1:0:1", "book_id": 1, "source_collection": "c", "lang": "en", "title": "T",
            "authors": "", "chapter": "", "text": "x", "origin_url": None, "work": None, "genre": "law"}
     render = web.TEMPLATES.env.get_template("_ask_results.html").render
@@ -851,7 +857,7 @@ def test_a_result_with_no_record_verdict_carries_its_sources_genre():
 def test_every_hit_of_a_genred_collection_is_tagged_and_others_are_not(monkeypatch):
     import sqlite3
     from types import SimpleNamespace
-    from app import retrieval
+    from app.ask import retrieval
     from app.ask import works
     monkeypatch.setattr(works, "attach_first_published", lambda c, h: None)
     monkeypatch.setattr(retrieval.verify_on_use, "annotate", lambda con, h: None)
@@ -871,6 +877,6 @@ def test_every_hit_of_a_genred_collection_is_tagged_and_others_are_not(monkeypat
 
 def test_every_genred_plugin_exists():
     from pathlib import Path
-    from app import retrieval
-    plugins = {p.name for p in (Path(retrieval.__file__).parent / "plugins").iterdir() if p.is_dir()}
+    from app.ask import retrieval
+    plugins = {p.name for p in (Path(retrieval.__file__).parents[1] / "plugins").iterdir() if p.is_dir()}
     assert set(retrieval.SOURCE_GENRE) <= plugins

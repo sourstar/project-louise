@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import db, node_state
+from ..store import db, node_state
 from ..transfer.bucket import Priority
 from ..transfer.manager import Direction, get_manager
 
@@ -55,7 +55,7 @@ SEEDING_ASKED_KEY = "seeding_table_asked"
 SEEDING_AT_KEY = "seeding_table_at"
 #: the table: a row a torrent, written where a row changed
 ROWS_TABLE = "seeding_rows"
-#: a page asks at most this often (app/web.py)...
+#: a page asks at most this often (app/surfaces/web.py)...
 ASK_EVERY_S = 10.0
 #: ...and the beat keeps the table current while one asked within this long
 ASK_FRESH_S = 30.0
@@ -68,7 +68,7 @@ STATE_WAIT_S = 0.5
 #: len/SWEEP beats, at ~36 µs a handle
 SWEEP = 256
 #: the modes that seed — read off the one table of what a mode runs
-#: (app/node_state.py: MODE_RUNS), never a second list: "pause" seeds nothing
+#: (app/store/node_state.py: MODE_RUNS), never a second list: "pause" seeds nothing
 SEEDING_STATES = tuple(state for state in db.WORKER_STATES
                        if node_state.runs(state, node_state.SEED))
 
@@ -720,7 +720,7 @@ def _float_control(con, key: str) -> float | None:
 def ask(con, *, now: float | None = None) -> None:
     """A page wants the seeding table: the worker's beat keeps it current
     for ASK_FRESH_S from now (`wanted`). The web asks at most every
-    ASK_EVERY_S while a Network page streams (app/web.py)."""
+    ASK_EVERY_S while a Network page streams (app/surfaces/web.py)."""
     db.set_control(con, SEEDING_ASKED_KEY, repr(time.time() if now is None else now))
 
 
@@ -750,11 +750,11 @@ def tick(collections, cons: dict, control_con, worker_state: str) -> None:
         # Invariant 9 says a yellow/red collection without an ack is "not
         # discovered, not imported, not exchanged". Acquisition, scan and
         # archive were gated; the OUTBOUND path never consulted
-        # app/licensing.py at all, so this peer went on serving a corpus
+        # app/engines/licensing.py at all, so this peer went on serving a corpus
         # whose terms it had not accepted. Withheld collections are
         # excluded from the live set, which both refuses to start them and
         # — via retain — stops any handle already running.
-        from .. import licensing
+        from ..engines import licensing
         allowed = set()
         for c in collections:
             try:

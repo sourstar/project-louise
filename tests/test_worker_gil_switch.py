@@ -1,4 +1,4 @@
-"""THE GIL'S SWITCH INTERVAL IN THE WORKER (app/worker.py `GIL_SWITCH_S`;
+"""THE GIL'S SWITCH INTERVAL IN THE WORKER (app/node/worker.py `GIL_SWITCH_S`;
 docs/notes/scheduling.md pitfall 29): a scan's every stat waited for the
 GIL's switch interval beside the worker's busy threads — gutenberg-nemo's
 862 s for 79k unchanged books. The worker sets it before any thread starts,
@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from app import worker
+from app.node import worker
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def interval():
 
 
 def test_the_worker_sets_its_interval_before_anything_starts(interval, monkeypatch):
-    from app import log_lines
+    from app.format import log_lines
     from app.hold import lock as lock_mod
     seen = []
     monkeypatch.setattr(log_lines, "install", lambda: seen.append(sys.getswitchinterval()))

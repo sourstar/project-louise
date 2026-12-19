@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db
+from app.node import worker_embed
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -50,19 +52,19 @@ def test_fts_takes_its_turn_after_one_batch_not_after_the_corpus(tmp_path, small
     scope = db.get_scope(con)
 
     # Nothing rdf-done: no fts work exists, so rdf runs.
-    stage, first = worker._next_book(con, scope, embed_allowed=False)
+    stage, first = worker_embed._next_book(con, scope, embed_allowed=False)
     assert stage == "rdf"
     con.execute("UPDATE documents SET rdf_done=1 WHERE uid=?", (first["uid"],))
     con.commit()
 
     # One document pending is short of a batch — rdf keeps the turn.
-    stage, second = worker._next_book(con, scope, embed_allowed=False)
+    stage, second = worker_embed._next_book(con, scope, embed_allowed=False)
     assert stage == "rdf", "fts must not pay a whole writer for one document"
     con.execute("UPDATE documents SET rdf_done=1 WHERE uid=?", (second["uid"],))
     con.commit()
 
     # A batch is ready, and rdf has NOT finished the corpus.
-    stage, _row = worker._next_book(con, scope, embed_allowed=False)
+    stage, _row = worker_embed._next_book(con, scope, embed_allowed=False)
     assert stage == "fts", "a full batch must take the turn from rdf"
     assert con.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=0"
                        ).fetchone()[0] > 0
@@ -76,7 +78,7 @@ def test_the_tail_still_indexes_when_it_is_short_of_a_batch(tmp_path, monkeypatc
     con.execute("UPDATE documents SET rdf_done=1")        # rdf fully done
     con.commit()
 
-    stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False)
+    stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False)
     assert stage == "fts" and row is not None
 
 
@@ -89,7 +91,7 @@ def test_fts_progresses_before_rdf_has_finished_the_corpus(tmp_path, small_batch
     total = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
 
     for _ in range(6):
-        stage, row = worker._next_book(con, scope, embed_allowed=False)
+        stage, row = worker_embed._next_book(con, scope, embed_allowed=False)
         if row is None:
             break
         if stage == "rdf":
@@ -122,7 +124,7 @@ def test_version_reindex_does_not_starve_new_document_ingestion(tmp_path, monkey
     con.execute("UPDATE documents SET rdf_done=1, fts_done=0 WHERE uid=?", (fresh,))
     con.commit()
 
-    stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False)
+    stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False)
     assert stage == "fts" and row["uid"] == fresh, \
         "never-indexed documents come before version-driven re-indexing"
 
@@ -139,5 +141,5 @@ def test_version_reindex_still_happens_once_caught_up(tmp_path, monkeypatch):
                 (config.FTS_VERSION - 1, stale))
     con.commit()
 
-    stage, row = worker._next_book(con, db.get_scope(con), embed_allowed=False)
+    stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False)
     assert stage == "fts" and row["uid"] == stale

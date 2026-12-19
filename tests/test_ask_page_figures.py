@@ -5,7 +5,7 @@ to the origin's page that shows it (operator, 2026-10-21: "either the
 link or the picture shall be present")."""
 from types import SimpleNamespace
 
-from app import web
+from app.surfaces import web
 from app.ask import results as ask_results
 from tests.test_web_pages import client  # noqa: F401
 
@@ -96,7 +96,7 @@ def test_a_picture_named_in_prose_is_linked(client, monkeypatch):  # noqa: F811
 
 
 def _reader(client, monkeypatch, *, record_line=2, cls="green", per_seq=None):  # noqa: F811
-    from app import reader
+    from app.ask import reader
     from app.ask import figures as figures_mod
     codex = SimpleNamespace(collection_id="cid-gutenberg", record_line=record_line,
                             license=SimpleNamespace(cls=cls), slicing={})

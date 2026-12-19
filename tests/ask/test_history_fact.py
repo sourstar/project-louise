@@ -53,7 +53,7 @@ def test_a_node_that_parses_nothing_lands_the_version_and_reads_nothing(tmp_path
 
 
 def test_the_read_goes_through_the_parse_pool(tmp_path, cellar_mock, monkeypatch):
-    from app import parallel
+    from app.engines import parallel
     kinds = []
     real = parallel.compute
 

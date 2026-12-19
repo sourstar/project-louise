@@ -218,7 +218,7 @@ def count_stream(dated: Iterator[tuple[int, str]], procs: int, chunk: int = 500)
         return total
     import multiprocessing
     from collections import deque
-    from app import parallel
+    from app.engines import parallel
     with ProcessPoolExecutor(max_workers=procs, mp_context=multiprocessing.get_context("spawn"),
                              initializer=parallel.child_start,
                              initargs=(parallel.name_process, parallel.COUNT_COMM)) as ex:
@@ -309,7 +309,7 @@ def derive(counts: collections.Counter, run: str = "") -> tuple[list[dict], dict
 
 def transform(raw: Path, final: Path, procs: int | None = None) -> None:
     """The dump -> the pairs (`FINAL`) and the 1900s counts (`MODERN`)."""
-    from .. import parallel
+    from ..engines import parallel
     procs = parallel.processes() if procs is None else procs
     years = print_years(pages(raw))                                 # two passes: the Indici first
     counts = count_stream(scan_pages(pages(raw), years, 1400, 1999), procs)
@@ -349,7 +349,7 @@ class WikisourceReadingsSource:
     source_id = SOURCE_ID
     ref_version = RULES_VERSION
     license_class = LicenseClass.GREEN          # CC BY-SA 3.0: credited, shared alike
-    #: the credit shown beside a reading of it (app/credits.py: a credit
+    #: the credit shown beside a reading of it (app/ask/credits.py: a credit
     #: follows what is shown)
     attribution = ATTRIBUTION
     namespaces: list[str] = []

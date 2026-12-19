@@ -127,7 +127,7 @@ def test_the_fast_area_needs_a_whole_copy_and_the_files_area_none():
     mounted: every `<kind>/<tag>` of today's `/data/cache` that is not a
     FILES kind must be in the fast copy. The files area may start empty: its
     packs are kept only upon need and built again by their readers
-    (operator 2026-11-14; app/derived.py `evict_idle`)."""
+    (operator 2026-11-14; app/store/derived.py `evict_idle`)."""
     data = "/mnt/ssd4/apps/louise-rag/data"
     fast, files = "/mnt/ssd5/louise-cache", "/mnt/ssd3/louise-files"
     tree = {data: ["cache", "pubmed-pack"], f"{data}/cache": ["wikidata-pack", "legi-facts", "x.lock"],
@@ -153,7 +153,7 @@ def test_the_fast_area_needs_a_whole_copy_and_the_files_area_none():
 
 
 def test_the_deploy_s_files_kinds_are_derived_s():
-    from app import derived
+    from app.store import derived
     assert fm.FILES_KINDS == derived.FILES
 
 

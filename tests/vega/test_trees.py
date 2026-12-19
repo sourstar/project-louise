@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app import louise
+from app.surfaces import louise
 from app.hold.codex import canonical_json, digest
 from app.vega import trees
 
@@ -71,7 +71,7 @@ def test_the_command_says_what_moved_and_exits_by_it(tmp_path, capsys, monkeypat
     assert louise.main(["hold", "embedder", "tree-diff", str(a), str(b), "--json"]) == 1
     assert json.loads(capsys.readouterr().out)["same"] == 3
     assert louise.main(["hold", "embedder", "tree-diff", str(a), str(tmp_path / "none.json")]) == 2
-    monkeypatch.setattr("app.config.VEGA_URL", "")
+    monkeypatch.setattr("app.store.config.VEGA_URL", "")
     image = digest(canonical_json(AFTER))
     assert louise.main(["hold", "embedder", "tree-diff", str(a), image]) == 2, \
         "a digest needs VEGA_URL to be read from"

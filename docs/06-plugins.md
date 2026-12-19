@@ -61,19 +61,19 @@ class CorpusSource(Protocol):
     # its validity forgotten, KEPT AND DEGRADED, never an error (one unit,
     # one document; *amended 2026-11-29*, operator: "Keep the newer and mark
     # it as degraded": `in_scope` 3, its reason in the manifest's `degraded`
-    # table, `by` the document in use; app/discovery.py, `louise dev
+    # table, `by` the document in use; app/engines/discovery.py, `louise dev
     # retire-superseded`)
     def superseded_ids(self, ref: DocRef) -> list[str]: ...
 
     # optional: the bytes a parse of this row reads, where the row's `size`
     # misleads (a zip's members unpacked, from its central directory) — the
-    # parse pool's memory admission (app/plugin_io.py `parse_size`). None:
+    # parse pool's memory admission (app/engines/plugin_io.py `parse_size`). None:
     # the row's size
     def parse_size(self, row) -> int | None: ...
 
     # optional class attribute, for a validity axis whose base holds
     # ORIGINALS, not every version: a held amendment ends the text it
-    # replaced (05 §5.1, chain rule 2; app/validity.py). Kept in the manifest
+    # replaced (05 §5.1, chain rule 2; app/engines/validity.py). Kept in the manifest
     # (`validity_changes_end`); a collection whose origin dates every version
     # leaves it False and keeps the origin's word
     VALIDITY_ENDS_AT_AMENDMENT: bool = False
@@ -90,7 +90,7 @@ its held version (app/ask/articles.py).
 must share the same kind of backend … any collection must fall in a
 'template'. Depending on the future needs we can add cases to the
 backend"). For each origin form it reads, a source names the template the
-form falls in (`app/backend.py`):
+form falls in (`app/engines/backend.py`):
 - **member**: each record is addressed in the origin itself and read where it lies;
 - **container-pack**: one Parquet pack per container, built in one pass by one builder;
 - **dump-pack**: a pack directory built by resumable passes under one writer.
@@ -419,7 +419,7 @@ changed to the peer id by default or customizable", and the same day:
 set my customized identity to 'Project Louise'"). It is read at every
 request, so a change needs no restart (a torrent session's trackers hear
 it at the session's next start). One module writes it
-(`app/fetch_identity.py`); a fetch that declares nothing stays as it is.
+(`app/store/fetch_identity.py`); a fetch that declares nothing stays as it is.
 
 The spec has two halves, and 09 §9.17 lists which field is in which.
 What **identifies** the origin enters the Codex as `origin.spec`,
@@ -759,10 +759,10 @@ run the snapshot names. The origin's own index of that run answers where
 the unit is: Wikimedia's multistream index for a page. Where the origin
 publishes no index, the node builds one from the run in one pass, on the
 parse pool. Either way the key's table is DERIVED data, placed by
-app/derived.py and keyed on the index's or the dump's physical identity
+app/store/derived.py and keyed on the index's or the dump's physical identity
 (07 §7.8). It is rebuilt when that file changes, never exchanged, and
 answers a lookup without reading the index. The plugin declares this
-(`origin_key`, app/keyed_origin.py) from the parser version that writes
+(`origin_key`, app/engines/keyed_origin.py) from the parser version that writes
 the form. A collection whose Codex names an earlier parser keeps writing
 and reading the earlier locator until it is re-created (§6.1
 `PARSER_VERSION`). The manifest's locator stays the node's own, the bytes'

@@ -1,7 +1,8 @@
 """`hold rage-settings show|record` (07 §7.3, 09 §9.19)."""
 from __future__ import annotations
 
-from app import louise, run_check
+from app.surfaces import louise
+from app.engines import run_check
 from app.hold import collection as col, rage_settings as es, envelope as env
 from tests.hold.conftest import KEY
 from tests.hold.test_embedder_cli import _collection
@@ -56,7 +57,7 @@ def test_record_names_what_it_recommends(tmp_path, monkeypatch, capsys):
 
 
 def test_record_needs_a_card_type(tmp_path, monkeypatch, capsys):
-    from app import config
+    from app.store import config
     from app.rage import settings as rs
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "no-config-here"))
     monkeypatch.setattr(config, "GPU_PROBE_URL", "")

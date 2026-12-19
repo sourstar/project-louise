@@ -55,7 +55,7 @@ SPAN = (1100, 1400)
 def prepared(query: str, searched: dict, tlio: bool) -> dict:
     """The search result as the answer's prompt reads it: the shipped chat
     copy, TLIO's glosses on or off (`reading.CHAT_TLIO`), under Quality."""
-    from app import historical, reading
+    from app.ask import historical, reading
     result = {**searched, "hits": [dict(h) for h in searched.get("hits") or []]}
     keep, reading.CHAT_TLIO = reading.CHAT_TLIO, tlio
     try:
@@ -67,14 +67,15 @@ def prepared(query: str, searched: dict, tlio: bool) -> dict:
 
 
 def answer(query: str, searched: dict, tlio: bool) -> str:
-    from app import llm, retrieval
+    from app.engines import llm
+    from app.ask import retrieval
     msgs = retrieval.build_answer_messages(query, prepared(query, searched, tlio), "it")
     return llm.strip_think(llm.chat(msgs, temperature=0.0, max_tokens=600)).strip()
 
 
 def arm_readings(text: str, year, tlio: bool) -> list:
     """The readings the chat copy of `text` applies at `year`, TLIO on or off."""
-    from app import reading
+    from app.ask import reading
     found = reading.lookup(reading.words_of([text]))
     keep, reading.CHAT_TLIO = reading.CHAT_TLIO, tlio
     try:
@@ -228,8 +229,9 @@ def _score(key: list[dict], choices: list[dict], keep) -> dict:
 
 
 def make(a) -> int:
-    from app import collections as collections_mod
-    from app import llm, reading
+    from app.engines import collections as collections_mod
+    from app.engines import llm
+    from app.ask import reading
     from tools.measure import reading_known_items as ki
     from tools.measure import reading_store
     from tools.measure import reading_summary_eval as ev

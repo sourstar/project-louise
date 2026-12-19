@@ -10,8 +10,9 @@ and gutenberg's demo⊂full ladder is a genuine ladder.
 """
 import pytest
 
-from app import collections as collections_mod, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.surfaces import web
+from app.node import collection_card
 from app.acquire.spec import (Filter, estimated_bytes_for, profile_parts,
                                resolve_profile)
 from app.acquire.specs import ACQUIRE_REGISTRY, EMBEDDED_SPEC
@@ -65,7 +66,7 @@ def test_profile_parts_splits_and_trims():
 def test_engine_filters_files_for_a_combined_profile(tmp_path, mock_server):
     """End to end through the engine: a combined profile selects exactly the
     union of its slices and nothing else."""
-    from app import db
+    from app.store import db
     from app.acquire import engine
     from app.acquire.spec import (AcquisitionSpec, ChecksumSource, DeltaSpec,
                                    Endpoint, RemoteFile, Transport)

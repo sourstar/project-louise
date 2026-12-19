@@ -12,8 +12,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, db, fts, louise, query_service
-from app import collections as collections_mod
+from app.surfaces import api, louise
+from app.store import db, fts
+from app.ask import query_service
+from app.engines import collections as collections_mod
 from app.ask import facets, filters, ranges
 from app.hold import collection as col
 from app.hold import shard as shard_mod

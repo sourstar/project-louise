@@ -9,7 +9,8 @@ the report: dim NULL -> 768 after one check, and a new events row each run.
 And one collection whose manifest could not be opened made the whole report
 raise, so a real refusal beside it vanished.
 """
-from app import collections as collections_mod, db, spaces
+from app.engines import collections as collections_mod, spaces
+from app.store import db
 
 
 def _hash(monkeypatch, value, weak=False):

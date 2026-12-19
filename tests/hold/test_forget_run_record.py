@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from app import display_names as dn, louise
+from app.store import display_names as dn
+from app.surfaces import louise
 from app.hold import deposit, forget as forget_mod, workflow
 
 

@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import louise
+from app.surfaces import louise
 from app.hold import codex as cx, collection as col, lock as lock_mod, pin_run, refit as refit_mod
 from app.plugins.wikidata import chunker as _wd
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
@@ -41,7 +41,7 @@ FIT = ("max_tokens=120", f"tokenizer={_SHA}")
 
 @pytest.fixture
 def words(tmp_path, monkeypatch):
-    from app import config
+    from app.store import config
     d = tmp_path / "tokenizers"
     d.mkdir()
     (d / f"{_SHA[7:]}.json").write_bytes(_TOK_JSON)
@@ -61,7 +61,9 @@ def signer(monkeypatch):
 
 
 def _embed_as_cut(root, codex):
-    from app import db, embeddings, fts, layers, plugin_io
+    from app.store import db, fts
+    from app.engines import embeddings, plugin_io
+    from app.format import layers
     coll = _local(root, NAME)
     con = db.connect(coll)
     try:
@@ -100,7 +102,7 @@ def held_gb(isolated_config, tmp_path, corpus_dir, words, signer):
     tree, an annotations collection annotating the latest snapshot whose
     cascade record names the old id, and platform.toml's quarantine list
     naming both ids."""
-    from app import platform_config
+    from app.store import platform_config
     from app.hold import annotations as ann, cascade, check as chk, rage_settings, records as rec, snapshot as sn
     from tests.hold.test_annotations import a_claim, claims_file
     book = corpus_dir / "10002" / "pg10002.txt.utf8"
@@ -140,7 +142,7 @@ def held_gb(isolated_config, tmp_path, corpus_dir, words, signer):
     platform_config.platform_path().write_text(
         f'[node]\nquarantine = "report"\nquarantine_in_use_before = ["{old.collection_id}", '
         f'"{ed.collection_id}"]\n', encoding="utf-8")
-    from app import node_state
+    from app.store import node_state
     node_state.path().parent.mkdir(parents=True, exist_ok=True)
     ns = sqlite3.connect(node_state.path())
     ns.execute("CREATE TABLE IF NOT EXISTS control(key TEXT PRIMARY KEY, value TEXT)")
@@ -172,13 +174,13 @@ def _dense(root):
 
 
 def _rows(root, books):
-    from app import embeddings
+    from app.engines import embeddings
     got = embeddings.held_chunks(_local(root, NAME), books)
     return {b: {cid: v["text"] for cid, v in got.of(b).items()} for b in books}
 
 
 def _entries(root, native):
-    from app import fts
+    from app.store import fts
     coll = _local(root, NAME)
     return sum(fts.books_held(g, [native], coll) for g in fts.existing_groups(coll))
 
@@ -188,7 +190,7 @@ def _naming_left(root, name, cid):
     vector table, text index and databases too), its collection file and
     platform.toml — read here, byte for byte, independently of the refit's
     own sweep; what the refit set aside excepted."""
-    from app import platform_config
+    from app.store import platform_config
     hexid = cid.split(":", 1)[1].encode()
     out = []
     for p in sorted([*(root / name).rglob("*"), *root.glob("*.toml"), platform_config.platform_path()]):
@@ -201,7 +203,7 @@ def _naming_left(root, name, cid):
 def _tree(root):
     """The bytes the refit may write, stat by stat: both collections' folders,
     their files, platform.toml and node.sqlite."""
-    from app import node_state, platform_config
+    from app.store import node_state, platform_config
     out = {}
     for p in sorted([*(root / NAME).rglob("*"), *(root / "gb-editions").rglob("*"), *root.glob("*.toml"),
                      platform_config.platform_path(), node_state.path()]):
@@ -243,12 +245,12 @@ def test_the_one_affected_book_is_reset_and_the_identity_replaced_everywhere(hel
     assert _naming_left(root, "gb-editions", ed.collection_id) == []
     assert _naming_left(root, "gb-editions", old.collection_id) == []
     assert (root / "gb-editions.toml").read_text().count(ed_now.collection_id) == 1
-    from app import node_state
+    from app.store import node_state
     ns = sqlite3.connect(node_state.path())
     assert ns.execute("SELECT COUNT(*) FROM control WHERE key=?", (f"publish:{NAME}",)).fetchone()[0] == 0
     ns.close()
     # the cascade's record and platform.toml's quarantine list, through their writers
-    from app import platform_config
+    from app.store import platform_config
     from app.hold import cascade
     assert cascade.woken(root, "gb-editions")["sources"] == {new.collection_id: "2026-09"}
     assert platform_config.load().quarantine_in_use_before == (new.collection_id, ed_now.collection_id)
@@ -294,7 +296,7 @@ def test_refused_while_the_worker_runs_and_the_refusal_names_how_the_node_stays_
 
 def test_the_worker_takes_the_node_wide_lock_at_boot_and_waits_for_an_offline_pass(tmp_path, monkeypatch,
                                                                                    capsys):
-    from app import worker
+    from app.node import worker
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path))
     seen = []
     monkeypatch.setattr(worker, "_main_locked", lambda: seen.append(lock_mod.holder(
@@ -544,7 +546,8 @@ def test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through
     import os
     import types
 
-    from app import auth, collections as collections_mod, users
+    from app.ask import auth, users
+    from app.engines import collections as collections_mod
     root, old, _h, ed = held_gb
     bea = auth.Viewer("bea", "user")
     users.add("bea")
@@ -571,7 +574,7 @@ def test_a_collection_hidden_from_a_reader_by_the_users_tab_stays_hidden_through
 
 def test_a_users_file_that_does_not_read_refuses_in_the_plan(held_gb, capsys):
     """Whether a reader's hides name the old id is then not known."""
-    from app import users
+    from app.ask import users
     root, _old, _h, _e = held_gb
     users.path().parent.mkdir(parents=True, exist_ok=True)
     users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
@@ -585,7 +588,8 @@ def test_a_refit_that_forgets_what_names_the_id_outside_ends_in_words_and_a_reru
     `change.outside_left`): a follower that does nothing — the refit's own
     list as it was until 2026-12-19 — no longer ends in a refit that says
     done. Every step is marked; the journal is kept; mended, a rerun ends."""
-    from app import auth, collection_refs as refs, users
+    from app.ask import auth, users
+    from app.store import collection_refs as refs
     root, old, _h, _e = held_gb
     users.add("bea")
     users.set_profile("bea", hide_collections=[old.collection_id])
@@ -612,7 +616,7 @@ def test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun
     """It read at the plan; broken by the time the `platform` step re-points
     it, the refit stops in words with the step unmarked, and a rerun — the
     file mended — follows the hides and finishes."""
-    from app import auth, users
+    from app.ask import auth, users
     root, old, _h, _e = held_gb
     users.add("bea")
     users.set_profile("bea", hide_collections=[old.collection_id])
@@ -635,7 +639,7 @@ def test_a_users_file_that_stops_reading_mid_refit_stops_at_its_step_and_a_rerun
 
 
 def test_a_platform_file_its_writer_cannot_rewrite_refuses_in_the_plan(held_gb, capsys):
-    from app import platform_config
+    from app.store import platform_config
     root, old, _h, ed = held_gb
     platform_config.platform_path().write_text(
         f'[node]\nquarantine = "report"\nquarantine_in_use_before = [\n  "{old.collection_id}",\n'
@@ -646,7 +650,7 @@ def test_a_platform_file_its_writer_cannot_rewrite_refuses_in_the_plan(held_gb, 
 def test_a_held_index_writer_refuses_before_the_marker(held_gb, capsys):
     """Decided first, saved after: the text index's writers are taken before
     `state/refit.json` is written."""
-    from app import fts
+    from app.store import fts
     root, _old, _h, _e = held_gb
     coll = _local(root, NAME)
     g = next(iter(fts.existing_groups(coll)))
@@ -737,7 +741,7 @@ def test_a_shared_text_index_and_an_official_publication_refuse(held_gb, monkeyp
     sister refuses gb's refit naming her and `unshare`; her own refit is
     refused too (she reads gb's)."""
     import shutil
-    from app import text_index
+    from app.hold import text_index
     from app.hold import deposit
     root, old, _h, _e = held_gb
     (root / "rd" / "state").mkdir(parents=True)
@@ -760,7 +764,7 @@ def test_a_shared_text_index_and_an_official_publication_refuse(held_gb, monkeyp
 
 
 def test_the_refit_is_not_routed_the_worker_cannot_run_an_offline_pass():
-    from app import api_commands as ac
+    from app.surfaces import api_commands as ac
     with pytest.raises(ac.Refused, match="not routed: an OFFLINE pass"):
         ac.resolve(["hold", "collection", "refit"])
 
@@ -807,7 +811,7 @@ def _killing(monkeypatch, owner, attr, *, when=lambda *a, **k: True):
 
 
 def _inside(name):
-    from app import platform_config
+    from app.store import platform_config
     from app.hold import check as chk, snapshot as sn
     from app.hold import records as rec
     return {"reset: rows gone, index entries not": (refit_mod, "_reset", None),
@@ -899,7 +903,11 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
     served; the worker's own selections pick the reset book alone, cut by the
     new layers exactly as a fresh build cuts it, indexed and embedded again."""
     from types import SimpleNamespace
-    from app import copy_state, db, embeddings, fts, layers, run_check, spaces, worker
+    from app.hold import copy_state
+    from app.store import db, fts
+    from app.engines import embeddings, run_check, spaces
+    from app.format import layers
+    from app.node import worker_embed
     from app.hold import envelope as env, records as rec, runs as hold_runs
     root, _old, held, _e = held_gb
     assert _refit(root, *FIT) == 0
@@ -937,7 +945,7 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
         row = dict(con.execute("SELECT rowid, * FROM documents WHERE uid=?", (fresh[0],)).fetchone())
     finally:
         con.close()
-    chunks = worker._load_chunks(row, coll)
+    chunks = worker_embed._load_chunks(row, coll)
     fresh_root = tmp_path / "fresh"
     fl = [{"rule": "default", "chunker": {"id": "fixed", "version": 1, "params": {
         "tokens": 100, "overlap": 0, "max_tokens": 120, "tokenizer": _SHA}}, "input": {"form": "text"}}]
@@ -952,7 +960,7 @@ def test_the_worker_boots_on_the_result_gates_it_then_serves_it_and_redoes_the_o
     finally:
         fcon.close()
     assert [(c["id"], c["text"]) for c in chunks] == \
-        [(c["id"], c["text"]) for c in worker._load_chunks(frow, fcoll)], "cut as a fresh build cuts it"
+        [(c["id"], c["text"]) for c in worker_embed._load_chunks(frow, fcoll)], "cut as a fresh build cuts it"
     assert len(chunks) != len(held[int(row["native_id"])]), "cut otherwise than before"
     native = int(row["native_id"])
     fts.index_book(row["lang"] or "en", native, chunks, coll)
@@ -979,7 +987,7 @@ def test_a_tokenizer_that_cannot_be_loaded_is_refused_before_anything(held_gb, c
 def test_a_document_the_new_layers_cannot_cut_is_refused_never_counted_a_change(held_gb, monkeypatch, capsys):
     """A cut error counted as a change made every document "affected" and
     the run reset them all (10.5M vectors on gutenberg)."""
-    from app import layers
+    from app.format import layers
     root, old, _h, _e = held_gb
     real = layers.chunks_for_document
 
@@ -1012,7 +1020,7 @@ def test_a_change_wider_than_the_bound_is_refused_unless_stated(held_gb, monkeyp
 def test_a_half_done_refit_refuses_that_collection_at_boot(held_gb, monkeypatch, which):
     """Invariant 1's per-collection refusal: a worker started on a refit half
     done would cut and embed at the OLD layers what the refit reset."""
-    from app import spaces
+    from app.engines import spaces
     from app.hold import records as rec, snapshot as sn
     root, old, _h, ed = held_gb
     if which == "gb":
@@ -1104,7 +1112,8 @@ def test_the_dry_run_takes_no_index_writer_while_the_worker_runs(held_gb, monkey
 
 @pytest.mark.parametrize("switch", ["report", "enforce"])
 def test_what_search_does_at_restart_is_said_as_the_quarantine_switch_says(held_gb, capsys, switch):
-    from app import copy_state, platform_config
+    from app.hold import copy_state
+    from app.store import platform_config
     root, old, _h, ed = held_gb
     platform_config.platform_path().write_text(
         f'[node]\nquarantine = "{switch}"\nquarantine_in_use_before = ["{old.collection_id}", '
@@ -1128,7 +1137,10 @@ def test_the_worker_s_own_text_index_stage_redoes_the_one_book_at_the_new_layers
     reference this fixture's custom-tokenizer collection does not have (the
     harness that has them, tests/test_run_check.py's `node`, builds another
     collection); its selection and its cut are checked instead."""
-    from app import db, fts, worker
+    from app.store import db, fts
+    from app.node import worker_embed
+    from app.node import worker_fts
+    from app.node import worker_shared
     from app.hold import records as rec
     root, _old, held, _e = held_gb
     assert _refit(root, *FIT) == 0
@@ -1136,19 +1148,19 @@ def test_the_worker_s_own_text_index_stage_redoes_the_one_book_at_the_new_layers
     coll = rec.local_collection(root, NAME, new)
     con = db.connect(coll)
     try:
-        row = con.execute(worker._FTS_FRESH, (99,)).fetchone()
+        row = con.execute(worker_shared._FTS_FRESH, (99,)).fetchone()
         assert row is not None and row["uid"] == _dense(root), "the reset book is the stage's to redo"
-        worker.stage_fts(con, dict(row), coll)
-        assert con.execute(worker._FTS_FRESH, (99,)).fetchone() is None, "and nothing else"
+        worker_fts.stage_fts(con, dict(row), coll)
+        assert con.execute(worker_shared._FTS_FRESH, (99,)).fetchone() is None, "and nothing else"
         done = dict(con.execute("SELECT fts_done, embed_done FROM documents WHERE uid=?", (row["uid"],)).fetchone())
-        backlog = con.execute(worker._EMBED_BACKLOG, (99, 10)).fetchone()[0]
+        backlog = con.execute(worker_embed._EMBED_BACKLOG, (99, 10)).fetchone()[0]
     finally:
         con.close()
         fts.close_all()
     assert done == {"fts_done": 1, "embed_done": 0} and backlog == 1, "next, the embed stage: the one book"
     native = int(row["native_id"])
     assert _entries(root, native) > 0
-    chunks = worker._load_chunks(dict(row), coll)
+    chunks = worker_embed._load_chunks(dict(row), coll)
     assert len(chunks) != len(held[native]) and all(c["id"].startswith(row["uid"]) for c in chunks)
 
 
@@ -1157,7 +1169,7 @@ def test_the_worker_s_own_text_index_stage_redoes_the_one_book_at_the_new_layers
 def _no_source(root, native=10009, *, vectors=False):
     """A manifest row whose book has no epub, txt or rdf (gutenberg's 34): the
     old layers cannot cut it either."""
-    from app import embeddings
+    from app.engines import embeddings
     m = sqlite3.connect(root / NAME / "state" / "manifest.sqlite")
     row = dict(zip([c[1] for c in m.execute("PRAGMA table_info(documents)")],
                    m.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()))
@@ -1210,7 +1222,8 @@ def test_a_refit_back_to_an_earlier_codex_sets_aside_in_a_folder_of_its_own(held
 
 def test_the_web_does_not_search_a_collection_whose_refit_is_half_done(held_gb, monkeypatch):
     from fastapi import HTTPException
-    from app import collections as collections_mod, query_service
+    from app.engines import collections as collections_mod
+    from app.ask import query_service
     from app.hold import records as rec
     root, _old, _h, _e = held_gb
     restore = _killing(monkeypatch, refit_mod, "_drop_index_entries")
@@ -1255,10 +1268,13 @@ class _Refusing:
 def _written_by_the_embed_stage(tmp_path, monkeypatch, status, text):
     """The error the worker's real parallel embed stage writes for that
     answer (`_embed_parallel`, `record_error`), never a typed string."""
-    from app import collections as collections_mod, config, db, embeddings, worker
+    from app.engines import collections as collections_mod, embeddings
+    from app.store import config, db
+    from app.node import worker_embed
+    from app.node import worker_deferrals
     from app.verify import backend_gate
     from tests.test_endpoint_classification import _collection
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")
     backend_gate.reset_cache()
     d = tmp_path / "encoder-stage"
@@ -1268,7 +1284,7 @@ def _written_by_the_embed_stage(tmp_path, monkeypatch, status, text):
     monkeypatch.setattr(embeddings.httpc, "post", _Refusing(status, text).post)
     try:
         con = db.connect(c)
-        worker._embed_parallel(con, c, collections_mod.recipe_for(c))
+        worker_embed._embed_parallel(con, c, collections_mod.recipe_for(c))
         error = con.execute("SELECT error FROM documents WHERE uid='fake:2'").fetchone()[0]
         con.close()
     finally:
@@ -1345,7 +1361,7 @@ def test_the_codex_line_keeps_its_comment_and_the_file_its_line_endings(held_gb)
 
 def test_a_document_the_old_layers_cannot_cut_and_the_new_can_goes_through_holding(held_gb, monkeypatch, capsys):
     """It holds vectors: refused, never counted a change."""
-    from app import layers
+    from app.format import layers
     root, old, _h, _e = held_gb
     dense = _dense(root)
     real = layers.chunks_for_document
@@ -1375,7 +1391,7 @@ def test_the_dry_run_does_not_call_a_refused_document_unchanged(held_gb, capsys)
 def test_the_old_layers_tokenizer_is_loaded_too(held_gb, tmp_path, monkeypatch, capsys):
     """After a first refit the old layers pin a tokenizer; one that cannot be
     loaded makes every old cut fail: refused in the plan, named."""
-    from app import config
+    from app.store import config
     root, _old, _h, _e = held_gb
     assert _refit(root, *FIT) == 0
     tok = Tokenizer(models.WordLevel({"[UNK]": 0, "a": 1}, unk_token="[UNK]"))
@@ -1401,7 +1417,7 @@ def test_every_reader_of_an_annotations_collection_leaves_it_out_mid_refit(held_
     target's refit is under way is left out of it, through the boot check's
     own function."""
     import datetime
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask import annotations as ask_ann
     from app.hold import cascade, cascade_keeper
     from app.share import seeder
@@ -1437,11 +1453,13 @@ def test_every_reader_of_an_annotations_collection_leaves_it_out_mid_refit(held_
 def _written_by_the_serial_stage(tmp_path, monkeypatch, status, text):
     """The error the worker's SERIAL embed step writes (`_run_step` → its
     error writer) for that answer."""
-    from app import config, db, worker
-    from app import embeddings
+    from app.store import config, db
+    from app.node import worker
+    from app.node import worker_deferrals
+    from app.engines import embeddings
     from app.verify import backend_gate
     from tests.test_endpoint_classification import _collection
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")
     backend_gate.reset_cache()
     d = tmp_path / "serial-stage"
@@ -1491,7 +1509,9 @@ def test_documents_gaining_their_first_cut_are_a_change_even_when_they_are_the_o
         held_gb, monkeypatch, capsys):
     """"Nothing to refit" is decided after the documents the old layers could
     not cut and the new ones can are counted."""
-    from app import embeddings, fts, layers
+    from app.engines import embeddings
+    from app.store import fts
+    from app.format import layers
     root, old, _h, _e = held_gb
     m = _marks(root)
     other = next(u for u in m if u.endswith("10003"))
@@ -1531,7 +1551,9 @@ def test_the_uncut_line_names_the_error_of_the_document_it_shows(held_gb, capsys
 
 def test_an_annotations_collection_left_out_mid_refit_is_said_wherever_one_is_read(held_gb, monkeypatch, capsys):
     from fastapi import HTTPException
-    from app import collections as collections_mod, effective_config, query_service
+    from app.engines import collections as collections_mod
+    from app.hold import effective_config
+    from app.ask import query_service
     from app.share import offer
     root, _old, _h, ed = held_gb
 
@@ -1561,12 +1583,14 @@ def test_an_annotations_collection_left_out_mid_refit_is_said_wherever_one_is_re
     assert ed.collection_id in as_the_node(offer.held_ids)
     # the Library's refused list
     from fastapi.testclient import TestClient
-    from app import config, spaces, web
+    from app.store import config
+    from app.engines import spaces
+    from app.surfaces import web
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
 
-    from app.api import app as the_app
+    from app.surfaces.api import app as the_app
 
     def page():
         with TestClient(the_app) as c:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 
-from app import embeddings
+from app.engines import embeddings
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
 from tests.hold.test_template import recipe
 from tools import cross_vendor_check as cvc

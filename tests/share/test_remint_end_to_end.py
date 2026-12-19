@@ -24,7 +24,8 @@ from dataclasses import replace
 
 import pytest
 
-from app import config, db, embeddings
+from app.store import config, db
+from app.engines import embeddings
 from app.hold import carry, collection as col, export as exp, land as landing, records as rec, \
     snapshot as sn, vectors_build as vb
 from app.hold.codex import Parser

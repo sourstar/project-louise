@@ -92,7 +92,7 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     figs = [(sha, dsc.prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"]))
             for sha, data in read_set.load(m["set"])]
     if reload is None:
-        from app import model_load
+        from app.engines import model_load
 
         def reload() -> None:
             model_load.unload(server, model)
@@ -100,8 +100,8 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     # STREAMED, as the read stage reads (its R1 closes a figure's stream for a
     # question): the gate measures that mode, and one unstreamed reading of the
     # first figure is held to the same bytes (`read_gate`'s `unstreamed`)
-    from app import model_use
-    with model_use.not_work():          # a gate's readings are no figure described (app/model_use.py)
+    from app.engines import model_use
+    with model_use.not_work():          # a gate's readings are no figure described (app/engines/model_use.py)
         verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, cancelled), reload,
                                 slots=step_create.slots_of(load.engine), unstreamed=describer.read)
     after = step_create.load_in_force(server, model, vega_url, get=get)
@@ -217,7 +217,7 @@ class At:
 def _snapshot_parts(root: Path, source_name: str, snapshot_id: str):
     """The source snapshot's record parts, its shard directory, and the
     plugin's `renditions` and `read_slices` (None where it has none)."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     from . import seed
     snap = seed.latest_snapshot(root, source_name, snapshot_id)
     d = col.shard_dir_of(Path(root), source_name)
@@ -240,7 +240,7 @@ def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
     (the Met's primaryImageSmall) is read once, whole: the plugin says which
     (its `renditions`). A source plugin that names no slices offers nothing
     to choose: every figure is walked, whatever her file says."""
-    from app import slice_scope
+    from app.engines import slice_scope
     from app.pack import records
     from . import figures as figs_mod, shard as shard_mod
     container = d / shard_mod.figures_path(s.slice, s.n)
@@ -324,7 +324,7 @@ def _count_part(shard_dir: str, plugin_name: str | None, part_slice: str, n: int
     """One record part's figures, counted per slice (`count_slices`' task: a
     module-level function, the plugin resolved HERE, in the child)."""
     from types import SimpleNamespace
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     renditions, sliced = _hooks(PLUGIN_REGISTRY.get(plugin_name or ""))
     out: dict[str, dict[str, Any]] = {}
     last_uid = None
@@ -353,7 +353,7 @@ def count_slices(root: Path, name: str) -> dict[str, Any]:
     web process; Architecture's B3, 2026-12-07). Written to
     `read-slices.json` (state, never corpus: made again from the snapshot)
     and returned."""
-    from app import parallel
+    from app.engines import parallel
     from . import seed
     codex = col.read(root, name)
     so = codex.step_of
@@ -398,7 +398,7 @@ def held_totals(counted: dict[str, Any] | None, held: Any) -> tuple[int, int] | 
     holds. None where no count is made."""
     if counted is None:
         return None
-    from app import slice_scope
+    from app.engines import slice_scope
     rows = counted.get("slices") or {}
     every = held is None or held == "all"
     want = () if every else tuple(str(x) for x in held)
@@ -485,7 +485,7 @@ def held_slices(name: str) -> tuple[str, ...] | None:
     else the list (empty: a new step-sister, nothing grown yet). HER file's
     fault, or a load that fails, RAISES `SlicesUnreadable`: never "every
     slice" (days of GPU) and never "none" by mistake."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         c = collections_mod.by_name(name)
     except Exception as e:   # noqa: BLE001 — her file, or the load itself: said, never guessed
@@ -518,7 +518,7 @@ def only_uids(text: str, source_id: str) -> frozenset[str]:
 def only_list(root: Path, name: str, text: str) -> frozenset[str]:
     """`only_uids` for her source: its plugin's `source_id` names a bare id's
     records (the Met's `met`)."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     source = col.step_source(root, col.read(root, name))
     plugin_name = getattr(col.read(root, source), "plugin", None)
     plugin = PLUGIN_REGISTRY.get(plugin_name)

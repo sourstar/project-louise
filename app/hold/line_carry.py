@@ -210,7 +210,7 @@ def _carrier(plugin_id: str, to_version: int, from_version: int):
     where the plugin declares it (wikidata 3 -> 4 sorts them, 09 §9.5)."""
     key = (plugin_id, int(to_version), int(from_version))
     if key not in _carriers:
-        from app import collections as collections_mod
+        from app.engines import collections as collections_mod
         plugin = collections_mod.plugin_at(collections_mod.PLUGIN_REGISTRY[plugin_id], int(to_version))
         fn = getattr(plugin, "carried_origin", None)
         fk = getattr(plugin, "carried_keys", None)
@@ -291,7 +291,7 @@ def carry_part(src: str, dst: str, plugin_id: str, to_version: int, from_version
 
 def _run_reader(plugin_id: str, to_version: int):
     """The plugin's `run_of_locator` (a dated locator or origin's run), or None."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin = collections_mod.plugin_at(collections_mod.PLUGIN_REGISTRY[plugin_id], int(to_version))
     fn = getattr(plugin, "run_of_locator", None)
     return fn if callable(fn) else None
@@ -301,7 +301,7 @@ def _run_reader(plugin_id: str, to_version: int):
 
 def _check(root: Path, from_name: str, src, to_name: str, to) -> tuple[Any, int, int]:
     """The source snapshot, the target's parser and the source's — or a refusal."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.pack import records as pack_records
     from app.pack import slicing
 
@@ -425,7 +425,7 @@ def carry(root, to_ref: str, from_ref: str, *, workers: int | None = None, dry_r
     snapshot under the same id, held to the source's part for part, and
     signed where this peer has a key. The caller holds `to_ref`'s write lock;
     the source is only read."""
-    from app import parallel
+    from app.engines import parallel
 
     from . import collection as col
     from . import records as rec

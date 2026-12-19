@@ -1,4 +1,4 @@
-"""A voice's encoding is made before a reader waits for it (app/voice_ping.py).
+"""A voice's encoding is made before a reader waits for it (app/ask/voice_ping.py).
 
 Operator, 2026-11-25: "upon voice swap seng a ping to make the model
 re-encode", then, narrowing it: "The only voice ping purpose is to do the
@@ -20,8 +20,10 @@ import types
 import httpx
 import pytest
 
-from app import httpc, model_load, node_state, speech, users, voice, voice_ping
-from app.platform_config import SpeechConfig
+from app.engines import httpc, model_load
+from app.store import node_state
+from app.ask import speech, users, voice, voice_ping
+from app.store.platform_config import SpeechConfig
 
 SERVER = "http://localai:8080"
 TTS = "louise-tts-omnivoice"

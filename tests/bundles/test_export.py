@@ -196,7 +196,7 @@ def test_unknown_uid_is_refused(one_doc, collection, producer_key, tmp_path):
 
 
 def test_export_without_a_key_is_refused(one_doc, collection, tmp_path, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "NODE_KEY_PATH", None)
     with pytest.raises(NodeKeyError, match="NODE_KEY_PATH"):
         exp.export_bundle(one_doc, collection, ["gutenberg:1"], tmp_path / "b")

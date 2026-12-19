@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 import tantivy
 
-from app import catalog, collections as collections_mod, db, embeddings, fts
+from app.store import catalog, db, fts
+from app.engines import collections as collections_mod, embeddings
 from app.plugins.wikipedia.ids import native_id_of
 from tools import wikipedia_drop_twins as tool
 

@@ -22,7 +22,7 @@ What the node determines:
   (`describe/method.json`) where the source supplies none, or the operator's
   file (`--prompt-file`, the command line only), said at create; the
   platform's decoding and input (`describe/method.json`); the read set's id;
-- her LICENCE: the stricter of her source's and her method's (app/licensing.py).
+- her LICENCE: the stricter of her source's and her method's (app/engines/licensing.py).
 
 The describer's binding settings (derived-reading-amendment.md §9) are
 checked on the stated run BEFORE anything is made: `parallel:1` and the
@@ -151,7 +151,7 @@ def attribution_fields(plugin_name: str | None) -> dict[str, Any] | None:
     """The record paths the source's plugin states for its makers and date
     (`attribution_fields`), else None (the check's defaults: §9.5's own
     `creators` and `date`)."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
     f = getattr(plugin, "attribution_fields", None)
     return dict(f) if isinstance(f, dict) else None
@@ -162,7 +162,7 @@ def describe_prompt(plugin_name: str | None) -> str | None:
     (`describe_prompt`; operator, 2026-12-07: "each source supplies its own
     prompt"), else None: an art museum's objects and a legal act's diagrams
     are not described by one prompt."""
-    from app.collections import PLUGIN_REGISTRY
+    from app.engines.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
     p = getattr(plugin, "describe_prompt", None)
     return p if isinstance(p, str) and p.strip() else None
@@ -208,12 +208,7 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     it for a source whose pictures are origin-only (`origin_only.
     derived_privacy`: "never-share", a looser one asked refused)."""
     from app.rage import origin_only
-    from app.licensing import (
-        STEP_TERMS_CLASS,
-        combined_terms_sha256,
-        step_terms_sha256,
-        stricter,
-    )
+    from app.engines.licensing import STEP_TERMS_CLASS, combined_terms_sha256, step_terms_sha256, stricter
     from app.plugins.step import source as step_source
     d = json.loads(source.canonical())
     d.pop("collection_id", None)
@@ -273,7 +268,7 @@ def warm(server: str, model: str, *, post=None) -> None:
     sent. Otherwise never raises: the load check that follows says what is
     wrong. An injected `post` (a test's endpoint) has no runner to ask."""
     if post is None:
-        from app import httpc, model_load
+        from app.engines import httpc, model_load
 
         from .describer import warm_through_room
         post = httpc.post
@@ -307,7 +302,7 @@ def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None
     is written until VeGa answers."""
     from . import runs as runs_mod
     if get is None:
-        from app import httpc
+        from app.engines import httpc
         get = httpc.get
     base = vega_url.rstrip("/")
 
@@ -345,7 +340,7 @@ def build(root: Path, source_name: str, *, server: str, model: str, vega_url: st
     from . import collection as col, seed
     from .describer import served_digest
     if get is None:
-        from app import httpc
+        from app.engines import httpc
         get = httpc.get
     source = col.read(root, source_name)
     if source.space is None:

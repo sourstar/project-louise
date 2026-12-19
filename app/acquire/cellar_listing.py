@@ -34,7 +34,7 @@ import os
 import threading
 from pathlib import Path
 
-from app import config, derived
+from app.store import config, derived
 
 KIND = "eurlex-listing"
 

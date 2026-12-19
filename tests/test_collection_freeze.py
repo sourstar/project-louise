@@ -16,7 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, louise, node_state, slice_scope, worker
+from app.engines import collections as collections_mod, discovery, slice_scope
+from app.store import db, node_state
+from app.surfaces import louise
+from app.node import worker
+from app.node import worker_scan
+from app.node import worker_acquire
+from app.node import worker_embed
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -25,17 +32,17 @@ FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus
 def frozen_state(monkeypatch):
     """The worker's frozen set, its events, its catch-ups and its throttles
     are process-wide: each test starts from none."""
-    monkeypatch.setattr(worker, "_frozen_names", frozenset())
-    monkeypatch.setattr(worker, "_frozen_events", {})
-    monkeypatch.setattr(worker, "_catch_up_owed", set())
-    monkeypatch.setattr(worker, "_said", {})
-    worker._discover_requests.clear()
-    worker._acquire_done.clear()
+    monkeypatch.setattr(worker_shared, "_frozen_names", frozenset())
+    monkeypatch.setattr(worker_shared, "_frozen_events", {})
+    monkeypatch.setattr(worker_shared, "_catch_up_owed", set())
+    monkeypatch.setattr(worker_acquire, "_said", {})
+    worker_acquire._discover_requests.clear()
+    worker_acquire._acquire_done.clear()
     yield
-    worker._discover_requests.clear()
-    worker._acquire_done.clear()
-    worker._paused_aborts.clear()
-    worker._take_owed_scans()
+    worker_acquire._discover_requests.clear()
+    worker_acquire._acquire_done.clear()
+    worker_acquire._paused_aborts.clear()
+    worker_scan._take_owed_scans()
 
 
 @pytest.fixture
@@ -51,7 +58,7 @@ def collection(isolated_config, tmp_path):
 def freeze(name: str, frozen: bool = True, by: str = "test") -> None:
     """The operator's command, then the worker's next round reading it."""
     node_state.set_frozen(name, frozen, by=by)
-    worker._sync_frozen()
+    worker_shared._sync_frozen()
 
 
 def events(con) -> list[str]:
@@ -70,11 +77,11 @@ def test_a_freeze_is_recorded_with_who_and_when_and_survives_a_restart(isolated_
     # A RESTART: nothing in memory, the one file read again — by a fresh
     # connection and by a worker booting with nothing frozen in its globals
     assert node_state.frozen_collections() == {"alpha", "beta"}
-    assert worker._is_frozen("alpha") is False
-    frozen, unfrozen = worker._sync_frozen()
+    assert worker_shared._is_frozen("alpha") is False
+    frozen, unfrozen = worker_shared._sync_frozen()
     assert frozen == {"alpha", "beta"} and unfrozen == set()
-    assert worker._is_frozen("alpha") and worker._frozen_event("alpha").is_set()
-    assert worker._catch_up_owed == set(), "a boot is no unfreeze"
+    assert worker_shared._is_frozen("alpha") and worker_acquire._frozen_event("alpha").is_set()
+    assert worker_shared._catch_up_owed == set(), "a boot is no unfreeze"
     # it is NOT the pause, and the pause is not it
     assert node_state.paused_collections() == set()
     node_state.set_paused("gamma", True)
@@ -97,10 +104,10 @@ def test_frozen_since_reads_creating_nothing(isolated_config):
 
 
 def test_the_status_says_a_freeze_in_one_sentence_from_its_record(isolated_config):
-    """app/status.py `frozen`: what the Library card shows — its badge and
+    """app/hold/status.py `frozen`: what the Library card shows — its badge and
     its Details line — read from the record the worker reads (invariant
     10), never composed by the page; who and when only where recorded."""
-    from app import status
+    from app.hold import status
     store = node_state.path()
     assert status.frozen("alpha") is None and not store.exists(), "read creating nothing"
     store.parent.mkdir(parents=True, exist_ok=True)
@@ -144,16 +151,16 @@ def test_a_frozen_collection_fetches_nothing_and_the_unfreeze_fetches_again(coll
     con = db.connect(collection)
     started: list[str] = []
     monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "gutenberg", types.SimpleNamespace(profiles={"demo": None}))
-    monkeypatch.setattr(worker, "_acquire_worker", lambda c, spec, profile, reason: started.append("corpus"))
-    monkeypatch.setattr(worker, "_archive_worker", lambda c, reason: started.append("archive"))
+    monkeypatch.setattr(worker_acquire, "_acquire_worker", lambda c, spec, profile, reason: started.append("corpus"))
+    monkeypatch.setattr(worker_acquire, "_archive_worker", lambda c, reason: started.append("archive"))
     monkeypatch.setitem(worker.bundle_genesis.ARCHIVES, "remote-x", types.SimpleNamespace(local=False))
     archived = dataclasses.replace(collection, genesis_archive="remote-x")
-    monkeypatch.setattr(worker, "_archive_last_kick", {})
+    monkeypatch.setattr(worker_acquire, "_archive_last_kick", {})
 
     freeze("alpha")
-    worker._acquire(con, collection, "interval")
-    worker._acquire_archive(con, archived, "interval", force=True)
-    for t in list(worker._acquire_threads.values()) + list(worker._archive_threads.values()):
+    worker_acquire._acquire(con, collection, "interval")
+    worker_acquire._acquire_archive(con, archived, "interval", force=True)
+    for t in list(worker_acquire._acquire_threads.values()) + list(worker_acquire._archive_threads.values()):
         t.join(timeout=10)
     assert started == [], "frozen: no corpus fetch and no archive shard"
     assert any("alpha is frozen" in m and "nothing is fetched" in m for m in events(con)), \
@@ -161,9 +168,9 @@ def test_a_frozen_collection_fetches_nothing_and_the_unfreeze_fetches_again(coll
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
 
     freeze("alpha", False)
-    worker._acquire(con, collection, "interval")
-    worker._acquire_archive(con, archived, "interval", force=True)
-    for t in list(worker._acquire_threads.values()) + list(worker._archive_threads.values()):
+    worker_acquire._acquire(con, collection, "interval")
+    worker_acquire._acquire_archive(con, archived, "interval", force=True)
+    for t in list(worker_acquire._acquire_threads.values()) + list(worker_acquire._archive_threads.values()):
         t.join(timeout=10)
     assert sorted(started) == ["archive", "corpus"], "unfrozen, both fetches start again"
 
@@ -180,16 +187,16 @@ def test_a_fetch_in_flight_ends_at_its_unit_when_the_collection_is_frozen(collec
         return {"fetched": ["half.part"]}
 
     monkeypatch.setattr(worker.acquire_engine, "run_acquisition", a_long_fetch)
-    worker._acquire_worker(collection, None, "demo", "interval")
+    worker_acquire._acquire_worker(collection, None, "demo", "interval")
     assert seen == {"before": False, "after": True}
-    assert "alpha" not in worker._paused_aborts, "a freeze is no pause: its unfreeze re-arms the fetch"
+    assert "alpha" not in worker_acquire._paused_aborts, "a freeze is no pause: its unfreeze re-arms the fetch"
 
 
 # ---- discovery re-opens nothing -----------------------------------------------------------
 
 def test_a_changed_or_new_origin_file_is_not_read_while_frozen_and_is_caught_up_on_unfreeze(collection, monkeypatch):
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")
+    worker_acquire._scan_only(con, collection, "startup")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 3
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1")
     con.commit()
@@ -205,28 +212,28 @@ def test_a_changed_or_new_origin_file_is_not_read_while_frozen_and_is_caught_up_
     monkeypatch.setattr(slice_scope, "apply", lambda con, c, **k: scoped.append(c.name) or real_scope(con, c, **k))
 
     freeze("alpha")
-    worker._scan_only(con, collection, "interval")
+    worker_acquire._scan_only(con, collection, "interval")
     rows = {r["uid"]: dict(r) for r in con.execute("SELECT uid, rdf_done, fts_done FROM documents")}
     assert len(rows) == 3, "no document added"
     assert all(r["rdf_done"] == 1 and r["fts_done"] == 1 for r in rows.values()), "no document re-opened"
     assert scoped == ["alpha"], "the slice scope still runs over the manifest as it is"
     assert any("its origin is not scanned" in m for m in events(con))
     # a fetch that finished under the freeze reads nothing into the version held either
-    worker._acquire_done["alpha"] = True
-    worker._finish_completed_acquires({"alpha": con}, [collection], {}, pipeline=False)
+    worker_acquire._acquire_done["alpha"] = True
+    worker_acquire._finish_completed_acquires({"alpha": con}, [collection], {}, pipeline=False)
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 3
     assert con.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=0").fetchone()[0] == 0
 
     # UNFREEZE: the next round asks a discovery WITH its fetch, a stale
     # plain-scan request in the queue notwithstanding
-    worker._request_discovery("alpha", "background fetch finished", acquire=False)
+    worker_acquire._request_discovery("alpha", "background fetch finished", acquire=False)
     freeze("alpha", False)
-    assert worker._catch_up_owed == {"alpha"}
+    assert worker_shared._catch_up_owed == {"alpha"}
     last: dict[str, float] = {}
-    assert worker._catch_up_unfrozen([collection], last, pipeline=True) == ["alpha"]
-    assert worker._take_discovery_request("alpha") == ("unfrozen", True) and "alpha" in last
-    assert worker._catch_up_unfrozen([collection], last, pipeline=True) == [], "once"
-    worker._scan_only(con, collection, "unfrozen")
+    assert worker_acquire._catch_up_unfrozen([collection], last, pipeline=True) == ["alpha"]
+    assert worker_acquire._take_discovery_request("alpha") == ("unfrozen", True) and "alpha" in last
+    assert worker_acquire._catch_up_unfrozen([collection], last, pipeline=True) == [], "once"
+    worker_acquire._scan_only(con, collection, "unfrozen")
     rows = {r["uid"]: dict(r) for r in con.execute("SELECT uid, rdf_done FROM documents")}
     assert len(rows) == 4, "the book that appeared is added now"
     reopened = [u for u, r in rows.items() if r["rdf_done"] == 0]
@@ -244,10 +251,10 @@ def test_a_scan_in_flight_stops_at_its_next_batch_when_the_collection_is_frozen(
         return {"added": 1, "interrupted": True}
 
     monkeypatch.setattr(discovery, "sync_collection", a_long_scan)
-    worker._scan_only(con, collection, "interval")
+    worker_acquire._scan_only(con, collection, "interval")
     assert asked == [False, True]
     assert any("the collection is frozen" in m for m in events(con))
-    assert worker._take_owed_scans() == set(), "owed to the unfreeze, not to the mode"
+    assert worker_scan._take_owed_scans() == set(), "owed to the unfreeze, not to the mode"
 
 
 def test_a_freeze_never_stops_a_scan_of_another_collection(collection, monkeypatch):
@@ -256,7 +263,7 @@ def test_a_freeze_never_stops_a_scan_of_another_collection(collection, monkeypat
     monkeypatch.setattr(discovery, "sync_collection",
                         lambda c, coll, stop=None: asked.append(stop.is_set()) or {})
     freeze("beta")
-    worker._scan_only(con, collection, "interval")
+    worker_acquire._scan_only(con, collection, "interval")
     assert asked == [False]
 
 
@@ -268,18 +275,18 @@ def test_a_frozen_collection_embeds_every_pending_document_itself_even_under_p2p
     partition is lifted (04 §4.5, amended 2026-11-07)."""
     from app.share import leading
     con = db.connect(collection)
-    worker._scan_only(con, collection, "startup")
+    worker_acquire._scan_only(con, collection, "startup")
     con.execute("UPDATE documents SET rdf_done=1, fts_done=1, in_scope=1, embed_done=0")
     con.commit()
     monkeypatch.setattr(leading, "skip_test", lambda c, con, **k: (lambda row: True))   # all led elsewhere
     monkeypatch.setattr(leading, "widen", lambda c: None)
-    monkeypatch.setattr(worker, "_lead_cursor", {})
-    assert len(worker._backfill_rows(con, collection, 10, mode="p2p")) == 3, \
+    monkeypatch.setattr(worker_embed, "_lead_cursor", {})
+    assert len(worker_embed._backfill_rows(con, collection, 10, mode="p2p")) == 3, \
         "not frozen, every part another peer's: still no idle card (operator, 2026-12-18)"
     freeze("alpha")
-    rows = worker._backfill_rows(con, collection, 10, mode="p2p")
+    rows = worker_embed._backfill_rows(con, collection, 10, mode="p2p")
     assert len(rows) == 3, "frozen: every pending document is this node's to embed"
-    assert len(worker._backfill_rows(con, collection, 10, mode="all")) == 3
+    assert len(worker_embed._backfill_rows(con, collection, 10, mode="all")) == 3
 
 
 # ---- pause and freeze together ---------------------------------------------------------------
@@ -295,20 +302,20 @@ def test_pause_and_freeze_compose_by_the_stricter(collection, monkeypatch):
         assert worker._hold_locks([collection], paused, {"alpha": con}) == [], "paused and frozen: nothing runs"
         # unfrozen while paused: owed, not asked — nothing runs it yet
         freeze("alpha", False)
-        assert worker._catch_up_unfrozen([], {}, pipeline=True) == []
-        assert worker._catch_up_owed == {"alpha"} and worker._take_discovery_request("alpha") is None
+        assert worker_acquire._catch_up_unfrozen([], {}, pipeline=True) == []
+        assert worker_shared._catch_up_owed == {"alpha"} and worker_acquire._take_discovery_request("alpha") is None
         # resumed: it runs, and catches up
         node_state.set_paused("alpha", False)
         active = worker._hold_locks([collection], node_state.paused_collections(), {"alpha": con})
         assert [c.name for c in active] == ["alpha"]
-        assert worker._catch_up_unfrozen(active, {}, pipeline=True) == ["alpha"]
-        assert worker._take_discovery_request("alpha") == ("unfrozen", True)
+        assert worker_acquire._catch_up_unfrozen(active, {}, pipeline=True) == ["alpha"]
+        assert worker_acquire._take_discovery_request("alpha") == ("unfrozen", True)
         # frozen again while paused, then resumed: still frozen — neither lifts the other
         node_state.set_paused("alpha", True)
         freeze("alpha")
         node_state.set_paused("alpha", False)
-        assert worker._is_frozen("alpha") and node_state.frozen_collections() == {"alpha"}
-        assert worker._catch_up_owed == set()
+        assert worker_shared._is_frozen("alpha") and node_state.frozen_collections() == {"alpha"}
+        assert worker_shared._catch_up_owed == set()
     finally:
         worker._release_locks()
 
@@ -319,24 +326,24 @@ def test_every_fetch_stop_carries_the_freeze():
     (2026-09-13) was a stop that did not carry the pause."""
     import inspect
     import threading
-    from app import fetch_switches
-    for fn, fetcher in ((worker._acquire_worker, fetch_switches.CORPUS),
-                        (worker._archive_worker, fetch_switches.ARCHIVE)):
+    from app.store import fetch_switches
+    for fn, fetcher in ((worker_acquire._acquire_worker, fetch_switches.CORPUS),
+                        (worker_acquire._archive_worker, fetch_switches.ARCHIVE)):
         # its stop is composed from its row (stage 3, door 2), which heeds the freeze...
         assert f"_fetch_stop(fetch_switches.{fetcher.upper()}, collection.name" in inspect.getsource(fn), fn.__name__
         assert fetch_switches.FREEZE in fetch_switches.in_flight(fetcher)
         # ...and the stop so composed fires on the collection's freeze
         frozen = threading.Event()
-        with worker._frozen_lock:
-            worker._frozen_events["carries-the-freeze"] = frozen
+        with worker_shared._frozen_lock:
+            worker_shared._frozen_events["carries-the-freeze"] = frozen
         try:
-            stop = worker._fetch_stop(fetcher, "carries-the-freeze")
+            stop = worker_acquire._fetch_stop(fetcher, "carries-the-freeze")
             assert not stop.is_set()
             frozen.set()
             assert stop.is_set() and stop.fired is frozen
         finally:
-            with worker._frozen_lock:
-                worker._frozen_events.pop("carries-the-freeze", None)
+            with worker_shared._frozen_lock:
+                worker_shared._frozen_events.pop("carries-the-freeze", None)
 
 
 def test_the_main_loop_reads_the_freeze_each_round_and_catches_up():
@@ -352,9 +359,9 @@ def test_threads_wait_on_nothing_the_freeze_adds(collection):
     the last set instead of raising or lifting it."""
     freeze("alpha")
     broken = types.SimpleNamespace(execute=lambda *a, **k: (_ for _ in ()).throw(Exception("locked")))
-    frozen, unfrozen = worker._sync_frozen(broken)
-    assert frozen == {"alpha"} and unfrozen == set() and worker._is_frozen("alpha")
-    t = threading.Thread(target=lambda: worker._is_frozen("alpha"))
+    frozen, unfrozen = worker_shared._sync_frozen(broken)
+    assert frozen == {"alpha"} and unfrozen == set() and worker_shared._is_frozen("alpha")
+    t = threading.Thread(target=lambda: worker_shared._is_frozen("alpha"))
     t.start()
     t.join(timeout=1)
     assert not t.is_alive()

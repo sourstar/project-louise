@@ -265,7 +265,7 @@ VEGA tag form `image` (09's tag section).
   model entry and recipe (`figures_model`), `hold embedder check` and the
   worker asking the figure run, the CPU figure reference — with step 5.
 - 2026-12-13, step 5: the figure stage, `louise hold figures embed <c>`
-  (app/hold/figure_embed.py `build`, app/figure_vectors.py). Every carried
+  (app/hold/figure_embed.py `build`, app/store/figure_vectors.py). Every carried
   figure a record names (renditions once, by sha256) is read from its part's
   figures container, prepared by `figures.input` on the parse threads (the
   node profile's cores), embedded by the figure load and written to the
@@ -292,17 +292,17 @@ VEGA tag form `image` (09's tag section).
   operator's word to München: the `-figures` and `-figures-cpu` model entries
   (the live text GGUF + projector `646fcaf1…`, the same env, `parallel:1`;
   since 2026-12-14 Nemotron 3.5.1's two files, below).
-- 2026-12-13, step 6: the figure leg (app/retrieval.py `FIGURE_LEG`,
+- 2026-12-13, step 6: the figure leg (app/ask/retrieval.py `FIGURE_LEG`,
   `_figure_leg`; OFF). The vector leg keeps its query vector and the figure
   leg asks the `figures` table with it (IVF where built, `vector_index.
-  query_table`), deep enough for its records (app/leg_depth.py); each hit is
+  query_table`), deep enough for its records (app/format/leg_depth.py); each hit is
   the row's placing chunk read from the text index in one lookup
   (`fts.chunk_rows_by_id`), restricted as every leg (book ids, version
   window, languages), fused by RRF as a fourth leg, last in the tie order.
   The record says the picture that found it (`matched_figure`, with its
   figure URL; never for a red class) and `legs.figure` only where the leg
   ran; the Ask page draws it as this node's view, linked to the file
-  (app/web.py `_attach_figures`, app/templates/_ask_results.html). With the
+  (app/surfaces/web.py `_attach_figures`, app/templates/_ask_results.html). With the
   leg off a search is byte for byte what it was (tests). Tests:
   tests/test_figure_leg.py (9), two in tests/test_ask_page_figures.py.
   Amended: 05 §5.1, §5.3. Open: its measurement on the judged sets (needs a
@@ -345,7 +345,7 @@ VEGA tag form `image` (09's tag section).
 - 2026-12-13, step 7 (create): `create` could not make a figures space at
   all — `create_from` passed no figure run, so `create_from_recipe` refused
   every recipe with `[space.figures]` ("Name the figure run"). Now
-  (app/louise.py `_embed_figures_for_recipe`) the figure set is embedded by
+  (app/surfaces/louise.py `_embed_figures_for_recipe`) the figure set is embedded by
   the figure load (`<embed_model>-figures`, `embeddings.figures_side`) and a
   VeGa endpoint's runs are held to `space.figures.engine` and the figure
   load's weights (text file + projector) before anything is written, as the

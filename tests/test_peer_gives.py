@@ -52,7 +52,7 @@ MAKES = {
 SENDS_IN = "app/share/gossip.py"
 PEER_API = "app/share/api.py"
 #: where the web serves the certifier's `/.well-known/` documents
-WELL_KNOWN_IN = "app/api.py"
+WELL_KNOWN_IN = "app/surfaces/api.py"
 
 
 # ---- reading the code ---------------------------------------------------------
@@ -231,18 +231,19 @@ def test_the_parts_of_the_resolution_are_asked_apart_only_where_they_were():
                 asked.add(f"{path}:{name}")
     assert asked == {
         "app/acquire/seeding.py:tick",          # the live set: with the terms beside it (`allowed`)
-        "app/collections.py:desired_embed_mode",   # `embed = p2p` needs a share: a file's rule, no peer's
+        "app/engines/collections.py:desired_embed_mode",   # `embed = p2p` needs a share: a file's rule, no peer's
         "app/share/gossip.py:leads",            # digest-benchmarks.gives: open
-        "app/collection_card.py:_share_not_served",         # a card's words
-        "app/worker.py:_publish_pass",          # bundle-event.gives: open
-        "app/worker.py:_publisher_beat",        # which collections the publisher passes over
+        "app/node/collection_card.py:_share_not_served",         # a card's words
+        "app/node/worker_publish.py:_publish_pass",          # bundle-event.gives: open
+        "app/node/worker_publish.py:_publisher_beat",        # which collections the publisher passes over
     }, sorted(asked)
 
 
 def _ways(node, c, codex, monkeypatch) -> dict[str, bool]:
     """Whether each way gives the collection now: the digest names it, the
     seeder publishes it and announces its key, a pull answers."""
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     from app.share import gossip, messages, seeder
     from tests.share.test_seeder import FakeSession
     held = collections_mod.by_name(c.name) or c
@@ -271,7 +272,8 @@ def test_the_ways_agree_on_what_this_peer_gives(node, monkeypatch, how):  # noqa
     """04 §4.2: "announcing what you do not serve would be a lie" — and
     answering what is not announced gives what was withheld. Four ways, one
     answer, for each part of the resolution."""
-    from app import collections as collections_mod, copy_state, licensing
+    from app.engines import collections as collections_mod, licensing
+    from app.hold import copy_state
     from tests.share.test_seeder import a_shared_collection, quiet_sessions
     c, codex, *_ = a_shared_collection(node, monkeypatch)
     quiet_sessions(monkeypatch)

@@ -3,7 +3,8 @@ process startup, but caught and returned as pass/fail rows instead of
 exiting the process (CLAUDE.md invariant 1 stays enforced at real startup —
 this is purely a read-only status view for the UI).
 """
-from app import collections as collections_mod, db, spaces
+from app.engines import collections as collections_mod, spaces
+from app.store import db
 
 
 def _patch_hash(monkeypatch, value="abc123", weak=False):

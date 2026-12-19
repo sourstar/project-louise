@@ -83,7 +83,7 @@ def test_one_hit_per_source_record_found_by_both_shown_once_at_the_first_place()
 
 
 def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
-    from app import web
+    from app.surfaces import web
     pics = pc.of_record("met", MET, _met())
     d = pc.of_step("met-described", "Qwen3.6-35B-A3B", _her(), "met", MET, _met(content_hash="0" * 32))
     hits = [{"chunk_id": "step:5:0:1", "book_id": 5, "uid": "step:5", "title": "", "lang": "en",
@@ -108,7 +108,7 @@ def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
 
 def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     green = SimpleNamespace(cls="green")
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
@@ -147,7 +147,7 @@ def test_the_merge_keeps_both_legs_at_the_best_rank_and_the_order_otherwise():
 
 def test_the_api_lists_carry_the_same_and_are_renumbered(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     green = SimpleNamespace(cls="green")
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
@@ -173,7 +173,7 @@ def test_the_api_lists_carry_the_same_and_are_renumbered(monkeypatch, tmp_path):
 
 def test_a_hidden_met_reads_exactly_like_one_not_held(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     green = SimpleNamespace(cls="green")
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
@@ -202,7 +202,8 @@ def test_her_hit_shows_her_authors_accuracy_beside_described_by_and_it_orders_no
     measured" without a campaign; the order is the order without it."""
     import hashlib
     from types import SimpleNamespace
-    from app import collections as collections_mod, web
+    from app.engines import collections as collections_mod
+    from app.surfaces import web
     from app.hold import collection as col, reliability as rel
     method = {"kind": "model", "model": {"label": "Qwen3.6-35B-A3B", "weights": "sha256:" + "1" * 64},
               "prompt": {"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."}}

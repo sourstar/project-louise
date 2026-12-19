@@ -1,5 +1,5 @@
 """PAGE INSTEAD OF UNLOAD (operator, 2026-11-24: "Extend page instead of
-unload to the dense models"; app/model_evict.py, platform.toml `[models]
+unload to the dense models"; app/engines/model_evict.py, platform.toml `[models]
 make_room`, 07 §7.8).
 
 Measured on the B70 that morning: a card overcommitted by 3.5 GiB kept every
@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from app import model_evict, model_load, model_use, platform_config, resident
+from app.engines import model_evict, model_load, model_use, resident
+from app.store import platform_config
 import tests.test_model_evict as _evict_tests
 from tests.test_model_evict import MIB, NOW, H, S, Runner, _used, card  # noqa: F401 — `card` is a fixture
 from tests.test_resident import node  # noqa: F401 — `card` builds on it
@@ -231,7 +232,7 @@ def test_the_cold_load_tells_the_outcome(paging, monkeypatch):
 # ---- what the operator sees, and LocalAI's reclaimer -------------------------
 
 def test_show_says_the_rule_and_what_it_stands_on(paging, monkeypatch):
-    from app import httpc
+    from app.engines import httpc
     r = paging({})
     assert resident._make_room_shown([])["rule"] == "page"
     shown = resident._make_room_shown([])
@@ -306,7 +307,7 @@ def test_localais_reclaimer_follows_the_nodes_file(tmp_path):
 def query(card, config_dir, monkeypatch):
     """The node in query mode, its file saying nothing of `make_room` (the
     node's own: "unload"); the host has 28 GiB available, as it had."""
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("query", by="test")
     host = {"available": 28 * GIB}
     monkeypatch.setattr(model_evict, "host_available", lambda: host["available"])
@@ -317,7 +318,7 @@ def query(card, config_dir, monkeypatch):
 
 
 def test_in_query_mode_the_rule_is_page_whatever_the_file_says_and_the_files_in_any_other(isolated_config, config_dir):
-    from app import node_mode
+    from app.store import node_mode
     assert model_evict.rule() == ("unload", 12 * GIB, 3 * GIB), "custom mode: the file's"
     node_mode.switch("query", by="test")
     assert model_evict.rule() == ("page", 12 * GIB, None), "no bound over the card but the host's floor"
@@ -383,7 +384,7 @@ def test_in_query_mode_nothing_pages_beside_work_and_a_refusal_is_said_once_a_re
     unloaded for it where that makes the room, else it waits (`before_load`).
     Beside idle models the operator's paging stands. A refusal is said once a
     minute for one reason, and another reason is said at once."""
-    from app import model_pins
+    from app.engines import model_pins
     r = _full(query)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
     assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed wikipedia") is True
@@ -567,7 +568,7 @@ def test_the_record_of_a_deferred_load_keeps_the_reason_s_tail(paging, monkeypat
 
 @pytest.fixture
 def embed(card, config_dir, monkeypatch):
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("embed", by="test")
     host = {"available": 40 * GIB}
     monkeypatch.setattr(model_evict, "host_available", lambda: host["available"])
@@ -615,7 +616,7 @@ def test_in_embed_mode_a_question_pre_empts_nothing(embed, monkeypatch):
                                 exclude=("louise-chat",), preempt=True, question=True)
     assert "vega-qwen3-embedding-4b" not in r.unloaded, "the busy embedder stays"
     assert out.fits is False and out.deferred and out.working == ("vega-qwen3-embedding-4b",), "the load waits"
-    from app import node_mode
+    from app.store import node_mode
     node_mode.switch("query", by="test")
     r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250,
               cpu={"vega-qwen3-embedding-4b": 95.0})
@@ -665,7 +666,7 @@ def test_a_page_only_room_under_the_hosts_floor_is_refused_and_unloads_nothing(q
 
 
 def test_a_page_only_room_beside_work_waits_and_unloads_nothing(query, monkeypatch):
-    from app import model_pins
+    from app.engines import model_pins
     r = _full(query)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
     assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed wikipedia") is True
@@ -738,7 +739,7 @@ def test_a_question_s_load_never_pages_beside_its_own_work_and_waits_for_it(quer
 
 def test_a_question_s_load_never_pages_beside_a_pins_work(query, monkeypatch):
     """München's repro of 685e20b5: a gate's pin, and the question's load said "paged"."""
-    from app import model_pins
+    from app.engines import model_pins
     r = _full(query)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
     assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker gate x") is True
@@ -837,7 +838,7 @@ def test_in_embed_mode_a_question_s_load_never_pages_beside_a_pins_work(embed, m
     """München's review of dc32926a, C: a question pre-empts, which cleared `working`, and embed
     mode's own page then went beside the pin of an embed batch — "paged". Embed mode is where the
     batches' pins are (the 11-30 DEVICE_LOST). It waits for the work, as any load."""
-    from app import model_pins
+    from app.engines import model_pins
     # two EMBEDDERS, 12 and 6 minutes ago: none unloaded (only an embedder is kept by the 30 minutes, 2026-12-17)
     r = embed({"vega-qwen3-embedding-4b": 5_000, "vega-bge-m3": 1_700}, extra_mib=21_250)
     _used(vega_qwen3_embedding_4b=0.2, vega_bge_m3=0.1)

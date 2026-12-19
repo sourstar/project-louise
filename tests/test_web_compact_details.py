@@ -15,8 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, spaces, users, web
-from app.api import app
+from app.engines import collections as collections_mod, spaces
+from app.store import config, db
+from app.ask import users
+from app.surfaces import web
+from app.surfaces.api import app
 from app.verify import backend_gate
 
 
@@ -141,7 +144,7 @@ def test_the_gpu_panel_keeps_its_badges_and_readings_and_folds_the_lists():
     """The System tab's GPU panel: the badge and the readings in sight, the
     models and the processes behind a line that SURVIVES the 5-second
     refresh (`data-keep-open`, reopened by system.html after a swap)."""
-    from app import gpu, gpu_models as gm
+    from app.engines import gpu, gpu_models as gm
     from tests.test_gpu_models import COLLECTIONS, GIB, SYSTEM
     gpu_html = web.TEMPLATES.get_template("_fragments/gpu.html")
     body = gpu_html.render(state="unset", url="", governor={"state": "absent"})
@@ -155,10 +158,10 @@ def test_the_gpu_panel_keeps_its_badges_and_readings_and_folds_the_lists():
                            governor={"state": "absent"})
     assert in_sight(body, "VRAM 18/32 GiB") and behind(body, "<th>model</th><th>used by</th>")
     assert _where(body, "models · 5 loaded") == ["summary"]
-    source = (Path(web.__file__).parent / "templates" / "_fragments" / "gpu.html").read_text(encoding="utf-8")
+    source = (Path(web.__file__).parents[1] / "templates" / "_fragments" / "gpu.html").read_text(encoding="utf-8")
     drawers = re.findall(r"<details[^>]*>", source)
     assert drawers and all(re.search(r'\sid="[^"]+"', d) and "data-keep-open" in d for d in drawers), drawers
-    page = (Path(web.__file__).parent / "templates" / "system.html").read_text(encoding="utf-8")
+    page = (Path(web.__file__).parents[1] / "templates" / "system.html").read_text(encoding="utf-8")
     assert "htmx:beforeSwap" in page and "htmx:afterSwap" in page, "the drawers are reopened after a swap"
 
 
@@ -191,13 +194,13 @@ def test_every_drawer_is_closed_and_has_a_line_to_open_it(client, path):
 
 
 def test_the_drawers_look_like_the_ask_tabs_settings():
-    css = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
+    css = (Path(web.__file__).parents[1] / "static" / "admin.css").read_text(encoding="utf-8")
     settings = re.search(r"details\.settings>summary\{([^}]*)\}", css).group(1)
     more = re.search(r"details\.more>summary\{([^}]*)\}", css).group(1)
     assert more == settings, "one look: the Settings line's"
     block = css[css.index("details.more{"):]
     block = block[:block.index("\n\n")] if "\n\n" in block else block
     assert "#" not in block, "colours from the theme's tokens only, so every theme, light or dark"
-    templates = Path(web.__file__).parent / "templates"
+    templates = Path(web.__file__).parents[1] / "templates"
     for name in ("library.html", "system.html", "connect.html"):
         assert '<details class="more">' in (templates / name).read_text(encoding="utf-8"), name

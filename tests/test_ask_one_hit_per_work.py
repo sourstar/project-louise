@@ -2,7 +2,7 @@
 its "show results in" picker is the first language a work is shown in, the
 answer's search gets the same preference (so its [n] are the page's hits),
 and a hit lists the work's other editions under it."""
-from app import api, web
+from app.surfaces import api, web
 from tests.test_web_pages import client  # noqa: F401
 
 
@@ -124,8 +124,8 @@ def test_the_page_offers_each_annotations_collection_as_a_chip_and_remembers_the
     page = client.get("/ask").text
     assert 'id="annotation-chips"' in page and "Annotations consulted" in page
     assert 'class="chip ann on" data-name="gutenberg-book-editions"' in page
-    # by the name pages show (app/display_names.py, operator 2026-11-13), not its folder's
-    from app import display_names
+    # by the name pages show (app/store/display_names.py, operator 2026-11-13), not its folder's
+    from app.store import display_names
     assert f"→ {display_names.label('gutenberg')}" in page, "the chip says what the collection is about"
     assert "annotations:scopeAnnotations()" in page, "both the search and the answer send the choice"
     assert "localStorage.setItem('ask.scope'" in page and "annotations_off" in page
@@ -171,7 +171,7 @@ def test_run_search_resolves_the_choice_once_and_hands_it_to_the_grouping(monkey
     """`query_service.run_search` → `retrieval.search` → `works.one_hit_per_work`:
     the resolved collections, so a name is checked once and the grouping
     reads only those; None stays None (every one held)."""
-    from app import query_service, retrieval
+    from app.ask import query_service, retrieval
     from app.ask import works
     held = _two_annotations(monkeypatch)
     seen = {}
@@ -188,7 +188,7 @@ def test_run_search_resolves_the_choice_once_and_hands_it_to_the_grouping(monkey
     grouped = {}
     monkeypatch.setattr(works, "one_hit_per_work",
                         lambda hits, collection, prefer, annotations=None, **kw: grouped.setdefault("a", annotations) or hits)
-    from app.language_plan import LanguagePlan
+    from app.ask.language_plan import LanguagePlan
     plan = LanguagePlan.__new__(LanguagePlan)
     plan.query_lang = "en"
     retrieval._one_hit_per_work([], None, plan, None, [held[1]])

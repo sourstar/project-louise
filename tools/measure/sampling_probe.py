@@ -76,7 +76,7 @@ def http_post(url: str, body: dict[str, Any]) -> tuple[int, Any]:
     headers), returning the status and the JSON, or the text."""
     import httpx
 
-    from app import config
+    from app.store import config
     from app.rage import dispatch
     from app.rage.dispatch import Level
     with dispatch.call(config.CHAT_URL, Level.CHAT, timeout=config.LLM_TIMEOUT), \
@@ -91,7 +91,7 @@ def http_post(url: str, body: dict[str, Any]) -> tuple[int, Any]:
 def localai_version() -> str | None:
     import httpx
 
-    from app import config
+    from app.store import config
     try:
         r = httpx.get(f"{config.CHAT_URL}/version", timeout=10)
         return r.json().get("version") if r.status_code == 200 else None
@@ -101,7 +101,7 @@ def localai_version() -> str | None:
 
 def _body(prompt: str, sampling: dict[str, Any], max_tokens: int) -> tuple[str, dict[str, Any]]:
     """The body Ask sends: llm._request, Ask's tools declared."""
-    from app import llm
+    from app.engines import llm
     from app.ask import chat
     url, body = llm._request([{"role": "user", "content": prompt}], stream=False, temperature=None,
                              max_tokens=max_tokens, num_ctx=CONTEXT, sampling=sampling)
@@ -126,7 +126,7 @@ def _said(got: Any) -> str:
 def probe(model: str, post: Post = http_post) -> dict[str, Any]:
     """Every check, in order; a failed request fails the probe with its
     reason. `post(url, body) -> (status, json or text)`."""
-    from app import config
+    from app.store import config
     if config.CHAT_API != "openai":
         raise SystemExit("the probe checks LocalAI (CHAT_API openai); this node speaks "
                          f"{config.CHAT_API}")

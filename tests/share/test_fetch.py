@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from nacl import signing
 
-from app import api
+from app.surfaces import api
 from app.hold import collection as col, envelope as env, snapshot as sn
 from app.hold.codex import canonical_json
 from app.share import fetch, members as mem, messages, peers
@@ -270,7 +270,8 @@ def test_no_peer_known_exits_2_and_every_peer_down_exits_3(node, fetcher):  # no
 
 
 def test_the_command_defers_on_a_peer_that_is_down_and_writes_nothing(node, fetcher, monkeypatch, capsys):  # noqa: F811
-    from app import identity, louise
+    from app.store import identity
+    from app.surfaces import louise
     from app.bundles import keys as node_keys
     monkeypatch.setattr(node_keys, "load_signing_key", lambda path=None: OURS)
     monkeypatch.setattr(identity, "own", lambda: OUR_KEY)
@@ -283,7 +284,7 @@ def test_the_command_defers_on_a_peer_that_is_down_and_writes_nothing(node, fetc
 
 def test_the_command_writes_the_slices_and_kinds_asked_for_into_the_file(node, fetcher, monkeypatch, capsys):  # noqa: F811
     import tomllib
-    from app import louise
+    from app.surfaces import louise
     from app.hold import held_file
     from tests.hold.conftest import a_root, pubmed
     codex = a_root(fetcher, pubmed())
@@ -312,7 +313,7 @@ def test_the_command_writes_the_slices_and_kinds_asked_for_into_the_file(node, f
 def test_show_lists_the_snapshots_and_the_holdings(node, fetcher, capsys, monkeypatch):  # noqa: F811
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
-    from app import louise
+    from app.surfaces import louise
     codex, name, d, snap = a_shard(node)
     out = fetch.fetch(fetcher, codex.collection_id, from_address=SHARER, client=TestClient(api.app),
                       key=OURS, own_key=OUR_KEY)
@@ -342,7 +343,7 @@ def test_an_encoder_naming_no_model_is_refused_before_anything_is_pulled(node, f
     """07 §7.8 (amended 2026-10-09): `--encoder` on LocalAI names no model,
     so `--embed-model` must; never the space's label in its place. Refused
     before a peer is asked; given, the keys reach the file."""
-    from app import louise
+    from app.surfaces import louise
     asked = []
     monkeypatch.setattr(fetch, "fetch", lambda root, ref, **kw: asked.append(kw) or {})
     assert louise.main(["share", "fetch", CID_A, "--root", str(fetcher), "--from", SHARER,
@@ -371,7 +372,7 @@ def test_the_held_file_of_a_fetch_carries_the_encoder_keys(node, fetcher):  # no
 def test_a_slice_asked_for_is_named_as_the_snapshot_lists_it(node, fetcher, monkeypatch, capsys, tmp_path):  # noqa: F811
     """`--slice la` fetched no part, silently (2026-10-12): a name the pulled
     snapshot does not list is refused, with its listed spelling."""
-    from app import louise
+    from app.surfaces import louise
     from app.hold import held_file
     from app.hold import snapshot as sn
     from app.share import seeder
@@ -399,7 +400,7 @@ def test_fetch_pulls_the_attestations_the_sharer_holds_with_the_collection(node,
     holds, with the collection."""
     from tests.share.test_messages import a_peer_that_gives
     a_peer_that_gives(monkeypatch)
-    from app import copy_state
+    from app.hold import copy_state
     from app.share import attest
     from tests.share.test_attest import an_attestation
     codex, name, d, snap = a_shard(node)

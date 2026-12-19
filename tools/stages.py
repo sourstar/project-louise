@@ -114,6 +114,34 @@ def _literal(node: ast.AST | None) -> str:
     return "{" + ast.unparse(node) + "}"
 
 
+WORKER = "node.worker"
+
+
+@lru_cache(maxsize=None)
+def worker_modules(package_dir: Path = APP) -> tuple[str, ...]:
+    """THE MODULES THE WORKER IS: `node.worker` — the loop, the pipeline, the
+    producers, the stop — and the parts its one module was divided into by
+    script (tools/layout_moves.toml, the rows whose source is the worker;
+    stage 6c): `node.worker_embed`, `node.worker_acquire`, … A rule that was
+    read off the worker's file is read off all of them, or it stops being
+    held to the code that moved. Never `node.worker_guard`, which is the
+    process that watches the worker and was never part of it."""
+    from tools import layout_move
+    own = f"app/{WORKER.replace('.', '/')}.py"
+    # a row names its two files as they were before the modules went to their packages: `here` says
+    # where each is on this tree
+    rows = [layout_move.here(r, REPO) for r in layout_move.rows().values() if "source" in r]
+    out = [WORKER] + [r["target"].removeprefix("app/").removesuffix(".py").replace("/", ".")
+                      for r in rows if r["source"] == own]
+    return tuple(m for m in out if _path(m, package_dir).exists())
+
+
+def worker_source(package_dir: Path = APP) -> str:
+    """The text of every module of `worker_modules`, one after the other: for
+    a test that asks whether the worker SAYS something, wherever."""
+    return "\n".join(source_of(m, package_dir) for m in worker_modules(package_dir))
+
+
 @lru_cache(maxsize=None)
 def starts(package_dir: Path = APP) -> tuple[Start, ...]:
     """Every place something is started that runs on its own."""
@@ -289,6 +317,20 @@ def _is_module(module: str, package_dir: Path) -> bool:
 
 
 @lru_cache(maxsize=None)
+def _written_in(module: str, package_dir: Path = APP) -> dict[int, int]:
+    """id(a function of the module) -> id(the top-level statement it is written
+    in): itself for a function at the module's top, its class for a method,
+    the outermost function for a nested one. (`tree_of` is cached: a node's
+    id is its identity for the life of the process.)"""
+    out: dict[int, int] = {}
+    for top in tree_of(module, package_dir).body:
+        for node in ast.walk(top):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out[id(node)] = id(top)
+    return out
+
+
+@lru_cache(maxsize=None)
 def _aliases(module: str, package_dir: Path = APP) -> dict[str, tuple[str, str]]:
     """What each imported name of a module stands for, wherever the import is
     written (top of the file or inside a function): name -> (module under
@@ -346,9 +388,18 @@ def reach(spec: str, depth: int = 4, package_dir: Path = APP) -> dict[str, str]:
         named |= {v.id for n in ast.walk(fn) if isinstance(n, ast.Call)
                   for v in [*n.args, *(k.value for k in n.keywords)]
                   if isinstance(v, ast.Name) and v.id not in local}
+        # A BARE NAME IS A FUNCTION THE CALLER CAN SEE: one at the module's top, or one written in the
+        # same top-level statement as the caller (its own nested function, its encloser's). A function
+        # nested in ANOTHER is reached through that other, which is walked with what is inside it —
+        # never by its bare name from elsewhere. `_mode_models` says its lines through a local `log`,
+        # and the module's first `log` is the one inside `_read_log`, which opens a collection: read as
+        # called by the mode's runner once the worker's parts made it the first of its name (2026-12-19).
+        within = _written_in(mod, package_dir)
         for name_ in named:
             head, _, rest = name_.partition(".")
             if not rest:
+                if head in here and within[id(here[head])] not in (id(here[head]), within.get(id(fn))):
+                    continue
                 if head in here:
                     todo.append(((mod, head), d + 1, key))
                 elif head in aliases and aliases[head][1]:

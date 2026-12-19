@@ -1,4 +1,4 @@
-"""The node's translation model (app/translate.py): TRANSLATE_URL, MADLAD-400
+"""The node's translation model (app/engines/translate.py): TRANSLATE_URL, MADLAD-400
 on the GPU (deploy/madlad-translate). Measured on the node, 2026-09-18: the
 query into 51 languages in 1.5 s, one whole entry in 5.9 s — against 9.2 s
 for 19 languages and 58–84 s per entry by the chat model, which stays the
@@ -10,10 +10,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, fts, language_plan, llm, spaces
-from app import translate as mt
-from app import web
-from app.api import app
+from app.engines import collections as collections_mod, llm, spaces
+from app.store import config, fts
+from app.ask import language_plan
+from app.engines import translate as mt
+from app.surfaces import web
+from app.surfaces.api import app
 
 
 @pytest.fixture
@@ -41,7 +43,7 @@ class _Resp:
 def _server(monkeypatch, known=("de", "en", "fr", "it", "la", "eo", "ja", "zh", "ko"),
             fail=False, calls=None):
     """A stand-in translator under LocalAI: the request in the completion's
-    prompt, the answer as its text (app/translate.py) — `<code>:text`, null
+    prompt, the answer as its text (app/engines/translate.py) — `<code>:text`, null
     for an unknown code."""
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
 
@@ -233,7 +235,8 @@ def test_under_localai_it_speaks_completions_and_a_failure_is_still_empty(monkey
 
 
 def test_each_mixed_group_is_searched_in_every_language_it_holds(isolated_config, monkeypatch):
-    from app import db, retrieval
+    from app.store import db
+    from app.ask import retrieval
     c = collections_mod.default_collection()
     monkeypatch.setattr(fts, "existing_groups", lambda collection=None: ["other"])
     monkeypatch.setattr(fts, "group_languages",
@@ -271,7 +274,7 @@ def test_the_completion_names_translate_model_only_when_set(monkeypatch, model):
 # ---- [translate] reading: a model per source language (operator, 2026-10-12) ----------
 
 def _reading(monkeypatch, mapping):
-    from app import platform_config
+    from app.store import platform_config
     monkeypatch.setattr(platform_config, "load",
                         lambda: platform_config.PlatformConfig(
                             translate=platform_config.TranslateConfig(reading=mapping)))
@@ -281,7 +284,7 @@ def test_a_latin_passage_is_read_through_its_reading_model_and_the_rest_through_
         client, monkeypatch):
     """Index-Translate for Latin, one call with its own template; the German
     item in the same page stays in MADLAD's batch."""
-    from app import model_load
+    from app.engines import model_load
     calls = []
     _server(monkeypatch, calls=calls)
     madlad = mt.httpc.post
@@ -304,7 +307,7 @@ def test_a_latin_passage_is_read_through_its_reading_model_and_the_rest_through_
 
 
 def test_a_reading_model_that_fails_hands_the_item_to_madlad(client, monkeypatch):
-    from app import model_load
+    from app.engines import model_load
     calls = []
     _server(monkeypatch, calls=calls)
     madlad = mt.httpc.post
@@ -323,12 +326,12 @@ def test_a_reading_model_that_fails_hands_the_item_to_madlad(client, monkeypatch
 
 
 def test_a_reading_model_s_answer_is_its_use_and_a_request_that_failed_is_not(monkeypatch):
-    """THE KEEPER'S COUNT (app/model_use.py). A reading model's answers were
+    """THE KEEPER'S COUNT (app/engines/model_use.py). A reading model's answers were
     counted as nobody's until 2026-12-18 — `_touch` writes TRANSLATE_MODEL's
     row alone — so a model translating a reader's Latin read as idle since
     its load, and was the first chosen when room was wanted. The describer's
     same omission was found 2026-12-15."""
-    from app import model_load, model_use
+    from app.engines import model_load, model_use
     counted = []
     monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
@@ -354,7 +357,7 @@ def test_a_reading_model_s_answer_is_its_use_and_a_request_that_failed_is_not(mo
 def test_a_reading_model_s_warm_is_nobody_s_use(monkeypatch):
     """The node's own request (the keeper's load): never a use, or a model
     nobody asks would look used at every load."""
-    from app import model_use
+    from app.engines import model_use
     counted = []
     monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: counted.append((url, model)))
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
@@ -374,7 +377,7 @@ def test_a_search_never_uses_a_reading_model(monkeypatch):
 
 
 def test_the_reading_map_is_parsed_and_refused_when_malformed(tmp_path, monkeypatch):
-    from app import platform_config
+    from app.store import platform_config
     from app.transfer import schedule as schedule_mod
     p = tmp_path / "platform.toml"
     p.write_text('[translate]\nreading = { la = "index-translate-9b", grc = "index-translate-9b" }\n',
@@ -387,7 +390,7 @@ def test_the_reading_map_is_parsed_and_refused_when_malformed(tmp_path, monkeypa
 
 
 def test_the_gpu_panel_names_a_reading_model():
-    from app import gpu_models
+    from app.engines import gpu_models
     uses = gpu_models.louise_uses([], translate_model="louise-translate-madlad",
                                   reading={"grc": "index-translate-9b", "la": "index-translate-9b"})
     assert uses["index-translate-9b"] == ["translation (reading grc)", "translation (reading la)"]

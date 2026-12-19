@@ -5,8 +5,9 @@ consolidation held, was the "text in force today"; a consolidation fetched
 for an as-of day became the open-ended version every later reader got. The
 amending act's own statement (its `eli:amends` edge, in this collection's
 corpus) says the next version starts on its day: the chain ends there, held
-or not (app/validity.py `first_change`)."""
-from app import collections as collections_mod, db, validity
+or not (app/engines/validity.py `first_change`)."""
+from app.engines import collections as collections_mod, validity
+from app.store import db
 from app.ask import articles
 
 DAY = 20251121

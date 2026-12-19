@@ -1,4 +1,4 @@
-"""A node profile's `mode` (app/node_profile.py, docs/notes/node-profiles-design.md
+"""A node profile's `mode` (app/store/node_profile.py, docs/notes/node-profiles-design.md
 decision 6; the operator, 2026-11-02: "During the day keep gpu at full power,
 suspend processing during the quiet time frames in the morning, at lunch time
 and in the evening"): the stricter of the node's mode and the profile's wins,
@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app import cpu_limit, health, jobs, node_profile, node_state
-from app.node_profile import Active, GpuLevel, Profile
+from app.store import cpu_limit, node_profile, node_state
+from app.node import health, jobs
+from app.store.node_profile import Active, GpuLevel, Profile
 
 F, S, P, I, E = (node_state.FETCH, node_state.SEED, node_state.PARSE, node_state.INDEX,
                  node_state.EMBED)
@@ -79,7 +80,7 @@ def test_health_names_the_schedule_as_the_reason(monkeypatch):
         why = health._held_reason("running", stage)
         assert "processing suspended" in why and "platform.toml" in why, stage
     # the node's own mode, where it is the stricter, is named first — in the
-    # sentence every surface says it in (app/status.py, one status, 2026-11-07;
+    # sentence every surface says it in (app/hold/status.py, one status, 2026-11-07;
     # this read "the node is acquire-only; …" here and "The node is in
     # "download/seeding only" mode …" on the card)
     assert health._held_reason("acquire-only", "embed").startswith(
@@ -101,9 +102,9 @@ def test_a_create_job_waits_for_the_schedule_and_says_so(monkeypatch):
 
 
 def test_the_workers_gates_follow_the_profile(isolated_config, monkeypatch):
-    from app import worker
+    from app.node import worker_maintain
     node_state.set_worker_state("running")
     _profile(monkeypatch, "acquire-only", cores=0)
-    assert worker._maintenance_allowed() is False
+    assert worker_maintain._maintenance_allowed() is False
     _profile(monkeypatch, "running")
-    assert worker._maintenance_allowed() is True
+    assert worker_maintain._maintenance_allowed() is True

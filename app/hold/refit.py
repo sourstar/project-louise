@@ -80,7 +80,7 @@ def layers_refit_only(a: Codex, b: Codex) -> str | None:
     least one window other. Such a layer cuts every window that fits exactly
     as before; only a document with a window over the limit is cut
     otherwise. Else why not, in words."""
-    from app import chunking
+    from app.format import chunking
     la, lb = list(a.layers), list(b.layers)
     if len(la) != len(lb):
         return f"{len(la)} layer(s) and {len(lb)}: the layer list is fixed at creation"
@@ -187,7 +187,7 @@ def _cut_inputs(c: Codex) -> list:
     """What decides a document's cut, layer by layer: the chunker, the rule,
     the input form and what the rule reads beyond the record
     (`layers.rule_input`, the archive's coverage)."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     return [(l.chunker.to_dict(), l.rule, l.form, layers_mod.rule_input(c, l.rule)) for l in c.layers]
 
 
@@ -200,7 +200,9 @@ def moved_holdings(root, name: str, old: Codex, new: Codex, coll) -> str | None:
     document the new Codex puts in another layer, was cut by the old one and
     would be kept under the new: refused, counted. An index she reads is her
     writer's, whose identity `shared_index_refusal` compared."""
-    from app import embeddings, layers as layers_mod, text_index
+    from app.engines import embeddings
+    from app.format import layers as layers_mod
+    from app.hold import text_index
     if _cut_inputs(old) == _cut_inputs(new):
         return None
 
@@ -275,7 +277,7 @@ def stored_cut_refusal(root, name: str, old: Codex, new: Codex, snap, *,
 def planned_target(source_coll, planned: Codex):
     """The collection's local side read with the NEW Codex's layers, before
     the switch writes it: the change set is computed against it."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     return dataclasses.replace(source_coll, codex=planned, layers=layers_mod.layers_for(planned))
 
 
@@ -293,7 +295,9 @@ def cut_window(source, target, lo: int, hi: int) -> dict:
     load made every document "affected", and the run reset them all (the
     second independent read of 5a93b7c7, 1). Module-level, so it pickles;
     reads the manifest read-only."""
-    from app import db, layers, record_source
+    from app.store import db
+    from app.format import layers
+    from app.hold import record_source
     con = db.read_only_connect(source)
     if con is None:
         return {"changed": [], "documents": 0, "errors": 0, "first_error": None, "failed": [], "uncut": [],
@@ -352,7 +356,7 @@ def _changes(s_coll, t_coll, *, start: int, window: int, processes: int | None, 
              each: Callable[[int, dict], None], log: Callable[[str], None]) -> bool:
     """The pass from rowid `start`: `each(hi, got)` per window, in order.
     False when a stop was honoured at a window boundary."""
-    from app import parallel
+    from app.engines import parallel
     from . import rechunk
     cores, says = rechunk._processes(processes)
     if cores == 0:
@@ -499,7 +503,7 @@ def _unversion(con, changed: list[list]) -> int:
 def _by_group(coll, changed: list[list]) -> dict[str, list[int]]:
     """The change set's native ids by the text-index groups each may sit in
     (`fts.groups_for_lang`, a `mul` record in several)."""
-    from app import fts
+    from app.store import fts
     con = sqlite3.connect(f"file:{Path(coll.manifest_path).as_posix()}?mode=ro", uri=True)
     try:
         langs = {}
@@ -520,9 +524,9 @@ def _index_writers(coll, changed: list[list]) -> list[str]:
     """The groups holding entries of the change set, each with its writer
     TAKEN by this process (tantivy: one writer a directory). Refused, exit 3,
     when another process holds one: the worker keeps its index writers for
-    its life (app/fts.py `_writer`), so the refit asks for a stop, not for
+    its life (app/store/fts.py `_writer`), so the refit asks for a stop, not for
     code that works around it (CLAUDE.md RULE 1)."""
-    from app import fts
+    from app.store import fts
     groups = [g for g, ids in _by_group(coll, changed).items() if fts.books_held(g, ids, coll)]
     for g in groups:
         try:
@@ -542,7 +546,7 @@ def _drop_index_entries(coll, changed: list[list]) -> int:
     """The change set's entries gone from the text index (delete by book id,
     the index stage's own key: its re-index is delete-then-insert by it),
     through the writers `_index_writers` took. Repeatable."""
-    from app import fts
+    from app.store import fts
     n = 0
     for g, ids in _by_group(coll, changed).items():
         if fts.books_held(g, ids, coll):
@@ -554,7 +558,7 @@ def _release_index_writers(coll) -> None:
     """This process lets go of the collection's index writers, so the worker
     takes them again once it is resumed (`fts.close_all`'s way, for one
     collection's directory)."""
-    from app import fts
+    from app.store import fts
     base = str(fts.base_of(coll))
     with fts._lock:
         mine = [(k, fts._writers.pop(k)) for k in list(fts._writers) if k[0] == base]
@@ -565,7 +569,7 @@ def _release_index_writers(coll) -> None:
 
 def shared_index_refusal(root, name: str, new: Codex | None = None) -> str | None:
     """Why the collection cannot be refit in place, or None: a text index
-    another reads (app/text_index.py, the static share) — its identity
+    another reads (app/hold/text_index.py, the static share) — its identity
     includes the layers, so a refit of the writer would leave each sister
     reading an index cut at another layer, and a refit of a sister would
     leave her reading her sister's, cut at the old one. `unshare` first.
@@ -574,7 +578,7 @@ def shared_index_refusal(root, name: str, new: Codex | None = None) -> str | Non
     IS the one shared — the writer's, for a sister who reads it (her archive
     credit back, 2026-12-18: the refit is what makes her identity her
     sister's again); her own, unchanged, for a writer whose sisters read it."""
-    from app import text_index
+    from app.hold import text_index
     root = Path(root)
     text_index.invalidate()
     mine = text_index.placement(root, name)
@@ -597,7 +601,8 @@ def _index_kept(root: Path, name: str, new: Codex, writer: str) -> bool:
     """Whether `name` with the Codex `new` has the text-index identity of
     `writer`'s index as it is: its own, unchanged, where it writes one; its
     writer's where it reads hers. False where either file does not load."""
-    from app import collections as collections_mod, text_index
+    from app.engines import collections as collections_mod
+    from app.hold import text_index
     from . import deposit
     try:
         her = collections_mod._load_one(deposit.held_file(root, name))
@@ -634,7 +639,7 @@ def _lines_at(t_coll, path: Path):
     part at `path`, its chunks cut by `t_coll`'s layers resolved once for the
     part (`pack.build._record_from_line`, what a build does for a line it
     takes)."""
-    from app import layers as layers_mod
+    from app.format import layers as layers_mod
     from app.pack import build as pack_build, records as pack_records
     if pack_records.is_parquet(path):
         raise CodexError(f"refit: {path} is a Parquet part: a refit of one is not built yet (its cells "
@@ -765,7 +770,7 @@ NO_KEY = ("no node key here (NODE_KEY_PATH): the refit signs the new snapshot an
 def worker_runs(root) -> str | None:
     """Whether the worker runs, in words, or None: it holds the node-wide
     lock from boot, before any writer starts (app/hold/lock.py
-    `WORKER_LOCK`, app/worker.py `main`) — a free lock means no worker — and
+    `WORKER_LOCK`, app/node/worker.py `main`) — a free lock means no worker — and
     a worker older than that lock holds every collection's write lock."""
     from . import collection as col, lock as lock_mod
     who = lock_mod.holder(lock_mod.worker_state(Path(root)), file=lock_mod.WORKER_LOCK)
@@ -787,7 +792,7 @@ def _running(why: str) -> RefitRefused:
 
 def take_locks(root, names) -> list:
     """The worker's node-wide lock, then every affected collection's write
-    lock, sorted (as the sister carry takes both, app/louise.py), held for
+    lock, sorted (as the sister carry takes both, app/surfaces/louise.py), held for
     the whole run: a worker the restart policy brings back meanwhile
     refuses to start until the refit is done. Refused (exit 3) naming the
     holder."""
@@ -1072,7 +1077,7 @@ def _build_refusal(root: Path, name: str, snap) -> str | None:
 def _quarantine_listed(ids: dict[str, str]) -> list[str] | None:
     """platform.toml's `[node] quarantine_in_use_before` with every old id of
     `ids` replaced by its new one, or None when it names none."""
-    from app import platform_config
+    from app.store import platform_config
     if not platform_config.platform_path().is_file():
         return None
     listed = list(platform_config.load().quarantine_in_use_before)
@@ -1086,7 +1091,7 @@ def _quarantine_refusal(listed: list[str] | None) -> str | None:
     copy: a file it would refuse to write refuses here, before anything."""
     import shutil
     import tempfile
-    from app import platform_config
+    from app.store import platform_config
     from app.transfer import schedule as schedule_mod
     if listed is None:
         return None
@@ -1108,7 +1113,7 @@ def _recodex_refusal(root: Path, name: str, new_id: str, genesis: str | None = N
     `genesis`: its `genesis_archive` stated after, on the copy too."""
     import shutil
     import tempfile
-    from app import collection_file
+    from app.engines import collection_file
     from . import deposit
     held = deposit.held_file(root, name)
     if not held.is_file():
@@ -1126,7 +1131,7 @@ def _recodex_refusal(root: Path, name: str, new_id: str, genesis: str | None = N
 
 
 def _rekey_quarantine(listed: list[str] | None, log) -> bool:
-    from app import platform_config
+    from app.store import platform_config
     if listed is None:
         return False
     changed = platform_config.set_keys(platform_config.platform_path(), "node",
@@ -1139,12 +1144,12 @@ def _rekey_quarantine(listed: list[str] | None, log) -> bool:
 def _hides_of(ids: dict[str, str]) -> tuple[list[str], str | None]:
     """`(the entries, the refusal)`: the readers' entries of users.toml whose
     hide lists name an old id of `ids` (07 §7.4, the users tab hides by
-    collection id; app/collection_refs.py `naming`: the row's reader, by
+    collection id; app/store/collection_refs.py `naming`: the row's reader, by
     name — `hold` does not import the users tab), and why nothing may be written where
     the file does not read — whether a reader's hides name the old id is then
     not known, and an id changed under them shows the collection to a reader
     it was hidden from."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     try:
         return refs.naming(ids, only=refs.HIDE_LISTS).get(refs.HIDE_LISTS, []), None
     except refs.Unreadable as e:
@@ -1154,10 +1159,10 @@ def _hides_of(ids: dict[str, str]) -> tuple[list[str], str | None]:
 
 def _follow_hides(ids: dict[str, str] | None, log, *, tag: str = "refit") -> list[str]:
     """The users tab's hide lists re-pointed from each old id to its new one,
-    through their writer (app/collection_refs.py `follow`). Repeatable: a list naming the new
+    through their writer (app/store/collection_refs.py `follow`). Repeatable: a list naming the new
     id already is left. A file that stopped reading since the plan refuses
     (`CodexError`), the step unmarked: a rerun continues at it."""
-    from app import collection_refs as refs
+    from app.store import collection_refs as refs
     try:
         got = refs.follow(ids or {}).get(refs.HIDE_LISTS, [])
     except refs.Unreadable as e:                    # it read at the plan: said, and the step is not marked
@@ -1225,7 +1230,7 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool,
     dataset), each said with the host's source and mount point holding it
     (`where`): the ZFS snapshot taken first, of those datasets, is the
     rollback (the independent read of d40a4731, 4)."""
-    from app import fts, node_state, platform_config, vector_place
+    from app.store import fts, node_state, platform_config, vector_place
     from . import collection as col, deposit, records as rec
     out: list[tuple[str, str]] = []
 
@@ -1248,13 +1253,13 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool,
     if platform:
         add("platform.toml", platform_config.platform_path())
     if users:
-        from app import collection_refs as refs
+        from app.store import collection_refs as refs
         add(refs.row(refs.HIDE_LISTS).file, refs.path_of(refs.HIDE_LISTS))
     return out
 
 
 def _enforced() -> bool:
-    from app import copy_state
+    from app.hold import copy_state
     return copy_state.enforced()
 
 
@@ -1327,7 +1332,8 @@ def holding(coll, docs: list[list]) -> list[str]:
     """Of `docs` ([rowid, uid, native id]), the uids holding vector rows or
     text-index entries — read from the table and the index themselves, not
     from the marks."""
-    from app import embeddings, fts
+    from app.engines import embeddings
+    from app.store import fts
     if not docs:
         return []
     books = [int(d[2]) for d in docs]
@@ -1844,7 +1850,8 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
 
 def _acts(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: str, window: int, log):
     """(step, what it does) in STEPS' order: each gives what the journal keeps of it."""
-    from app import db, embeddings
+    from app.store import db
+    from app.engines import embeddings
     from . import collection as col, records as rec
     changed = m["changed"]
     shard = col.shard_dir_of(root, name)
@@ -1882,7 +1889,7 @@ def _acts(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: s
         got = rekey(root, name, old, new, key=key, now=now, rewritten=[(p["slice"], p["n"]) for p in m["parts"]],
                     latest=(m.get("latest") or {}).get("hash"), folder=_folder(m), log=log)
         if m.get("genesis_archive") is not None:
-            from app import collection_file
+            from app.engines import collection_file
             from . import deposit
             got["genesis_archive"] = collection_file.state_genesis(deposit.held_file(root, name),
                                                                    m["genesis_archive"])
@@ -1975,7 +1982,7 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
     which re-keyed its bundles in place first and has more to set aside (a
     named member's space, the old weights); it ends on `change.left_space`
     there, and this step neither acts on the space nor is held to it."""
-    from app import collection_file
+    from app.engines import collection_file
     from . import carry as carry_mod, deposit, pin_run
     base = root / name
     ta = base / "state" / ASIDE / folder
@@ -2086,7 +2093,7 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
 def _forget_publisher(name: str) -> None:
     """node.sqlite's record of the publisher's last pass of `name`: the new
     id is published afresh (`node_state.drop_publisher_record`, the forget's)."""
-    from app import node_state
+    from app.store import node_state
     if node_state.path().exists():
         node_state.drop_publisher_record(name)
 

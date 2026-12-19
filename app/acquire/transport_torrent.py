@@ -14,7 +14,7 @@ did not change. A v1 torrent still works; it only loses that.
 
 WHERE THE BYTES LAND, and why not the obvious way. libtorrent writes into
 its save_path as pieces arrive, so a file sits at its FINAL name while still
-full of holes. app/discovery.py's (mtime, size) -> hash gate would ingest
+full of holes. app/engines/discovery.py's (mtime, size) -> hash gate would ingest
 that as a complete corpus file — the same class of bug that made 21,018
 Gutenberg stubs look like documents. Every other transport avoids it with
 `.part` + os.replace, so this one does too: each file is renamed INSIDE the
@@ -51,7 +51,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from app import fetch_identity
+from app.store import fetch_identity
 
 from . import torrent_landed
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, TransferAborted, TransportError
@@ -111,7 +111,7 @@ _metadata: dict[str, object] = {}
 
 def _platform_dht() -> bool:
     try:
-        from app import platform_config
+        from app.store import platform_config
         return bool(platform_config.load().peers.dht)
     except Exception:   # noqa: BLE001 — an unreadable platform file is not a reason to leave the DHT
         return True

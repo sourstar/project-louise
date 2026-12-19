@@ -13,8 +13,9 @@ the query's own language is still searched as typed, the mixed groups as
 before, and the vector leg covers the rest."""
 import pytest
 
-from app import (collections as collections_mod, db, fts, language_plan, llm,
-                 platform_config, retrieval)
+from app.engines import collections as collections_mod, llm
+from app.store import db, fts, platform_config
+from app.ask import language_plan, retrieval
 
 #: gutenberg's books per text index group (docs/notes/one-language-per-work.md
 #: §2's table; `other` and `cjk` summed from the rest)
@@ -293,7 +294,8 @@ def test_cjk_is_translated_into_only_where_it_is_main(scoped, monkeypatch):
 def test_api_search_carries_speed_quick_and_the_scope(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app import api, reading
+    from app.surfaces import api
+    from app.ask import reading
     seen = []
     monkeypatch.setattr(api, "_run_search", lambda *a, **kw: seen.append(
         (reading.quality_on(), language_plan._quick.get(), kw["all_languages"])) or {"hits": [], "timings": {}})
@@ -308,7 +310,7 @@ def test_api_search_carries_speed_quick_and_the_scope(isolated_config, monkeypat
 def test_the_translation_model_translates_under_speed_too(isolated_config, monkeypatch):
     """Operator, 2026-12-12: "The translation model is faster than the chat
     model's translation thus it shall be used in both profiles"."""
-    from app import translate as mt
+    from app.engines import translate as mt
     monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://mt")
     with mt.speed(True):
         assert mt.available()
@@ -337,7 +339,7 @@ def test_the_plan_says_where_its_time_went(isolated_config, monkeypatch):
 def _fake_mt(monkeypatch, delay: float) -> list:
     """The translation model, faked: every call it gets, and `delay` each."""
     import time as time_
-    from app import translate as mt
+    from app.engines import translate as mt
     calls: list = []
     monkeypatch.setattr(mt, "available", lambda: True)
     monkeypatch.setattr(mt, "languages", lambda: frozenset({"de", "en", "fr", "hu", "la"}))
@@ -388,7 +390,7 @@ def test_the_translation_is_asked_after_the_reading(isolated_config, monkeypatch
     in 2.0 s where alone it reads in 0.9 (6.3 with MADLAD paged), and MADLAD
     on the card translates a query in ~0.3 s: one after the other wins."""
     import time as time_
-    from app import translate as mt
+    from app.engines import translate as mt
     c = collections_mod.default_collection()
     _dominant(c)
     calls = _fake_mt(monkeypatch, 0.0)

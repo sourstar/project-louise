@@ -1,6 +1,6 @@
 """tests/test_wikisource_origin.py — a Wikisource record's origin names its
 page, and is read in the run the snapshot names (app/plugins/wikisource/
-locate.py, source.py's hooks; app/keyed_origin.py; the design note §1).
+locate.py, source.py's hooks; app/engines/keyed_origin.py; the design note §1).
 
 What `records-vs-origin` does with them (app/hold/check.py): the record's
 `origin` is resolved in the run under an origin base (`local_of`), fetched
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app import keyed_origin, plugin_io
+from app.engines import keyed_origin, plugin_io
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.wikisource import locate, source as ws
 from tests.wikisource_fixture import PAGES, page, scan, write_run

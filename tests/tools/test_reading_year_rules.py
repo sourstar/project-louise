@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from app import collections as collections_mod
+from app.engines import collections as collections_mod
 from tools.measure import reading_known_items, reading_year_rules as yr
 
 

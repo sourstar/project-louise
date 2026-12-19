@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 from nacl import signing
 
-from app import db, spaces
+from app.store import db
+from app.engines import spaces
 from app.verify import Tier, run_ladder
 from app.verify import artifact as artifact_mod
 from tests.bundles.helpers import DIM, seed_document

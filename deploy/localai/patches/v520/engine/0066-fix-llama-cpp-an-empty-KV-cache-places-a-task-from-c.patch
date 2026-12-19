@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 12:30:00 +0100
+Subject: [PATCH] fix(llama-cpp): an empty KV cache places a task from cell 0
+ (byte-exact embeddings)
+
+Carried as llama.cpp patch 1061 (patches/1061-kv-cache-empty-starts-at-zero.patch).
+A stateless task (an embedding, a rerank) runs with n_past = 0 and empties its
+cells, but the cache's head stays where the previous task ended. find_slot then
+places the next text from there unless head > used + 2*n_tokens, so the cells it
+takes, n_kv = pad256(used_max_p1), and the shapes of KQ, the softmax and KQV
+depended on the texts embedded before it. With a non-causal model that keeps a
+cache (mistral3: Nemotron 3.5.1 Embed 1B), the same text could come out with
+other bytes after another history. Starting at cell 0 when nothing is held makes
+the placement a function of the task alone; any other state is unchanged.
+
+Assisted-by: Claude Code
+---
+ .../1061-kv-cache-empty-starts-at-zero.patch  | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1061-kv-cache-empty-starts-at-zero.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1061-kv-cache-empty-starts-at-zero.patch b/backend/cpp/llama-cpp/patches/1061-kv-cache-empty-starts-at-zero.patch
+new file mode 100644
+index 0000000..89c476e
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1061-kv-cache-empty-starts-at-zero.patch
+@@ -0,0 +1,19 @@
++diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
++--- a/src/llama-kv-cache.cpp
+++++ b/src/llama-kv-cache.cpp
++@@ -1037,6 +1037,15 @@ llama_kv_cache::slot_info llama_kv_cache::find_slot(const llama_ubatch & ubatch,
++ 
++         uint32_t head_cur = v_heads[seq_to_stream[seq_id]];
++ 
+++        // Louise 1061: an empty cache starts at cell 0. A stateless task (an embedding, a rerank) empties
+++        // its cells but leaves the head where the previous one ended, so its cells, n_kv and the shapes
+++        // of KQ, softmax and KQV depended on the texts embedded before it, and a different history can give
+++        // the same text other bytes (Nemotron, RX 9060 XT, ROCm 10.4). Starting at 0 when nothing is held
+++        // makes the placement a function of the task alone.
+++        if (cells.get_used() == 0) {
+++            head_cur = 0;
+++        }
+++
++         // if we have enough unused cells before the current head ->
++         //   better to start searching from the beginning of the cache, hoping to fill it
++         if (head_cur > cells.get_used() + 2*n_tokens) {
+-- 
+2.55.0.windows.5
+

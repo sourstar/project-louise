@@ -83,7 +83,7 @@ re-reads everything. Two rules, both in code:
    file of its year waits behind it. So update n+1 is never applied before
    n, and unchecked bytes (landed, not yet hashed; placed by hand) are never
    applied at all.
-2. *Last write wins by origin order* (`app/discovery.py`, `_superseded`).
+2. *Last write wins by origin order* (`app/engines/discovery.py`, `_superseded`).
    The plugin gives each locator its place, (year, number, member)
    (`origin_order`, a plugin attribute read where present like
    `LOCATOR_SEP` — not a protocol method, which would move every
@@ -521,10 +521,10 @@ their new `content_hash`, before step 5 spends any card.
 | B — `embedded_hash` on the manifest's `documents` | the reuse decided in SQLite, before the vector table is read; a windowed UPDATE | two stores kept in step — cleared before a write, set at the mark — the skew this project has paid for; a 40 M-row UPDATE rewrites the table's pages (the 2026-10-20 rename's 40 M-row rewrite: 11 min, a 24.8 GB WAL, counted) |
 | C — no schema change: honour a held bundle's vectors for pair chunks (`possession.held_vectors` already matches `content_hash`) | nothing stored anew; what the wire carries | only records whose vectors sit in a bundle held on the node (München's coverage not known from here); a bundle file read per record; a record embedded since its last bundle not covered |
 
-**Decided: A** (operator, 2026-11-07). **What it was estimated to cost:** `app/embeddings.py` (the
+**Decided: A** (operator, 2026-11-07). **What it was estimated to cost:** `app/engines/embeddings.py` (the
 column in `_create_table` and `_conform`, written by `_rows_for` and by the
 bundle-import path from `possession.json`, read by `_written_chunks` /
-`held_chunks`, the keep in `upsert_book`), `app/worker.py` (the row's
+`held_chunks`, the keep in `upsert_book`), `app/node/worker.py` (the row's
 `content_hash` passed), `app/bundles/genesis.py` (filled at import), a
 backfill command (`hold vectors source-hashes`, 07), one sentence in 09
 §9.6; ~300–500 lines, ~10–12 tests — a revision with the same hash keeps
@@ -556,7 +556,7 @@ monthly 1.3–4.4 hours remain. So: deploy, backfill, then step 2 on.
   text and its `source_hash` equal the current record's; a text chunk's by
   text, as before; EMBED_VERSION decides first (`may_reuse`), as before;
 - `louise hold vectors source-hashes <collection> [--apply]` (07 §7.3,
-  `app/vector_sources.py`): a dry run by default; `--apply` refuses unless
+  `app/hold/vector_sources.py`): a dry run by default; `--apply` refuses unless
   the collection is paused (exit 2) and takes its lock. Phase 1 reads the
   current snapshot's parts in the parse pool and judges each line against
   the manifest (`embed_done = 1`, no error, the same `content_hash`, the

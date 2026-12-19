@@ -5,8 +5,8 @@ import random
 
 import pytest
 
-from app import chunking
-from app.chunking import ChunkerError, cdc_split, chunk_cdc
+from app.format import chunking
+from app.format.chunking import ChunkerError, cdc_split, chunk_cdc
 from app.hold import template
 from app.plugins.wikipedia import SOURCE as WIKIPEDIA
 

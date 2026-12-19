@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from app import display_names as dn, louise
+from app.store import display_names as dn
+from app.surfaces import louise
 from app.hold import collection as col, forget as forget_mod
 from app.hold.codex import CodexError
 
@@ -182,5 +183,5 @@ def test_the_removing_modules_resolve_by_the_exact_forms():
 
 
 def test_the_amendment_is_in_the_spec():
-    text = (Path(louise.__file__).parents[1] / "docs" / "07-commands.md").read_text(encoding="utf-8")
+    text = (Path(louise.__file__).parents[2] / "docs" / "07-commands.md").read_text(encoding="utf-8")
     assert re.search(r"A command that removes or overwrites\s+resolves by the first three only", text)

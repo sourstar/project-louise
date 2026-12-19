@@ -6,7 +6,8 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
-from app import collections as collections_mod, config, embeddings, vector_index
+from app.engines import collections as collections_mod, embeddings
+from app.store import config, vector_index
 
 DIM = 8
 
@@ -257,7 +258,7 @@ def test_maintenance_marks_itself_busy_for_its_own_sake(collection, monkeypatch)
     collection busy — for ONE reason only: two maintenance passes must not
     run on the same table at once. It does NOT stop that collection's
     writers; see the test below for why that rule was reversed."""
-    from app import worker
+    from app.node import worker_acquire
     _fill(collection, 300)
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(config, "VECTOR_INDEX_TYPE", "ivf_flat")
@@ -270,37 +271,38 @@ def test_maintenance_marks_itself_busy_for_its_own_sake(collection, monkeypatch)
     assert vector_index.ensure(collection)["built"]
     assert seen == [True], "busy for the duration of the build"
     assert not vector_index.busy(collection), "released afterwards"
-    assert worker._vector_writes_allowed(collection)
+    assert worker_acquire._vector_writes_allowed(collection)
 
 
 def test_the_worker_maintains_the_index_off_the_gpu_loop_and_throttled(collection, monkeypatch):
-    from app import db, node_state, worker
+    from app.store import db, node_state
+    from app.node import worker_maintain
     _fill(collection, 300)
     con = db.connect(collection)
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(config, "VECTOR_INDEX_TYPE", "ivf_flat")
     monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 4)
-    worker._vindex_last.clear()
+    worker_maintain._vindex_last.clear()
     # paused: nothing runs, and nothing is stamped — due the moment it lifts
     node_state.set_worker_state("paused")
-    assert worker._maintain_vector_index(con, collection) is False
+    assert worker_maintain._maintain_vector_index(con, collection) is False
     assert not vector_index.stats(collection)["book_id_indexed"]
     node_state.set_worker_state("running")
-    assert worker._maintain_vector_index(con, collection) is True      # book_id index
-    worker._vindex_last.clear()
-    assert worker._maintain_vector_index(con, collection) is True      # vector index
+    assert worker_maintain._maintain_vector_index(con, collection) is True      # book_id index
+    worker_maintain._vindex_last.clear()
+    assert worker_maintain._maintain_vector_index(con, collection) is True      # vector index
     assert vector_index.stats(collection)["indexed"]
     events = [r["message"] for r in con.execute("SELECT message FROM events WHERE stage='index'")]
     assert any("vector index built" in m for m in events)
     assert any("book_id index built" in m for m in events)
     # within the refresh interval nothing runs again, however many rows arrived
     _fill(collection, 100, seed=2, start=300)
-    assert worker._maintain_vector_index(con, collection) is False
+    assert worker_maintain._maintain_vector_index(con, collection) is False
     assert vector_index.stats(collection)["unindexed_rows"] == 100
     # past the interval, the new rows are folded in
-    worker._vindex_last.clear()
+    worker_maintain._vindex_last.clear()
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 50)
-    assert worker._maintain_vector_index(con, collection) is True
+    assert worker_maintain._maintain_vector_index(con, collection) is True
     assert vector_index.stats(collection)["unindexed_rows"] == 0
 
 
@@ -312,15 +314,19 @@ def test_writers_keep_working_while_the_index_is_maintained(collection, monkeypa
     idle. Lance is MVCC (measured: 210 concurrent delete+add writes during
     optimize(), zero errors); writers now keep going and a rare commit
     conflict is a DEFERRAL, never an error on the document."""
-    from app import worker
+    from app.node import worker_acquire
     _fill(collection, 300)
     with vector_index.maintenance(collection):
         assert vector_index.busy(collection) is True, "maintenance still marks itself"
-        assert worker._vector_writes_allowed(collection) is True, "writers are NOT blocked"
+        assert worker_acquire._vector_writes_allowed(collection) is True, "writers are NOT blocked"
 
 
 def test_a_vector_store_conflict_defers_the_document_instead_of_erroring_it(collection, monkeypatch):
-    from app import db, embeddings, worker
+    from app.store import db
+    from app.engines import embeddings
+    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_deferrals
     _fill(collection, 10)
     con = db.connect(collection)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,rdf_done,fts_done,"
@@ -329,13 +335,13 @@ def test_a_vector_store_conflict_defers_the_document_instead_of_erroring_it(coll
 
     class Conflict(RuntimeError):
         pass
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda r, c: [{"id": "g:1:0:1", "seq": 0, "chapter": "", "text": "t"}])
     monkeypatch.setattr(embeddings, "upsert_book",
                         lambda *a, **k: (_ for _ in ()).throw(
                             Conflict("Commit conflict: concurrent update to the dataset")))
-    assert worker.vector_store_contended(Conflict("Commit conflict: x")) is True
-    assert worker.vector_store_contended(ValueError("a real bug")) is False
+    assert worker_deferrals.vector_store_contended(Conflict("Commit conflict: x")) is True
+    assert worker_deferrals.vector_store_contended(ValueError("a real bug")) is False
     assert worker._execute_step(con, collection, "embed", row) is False, "deferred"
     got = con.execute("SELECT embed_done, error, retries FROM documents WHERE uid='g:1'").fetchone()
     assert got["embed_done"] == 0 and got["error"] is None and got["retries"] == 0, dict(got)
@@ -350,7 +356,8 @@ def test_refresh_is_skipped_when_the_disk_is_nearly_full(isolated_config, tmp_pa
     things worse before it makes them better. Measured on the reference node
     at 92% full: a compaction took free space from 116 GB to 93 GB without
     releasing anything. A maintenance pass must never fill the disk."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
 
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
@@ -434,7 +441,8 @@ def test_a_prune_drops_versions_and_compacts_nothing(isolated_config, tmp_path, 
     """The two were one call, and the expensive half ran hourly while the
     index refresh behind it starved. Measured on wikipedia's 155 GiB table
     (2026-09-17): cleanup alone 18.5 s, the welded call 40–51 minutes."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -451,7 +459,8 @@ def test_a_prune_drops_versions_and_compacts_nothing(isolated_config, tmp_path, 
 
 def test_without_the_lance_package_a_prune_still_works(isolated_config, tmp_path, monkeypatch):
     """No pylance: `to_lance()` raises and the welded call is all there is."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -463,7 +472,7 @@ def test_without_the_lance_package_a_prune_still_works(isolated_config, tmp_path
 
 
 def test_a_compaction_waits_for_enough_small_fragments(monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     monkeypatch.setattr(config, "VECTOR_INDEX_COMPACT_FRAGMENTS", 4000)
     assert not vector_index.compact_due({"small_fragments": 3999})
     assert vector_index.compact_due({"small_fragments": 4000})
@@ -478,7 +487,9 @@ def test_a_compaction_takes_the_table_and_writers_defer(isolated_config, tmp_pat
     writers" (2026-09-17) — 40–51 minutes of work each. Marking the table
     busy was not enough: `_vector_writes_allowed` answered True for every
     kind of maintenance."""
-    from app import collections as collections_mod, vector_index, worker
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
+    from app.node import worker_acquire
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -491,17 +502,17 @@ def test_a_compaction_takes_the_table_and_writers_defer(isolated_config, tmp_pat
         def __enter__(self):
             out = super().__enter__()
             seen.append((vector_index.busy(c), vector_index.rewriting(c),
-                         worker._vector_writes_allowed(c)))
+                         worker_acquire._vector_writes_allowed(c)))
             return out
     monkeypatch.setattr(vector_index, "rewrite", watched)
 
-    assert worker._vector_writes_allowed(c) is True, "before: writers run"
+    assert worker_acquire._vector_writes_allowed(c) is True, "before: writers run"
     out = vector_index.compact(c, log=lambda m: None)
     assert out["compacted"] is True
     assert seen == [(True, True, False)], "busy, rewriting, and writers deferred"
     assert [k for k, _ in calls] == ["compact"]
     assert vector_index.rewriting(c) is False
-    assert worker._vector_writes_allowed(c) is True, "and run again after it"
+    assert worker_acquire._vector_writes_allowed(c) is True, "and run again after it"
 
 
 def test_a_first_build_takes_the_table_and_a_refresh_does_not(collection, monkeypatch):
@@ -509,7 +520,7 @@ def test_a_first_build_takes_the_table_and_a_refresh_does_not(collection, monkey
     its one commit to the collection's own embed writes ("Too many concurrent
     writers … retry_timeout of 30 s"). The first build stands the writers
     down as a compaction does; a refresh keeps them going."""
-    from app import worker
+    from app.node import worker_acquire
     _fill(collection, 300)
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(config, "VECTOR_INDEX_TYPE", "ivf_flat")
@@ -519,16 +530,16 @@ def test_a_first_build_takes_the_table_and_a_refresh_does_not(collection, monkey
     real = vector_index.build
 
     def watched(c, **kw):
-        seen.append(worker._vector_writes_allowed(c))
+        seen.append(worker_acquire._vector_writes_allowed(c))
         return real(c, **kw)
     monkeypatch.setattr(vector_index, "build", watched)
     assert vector_index.ensure(collection)["built"]
     assert seen == [False], "writers stood down for the first build"
-    assert worker._vector_writes_allowed(collection) is True, "and run again after it"
+    assert worker_acquire._vector_writes_allowed(collection) is True, "and run again after it"
     refreshed = []
     real_refresh = vector_index.refresh
     monkeypatch.setattr(vector_index, "refresh", lambda c, con=None, log=None: (
-        refreshed.append(worker._vector_writes_allowed(c)), real_refresh(c, con, log=log))[1])
+        refreshed.append(worker_acquire._vector_writes_allowed(c)), real_refresh(c, con, log=log))[1])
     _fill(collection, 100, start=300)
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 50)
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_FRACTION", 0.0)
@@ -539,7 +550,9 @@ def test_only_a_rewrite_stands_the_writers_down(isolated_config, tmp_path):
     """A refresh must not: it runs often, Lance is MVCC, and standing down
     for each left the collection idle most of its life (2026-08-28). A
     compaction and a first build are the exclusive ones (`rewrite`)."""
-    from app import collections as collections_mod, vector_index, worker
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
+    from app.node import worker_acquire
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -547,17 +560,18 @@ def test_only_a_rewrite_stands_the_writers_down(isolated_config, tmp_path):
     with vector_index.maintenance(c):
         assert vector_index.busy(c) is True
         assert vector_index.rewriting(c) is False
-        assert worker._vector_writes_allowed(c) is True
+        assert worker_acquire._vector_writes_allowed(c) is True
     with vector_index.rewrite(c):
         assert vector_index.busy(c) is True, "a rewrite is maintenance too"
-        assert worker._vector_writes_allowed(c) is False
+        assert worker_acquire._vector_writes_allowed(c) is False
     assert vector_index.busy(c) is False and vector_index.rewriting(c) is False
 
 
 def test_the_index_refresh_is_not_starved_by_a_compaction(isolated_config, tmp_path, monkeypatch):
     """Both due: the index wins. An unindexed row is scanned by every
     query; a small fragment only makes reads and writes dearer."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -598,7 +612,8 @@ def test_the_light_compaction_goes_first_even_where_the_full_one_is_due(isolated
     full threshold, so the light pass was not due and the full one ran — and
     lost its commit to a writer after 4.5 minutes of ~10 cores. The light
     one merges them in seconds; the full one is due only if small ones remain."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -622,7 +637,8 @@ def test_a_prune_counts_what_it_removed_while_writers_keep_committing(
     and every one lands inside the retention window. Counted as before -
     after, a 146 s prune logged "pruned -1656 superseded Lance version(s)"
     (2026-09-15). The table's version number counts the writes."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
 
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
@@ -698,8 +714,8 @@ def test_a_refresh_writes_a_delta_and_merges_the_newest_deltas_by_size_tiers(col
     delta over the new rows took 93.1 s. And 2026-12-01, wikidata: merging
     EVERY delta past the cap rewrote every row since the base, ~9 GB a merge.
     The newest deltas merge while each is no larger than the newer ones
-    together (app/index_segments.py), the base never."""
-    from app import lance_child
+    together (app/store/index_segments.py), the base never."""
+    from app.store import lance_child
     monkeypatch.setattr(config, "VECTOR_INDEX_MAX_INDICES", 3)
     _fill(collection, 600)
     vector_index.build(collection, index_type="ivf_flat", partitions=4)
@@ -725,7 +741,7 @@ def test_a_base_the_table_outgrew_is_trained_again_and_the_writers_wait(collecti
     """wikidata, 2026-12-01: 34.7M rows in the 512 partitions of a base built
     at ~100k rows, 2.9 s a query. Once its deltas hold as many rows as the
     base, the index is built again, sized by the table, as a first build."""
-    from app import worker
+    from app.node import worker_acquire
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)        # no refresh in the way
     monkeypatch.setattr(vector_index, "headroom_ok", lambda *a, **k: True)
@@ -742,7 +758,7 @@ def test_a_base_the_table_outgrew_is_trained_again_and_the_writers_wait(collecti
     real = vector_index.build
 
     def watched(c, **kw):
-        seen.append(worker._vector_writes_allowed(c))
+        seen.append(worker_acquire._vector_writes_allowed(c))
         return real(c, **kw)
     monkeypatch.setattr(vector_index, "build", watched)
     monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 8)
@@ -773,7 +789,7 @@ def test_a_base_that_still_holds_most_rows_is_not_trained_again(collection, monk
 def test_a_base_with_too_few_partitions_for_its_table_is_trained_again(collection, monkeypatch):
     """gutenberg, 2026-12-01: 452 partitions holding 9.9M rows, folded into
     before deltas existed; its deltas are small, so only its partitions say it."""
-    from app import index_segments
+    from app.store import index_segments
     monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)
     _fill(collection, 600)
@@ -834,7 +850,7 @@ def test_a_write_waits_out_a_short_compaction_and_defers_past_a_long_one(collect
     waits now, up to REWRITE_WAIT_S, and only then is a retryable conflict."""
     import threading
     import time
-    from app import worker
+    from app.node import worker_deferrals
     rw = vector_index.rewrite(collection, drain_s=1)
     rw.__enter__()
     released = threading.Timer(0.3, lambda: rw.__exit__(None, None, None))
@@ -849,7 +865,7 @@ def test_a_write_waits_out_a_short_compaction_and_defers_past_a_long_one(collect
         with pytest.raises(vector_index.RewriteInProgress) as e:
             with vector_index.writing(collection, wait_s=0.2):
                 pass
-        assert worker.vector_store_contended(e.value), "a deferral, never a document error"
+        assert worker_deferrals.vector_store_contended(e.value), "a deferral, never a document error"
     finally:
         rw.__exit__(None, None, None)
 
@@ -862,7 +878,7 @@ def test_genesis_writes_through_the_writer_registration():
     from app.bundles import genesis
     src = inspect.getsource(genesis.import_shard)
     # every part the batch touches (the single table is its one target,
-    # app/vector_parts.py), registered before the manifest lock
+    # app/store/vector_parts.py), registered before the manifest lock
     assert "embeddings._write_lock(con, parts=" in src
     assert "vector_write_lock(con)" not in src
 
@@ -878,7 +894,8 @@ def test_the_light_compaction_is_not_queued_behind_the_long_passes(isolated_conf
     """München, 2026-10-30: fragments come back at 70–80 a minute, and the
     light pass waited behind a 253 s prune and a 305 s refresh, the table at
     ~2,000 small fragments meanwhile. It runs before both now, once a pass."""
-    from app import collections as collections_mod, vector_index
+    from app.engines import collections as collections_mod
+    from app.store import vector_index
     c = collections_mod.Collection(
         name="c", plugin="gutenberg", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path, manifest_path=tmp_path / "m.db",
@@ -911,7 +928,8 @@ def test_the_light_compaction_has_its_own_cadence_between_the_index_passes(colle
     the maintainer now asks every VECTOR_INDEX_LIGHT_CHECK_S, and the check
     reads the fragment statistics alone (no row count, no index statistics)."""
     import time
-    from app import db, node_state, worker
+    from app.store import db, node_state
+    from app.node import worker_maintain
     _fill(collection, 2000)
     embeddings._conn(collection).open_table(embeddings.TABLE).create_scalar_index(
         "book_id", index_type="BTREE")
@@ -921,29 +939,29 @@ def test_the_light_compaction_has_its_own_cadence_between_the_index_passes(colle
     con = db.connect(collection)
     node_state.set_worker_state("running")
     key = str(collection.lance_dir)
-    worker._vindex_last[key] = time.time()             # the index's pass ran just now
+    worker_maintain._vindex_last[key] = time.time()             # the index's pass ran just now
     assert vector_index.small_fragments(collection) >= 30
-    assert worker._maintain_vector_index(con, collection) is True
+    assert worker_maintain._maintain_vector_index(con, collection) is True
     assert vector_index.small_fragments(collection) < 30
     events = [r["message"] for r in con.execute("SELECT message FROM events WHERE stage='index'")]
     assert any(m.startswith("light-compacted") for m in events), events
     # within the light cadence nothing is asked, however many fragments arrived
     _small_fragments_appended(collection, 40, 3000)
-    assert worker._maintain_vector_index(con, collection) is False
+    assert worker_maintain._maintain_vector_index(con, collection) is False
     assert vector_index.small_fragments(collection) >= 30
     # paused: nothing runs, nothing is stamped
-    worker._vlight_last.clear()
+    worker_maintain._vlight_last.clear()
     node_state.set_worker_state("paused")
-    assert worker._maintain_vector_index(con, collection) is False
-    assert key not in worker._vlight_last
+    assert worker_maintain._maintain_vector_index(con, collection) is False
+    assert key not in worker_maintain._vlight_last
     node_state.set_worker_state("running")
-    assert worker._maintain_vector_index(con, collection) is True
+    assert worker_maintain._maintain_vector_index(con, collection) is True
     # a check with nothing due reads the fragment statistics only
     asked = []
     real_stats = vector_index.stats
     monkeypatch.setattr(vector_index, "stats", lambda c: asked.append(1) or real_stats(c))
-    worker._vlight_last.clear()
-    assert worker._maintain_vector_index(con, collection) is False
+    worker_maintain._vlight_last.clear()
+    assert worker_maintain._maintain_vector_index(con, collection) is False
     assert asked == [], "the light check asks no row count and no index statistics"
 
 
@@ -1006,17 +1024,21 @@ def test_a_process_out_of_open_files_defers_the_document_instead_of_erroring_it(
     """München, 2026-11-11: normattiva:5853072486171192420 was written "embed:
     RuntimeError: lance error: … Too many open files (os error 24)" and left
     every selection. The fault was the worker's (soft limit 1024)."""
-    from app import db, embeddings, worker
+    from app.store import db
+    from app.engines import embeddings
+    from app.node import worker
+    from app.node import worker_embed
+    from app.node import worker_deferrals
     _fill(collection, 10)
     con = db.connect(collection)
     con.execute("INSERT INTO documents(uid,source,native_id,path,in_scope,rdf_done,fts_done,"
                 "embed_done) VALUES('g:1','g','1','/x',1,1,1,0)")
     row = con.execute("SELECT * FROM documents WHERE uid='g:1'").fetchone()
-    monkeypatch.setattr(worker, "_load_chunks",
+    monkeypatch.setattr(worker_embed, "_load_chunks",
                         lambda r, c: [{"id": "g:1:0:1", "seq": 0, "chapter": "", "text": "t"}])
     monkeypatch.setattr(embeddings, "upsert_book", lambda *a, **k: (_ for _ in ()).throw(RuntimeError(
         "lance error: LanceError(IO): Unable to walk dir: Too many open files (os error 24)")))
-    monkeypatch.setattr(worker, "_exhausted_said", [0.0])
+    monkeypatch.setattr(worker_deferrals, "_exhausted_said", [0.0])
     assert worker._execute_step(con, collection, "embed", row) is False, "deferred"
     got = con.execute("SELECT embed_done, error, retries FROM documents WHERE uid='g:1'").fetchone()
     assert got["embed_done"] == 0 and got["error"] is None and got["retries"] == 0, dict(got)

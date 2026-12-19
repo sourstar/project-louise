@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
 from app.hold import embedder as emb
 
 MEDCPT = collections_mod.EmbedRecipe(url="http://medcpt-article:8080", api="openai",

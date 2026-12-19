@@ -189,7 +189,7 @@ PASS_BUCKETS = tuple(str(b) for b in PASS_BOUNDS) + ("more",)
 #:   - BEFORE THE VECTOR GOES OUT for a load's first call, a call its context
 #:     was created for, and a call that asked for a keep of 0 — the calls the
 #:     calibration gate counts its fresh contexts on (invariant 12,
-#:     app/run_check.py `fresh_contexts`): the count it reads after its
+#:     app/engines/run_check.py `fresh_contexts`): the count it reads after its
 #:     answer is then the count as of that answer. One exchange on the same
 #:     socket as the receipt, beside a creation of tens of milliseconds;
 #:   - otherwise from a thread of its own, at most every KEEPS_EVERY_S while
@@ -984,6 +984,25 @@ def cuda_libraries(pids: Iterable[int], procfs: ProcFS) -> list[Path]:
     return [Path(p) for p in sorted(found)]
 
 
+#: the ROCm user-space libraries a run on an AMD card is made of, as CUDA's are
+#: (CUDA_LIBRARIES): HIP and the HSA runtime, the WSL bridge (librocdxg) or the
+#: kernel thunk (libhsakmt), the code-object compiler, and the BLAS the GEMMs go
+#: through (rocBLAS, hipBLAS, hipBLASLt). Read from what the processes MAPPED: a
+#: backend carries its own ROCm in its `lib/` (the 10.4 nightly engine beside the
+#: image's dpkg 7.2.1), and dpkg's versions then name another runtime than the one
+#: that ran (Perugia, 2026-12-19: 38dd8c273a85's gate statement named 7.2.1).
+#: Shared objects only: rocBLAS and hipBLASLt load their kernel files at the first
+#: product, after the load is stated, and the .so files' bytes name that build.
+ROCM_LIBRARIES = re.compile(r"/lib(?:amdhip64|hsa-runtime64|rocdxg|hsakmt|amd_comgr|rocblas|hipblas"
+                            r"|hipblaslt)\.so(?:\.[0-9]+)*$")
+
+
+def rocm_libraries(pids: Iterable[int], procfs: ProcFS) -> list[Path]:
+    """The ROCm libraries the backend's processes have mapped, each once."""
+    found = {p for pid in pids for p in procfs.mapped(pid) if ROCM_LIBRARIES.search(p)}
+    return [Path(p) for p in sorted(found)]
+
+
 def weights_mib(path: str, files: Mapping[str, str] | None = None) -> float:
     """The size of what a load reads: a file, or a directory model's files,
     and the second files it names (a LoRA)."""
@@ -1008,7 +1027,7 @@ _KEEP_MS = re.compile(r"\s*\+?\d+")
 def declares_on_demand(options: Any) -> bool:
     """Whether a load's `Options` switch `ON_DEMAND_OPTION` on, read as the
     backend reads them (grpc-server.cpp, P11) and as Louise does
-    (app/model_load.py `_options_on_demand`): the name alone, with a value
+    (app/engines/model_load.py `_options_on_demand`): the name alone, with a value
     that is not one of the backend's words for off, or the raw flag
     `--context-on-demand`; the last entry decides."""
     on = False
@@ -1968,6 +1987,9 @@ class Gate:
                                                   "CUDA library (libcuda, libcublas…): what ran "
                                                   "cannot be named")
                     runtime = driver_lines(libraries, self.files)
+                elif device != CPU and (rocm := rocm_libraries(pids, self.procfs)):
+                    # an AMD card: the ROCm the backend LOADED, never dpkg's (ROCM_LIBRARIES)
+                    runtime = driver_lines(rocm, self.files)
                 elif device != CPU:
                     libraries = driver_libraries(self.backend.directory, pids, self.environ,
                                                  self.proc_root)

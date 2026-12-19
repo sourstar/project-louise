@@ -39,8 +39,8 @@ KINDS = ("reads", "prints", "deposits", "facts", "none")
 UNHEEDED = ("not", "reading", "open")
 
 #: where the web's routes are, and what mounts them
-ROUTES_IN = ("app/web.py", "app/api.py", "app/ask/api.py", "app/openai_stores.py", "app/localagi.py")
-ADMIN_ONLY = "app/api_commands.py"          # every route behind `auth.require_admin`, by its router
+ROUTES_IN = ("app/surfaces/web.py", "app/surfaces/api.py", "app/ask/api.py", "app/surfaces/openai_stores.py", "app/surfaces/localagi.py")
+ADMIN_ONLY = "app/surfaces/api_commands.py"          # every route behind `auth.require_admin`, by its router
 PEERS = "app/share/api.py"                  # door 4's
 MOUNTED = {"web.ask_router", "web.admin_router", "localagi.router", "share_api.router", "ask_api.router",
            "openai_stores.router", "api_commands.router"}
@@ -122,9 +122,9 @@ def test_the_rules_and_the_rows_are_named_once_and_say_what_they_are():
 
 def test_the_web_mounts_the_routers_this_table_knows():
     """A router mounted tomorrow is a set of routes nobody placed."""
-    source = _tree("app/api.py")[0]
+    source = _tree("app/surfaces/api.py")[0]
     assert set(re.findall(r"^app\.include_router\(([\w.]+)\)", source, re.M)) == MOUNTED
-    assert ADMIN_ROUTER in _tree("app/web.py")[0], "the pages' admin routes are behind one gate"
+    assert ADMIN_ROUTER in _tree("app/surfaces/web.py")[0], "the pages' admin routes are behind one gate"
     assert "router = APIRouter(dependencies=[Depends(auth.require_admin)])" in _tree(ADMIN_ONLY)[0]
     assert set(_routes(ADMIN_ONLY).values()) == {"open"}, "the commands' routes are gated by their router alone"
     assert _routes(PEERS), "the peer messages are door 4's (app/peer_gives.toml)"
@@ -247,14 +247,14 @@ def test_the_depositors_own_routes_are_behind_the_deposit_token_or_an_admin(w):
     the depositor and whatever is not a deposit collection."""
     if "gate" in w:
         assert "Depends(require_caller)" in _gate(w)
-        assert "auth.deposit_caller(authorization)" in _function("app/localagi.py", "require_caller")
+        assert "auth.deposit_caller(authorization)" in _function("app/surfaces/localagi.py", "require_caller")
         return
     for where in w["at"]:
         text = _function(*where.split(":"))
         assert "_need_depositor(request)" in text or "write=True" in text, f"{where}: neither gate"
-    store = _function("app/openai_stores.py", "_store")
+    store = _function("app/surfaces/openai_stores.py", "_store")
     assert "if write:" in store and "if not _depositor(request):" in store and "if not private:" in store
-    assert "if not _depositor(request):" in _function("app/openai_stores.py", "_need_depositor")
+    assert "if not _depositor(request):" in _function("app/surfaces/openai_stores.py", "_need_depositor")
 
 
 # ---- a rule resolved where it is asked ---------------------------------------
@@ -278,9 +278,9 @@ def test_the_red_class_is_spelled_only_where_it_was():
         "app/ask/figures.py:figure_place",              # plate.red
         "app/ask/pictures.py:_attach",                  # hit-picture.red
         "app/ask/results.py:context_for",               # ask.red: `ctx["red"]`
-        "app/openai_stores.py:file_content_in_store",   # store.red
-        "app/web.py:_reader_plates",                    # the reader page's plates (its text: reader.red, open)
-        "app/web.py:_attach_figures",                   # the Ask page's plates (its text: question.red, open)
+        "app/surfaces/openai_stores.py:file_content_in_store",   # store.red
+        "app/surfaces/web.py:_reader_plates",                    # the reader page's plates (its text: reader.red, open)
+        "app/surfaces/web.py:_attach_figures",                   # the Ask page's plates (its text: question.red, open)
         "app/hold/forgery.py:detail",                   # a check's wording, no reader's
     }
 
@@ -289,7 +289,7 @@ def test_a_deposit_is_told_in_two_places_only():
     """`is_private` of a loaded collection, and `closed_names_here` of the
     Codexes on disk (no collection is loaded there)."""
     assert _spelling(r'"plugin", None\) == "deposit"') == {
-        "app/collections.py:is_private", "app/collections.py:closed_names_here"}
+        "app/engines/collections.py:is_private", "app/engines/collections.py:closed_names_here"}
 
 
 # ---- the routes do what the table says ----------------------------------------
@@ -358,7 +358,7 @@ def test_a_way_gives_a_collection_exactly_where_its_cell_is_not_kept(client, mon
     is the defect this door is for. An `open`, `reading` or `not` cell whose
     route now refuses is a cell to move to `heeds` — the table says what
     the code does, never less."""
-    from app import copy_state
+    from app.hold import copy_state
     name = "gutenberg"
     if rule == "hidden":
         name = "secret"                                    # the fixture's hidden one, asked as a guest

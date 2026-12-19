@@ -225,7 +225,8 @@ def check(model: str, question: dict[str, str], t: Templates, *, collections: li
     (the node, 2026-11-06: with the same prompt and the same cached slot the
     Qwens' chat answers still parted from the raw runs)."""
     greedy = {"temperature": 0, **(sampling or {})}
-    from app import config, llm
+    from app.store import config
+    from app.engines import llm
     config.CHAT_MODEL = model
     messages, tools = first_request(question["query"], collections=collections,
                                     search_cache=search_cache, ask=ask)
@@ -542,7 +543,7 @@ def localize(count: Callable[[str, str], int | None], n_empty: int, t: Templates
     tools (their rendering), and Ask's own turns without tools (their
     content). The part whose difference is not 0 is where the engine renders
     otherwise; each request is asked for one token."""
-    from app import llm
+    from app.engines import llm
     hello = [{"role": "user", "content": HELLO}]
     variants = [("a user turn", hello, None, None),
                 ("+ system", [messages[0], *hello], None, None),

@@ -353,7 +353,7 @@ NOT_A_COMPARISON = {
     "hold.refit:moved_holdings", "hold.refit:stored_cut_refusal", "hold.refit:_changed_of",
     "hold.refit:_replace_codex", "hold.refit:_steps", "hold.refit:_acts", "hold.refit:rekey",
     "hold.refit:_resign_attestations", "hold.refit:_spaces_of", "hold.seed:refuse_unless_same_records",
-    "louise:_inherited_encoder", "louise:_acceptance",
+    "surfaces.louise:_inherited_encoder", "surfaces.louise:_acceptance",
 }
 #: The comparisons: `HEARS`, and the ones with a test of their own above.
 COMPARISONS = ({"hold." + k.split("[")[0] for k in HEARS}

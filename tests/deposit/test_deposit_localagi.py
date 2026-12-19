@@ -16,7 +16,9 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, db, collections as collections_mod
+from app.surfaces import api
+from app.store import config, db
+from app.engines import collections as collections_mod
 from app.hold import deposit
 from tests.deposit.test_deposit_identity import ENCODER_URL, make, node  # noqa: F401
 from tests.hold.conftest import PLATFORM
@@ -34,9 +36,9 @@ def client(node, tmp_path, monkeypatch):  # noqa: F811
         f'[deposit]\nencoder = "{ENCODER_URL}"\n', encoding="utf-8")
     make(node, "seed")            # the first deposit collection on the encoder
     # the worker's deposit thread, beside the client, as on a node: the web
-    # routes only queue a deposit write (app/jobs.py DEPOSIT)
+    # routes only queue a deposit write (app/node/jobs.py DEPOSIT)
     import threading
-    from app import jobs
+    from app.node import jobs
     stop = threading.Event()
     t = threading.Thread(target=jobs.serve_deposits, args=(stop,),
                          kwargs={"poll_s": 0.02, "log": lambda m: None}, daemon=True)
@@ -145,7 +147,7 @@ def test_sources_through_localagis_routes(client, tmp_path):
     """AddSource refused until the node accepts the disclaimer (04 §4.4);
     then recorded, fetched, listed with its last fetch, and removed with its
     deposit — LocalAGI's AddSource/ListSources/RemoveSource, as it sends them."""
-    from app import licensing
+    from app.engines import licensing
     from app.hold import sources
     from tests.deposit.test_deposit_sources import _Site
     www = tmp_path / "www"
@@ -161,7 +163,7 @@ def test_sources_through_localagis_routes(client, tmp_path):
         assert site.hits == []
 
         licensing.accept_web_sources()
-        from app import node_state
+        from app.store import node_state
         node_state.set_worker_state("running")
         envelope(client.post("/api/collections/alice/sources", headers=H(), json=body))
         sources.tick()                         # what the worker's sources thread does
@@ -257,14 +259,14 @@ def test_the_key_is_the_base_name_of_what_the_client_sent(client):
         == ["città-appunti.md"]
 
 
-# ---- the web process writes nothing itself (app/jobs.py DEPOSIT) ----------
+# ---- the web process writes nothing itself (app/node/jobs.py DEPOSIT) ----------
 
 def test_with_no_worker_a_write_is_queued_and_nothing_is_written(node, tmp_path,  # noqa: F811
                                                                    monkeypatch):
     """tantivy allows one writer per index and the worker keeps its own, so
     the web process only queues. With no worker to take the job: 503 after
     the wait, and not a byte in the collection's origin or index."""
-    from app import localagi
+    from app.surfaces import localagi
     monkeypatch.setattr(config, "DEPOSIT_TOKEN", TOKEN)
     monkeypatch.setattr(localagi, "WORKER_WAIT_S", 0.3)
     make(node, "seed")

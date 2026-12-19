@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import one_language_rescore as rs  # noqa: E402
 import one_language_score as sc  # noqa: E402
 
-from app import retrieval  # noqa: E402
+from app.ask import retrieval  # noqa: E402
 
 
 def main() -> None:

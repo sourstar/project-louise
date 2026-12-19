@@ -223,7 +223,7 @@ Statements that are stale today, to be corrected with stage 0 (§7):
   `verify` and that note still plan for a coordinator that 01's promise 6
   excludes.
 - "The template" names two things that do not refer to each other: the
-  storage templates of collection-backend.md (`app/backend.py`) and the
+  storage templates of collection-backend.md (`app/engines/backend.py`) and the
   ten layers of collection-template.md.
 - scheduling.md §8 cites `docs/architecture-v2.md` and `docs/STATUS.md`;
   both are under `docs/notes/`.
@@ -355,8 +355,8 @@ next copy.
   2026-11-07 (`status.py`, held by `tests/test_one_status.py`), made
   after the card, `node show` and `/api/status` gave three answers to one
   question. The rest of a card is still assembled by the page itself
-  (`web._collection_shelf`, 379 lines with its own SQL, and
-  `web._genesis_state`): the fetch, the archive, the queue, the pictures
+  (`collection_card._collection_shelf`, 379 lines with its own SQL, and
+  `collection_card._genesis_state`): the fetch, the archive, the queue, the pictures
   and descriptions. Nothing but the HTTP app imports that module, so no
   command prints that part from the same code.
 - **One place.** The same move, finished: one function returns the whole
@@ -461,7 +461,7 @@ München as usual.
 | 3 | The remaining doors of §5.8, one at a time: vectors deleted in one place, a fetch stopped in one place, a model server called from one place. | Yes, small: each replaces several call sites by one. |
 | 4 | The one change step (§5.2), then the verbs onto it one at a time: rename, a step-sister's replacement, re-create's swap, refit's modes. | Yes. These verbs can damage a collection: each move gets a dry run on the node and a ZFS snapshot first, as #253 had. |
 | 5 | The surfaces made thin: `louise.py`'s helpers into their `hold` modules (`_sister_new` first), the whole card from one function (§5.5), the pages rendering it. | The pages change source, not content. |
-| 6 | The loop reading the stage table, and the named queries (§5.7). | Yes, and it is what runs when: scheduling.md first, its checklist, numbers in every commit. Started only on a measured need. |
+| 6 | The loop reading the stage table, and the named queries (§5.7). | Yes, and it is what runs when: scheduling.md first, its checklist, numbers in every commit. Started only on a measured need. *(2026-12-19: what is built is 6a, 6b and 6c below — the runners' exclusions, the queries' table and cost test, the modules in their packages and the worker in its parts. The loop does not read the table: no need is measured, and none can be before January. Stage 6c, 5.)* |
 
 ## 8. What this does not do
 
@@ -604,7 +604,7 @@ No code moved. Two tests failed on the code as it was, and each named a
 defect: both are fixed on branches of their own from `main`, because the
 node does not have to wait for January for them.
 
-- `app/stages.toml`, the table: every thread `app/worker.py` starts (36
+- `app/stages.toml`, the table: every thread `app/node/worker.py` starts (36
   kinds, and the main loop), what each runs, whether it lives with the
   node, a collection or one piece of work; and the six units of work of a
   collection's two threads, with the unit a stop lets each finish (07
@@ -619,7 +619,7 @@ node does not have to wait for January for them.
 |---|---|---|
 | A deferral writes no error on a document | 17 kinds of deferral × the stages that can meet each | **A defect.** A vector table without its validity columns was a deferral in the embed stream and an error written on the document in the one-document path (`WORKER_EMBED_PRODUCERS=0`). The rule was in two places. Branch `deferral-one-rule`. |
 | A stage that makes no progress is said | the six units | **A defect.** `stage_progress` was told of rdf and fts only. The embed stream, where the node as configured embeds every document, was noted by nobody: wikidata stood 3.4 h on 2026-12-08, read off the card. Branch `embed-stream-noted`. Three bounded passes (a bundle import, an archive pass, a reader's copy of index marks) stay not noted: a count that only goes down. |
-| A runner with no row, a row with no runner | every thread of `app/worker.py` | scheduling.md §1 listed thirteen runners; the worker starts thirty-six kinds of thread. §1 now names each, and the test holds it to the table. |
+| A runner with no row, a row with no runner | every thread of `app/node/worker.py` | scheduling.md §1 listed thirteen runners; the worker starts thirty-six kinds of thread. §1 now names each, and the test holds it to the table. |
 | A stop never waits for a thread | the 97 threads of app/ | Holds: each is a daemon (two `Timer`s set it after they are made), the three processes started by hand are polled and ended at a stop. |
 | A runner learns of the stop in its loop | the 29 runners that live with the node or a collection | Holds: each waits on the stop for a bounded time, or asks for it between two bounded sleeps. |
 | No wait without a bound | every wait of app/ | 66 are written without one, in 60 places. 57 are not open: the future is done, the child was killed on the line above, the work is this process's own thread, the wait is the stop itself. Each is named with its kind, and four kinds are checked against the code. **9 wait for ANOTHER PROCESS with no bound** (`parallel.each_part` and `each_part_unordered`, `lance_child` twice, the part writer's answer, wikisource's count twice, two `cp`): a child the kernel kills ends the wait, a child that hangs does not. A count that only goes down. |
@@ -778,7 +778,7 @@ is for.
 ### Stage 3 — the doors (§5.8), on `layout`
 
 **Door 1. A document's vectors are removed in one place:
-`app/vector_removal.py` (engines).** `remove(con, collection, uids=…,
+`app/engines/vector_removal.py` (engines).** `remove(con, collection, uids=…,
 chunk_ids=…)`.
 
 - *What was there.* Rows were deleted from twelve places in five modules,
@@ -830,7 +830,7 @@ chunk_ids=…)`.
   same result written into the three paths.
 
 **Door 2. Which switch holds which fetch is one table:
-`app/fetch_switches.toml`, read by `app/fetch_switches.py` (store).**
+`app/fetch_switches.toml`, read by `app/store/fetch_switches.py` (store).**
 
 - *What was there.* Six things say "not now" to a download — the process
   stopping, the collection's pause, its retirement, the node's mode, its
@@ -898,7 +898,7 @@ chunk_ids=…)`.
   folder again. Its fix is the second half of this door: what is at work
   for a collection registers BEFORE it asks its stop, and the retirement
   sets the stop and then waits for what is registered
-  (`app/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
+  (`app/store/at_work.py`, Go's `sync.WaitGroup` keyed by collection). Both
   wait for the operator's word; `layout` holds them with the door.
 
 **Door 3. Who calls a model server, and which rules its call keeps, is
@@ -1062,7 +1062,7 @@ first, is one table: `app/reader_gives.toml`.**
   and the routes that give nothing of a collection (8 rows) are listed,
   so that every route is somebody's.
 - *The net.* Every HTTP route the web mounts — 166 in five modules, and
-  the seven routers `app/api.py` includes, pinned — is behind the admin
+  the seven routers `app/surfaces/api.py` includes, pinned — is behind the admin
   gate (66), a peer's (2, door 4), or one of the 98 that belong to
   exactly one row.
 - *The way there.* A cell names the function that keeps the rule, which
@@ -1350,7 +1350,7 @@ design covers it").
   `main`, `hold.refit` and `hold.recreate` imported `app.users`, and the
   layout did not hold. The row names its reader, its writer and its
   path as `module:attr` (`app.users:hides_naming`, `app.users:follow`,
-  `app.users:path`); `app/collection_refs.py` (store) resolves them, and
+  `app.users:path`); `app/store/collection_refs.py` (store) resolves them, and
   the verbs call `collection_refs.naming(ids)` and `follow(ids)`. The
   syntax is Python packaging's entry points; not adopted: installed entry
   points, which need the app installed as a distribution. A registration
@@ -1589,19 +1589,19 @@ longer has to be last.
   and on `main` in throwaway worktrees, then git's own three-way merge of
   the three moved trees. Measured on the real tree with a branch that
   edited the card where it used to be: git's plain merge conflicts in
-  `app/web.py`; the helper, 17 s, no conflict, the edit lands in the moved
+  `app/surfaces/web.py`; the helper, 17 s, no conflict, the edit lands in the moved
   module. `--remade` re-makes a move whose row changed.
 - *What it found in itself, on the second move.* A file that names a moved
   name ONLY to patch it (`monkeypatch.setattr(louise, "name", …)`) was
   passed over — six tests failed on an AttributeError; an import of the
   source that nothing uses any more stayed inside its function, where the
   layers check still counts it; and a name the source already left unbound
-  (three annotations of `app/louise.py` name `Any`, never imported:
+  (three annotations of `app/surfaces/louise.py` name `Any`, never imported:
   harmless under deferred annotations) refused the move. All three fixed,
   each with its test (`tests/test_layout_move.py`, 17; the merge's, 7).
 - *What the whole suite found.* The deploy checks the tree it stages one
   `grep -q` a line, and its check of `_profile_held` still looked in
-  `app/web.py`: a deploy of the layout would have stopped at its first
+  `app/surfaces/web.py`: a deploy of the layout would have stopped at its first
   stage (`tests/test_deploy_stage1_checks.py`; the selections run until
   then did not hold that test). The mover re-points such a line now — a
   script's line that looks for a moved name in the source's FILE looks in
@@ -1618,7 +1618,7 @@ longer has to be last.
 
 **2. The card, whole, from one function.**
 
-- *The move.* `app/web.py` → `app/collection_card.py` (node layer), by the
+- *The move.* `app/surfaces/web.py` → `app/node/collection_card.py` (node layer), by the
   mover: 127 names, 2,165 lines; the page 6,807 → 4,467 lines. The first
   run (126 names, 39 other files re-pointed) is the script's output on its
   parent commit, tree for tree; the 127th name (`_worker_stats`) came by
@@ -1642,8 +1642,8 @@ longer has to be last.
   card the page renders, key for key; a command's card opens no manifest
   for writing, begins no thread and changes no file or control row; the
   pages call the one function. §5.5's own — "the page and the API may not
-  query" — as a list that only goes down: 7 functions of `app/web.py` and
-  7 of `app/api.py` still run SQL, none of it the card.
+  query" — as a list that only goes down: 7 functions of `app/surfaces/web.py` and
+  7 of `app/surfaces/api.py` still run SQL, none of it the card.
 - *One exception to §8, for the operator's word at the landing.* §8 says
   the layout changes no command; §5.5 says the command prints the card.
   The flag is the smallest reading of the second.
@@ -1658,7 +1658,7 @@ longer has to be last.
   collections: a cold process counts the fetch ledger and the card's
   aggregates itself. To be timed on the node before the landing (January).
 
-**3. The command module's helpers.** `app/louise.py` has 291 top-level
+**3. The command module's helpers.** `app/surfaces/louise.py` has 291 top-level
 functions, counted by what a move of each would carry: 136 commands
 (5,064 lines), 106 helpers free of the surface (2,032 lines) and 49 bound
 to it (3,736: they take the parsed arguments, print, or exit — the parser
@@ -1668,7 +1668,7 @@ alone is 1,623).
   that holds a collection (`_write_held_file`, `model_keys`, the checks of
   its words → `app/hold/held_file.py`, 10 names, 249 lines) and creating a
   collection as a command or a job runs it (`create_from`,
-  `create_deposit`, the selection → `app/node_create.py`, node layer, 19
+  `create_deposit`, the selection → `app/node/node_create.py`, node layer, 19
   names, 500 lines). `jobs → louise` and `share.fetch → louise` are off
   the debt list: 144 upward imports → 142. The command module 11,745 →
   10,941 lines. The clock and the collections root are read in
@@ -1829,7 +1829,7 @@ read here too; `.scanstats` needs another build of SQLite.
 
 - *One statement did not cost what its comment said.* The embed
   selection's lookup of the documents inside a local archive's range
-  (`worker._RESIDUAL_SQL`), written "by primary key … never a walk", read
+  (`worker_embed._RESIDUAL_SQL`), written "by primary key … never a walk", read
   every document waiting for embedding for each 500 keys: pitfall 20's
   sibling, left when the pitfall was fixed for the text lookup. `louise dev
   reindex` had the same shape. Fixed from `main` on
@@ -1861,7 +1861,8 @@ read here too; `.scanstats` needs another build of SQLite.
 - §5.7's own test — the modules outside the store that run SQL on
   `documents` — is pinned at 61 and has not gone down: the named
   statements stay in the modules that run them. Moving them into the store
-  is the mover's work (stage 6c), not a rewrite.
+  is the mover's work, not a rewrite. *(Stage 6c did not make that move:
+  below, 5.)*
 - The count says what a cost FOLLOWS, never how long it takes on forty
   million rows; and the family has no `sqlite_stat1`, as the node's
   manifests have none (pitfall 20) — a manifest somebody ran ANALYZE on is
@@ -1869,6 +1870,312 @@ read here too; `.scanstats` needs another build of SQLite.
 - A statement that finds its row early in a walk counts the same on every
   manifest: the plan check for a walk of the documents is what catches it,
   and the family carries the browse index the worker builds at its start.
+
+### Stage 6c — the mechanical moves, on `layout`
+
+What §10 put last: the modules directly under `app/` into their layers'
+packages, and the worker's one module into its parts. Both are a script's
+output, re-made by the script after every merge of `main`; what a hand
+wrote is in commits of its own. NOTHING HERE CHANGES WHAT RUNS WHEN: no
+function's body changed but for the names it reaches, no thread, no
+selection, no order.
+
+**1. The modules.** Every module directly under `app/` that has a row in
+the layout table is in `app/<its layer>/` (`tools/layout_modules.py`, the
+last row of `tools/layout_moves.toml`): 177 of them — surfaces 7, hold 14,
+ask 42, store 31, engines 54, format 14, node 15 — and 1,365 other files
+re-pointed: imports in every spelling this code uses, `module:NAME` in the
+tables, `app/x.py` in prose, scripts and CLAUDE.md, the layout table's own
+rows and debts. 27 s.
+
+- *No command changes* (§8). The name a module had still gives it
+  (`app/_moved.py`, read by a meta path finder in `app/__init__.py`: PEP
+  302/451, as setuptools' VendorImporter): `python -m app.louise`,
+  `app.api:app`, `-m app.worker` in the Dockerfile and the compose files,
+  an operator's `from app import db`. One object, never a copy. The mover
+  leaves every command as it is said — a name after `-m`, a dotted name
+  outside a `.py` or a table.
+- *What is beside the code* (the tables, the templates, the word lists)
+  is found from `app.APP_DIR`, not from a module's own `__file__`: twelve
+  modules read it, and stay right wherever they are.
+- *The rules the suites added to the mover*, each with its test on a toy
+  tree (`tests/test_layout_modules.py`, 19): a folder reached from a moved
+  module's file (`.parent` → `.parents[1]`; 128 of the first suite's 147
+  failures were this one); a command's name said beside its `-m`; a file
+  whose strings are about ANOTHER tree keeps them; a table's key whose
+  value is a module; `.jsonl`; a function keyed as the tables key it, in
+  the three tests that do; the movers' own sources, which are about a tree
+  where nothing has moved.
+- *Left to a hand, and failing loudly when it is:* a WHOLE string that is
+  a bare file or module name (`"embeddings.py"`, `"fillers"`). Counted
+  before the rule was refused: the same shape is a leg's name or a layer's
+  word in forty files. What the mover cannot read was changed by hand, in
+  commits of their own: ten files after the first suite, eight tests after
+  the second.
+- *The deploy gate's selector* (`tools/relevant_tests.py`) read the tree
+  as flat in two places, and the move changed what a deploy would run (db
+  323 → 364 test files, web 117 → 168). It reads `app/_moved.py` now;
+  measured on ten changes, each selects exactly the files it selected
+  before the move.
+
+**2. The worker.** `app/node/worker.py`, 10,045 lines, is its loop and ten
+parts, by ten rows of the def mover run in order (each row takes its roots
+and what they use that the worker still held): 373 top-level names moved.
+
+| Module | Lines | Names | What it holds |
+|---|---|---|---|
+| `worker.py` | 2,767 | — | the round, the rotation, the pipeline threads, the embed producers, the collections' sync, the stop, `STAGES` |
+| `worker_shared.py` | 571 | 60 | what more than one part reads: the stop, the mode, the freeze, the licence gate, the locks, the pins, the selections two stages share |
+| `worker_deferrals.py` | 386 | 32 | what is a deferral and not an error; the endpoint's pause |
+| `worker_rdf.py` | 180 | 4 | the rdf stage |
+| `worker_fts.py` | 615 | 29 | the text-index stage and its look-ahead |
+| `worker_embed.py` | 1,617 | 55 | the embed stage: what is next, and the stream |
+| `worker_models.py` | 448 | 25 | the models a mode of use keeps loaded |
+| `worker_acquire.py` | 1,393 | 71 | the fetch and archive threads, their switches and retries, a discovery |
+| `worker_scan.py` | 197 | 15 | the scan thread and the scans owed |
+| `worker_maintain.py` | 1,084 | 42 | the index maintainer and the two keepers |
+| `worker_publish.py` | 1,016 | 40 | the publisher, the statistics, the settle, the resident keeper |
+
+- *No statement changed, counted* (`tools/layout_same.py`; its tests on the
+  mover's toy package, 8). A diff of ten thousand moved lines is read by
+  nobody; two multisets of syntax trees are equal or not. The 474
+  top-level statements the worker held before the split are the 474 its
+  eleven modules hold after it, each THE SAME TREE but for the module a
+  name is reached through and for an import spelled absolute where it was
+  relative (38 functions' own imports); and the 151 names one of them
+  reaches through another are each bound at the top of the module the use
+  points at. `python -m tools.layout_same c2539e02 71f25e66
+  app/node/worker.py`; to be run again on the tree that lands.
+- *The parts stand under the loop.* `worker` imports the ten; `worker_scan`
+  imports the acquisition, the models and the shared; `worker_embed` the
+  deferrals and the shared; `worker_shared` imports none of them; NO PART
+  IMPORTS THE LOOP (`tests/test_stage_rules.py`). A stage is reached
+  through `worker.STAGES` — the one upward import of a deposit is that.
+- *The rule tests read the worker as its eleven modules*
+  (`tools/stages.py` `worker_modules`): the stage table's runners, the
+  fetch switches, the stage-progress watch, the deferral matrix. The SQL
+  debt of §5.7 counts the eleven as one module, so it stays 61 and can
+  still only go down.
+- *What the mover learnt there*, each with its test
+  (`tests/test_layout_move.py`, 26): the target's import goes where the
+  module's opening imports end (the worker imports 2,600 lines down, and
+  names its stages at line 319); the tables' bare spelling `worker:name`;
+  a file that reaches the source through a name it never imported is left
+  and NAMED, never a refusal of the whole move; a deploy check that looks
+  for TEXT in the source's file follows the text (below, 4); a relative
+  import of a moved name alone; prose — `worker.name` in a note, in
+  CLAUDE.md or in a template's comment says the module the name is in
+  now; a string that is code imports what its words now name (below, 4).
+- *The static reach of a runner* (`tools/stages.py` `reach`) followed a
+  bare called name to any function of that name in the module, a nested
+  one included. In one module of ten thousand lines that was hidden; in
+  parts it gave a runner a write it never makes. A bare name is followed
+  to a function its caller can SEE: one at the module's top, or one
+  written in the same top-level statement.
+
+**3. `main` across the moves.** `tools/layout_merge.py` makes the moves on
+the merge base and on `main` in throwaway worktrees and lets git merge the
+three moved trees.
+
+- *Several merge bases.* `main` had merged five branches the layout had
+  merged itself: five bases. Over one of them the merge left 17 files in
+  conflict that were nobody's; the tool merges the bases first, as git's
+  own merge makes its virtual ancestor. The merge of `main` at b376c575:
+  56 files, ONE conflict (the file the bases conflict in among
+  themselves), 2 min 13 s.
+- *A module `main` adds directly under `app/`* takes one row in the layout
+  table and the mover does the rest (`gpu_amdsmi`, the 177th).
+- *Every row makes on `main`'s own flat tree*: the thirteen def rows and
+  the module move, on b376c575, 179 s, nothing refused, nothing left for a
+  hand. That is the landing's rehearsal: the tree `main` would be if the
+  moves were made there today.
+- *What the mover leaves for a hand in a merge is said*, not found by a
+  failing test afterwards.
+- *The first merge across all fourteen moves* (the probe's test fix,
+  05197923, from `main`): both sides re-made, no conflict, nothing for a
+  hand, 7 min 42 s on four cores shared with a running suite. The cost of
+  a merge is now the moves made twice, whatever `main` brought.
+
+**4. What each run found.**
+
+- *The first suite on the moved tree*: 147 failures, five rules (1), the
+  move re-made by the mover from the commit before it.
+- *The suite on the moved tree merged with `main`*: 18,181 passed, 69
+  skipped, 11 failed — two known here (a load flake, and the probe's test
+  that this container's own `sitecustomize` fails: fixed from `main` on
+  `probe-imports-counted-from-its-own`), nine from eight tests that named
+  a file by its bare name.
+- *The deploy's first stage would have stopped.* Five of its seven `grep
+  -q … app/node/worker.py` checks look for text that is now in a part.
+  The same class as stage 5's, one step further: there the check named a
+  moved NAME, here a line of the function's body. The mover asks grep
+  itself, with the check's own pattern, whether the source still answers
+  and the target does, and re-points the line
+  (`tests/test_deploy_stage1_checks.py` held it).
+- *A lazy import nobody runs in a short selection*: `from ..node.worker
+  import vector_store_contended` inside a function of the genesis import,
+  missed because the file never names `worker.` — six tests. The mover
+  reads a file that says the source's last word and a moved name.
+- *After the split, 34 tests*, none a behaviour: a name computed
+  (`getattr(worker, f"stage_{stage}")`), a rule read off the worker's one
+  file, the reach above. And one test that could no longer fail: `"stop=_stop"
+  not in source` passes on any text once the name is spelled
+  `worker_shared._stop`. Every `not in`, count and pattern that names a
+  moved name was read for that (5); that one was vacuous and is a pattern
+  over both spellings now.
+- *The suite on the split tree*: 18,194 passed, 69 skipped, 6 failed. Two
+  known here, as above. Three lists that say WHERE a thing is by a whole
+  path or a module's word, which the mover does not read: the files
+  table's writer of the update's memory log, who asks the precision
+  resolution, and the count of modules that join a collection's folder by
+  hand — 88 read 89 because the worker's six joins lie in two parts, so
+  the worker's modules count as the one they were, as for the SQL debt.
+- *And one I had on record as a load flake, which was not.* The index
+  maintainer's priority test writes a script and runs it in a child. The
+  mover re-pointed the words in the string and not the script's own
+  import, a line of the STRING: a NameError in the child, a test failing
+  alone on what it never reached. Counted before choosing a rule over a
+  hand (every string that imports and names a target it does not import:
+  this one), then a rule all the same, because `main` will write another:
+  a string that is code imports what its words now name, asked of the
+  text as it is, so a run again mends one left half done. The other
+  failure called a flake was run alone again and is one (a 20 s timeout
+  of a child under four shards).
+
+**5. Decided, and not done.**
+
+- *The loop does not read the stage table.* §7: "Started only on a
+  measured need." There is no measurement of the node before January, and
+  it is what runs when (scheduling.md, six reworks). The table is held to
+  the code by the rule tests instead — 37 runners, what each excludes,
+  what bounds it — which is what the incidents of §2 asked for.
+
+  | | Pros | Cons |
+  |---|---|---|
+  | The table held to the code by tests (built) | nothing about what runs when changes; every rule of §5.6 is tested over every runner | two places say a runner — its code and its row — and a test keeps them equal |
+  | The loop built from the table | one place | a rewrite of the round with no node to measure it on; scheduling.md's checklist cannot be followed from here |
+
+- *The named statements stay in the modules that run them.* Stage 6b
+  called their move into the store "the mover's work". It is a row each,
+  and it is not made: 22 of the 61 are read by the worker's modules, where
+  the selection and its batching are one reading (scheduling.md's
+  checklist asks for them side by side), and the table and the cost test
+  already reach them where they are. The debt stays pinned at 61.
+- *`worker.py` is 2,767 lines, not small.* What is left is the round and
+  the rotation themselves: splitting them is changing them.
+- *Some names are where a closure put them, not where a reader would
+  look*: the preload and busy holds, the effective embed mode and the
+  embedder's release are in `worker_publish.py`; `_vector_writes_allowed`,
+  `producers_enabled` and `_ingest_pending` in `worker_acquire.py`;
+  `_embedding_allowed` and `_integrity_halts` stayed with the loop. One
+  more row re-homes each; none changes behaviour either way.
+- *The layout's debt is what it was*: 142 upward and 15 sideways imports.
+  The moves added none and removed none. 211 statements on `documents`
+  inside functions still have no row.
+
+**6. What changes for whoever runs the node.** Nothing a command, a
+container, a scheduled line or a peer can see. What a person sees:
+
+- a traceback, a log's frame and `__name__` say `app/node/worker_embed.py`,
+  `app.store.db`; a breakpoint or a `grep` goes to the new path;
+- CLAUDE.md and the notes say the new paths (the mover wrote them; in
+  CLAUDE.md only pointers changed, no rule);
+- the gate holds the layout only where import-linter is installed
+  (`requirements-dev.txt`, never the app's image): without it the layer
+  tests skip, and say so. With it, `python -m tools.layout` answers in a
+  second;
+- a branch cut before the landing merges through `tools/layout_merge.py`:
+  git's plain merge follows a file that moved whole, not a function that
+  left its file (stage 5 measured the conflict; the tool, none).
+
+The standard alternatives, written in the tools: rope's `MoveModule` and
+`MoveGlobal`, a LibCST codemod (development dependencies, not granted;
+neither rewrites strings, tables, scripts or prose, which is most of what
+was re-pointed); import-linter is what checks the result; the merge's
+virtual ancestor is git's own (`merge-tree`), not ours.
+
+## 11. The landing
+
+*(2026-12-19. Nothing here is done: the node is untouched until January,
+and a landing is the operator's word in München's session.)*
+
+**What is ready.** `layout` holds the seven stages and `main` as of
+b376c575. It is one tree, tested whole: 18,212 passed, 69 skipped, 1 failed — the
+whole suite in five shards on four cores; the one is
+`tests/test_engine_swap_undo.py::test_int_rolls_back`, a child's 20 s
+timeout under that load, run alone again on this tree: 12 passed in
+6.5 s. `python -m
+tools.layout` holds (142 upward, 15 sideways, the two numbers of stage 0's
+last day); the 551 modules under `app/` import and each of the 187 names a
+module had gives the module itself; nothing says a name a module
+no longer has (but two lines of a script nothing runs,
+`tests/capture_golden.py`, wrong before the move too); the worker's 474 statements are counted the same across its
+split (stage 6c, 2); and every move re-makes on `main`'s own tree in three
+minutes with nothing left for a hand (stage 6c, 3).
+
+**What the landing is.** A merge of `layout` into `main` — no line is
+written at the landing — then München's gate and deploy as for any branch.
+If `main` moved since: `python -m tools.layout_merge origin/main` on
+`layout` first (under eight minutes on four busy cores, now that it
+re-makes fourteen moves on two sides; it names what it could not follow).
+
+**Before it, on the node or in its image — none of which I can do from
+here:**
+
+| | What | Why |
+|---|---|---|
+| 1 | the gate's test image installs `requirements-dev.txt` (import-linter), or runs `python -m tools.layout` as a step | without it the layer tests SKIP: the layout would land with its check off (stage 0, left open) |
+| 2 | the whole suite in the gate's image | every number here is from a development container, not the node's image |
+| 3 | `--dry-run` of a rename, a forget, a re-creation and the two refits on a held collection, and a ZFS snapshot before the first real one | stage 4: these verbs can damage a collection; each now ends on post-conditions that fail in words, which is new |
+| 4 | `hold collection show --card` timed on the largest collections | a cold process counts the card itself; not measured (stage 5) |
+| 5 | `python -m tools.sched_report --queries`, once, read-only | eleven of a round's statements follow the documents in error; what that costs today is the node's to say (stage 6b) |
+
+**What changes on the node, and what does not.**
+
+- *Nothing a command, a peer or a file can see:* no command, no wire
+  message, no schema, no byte of 09 (§8). The exceptions are ONE flag,
+  `hold collection show --card` (stage 5, for the operator's word), and
+  the names in a traceback or a log's frame (stage 6c, 6).
+- *Stricter, on purpose:* the six verbs that remake a collection refuse a
+  change another verb left half done and end on what the files tables say
+  must be true — nothing still names the old id, the old space or the old
+  name, inside the folder or outside it (stage 4). A verb that used to end
+  quietly on a half-followed change ends in words.
+- *The same rule, now in one place:* a document's vectors are removed
+  through one function, marks first (door 1); a fetcher asks one table
+  which switch holds it (door 2); every request to a model server carries
+  its level, seven kinds sent none (door 3).
+- *Three fixes that wait for the operator's word ride inside it* if they
+  are not merged before: `fetchers-heed-retirement` (08714876),
+  `only-a-maker-makes-the-folder` (d486bb0b), `key-lists-keep-their-key`
+  (7216fffd) — and a fourth that changes one test and no code,
+  `probe-imports-counted-from-its-own` (05197923).
+- *What runs when is untouched:* the round, the rotation, every selection
+  and its batching are the statements they were (stage 6c).
+- *Start-up is what it was, measured:* the four surfaces (`louise`, `api`,
+  `worker`, `web`) import in 3.20 s on this tree and 3.22 s on `main`'s,
+  and `louise --help` answers in 0.54 s against 0.58 s (best of seven,
+  a warm bytecode cache, this container). An old name costs a
+  dictionary look-up the first time it is imported and nothing after
+  (`app/__init__.py`, the last finder asked).
+
+**Not closed, and landing with it as debts that only go down:** 142 + 15
+imports against the layers; 61 modules outside the store that run SQL on
+`documents`, 211 statements with no row; 307 hand-joined paths; 9 + 21
+undecided cells of the two files tables; the open cells of doors 2 to 5
+(4, 11, 10, 10), each a question for the operator, none new behaviour.
+
+**The choice: in how many steps.**
+
+| | Choice | Pros | Cons |
+|---|---|---|---|
+| A | One landing: `layout` whole | One window, one gate run. The tree deployed is the tree tested. | About 1,600 files differ from `main`. A fault seen afterwards could be a door, a verb or a move, and the way back is the whole landing. |
+| B | Two: stages 0 to 6b first, the moves (6c) some days later | A fault after the first is in code that still reads by the paths everyone knows. The second changes no statement — counted — so a fault after it has one cause, and its way back is one commit. | Two windows, two gate runs. The first tree (stage 6b's, with `main` merged) needs its own whole suite. A branch cut between the two merges through the tool. |
+| C | Nothing lands; `layout` keeps following `main` | The node stays as it is. | The rules bind nobody on `main`; every day of `main` is a merge across the moves; the three fixes inside stay off the node unless merged alone. |
+
+**Recommended: B.** If the operator says nothing, C: nothing lands, I go
+on merging `main` into `layout`, and the fixes found meanwhile go to
+branches of their own from `main` as before.
 
 ## Appendix. The table
 

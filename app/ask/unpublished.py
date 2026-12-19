@@ -42,7 +42,7 @@ _lock = threading.Lock()
 
 
 def _row(collection, uid: str):
-    from app import db
+    from app.store import db
     con = db.connect(collection, shared=True)
     try:
         return con.execute("SELECT uid, native_id, path, txt_hash FROM documents WHERE uid=?",
@@ -98,7 +98,7 @@ def record(collection, uid: str) -> dict[str, Any] | None:
 
 
 def _parse(collection, row) -> dict[str, Any] | None:
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.pack import records as records_mod
     try:
         plugin = collection.plugin_instance()
@@ -128,7 +128,7 @@ def _parse(collection, row) -> dict[str, Any] | None:
 def store(shard_tree: Path) -> Path:
     """Where the plates of unpublished records are kept: the fast drive when
     the node names one, else `<name>/state/figure-unpublished`."""
-    from app import derived
+    from app.store import derived
     return derived.place(KIND, Path(shard_tree)) or (Path(shard_tree).parent / "state" / KIND)
 
 

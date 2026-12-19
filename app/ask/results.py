@@ -30,7 +30,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from app import credits as credits_mod
+from app.ask import credits as credits_mod
 from app.hold.codex import CodexError
 
 LEGACY_SPACE = "legacy"
@@ -47,7 +47,7 @@ class NotYet(AskError):
 
 
 def _root() -> Path:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return collections_mod.louise_root() / "collections"
 
 
@@ -61,7 +61,7 @@ def context_for(collection, *, root: Path | None = None, now: float | None = Non
                 "space_id": f"{LEGACY_SPACE}:{collection.plugin}", "trust_level": "unverified",
                 "certification": None, "red": False, "figures": None, "codex": None,
                 "credits": credits_mod.of(collection)}
-    from app import copy_state
+    from app.hold import copy_state
     from app.hold import anchor as anchor_mod, collection as col, equivalence, trust_file
     from app.hold.codex import lineage_id
     from app.share import coverage as cov, levels, seeder
@@ -94,7 +94,7 @@ def context_for(collection, *, root: Path | None = None, now: float | None = Non
             # 05 §5.3: certification beside the trust level — two axes, never one
             "certification": anchor_mod.certification(root, name, codex, snap, now=now),
             "red": codex.license.cls == "red",
-            # whom the text is from, as its licence asks (app/credits.py)
+            # whom the text is from, as its licence asks (app/ask/credits.py)
             "credits": credits_mod.of(collection),
             "figures": None if getattr(codex, "record_line", 1) == 1 else [], "codex": codex}
 
@@ -105,7 +105,7 @@ def _uid(collection, hit: dict[str, Any]) -> str:
 
 def _layer(collection, hit: dict[str, Any]) -> str | None:
     try:
-        from app import layers
+        from app.format import layers
         return layers.layer_of(collection, int(hit["book_id"])).chunker.id
     except Exception:   # noqa: BLE001 — a legacy collection or a document the rules do not place
         return None
@@ -113,7 +113,7 @@ def _layer(collection, hit: dict[str, Any]) -> str | None:
 
 def _origin_url(collection, hit: dict[str, Any]) -> str | None:
     try:
-        from app import reader
+        from app.ask import reader
         make = reader.ORIGIN.get(collection.plugin)
         return make({"native_id": hit.get("book_id"), "lang": hit.get("lang"),
                      "title": hit.get("title")}) if make else None
@@ -122,7 +122,7 @@ def _origin_url(collection, hit: dict[str, Any]) -> str | None:
 
 
 def _work_said(hit: dict[str, Any]) -> str | None:
-    from app import retrieval
+    from app.ask import retrieval
     try:
         return retrieval._work_said(hit) or None
     except Exception:   # noqa: BLE001 — a framing is a courtesy, never the search's failure
@@ -183,9 +183,10 @@ def _attach_validity(per_space, source_of, by_validity: set[str]) -> None:
     """05 §5.3 (amended 2026-10-12): a versioned collection's result says
     which version it is — when it came into force, when the next one did,
     the origin's force status — read from the version table, bounded by the
-    hits (app/validity.py)."""
+    hits (app/engines/validity.py)."""
     from contextlib import closing
-    from app import db, validity as validity_mod
+    from app.store import db
+    from app.engines import validity as validity_mod
     by_coll: dict[str, list[dict[str, Any]]] = {}
     for hits in per_space.values():
         for h in hits:
@@ -245,7 +246,7 @@ def _from_shard(c, hit) -> str | None:
     """The SHARD-relative shard a hit's record was read from: a fetched
     collection's locator is `<shard path>#<uid>` (app/plugins/shard.py)."""
     from contextlib import closing
-    from app import db
+    from app.store import db
     try:
         with closing(db.connect(c)) as con:
             row = con.execute("SELECT path FROM documents WHERE uid=?", (_uid(c, hit),)).fetchone()
@@ -280,7 +281,9 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     consulted, by name (None = every one held; 05 §5.3, amended 2026-10-19).
     `history`: an EU act's past asked for (05 §5.3 `history`, app/ask/
     history.py) — also when the question says so, or `as_of` is given."""
-    from app import collections as collections_mod, identity, query_service
+    from app.engines import collections as collections_mod
+    from app.store import identity
+    from app.ask import query_service
     from app.ask import asof as asof_mod
     if filters is not None and not isinstance(filters, dict):
         raise AskError("filters is an object {facet field: value | {not: value}} (05 §5.4)")
@@ -316,11 +319,11 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     # or the collection withheld whole and said so (app/ask/asof.py)
     dated: dict[str, Any] = {}
     withheld_as_of: list[dict[str, Any]] = []
-    # 05 §5.1 (amended 2026-10-12), app/validity.py: a collection that
+    # 05 §5.1 (amended 2026-10-12), app/engines/validity.py: a collection that
     # declares a validity axis answers a date BY VALIDITY — the version of
     # each Work in force on it, from the newest held snapshot — never by the
     # chain, which is when the origin's state was held
-    from app import validity as validity_mod
+    from app.engines import validity as validity_mod
     by_validity = {c.name for c in named if validity_mod.declared(c) is not None}
     if day is not None:
         from app.hold import collection as col
@@ -443,7 +446,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         # one collection's results at a time; what is newer at the source
         # comes beside the lists as a fact, never into them
         from contextlib import closing
-        from app import db
+        from app.store import db
         from app.ask import freshness as fresh_mod
         fresh_summary = {"checked": 0, "states": {}}
         for lst in lists:
@@ -504,6 +507,6 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         out["space_read_as_collections"] = space_as_collection
     if result.get("rerank_withheld"):
         # 05 §5.6: why a list kept its fused order, when that is known (a
-        # reranker whose load outlasted its bound, app/model_load.py)
+        # reranker whose load outlasted its bound, app/engines/model_load.py)
         out["rerank_withheld"] = result["rerank_withheld"]
     return out

@@ -53,7 +53,7 @@ class SearchBody(BaseModel):
 @router.post("/search")
 async def search(body: SearchBody, request: Request) -> JSONResponse:
     from starlette.concurrency import run_in_threadpool
-    from app import query_trace
+    from app.ask import query_trace
     from app.ask import results
     who, admin = query_trace.viewer_of(request)
     try:
@@ -77,7 +77,7 @@ class ChatBody(BaseModel):
     # (a name alone); none, the node's `[ask] answer_lang` (operator, 2026-12-16)
     default_lang: str | None = None
     # the reader's Speed: without it (Quality) older sources are read by
-    # their language's reader (app/historical.py), as on /v1/chat/completions
+    # their language's reader (app/ask/historical.py), as on /v1/chat/completions
     speed: bool = False
 
 
@@ -88,7 +88,7 @@ async def chat(body: ChatBody, request: Request) -> JSONResponse:
     was — retrieval then an answer, for clients that speak that protocol."""
     import json
     from starlette.concurrency import run_in_threadpool
-    from app import query_trace
+    from app.ask import query_trace
     from app.ask import chat as chat_mod
     who, admin = query_trace.viewer_of(request)
     try:
@@ -118,12 +118,12 @@ class PdfBody(BaseModel):
 @router.post("/pdf")
 async def pdf(body: PdfBody, request: Request):
     """`ask pdf` over HTTP (operator, 2026-11-11: the PDF "available through
-    the other interfaces too"; app/ask_pdf.py): the question, the answer and
+    the other interfaces too"; app/ask/ask_pdf.py): the question, the answer and
     every reference with the link to its original source, as the Ask page
     saves it; A4 or Letter. 503 while the layouts are taken or where the
     image has no PDF library."""
     from starlette.concurrency import run_in_threadpool
-    from app import ask_pdf
+    from app.ask import ask_pdf
     from app.ask import chat as chat_mod
     if body.paper not in ask_pdf.PAPER:
         return JSONResponse({"exit": 2, "error": f"paper is one of {', '.join(ask_pdf.PAPER)}"}, status_code=409)
@@ -136,7 +136,7 @@ async def pdf(body: PdfBody, request: Request):
             doc = ask_pdf.from_given(body.question, body.answer, body.references or [], paper=body.paper,
                                      tz=body.tz, answer_lang=body.answer_lang, collections=body.collections)
         else:
-            from app import query_trace
+            from app.ask import query_trace
             who, admin = query_trace.viewer_of(request)
             out = query_trace.run("ask:pdf", who, admin, body.question, chat_mod.ask, body.question,
                                   collections=body.collections, answer_lang=body.answer_lang, passages=True)
@@ -156,10 +156,10 @@ async def pdf(body: PdfBody, request: Request):
 @router.get("/pdf/{pid}")
 async def pdf_kept(pid: str, request: Request, paper: str = "a4", tz: str | None = None):
     """The PDF of an answer `/v1/chat/completions` kept for its sources list
-    (`louise_pdf`; app/ask_pdf.py `keep`): 404 — saying why — for one no
+    (`louise_pdf`; app/ask/ask_pdf.py `keep`): 404 — saying why — for one no
     longer kept."""
     from starlette.concurrency import run_in_threadpool
-    from app import ask_pdf
+    from app.ask import ask_pdf
     if paper not in ask_pdf.PAPER:
         return JSONResponse({"exit": 2, "error": f"paper is one of {', '.join(ask_pdf.PAPER)}"}, status_code=409)
     got = ask_pdf.kept(pid)
@@ -185,7 +185,7 @@ class LookupBody(BaseModel):
 
 @router.post("/lookup")
 async def lookup(body: LookupBody, request: Request) -> JSONResponse:
-    from app import query_trace
+    from app.ask import query_trace
     from app.ask import lookup as lookup_mod
     who, admin = query_trace.viewer_of(request)
     return _answer(query_trace.run, "ask:lookup", who, admin, body.id, lookup_mod.lookup, body.id)
@@ -202,7 +202,7 @@ class TraverseBody(BaseModel):
 @router.post("/traverse")
 async def traverse(body: TraverseBody, request: Request) -> JSONResponse:
     from starlette.concurrency import run_in_threadpool
-    from app import query_trace
+    from app.ask import query_trace
     from app.ask import traverse as traverse_mod
     who, admin = query_trace.viewer_of(request)
     try:
@@ -338,7 +338,7 @@ async def mcp_route(request: Request) -> JSONResponse:
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}},
                             status_code=400)
-    from app import query_trace
+    from app.ask import query_trace
     call = mcp.traced(*query_trace.viewer_of(request))
     if isinstance(message, list):
         answers = [r for r in [await run_in_threadpool(mcp.handle, m, call=call) for m in message] if r is not None]

@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from app import chunking
+from app.format import chunking
 from app.hold import records as rec
 from app.hold import snapshot as sn
 from tests.hold.test_carry import _create, quiet

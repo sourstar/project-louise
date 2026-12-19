@@ -9,7 +9,9 @@ one_language_rescore.py): the work in the fused top 10 for 14.4 % of them
 before, 39.7 % now; in the top 50 the reranker orders, 38.1 % → 59.4 %."""
 import pytest
 
-from app import collections as collections_mod, db, fts, llm, retrieval
+from app.engines import collections as collections_mod, llm
+from app.store import db, fts
+from app.ask import retrieval
 
 
 def h(uid: str, seq: int, source: str) -> dict:
@@ -93,7 +95,7 @@ def test_every_variant_reaches_the_fusion_as_its_own_list(isolated_config, monke
     real = retrieval._merge_rrf
     monkeypatch.setattr(retrieval, "_merge_rrf", lambda lists, depth=None, **kw: seen.append(lists)
                         or real(lists, depth, **kw))
-    from app import language_plan
+    from app.ask import language_plan
     plan = language_plan.plan("whale", [c], True, every=True)
     out = retrieval._search_one_collection(db.connect(c), c, "whale", 5, "fts", True, set(), plan)
     assert len(seen[0]) == 3, "en, and each of 'other''s two variants"
@@ -182,7 +184,7 @@ def test_a_title_the_catalogue_finds_is_a_variant_of_the_text_leg(isolated_confi
                          + [{"book_id": 1000 + i, "title": f"x{i}", "lang": "en"} for i in range(30)],
                          None))
     monkeypatch.setattr(retrieval.embeddings, "search_records", lambda *a, **k: [])
-    from app import language_plan
+    from app.ask import language_plan
     plan = language_plan.plan("War and Peace", [c], False)
     out = retrieval._search_one_collection(db.connect(c), c, "War and Peace", 5, "hybrid", False, set(), plan)
     by_uid = {retrieval.record_of(m): m for m in out["merged"]}

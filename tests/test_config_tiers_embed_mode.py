@@ -19,7 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.node import worker
+from app.node import worker_acquire
 from tests.conftest import codex_collection
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -100,7 +103,7 @@ def test_a_toml_edit_applies_within_a_round(tmp_path, monkeypatch):
     cons = {before.name: con}
     after = replace(before, embed_mode_default="all")
     monkeypatch.setattr(collections_mod, "load_all", lambda: [after])
-    monkeypatch.setattr(worker, "_discover", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_discover", lambda *a, **k: None)
 
     worker._sync_collections([before], cons, {}, pipeline=False)
     assert db.get_scope(con)["embed_mode"] == "all"
@@ -133,7 +136,7 @@ def test_a_new_collection_another_writer_holds_is_not_opened(tmp_path, monkeypat
     added = _collection(tmp_path / "new", embed_mode="lazy")
     state = Path(added.manifest_path).parent
     monkeypatch.setattr(collections_mod, "load_all", lambda: [added])
-    monkeypatch.setattr(worker, "_discover", lambda *a, **k: None)
+    monkeypatch.setattr(worker_acquire, "_discover", lambda *a, **k: None)
     monkeypatch.setattr(worker.spaces, "validate_boot", lambda cs: None)
     held = lock_mod.take(state, added.name, "louise dev carry")
     try:
@@ -175,7 +178,8 @@ def test_p2p_without_sharing_runs_as_all_local_and_says_so(isolated_config, data
 
 def test_the_embed_stage_leaves_parts_to_peers_under_p2p_only(isolated_config, data_dir, config_dir, monkeypatch):
     """The partition of 04 §4.5 is `p2p`'s; `all` embeds every part itself."""
-    from app import db, worker
+    from app.store import db
+    from app.node import worker_embed
     from app.share import leading
     codex_collection("pw", louise_root=data_dir, config_dir=config_dir, toml_extra='embed = "p2p"\nshare = true\n')
     c = collections_mod.by_name("pw")
@@ -187,5 +191,5 @@ def test_the_embed_stage_leaves_parts_to_peers_under_p2p_only(isolated_config, d
         scope = db.get_scope(con)
         scope["embed_mode"] = mode
         db.set_scope(con, scope)
-        worker._backfill_rows(con, c, 5)
+        worker_embed._backfill_rows(con, c, 5)
         assert asked == expect, f"under {mode!r}"

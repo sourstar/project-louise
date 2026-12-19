@@ -53,7 +53,7 @@ A swap (a new engine or wrapper in place of an old one) ends like this:
    771df3f8b1a0 the worker's own EUR-Lex5 gate held `vega-nemotron-3-embed-1b--gate`, and the hand
    gate of Nemotron deferred (München). A swap or gate runbook starts with this step.
    The node's own pause releases no lock: the worker keeps the writer of every collection it runs, in
-   every mode (`node pause`'s docstring, app/louise.py), and `hold embedder check` skips a member the
+   every mode (`node pause`'s docstring, app/surfaces/louise.py), and `hold embedder check` skips a member the
    worker holds ("it gates it itself after a run change"). Acquire-only, the worker embeds nothing,
    so it gates nothing either. Each such member is paused for the gate and resumed after it:
    `louise node pause <collection>` for each one the check listed as skipped, and for the collection
@@ -265,7 +265,7 @@ cannot be a cross-peer property.
 | stack | bitwise mode | scope of the guarantee | control |
 |---|---|---|---|
 | NVIDIA cuBLAS | yes | same architecture **and same SM count**, single stream, same toolkit version | `cublasSetAtomicsMode` — atomics disallowed by default, nothing to set for llama.cpp (`parallel:1`); torch adds `CUBLAS_WORKSPACE_CONFIG=:4096:8`. The run states the card and the hashed CUDA libraries (docs/notes/nvidia-support.md); NOT YET MEASURED — no peer has a card |
-| AMD rocBLAS | yes | identical GFX target ISA, single HIP stream, same ROCm version | `ROCBLAS_DEFAULT_ATOMICS_MODE=0` |
+| AMD rocBLAS | yes | identical GFX target ISA, single HIP stream, same ROCm version | `ROCBLAS_DEFAULT_ATOMICS_MODE=0` **Not sufficient for llama.cpp attention on RDNA4 (Perugia, RX 9060 XT, ROCm 10.4, Nemotron 3.5.1 Embed 1B, 2026-12-19):** with flash attention OFF the attention runs as batched hipBLAS GEMMs and the run is NOT byte-identical across fresh loads/contexts (0.99999994 with hipBLASLt; `ROCBLAS_USE_HIPBLASLT=0` brought it to 0.999999999, still not exact, at half the speed, and broke the figures run, so it is not a mode); with flash attention ON the run is exact (300 fresh contexts, 3 fresh loads), and engine patch 0067 (RDNA4 V*softmax accumulated in float, not half) puts every calibration text within 0.999995 (half: 91 of 443 below, all above ~1k tokens). Gate PASS exact, engine `cef7f6bd2bbc`, 6,471 tok/s. So on AMD: atomics mode 0 AND FA on with an engine carrying 0067 |
 | Intel oneDNN | yes | "on a given platform" | `set_deterministic` — API only, no env var. In llama.cpp SYCL it is OFF by two switches: `GGML_SYCL_ENABLE_DNN=0` for the matmuls and `GGML_SYCL_FA_ONEDNN=0` for flash attention's fused SDPA (both in the wrapper's contract since 2026-10-31: the second was missed, and FA on gave flips, a NaN and a wrong vector) |
 | Intel oneMKL | CNR | fixed thread count; GPU since 2024.1, BLAS-3 under OpenMP offload | `MKL_CBWR` |
 | CPU (llama.cpp) | none offered | — | — |

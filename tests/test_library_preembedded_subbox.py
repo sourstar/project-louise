@@ -13,8 +13,10 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from app import collections as collections_mod, db, web
-from app import collection_card
+from app.engines import collections as collections_mod
+from app.store import db
+from app.surfaces import web
+from app.node import collection_card
 
 ARCHIVE = "upstash-wikipedia-2024-06"
 
@@ -59,6 +61,6 @@ def test_the_card_says_pre_embedded_data_in_one_line():
     line, "N pre-embedded vectors by XYZ" — the vectors the archive brought
     and its producer; the sub-box and its rows are gone."""
     from pathlib import Path
-    html = (Path(web.__file__).parent / "templates" / "library.html").read_text(encoding="utf-8")
+    html = (Path(web.__file__).parents[1] / "templates" / "library.html").read_text(encoding="utf-8")
     assert "pre-embedded vectors by {{ c.genesis.producer }}" in html
     assert "fetched (vectors)" not in html and "genesis retry" not in html

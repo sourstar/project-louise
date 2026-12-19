@@ -40,7 +40,7 @@ def run_pool(items: Iterable[T],
     """Run `worker` over `items`, calling `on_result` on THIS thread for each.
 
     `worker` must not raise — catch inside it and return a failure record, the
-    idiom app/retrieval.py::federated_search already uses. A raising worker
+    idiom app/ask/retrieval.py::federated_search already uses. A raising worker
     would make the executor's iterator throw partway through, and every item
     after it would silently lose its result (files on disk with no manifest
     row — a CLAUDE.md invariant-2 break).

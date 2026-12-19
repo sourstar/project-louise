@@ -62,15 +62,15 @@ def test_the_output_names_the_variable_and_never_another_value(monkeypatch, caps
 
         def call(self, method, *args, **kw):
             calls.append(method)
-            if method == "app.config":
-                return a_config() if calls.count("app.config") == 1 else spi.apply(a_config(), NEW) and \
+            if method == "app.store.config":
+                return a_config() if calls.count("app.store.config") == 1 else spi.apply(a_config(), NEW) and \
                     {"services": {s: {"environment": {spi.KEY: NEW}, "command": WANTED[s]} for s in spi.SERVICES}}
             return None
     monkeypatch.setitem(sys.modules, "truenas_api_client", types.SimpleNamespace(Client=Client))
     assert spi.main(["x", NEW]) == 0
     out = capsys.readouterr()
     assert "s3cret" not in out.out + out.err and "/k" not in out.out + out.err
-    assert calls == ["app.config", "app.update", "app.config"] and out.out.strip().endswith("set")
+    assert calls == ["app.store.config", "app.update", "app.store.config"] and out.out.strip().endswith("set")
 
 
 def test_the_worker_takes_the_webs_probe_address_in_the_same_update():
@@ -125,7 +125,7 @@ def test_an_image_already_set_still_updates_to_carry_the_probe(monkeypatch, caps
     assert spi.main(["x", NEW]) == 0
     out = capsys.readouterr().out
     assert "worker  GPU_PROBE_URL None -> http://gpu-probe:8080" in out
-    assert calls[:2] == ["app.config", "app.update"]
+    assert calls[:2] == ["app.store.config", "app.update"]
 
 
 def test_an_update_the_worker_did_not_take_is_said(monkeypatch, capsys):
@@ -147,7 +147,7 @@ def test_an_update_the_worker_did_not_take_is_said(monkeypatch, capsys):
             return False
 
         def call(self, method, *args, **kw):
-            return configured() if method == "app.config" else None     # the update is lost
+            return configured() if method == "app.store.config" else None     # the update is lost
     monkeypatch.setitem(sys.modules, "truenas_api_client", types.SimpleNamespace(Client=Client))
     assert spi.main(["x", NEW]) == 1
     assert "did not take ['GPU_PROBE_URL']" in capsys.readouterr().err
@@ -177,10 +177,10 @@ def test_the_files_command_is_set_and_nothing_else_moves():
 
 def test_a_live_command_the_file_does_not_state_is_said_and_left():
     cfg = a_config()
-    cfg["services"]["web"]["command"] = ["uvicorn", "app.api:app"]
+    cfg["services"]["web"]["command"] = ["uvicorn", "app.surfaces.api:app"]
     changes, notes = sc.apply(cfg, WANTED)
-    assert notes == ["web     command ['uvicorn', 'app.api:app'] is not in truenas-app.yaml: left"]
-    assert cfg["services"]["web"]["command"] == ["uvicorn", "app.api:app"] and len(changes) == 1
+    assert notes == ["web     command ['uvicorn', 'app.surfaces.api:app'] is not in truenas-app.yaml: left"]
+    assert cfg["services"]["web"]["command"] == ["uvicorn", "app.surfaces.api:app"] and len(changes) == 1
 
 
 def test_a_config_or_a_file_it_does_not_recognise_changes_nothing(tmp_path):
@@ -227,12 +227,12 @@ def test_the_command_rides_the_images_update(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "truenas_api_client", types.SimpleNamespace(Client=_client(calls, state)))
     assert spi.main(["x", NEW]) == 0
     out = capsys.readouterr().out
-    assert calls == ["app.config", "app.update", "app.config"]
+    assert calls == ["app.store.config", "app.update", "app.store.config"]
     assert "worker  command None -> ['python', '-m', 'app.worker_guard']" in out
     assert state["cfg"]["services"]["worker"]["command"] == WANTED["worker"]
     assert state["cfg"]["services"]["worker"]["environment"][spi.KEY] == NEW
     calls.clear()
-    assert spi.main(["x", NEW]) == 0 and calls == ["app.config"] and "unchanged" in capsys.readouterr().out
+    assert spi.main(["x", NEW]) == 0 and calls == ["app.store.config"] and "unchanged" in capsys.readouterr().out
 
 
 def test_an_image_already_set_still_updates_to_take_the_command(monkeypatch, capsys):

@@ -8,7 +8,7 @@ The SAME interface as `ClaimIndex` — `snapshot_id`, and `by_target` /
 `graph` answering `.get(uid)` with the `Claim`s naming that record — so its
 users (app/ask/works.py, app/ask/annotations.py) do not change. Built once per
 snapshot (`build`), DERIVED and re-creatable from the held parts, so it lives
-under LOUISE_CACHE_DIR (app/derived.py; invariant 6), keyed on the shard
+under LOUISE_CACHE_DIR (app/store/derived.py; invariant 6), keyed on the shard
 tree's path and the snapshot's hash:
 
 - `end_hash.npy`: every claim end (`annotations.record_ends`), as the first 8
@@ -39,7 +39,7 @@ It replaces what LevelDB does (each open table's whole index held in memory,
 bounded by a file count) by what RocksDB's partitioned index does (only the
 slice a lookup needs is touched). It is DERIVED, so it lives where the rest
 of this index lives, under LOUISE_CACHE_DIR (ssd5 on the node, the fast
-cache, app/derived.py; invariant 6), mmapped: its pages sit in the page
+cache, app/store/derived.py; invariant 6), mmapped: its pages sit in the page
 cache, reclaimable, never in the web's heap (the operator, 2026-11-22: ssd5
 for what would otherwise be held in RAM). A part's index was kept decoded
 before: +485 MiB a question (München, the same day).
@@ -78,7 +78,7 @@ wikipedia-articles' 12.3 M, besides the parse pool's pass over its parts.
 
 STANDARD NOT ADOPTED, written down (CLAUDE.md): a key-value store (LMDB,
 RocksDB) would serve the same lookups; sorted NumPy arrays memory-mapped are
-what this code base already uses for its derived maps (app/embed_select.py,
+what this code base already uses for its derived maps (app/engines/embed_select.py,
 the vector packs), need no new dependency, and suffice for a read-only
 snapshot. Worth revisiting if annotations become writable in place.
 """
@@ -93,7 +93,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from app import derived, single_flight
+from app.store import derived
+from app.format import single_flight
 
 KIND = "annotation-claim-index"
 #: a snapshot with more claims than this is searched through the disk index;
@@ -226,7 +227,7 @@ def add_seek(shard_tree: Path, dest: Path, *, stop=None) -> dict[str, Any]:
     one pack index read a part, on the parse pool, the claims untouched
     (RULE 1: the arrays already built are kept). `stop()` between parts
     ends it with nothing written."""
-    from app import parallel
+    from app.engines import parallel
     dest = Path(dest)
     if has_seek(dest):
         return {"skipped": "has its seek table", "place": str(dest)}
@@ -393,7 +394,7 @@ def add_works(shard_tree: Path, dest: Path, snap=None, *, stop=None) -> dict[str
     read once more, a part a task on the parse pool (CLAUDE.md: every pass
     uses the cores), the claims' arrays untouched. `stop()` between parts
     ends it with nothing written."""
-    from app import parallel
+    from app.engines import parallel
     from app.hold import snapshot as sn
     from app.share import seeder
     dest = Path(dest)
@@ -433,7 +434,7 @@ def _works_child(tree: str, dest: str) -> None:
     cgroup run short, a data limit of its own, its parent watched."""
     import resource
     import sys
-    from app import parallel
+    from app.engines import parallel
     parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     parallel._first_for_the_oom_killer()
@@ -475,8 +476,8 @@ def build(shard_tree: Path, snap=None, *, stop=None, dest: Path | None = None) -
     the parse pool (`index_part`; CLAUDE.md, every pass over a collection
     uses the cores): memory is the arrays (~21 bytes an end), never the
     claims. `stop()`, asked between parts, ends it with nothing written
-    (`{"stopped": …}`): the worker's stop (app/worker.py)."""
-    from app import parallel
+    (`{"stopped": …}`): the worker's stop (app/node/worker.py)."""
+    from app.engines import parallel
     from app.hold import snapshot as sn
     from app.share import seeder
     shard_tree = Path(shard_tree)
@@ -546,7 +547,7 @@ def _build_child(tree: str, dest: str) -> None:
     nothing of its own: its configuration is the environment's, not the
     parent's), and an exit code that says whether it wrote or found one."""
     import sys
-    from app import parallel
+    from app.engines import parallel
     parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     got = build(Path(tree), dest=Path(dest))
@@ -590,13 +591,13 @@ class _NotNow(Exception):
 def _under_its_lock(root: Path, name: str, work):
     """`work()` under the annotations collection's write lock (07 §7.7), the
     node's where it holds it, else taken for the time of the work
-    (app/at_work.py `writing`). The keeper's builds wrote beside a `forget`
+    (app/store/at_work.py `writing`). The keeper's builds wrote beside a `forget`
     or an `update` of the collection with nothing between them but the build
     lock of one index — and with no cache drive the index lives in the
     collection's folder, which a build after a forget made again
     (2026-12-19). `_NotNow` where another writer has it or its folder is
     gone."""
-    from app import at_work
+    from app.store import at_work
     from app.hold import lock as lock_mod
     try:
         with at_work.writing(Path(root), name, "its claim index"):
@@ -614,11 +615,11 @@ def maintain(root: Path, *, stop=None, log=print, failed: dict[str, str] | None 
     built one is skipped, by `build` too); bounded — one pass, a collection
     at a time, `stop()` asked between parts, and a snapshot whose build
     failed is said once in `failed` and left until it changes. The worker's
-    keeper runs it at boot and when the files change (app/worker.py), each
+    keeper runs it at boot and when the files change (app/node/worker.py), each
     build `isolated` in a process of its own (`build_isolated`) and under the
     collection's write lock (`_under_its_lock`): one another writer holds is
     left to the next pass, not failed."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     from app.share import seeder
     failed = {} if failed is None else failed
@@ -751,7 +752,7 @@ class DiskClaimIndex:
             if hit is not None:
                 self._frames.move_to_end(key)
                 return hit[0]
-        # ONE DECODE PER FRAME AT A TIME (app/single_flight.py; 2026-12-07,
+        # ONE DECODE PER FRAME AT A TIME (app/format/single_flight.py; 2026-12-07,
         # the worker killed by 37 threads decoding one records frame at once)
         return self._flights.do(key, lambda: self._load_lines(part, frame))
 

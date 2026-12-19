@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from ..store import config
 
 #: what a reference source is, wherever it is shown
 LOCAL_ONLY = "local only: a reference source is node-local state and never travels (06 §6.5)"
@@ -54,7 +54,7 @@ def _title(source: Any) -> str:
 def _ack(source_id: str, source: Any, license_class: str | None, src: str | None) -> str | None:
     """The acknowledgement state of a yellow or red source (invariant 9), by
     the same resolutions `louise dev refs-sync` applies (tools/sync_refs.py:
-    eurovoc's own record, app/licensing.py's for every other source, at
+    eurovoc's own record, app/engines/licensing.py's for every other source, at
     `<src>/<its ref_dir, else its id>`): None for a green one."""
     if license_class not in ("yellow", "red"):
         return None
@@ -65,7 +65,7 @@ def _ack(source_id: str, source: Any, license_class: str | None, src: str | None
         base = Path(src) / eurovoc.DIR
         why = eurovoc.held_back(base) if base.is_dir() else f"{base}: not there"
     else:
-        from .. import licensing
+        from ..engines import licensing
         base = Path(src) / getattr(source, "ref_dir", source_id)
         why = licensing.ref_held_back(base, source_id) if base.is_dir() else f"{base}: not there"
     return "acknowledged" if why is None else why

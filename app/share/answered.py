@@ -34,7 +34,7 @@ def _priority():
 def record(n: int) -> None:
     if n <= 0:
         return
-    from app import db, node_state
+    from app.store import db, node_state
     try:
         with closing(node_state.connect()) as con:
             con.execute("BEGIN IMMEDIATE")
@@ -62,7 +62,7 @@ def drain() -> int:
     """The worker's half: what the web sent since the last beat, charged to
     the worker's UP bucket. Returns the bytes charged. No store, nothing
     owed: the web creates it when it records, and a drain never does."""
-    from app import db, node_state
+    from app.store import db, node_state
     from app.transfer.manager import Direction, get_manager
     if not node_state.path().is_file():
         return 0

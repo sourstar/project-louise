@@ -36,7 +36,7 @@ def legi(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
 
 
 def neuris(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.plugins.base import DiscoverState
     # Read by PARSER 5: the goldens pin the CHUNKERS over fixed input, and
     # parser 6 (figures) changed the input — an `[Illustration]` marker where
@@ -55,7 +55,7 @@ def neuris(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
 
 
 def eurlex(tmp: Path) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.plugins.base import DiscoverState
     from app.plugins.eurlex import SOURCE
     from tests.test_eurlex import build_corpus

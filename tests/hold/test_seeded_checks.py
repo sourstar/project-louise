@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from nacl import signing
 
-from app import copy_state
+from app.hold import copy_state
 from app.hold import check as chk, envelope as env, seed, seeded_checks as sc, shard as shard_mod, \
     snapshot as sn
 from tests.hold.conftest import KEY, NOW, PLATFORM
@@ -218,7 +218,7 @@ def test_a_landed_roots_over_some_parts_does_not_cover_the_plan(pair):
 
 
 def test_the_command_attests_a_seeded_snapshot(pair, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, old, new = pair
     _attest(root, "old", old, _source(root, old), ("chunks",))
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", HERE)
@@ -232,7 +232,7 @@ def test_the_command_attests_a_seeded_snapshot(pair, monkeypatch, capsys):
 
 
 def test_the_check_command_keeps_with_the_flag_only(pair, monkeypatch, capsys):
-    from app import louise
+    from app.surfaces import louise
     root, old, new = pair
     _seeded_and_attested(root, old, new)
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", HERE)

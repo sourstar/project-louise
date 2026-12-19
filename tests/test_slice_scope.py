@@ -1,12 +1,13 @@
 """What a node holds is what it processes (operator, 2026-10-31, on wikidata:
 "As for other collections the grow profile should drive what's fetched and
-processed"; app/slice_scope.py)."""
+processed"; app/engines/slice_scope.py)."""
 import threading
 from types import SimpleNamespace
 
 import pytest
 
-from app import collections as collections_mod, db, discovery, slice_scope
+from app.engines import collections as collections_mod, discovery, slice_scope
+from app.store import db
 from app.acquire import spec as acquire_spec
 from app.acquire.specs import ACQUIRE_REGISTRY
 from app.pack import slicing
@@ -179,7 +180,7 @@ def test_the_hints_are_computed_in_the_parse_pool_when_there_is_one(isolated_con
                                                                    monkeypatch):
     """The multi-core rule: the first pass ran on one core (954 s for 75.9 M
     rows); with a pool the children place the rows, the parent writes."""
-    from app import parallel
+    from app.engines import parallel
     c = _col(tmp_path, ["family=person"])
     con = db.connect(c)
     _rows(con, FAMILY)
@@ -267,7 +268,8 @@ def test_nothing_narrowed_any_more_unwinds_and_forgets(isolated_config, tmp_path
 
 
 def test_a_declined_document_is_no_embed_candidate_nor_queued_on_demand(isolated_config, tmp_path):
-    from app import config, worker
+    from app.store import config
+    from app.node import worker_embed
     c = _col2(tmp_path, "all", ("family=person",))
     con = db.connect(c)
     _rows(con, FAMILY)
@@ -276,7 +278,7 @@ def test_a_declined_document_is_no_embed_candidate_nor_queued_on_demand(isolated
     for nid in FAMILY:
         con.execute("INSERT OR REPLACE INTO embed_queue(uid, priority, ts) VALUES (?,?,?)",
                     (f"wd:{nid}", 100, 0))
-    eligible = {r["uid"] for r in con.execute(worker._QUEUE_ELIGIBLE,
+    eligible = {r["uid"] for r in con.execute(worker_embed._QUEUE_ELIGIBLE,
                                                (config.MAX_RETRIES, config.EMBED_VERSION, 100))}
     assert eligible == {"wd:1", "wd:3"}, "the queue offers only what this node embeds"
 

@@ -88,7 +88,7 @@ def test_the_dates_come_from_the_records_never_from_the_cut(pair, monkeypatch): 
 
 
 def test_the_parts_are_read_in_the_node_profiles_processes(pair, monkeypatch):  # noqa: F811
-    from app import parallel
+    from app.engines import parallel
     root, _old, _new = pair
     want = _meta(_db(root, "old"))
     _forget_dates(_db(root, "old"))

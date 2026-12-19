@@ -689,7 +689,7 @@ class CitationResolver:
 
     def resolve(self, query: str, refs: RefLookup) -> list[Entity]:
         """The acts a text cites with their year — a document's text when
-        it is tagged (app/entities.py), a query's (`resolve_query` adds
+        it is tagged (app/engines/entities.py), a query's (`resolve_query` adds
         what only a query says)."""
         return self._resolve(query, refs)
 

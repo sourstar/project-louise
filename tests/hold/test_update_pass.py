@@ -14,9 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from app import fetch_identity
-from app import collections as collections_mod
-from app import db, discovery
+from app.store import fetch_identity
+from app.engines import collections as collections_mod
+from app.store import db
+from app.engines import discovery
 from app.acquire import specs
 from app.acquire.spec import Endpoint, Transport
 from app.hold import records as rec
@@ -289,7 +290,7 @@ def test_a_fetched_dump_off_the_origins_md5_is_mended_by_its_bad_stream_alone(no
     assert len(node.origin.range_requests[rel]) == 1 and node.origin.request_counts[rel] == 2, \
         "the whole GET of the fetch, then one Range for the bad stream: never the file again"
     assert (node.corpus / "trwiki" / NEW / name).read_bytes() == files[name]
-    from app import db
+    from app.store import db
     con = db.connect(collections_mod.by_name("wikipedia"))
     try:
         row = con.execute("SELECT blake2, fetch_done FROM fetch_files WHERE rel_path=?", (rel,)).fetchone()
@@ -424,7 +425,7 @@ def test_a_collection_whose_plugin_declares_no_completion_check_is_not_updated(i
 
 
 def test_the_command_line_exits_as_supervise_pass_reads_it(node, capsys):
-    from app import louise
+    from app.surfaces import louise
     node.publish(NEW, NEW_PAGES, done=False)
     rc = louise.main(["hold", "collection", "update", "wikipedia", "--root", str(node.root),
                       "--dry-run", "--json"])
@@ -452,7 +453,7 @@ def test_a_collection_whose_origin_names_the_run_is_planned_and_never_run(node5,
     dated file and byte range — is refused by the pass and by the keeper
     until it is re-created at parser 6 (collection-updates.md §6) — exit 2,
     said in plain words — and its dry run still plans."""
-    from app import louise
+    from app.surfaces import louise
     node = node5
     assert collections_mod.by_name("wikipedia").codex.parser.version == 5
     node.publish(NEW, NEW_PAGES)
@@ -526,7 +527,7 @@ def test_the_old_run_stays_while_a_live_row_reads_it_and_its_pack_goes_whole_aft
     """2026-12-18: wikidata's old-run unlinked the 20261012 dump while every
     row still read its lines, then tried the 99 GB pack beside it (a
     directory: IsADirectoryError, which alone saved it)."""
-    from app import derived
+    from app.store import derived
     node.publish(NEW, NEW_PAGES)
     assert node.pass_().step == "old-run"
     sn.sign_snapshot(node.root, "wikipedia", node.snapshot("2026-11"), KEY, now="2026-12-02T04:00:00Z")

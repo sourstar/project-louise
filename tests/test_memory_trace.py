@@ -1,4 +1,4 @@
-"""THE MAIN PROCESS'S CLIMB, WRITTEN DOWN (app/memory_trace.py; 2026-12-03,
+"""THE MAIN PROCESS'S CLIMB, WRITTEN DOWN (app/format/memory_trace.py; 2026-12-03,
 the fourth worker hold: the kernel killed the worker's MAIN process at 15.4
 GiB, and nothing said what in it had climbed). Every second its memory; at
 each 256 MiB of growth its busy threads and glibc's heap; read by its guard
@@ -8,8 +8,9 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import memory_trace as mt
-from app import oom_hold, worker_guard
+from app.format import memory_trace as mt
+from app.engines import oom_hold
+from app.node import worker_guard
 
 MiB = 2 ** 20
 
@@ -27,16 +28,16 @@ def test_rss_anon_is_read_from_the_process_status(tmp_path):
 
 
 def test_a_waiting_thread_is_counted_a_busy_one_named_with_its_app_frames():
-    outer = _frame("/srv/app/worker.py", "_embed_parallel", 2290)
-    mid = _frame("/srv/app/worker.py", "work", 2310, outer)
-    busy = _frame("/srv/app/record_source.py", "title_sections_and_source", 250, mid)
+    outer = _frame("/srv/app/node/worker.py", "_embed_parallel", 2290)
+    mid = _frame("/srv/app/node/worker.py", "work", 2310, outer)
+    busy = _frame("/srv/app/hold/record_source.py", "title_sections_and_source", 250, mid)
     lib = _frame("/usr/lib/python3.12/json/decoder.py", "raw_decode", 353, busy)
-    waits = _frame("/usr/lib/python3.12/threading.py", "wait", 359, _frame("/srv/app/worker.py", "loop", 10))
+    waits = _frame("/usr/lib/python3.12/threading.py", "wait", 359, _frame("/srv/app/node/worker.py", "loop", 10))
     got, waiting = mt.busy_threads(frames={1: lib, 2: waits}, names={1: "embed-EUR-Lex5_0", 2: "round"})
     assert waiting == 1
     assert got == [{"thread": "embed-EUR-Lex5_0", "at": "decoder.py:353 raw_decode",
-                    "app": ["app/worker.py:2290 _embed_parallel", "app/worker.py:2310 work",
-                            "app/record_source.py:250 title_sections_and_source"]}]
+                    "app": ["app/node/worker.py:2290 _embed_parallel", "app/node/worker.py:2310 work",
+                            "app/hold/record_source.py:250 title_sections_and_source"]}]
 
 
 def test_a_sample_is_written_each_second_and_a_step_at_each_256_mib(tmp_path, monkeypatch):
@@ -89,12 +90,12 @@ def test_a_trace_in_words():
            "steps": {"steps": [{"at": "13:48:04", "from": 11_021 * MiB, "rss_anon": 14_718 * MiB,
                                 "heap": {"in_use": 3_000 * MiB, "free_held": 9_000 * MiB},
                                 "busy": [{"thread": "embed-EUR-Lex5_0", "at": "x",
-                                          "app": ["app/worker.py:2310 work", "app/record_source.py:250 t"]}]}]}}
+                                          "app": ["app/node/worker.py:2310 work", "app/hold/record_source.py:250 t"]}]}]}}
     words = mt.said(got)
     assert words.startswith("the main process 11,021 MiB at 13:47:40 → 14,000 MiB at 13:48:20 "
                             "(highest 14,718 MiB at 13:48:04)")
     assert ("13:48:04: 11,021 MiB → 14,718 MiB; heap 3,000 MiB in use, 9,000 MiB free but held — "
-            "embed-EUR-Lex5_0 at app/record_source.py:250 t") in words
+            "embed-EUR-Lex5_0 at app/hold/record_source.py:250 t") in words
     assert mt.said(None) == ""
 
 
@@ -218,7 +219,7 @@ def test_a_step_says_what_the_parse_budget_reserved_and_the_words_say_it(tmp_pat
     """München, 2026-12-03 18:31Z: the steps of the first pack pass after the
     sixth kill could not say what the parse budget counted while the main
     process climbed. A step carries it (`parallel.reserved`), the words too."""
-    from app import parallel
+    from app.engines import parallel
     mt._forget(tmp_path)
     monkeypatch.setattr(mt, "busy_threads", lambda: ([], 0))
     give = parallel.hold(300 * MiB)

@@ -14,13 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, louise
+from app.engines import collections as collections_mod
+from app.surfaces import louise
 from app.hold import held_file
 from app.acquire import spec as acquire_spec
 from app.acquire.specs import ACQUIRE_REGISTRY, WIKIPEDIA_SPEC
 from app.hold import collection as col
 from app.hold.codex import CodexError
-from app.web import _write_collection_toml
+from app.surfaces.web import _write_collection_toml
 from tests.hold.conftest import fake_query_embed  # noqa: E402,F811
 from tests.hold.conftest import KEY, NOW, PLATFORM, a_credit, fake_embed
 from tests.hold.test_template import recipe
@@ -103,7 +104,8 @@ def test_holding_nothing_fetches_nothing(node):
 def test_a_collection_holding_nothing_has_no_origin_to_miss(node):
     """No slice, nothing fetched, so no origin directory yet — which is not
     an error the discovery scan should log every round."""
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     _, make, load = node
     _, c = load(f'codex = "{make().collection_id}"\nslices = []\n')
     con = db.connect(c)
@@ -218,7 +220,7 @@ def test_the_value_reported_after_a_write_is_the_worker_s(monkeypatch, tmp_path)
     """invariant 10: `hold config apply` and the web's writes report the
     acquisition the worker uses, the one-acquirer rule over what is held."""
     from types import SimpleNamespace
-    from app import collection_file
+    from app.engines import collection_file
     owner = SimpleNamespace(name="owner", corpus_dir=tmp_path, acquire_enabled=True, acquire_stated=True,
                             acquire_by=None, codex=SimpleNamespace(collection_id="R", derived_from=None))
     back = collections_mod.Collection(

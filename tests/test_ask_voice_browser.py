@@ -25,8 +25,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import web
-from app.api import app
+from app.surfaces import web
+from app.surfaces.api import app
 from tests import browser_support
 
 SCRIPT = Path(__file__).parent / "browser" / "ask_voice.js"
@@ -47,7 +47,7 @@ def _wav(samples: list[float], rate: int) -> bytes:
 
 def test_the_ask_page_speaks_and_listens(isolated_config, config_dir, tmp_path, monkeypatch):
     # as an admin sees it: the voice to choose is a recorded one (2026-11-16)
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     admin = {"X-Admin-Token": "sekrit"}
     (config_dir / "platform.toml").write_text(

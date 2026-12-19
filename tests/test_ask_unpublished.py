@@ -51,7 +51,7 @@ def test_record_is_parsed_from_the_origin_unit(tmp_path, monkeypatch):
     (tmp_path / "img.jpg").write_bytes(IMG)
     row = {"uid": "met:1", "native_id": "1", "path": str(tmp_path / "1.json"), "txt_hash": "h"}
     monkeypatch.setattr(unpublished, "_row", lambda c, uid: row)
-    from app import plugin_io
+    from app.engines import plugin_io
     monkeypatch.setattr(plugin_io, "stale_unit", lambda p, r, c=None: None)
     calls = []
     monkeypatch.setattr(plugin_io, "canonical_doc", lambda p, r: calls.append(r) or _doc(r["uid"]))
@@ -89,7 +89,7 @@ def test_its_plate_is_served_from_a_container_written_on_a_miss(tmp_path, monkey
 def test_the_hit_reads_the_unpublished_record_when_the_snapshot_lacks_it(tmp_path, monkeypatch):
     from app.ask import figures as figures_mod, pictures
     from app.share import seeder
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: object())
     monkeypatch.setattr(figures_mod, "record_of", lambda *a, **k: None)
     monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(name=n))
@@ -106,7 +106,7 @@ def test_her_hit_with_no_snapshot_is_described_from_her_reading_and_its_unpublis
     record; the source's unpublished record gives its pictures and its link,
     and a reading of the content it has now is not stale."""
     import json
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.ask import pictures
     from app.hold import collection as col
     from app.plugins.met import SOURCE as MET
@@ -161,7 +161,7 @@ def test_a_published_record_whose_pictures_its_rule_withheld_shows_those_held_si
     that one has pictures; any other snapshot record is read as published."""
     from app.ask import figures as figures_mod, pictures
     from app.share import seeder
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     snap_rec = {"uid": "louvre:1", "figures": [], "origin_gaps": [{"part": "a.jpg", "why": "not-admitted"}]}
     plain = {"uid": "louvre:2", "figures": [], "origin_gaps": [{"part": "b.jpg", "why": "absent"}]}
     monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: object())
@@ -180,7 +180,7 @@ def test_a_published_record_whose_pictures_its_rule_withheld_shows_those_held_si
 def test_pictures_landed_later_are_parsed_again(tmp_path, monkeypatch):
     """The cache keys on the unit's mark too: a re-land changes the parse,
     not the notice's bytes (its txt_hash)."""
-    from app import plugin_io
+    from app.engines import plugin_io
     from app.rage import degraded
     unit = tmp_path / "1.json"
     unit.write_bytes(b"{}")

@@ -58,7 +58,7 @@ Today such a document is held, counted, and never found by a search.
 |---|---|---|---|
 | A | in the record: a `sections` entry marked as read by OCR | one place; every reader and peer has it; no new member | a §9.5 change (a new `record_line`, so a new collection); the record is no longer reproduced byte for byte from the origin by the CPU parser — `records-vs-origin` would need the GPU and a tolerance for every record; a new engine rewrites the record parts |
 | **B** | **a member of its own, `ocr-<slice>`, beside `figures-<slice>` (09 §9.16): one entry per figure `hash` (per PDF `origin_hash` and page for a PDF), the engine's text with its word boxes (ALTO XML)** | records unchanged and still reproduced exactly; the Nth figure marker is `figures[N]` (09 §9.5), so the text slots in where the scan stood; a new engine replaces the member, not the records; verified on its own terms | a new member kind (a wire change); `layers.chunks_for_document` reads two inputs; a peer that embeds must hold the member, so the cut DEFERS (never errors) a document whose reading it lacks |
-| C | nowhere carried: each node reads into its own cache (`app/derived.py`) | no wire change at all | ruled out for embedding (§2: chunks differ per node); fit only for the PDF text layer |
+| C | nowhere carried: each node reads into its own cache (`app/store/derived.py`) | no wire change at all | ruled out for embedding (§2: chunks differ per node); fit only for the PDF text layer |
 | status quo | nothing read | nothing to build | 4,711 scans and 418 PDFs found by no search |
 
 **Q2. Which engine** — decided by measuring, not by preference.

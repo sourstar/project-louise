@@ -28,7 +28,7 @@ the node at /root/measure/tts/result.json.
   pause follows wherever a sentence takes longer to make than the one before
   it takes to play.
 - **The cold loads are the pause's.** A paused node preloads nothing (the
-  GPU is the operator's, 2026-10-23; app/resident.py), so the chat model and
+  GPU is the operator's, 2026-10-23; app/engines/resident.py), so the chat model and
   the query encoder loaded on every question. This is measured again in
   acquire-only, which preloads and embeds nothing.
 - **No thinking.** The chat model's stream carries content from 0.2 s and no

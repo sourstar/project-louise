@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.acquire import cellar, eurlex_dump
 from app.plugins.base import DiscoverState
 from app.plugins.eurlex import SOURCE, formex, from_tree, rdf

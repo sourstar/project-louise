@@ -143,7 +143,7 @@ def old_run_gate(root, name: str, codex, snapshot_id: str) -> Gate:
     if not published(col.shard_dir_of(Path(root), name), snapshot_id):
         return Gate(False, f"waiting for snapshot {snapshot_id} to be published (its signature, "
                            f"snapshots/{snapshot_id}.sig.json)")
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     pending = [a for a in annotators(root, codex.collection_id)
                if not started(root, a, codex.collection_id, snapshot_id)]
     # A LOCKED ANNOTATOR IS NOT WAITED FOR (07 §7.8 `locked`; the lock's second
@@ -423,7 +423,7 @@ def _stamps(root: Path) -> tuple | None:
     """What the graph is a function of, as stamps: every held Codex, every
     records-twin marker, every collection file. None when one of them moved
     too recently to be trusted on its stamp (`RACY_NS`)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     from . import carry
     out = []
@@ -454,7 +454,7 @@ def declarations(root, *, methods: Mapping[str, str | None] | None = None,
     collection file moved, else the last one. `methods` and `sources` give
     a proposed declaration (name -> method; name -> target collection ids)
     to check before it is written (`cycle_through`); then nothing is cached."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
 
     from . import carry
     from . import collection as col
@@ -600,7 +600,7 @@ def update_in_flight(root, name: str, codex=None, *, now: datetime | None = None
     from . import collection as col
     from . import update as update_mod
     from . import update_state
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     if codex is None:
         return None
     try:

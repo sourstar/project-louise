@@ -15,18 +15,18 @@ very bytes a scan of the run names, and hashes to the same `origin_hash`.
 
 THE TABLE. bz2 is not seekable by line, and a lookup must not read the
 index (enwiki's is ~24 M lines): a derived Parquet (`key` — the page —,
-`start`, `end`), sorted by page (app/keyed_origin.py's KeyTable, the format
+`start`, `end`), sorted by page (app/engines/keyed_origin.py's KeyTable, the format
 every keyed origin shares), built in ONE streaming pass over the index and rebuilt when
 the index's (size, mtime) or PACK_VERSION moves — the CONTAINER_PACK
-template's machinery (app/container_pack.py: one builder across processes,
+template's machinery (app/engines/container_pack.py: one builder across processes,
 written whole, fresh by its own metadata), the way page_props' pack is
 built. It is placed under the fast drive (`LOUISE_CACHE_DIR`,
-app/derived.py, invariant 6) keyed on the run directory's PHYSICAL identity
+app/store/derived.py, invariant 6) keyed on the run directory's PHYSICAL identity
 — its resolved path — never a name (two corpora can hold a file of one
 name), else in `.pack/` beside the index, else the system's temporary
 directory. A lookup bisects the row groups' first pages (the pack's
 footer, read once) and searches one row group, kept in the process's one
-read cache (app/backend.py): no scan per read.
+read cache (app/engines/backend.py): no scan per read.
 
 THE ARTICLE COLUMN (PACK_VERSION 2, 2026-12-14). Each page also carries
 `article`: 1 when the dump pass would list it — `source.is_article` on its
@@ -54,13 +54,13 @@ import re
 import tempfile
 from pathlib import Path
 
-from app.container_pack import ContainerPack
-from app.keyed_origin import KeyTable, KeyTableError
+from app.engines.container_pack import ContainerPack
+from app.engines.keyed_origin import KeyTable, KeyTableError
 
 PACK_VERSION = 2
 #: pages per row group: ~1.5 MiB of three int64 columns, one read per group
 ROW_GROUP = 65_536
-#: the derived kind (app/derived.py), declared in source.py's `backend`
+#: the derived kind (app/store/derived.py), declared in source.py's `backend`
 KIND = "wikipedia-stream-index"
 PACK_SUFFIX = ".pages.parquet"
 INDEX_SUFFIX = "-pages-articles-multistream-index.txt.bz2"
@@ -146,7 +146,7 @@ def read_columns(index: Path, judge=None):
 
 
 
-#: the table's format and lookup, shared with every keyed origin (app/keyed_origin.py)
+#: the table's format and lookup, shared with every keyed origin (app/engines/keyed_origin.py)
 TABLE = KeyTable("wikipedia stream index", ("start", "end", "article"))
 
 
@@ -191,7 +191,7 @@ def _candidates(index: Path) -> list[Path]:
     """The fast drive's `wikipedia-stream-index/<tag of the run's folder>/`
     when the node names one, else `.pack/` beside the index; then the
     temporary directory, keyed by the index's full path."""
-    from app import derived
+    from app.store import derived
     first = derived.place("wikipedia-stream-index", index.parent) or index.parent / derived.BESIDE
     second = Path(tempfile.gettempdir()) / "louise-stream-index"
     return [first / (index.name + PACK_SUFFIX), second / (derived.tag(index) + "-" + index.name + PACK_SUFFIX)]
@@ -199,8 +199,8 @@ def _candidates(index: Path) -> list[Path]:
 
 def ensure(index: Path) -> Path:
     """The pack of `index`, built if missing or stale; one builder across
-    threads and processes (app/container_pack.py)."""
-    from app import derived
+    threads and processes (app/engines/container_pack.py)."""
+    from app.store import derived
     index = Path(index)
     return _PACK.ensure(index, lambda: _candidates(index), version=PACK_VERSION,
                         build=lambda o, d: build(o, d), ready=TABLE.forget,

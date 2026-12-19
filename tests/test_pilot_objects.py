@@ -138,7 +138,7 @@ def test_the_step_is_asked_again_on_a_saved_run_with_no_extraction(tmp_path, mon
     """The operator, 2026-12-04, "A": the names fix tried on the 8 saved
     chunks. Each statement goes back as it was before the step; the books on
     disk stay as they were; OUT/objects-again.json holds the new answers."""
-    from app.embeddings import chunk_text_hash
+    from app.engines.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
     from app.pack import records as pack_records

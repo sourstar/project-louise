@@ -21,8 +21,11 @@ Two rules pinned here:
 import shutil
 from pathlib import Path
 
-from app import collections as collections_mod, db, discovery, web, worker
-from app import collection_card
+from app.engines import collections as collections_mod, discovery
+from app.store import db
+from app.surfaces import web
+from app.node import worker
+from app.node import collection_card
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -99,7 +102,7 @@ def test_a_stage_records_a_corpus_fact_unprefixed(tmp_path, isolated_config):
 def _indexed_as_if_earlier(con, c, uid="gutenberg:99999"):
     """The pg673 shape (2026-10-22): a document indexed before its origin
     declared it not indexable — lexical chunks and a catalog row present."""
-    from app import catalog, fts
+    from app.store import catalog, fts
     row = con.execute("SELECT rowid, native_id FROM documents WHERE uid=?", (uid,)).fetchone()
     con.execute("UPDATE documents SET error=NULL, lang='en', title='Webster markup', "
                 "rdf_done=1 WHERE uid=?", (uid,))
@@ -112,7 +115,7 @@ def _indexed_as_if_earlier(con, c, uid="gutenberg:99999"):
 
 def test_a_stage_that_meets_a_corpus_fact_withdraws_the_document_from_every_index(
         tmp_path, isolated_config):
-    from app import catalog, fts
+    from app.store import catalog, fts
     c, con = _collection(tmp_path)
     book = _indexed_as_if_earlier(con, c)
     assert len(fts.book_chunks("en", book, c)) == 1
@@ -127,7 +130,7 @@ def test_a_stage_that_meets_a_corpus_fact_withdraws_the_document_from_every_inde
 
 def test_a_withdrawn_document_not_embedded_holds_no_earlier_version(tmp_path, isolated_config):
     """Its vectors went with the withdraw, so its embed_version goes to 0 (the
-    SUPERSEDED contract, app/status.py, 2026-11-07); one still marked
+    SUPERSEDED contract, app/hold/status.py, 2026-11-07); one still marked
     embedded is not embedded any more — `embed_done = 1` with no vector is
     what nothing would ever embed again — as `dev unindexable` writes."""
     c, con = _collection(tmp_path)
@@ -151,7 +154,7 @@ def test_a_withdrawn_document_not_embedded_holds_no_earlier_version(tmp_path, is
 
 def test_an_index_that_cannot_be_written_defers_and_records_nothing(
         tmp_path, isolated_config, monkeypatch):
-    from app import unindexable
+    from app.engines import unindexable
     c, con = _collection(tmp_path)
     _indexed_as_if_earlier(con, c)
 
@@ -166,7 +169,8 @@ def test_an_index_that_cannot_be_written_defers_and_records_nothing(
 def test_the_command_withdraws_at_once_and_refuses_a_document_that_parses(
         tmp_path, isolated_config, monkeypatch, capsys):
     import json as _json
-    from app import fts, louise
+    from app.store import fts
+    from app.surfaces import louise
     from app.hold import collection as col, records as rec
     c, con = _collection(tmp_path)
     book = _indexed_as_if_earlier(con, c)
@@ -200,7 +204,7 @@ def test_a_withdrawn_book_comes_back_by_itself_when_its_origin_drops_the_note(
     stage marks, and the ordinary stages index it again. The stages read the
     text through `read_chapters`, not `parse`: the refusal has to be there."""
     import os
-    from app import catalog, fts
+    from app.store import catalog, fts
     c, con = _collection(tmp_path)
     uid, book = "gutenberg:10001", 10001
     rdf = c.corpus_dir / "10001" / "pg10001.rdf"
@@ -252,7 +256,7 @@ def test_reindex_queues_the_listed_documents_for_the_text_stage_and_leaves_embed
     queues exactly the listed ones for the text-index stage, fts_done = 0,
     and touches nothing else — their vectors are the records'."""
     import json as _json
-    from app import louise
+    from app.surfaces import louise
     from app.hold import collection as col, records as rec
     c, con = _collection(tmp_path)
     _indexed_as_if_earlier(con, c)
@@ -279,5 +283,5 @@ def test_reindex_queues_the_listed_documents_for_the_text_stage_and_leaves_embed
 
 
 def sqlite3_connect(c):
-    from app import db
+    from app.store import db
     return db.connect(c)

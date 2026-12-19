@@ -271,7 +271,7 @@ def node_directory(key: dict[str, Any], *, make: bool = True) -> Path:
     """`<LOUISE_ROOT>/state/cpu-reference/<digest of the key>/`, the key
     written beside the files so a person can read what they answer.
     `make=False`: the path alone, nothing created (a gate's lookup)."""
-    from app import config
+    from app.store import config
     digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:32]
     d = config.louise_root() / "state" / "cpu-reference" / digest
     if make:

@@ -1,5 +1,5 @@
 # The node's quiet / day / night profiles, as they sit in platform.toml
-# (desired state, Tier 2; app/node_profile.py, docs/notes/node-profiles-design.md).
+# (desired state, Tier 2; app/store/node_profile.py, docs/notes/node-profiles-design.md).
 # The operator's schedule of 2026-10-26; decisions of 2026-10-27.
 
 [schedule]

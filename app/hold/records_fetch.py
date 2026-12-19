@@ -7,7 +7,7 @@ whole: the same engine calls, the same stop, the same output. `--slice`
 and `--snapshot` (2026-10-25) resolve to a profile and a cutoff before
 anything moves (`select`), and the slices a complete fetch took are
 recorded in the collection's file through its one writer
-(app/collection_file.py), so the node's cycle continues them.
+(app/engines/collection_file.py), so the node's cycle continues them.
 
 The node's worker fetches on its own; this is the by-hand door, and the
 Library's grow dialog shows its dry run as its command line
@@ -103,7 +103,7 @@ def select(collection, spec, *, slices=None, profile: str | None = None,
     only its current state (a full resync, a zip rebuilt in place) can be
     fetched only as it is now — `records build --snapshot ID` applies the
     cutoff to each record, and that is said."""
-    from app import collection_file
+    from app.engines import collection_file
     from app.acquire import spec as acquire_spec
     from app.hold import shard as shard_mod
     from app.hold.codex import CodexError
@@ -168,7 +168,7 @@ def record_for_profile(collection, spec, named: str | None) -> tuple[Any, list[s
     grow (2026-10-31). A profile no list of slices spells is fetched as
     asked and the file left as it is — said, never refused. Returns the
     selection to record (None: nothing) and what to say."""
-    from app import collection_file
+    from app.engines import collection_file
     from app.acquire import spec as acquire_spec
     if not named or not isinstance(spec, acquire_spec.AcquisitionSpec):
         return None, []
@@ -270,7 +270,7 @@ def fetch(collection, con, profile: str, *, dry_run: bool = False,
     rc = _report(result)
     complete = rc == 0 and not result.get("stopped") and not result.get("aborted")
     if complete and record is not None:
-        from app import collection_file
+        from app.engines import collection_file
         try:
             out = collection_file.record_fetched(collection.name, record)
         except collection_file.SetRefused as e:

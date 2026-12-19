@@ -6,7 +6,7 @@ data — a legitimate repair — emptied its control table and every collection
 on the node stopped with no log line; removing it did the same; and with the
 first-sorting collection refused at boot, the web wrote the operator's pause
 to one manifest while the worker read another. docs/07 §7.8 puts runtime
-overrides in `state/node.sqlite`: app/node_state.py is that file, and these
+overrides in `state/node.sqlite`: app/store/node_state.py is that file, and these
 tests pin the move out of the manifests, the one-home rule, and the move
 failing CLOSED when it cannot see every manifest.
 """
@@ -16,7 +16,11 @@ from contextlib import closing
 
 from fastapi.testclient import TestClient
 
-from app import collections as collections_mod, config, db, node_state, worker
+from app.engines import collections as collections_mod
+from app.store import config, db, node_state
+from app.node import worker
+from app.node import worker_publish
+from app.node import worker_shared
 
 
 def _collection(tmp_path, name):
@@ -307,14 +311,14 @@ def test_the_read_only_manifest_reader_is_not_cut_short_either(isolated_config, 
 def test_the_api_writes_the_row_the_worker_reads(isolated_config, monkeypatch):
     """The control split, closed: whatever collection sorts first — or is
     refused — the API and the worker's beat read and write one row."""
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     with TestClient(app) as client:
         client.headers["X-Admin-Token"] = "sekrit"
         assert client.post("/api/control", json={"state": "seed-only"}).status_code == 200
         assert client.get("/api/status").json()["worker_state"] == "seed-only"
     try:
-        worker._main_loop_live.set()
-        assert worker._control_state_for_beat(node_state.connect()) == "seed-only"
+        worker_shared._main_loop_live.set()
+        assert worker_publish._control_state_for_beat(node_state.connect()) == "seed-only"
     finally:
-        worker._main_loop_live.clear()
+        worker_shared._main_loop_live.clear()

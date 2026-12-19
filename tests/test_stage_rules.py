@@ -41,10 +41,15 @@ RUNNERS: list[dict] = TABLE["runner"]
 UNITS: list[dict] = TABLE["unit"]
 
 MAIN = "main loop"
+#: the worker's own module, as tools/stages.py names a module: under app/
+WORKER = stages.WORKER
 
 
 def _worker_threads() -> dict[str, stages.Start]:
-    return {s.name: s for s in stages.starts() if s.module == "worker" and s.kind == "thread"}
+    """Started by the worker — in its own module or in one of the parts it was
+    divided into (`stages.worker_modules`): a fetch's thread is started where
+    acquisition is, a scan's where the scans are."""
+    return {s.name: s for s in stages.starts() if s.module in stages.worker_modules() and s.kind == "thread"}
 
 
 # ---- the table is the code ----------------------------------------------------
@@ -52,8 +57,8 @@ def _worker_threads() -> dict[str, stages.Start]:
 def test_every_thread_the_worker_starts_is_a_runner_and_every_runner_is_started():
     started = set(_worker_threads())
     declared = {r["name"] for r in RUNNERS} - {MAIN}
-    assert started - declared == set(), "started in app/worker.py with no row in app/stages.toml"
-    assert declared - started == set(), "a row of app/stages.toml that app/worker.py starts no thread for"
+    assert started - declared == set(), "started in app/node/worker.py with no row in app/stages.toml"
+    assert declared - started == set(), "a row of app/stages.toml that app/node/worker.py starts no thread for"
     assert len(RUNNERS) == len({r["name"] for r in RUNNERS}), "a runner has one row"
 
 
@@ -158,11 +163,11 @@ NOT_NOTED = 3
 
 
 def _stage_names() -> set[str]:
-    """`STAGES = {"rdf": stage_rdf, ...}` of app/worker.py, read from the file."""
-    for node in stages.tree_of("worker").body:
+    """`STAGES = {"rdf": stage_rdf, ...}` of app/node/worker.py, read from the file."""
+    for node in stages.tree_of(WORKER).body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "STAGES":
             return {k.value for k in node.value.keys}
-    raise AssertionError("app/worker.py has no STAGES")
+    raise AssertionError("app/node/worker.py has no STAGES")
 
 
 def test_every_document_stage_is_a_unit_of_the_table():
@@ -181,7 +186,7 @@ def test_a_unit_runs_on_its_runner_and_a_noted_one_is_noted(unit):
         noter = stages.function(unit.get("noted_by", unit["through"]))
         told = [n for n in ast.walk(noter) if isinstance(n, ast.Attribute) and n.attr == "step"
                 and getattr(n.value, "id", "") == "stage_progress"]
-        assert told, f"{unit['stage']}: {noter.name} does not tell app/stage_progress.py of its steps"
+        assert told, f"{unit['stage']}: {noter.name} does not tell app/node/stage_progress.py of its steps"
         if "noted_by" in unit:
             # ...and what the runner calls goes through the one that notes it
             assert noter.name in stages.calls(stages.function(unit["through"]))
@@ -222,16 +227,16 @@ WAITS: dict[str, tuple[int, str]] = {
     "acquire.cellar:TreeUnits._prepare_bulk.run_listing:result": (1, "done"),
     "acquire.range_origin:RangeOrigin.many_with.many.routed.settle:result": (1, "threads"),
     "acquire.transport_https:_fetch_segmented:result": (1, "threads"),
-    "api_commands:run:communicate": (1, "killed"),
+    "surfaces.api_commands:run:communicate": (1, "killed"),
     "ask.preview:_render:wait": (2, "killed"),
-    "cancel:while_connected:result": (1, "done"),
+    "ask.cancel:while_connected:result": (1, "done"),
     # the scan's writer thread (main d3c2257, 2026-12-18): the batch's commit,
     # which the scan's own thread did itself until then, and its connection closed
-    "discovery:_Pipeline._settle:result": (1, "threads"),
-    "discovery:_Pipeline.finish:result": (1, "threads"),
-    "embed_select:_items:result": (1, "threads"),
-    "embeddings:_send_texts:result": (1, "threads"),
-    "file_copy:_cp:run": (1, "OPEN"),
+    "engines.discovery:_Pipeline._settle:result": (1, "threads"),
+    "engines.discovery:_Pipeline.finish:result": (1, "threads"),
+    "engines.embed_select:_items:result": (1, "threads"),
+    "engines.embeddings:_send_texts:result": (1, "threads"),
+    "format.file_copy:_cp:run": (1, "OPEN"),
     "hold.carry:_copy_tree:run": (1, "OPEN"),
     "hold.check:_weighed.settled:result": (1, "threads"),
     "hold.figure_embed:build.take:result": (1, "threads"),
@@ -242,19 +247,19 @@ WAITS: dict[str, tuple[int, str]] = {
     "hold.seed:_copy_parts:result": (1, "threads"),
     "hold.sources:_metered_clone:wait": (1, "killed"),
     "hold.truncate:derive_vectors:result": (1, "threads"),
-    "lance_child:_call:result": (1, "OPEN"),
-    "lance_child:create_index:result": (1, "OPEN"),
-    "language_plan:plan:result": (1, "ours"),
-    "louise:cmd_node_start:wait": (1, "killed"),
-    "model_load:_publish_forever:get": (1, "daemon"),
+    "store.lance_child:_call:result": (1, "OPEN"),
+    "store.lance_child:create_index:result": (1, "OPEN"),
+    "ask.language_plan:plan:result": (1, "ours"),
+    "surfaces.louise:cmd_node_start:wait": (1, "killed"),
+    "engines.model_load:_publish_forever:get": (1, "daemon"),
     "pack.build:_held_index.parts_from:result": (1, "threads"),
     "pack.build:writer_answer:result": (1, "OPEN"),
     "pack.build:_spool_in_threads:result": (1, "threads"),
     "pack.build:_pack_slices.commit_written:result": (1, "threads"),
-    "parallel:each_part:result": (1, "OPEN"),
-    "parallel:each_part_unordered:wait": (1, "OPEN"),
-    "parallel:each_part_unordered:result": (1, "done"),
-    "parallel:compute_pages:result": (1, "done"),
+    "engines.parallel:each_part:result": (1, "OPEN"),
+    "engines.parallel:each_part_unordered:wait": (1, "OPEN"),
+    "engines.parallel:each_part_unordered:result": (1, "done"),
+    "engines.parallel:compute_pages:result": (1, "done"),
     "plugins.cursor:_scrubber:get": (1, "daemon"),
     "plugins.cursor:scrub_join:join": (1, "tests"),
     "plugins.cursor:Progress.resume_at:result": (1, "threads"),
@@ -264,23 +269,23 @@ WAITS: dict[str, tuple[int, str]] = {
     "plugins.wikidata.pack:_build_parallel.answered:result": (1, "done"),
     "plugins.wikidata.pack:_build_parallel.answer_of:result": (1, "done"),
     "plugins.wikidata.pack:_build_parallel.raise_failed:result": (1, "done"),
-    "question_kind:_remember:result": (1, "done"),
+    "ask.question_kind:_remember:result": (1, "done"),
     "rage.h2_threads:LockedH2.get_next_available_stream_id:acquire": (1, "lock"),
     "refs.wikisource_readings:count_stream:result": (2, "OPEN"),
-    "retrieval:_search_one_collection:join": (1, "threads"),
-    "retrieval:_RerankQueues.result:result": (2, "threads"),
-    "retrieval:federated_search:as_completed": (1, "threads"),
-    "retrieval:federated_search:result": (1, "done"),
-    "scheduled_checks:run_one:wait": (2, "killed"),
+    "ask.retrieval:_search_one_collection:join": (1, "threads"),
+    "ask.retrieval:_RerankQueues.result:result": (2, "threads"),
+    "ask.retrieval:federated_search:as_completed": (1, "threads"),
+    "ask.retrieval:federated_search:result": (1, "done"),
+    "node.scheduled_checks:run_one:wait": (2, "killed"),
     "transfer.pool:run_pool:wait": (1, "threads"),
     "transfer.pool:run_pool:result": (1, "done"),
-    "vector_place:_copy:result": (1, "threads"),
-    "worker:_leave_at_stop_deadline:wait": (1, "stop"),
-    "worker:_embed_parallel.collect_write:result": (1, "threads"),
-    "worker:_embed_parallel:wait": (1, "threads"),
-    "worker:_embed_parallel:result": (1, "done"),
-    "worker_guard:_loop:wait": (1, "life"),
-    "working_state:run:wait": (1, "life"),
+    "store.vector_place:_copy:result": (1, "threads"),
+    "node.worker:_leave_at_stop_deadline:wait": (1, "stop"),
+    "node.worker_embed:_embed_parallel.collect_write:result": (1, "threads"),
+    "node.worker_embed:_embed_parallel:wait": (1, "threads"),
+    "node.worker_embed:_embed_parallel:result": (1, "done"),
+    "node.worker_guard:_loop:wait": (1, "life"),
+    "node.working_state:run:wait": (1, "life"),
 }
 
 #: the waits on another process with no bound. A number that only goes down.
@@ -381,7 +386,7 @@ def test_the_cores_of_the_machine_are_read_through_config_available_cpus():
         for n in ast.walk(stages.tree_of(module)):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "cpu_count":
                 asking[module] += 1
-    assert dict(asking) == {"config": 1}, \
+    assert dict(asking) == {"store.config": 1}, \
         "os.cpu_count() counts the host's cores, not the ones this process may use: config.available_cpus()"
 
 
@@ -408,7 +413,7 @@ KINDS = {*DOOR_CALLS, "joined", "child", "maker", "none", "open"}
 #: the kinds under which a runner may write a collection's folder
 WRITES_UNDER = {"holder", "joined", "unit", "working", "writing", "lock", "child", "maker"}
 #: what opens a collection for writing: a runner that reaches one of these says under what
-OPENS = {"db:connect", "hold.lock:take"}
+OPENS = {"store.db:connect", "hold.lock:take"}
 
 #: THE DEBT, WHICH ONLY GOES DOWN: the runners that write a collection's
 #: folder with nothing that keeps a verb clear of them
@@ -457,8 +462,8 @@ def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(
             assert re.search(rf"\b{re.escape(more)}\b", source) and ".join(" in source, \
                 f"{spec} does not wait for the thread it reads from {more}"
             started = _worker_threads()[runner["name"]]
-            assert more in (ast.get_source_segment(stages.source_of("worker"),
-                                                   stages.function(f"worker:{started.within.split('.')[0]}")) or ""), \
+            assert more in (ast.get_source_segment(stages.source_of(started.module),
+                                                   stages.function(f"{started.module}:{started.within.split('.')[0]}")) or ""), \
                 f"{runner['name']} is not kept in {more} where it is started ({started.within})"
             continue
         elif kind == "child":
@@ -475,6 +480,54 @@ def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(
                                 f"name the function that is)"
 
 
+def _imported(module: str) -> set[str]:
+    """The modules under app/ that `module` imports, at its top or inside a function."""
+    return {m for m, _function in stages._aliases(module).values()}
+
+
+def test_the_worker_s_parts_stand_under_its_loop():
+    """The worker's one module was divided by script, a row a part
+    (tools/layout_moves.toml, stage 6c), each row taking what its roots use
+    that was still in the worker — so a later part names an earlier one and
+    never the reverse. Held here: no part imports the loop's module (the
+    cycle a careless edit would make, which Python would meet only where the
+    import runs), what the runners share imports none of them, and the loop
+    imports every one — nothing of the worker is reached by a side door."""
+    loop, *parts = stages.worker_modules()
+    assert loop == stages.WORKER and len(parts) >= 10, parts
+    assert all(m.startswith("node.worker_") and m != "node.worker_guard" for m in parts)
+    assert {m: sorted(_imported(m) & {loop}) for m in parts if loop in _imported(m)} == {}
+    assert _imported("node.worker_shared") & set(parts) == set()
+    assert set(parts) <= _imported(loop)
+    # and the worker's threads are started in more than one of them: a rule read off the loop's file
+    # alone no longer sees every start (`_worker_threads` reads them all)
+    started = {s.module for s in stages.starts() if s.kind == "thread" and s.module in {loop, *parts}}
+    assert loop in started and len(started) > 1, started
+
+
+def test_a_bare_name_is_a_function_its_caller_can_see(tmp_path):
+    """The reading follows a called name to the module's function of that
+    name. One nested in ANOTHER function is not that: nothing outside its
+    encloser can call it by its name, and it is reached through the encloser,
+    which is walked with what is inside it. `_mode_models` says its lines
+    through a local `log`, and was read as calling the `log` inside
+    `_read_log`, which opens a collection — the first of the name in
+    app/node/worker_models.py once the worker's parts were made (2026-12-19)."""
+    pkg = tmp_path / "toy"
+    pkg.mkdir()
+    (pkg / "m.py").write_text(
+        "def opener():\n    def log(m):\n        opens(m)\n    return log\n\n\n"
+        "def opens(m):\n    pass\n\n\n"
+        "def runner():\n    log = print\n    log('x')\n\n\n"
+        "def maker():\n    say = opener()\n    say('y')\n\n\n"
+        "def own():\n    def helper():\n        opens(1)\n    def run():\n        helper()\n    run()\n",
+        encoding="utf-8")
+    assert "m:opens" not in stages.reach("m:runner", package_dir=pkg), "a local of another function's inner name"
+    assert "m:opens" in stages.reach("m:maker", package_dir=pkg), "through the function that makes it"
+    assert "m:opens" in stages.reach("m:own", package_dir=pkg), "its own nested functions, one calling the other"
+    assert "m:opens" in stages.reach("m:own.run", package_dir=pkg), "a nested runner sees its encloser's"
+
+
 @pytest.mark.parametrize("runner", [r for r in RUNNERS if not {k for k, _, _ in _clear(r)} & WRITES_UNDER],
                          ids=lambda r: r["name"])
 def test_a_runner_that_names_nothing_to_write_under_opens_no_collection(runner):
@@ -489,7 +542,7 @@ def test_a_runner_that_names_nothing_to_write_under_opens_no_collection(runner):
         assert connects and all(any(k.arg == "make" and isinstance(k.value, ast.Constant) and k.value.value is False
                                     for k in c.keywords) for c in connects), \
             f"{runner['name']} reads: every connection it opens is `db.connect(…, make=False)`"
-        opened -= {"db:connect"}
+        opened -= {"store.db:connect"}
     assert not opened, f"{runner['name']} says it writes nothing under a collection's folder and reaches " \
                        f"{sorted(opened)} (from {[reached[o] for o in sorted(opened)]})"
 
@@ -504,13 +557,13 @@ def test_the_reach_follows_a_call_through_a_module_s_name_and_through_self():
     """The reading the rules above stand on, held to three chains of the
     code as it is: through an imported module's name, through a function
     imported by name, through `self`."""
-    worker = stages.reach("worker:_stats_publisher", depth=4)
-    assert worker.get("share.seeder:sync") == "worker:_stats_publisher"
-    assert "share.seeder:_door" in worker and "at_work:may_write" in worker
+    worker = stages.reach("node.worker_publish:_stats_publisher", depth=4)
+    assert worker.get("share.seeder:sync") == "node.worker_publish:_stats_publisher"
+    assert "share.seeder:_door" in worker and "store.at_work:may_write" in worker
     assert "hold.model_pass:run_turn" in stages.reach("hold.model_pass:Pass.run", depth=2)
-    assert "scheduled_checks:run_one" in stages.reach("scheduled_checks:loop", depth=4), "handed to a call by name"
-    assert "hold.update:run_child" in stages.reach("worker:_update_keeper", depth=4), "named without being called"
-    assert not OPENS & set(stages.reach("worker:_watch_stop_request", depth=4))
+    assert "node.scheduled_checks:run_one" in stages.reach("node.scheduled_checks:loop", depth=4), "handed to a call by name"
+    assert "hold.update:run_child" in stages.reach("node.worker_maintain:_update_keeper", depth=4), "named without being called"
+    assert not OPENS & set(stages.reach("node.worker:_watch_stop_request", depth=4))
 
 
 def test_the_net_tells_a_husk_from_a_collection_made_again(tmp_path):

@@ -63,7 +63,7 @@ Each query's requests are the live ones: one call per query variant, its
 texts in candidate order, a text sent twice in one call sent once
 (`_rerank_held`). Each call is timed alone (wall clock, ms), one request at a
 time unless --concurrency; the model is warmed with one throwaway request
-and pinned for the run (app/model_pins.py), and a query during which its
+and pinned for the run (app/engines/model_pins.py), and a query during which its
 backend was (re)loaded is marked `warm: false` and left out of the time
 (chat_eval's rule, measuring.md §10). The node paused and nothing else on
 the card is the runner's job: the tool says so and does not check. A 5xx is
@@ -494,7 +494,7 @@ def _digest(obj: Any) -> str:
 def code_digest() -> str:
     """The code a candidate list comes from: the fusion and the plan."""
     h = hashlib.sha256()
-    for rel in ("app/retrieval.py", "app/language_plan.py"):
+    for rel in ("app/ask/retrieval.py", "app/ask/language_plan.py"):
         f = ROOT / rel
         h.update(rel.encode() + b"\0" + (f.read_bytes() if f.exists() else b"") + b"\0")
     return "sha256:" + h.hexdigest()
@@ -509,7 +509,7 @@ def as_sent(query: str, hits: list[dict[str, Any]], queries: dict[str, str] | No
     each record's JUDGED_CHUNKS matched chunks under its title line, and the
     query each is judged against — the plan's translation into the record's
     language, else the core query. Texts uncut (the window is the arm's)."""
-    from app import retrieval
+    from app.ask import retrieval
     variants = {k.lower(): v for k, v in (queries or {}).items() if v}
     out = []
     for h in hits[:depth]:
@@ -532,7 +532,8 @@ def intercepted(got: list[dict[str, Any]]) -> Iterator[set[str]]:
     collection with no reranker is lent the first held one's, so the search
     attaches the title lines the reranker would read; the names lent to are
     yielded."""
-    from app import collections as collections_mod, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     real_reranked, real_for = retrieval._reranked, collections_mod.reranker_for
     lock = threading.Lock()
     lent_to: set[str] = set()
@@ -578,7 +579,7 @@ def intercepted(got: list[dict[str, Any]]) -> Iterator[set[str]]:
 
 def live_search(collection: str, query: str, *, k: int, translate: bool, depth: int) -> dict[str, Any]:
     """The Ask tab's search of one collection (chat_eval.ask_direct's path)."""
-    from app import query_service
+    from app.ask import query_service
     return query_service.run_search([collection], query, k, "hybrid", translate, rerank_depth=depth)
 
 
@@ -604,8 +605,8 @@ def capture(js: JudgedSet, out: Path, *, translate: bool = True, speed: bool = F
             data_version: Callable[[list[str]], Any] | None = None,
             stop: Callable[[], bool] = _never, say: Callable[[str], None] = print) -> dict[str, Any]:
     """Each item's candidates, once, appended to `out` as it is searched."""
-    from app import retrieval
-    from app import language_plan, reading
+    from app.ask import retrieval
+    from app.ask import language_plan, reading
     depth = depth or retrieval.RERANK_TOP_N
     search = search or live_search
     items = first_per_kind(js.items, limit)
@@ -640,7 +641,7 @@ def capture(js: JudgedSet, out: Path, *, translate: bool = True, speed: bool = F
             t0 = time.perf_counter()
             # THE ASK TAB'S SPEED (operator, 2026-11-10: "Rerun in speed mode";
             # 2026-12-12: the translation model either way): the Quick text
-            # search and no period reading, as app/web.py sets them
+            # search and no period reading, as app/surfaces/web.py sets them
             with language_plan.quick(speed), reading.quality(not speed):
                 result = search(item.collection, item.query, k=k, translate=translate, depth=depth)
             seconds = round(time.perf_counter() - t0, 3)
@@ -724,7 +725,7 @@ def query_lang(row: dict[str, Any], cand: dict[str, Any], query: str) -> str:
 
 
 def _plugin_of(collection: str) -> str | None:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     try:
         c = collections_mod.by_name(collection)
     except Exception:                       # noqa: BLE001 — no node config: the name alone
@@ -750,7 +751,7 @@ def post_rerank(recipe: Any, query: str, documents: list[str], timeout: float) -
     call_reranker), its scores in document order. The deadline is now, so
     `_rerank_call` asks nothing again after a 5xx: a retry would hide in the
     time this request is measured for."""
-    from app import retrieval
+    from app.ask import retrieval
     body = {"query": query, "documents": documents, "top_n": len(documents), "model": recipe.model}
     data = retrieval._rerank_call(recipe, body, timeout, time.monotonic())
     rows = data["results"] if isinstance(data, dict) else data
@@ -761,7 +762,7 @@ def post_rerank(recipe: Any, query: str, documents: list[str], timeout: float) -
 
 
 def recipe_for(row: dict[str, Any], arm: Arm, *, url: str | None, window: int | None) -> Any:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     captured = row.get("reranker") or {}
     if url is None and captured.get("api") not in (None, "jina"):
         raise Refused(f"{row['collection']}: its reranker speaks {captured.get('api')!r}; give --url, "
@@ -778,7 +779,7 @@ def rerank_row(row: dict[str, Any], arm: Arm, recipe: Any, *,
                cut: Callable[[list[str], Any], list[str]] | None = None,
                timeout: float = 300.0) -> dict[str, Any]:
     """One query's requests, as the live path makes them, each timed."""
-    from app import retrieval
+    from app.ask import retrieval
     from app.rage import dispatch
     cut = cut or retrieval.fit_to_window
     owner: list[tuple[int, int]] = []
@@ -913,7 +914,7 @@ def ranked(row: dict[str, Any], arm_row: dict[str, Any] | None, settings: dict[s
     the fused order on each record's best fused chunk; an arm the order as
     shipped — `_rerank_order` on each record's best chunk, the language
     slots where captured so, then CATALOG_FIRST unless `raw`."""
-    from app import retrieval
+    from app.ask import retrieval
     cands = row["candidates"]
     if arm_row is None:
         return [(i, 0, None) for i in range(len(cands))]
@@ -1179,12 +1180,12 @@ def _questions(spec: str | None) -> dict[str, str] | None:
 
 
 def _node_pid(url: str, model: str) -> int | None:
-    from app import model_load
+    from app.engines import model_load
     return model_load.backend_pid(url, model, 0.0)
 
 
 def _node_pin(url: str, model: str) -> AbstractContextManager[Any]:
-    from app import model_pins
+    from app.engines import model_pins
     return model_pins.holding(url, model, f"rerank_bench pid {os.getpid()}")
 
 
@@ -1285,5 +1286,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    from app import process_exit
+    from app.format import process_exit
     process_exit.run(main)

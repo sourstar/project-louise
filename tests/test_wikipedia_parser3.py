@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.pack import cutoff
 from app.plugins.base import DiscoverState
 from app.plugins.pubmed.source import PubmedSource

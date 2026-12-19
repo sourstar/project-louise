@@ -12,7 +12,8 @@ import time
 
 import pytest
 
-from app import louise, parallel
+from app.surfaces import louise
+from app.engines import parallel
 from app.hold import seed, snapshot as sn
 from app.hold.codex import CodexError
 from tests.hold.test_carry import pair  # noqa: F401  (the fixture)

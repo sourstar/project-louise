@@ -109,7 +109,7 @@ def gaps_shard(isolated_config, tmp_path, monkeypatch):
     col.create_from_recipe(root, "gutenberg", r, platform_image=PLATFORM, embed=fake_embed,
                            embed_query=fake_query_embed, name="gaps", key=KEY, now=NOW)
     codex = col.read(root, "gaps")
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     plugin_cls = type(collections_mod.PLUGIN_REGISTRY[codex.plugin])
     real = plugin_cls.parse
 

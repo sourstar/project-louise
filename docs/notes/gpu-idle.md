@@ -18,14 +18,14 @@ min_freq was 400 and the governor at rest (400 MHz).
   frequency event takes `xe_force_wake_get(gt, XE_FW_GT)`. It holds it until the event is destroyed.
   `gt-c6-residency` takes none.
 - A GT held in forcewake never enters C6.
-- The GPU probe's busy sampler (`app/gpu_pmu.py` `XePmu`, since 2026-11-01) opened every engine's two events at
+- The GPU probe's busy sampler (`app/engines/gpu_pmu.py` `XePmu`, since 2026-11-01) opened every engine's two events at
   start and kept them open for ever.
 
 Smaller wakers, each brief:
 - an fdinfo read of an xe client takes runtime PM and engine forcewake (`xe_drm_client.c` `show_run_ticks`);
 - a `cur_freq` read takes GT forcewake (`xe_guc_pc.c` `xe_guc_pc_get_cur_freq`); `act_freq` takes none.
 
-**The fix** (`app/gpu_pmu.py`). The engine counters are open only while the card works:
+**The fix** (`app/engines/gpu_pmu.py`). The engine counters are open only while the card works:
 - When every engine has read idle (≤ `IDLE_SHARE`) for `IDLE_CLOSE_S` (30 s), they are closed, and the
   forcewake goes with them.
 - Each GT's `gt-c6-residency` event is then watched. A second the GT spent in C6 is a second no engine ran: its

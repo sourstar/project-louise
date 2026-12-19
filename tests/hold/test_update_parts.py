@@ -32,7 +32,7 @@ def test_a_night_spans_midnight():
 # ---------------------------------------------------------------- the embed step's selection
 
 def _manifest(tmp_path, rows):
-    from app import db
+    from app.store import db
     con = sqlite3.connect(tmp_path / "m.sqlite")
     con.executescript(db.SCHEMA)
     con.executemany("INSERT INTO documents(uid, source, native_id, path, in_scope, rdf_done, fts_done, "
@@ -126,7 +126,7 @@ def test_a_scan_tells_the_update_only_when_it_read_the_moved_run_whole(tmp_path)
 # ---------------------------------------------------------------- the night
 
 def test_the_night_is_the_profile_named_night(monkeypatch):
-    from app import config, cpu_limit
+    from app.store import config, cpu_limit
     monkeypatch.setattr(config, "UPDATE_PROFILES", ("night",))
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.Limit(12, "night"))
     assert update.window_open()[0]
@@ -136,7 +136,7 @@ def test_the_night_is_the_profile_named_night(monkeypatch):
 
 
 def test_a_node_with_no_profile_takes_its_update_hours(monkeypatch):
-    from app import config, cpu_limit
+    from app.store import config, cpu_limit
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.NO_PROFILE)
     monkeypatch.setattr(config, "UPDATE_HOURS", "00:00-06:00")
     assert update.window_open(datetime(2026, 12, 2, 3, 0).astimezone())[0]
@@ -144,7 +144,7 @@ def test_a_node_with_no_profile_takes_its_update_hours(monkeypatch):
 
 
 def test_each_step_runs_only_where_the_mode_runs_what_it_does(monkeypatch):
-    from app import cpu_limit
+    from app.store import cpu_limit
     monkeypatch.setattr(cpu_limit, "current", lambda: cpu_limit.NO_PROFILE)
     assert update.step_allowed("fetch", "acquire-only")
     assert not update.step_allowed("records", "acquire-only")
@@ -165,7 +165,8 @@ def test_a_run_whose_scan_resumes_a_container_waits_and_spends_no_try(tmp_path, 
     monkeypatch.setattr(update_state, "read", lambda *_: marker)
     ctx.take_lock = lambda *_: None
     ctx.stop = None
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(snapshot="20261123"))
     monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(discovery, "sync_collection", lambda *a, **k: {"seen": 1, "container_errors": 1})
@@ -181,7 +182,8 @@ def _run_step_ctx(tmp_path, monkeypatch, scan_stats: dict):
     told to the marker as discovery tells it (`note_scan`)."""
     from datetime import datetime, timezone
     import threading
-    from app import collections as collections_mod, db, discovery
+    from app.engines import collections as collections_mod, discovery
+    from app.store import db
     state = tmp_path / "wikidata" / "state"
     coll = SimpleNamespace(snapshot="20261123", manifest_path=state / "manifest.sqlite")
     if update_state.read(tmp_path, "wikidata") is None:     # the marker carries over between passes

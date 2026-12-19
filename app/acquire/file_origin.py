@@ -134,7 +134,7 @@ class FileOrigin:
 
 def terminate_ends_the_transfer() -> None:
     """`hold check` binds no stop event, and the scheduled check stops it
-    with SIGTERM (app/scheduled_checks.py). Left at its default, that kills
+    with SIGTERM (app/node/scheduled_checks.py). Left at its default, that kills
     Python and strands rsync — which leads its own session — moving bytes
     with no bandwidth lease (invariant 5). As KeyboardInterrupt it reaches
     the transport's `_supervise`, which ends rsync's group before letting it

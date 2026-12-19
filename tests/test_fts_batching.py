@@ -18,7 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, fts, worker
+from app.engines import collections as collections_mod, discovery
+from app.store import config, db, fts
+from app.node import worker
+from app.node import worker_embed
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -126,7 +129,7 @@ def test_re_running_a_batch_does_not_duplicate(tmp_path):
     still keyed per book_id, so the second pass replaces rather than adds."""
     c, con = _discovered(tmp_path)
     row = _pending(con)
-    term = _a_term_from(worker._load_chunks(row, c))
+    term = _a_term_from(worker_embed._load_chunks(row, c))
     worker._execute_step(con, c, "fts", row)
     first = fts.search(fts.group_for(row["lang"]), term, limit=100, collection=c)
     # Without this the whole test passes vacuously when the term matches
@@ -149,14 +152,14 @@ def test_a_peer_that_cannot_load_does_not_blame_the_selected_document(tmp_path,
     c, con = _discovered(tmp_path)
     selected = _pending(con)
 
-    real_load = worker._load_chunks
+    real_load = worker_embed._load_chunks
 
     def flaky(row, collection):
         if row["uid"] != selected["uid"]:
             raise RuntimeError("unreadable peer")
         return real_load(row, collection)
 
-    monkeypatch.setattr(worker, "_load_chunks", flaky)
+    monkeypatch.setattr(worker_embed, "_load_chunks", flaky)
     assert worker._execute_step(con, c, "fts", selected) is True
 
     got = con.execute("SELECT fts_done, retries, error FROM documents WHERE uid=?",
@@ -171,7 +174,7 @@ def test_a_peer_that_cannot_load_does_not_blame_the_selected_document(tmp_path,
 def test_index_book_still_works_for_single_document_callers(tmp_path):
     c, con = _discovered(tmp_path)
     row = _pending(con)
-    chunks = worker._load_chunks(row, c)
+    chunks = worker_embed._load_chunks(row, c)
     fts.index_book(row["lang"], int(row["native_id"]), chunks, c)
     term = _a_term_from(chunks)
     assert fts.search(fts.group_for(row["lang"]), term, limit=10,
@@ -187,7 +190,7 @@ def test_the_writer_is_kept_across_batches_and_its_merges_are_not_waited_for(tmp
     35 ms per document. A fresh writer is a 64 MB heap, and letting go of it
     means `wait_merging_threads()` — which happens INSIDE the manifest's
     write transaction, where every other writer of that manifest is queued
-    behind it. app/catalog.py already keeps its writer for exactly this
+    behind it. app/store/catalog.py already keeps its writer for exactly this
     reason; this is the same fix on the other index.
     """
     pass

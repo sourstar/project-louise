@@ -23,7 +23,7 @@ def test_several_peers_behind_one_address_may_all_connect():
 def test_the_platform_file_s_dht_switch_is_the_session_s(monkeypatch):
     """`[dht] enabled` was parsed and read by nothing (2026-10-07)."""
     from types import SimpleNamespace
-    from app import platform_config
+    from app.store import platform_config
     monkeypatch.delenv("TORRENT_DHT", raising=False)
     monkeypatch.setattr(platform_config, "load", lambda: SimpleNamespace(peers=SimpleNamespace(dht=False)))
     assert tt.session_settings()["enable_dht"] is False

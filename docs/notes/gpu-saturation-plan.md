@@ -24,9 +24,9 @@ What follows from it:
 
 **RAGE, the RAG Engine** ([rage.md](rage.md); operator, 2026-11-01: its name), is the model-work layer that every collection uses:
 - the encoder gates and request levels (`app/rage/dispatch.py`: the gates, the levels CORPUS < TRANSLATE < QUERY < RERANK < CHAT, the interactive claim);
-- the embedding client (`app/embeddings.py`);
+- the embedding client (`app/engines/embeddings.py`);
 - the worker's feeders (`_embed_producer`, `_embed_parallel`);
-- the query steps (`app/retrieval.py`, `app/llm.py`, `app/translate.py`).
+- the query steps (`app/ask/retrieval.py`, `app/engines/llm.py`, `app/engines/translate.py`).
 
 The rule has three parts:
 - **One mechanism for every collection.** No collection gets its own code path. A collection's numbers (batch, requests in flight) are chosen by RAGE from measurement (RULE 2), never hand-set per collection as the way to tune.
@@ -54,7 +54,7 @@ Today's per-collection `[encoder] batch` and `concurrency` keys become what RAGE
 
 **What does not exist:**
 - (a) **Nothing chooses batch or requests in flight.** They are static, hand-set values.
-- (b) **No in-app measure of the card's busy time or idle gaps.** Today's figures come from `/root/measure/gpu_busy.py` on the node; `app/gpu_probe.py` reads memory only. The gate's per-collection served time (`Gate._served`) is never published.
+- (b) **No in-app measure of the card's busy time or idle gaps.** Today's figures come from `/root/measure/gpu_busy.py` on the node; `app/engines/gpu_probe.py` reads memory only. The gate's per-collection served time (`Gate._served`) is never published.
 - (c) **No end-to-end test of query priority under load.** The tests patch the claim or run one process.
 
 **Two defects found by the survey:**
@@ -80,11 +80,11 @@ München produces the table for every collection on the node, and step 1 starts 
 
 ## Instruments first (needed by 1, 3 and 4), all in Louise
 
-- **I1 — the card's busy time series. BUILT (2026-11-01) in the `gpu-probe` service, not the VeGa wrapper.** The wrapper's code is hashed into every run's engine (`wrapper_manifest`; `app/vega/procfs.py` is staged into its package too), so changing it would have been a new run for every model and a re-gate each, in the middle of step 0. The probe already sees the host's processes and reads their DRM fdinfo for the System page; it now also samples each client's engine counters once a second and keeps an hour per card (`app/gpu_busy.py`, GET `/busy?since=`).
+- **I1 — the card's busy time series. BUILT (2026-11-01) in the `gpu-probe` service, not the VeGa wrapper.** The wrapper's code is hashed into every run's engine (`wrapper_manifest`; `app/vega/procfs.py` is staged into its package too), so changing it would have been a new run for every model and a re-gate each, in the middle of step 0. The probe already sees the host's processes and reads their DRM fdinfo for the System page; it now also samples each client's engine counters once a second and keeps an hour per card (`app/engines/gpu_busy.py`, GET `/busy?since=`).
   - The counters are the kernel's standard (Documentation/gpu/drm-usage-stats.rst): xe's `drm-cycles-<engine>` over `drm-total-cycles-<engine>`, each client against its own time base; amdgpu's `drm-engine-<engine>` ns against the wall clock; both divided by `drm-engine-capacity-<engine>`. The same counters that gputop, nvtop and qmassa read; none of them publishes a series a program can poll.
   - A card is as busy as its busiest engine class. Impossible readings (a counter that went back, a share above 1.02) are dropped and counted, never averaged in (the two lessons in STATUS.md).
   - Pros: no run changes; per process with the panel's labels; read-only. Cons: a LocalAI backend's command line names no model, so per model is per process, and which model a process serves is read from the gates (I2), not from the card.
-  - **AMENDED (2026-11-01, after the first deploy read 0 % of a 34–37 % card):** reading another process's fdinfo is a ptrace-read check, and the probe (CAP_PERFMON, the host's PID namespace) was refused every model server's. CAP_SYS_PTRACE was not taken: with the host's PIDs it reads and writes every process's memory, the node key included (invariant 8). The card's figure now comes from its DRIVER (`app/gpu_pmu.py`): xe's perf PMU (`engine-active-ticks` / `engine-total-ticks` per engine instance, what intel_gpu_top reads; the node's B70: `xe_0000_03_00.0`, ccs0 its only compute engine), allowed by the CAP_PERFMON the probe already holds; amdgpu's `gpu_busy_percent`. fdinfo stays for WHO, and gives a card's figure only when no process was unreadable. A card with neither reports `busy: null` with `blind: <why>`, never 0.
+  - **AMENDED (2026-11-01, after the first deploy read 0 % of a 34–37 % card):** reading another process's fdinfo is a ptrace-read check, and the probe (CAP_PERFMON, the host's PID namespace) was refused every model server's. CAP_SYS_PTRACE was not taken: with the host's PIDs it reads and writes every process's memory, the node key included (invariant 8). The card's figure now comes from its DRIVER (`app/engines/gpu_pmu.py`): xe's perf PMU (`engine-active-ticks` / `engine-total-ticks` per engine instance, what intel_gpu_top reads; the node's B70: `xe_0000_03_00.0`, ccs0 its only compute engine), allowed by the CAP_PERFMON the probe already holds; amdgpu's `gpu_busy_percent`. fdinfo stays for WHO, and gives a card's figure only when no process was unreadable. A card with neither reports `busy: null` with `blind: <why>`, never 0.
   - **SETTLED (München, 2026-11-01 18:2x): the PMU is the truth; fdinfo's client cycles are HALVED on this card and kernel** (B70, 6.18.52). The test: ccs0 kept full by 4 loops of one ~8 k-token text on bge-m3, everything else paused. perf ccs0 read 91.8 % and 92.1 %, the probe's /busy averaged 90.4 % over 131 samples, and fdinfo (`gpu_busy.py`) read 45 % and 46 %. Idle: 0 on both. So every fdinfo figure on this card is ×2, the afternoon's included: wikidata alone at batch 16 was ~75–90 % busy, not 37–45 %, and both collections together ~50–70 %. Step 1's target (≥ 80 %, operator 2026-11-01) is measured on the PMU, and with chunks/s beside it, because busy that does not raise throughput is not counted.
   - **The card's figure is its busiest COMPUTE engine** (`gpu_busy.COMPUTE_ENGINES`: ccs, rcs, gfx, compute). perf confirmed the copy engine reads as busy as ccs under load: 78.4 against 78.3, 92.7 against 91.9, and 0 at idle (München, 18:29–18:47). The Level Zero runtime keeps a copy context resident while compute runs, and the driver counts it as active.
 - **I2 — who used the card. BUILT.** Each gate's snapshot gives, per collection, its requests running and waiting and the seconds it really held the server (`held_s`, running requests included). The existing `_served` could not serve: it is the fair-share account, raised when a collection joins.
@@ -123,7 +123,7 @@ München produces the table for every collection on the node, and step 1 starts 
 
 ## Step 3 — several collections at once, the card shared without idle gaps
 
-1. **Fix the gate defect first.** One gate per (URL, model) with its own capacity. Above the gates, one CARD resource: the in-flight budget the card can keep busy, measured in step 1, shared by DRR across the collections with work (`app/sched.py`, the existing wheel). It is work-conserving: a collection with no work leaves its share to the others.
+1. **Fix the gate defect first.** One gate per (URL, model) with its own capacity. Above the gates, one CARD resource: the in-flight budget the card can keep busy, measured in step 1, shared by DRR across the collections with work (`app/engines/sched.py`, the existing wheel). It is work-conserving: a collection with no work leaves its share to the others.
 2. **Measure** with 2, 3, then every collection embedding:
    - card busy (I1) ≥ 80 %, and at least the best standalone figure;
    - idle gaps (I3) under ~1 s a minute;

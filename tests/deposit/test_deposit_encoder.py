@@ -12,8 +12,9 @@ import tomllib
 
 import pytest
 
-from app import collections as collections_mod, louise
-from app import node_create
+from app.engines import collections as collections_mod
+from app.surfaces import louise
+from app.node import node_create
 from app.hold import collection as col, deposit
 from app.hold.codex import CodexError
 from tests.deposit.test_deposit_identity import ENCODER_URL, TEXT_SPACE, make, node  # noqa: F401
@@ -131,7 +132,7 @@ def test_the_first_deposit_collection_finds_its_space_by_the_served_weights(node
     held Codex whose weights the deposit encoder's STATED RUN loads — nothing
     re-embedded, nothing asked. A model whose run loads other weights finds
     none, and the refusal stands."""
-    from app import encoder_resolve
+    from app.engines import encoder_resolve
     platform(node, VEGA)
     elsewhere = first_on(node, "alice", ENCODER_URL, None)     # another endpoint: not space_source's
     served = {"vega-granite": "sha256:" + "0e" * 32}

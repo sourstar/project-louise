@@ -92,7 +92,7 @@ becomes (`CID`, the article's first `NUM` in the chain) and `TRANSFERE`
 moves are followed.
 
 **Validity, as Normattiva's.** The start is `DATE_DEBUT`. The end stays
-**derived** by the node (`app/validity.py`: the next version's start, or
+**derived** by the node (`app/engines/validity.py`: the next version's start, or
 a closure), because the origin rewrites `DATE_FIN` when it closes a
 version and a record carries nothing computable (02 §2.3). The origin's
 `DATE_FIN` and `ETAT` are **kept** in `extra` (invariant 11) and checked
@@ -446,7 +446,7 @@ the operator's when the list exists, not before.
 ### 5.1 One validity model, three ways of stating the end
 
 The platform's model holds for all three: every version a record, the
-start in the record, the end derived node-side (`app/validity.py`), one
+start in the record, the end derived node-side (`app/engines/validity.py`), one
 version per Work at a date. Each origin **also states** an end — LEGI's
 `DATE_FIN`, NeuRIS's `ausserkrafttreten` and `temporalData`, the CDM's
 end of validity — which Normattiva's did not. The rule: the derived end
@@ -803,4 +803,4 @@ one locator, filed under the id the unit had before and the id it has now
 (a re-form gave it a Formex wrapper whose OJ day names it). Nothing in the
 Regulation settles it, so the operator's rule applies: the NEWER id is the
 record in use, the other is kept and degraded (`db.SCOPE_DEGRADED`, the
-manifest's `degraded` table; app/discovery.py, app/hold/identity.py).
+manifest's `degraded` table; app/engines/discovery.py, app/hold/identity.py).

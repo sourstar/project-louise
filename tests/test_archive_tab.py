@@ -4,12 +4,12 @@ have an "shelf" button moving the collection in shelved state. The collection
 is not visible anymore in library but in archive. There the collection has
 "unshelf" and "box" buttons in shelved state, and unbox only in boxed state.
 Both unshelf and unbox bring the collection back to the online state and the
-library tab. Any change of state must be confirmed."; app/archive.py)."""
+library tab. Any change of state must be confirmed."; app/hold/archive.py)."""
 import pytest
 
-from app import archive, collection_lock, shelf
-from app import collections as collections_mod
-from app import vector_place as vp
+from app.hold import archive, collection_lock, shelf
+from app.engines import collections as collections_mod
+from app.store import vector_place as vp
 from tests.test_collection_lock import client  # noqa: F401 — the fixture
 
 
@@ -122,7 +122,7 @@ def test_with_an_archive_root_the_bytes_owed_are_said(client, tmp_path, monkeypa
     """The move and a box's deletions are the worker's, in the background
     (operator, 2026-12-07, "C"): said in the confirmation, with their sizes,
     and on the card until the worker has done them."""
-    from app import config
+    from app.store import config
     arch = tmp_path / "tank1"
     arch.mkdir()
     monkeypatch.setattr(config, "ARCHIVE_ROOT", arch)
@@ -154,7 +154,7 @@ def test_a_collection_coming_back_is_on_the_archive_tab_not_the_library(client, 
     """Unshelved while its folder is on the archive root: KEPT — not
     searched, not run — until the worker's mover has brought it back; its
     card on the Archive tab says so, and the Library does not show it."""
-    from app import shelf_mover
+    from app.hold import shelf_mover
     assert _to(client, "shelved").status_code == 200
     back = {"on": True}
     monkeypatch.setattr(shelf_mover, "coming_back", lambda root, name: back["on"] and name == "gutenberg")
@@ -189,7 +189,7 @@ def test_an_offline_card_switches_its_seeding(client):  # noqa: F811
     """The operator, 2026-12-17: "Boxed collections can be seeded or not, it
     shall be selectable in the archive tab" (boxed EUR-Lex5 seeded 52,258
     torrents on the Network card while no card said so)."""
-    from app import collection_file
+    from app.engines import collection_file
     collection_file.set_values("gutenberg", {"share": "true"})
     assert _to(client, "shelved").status_code == 200
     assert _to(client, "boxed").status_code == 200

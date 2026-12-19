@@ -1,5 +1,5 @@
 """The legal chunker's bounded encode against the whole one, on a
-collection's REAL documents (2026-11-20; app/chunking_legal.py `_spans`):
+collection's REAL documents (2026-11-20; app/format/chunking_legal.py `_spans`):
 the worker's own `chunks` for each document, once read in spans (as
 deployed) and once in one encode (SPAN_CHARS past any text: as until
 2026-11-20), compared chunk by chunk — id, chapter, text.
@@ -28,8 +28,8 @@ if str(ROOT) not in sys.path:
 
 
 def _chunks(collection, row: dict, span_chars: int) -> tuple[list[tuple], float]:
-    from app import chunking_legal as cl
-    from app import parallel
+    from app.format import chunking_legal as cl
+    from app.engines import parallel
     keep = cl.SPAN_CHARS
     cl.SPAN_CHARS = span_chars
     try:
@@ -44,7 +44,7 @@ def _chunks(collection, row: dict, span_chars: int) -> tuple[list[tuple], float]
 
 
 def compare(collection, row: dict) -> dict:
-    from app import chunking_legal as cl
+    from app.format import chunking_legal as cl
     spans, t_spans = _chunks(collection, row, cl.SPAN_CHARS)
     whole, t_whole = _chunks(collection, row, 10 ** 15)
     out = {"uid": row["uid"], "size": row.get("size"), "chunks": len(spans),
@@ -79,8 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--every", type=int, default=1000)
     p.add_argument("--limit", type=int, default=None)
     a = p.parse_args(argv)
-    from app import collections as collections_mod
-    from app import db
+    from app.engines import collections as collections_mod
+    from app.store import db
     coll = collections_mod.by_name(a.collection)
     if coll is None:
         print(f"legal_chunk_identity: no collection {a.collection!r}", file=sys.stderr)

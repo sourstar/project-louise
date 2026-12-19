@@ -29,7 +29,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, model_load, run_check
+from app.engines import collections as collections_mod, model_load, run_check
 from app.hold import embedder as emb, runs as hold_runs
 from app.rage import keep
 from tests.hold.conftest import fake_embed
@@ -113,11 +113,11 @@ def test_three_hundred_contexts_of_their_own_and_an_exact_model_stays_exact():
 def test_one_answer_in_three_hundred_off_by_its_last_bits_fails_an_exact_run():
     model = OnDemand(bad=217, wrong=lambda v: _nudged(v, 0.9999995))
     _codex, run = _gate(model)
-    assert run.contexts == 300 and run.context_variation < 1.0
+    assert 0 < run.contexts < 300 and run.context_variation < 1.0, "it stopped at the round of its first miss"
     assert run.load_variation == run.context_variation, "the statement's number covers it"
     assert not run.ok
     why = run.why()
-    assert "on a context created for the request" in why and "300 fresh contexts" in why
+    assert "on a context created for the request" in why and f"{run.contexts} fresh contexts" in why
     assert "fresh loads" not in why, "the loads were exact: the reason names the contexts"
 
 
@@ -418,7 +418,7 @@ def test_the_pass_is_recorded_where_the_operator_can_read_it(tmp_path, monkeypat
 
     bad = gate(OnDemand(bad=9, wrong=lambda v: _nudged(v, 0.9999995)), fresh=True)
     got = hold_runs.contexts_measured(tmp_path, "c", "document", bad["run"])
-    assert got["contexts"] == 300 and got["closest"] < 1.0, "a failed pass is recorded too"
+    assert 0 < got["contexts"] < 300 and got["closest"] < 1.0, "a failed pass is recorded too, stopped at its first miss"
 
     (tmp_path / "d").mkdir()
     plain = hold_runs.validate(tmp_path, "d", codex, role="document", reference=ref, embed=lambda t: ref,
@@ -431,7 +431,8 @@ def test_the_pass_is_recorded_where_the_operator_can_read_it(tmp_path, monkeypat
 def test_the_gate_report_says_the_count(tmp_path, monkeypatch, capsys):
     import contextlib
     from types import SimpleNamespace
-    from app import encoder_use, louise
+    from app.engines import encoder_use
+    from app.surfaces import louise
     model = OnDemand()
     codex, run = _gate(model)
     now = {"run": run, "body": emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"]}
@@ -525,7 +526,8 @@ def test_the_report_reads_a_stub_pass_without_the_count(tmp_path, monkeypatch, c
     an AttributeError."""
     import contextlib
     from types import SimpleNamespace
-    from app import encoder_use, louise
+    from app.engines import encoder_use
+    from app.surfaces import louise
     codex, run = _gate(OnDemand())
     body = {k: v for k, v in emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"].items()
             if k not in emb.CONTEXTS_KEYS}

@@ -7,7 +7,8 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from app import collections as collections_mod, db, discovery
+from app.engines import collections as collections_mod, discovery
+from app.store import db
 from app.pack import build as pack_build, cutoff, manifest as manifest_mod
 from app.plugins.pubmed import medline
 

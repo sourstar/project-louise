@@ -1049,11 +1049,11 @@ records line, many spaces.
 | dated snapshots (`snapshot_files`) | origin URLs pinned per date | the pack's `snapshot`/`previous` chain (§6) |
 | verify-on-use (T4) | vectors spot-checked at query time | + the freshness check (§12) on content |
 | staging (5i) | streaming transports land on fast storage | shards land through staging (§10) |
-| vector search (`embeddings.search`) | **BUILT 2026-08-26:** `app/vector_index.py` — Lance IVF-PQ (or IVF-FLAT) built by the worker off the GPU loop, refreshed as rows arrive, probed by search with nprobes + refine | the bucket index of §5 with published centres/labels is the next step; today's index is Lance's own, local |
+| vector search (`embeddings.search`) | **BUILT 2026-08-26:** `app/store/vector_index.py` — Lance IVF-PQ (or IVF-FLAT) built by the worker off the GPU loop, refreshed as rows arrive, probed by search with nprobes + refine | the bucket index of §5 with published centres/labels is the next step; today's index is Lance's own, local |
 | record shards, slicing, manifest | **BUILT:** `app/pack/{records,slicing,manifest,build}.py`, `pack build`, `tools/pack_convert.py` | §2, §3, §7 as designed; JSONL + zstd frames + skippable-frame index |
 | the pack as a corpus | **BUILT:** the `packed` plugin — same uids, chunks and possession hashes as the origin | §10's light/full peers start here |
 | `pack verify` | **BUILT:** roots, records, chunks, license, signature (deterministic, local) | §15; attestations, `records-vs-origin`, `vectors-sample` not yet |
-| chunker layers | **BUILT:** `app/layers.py`, `[[layers]]` in the TOML | §17.1 |
+| chunker layers | **BUILT:** `app/format/layers.py`, `[[layers]]` in the TOML | §17.1 |
 | per-slice members | **BUILT:** `torrent publish --per-slice` | §10 |
 
 ## 19. Improvements this brings, beyond the briefs

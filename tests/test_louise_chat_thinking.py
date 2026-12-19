@@ -1,6 +1,6 @@
 """`louise-chat` thinks as its model's card recommends (operator, 2026-12-06: "Fix
 also the reasoning of the louise chat through openwebui, and set the reasoning
-level to the recommended one for 'chat' through openwebui"; app/plain_chat.py
+level to the recommended one for 'chat' through openwebui"; app/ask/plain_chat.py
 THINKING). Qwen4-35B-A3B's card: "`high`: for common tasks (default)", with its
 thinking-mode sampling. The client's `reasoning_effort` (Open WebUI's "Reasoning
 Effort") wins; the reasoning comes back as `reasoning_content`; LocalAI is told
@@ -14,7 +14,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, db, llm, model_load, node_mode, plain_chat
+from app.surfaces import api
+from app.store import config, db, node_mode
+from app.engines import llm, model_load
+from app.ask import plain_chat
 from app.rage import keep as rage_keep
 from tests.test_chat_stream_end import _openai, _sse
 from tests.test_mode_of_use import platform  # noqa: F401

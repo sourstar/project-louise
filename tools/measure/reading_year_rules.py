@@ -28,7 +28,7 @@ def rule_of(by: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import reading
+    from app.ask import reading
     from app.ask import works
     from tools.measure.reading_known_items import records_of
     import random
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
                                                "pairs with no translation mark on either side")
     ap.add_argument("--author", help="also list every record whose creators name this (e.g. 'porta')")
     a = ap.parse_args(argv)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     col = collections_mod.by_name(a.collection)
     fields = reading.year_fields(getattr(col, "plugin", None))
     rules: collections.Counter = collections.Counter()
@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     from_summary: collections.Counter = collections.Counter()
     claimed: frozenset = frozenset()      # translation-of claims: none on the node; marks are the corpus's own
     by_claim_only, unmarked, unmarked_examples = 0, 0, []
-    from app import historical as _hist
+    from app.ask import historical as _hist
     front_new, front_examples = 0, []
     _TR = re.compile(r"(?i)\btranslat(?:ed|ion|or)\b|\btradott[oa]\b|\btraduzione\b")
     for r in records_of(a.collection, random.Random(0)):
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                                                 if isinstance(c, dict)][:4]})
     unmarked_pairs = None
     if a.claims:
-        from app import historical
+        from app.ask import historical
         pairs = []
         with open(a.claims, encoding="utf-8") as fh:
             for line in fh:

@@ -8,8 +8,9 @@ import copy
 
 import pytest
 
-from app import embeddings, louise, run_check
-from app import node_create
+from app.engines import embeddings, run_check
+from app.surfaces import louise
+from app.node import node_create
 from app.bundles import keys as node_keys
 from app.hold import codex as cx
 from app.hold.codex import CodexError

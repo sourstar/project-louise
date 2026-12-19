@@ -61,14 +61,14 @@ RETRY_S = 1800.0
 HOLD_MAX_S = 7 * 24 * 3600.0
 #: how far ahead of the cutoff, by our clock, a hold begins
 MARGIN_S = 120.0
-#: the result's `restart` for a pass the cutoff ended (app/worker.py arms
+#: the result's `restart` for a pass the cutoff ended (app/node/worker.py arms
 #: the fetch again, which is held until the snapshot is made)
 CUTOFF_RESTART = "the period's cutoff"
 
 
 class CutoffHold(ListingDeferred):
     """A fetch held at a period's cutoff until its snapshot is made: a
-    deferral (app/worker.py, app/louise.py `_is_deferral`), never a failure."""
+    deferral (app/node/worker.py, app/surfaces/louise.py `_is_deferral`), never a failure."""
 
     def __init__(self, message: str, retry_in: float, period: str) -> None:
         super().__init__(message, retry_in)
@@ -156,7 +156,7 @@ def hold(collection, *, now: datetime | None = None) -> Hold | None:
     codex = getattr(collection, "codex", None)
     if collection is None or not subject(codex):
         return None
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     shard = col.shard_dir_of(collections_mod.louise_root() / "collections", collection.name)
     return hold_of(Path(shard), codex, now=now)

@@ -29,7 +29,7 @@ and is recorded in turn. What is never served:
     measured as it is contributed, never served.
 
 DERIVED DATA (invariant 6): re-creatable by asking the run again, kept under
-`LOUISE_CACHE_DIR` when the node names one (`app/derived.py`, kind
+`LOUISE_CACHE_DIR` when the node names one (`app/store/derived.py`, kind
 `gate-answers`), else beside the collections. Never exchanged: a peer's run
 is its own. A run's answers are a few MB (512 vectors and the probes).
 
@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app import derived
+from app.store import derived
 
 KIND = "gate-answers"
 _MAGIC = b"LGA1"

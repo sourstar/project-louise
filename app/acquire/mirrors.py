@@ -36,7 +36,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import db
+from ..store import db
 from .spec import AcquisitionSpec, Endpoint, TransferAborted, TransportError
 
 BENCH_KEY = "mirror_bench"

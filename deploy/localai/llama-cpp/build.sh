@@ -31,6 +31,17 @@
 # (Dockerfile.intel-stack). Either one makes ANOTHER engine: its tag says so (-aot-<arch>, -stack-<digest>), and
 # <out dir>/<tar>.stack.lock records the arch, the image and every deb's sha256. Unset, the build is unchanged.
 #
+# ROCM_STACK=<version> (hipblas only) builds on ROCm <version> from source
+# (LocalAI's builder-fromsource on rocm/dev-ubuntu-24.04:<version>, its ROCm 7.x
+# package list) instead of LocalAI's prebuilt builder, whose ROCm is 10.1 from
+# v5.0.1 on. WSL2's bridge to the Windows driver, librocdxg 1.2.2 (the newest,
+# deploy/localai-desktop/Dockerfile.localai), speaks ROCm 7.2.x only: ROCm
+# 10.1's runtime asks it for hsaKmtGetDefaultHostGpu and segfaults (Perugia,
+# 2026-12-17, the RX 9060 XT under Docker Desktop). Another runtime is another
+# engine: its tag says so (-rocm-<version>). Unset, the build is unchanged.
+# The standard way out is AMD shipping a librocdxg for ROCm 10.x; then this
+# switch is unset and the card takes the series' own build.
+#
 # Needs git, docker (BuildKit) and the network; nothing from Louise's image.
 # The engine it builds is a NEW engine (another tree than upstream's): each
 # model on it is a new run, gated once (docs/03 §3.3), measured for bitwise
@@ -73,6 +84,9 @@ case $VARIANT in
 esac
 if [ -n "${SYCL_DEVICE_ARCH:-}${INTEL_STACK:-}" ] && [ "$VARIANT" != sycl_f16 ]; then
   echo "SYCL_DEVICE_ARCH and INTEL_STACK are for the sycl_f16 variant" >&2; exit 2
+fi
+if [ -n "${ROCM_STACK:-}" ] && [ "$VARIANT" != hipblas ]; then
+  echo "ROCM_STACK is for the hipblas variant" >&2; exit 2
 fi
 
 WORK=$(mktemp -d)
@@ -135,11 +149,26 @@ stack_layer $(sha256sum "$HERE/Dockerfile.intel-stack" | cut -d' ' -f1)"
     --build-arg BUILDER_BASE="$STACK_BASE" -t "louise-base-grpc-intel:$STACK" "$WORK/stack"
   BUILDER=louise-base-grpc-intel:$STACK
 fi
+BUILDER_TARGET=builder-prebuilt
+ROCM_ARGS=
+if [ -n "${ROCM_STACK:-}" ]; then
+  # ROCM_BASE: an image of our own where AMD publishes none (a nightly: Dockerfile.rocm-nightly)
+  BASE_IMAGE=${ROCM_BASE:-rocm/dev-ubuntu-24.04:$ROCM_STACK}
+  BUILDER_TARGET=builder-fromsource
+  # the package list by release, as LocalAI's install-base-deps.sh names them: 7.x its own names,
+  # 10.x (TheRock packages, image tags like 10.2.0-full) amdrocm-blas-dev<major.minor>
+  case $ROCM_STACK in
+    7.*) ROCM_ARGS="hipblas-dev hipblaslt-dev rocblas-dev" ;;
+    *)   ROCM_ARGS="amdrocm-blas-dev$(echo "${ROCM_STACK%%-*}" | cut -d. -f1,2)" ;;
+  esac
+  NAME=$NAME-rocm-$ROCM_STACK
+fi
 TAG=louise-llama-cpp:$NAME
 
 DOCKER_BUILDKIT=1 docker build --progress=plain -f "$WORK/backend/Dockerfile.llama-cpp" \
   --build-arg BUILD_TYPE="$BUILD_TYPE" --build-arg BASE_IMAGE="$BASE_IMAGE" \
-  --build-arg BUILDER_TARGET=builder-prebuilt --build-arg BUILDER_BASE_IMAGE="$BUILDER" \
+  --build-arg BUILDER_TARGET="$BUILDER_TARGET" --build-arg BUILDER_BASE_IMAGE="$BUILDER" \
+  ${ROCM_ARGS:+--build-arg ROCM_PACKAGES="$ROCM_ARGS"} \
   --build-arg UBUNTU_VERSION=2404 ${AMDGPU_TARGETS:+--build-arg AMDGPU_TARGETS="$AMDGPU_TARGETS"} \
   ${CMAKE_ARGS:+--build-arg CMAKE_ARGS="$CMAKE_ARGS"} \
   -t "$TAG" "$WORK"

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import query_service, retrieval
+from app.ask import query_service, retrieval
 from app.ask import facets, filters
 from app.hold.codex import Facet
 from tests.ask.test_facets import manifest
@@ -154,7 +154,8 @@ def test_the_tagged_records_are_read_by_the_entity_index_alone(tmp_path):
     """The heaviest gene tags 265,237 pubmed documents. The count is read
     from `idx_doc_keys_entity` alone, and `documents` (40 M rows on pubmed)
     is never touched: the native id is the uid's."""
-    from app import collections as collections_mod, db
+    from app.engines import collections as collections_mod
+    from app.store import db
     c = collections_mod.Collection(
         name="pubmedish", plugin="pubmed", profile=None, embed_mode_default=None,
         corpus_dir=tmp_path / "corpus", manifest_path=tmp_path / "m" / "manifest.db",

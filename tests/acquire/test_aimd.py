@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from app import db
+from app.store import db
 from app.acquire import aimd, engine
 from app.acquire.spec import RateLimit, RemoteFile
 from app.transfer import pool

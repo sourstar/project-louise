@@ -2,7 +2,7 @@
 'Project Louise', customizable is the settings"): platform.toml [node]
 title, "Project Louise" when unset, on every page and a saved PDF, written
 by `louise node title set|reset` — one line, every other line of the file
-kept byte for byte (app/site_title.py)."""
+kept byte for byte (app/store/site_title.py)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, ask_pdf, louise, platform_config, site_title
+from app.surfaces import api, louise
+from app.ask import ask_pdf
+from app.store import platform_config, site_title
 
 FILE = """# the node
 [node]

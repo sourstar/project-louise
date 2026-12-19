@@ -33,21 +33,21 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
-from .. import layers as layers_mod
+from ..format import layers as layers_mod
 from . import collection as col
 from . import export as exp
 from . import snapshot as snap
 from .codex import CodexError
 
 
-#: `app.embeddings.SOURCE_COLUMN`, named here as this module names no vector
+#: `app.engines.embeddings.SOURCE_COLUMN`, named here as this module names no vector
 #: store (the note above): the record's `content_hash` beside each vector
 SOURCE_COLUMN = "source_hash"
 
 
 def _source_bytes(content_hash) -> bytes | None:
     """A record's `content_hash` (32 hex) as the column's 16 bytes, or None
-    — 16 zero bytes included (`app.embeddings.NO_SOURCE`: a legacy-format
+    — 16 zero bytes included (`app.engines.embeddings.NO_SOURCE`: a legacy-format
     table's NULL)."""
     if not isinstance(content_hash, str) or len(content_hash) != 32:
         return None

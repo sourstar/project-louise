@@ -21,7 +21,7 @@ from tests.test_legal_pilot import (
     built,  # noqa: F401 — the fixture: a held collection to search as
 )
 from tools import chunker_languages as cl
-from app import chunking_legal
+from app.format import chunking_legal
 from tools import chunker_mode as cm
 
 SHA = "sha256:" + "ef" * 32
@@ -234,8 +234,8 @@ def test_the_report_says_whether_the_hypothesis_holds():
 def test_the_command_pilots_then_runs_then_reports(sets, built, tmp_path, monkeypatch, capsys):
     import contextlib
 
-    from app import collections as collections_mod
-    from app import encoder_use
+    from app.engines import collections as collections_mod
+    from app.engines import encoder_use
     from tools import legal_pilot as lp
     out = tmp_path / "out"
     monkeypatch.setattr(lp, "_open", lambda name, root: (built.collection, built.con.__class__(":memory:")))

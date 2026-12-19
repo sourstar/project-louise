@@ -16,8 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod
-from app import fts, layers, plugin_io
+from app.engines import collections as collections_mod
+from app.store import fts
+from app.format import layers
+from app.engines import plugin_io
 from app.hold import deposit, sources
 from app.plugins.base import DocRef, RawDoc
 from app.plugins.deposit import html, source

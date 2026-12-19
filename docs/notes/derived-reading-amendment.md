@@ -85,7 +85,7 @@ Fixed:
   `cutoff_rule` `"record-date"`.
 - `record_line` is 1, and `modality` is `"text"`.
 - `license` is the stricter CLASS of the source's and the weights' licences,
-  which needs a precedence function in `app/licensing.py`. She has two terms
+  which needs a precedence function in `app/engines/licensing.py`. She has two terms
   texts while 09 §9.13 carries one `LICENSE-TERMS` and the ack records one
   sha256. DECIDED (operator, 2026-11-29, "Option A"): BOTH terms texts
   travel in the SHARD, the source's and the weights', and one
@@ -234,7 +234,7 @@ step-sister's terms:
   in `to_dict` and in `_TOP_V13`; `_validate_step` (plugin, spec, unit,
   greedy decoding, method keys); `written_version` returns 13; `"figure"`
   added to `origin.unit`.
-- `app/collections.py`: a `step` platform plugin; `app/louise.py`
+- `app/engines/collections.py`: a `step` platform plugin; `app/surfaces/louise.py`
   `cmd_create` gains `step`; `app/hold/template.py`'s `deposit` /
   `annotations` short-circuits gain `step`.
 - `app/hold/refit.py` `_others`: re-keys `step_of`.
@@ -242,10 +242,10 @@ step-sister's terms:
   read run.
 - `app/hold/snapshot.py`: `unread` in the delta, and the pinned source
   snapshot.
-- `app/hold/check.py` and `app/copy_state.py`: the three automatic checks
+- `app/hold/check.py` and `app/hold/copy_state.py`: the three automatic checks
   and the "not compared with the picture" wording.
 - Ask: the hit shows the source record by key, with her text labelled.
-- `app/licensing.py`: the stricter of two licences.
+- `app/engines/licensing.py`: the stricter of two licences.
 - `app/hold/workflow.py` and new-collection.md: case K "a step-sister" (steps
   1, 2, 5, 7, 8, plus the read gate).
 - The tests asserting "unsupported Codex version 13" move to 14. The deploy
@@ -332,7 +332,7 @@ note for the whole book summaries stays as a note, no implementation is
 planned"). Nothing below is built, and nothing in step-read-stage.md waits
 for it.*
 
-The operator, verbatim: "The books' summaries can be a step-sister". `app/summarize.py`'s book
+The operator, verbatim: "The books' summaries can be a step-sister". `app/ask/summarize.py`'s book
 summaries were cached in gutenberg's own manifest (`summaries`), which #1071 no longer allows ("never
 written into the collection it was made from"). They become a STEP-SISTER of gutenberg, as
 met-described is of met. The facts' summaries are gutenberg-data's (`community`, an annotation); a

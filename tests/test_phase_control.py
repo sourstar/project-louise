@@ -11,7 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, parallel, sched, worker
+from app.engines import collections as collections_mod, discovery, parallel, sched
+from app.store import config, db
+from app.node import worker
+from app.node import worker_embed
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 
@@ -55,7 +58,7 @@ def test_the_archive_yields_when_the_encoder_would_run_dry(tmp_path, isolated_co
     con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=0")
     _rows(con, 50, rdf_done=1)                      # fts has plenty to do
     con.commit()
-    assert worker._archive_yields(con, c) is True   # embed queue is empty
+    assert worker_embed._archive_yields(con, c) is True   # embed queue is empty
 
 
 def test_the_archive_keeps_the_thread_when_the_encoder_is_fed(tmp_path, isolated_config):
@@ -65,7 +68,7 @@ def test_the_archive_keeps_the_thread_when_the_encoder_is_fed(tmp_path, isolated
     _rows(con, 10, rdf_done=1)                                  # fts work
     _rows(con, config.PHASE_EMBED_LOW + 5, rdf_done=1, fts_done=1)   # embed queue
     con.commit()
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_archive_is_not_yielded_to_an_empty_fts_queue(tmp_path, isolated_config):
@@ -74,14 +77,14 @@ def test_the_archive_is_not_yielded_to_an_empty_fts_queue(tmp_path, isolated_con
     c, con = _discovered(tmp_path)
     con.execute("UPDATE documents SET in_scope=1, rdf_done=1, fts_done=1")
     con.commit()
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_rule_can_be_turned_off(tmp_path, isolated_config, monkeypatch):
     c, con = _discovered(tmp_path)
     _rows(con, 50, rdf_done=1)
     monkeypatch.setattr(config, "PHASE_EMBED_LOW", 0)
-    assert worker._archive_yields(con, c) is False
+    assert worker_embed._archive_yields(con, c) is False
 
 
 def test_the_watermark_queries_are_bounded_and_indexed(tmp_path, isolated_config):
@@ -92,7 +95,7 @@ def test_the_watermark_queries_are_bounded_and_indexed(tmp_path, isolated_config
     c, con = _discovered(tmp_path)
     _rows(con, 200, rdf_done=1)
     con.commit()
-    for sql in (worker._FTS_BACKLOG, worker._EMBED_BACKLOG):
+    for sql in (worker_embed._FTS_BACKLOG, worker_embed._EMBED_BACKLOG):
         plan = " | ".join(r[3] for r in con.execute(
             "EXPLAIN QUERY PLAN " + sql, (config.MAX_RETRIES, 10)))
         assert "SCAN documents" not in plan, plan
@@ -189,7 +192,7 @@ def test_a_collection_that_finished_its_batch_holds_nothing():
 
 def _node_store():
     """The worker makes the node store at boot; a claim never does."""
-    from app import node_state
+    from app.store import node_state
     from app.rage import dispatch
     node_state.connect().close()
     dispatch.reset()
@@ -250,7 +253,7 @@ def test_a_search_claims_before_the_encoder_is_used(tmp_path, isolated_config):
     nobody makes is not a reservation."""
     import inspect
 
-    from app import retrieval
+    from app.ask import retrieval
     lines = [ln.split("#")[0] for ln in
              inspect.getsource(retrieval._search_one_collection).splitlines()]
     claim = next(i for i, ln in enumerate(lines)

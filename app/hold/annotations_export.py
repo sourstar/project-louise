@@ -42,7 +42,7 @@ def claims_of_part(path: str) -> bytes:
 def export(root, ref: str, out: Path, *, log: Callable[[str], None] = print) -> dict[str, Any]:
     """The claims of `ref`'s latest snapshot into `out`, written whole (a
     temporary name, then a rename)."""
-    from app import parallel
+    from app.engines import parallel
 
     from . import collection as col
     from .codex import CodexError, is_annotations, targets_of

@@ -1,4 +1,4 @@
-"""LIVE COUNTS (app/live_counts.py; operator, 2026-12-07: "Can't the parsing
+"""LIVE COUNTS (app/store/live_counts.py; operator, 2026-12-07: "Can't the parsing
 update a counter?", "B, do it now"): the triggers keep total, in scope,
 parsed, indexed and embedded exact at every write, whatever writes them;
 a scan in one snapshot with the deltas sets the base."""
@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import time
 
-from app import collections as collections_mod, db, live_counts, status
+from app.engines import collections as collections_mod
+from app.store import db, live_counts
+from app.hold import status
 
 
 def _collection(tmp_path):
@@ -72,8 +74,8 @@ def test_a_write_during_the_scan_is_counted_once(tmp_path):
 
 
 def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     c = _collection(tmp_path)
     con = db.connect(c)
     _add(con, 3)
@@ -96,8 +98,8 @@ def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
 def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monkeypatch):
     """One row on every card of every Library render: `read_only_connect`,
     never `connect` (its schema script and migrations on each call)."""
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     c = _collection(tmp_path)
     con = db.connect(c)
     _add(con, 2)
@@ -124,7 +126,7 @@ def test_live_counts_are_dated_now_for_the_rates(monkeypatch):
     window's progress was divided by a 1 s span: "+13.717.055/h, ETA ~7 min"
     on a card embedding ~16k/h."""
     import types
-    from app import status
+    from app.hold import status
     assert status.live_stages({"total", "in_scope", "rdf_done", "fts_done", "embed_done"}) == \
         {"rdf", "fts", "embed"}
     now = 1_796_724_400

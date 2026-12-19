@@ -1,4 +1,4 @@
-"""ONE LOOK OF A COLLECTION AT A TIME, BESIDE ITS CALLER (app/run_check.py
+"""ONE LOOK OF A COLLECTION AT A TIME, BESIDE ITS CALLER (app/engines/run_check.py
 `_Look`; the node, 2026-11-27).
 
 gutenberg after its refit: one SYMMETRIC encoder (vega-qwen3-embedding-4b
@@ -34,7 +34,11 @@ import time
 
 import pytest
 
-from app import collections as collections_mod, db, encoder_use, run_check, worker
+from app.engines import collections as collections_mod, encoder_use, run_check
+from app.store import db
+from app.node import worker
+from app.node import worker_scan
+from app.node import worker_shared
 from app.hold import collection as col, runs as hold_runs
 from app.verify import backend_gate
 from tests.hold.conftest import KEY, NOW, PLATFORM
@@ -46,7 +50,7 @@ MODEL = "vega-qwen3-embedding-4b"
 TWIN = f"{MODEL}--gate"
 RUN = "sha256:" + "7a" * 32
 #: gutenberg's document gate on the node (approved-encoders.md, the fade pass),
-#: taken for each side; the settle thread beats every 60 s (worker.SETTLE_BEAT_S)
+#: taken for each side; the settle thread beats every 60 s (worker_publish.SETTLE_BEAT_S)
 GATE_S, BEAT_S = 1984, 60
 
 
@@ -490,7 +494,7 @@ def test_join_gates_skips_a_look_not_started_and_one_join_never_skips_the_others
         raise RuntimeError("cannot join thread before it is started")
     monkeypatch.setattr(run_check, "join_gates", raises)
     scan = Scan()
-    monkeypatch.setitem(worker._scan_threads, "a-scan", scan)
+    monkeypatch.setitem(worker_scan._scan_threads, "a-scan", scan)
     worker._join_pipeline_threads(timeout=1.0)
     assert scan.joined, "the scans are joined after a join that raised"
 
@@ -527,16 +531,16 @@ def test_sigterm_for_real_the_shutdown_ends_a_look_within_its_deadline(sym):
     n, collection = sym
     n.beats = 0
     n.block[("gutenberg", "document")] = threading.Event()
-    _in_thread(_settle(collection, stop=worker._stop.is_set), timeout=10)
+    _in_thread(_settle(collection, stop=worker_shared._stop.is_set), timeout=10)
     assert n.measuring.wait(5) and run_check.gate_running(collection)
     lock = run_check.twin_lock_path(SERVER, TWIN)
-    worker._stop.set()                                          # SIGTERM
+    worker_shared._stop.set()                                          # SIGTERM
     try:
         t0 = time.monotonic()
         worker._join_pipeline_threads(timeout=5.0)
         took = time.monotonic() - t0
     finally:
-        worker._stop.clear()
+        worker_shared._stop.clear()
     assert not run_check.gate_running(collection) and took < 5.0, f"{took:.1f} s"
     assert _claim_free(lock) and n.let_go == [TWIN] and n.kept == {}
 
@@ -617,7 +621,7 @@ def test_the_node_pause_stops_a_look_as_a_collections_pause_does(sym):
     _in_thread(_settle(collection), timeout=10)
     assert n.measuring.wait(5)
     lock = run_check.twin_lock_path(SERVER, TWIN)
-    worker._paused.set()                                        # node pause
+    worker_shared._paused.set()                                        # node pause
     try:
         assert _wait_for(lambda: not run_check.gate_running(collection)), "still measuring, the node paused"
         assert _claim_free(lock) and n.kept == {} and n.let_go == [TWIN]
@@ -625,7 +629,7 @@ def test_the_node_pause_stops_a_look_as_a_collections_pause_does(sym):
         probes = len(n.probes)
         assert _settle(collection)() is False and len(n.probes) == probes, "no look while paused"
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()
     n.block.clear()
     con = db.connect(collection)
     backend_gate.embed_allowed(con, collection)
@@ -706,18 +710,19 @@ def test_the_real_validate_hands_the_looks_refusal_to_keep(node, endpoint, monke
 
 
 def test_query_mode_s_run_mode_holds_no_look():
-    """Download only is query mode's run mode (app/node_mode.py QUERY_RUN):
+    """Download only is query mode's run mode (app/store/node_mode.py QUERY_RUN):
     a run a question hears is still gated there, so it holds no look. Only a
     paused node does."""
-    from app import worker
-    worker._paused.clear()
-    worker._acquire_only.set()
+    from app.node import worker
+    from app.node import worker_shared
+    worker_shared._paused.clear()
+    worker_shared._acquire_only.set()
     try:
         assert not worker._looks_held()
     finally:
-        worker._acquire_only.clear()
-    worker._paused.set()
+        worker_shared._acquire_only.clear()
+    worker_shared._paused.set()
     try:
         assert worker._looks_held()
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()

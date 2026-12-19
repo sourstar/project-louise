@@ -17,7 +17,7 @@ translator must YIELD: this guard runs on the host beside the measurement and
     An unpinned model of Louise's is shut down only when LocalAI has seen no request but
     the worker's embeddings for IDLE_UNLOAD_S (no idle eviction on this node; it reloads on
     its next use). Pinned is read LIVE from LocalAI: a model Louise is processing with is
-    pinned for that time (app/model_pins.py) and is never shut down here.
+    pinned for that time (app/engines/model_pins.py) and is never shut down here.
 The measurement client (classical_translation.py) sends nothing while OUT/HOLD exists.
 
 Usage (host): python3 classical_guard.py OUT MODEL_SIZE_MIB MODEL [MODEL...]
@@ -70,7 +70,7 @@ def system() -> dict[str, int]:
 
 def pinned(model: str) -> bool:
     """LIVE, never a list (2026-10-23): Louise pins a model while it processes
-    with it and restores it after (app/model_pins.py), so whether a model may
+    with it and restores it after (app/engines/model_pins.py), so whether a model may
     be shut down is what LocalAI says now. Unreadable counts as pinned: a
     guard never shuts down what it cannot see is free."""
     try:

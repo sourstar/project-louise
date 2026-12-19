@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import node_state
+from app.store import node_state
 from app.hold import change, rename as rn, step
 from app.hold.codex import CodexError
 from tests.hold.test_rename import _published, node  # noqa: F401

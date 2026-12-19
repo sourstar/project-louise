@@ -1,11 +1,11 @@
 """One parse: a stage reads the document's fresh record instead of parsing
-its origin (operator, 2026-10-31; app/record_source.py,
+its origin (operator, 2026-10-31; app/hold/record_source.py,
 docs/notes/one-parse.md)."""
 from types import SimpleNamespace
 
 import pytest
 
-from app import record_source as rs
+from app.hold import record_source as rs
 from app.pack import records as pack_records
 
 SECTIONS = {"g:1": [["Chapter 1", "Call me Ishmael."]], "g:2": [["", "It was the best of times."]],

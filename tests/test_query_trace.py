@@ -1,4 +1,4 @@
-"""An admin's questions traced for timing and quality (app/query_trace.py;
+"""An admin's questions traced for timing and quality (app/ask/query_trace.py;
 operator, 2026-11-26): one JSON line per search or answer job of an admin,
 with its marks, the node sampled while it ran (CPU, load, RAM, the cards,
 the models loaded and parked at its start and end), the node's model events
@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from app import query_trace, relay, web
+from app.ask import query_trace, relay
+from app.surfaces import web
 
 
 def _wait(pred, timeout=10.0):
@@ -145,7 +146,7 @@ def test_model_events_are_the_nodes_models_lines_in_the_window(isolated_config):
     """Read from the node's own log, where they are written (state/node.sqlite,
     operator 2026-11-28, choice A)."""
     from contextlib import closing
-    from app import db
+    from app.store import db
     with closing(db.control()) as con:
         now = int(time.time())
         con.execute("INSERT INTO events(ts,level,stage,message) VALUES(?,?,?,?)", (now - 100, "info", "models", "old"))
@@ -161,7 +162,7 @@ def test_a_trace_holds_the_lines_of_both_writers_and_says_what_stopped_a_model(i
     the first collection's manifest and the trace read that manifest, while
     model_load wrote the node's file: a trace since 2026-11-28 held no cold
     start and no parked model's return."""
-    from app import model_load, model_pins
+    from app.engines import model_load, model_pins
     now = time.time()
     model_load.publish(model_load.ColdStart(time=now, server="http://ai", model="qwen", caller="chat",
                                             seconds=41.0, bound_s=600.0, outcome="loaded"))
@@ -179,7 +180,7 @@ def test_a_trace_reads_the_log_its_own_thread_saw_and_nothing_before_the_file_ex
     be undone by then): the path is the one resolved on the question's
     thread. No file yet: no lines, and none is made by reading."""
     from contextlib import closing
-    from app import db, node_state
+    from app.store import db, node_state
     absent = tmp_path / "elsewhere" / "node.sqlite"
     assert query_trace._model_events(0, time.time() + 1, absent) == []
     assert query_trace._last_event_of("qwen", time.time(), absent) is None
@@ -192,7 +193,8 @@ def test_a_trace_reads_the_log_its_own_thread_saw_and_nothing_before_the_file_ex
 
 
 def test_an_admins_answer_job_writes_its_words_and_the_search_it_reused(traced, monkeypatch):
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
 
     class End:
         whole = True
@@ -219,7 +221,7 @@ def test_an_admins_answer_job_writes_its_words_and_the_search_it_reused(traced, 
 # ---- architecture's read, 2026-11-26 ----------------------------------------
 
 def _stream_of(*words, fail=None):
-    from app import llm
+    from app.engines import llm
 
     class End:
         whole = True
@@ -233,7 +235,8 @@ def _stream_of(*words, fail=None):
 
 
 def _answer_setup(monkeypatch, stream):
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
     monkeypatch.setattr(llm, "chat_stream", stream)
     monkeypatch.setattr(api.retrieval, "build_answer_messages",
                         lambda q, r, answer_lang=None, **kw: [{"role": "system", "content": "s"},
@@ -270,7 +273,7 @@ def test_a_failed_answer_ends_its_trace_with_the_error_after_its_words(traced, m
 
 
 def test_a_cancelled_answer_is_written_with_its_reason(traced, monkeypatch):
-    from app import cancel
+    from app.ask import cancel
     chat = _answer_setup(monkeypatch, _stream_of("The ", "whale ", "rose."))
     job = relay.Job(id="a6", kind="answer", owner="admin:admin")
     job.token.cancel()
@@ -282,7 +285,7 @@ def test_a_cancelled_answer_is_written_with_its_reason(traced, monkeypatch):
 
 
 def test_a_cut_answer_says_so(traced, monkeypatch):
-    from app import llm
+    from app.engines import llm
 
     class Cut:
         whole = False
@@ -347,7 +350,8 @@ def test_a_note_and_a_result_that_cannot_be_written_never_raise():
 
 def test_v1_chat_completions_traces_an_admin_and_nobody_else(traced, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api, auth
+    from app.surfaces import api
+    from app.ask import auth
     chat = _answer_setup(monkeypatch, _stream_of("The whale ", "rose [1]."))
     body = {"messages": [{"role": "user", "content": "whales"}], "search_id": chat.search_id, "stream": True}
     c = TestClient(api.app)
@@ -380,7 +384,7 @@ def test_mcp_tool_calls_are_traced_for_an_admin(traced, monkeypatch):
 
 def test_the_ask_routes_trace_an_admin(traced, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.ask import results
     monkeypatch.setattr(results, "search", lambda q, **kw: {"spaces": [{"hits": [{"title": "T"}]}]})
     monkeypatch.setattr(query_trace, "viewer_of", lambda request: ("admin:admin", True))
@@ -418,7 +422,7 @@ def test_the_directory_is_the_one_in_force_when_the_question_started(tmp_path, m
 
 def test_the_models_are_read_from_the_cache_alone(monkeypatch):
     """S3: never a fetch, never the lock a question's fresh read takes."""
-    from app import model_load
+    from app.engines import model_load
 
     def no(*a, **kw):
         raise AssertionError("fetched")
@@ -435,7 +439,10 @@ def test_the_web_writes_the_questions_model_lines_to_the_event_log(monkeypatch):
     """S6: question_card's lines (unloaded before / after the search, loading
     ahead) reach the node's event log from the web too."""
     from fastapi.testclient import TestClient
-    from app import api, deadman, idle_trim, model_pins, question_card, warmup
+    from app.surfaces import api
+    from app.format import deadman
+    from app.engines import idle_trim, model_pins
+    from app.ask import question_card, warmup
     monkeypatch.setattr(warmup, "start", lambda: None)
     monkeypatch.setattr(idle_trim, "start", lambda: None)
     monkeypatch.setattr(deadman, "arm", lambda **kw: None)
@@ -446,7 +453,7 @@ def test_the_web_writes_the_questions_model_lines_to_the_event_log(monkeypatch):
 
 def test_ask_query_traces_an_admin(traced, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(web, "_ask_result", lambda body: {"hits": [], "timings": {"total": 3.0}})
     monkeypatch.setattr(query_trace, "viewer_of", lambda request: ("user:bob", False))
     c = TestClient(api.app)
@@ -463,7 +470,7 @@ def test_ask_query_traces_an_admin(traced, monkeypatch):
 def test_mcp_over_http_and_ask_serve_are_traced(traced, monkeypatch):
     import io
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     from app.ask import mcp
     monkeypatch.setattr(mcp, "_call_tool", lambda name, args: {"hits": [{"title": "T"}]})
     msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -480,7 +487,7 @@ def test_mcp_over_http_and_ask_serve_are_traced(traced, monkeypatch):
 
 def test_a_streamed_chat_whose_caller_leaves_before_the_first_chunk_is_ended(traced, monkeypatch):
     """S2: `sse` never runs, so the response's background task ends it."""
-    from app import api
+    from app.surfaces import api
     chat = _answer_setup(monkeypatch, _stream_of("The whale."))
     t = query_trace.Trace("chat", "c9", "admin:admin", "whales", sample_s=10.0)
     resp = api._chat_answer(chat, "whales", {"hits": [], "timings": {"total": 0.0}}, time.time(), trace=t)
@@ -511,7 +518,7 @@ def test_a_cut_answers_marks_are_in_time_order(traced, monkeypatch):
 def test_an_answers_trace_carries_the_servers_own_timings(traced, monkeypatch):
     """Architecture, 2026-11-26: the trace takes `StreamEnd.timings` (#932),
     never a count of its own."""
-    from app import llm
+    from app.engines import llm
     t = {"load_s": 0.0, "gate_s": 0.1, "before_s": 0.2, "first_s": 0.9, "prompt_tokens": 3412,
          "prompt_ms": 4610.5, "out_tokens": 2, "out_ms": 40.0}
 
@@ -531,7 +538,7 @@ def test_a_users_question_through_the_relay_writes_nothing(traced, monkeypatch):
     """POST /ask/relay as anyone but an admin: no line (`admin` is the
     viewer's own verdict, auth.admin, in relay_start)."""
     from fastapi.testclient import TestClient
-    from app import api
+    from app.surfaces import api
     monkeypatch.setattr(web, "_ask_result", lambda body: {"hits": [], "timings": {}})
     c = TestClient(api.app)
     jid = c.post("/ask/relay", json={"kind": "search", "search": {"query": "whales"}}).json()["id"]
@@ -543,7 +550,8 @@ def test_a_users_question_through_the_relay_writes_nothing(traced, monkeypatch):
 
 def test_a_cancelled_search_on_chat_completions_ends_its_trace(traced, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api, cancel
+    from app.surfaces import api
+    from app.ask import cancel
 
     async def gone(request, fn, *a, **kw):
         raise cancel.Cancelled()
@@ -558,7 +566,7 @@ def test_a_cancelled_search_on_chat_completions_ends_its_trace(traced, monkeypat
 
 def test_a_reader_who_leaves_after_the_first_chunk_is_not_said_to_have_left_before(traced, monkeypatch):
     import asyncio
-    from app import api
+    from app.surfaces import api
     chat = _answer_setup(monkeypatch, _stream_of("The ", "whale ", "rose."))
     t = query_trace.Trace("chat", "c10", "admin:admin", "whales", sample_s=10.0)
     resp = api._chat_answer(chat, "whales", {"hits": [], "timings": {"total": 0.0}}, time.time(), trace=t)
@@ -589,7 +597,8 @@ def test_a_trace_that_cannot_be_written_says_so_on_stderr_never_stdout(tmp_path,
 
 def test_a_chat_completions_trace_carries_the_servers_own_timings(traced, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import api, llm
+    from app.surfaces import api
+    from app.engines import llm
     t = {"load_s": 0.0, "gate_s": 0.0, "before_s": 0.1, "first_s": 0.7, "prompt_tokens": 900,
          "prompt_ms": 610.0, "out_tokens": 3, "out_ms": 50.0}
 
@@ -630,7 +639,8 @@ def test_ask_suggest_traces_an_admin_with_the_outcome_and_why(traced, monkeypatc
     "followups:" line went with a recreated container): an admin's
     /ask/suggest writes its own line, `by` in it; a user's writes none."""
     from fastapi.testclient import TestClient
-    from app import api, followups
+    from app.surfaces import api
+    from app.ask import followups
     monkeypatch.setattr(followups, "suggest", lambda q, a, lang=None: followups.Suggested(
         (), "none: the chat model did not answer in time", 60000.0))
     monkeypatch.setattr(followups, "opened", lambda owner, n: None)

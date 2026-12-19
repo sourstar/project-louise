@@ -19,7 +19,7 @@ RUN, the node PAUSED (refused otherwise): for each arm in turn, pinned for its r
   request ending after `--seconds`;
 - per request: the time to the first streamed token, the output tokens (the server's usage, else the pieces),
   the decode time after the first token;
-- the GPU: the probe's busy samples over the window (`GET /busy`, app/gpu_busy.py), averaged per card.
+- the GPU: the probe's busy samples over the window (`GET /busy`, app/engines/gpu_busy.py), averaged per card.
 REPORT (DIR/report.json and report.md): per arm, the requests, time to first token (median, p90), overall tok/s
 (output tokens over the window's wall time), decode tok/s (median per request), prefill tok/s (median), the GPU's
 mean busy share per card - and whether the two arms' busy shares on the busiest card are within `--busy-tol`.
@@ -54,7 +54,7 @@ def questions(per_lang: int, langs: Sequence[str] = FIVE, path: Path = QUERIES) 
 
 
 def record(out: Path, per_lang: int, langs: Sequence[str]) -> int:
-    from app import llm
+    from app.engines import llm
     from app.ask import chat
     rounds: list[dict[str, Any]] = []
     current: dict[str, str] = {}
@@ -79,7 +79,7 @@ def record(out: Path, per_lang: int, langs: Sequence[str]) -> int:
 def stream_once(client: Any, url: str, model: str, messages: list[dict[str, Any]], max_tokens: int,
                 clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     """One streamed request: its times and its tokens. The stream is read with Ask's own parser (llm._piece)."""
-    from app import llm
+    from app.engines import llm
     body = {"model": model, "messages": messages, "stream": True, "max_tokens": max_tokens, "ignore_eos": True,
             "temperature": 0, "seed": 0, "cache_prompt": False, "stream_options": {"include_usage": True}}
     t0 = clock()
@@ -180,7 +180,8 @@ def run(out: Path, models: Sequence[str], seconds: float, max_tokens: int, busy_
         allow_running: bool = False) -> int:
     import httpx
 
-    from app import config, gpu, model_load, model_pins, node_state
+    from app.store import config, node_state
+    from app.engines import gpu, model_load, model_pins
     state = node_state.peek_worker_state()
     if state != "paused" and not allow_running:
         raise SystemExit(f"the node is {state!r}: pause it first (`louise node pause`), one job on the machine")

@@ -427,7 +427,7 @@ def ensure(path, want: Expected, *, url: str, headers: dict, stop: threading.Eve
                           f"(one CRC for the whole), so they cannot be told apart", refetched, t0)
         region = int(st.get("region") or region)
         walk = Walk(st.get("walk"))
-        from app import parallel
+        from app.engines import parallel
         first = int(st.get("regions") or 0)
         bounds = [(str(path), a, min(total, a + region), total) for a in range(first * region, total, region)]
         k = first

@@ -1,4 +1,4 @@
-"""The node's quiet / day / night profiles (app/node_profile.py;
+"""The node's quiet / day / night profiles (app/store/node_profile.py;
 docs/notes/node-profiles-design.md, operator 2026-10-27)."""
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app import node_profile, platform_config
+from app.store import node_profile, platform_config
 from app.transfer import schedule
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "docs" / "notes" / "node-profiles.example.toml"

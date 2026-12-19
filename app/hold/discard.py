@@ -30,7 +30,7 @@ discarded folder names it in `kept-in-place.json` (its root, bytes, file
 identity and the build that shares it) beside a symbolic link to it, so the
 rebuild reads it where it lies (never a hard link: operator, 2026-11-27,
 "Never use hard links, always consciously load from a path";
-app/file_copy.py). `held_records` checks each such part is still the file
+app/format/file_copy.py). `held_records` checks each such part is still the file
 the discard left, its pieces root where it is not.
 
 Refused when it is not the latest snapshot (a later one's `previous` and
@@ -107,7 +107,7 @@ def _keep(d: Path, rel: str, here: Path, root_: str, size: int, kept: dict[str, 
     """`rel` left at `here`, in the SHARD: a RELATIVE symbolic link to it in
     the discarded folder (it moves with the SHARD: a rename), and its entry
     in `kept`, its place named relative to the SHARD."""
-    from ..file_copy import identity
+    from ..format.file_copy import identity
     link = Path(d) / rel
     link.parent.mkdir(parents=True, exist_ok=True)
     if link.is_symlink() or link.exists():
@@ -122,7 +122,7 @@ def _check_kept(d: Path, name: str, snapshot_id: str) -> None:
     """Each part the discard left in place is still the file it left (its
     identity), else still its bytes (its pieces root): a part replaced at
     its path since is refused, never read as the snapshot's."""
-    from ..file_copy import identity
+    from ..format.file_copy import identity
     shard_dir = Path(d).parent.parent
     for rel, e in sorted(kept_in_place(d).items()):
         here = shard_dir / str(e.get("at") or rel)

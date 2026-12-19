@@ -1,4 +1,4 @@
-"""The CPU applier (app/cpu_limit.py): the node profile's `cpu_cores` applied
+"""The CPU applier (app/store/cpu_limit.py): the node profile's `cpu_cores` applied
 to the parse pools — at most that many parts in flight, 0 a pause at the unit
 boundary, an unreadable profile said and the last limit kept
 (docs/notes/node-profiles-design.md, operator 2026-10-27)."""
@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, cpu_limit, db, discovery, node_profile, parallel, worker
-from app.node_profile import Active, GpuLevel, Profile
+from app.engines import collections as collections_mod, discovery, parallel
+from app.store import config, cpu_limit, db, node_profile
+from app.node import worker
+from app.store.node_profile import Active, GpuLevel, Profile
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 def _eight() -> datetime:

@@ -35,7 +35,7 @@ def other_abstract_only(records: Iterable[dict]) -> Iterator[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import collections as cols
+    from app.engines import collections as cols
     from app.hold import collection as col, land
     from app.pack import records as pack_records
 

@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from app import discovery
+from app.engines import discovery
 
 
 class _State:

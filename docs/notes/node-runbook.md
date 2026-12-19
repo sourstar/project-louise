@@ -175,7 +175,7 @@ byte-identical (`tools/measure/records_ab.py`).
   wrapped by `deploy/scheduled/set-pause.sh <collection> pause|resume`.
 - **Embedding mode**: `set-embed.sh <collection> <from> <to>` rewrites one line of
   the TOML and applies it.
-- **Cron jobs** (TrueNAS, `midclt call cronjob.query`). **All DISABLED as of 2026-11-02** (München, checked): 5–14 and 18–21. The in-app profiles (`platform.toml` `[schedule]`/`[profiles]`, app/node_profile.py, app/cpu_limit.py, the GPU governor) apply the day's periods; `node-period.sh` is kept, current, for a cron that runs it again. The table records what each was:
+- **Cron jobs** (TrueNAS, `midclt call cronjob.query`). **All DISABLED as of 2026-11-02** (München, checked): 5–14 and 18–21. The in-app profiles (`platform.toml` `[schedule]`/`[profiles]`, app/store/node_profile.py, app/store/cpu_limit.py, the GPU governor) apply the day's periods; `node-period.sh` is kept, current, for a cron that runs it again. The table records what each was:
 
 | id | when | what |
 |---|---|---|
@@ -274,7 +274,7 @@ in `deploy/watchdog/README.md`).
 - `deploy/scheduled/wikipedia-build.sh start|stop` (log: `/root/louise-scheduled/wikipedia-build.log`).
   - **start**: does nothing if it is running, or if `/root/hold-wikipedia-build` exists
     (the file says why). Until the deployed tree carries the parse-pool fixes
-    (`gh-115634` in `app/parallel.py`), it mounts the tree `/root/louise-build-src`
+    (`gh-115634` in `app/engines/parallel.py`), it mounts the tree `/root/louise-build-src`
     points at (a symlink).
   - **stop**: SIGTERM; the build finishes its part, commits, exits; after 15 min it
     SIGKILLs. Safe: the parts are staged and resumable.
@@ -304,7 +304,7 @@ in `deploy/watchdog/README.md`).
 - **WatchDog**: memory threshold 0.95 (operator 2026-11-08, the all-resident trial; 0.85 from 2026-10-23; `deploy/vega/stage/localai_settings.py`, idempotent). Idle watchdog OFF (operator 2026-11-08: nothing evicted only for idleness, only when space is claimed); busy watchdog on. Auto-upgrade of backends and add-ons OFF in LocalAI's RUNTIME settings, not only its env (operator 2026-11-21: the UI's runtime_settings.json wins over LOCALAI_AUTO_UPGRADE_BACKENDS, and v5.0.1 upgraded three upstream backends by itself); the deploy applies the file and checks it (step 6a').
   Above it LocalAI evicts the least recently used model.
 - **Pins**: nothing is pinned statically. Louise pins a model for the duration of its
-  use and restores the prior state (`app/model_pins.py`); failed pin calls show in the
+  use and restores the prior state (`app/engines/model_pins.py`); failed pin calls show in the
   System tab.
 - **Priority**: query steps outrank corpus embedding (`app/rage/dispatch.py` levels).
   Corpus work stands aside on the whole card while a person's query step holds the
@@ -341,8 +341,8 @@ in `deploy/watchdog/README.md`).
 ## 9. The GPU governor
 
 - **What**: while a query holds the node claim, it sets the card's `min_freq` to half
-  its maximum (`app/gpu_clock.py` `HOLD_FRACTION`), and gives it back at the claim's end.
-- **The profile's GPU level** (2026-10-27, `app/gpu_level.py`;
+  its maximum (`app/engines/gpu_clock.py` `HOLD_FRACTION`), and gives it back at the claim's end.
+- **The profile's GPU level** (2026-10-27, `app/engines/gpu_level.py`;
   [node-profiles-design.md](node-profiles-design.md)): every tick it takes the level
   platform.toml's `[schedule]` puts in force now and writes only a difference —
   hwmon `power1_max` ("N%" of `power1_rated_max`, "NW", "max" = as read at its start);

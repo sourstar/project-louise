@@ -71,10 +71,10 @@ import json
 import unicodedata
 from pathlib import Path
 
-from app import chunking
+from app.format import chunking
 from app.acquire import louvre as acquire_louvre
 from app.acquire import unit_images
-from app.backend import OriginForm, Template
+from app.engines.backend import OriginForm, Template
 from app.plugins.met.source import MetRaw as UnitRaw, MetSource, media_type_of
 from app.rage import degraded, scan
 from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue, LicenseClass,

@@ -10,7 +10,9 @@ import argparse
 
 import pytest
 
-from app import collection_file, collection_lock, collections as collections_mod, louise
+from app.engines import collection_file, collections as collections_mod
+from app.hold import collection_lock
+from app.surfaces import louise
 from app.hold import collection as col
 from tests.hold.conftest import KEY, NOW, PLATFORM, fake_embed, fake_query_embed
 from tests.hold.test_template import recipe
@@ -121,7 +123,7 @@ def test_a_locked_file_changes_only_by_its_lock(node):
 def test_a_writer_whose_index_a_sister_reads_is_not_locked(node, monkeypatch):
     """Locked, the writer stops indexing for both, and the sister's text leg
     misses what she takes in after the lock: refused, nothing written."""
-    from app import text_index
+    from app.hold import text_index
     _, path, write = node
     write()
     before = path.read_text(encoding="utf-8")
@@ -192,8 +194,10 @@ def test_the_lock_commands(node, monkeypatch, capsys):
 def client(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app import config, node_state, spaces, web
-    from app.api import app
+    from app.store import config, node_state
+    from app.engines import spaces
+    from app.surfaces import web
+    from app.surfaces.api import app
     monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
     monkeypatch.setattr(web, "_ping", lambda url: True)
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
@@ -292,7 +296,7 @@ def test_a_reader_is_not_unlocked_before_the_writer_of_her_index(node, monkeypat
 
 
 def test_node_show_lists_a_locked_collection(node, monkeypatch):
-    from app import node_show
+    from app.node import node_show
     _, _, write = node
     write("locked = true\n")
     rows = [r for r in node_show.show()["collections"] if r["name"] == "gutenberg"]
@@ -304,7 +308,7 @@ def test_node_show_lists_a_locked_collection(node, monkeypatch):
 def test_set_locked_asks_the_lock_s_refusals(node, monkeypatch):
     """`hold config apply --set locked=…` is the documented way to lock: it
     asks what `lock` and `unlock` ask, in the file's one writer."""
-    from app import text_index
+    from app.hold import text_index
     _, path, write = node
     write()
     monkeypatch.setattr(text_index, "readers", lambda root, name: ["gutenberg-nemo"])
@@ -373,7 +377,7 @@ def test_a_locked_annotations_collection_is_not_rerun_by_the_cascade(tmp_path, m
 
 
 def test_config_apply_counts_a_lock_as_no_refusal(node):
-    from app import effective_config
+    from app.hold import effective_config
     _, _, write = node
     write("locked = true\n")
     out = effective_config.apply("gutenberg")
@@ -395,7 +399,7 @@ def test_a_locked_deposit_collection_is_read_and_erased_never_written(monkeypatc
 
 def test_a_locked_file_that_does_not_load_is_not_said_reachable(client, monkeypatch):
     """Its three acts cannot reach it, so the routes do not claim they can."""
-    from app import web
+    from app.surfaces import web
     monkeypatch.setattr(collections_mod, "is_locked", lambda n: True)
     monkeypatch.setattr(collections_mod, "locked_by_name", lambda n: None)
     assert web._not_served("broken").status_code == 404
@@ -458,7 +462,7 @@ def test_a_fetcher_whose_folder_a_served_collection_reads_is_not_locked(node, mo
 
 def test_a_depositor_deletes_an_entry_of_a_locked_deposit_collection(monkeypatch):
     import types
-    from app import localagi
+    from app.surfaces import localagi
     fake = types.SimpleNamespace(name="dep")
     monkeypatch.setattr(collections_mod, "by_name", lambda n: None)
     monkeypatch.setattr(collections_mod, "locked_by_name", lambda n: fake if n == "dep" else None)
@@ -509,7 +513,7 @@ def test_config_show_says_who_fetches_and_what(node):
     import dataclasses
     import types
 
-    from app import effective_config
+    from app.hold import effective_config
     _, path, write = node
     write('slices = "all"\n')
     shown = effective_config.show("gutenberg")["collections"][0]["values"]

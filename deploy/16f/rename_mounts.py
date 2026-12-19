@@ -67,7 +67,7 @@ def main(argv: list[str]) -> int:
         return 2
     from truenas_api_client import Client
     with Client() as c:
-        cfg = c.call("app.config", APP)
+        cfg = c.call("app.store.config", APP)
         try:
             changed = apply(cfg, *argv[1:])
         except ValueError as e:

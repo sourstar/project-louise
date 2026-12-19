@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from app import llm
+from app.engines import llm
 
 LANGS = ["de", "fr", "es", "it", "pt", "nl", "pl", "ru", "el", "hu", "fi", "da", "sv", "zh"]
 LONG = ("the political consequences of the abolition of serfdom for the landowning nobility "

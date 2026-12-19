@@ -1,4 +1,4 @@
-"""wikipedia's smart embedding (app/embed_select.py; operator, 2026-11-02:
+"""wikipedia's smart embedding (app/engines/embed_select.py; operator, 2026-11-02:
 "download and embed english only, plus all the articles that are either
 missing or that are longer in another language; in this case pick only the
 longer article in another language … Make it the default option";
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, embed_select as es, slice_scope
+from app.engines import collections as collections_mod, embed_select as es, slice_scope
 from app.plugins.wikipedia import ids
 
 EN, DE, FR, IT = (ids.LANG_ORDINAL[x] for x in ("en", "de", "fr", "it"))
@@ -178,7 +178,7 @@ def test_only_wikipedia_defaults_to_smart_and_another_plugin_is_skipped(tmp_path
 # ---- the collection file ------------------------------------------------------
 
 def test_the_file_states_embed_select_and_refuses_another_value(tmp_path):
-    from app import collection_file
+    from app.engines import collection_file
     assert collection_file._parse("embed_select", "smart", "f") == "smart"
     assert collection_file._parse("embed_select", "default", "f") is None
     with pytest.raises(collection_file.SetRefused, match="embed_select is one of"):
@@ -215,8 +215,8 @@ def test_the_loader_reads_embed_select_and_refuses_smart_where_nothing_groups(tm
 
 
 def test_the_card_names_the_languages_held_not_hand_populated():
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     from app.acquire.specs import ACQUIRE_REGISTRY
     assert ACQUIRE_REGISTRY["wikipedia"].profile_mode == "additive"
     held = SimpleNamespace(plugin="wikipedia", profile=None, slices=("lang=en", "lang=it"))
@@ -229,8 +229,8 @@ def test_the_card_names_the_languages_held_not_hand_populated():
 
 
 def test_the_card_offers_the_choice_only_where_the_plugin_groups():
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     wiki = SimpleNamespace(plugin="wikipedia", embed_select=None)
     assert collection_card._embed_select_view(wiki) == {"policy": "smart", "stated": None}
     assert collection_card._embed_select_view(SimpleNamespace(plugin="wikipedia", embed_select="all"))["policy"] == "all"
@@ -239,7 +239,8 @@ def test_the_card_offers_the_choice_only_where_the_plugin_groups():
 
 def test_the_route_writes_the_file_and_refuses_another_value(monkeypatch):
     from fastapi import HTTPException
-    from app import collection_file, web
+    from app.engines import collection_file
+    from app.surfaces import web
     monkeypatch.setattr(web, "_collection_or_404", lambda name: SimpleNamespace(name=name))
     written = []
     monkeypatch.setattr(collection_file, "set_values", lambda name, values: written.append((name, values)))
@@ -252,8 +253,8 @@ def test_the_route_writes_the_file_and_refuses_another_value(monkeypatch):
 def test_the_card_names_the_profile_a_running_pass_fetches():
     """The Louvre, 2026-12-12: `slices = []` while its `--profile full` pass
     ran read "(hand-populated)"; the pass's listing names the profile."""
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     empty = SimpleNamespace(plugin="louvre", profile=None, slices=())
     assert collection_card._profile_label(empty, pass_profile="full", active=True) == "full (fetching)"
     assert collection_card._profile_label(empty, pass_profile="full", active=False) == "full (fetch not finished)"
@@ -266,8 +267,8 @@ def test_the_card_names_the_profile_a_running_pass_fetches():
 def test_a_step_sister_s_card_names_what_she_reads_never_hand_populated(monkeypatch):
     """The operator, 2026-12-14: "Why profile is still hand populated?" —
     a step-sister's corpus is written by her read stage."""
-    from app import web
-    from app import collection_card
+    from app.surfaces import web
+    from app.node import collection_card
     from app.hold import codex as cx
     monkeypatch.setattr(cx, "is_step", lambda codex: codex == "step")
     sis = SimpleNamespace(plugin="step", profile=None, slices="all", codex="step")
@@ -301,7 +302,7 @@ def test_a_degraded_archive_page_does_not_decline_its_own_twin(tmp_path):
     dump twin) and the twin share their language and item. The archive's
     length counts its title once a paragraph, so it measured longer and
     declined the twin — which would then be embedded nowhere."""
-    from app import db
+    from app.store import db
     con = _manifest([("de", 11, 300, 0), ("fr", 21, 200, 0)])          # de 11 and fr 21: no English
     archive = ids.native_id_of("de", 11, archive=True)
     con.execute("INSERT INTO documents(uid, native_id, tokens, embed_done, in_scope) VALUES (?,?,?,?,?)",
@@ -358,7 +359,7 @@ def test_english_first_and_the_rest_once_their_lengths_are_known(tmp_path):
 def test_a_document_the_text_index_refused_waits_for_nothing(tmp_path):
     """An error or spent retries: no length will come, so nothing waits on
     it — it is kept, as any document of unknown length was."""
-    from app import config
+    from app.store import config
     con = _manifest([("en", 1, 500, 0), ("de", 11, 0, 0), ("en", 2, 100, 0), ("de", 12, 0, 0)])
     con.execute("UPDATE documents SET fts_done=0, error='x' WHERE uid='u1'")
     con.execute("UPDATE documents SET fts_done=0, retries=? WHERE uid='u3'", (config.MAX_RETRIES,))
@@ -381,7 +382,7 @@ def test_the_pass_is_not_redone_every_round_when_the_columns_and_the_probe_disag
 def test_the_round_asks_the_text_index_only_while_something_waits(tmp_path):
     """`ready` runs every round: the backlog probe only while documents
     wait, and through the scope index, never a scan (scheduling.md §6, 3)."""
-    from app import db
+    from app.store import db
     con = _manifest([("en", 1, 500, 0), ("de", 11, 300, 0)])
     c = _coll(tmp_path)
     es.apply(con, c, qids_for=_qids)
@@ -397,7 +398,7 @@ def test_the_round_asks_the_text_index_only_while_something_waits(tmp_path):
 
 
 def test_redo_goes_with_apply(monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     monkeypatch.setattr(collections_mod, "by_name", lambda n: _coll(None))
     with pytest.raises(louise.CodexError, match="--redo goes with --apply"):
         louise.cmd_dev_embed_select(SimpleNamespace(collection="wikipedia", apply=False, redo=True,

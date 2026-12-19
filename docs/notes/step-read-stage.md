@@ -107,7 +107,7 @@ completeness gate (app/hold/read_run.py, app/hold/describer.py).
 |---|---|---|
 | **reader**, one thread per step-sister (`_reader`, nice 0, like an embed producer) | her readings: the cursor, one figure per unit, its commit, `read-progress.json` | load the describer itself (§3), read while a question waits, hold a manifest lock (she writes files, not the manifest), or touch her source's files except to read a figure |
 
-- **The resource.** `describer:<server>/<model>` in `app/sched.py`, a
+- **The resource.** `describer:<server>/<model>` in `app/engines/sched.py`, a
   resource of its own beside `encoder:<url>`. A question's model work takes
   `reserve()` first (scheduling.md §11, A5).
 - **The group.** The describer shares the 35B's weights and its
@@ -149,7 +149,7 @@ writes a batch at its end, after the checks that follow it (option B).
 
 ## 3. When it reads (the node's mode)
 
-The node's mode of use (app/node_mode.py: embed | query | custom) says which
+The node's mode of use (app/store/node_mode.py: embed | query | custom) says which
 chat model is resident.
 
 - **Reads** only when the describer's weights are the resident chat model's:
@@ -158,7 +158,7 @@ chat model is resident.
   that would load the 35B over the encoders. It releases its turn as idle
   (B3) and says why once, in `woken.json`: "waits for query mode (the
   describer is not resident in embed mode)".
-- **Paused.** A node or collection pause (app/node_state.py) stops it like
+- **Paused.** A node or collection pause (app/store/node_state.py) stops it like
   any stage.
 - **A DESCRIBER NO MODE KEEPS RESIDENT (R6).** If `[models] image_to_text`
   names a model that no mode keeps resident, the reader says so ONCE (log
@@ -167,7 +167,7 @@ chat model is resident.
 - **THE WAKE RULE (operator, 2026-12-15, "A": "Pause both step-sisters now
   and build the 30-minute wake").** This section's premise, that a mode
   "keeps the describer resident", stopped holding when every chat model joined
-  one LocalAI concurrency group (app/chat_group.py, 2026-12-14). Waking the
+  one LocalAI concurrency group (app/engines/chat_group.py, 2026-12-14). Waking the
   describer now unloads the chat model a person asks next. On the node,
   2026-12-15 16:48–16:53 CET, the chat model came back after 70.6 s and then
   240.6 s, no figure was read, and a search was cancelled at 150.1 s.
@@ -293,7 +293,7 @@ MODEL PASS with producers plugged into it, not one stage per step-sister.
   the chat model are two LocalAI names over one set of weights, serialised
   by `concurrency_groups: [louise-large-chat]` (#1036). A resource per name
   would let two producers believe they each had the card. So it is
-  `group:louise-large-chat`, one per concurrency group, in `app/sched.py`.
+  `group:louise-large-chat`, one per concurrency group, in `app/engines/sched.py`.
   A question's chat on that group `reserve()`s it first and cancels the
   unit in flight (R1).
 - **A model in NO concurrency group gets a resource of its own,**

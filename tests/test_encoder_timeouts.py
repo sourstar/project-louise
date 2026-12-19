@@ -10,8 +10,12 @@ real worker paths.
 import httpx
 import pytest
 
-from app import collections as collections_mod, config, db, embeddings, encoder_timeouts
-from app import retrieval, worker
+from app.engines import collections as collections_mod, embeddings, encoder_timeouts
+from app.store import config, db
+from app.ask import retrieval
+from app.node import worker
+from app.node import worker_embed
+from app.node import worker_deferrals
 from app.verify import backend_gate
 
 
@@ -52,7 +56,7 @@ class Server:
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(worker, "_endpoint_paused", {})
+    monkeypatch.setattr(worker_deferrals, "_endpoint_paused", {})
     monkeypatch.setattr(config, "BACKEND_GATE", "off")    # the endpoint alone
     backend_gate.reset_cache()
     encoder_timeouts.reset()
@@ -139,7 +143,7 @@ def test_a_timeout_is_the_endpoint_busy(server, monkeypatch, failure):
     with pytest.raises(embeddings.EndpointTimedOut) as e:
         embeddings.embed_calibration(recipe, ["a text"])
     assert isinstance(e.value, embeddings.EndpointBusy)
-    assert worker.transient_failure(e.value) and worker.endpoint_timed_out(e.value)
+    assert worker_deferrals.transient_failure(e.value) and worker_deferrals.endpoint_timed_out(e.value)
     assert "did not answer within" in str(e.value)
 
 
@@ -186,11 +190,11 @@ def test_a_hung_endpoint_errors_no_document_on_the_parallel_path(parallel, serve
     con = db.connect(parallel)
     server.hung = True
     recipe = collections_mod.recipe_for(parallel)
-    assert worker._embed_parallel(con, parallel, recipe) is False
+    assert worker_embed._embed_parallel(con, parallel, recipe) is False
     assert worker._embedding_allowed(con, parallel) is False, "held as busy"
     for _ in range(6):
         _release(parallel)
-        assert worker._embed_parallel(con, parallel, recipe) is False
+        assert worker_embed._embed_parallel(con, parallel, recipe) is False
     assert _errors(con) == {}
     assert len(server.sent) == 4, "each document asked once: no hammering a hung backend"
     events = [r["message"] for r in con.execute("SELECT message FROM events")]
@@ -202,13 +206,13 @@ def test_a_timed_out_document_is_passed_over_until_the_endpoint_answers(serial, 
     scope = db.get_scope(con)
     server.hung = True
     worker._execute_step(con, serial, "embed", _row(con, "fake:1"))
-    uids = [r["uid"] for r in worker._embed_candidates(con, scope, 4, serial)]
+    uids = [r["uid"] for r in worker_embed._embed_candidates(con, scope, 4, serial)]
     assert uids == ["fake:2", "fake:3", "fake:4"], "the others are asked first"
 
     server.hung = False
     _release(serial)
     assert worker._execute_step(con, serial, "embed", _row(con, "fake:2")) is True
-    uids = [r["uid"] for r in worker._embed_candidates(con, scope, 4, serial)]
+    uids = [r["uid"] for r in worker_embed._embed_candidates(con, scope, 4, serial)]
     assert uids[0] == "fake:1", "the endpoint answered someone: asked again"
 
 
@@ -218,9 +222,9 @@ def test_a_lone_timed_out_document_is_asked_again_after_its_bound(serial, server
                 (config.EMBED_VERSION,))
     server.hung = True
     worker._execute_step(con, serial, "embed", _row(con, "fake:1"))
-    assert worker._embed_candidates(con, db.get_scope(con), 4, serial) == []
+    assert worker_embed._embed_candidates(con, db.get_scope(con), 4, serial) == []
     monkeypatch.setattr(encoder_timeouts, "COOL_S", 0.0)
-    assert [r["uid"] for r in worker._embed_candidates(con, db.get_scope(con), 4, serial)] \
+    assert [r["uid"] for r in worker_embed._embed_candidates(con, db.get_scope(con), 4, serial)] \
         == ["fake:1"]
 
 
@@ -250,7 +254,7 @@ def test_one_document_that_alone_keeps_timing_out_is_blamed_on_the_parallel_path
     recipe = collections_mod.recipe_for(parallel)
     for n in range(5, 15):                      # a new document each round: others answered
         _release(parallel)
-        worker._embed_parallel(con, parallel, recipe)
+        worker_embed._embed_parallel(con, parallel, recipe)
         if _errors(con):
             break
         _add(con, n)

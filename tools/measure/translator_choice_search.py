@@ -23,8 +23,8 @@ from pathlib import Path
 
 import tantivy
 
-from app import collections as collections_mod
-from app import config, db, fts
+from app.engines import collections as collections_mod
+from app.store import config, db, fts
 
 #: gutenberg's main languages at `[ask] translate_share` 0.90 (05 §5.2, amended
 #: 2026-10-10; docs/notes/one-language-per-work.md "Implemented"). The node runs
@@ -61,7 +61,7 @@ _idx: dict = {}
 
 
 def _view_index(group, collection=None):
-    real = fts.base_of(collection) / group      # a shared index too (app/text_index.py)
+    real = fts.base_of(collection) / group      # a shared index too (app/hold/text_index.py)
     key = str(real)
     with _lock:
         if key in _idx:

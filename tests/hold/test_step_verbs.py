@@ -61,7 +61,7 @@ def wikidata_keyed(monkeypatch):
     from tests.hold import wikidata_runs as wr
     wr.register_tokenizer()
     monkeypatch.setattr(node_keys, "load_signing_key", lambda *a, **k: KEY)
-    monkeypatch.setattr("app.config.CACHE_DIR", None)
+    monkeypatch.setattr("app.store.config.CACHE_DIR", None)
     pack.reset_caches()
     entities.reset()
     yield
@@ -114,7 +114,7 @@ def _weights(request):
 
 
 def _pin(request):
-    from app import louise
+    from app.surfaces import louise
     from tests.hold import test_pin_run as tp
     request.getfixturevalue("wikidata_keyed")
     request.getfixturevalue("isolated_config")

@@ -19,7 +19,7 @@ import json
 import random
 from pathlib import Path
 
-from .. import chunking
+from ..format import chunking
 from . import manifest as manifest_mod, records
 
 ALL_CHECKS = ("roots", "records", "chunks", "license", "signature")

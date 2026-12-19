@@ -41,7 +41,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
-from app import derived
+from app.store import derived
 
 from . import datadump
 

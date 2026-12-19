@@ -134,7 +134,7 @@ def _env_of(service: dict) -> dict:
 def main(argv: list[str]) -> int:
     from truenas_api_client import Client
     with Client() as c:
-        cfg = c.call("app.config", APP)
+        cfg = c.call("app.store.config", APP)
         try:
             before = apply(cfg)
             env_before = apply_env(cfg)
@@ -165,7 +165,7 @@ def main(argv: list[str]) -> int:
             print(f"set_mem_limits: app.update failed ({type(e).__name__}); "
                   f"see /var/log/middlewared.log", file=sys.stderr)
             return 1
-        after = c.call("app.config", APP)
+        after = c.call("app.store.config", APP)
         got = {name: tuple(((after.get("services") or {}).get(name) or {}).get(k) for k in KEYS)
                for name in LIMITS}
         if any(got[name] != (cap, cap) for name, cap in LIMITS.items()):

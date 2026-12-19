@@ -181,7 +181,7 @@ def refusal(collection) -> tuple[str, str] | None:
     `licensing.require_ack`, THE resolution)."""
     from ..acquire.specs import ACQUIRE_REGISTRY
     from ..acquire.spec import LicenseAckRequiredError
-    from .. import licensing
+    from ..engines import licensing
     if ACQUIRE_REGISTRY.get(collection.plugin) is None:
         return ("not-fetched", f"{collection.name} is not fetched from an origin by this node: "
                                f"there is nothing held back to ask again")
@@ -200,7 +200,7 @@ def ask(collection, *, by: str) -> dict:
     recorded in the collection's manifest, said in its log, and the worker
     woken (node_state `request_ask_again`), which starts the fetch now — or
     as soon as the one running ends. Call `refusal` first."""
-    from .. import db, node_state
+    from ..store import db, node_state
     con = db.connect(collection)
     try:
         con.execute(f"PRAGMA busy_timeout={ASK_BUSY_MS}")    # a page's request: a bounded wait

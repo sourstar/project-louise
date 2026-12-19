@@ -24,8 +24,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import (config, gpu, httpc, localai_reclaimer, model_evict, model_load, model_pins, model_use, node_state,
-                 platform_config, resident)
+from app.store import config, node_state, platform_config
+from app.engines import gpu, httpc, localai_reclaimer, model_evict, model_load, model_pins, model_use, resident
 from tests.test_model_evict import _in_set, _known, _used  # noqa: F401
 # `_used` writes "last used h hours before NOW", and NOW is tests/test_model_evict.py's: taken again at each test
 # THERE by its autouse fixture, and here only if this module has the fixture too. Without it NOW was the moment
@@ -282,7 +282,7 @@ def test_an_encoder_whose_run_is_not_admitted_to_park_is_stopped_for_its_room(no
     27 s later the keeper said "vega-bge-m3 can be parked" — and the
     gate's park cycles had not run for that run. A park is for a run
     admitted to park; any other gives its room as before parking existed."""
-    from app import run_check
+    from app.engines import run_check
     asked = []
     verdict = {"vega-bge-m3": False}
     monkeypatch.setattr(run_check, "park_admitted",
@@ -439,7 +439,7 @@ def test_a_question_parks_the_corpus_encoders_that_can_and_leaves_a_parked_one(n
     """A question takes the card from the encoders that only embed
     documents: parked, they are back in the time of a copy when embedding
     resumes; one already parked has nothing on the card to give."""
-    from app import question_card
+    from app.ask import question_card
     r = node({"vega-nemotron": 2_500, "vega-dar": 2_300, "vega-medcpt": 900, "louise-chat": 7_000},
              parks=["vega-nemotron", "vega-dar"])
     r.parked["vega-dar"] = 2_000
@@ -901,7 +901,8 @@ def test_for_the_document_path_it_is_busy_never_an_inputs_own_refusal(message):
     """The three refusals of the moment are one fact, and none is the
     text's: not over the context, not a numeric failure, not the wrong
     endpoint — the batch is deferred and no document carries an error."""
-    from app import collections as collections_mod, embeddings, worker
+    from app.engines import collections as collections_mod, embeddings
+    from app.node import worker_deferrals
     recipe = collections_mod.EmbedRecipe(url="http://enc:1", api="openai", model="m", dtype="f16", ctx=512)
     r = _no_room(message)
     assert not embeddings._over_budget(r) and not embeddings._numeric_failure(r)
@@ -909,11 +910,12 @@ def test_for_the_document_path_it_is_busy_never_an_inputs_own_refusal(message):
     # its own kind since 2026-11-29 (a question makes room and asks once more), still a busy answer
     assert isinstance(e, embeddings.EndpointNoRoom) and isinstance(e, embeddings.EndpointBusy) and e.status == 503
     assert not isinstance(e, (embeddings.EndpointRunRefused, embeddings.EndpointCanaryFailed))
-    assert worker.transient_failure(e), "deferred: no error is written to a document"
+    assert worker_deferrals.transient_failure(e), "deferred: no error is written to a document"
 
 
 def test_for_a_question_the_reranker_keeps_the_fused_order(monkeypatch):
-    from app import collections as collections_mod, retrieval
+    from app.engines import collections as collections_mod
+    from app.ask import retrieval
     monkeypatch.setattr(retrieval.httpc, "post",
                         lambda url, **k: _no_room("rerank-bge: the context cannot be created now"))
     hits = [{"collection": "c", "book_id": i, "chunk_id": i, "score": 1.0 / (i + 1), "text": f"t{i}"} for i in range(4)]
@@ -922,7 +924,7 @@ def test_for_a_question_the_reranker_keeps_the_fused_order(monkeypatch):
 
 
 def test_for_a_question_the_chat_and_the_translator_say_why_and_can_tell_it_from_a_fault(monkeypatch):
-    from app import llm, translate
+    from app.engines import llm, translate
     with pytest.raises(llm.ChatRefused) as e:
         llm.refuse_on_error(_no_room("louise-chat: the context cannot be created now"))
     assert e.value.retry_after_s == 2.0 and "cannot be created now" in str(e.value)

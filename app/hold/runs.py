@@ -516,7 +516,7 @@ def keep(root: Path, name: str, statement: dict[str, Any], *,
     """Write a statement, pass or fail, where its run and role put it.
 
     `refuse`: asked just before the write, for each side — the worker's look
-    (app/run_check.py `_keep_refused`) says there that its collection was
+    (app/engines/run_check.py `_keep_refused`) says there that its collection was
     paused, forgotten or renamed while the gate measured: then nothing is
     kept (`GateDeferred`), and the run is gated when the collection runs
     again. A collection whose directory is gone is refused here too."""
@@ -720,7 +720,7 @@ def canary_history(root: Path, name: str, role: str, run_id: str) -> list[str]:
 
 def record_canary(root: Path, name: str, role: str, run_id: str, at: str) -> list[str]:
     """A context of `run_id` did not reproduce its engine's canary and the run
-    was sent back to the gate (app/run_check.py `canary_failed`; docs/notes/
+    was sent back to the gate (app/engines/run_check.py `canary_failed`; docs/notes/
     idle-context-brief.md §10). Its history on this peer, this time last.
     LOCAL, like `record_batching` — no statement carries it, no wire change —
     and KEPT: a gate that passes again does not erase it, so a second failure
@@ -975,7 +975,7 @@ class Answers:
 
     `runs` is fresh per call, so a check is about THESE vectors and no others.
     Every call is a check's (the gate, the re-check at start, a sample), never
-    a model's use: its requests write no use row (app/model_use.py, operator
+    a model's use: its requests write no use row (app/engines/model_use.py, operator
     2026-11-16)."""
 
     def __init__(self, fn: Callable[[list[str], set], list[list[float]]]) -> None:
@@ -983,7 +983,7 @@ class Answers:
         self.runs: set = set()
 
     def __call__(self, texts: list[str]) -> list[list[float]]:
-        from app import model_use
+        from app.engines import model_use
         self.runs = set()
         with model_use.not_work():
             return self._fn(texts, self.runs)

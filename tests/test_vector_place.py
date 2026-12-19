@@ -1,4 +1,4 @@
-"""app/vector_place.py — where a collection's vector table lives: on the data
+"""app/store/vector_place.py — where a collection's vector table lives: on the data
 pool where searches read it, or in the BUILD AREA (LOUISE_BUILD_DIR;
 operator, 2026-11-07, docs/notes/storage-tiering.md §8: "B, ssd3 as the
 build area"), and `hold vectors move` between the two.
@@ -19,8 +19,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import collections as collections_mod
-from app import config, embeddings, spaces, vector_place
+from app.engines import collections as collections_mod
+from app.store import config, vector_place
+from app.engines import embeddings, spaces
 from app.hold import recreate
 
 DIM = 16
@@ -126,7 +127,7 @@ def test_unset_every_path_is_todays(isolated_config, tmp_path, monkeypatch):
     assert vector_place.destination_for_new(root, "x") == root / "x" / "lance"
     assert vector_place.place_new(root, "x") is None and not (root / "x").exists(), "nothing made"
     codex = SimpleNamespace(plugin="gutenberg", license=SimpleNamespace(cls="green"), layers=())
-    monkeypatch.setattr("app.layers.layers_for", lambda c: None)
+    monkeypatch.setattr("app.format.layers.layers_for", lambda c: None)
     assert rec._local_collection(root, "x", codex).lance_dir == root / "x" / "lance"
     for c in collections_mod.load_all():
         assert c.lance_dir == config.louise_root() / "collections" / c.name / "lance"
@@ -190,7 +191,7 @@ def test_unplace_new_undoes_a_placement_whose_collection_was_not_made(node):
 # ---- a link that reaches nothing --------------------------------------------------
 
 def test_a_table_whose_build_area_is_gone_is_refused_not_replaced(node):
-    from app import db
+    from app.store import db
     _to_build(node)
     os.rename(node.build / "lance" / "c", node.build / "lance" / "c.away")
     with pytest.raises(vector_place.PlaceError, match="storage mounted"):
@@ -483,7 +484,8 @@ def test_rename_waits_for_a_begun_move(node, monkeypatch):
 # ---- the command ---------------------------------------------------------------------
 
 def test_the_command_is_a_dry_run_by_default_and_asks_for_the_pause(node, capsys):
-    from app import louise, node_state
+    from app.surfaces import louise
+    from app.store import node_state
     from app.hold import collection as col
     from app.hold.codex import License
     from tests.hold.conftest import pubmed
@@ -510,7 +512,7 @@ def test_the_command_is_a_dry_run_by_default_and_asks_for_the_pause(node, capsys
 # ---- a searched table left in the build area goes to the data pool by itself ----
 
 def _maintainer_clock(monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     clock = [1000.0]
     monkeypatch.setattr(vector_index.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_S", 1800)
@@ -527,7 +529,7 @@ def test_an_idle_table_in_the_build_area_moves_to_the_data_pool(node, monkeypatc
     moved them. Now the index maintainer does, once no write has touched the
     table for a whole pass, with the app's own verified move, its own writers
     stood down for it."""
-    from app import vector_index
+    from app.store import vector_index
     _to_build(node)
     assert vector_place.tier(node.link) == vector_place.BUILD
     clock = _maintainer_clock(monkeypatch)
@@ -553,7 +555,7 @@ def test_a_table_being_built_stays_in_the_build_area(node, monkeypatch):
     """A write in every pass: the table is still being built, it stays."""
     import lancedb
 
-    from app import vector_index
+    from app.store import vector_index
     _to_build(node)
     clock = _maintainer_clock(monkeypatch)
     tbl = lancedb.connect(str(node.link)).open_table("chunks")
@@ -565,7 +567,7 @@ def test_a_table_being_built_stays_in_the_build_area(node, monkeypatch):
 
 
 def test_a_take_over_refused_for_room_is_said_and_tried_a_pass_later(node, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     _to_build(node)
     clock = _maintainer_clock(monkeypatch)
     monkeypatch.setattr(vector_place, "_free", lambda p: (0, 1 << 30))
@@ -584,7 +586,7 @@ def test_a_take_over_refused_for_room_is_said_and_tried_a_pass_later(node, monke
 
 
 def test_a_take_over_stops_when_the_maintainer_may_not_go_on(node, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     _to_build(node)
     clock = _maintainer_clock(monkeypatch)
     vector_index.ensure(node.coll)
@@ -723,7 +725,7 @@ def test_forget_removes_the_lance_roots_folder_and_rename_carries_it(rooted):
 
 
 def test_an_idle_table_in_the_lance_root_is_never_taken_over(rooted, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
     coll = _collection(rooted.root, "c")
     assert vector_index.take_over_due(coll, {"rows": rooted.rows}) is False, \
@@ -735,7 +737,7 @@ def test_a_lost_lance_root_setting_never_moves_the_tables_by_itself(rooted, monk
     link did before the Lance root, but the worker's take-over moves only a
     table behind a link into the build area itself — never every searched
     table into its collection's folder, unattended."""
-    from app import vector_index
+    from app.store import vector_index
     vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
     clock = _maintainer_clock(monkeypatch)
     vector_index.ensure(rooted.coll)
@@ -746,7 +748,7 @@ def test_a_lost_lance_root_setting_never_moves_the_tables_by_itself(rooted, monk
 
 
 def test_with_a_lance_root_a_table_in_the_build_area_is_still_taken_over(rooted, monkeypatch):
-    from app import vector_index
+    from app.store import vector_index
     _to_build(rooted)
     clock = _maintainer_clock(monkeypatch)
     vector_index.ensure(rooted.coll)
@@ -760,7 +762,7 @@ def test_with_a_lance_root_a_table_in_the_build_area_is_still_taken_over(rooted,
 def test_a_lost_lance_root_setting_is_not_moved_by_a_swap_either(rooted, monkeypatch):
     """Case F's swap moves a table from the build area only (louise.py
     `_recreate_take_over`): a link elsewhere is nothing to do there."""
-    from app import louise
+    from app.surfaces import louise
     vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
     monkeypatch.setattr(config, "LANCE_ROOT", None)
     said = []

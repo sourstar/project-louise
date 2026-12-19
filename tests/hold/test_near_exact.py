@@ -107,7 +107,7 @@ def test_the_sweep_reaches_every_length_band_and_a_variation_never_reads_as_1():
 
 
 def test_exactness_is_read_from_the_collections_encoder_block():
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     base = {"url": "http://localai:8080", "embed_model": "m", "query_model": "m"}
     assert collections_mod.parse_recipe(base, where="t").exactness == "exact", \
         "bit-exact is the default again (operator, 2026-11-02: below 5 %, exact is the default)"
@@ -120,7 +120,7 @@ def test_exactness_is_read_from_the_collections_encoder_block():
 
 def test_only_a_vega_encoder_is_reloaded_by_the_gate():
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     assert run_check._reloader(SimpleNamespace(api="openai"), query=False) is None
     assert callable(run_check._reloader(SimpleNamespace(api="vega"), query=False))
 
@@ -184,3 +184,72 @@ def test_batches_further_apart_are_refused_and_bytes_stay_bytes_where_asked():
         "a collection that asks for exact holds batches to bytes"
     _codex, nocpu = _batched_gate(BatchCard(cos=0.999995), exactness="near", cpu=False)
     assert not nocpu.ok, "a near-exact run stands against a stored CPU reference"
+
+
+# THE FIRST MISSED REPRODUCTION ENDS THE MEASURING (operator, 2026-12-19: "It
+# shall stop at the first missed reproduction")
+
+class CountingCard(Card):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.asked = 0
+
+    def one(self, texts):
+        self.asked += len(texts)
+        return super().one(texts)
+
+
+def test_fresh_loads_stop_at_the_first_answer_past_the_bound():
+    texts = ["a", "bb", "ccc", "dddd"]
+    card = CountingCard(flip_on=2, cos=0.999999)
+    loads, closest = emb.fresh_loads(texts, card.one, card.reload, b"s", stop_below=1.0)
+    assert loads == 2 and closest < 1.0
+    assert card.loads == 2, "no third load after the miss"
+    assert card.asked == len(texts) + 1, "the first answer of load 2 missed: nothing after it"
+    # without a bound every load runs, as before
+    card = CountingCard(flip_on=2, cos=0.999999)
+    assert emb.fresh_loads(texts, card.one, card.reload, b"s")[0] == emb.NEAR_LOADS
+    assert card.asked == emb.NEAR_LOADS * len(texts)
+
+
+def test_fresh_loads_go_on_while_a_near_run_stays_within_its_bound():
+    card = CountingCard(flip_on=2, cos=0.999999)
+    loads, closest = emb.fresh_loads(["a", "bb", "ccc"], card.one, card.reload, b"s",
+                                     stop_below=emb.NEAR_VARIATION)
+    assert loads == emb.NEAR_LOADS and emb.NEAR_VARIATION <= closest < 1.0
+
+
+def test_an_exact_collection_skips_the_passes_after_its_first_miss():
+    """A flip on load 2 fails an exact run there: no third load is made."""
+    card = Card(flip_on=2)
+    _codex, run = _gate(card, exactness="exact")
+    assert not run.ok and run.load_variation < 1.0
+    assert card.loads == 2 and run.loads == 2
+
+
+def test_an_exact_run_that_misses_within_one_load_makes_no_fresh_load():
+    class Unstable(Card):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def one(self, texts):
+            self.calls += 1
+            out = fake_embed(texts)
+            if self.calls == 2:              # the second single-text pass
+                out[0] = _nudged(out[0], 0.9999999)
+            return out
+    card = Unstable()
+    _codex, run = _gate(card, exactness="exact")
+    assert not run.ok and run.reproducible is False
+    assert card.loads == 0, "the fresh loads are skipped once the run cannot be exact"
+
+
+def test_the_reason_names_the_first_answer_that_missed():
+    card = Card(flip_on=2)
+    _codex, run = _gate(card, exactness="exact")
+    assert run.first_miss and run.first_miss.startswith("the fresh loads: ")
+    assert "on load 2" in run.first_miss
+    assert "the first answer that missed: the fresh loads" in run.why()
+    _codex, ok = _gate(Card(), exactness="exact")
+    assert ok.ok and ok.first_miss is None

@@ -191,7 +191,8 @@ def _freeze(root: Path, snapshot_id: str):
 
 
 def _rescan(root: Path, corpus: Path) -> None:
-    from app import db, discovery
+    from app.store import db
+    from app.engines import discovery
     src = rec.local_collection(root, "plates", col.read(root, "plates"), corpus_dir=corpus)
     con = db.connect(src)
     try:
@@ -250,7 +251,7 @@ def test_an_unchanged_rebuild_writes_no_container_and_its_snapshot_lists_the_sam
 
 
 def test_a_part_whose_plates_moved_by_one_is_written_again_from_the_shards_frames(made, corpus, monkeypatch):
-    from app import plugin_io
+    from app.engines import plugin_io
     root = made
     _build(root, corpus)
     first = _freeze(root, "2026-09")
@@ -340,7 +341,7 @@ def test_a_stopped_rebuild_resumes_and_its_carried_parts_stay_the_shards(made, c
 def _keeping(monkeypatch, tmp_path):
     """The Met's and the Louvre's setting on this fixture's plugin: the parse
     keeps each record's plates on the fast cache."""
-    from app import config
+    from app.store import config
     from app.pack import plate_cache
     from app.plugins.gutenberg import SOURCE
     monkeypatch.setattr(config, "CACHE_DIR", str(tmp_path / "fast"))

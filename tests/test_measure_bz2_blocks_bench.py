@@ -7,7 +7,7 @@ from tools.measure import bz2_blocks_bench as bench
 
 
 def test_the_bench_makes_a_dump_indexes_it_and_compares_its_blocks(tmp_path, capsys, monkeypatch):
-    from app import config
+    from app.store import config
     monkeypatch.setattr(config, "CACHE_DIR", None)
     monkeypatch.setattr(config, "FILES_CACHE_DIR", None)
     dump = tmp_path / bench.REL

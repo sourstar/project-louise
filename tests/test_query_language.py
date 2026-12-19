@@ -1,5 +1,5 @@
 """The query's language without the chat model (05 §5.2, amended
-2026-10-10; app/query_language.py).
+2026-10-10; app/ask/query_language.py).
 
 Found live on 906f06b: the reading needs louise-chat-qwen3-8b, which the
 node's runner evicts; without it the work's one hit was shown in the
@@ -12,7 +12,8 @@ import json
 
 import pytest
 
-from app import collections as collections_mod, language_plan, llm, query_language
+from app.engines import collections as collections_mod, llm
+from app.ask import language_plan, query_language
 
 HELD = {"en", "de", "fr", "it", "es", "pt", "nl", "fi", "hu", "sv", "da", "no", "ro",
         "la", "eo", "pl", "tl", "el", "ru", "zh", "ja", "ko"}

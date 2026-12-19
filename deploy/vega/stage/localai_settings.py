@@ -36,7 +36,7 @@ recently used unpinned model.
 
 memory_reclaimer_threshold, 0.95 → 0.98 (operator, 2026-11-23, B: "Whats left
 are models and weights"; "0.98" to München the same evening). The keeper's
-budget (app/resident.py) counts the models' weights and keeps CONTEXT_RESERVE,
+budget (app/engines/resident.py) counts the models' weights and keeps CONTEXT_RESERVE,
 3,262 MiB, free under this line for working memory, so the line no longer has
 to leave that room itself. 0.98 × 32,656 MiB = 32,002 MiB: a budget of 28,741
 MiB for weights, the reserve above it, and 650 MiB between the line and the
@@ -67,7 +67,7 @@ reads the live settings and exits 1 naming each managed key that differs,
 changing nothing.
 
 PAGE INSTEAD OF UNLOAD (operator, 2026-11-24; platform.toml `[models]
-make_room = "page"`, app/model_evict.py): memory_reclaimer_enabled → false,
+make_room = "page"`, app/engines/model_evict.py): memory_reclaimer_enabled → false,
 the threshold kept. A card that holds more than its size — the driver
 paging idle models to host memory — reads full at every tick, and the
 reclaimer would unload the least recently used model each time; the
@@ -79,14 +79,14 @@ other back (the architecture session's review). Without it: "unload".
 THE KEEPER HOLDS THE RECLAIMER'S SWITCH, NOT THIS SCRIPT (2026-11-25). The
 file cannot say which MODE the node is in, and in query mode idle models
 are paged whatever the file says (operator, that day: "A for paging";
-app/model_evict.py `rule`). The deploy of bcdf0dc showed what follows: the
+app/engines/model_evict.py `rule`). The deploy of bcdf0dc showed what follows: the
 keeper turned the reclaimer off at 20:43:16Z, this script put it ON again
 at 20:43:52Z from the file's "unload", and the next beat turned it off at
 20:44:17Z — 25 s of a reclaimer that evicts over a card that reads full,
 at every deploy (one model went that way at 15:57Z). So `memory_reclaimer_
 enabled` is set here ONLY where LocalAI has none (a fresh install, before
 any keeper ran); where it already says on or off, that is the keeper's word
-(app/localai_reclaimer.py, held at every beat to the rule in force) and it
+(app/engines/localai_reclaimer.py, held at every beat to the rule in force) and it
 is neither written nor counted as drift. The threshold stays this script's.
 """
 from __future__ import annotations

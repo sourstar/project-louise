@@ -1,4 +1,4 @@
-# ro: frequent function words (general knowledge, not drawn from any query set); app/query_language.py
+# ro: frequent function words (general knowledge, not drawn from any query set); app/ask/query_language.py
 și
 în
 de

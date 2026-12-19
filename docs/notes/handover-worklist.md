@@ -20,7 +20,7 @@ through with the commit that closes them.
 |---|---|---|
 | Every plate carried; display admits JPEG/PNG only (operator) | CODE | merged (693ffcc); gutenberg parser 11 → RULE 1 re-creation on the node (NODE) |
 | A web source's page kept byte-exact (operator) | CODE | merged (fc4467f); deposit parser 3 |
-| The Library's dialogs ask only a name (RULE 2) | CODE | merged (16abd91): encoder by stated weights (app/encoder_resolve.py), recipe from `config/recipes/<plugin>.toml`, annotations targets from the claims. Kept, by the operator's earlier requests: the card's embed-mode, shared and grow-profile controls (`hold config apply --set` sets the first two since 2026-10-25, through the same writer); a take with no matching model is held, not served |
+| The Library's dialogs ask only a name (RULE 2) | CODE | merged (16abd91): encoder by stated weights (app/engines/encoder_resolve.py), recipe from `config/recipes/<plugin>.toml`, annotations targets from the claims. Kept, by the operator's earlier requests: the card's embed-mode, shared and grow-profile controls (`hold config apply --set` sets the first two since 2026-10-25, through the same writer); a take with no matching model is held, not served |
 | A deposit source's clone draws from the budget as it lands (invariant 5) | CODE | done 2026-10-25 |
 | A dateless record is a defect, never a silent exclusion (operator: A) | CODE + NODE | CODE done 2026-10-25: flagged as `cutoff-undated` on every build (06 §6.1/§6.2, corpus-inconsistencies.md); NODE: the count comes with the next build of gutenberg and pubmed, then the fix (the RDF census is running) |
 | Batched answers equal single-text bytes; the gate measures reproduction (operator: A) | CODE | done (c9ac138) |
@@ -29,13 +29,13 @@ through with the commit that closes them.
 
 | item | where | decision |
 |---|---|---|
-| The Library's document counts read every row (pubmed 40M, wikipedia-v8 75M: a core or two per refresh, capped at 10 % of the time; measured on the node 2026-10-25) | app/web.py `_document_counts` | build running counts kept by the stages (no operator answer; the default) |
+| The Library's document counts read every row (pubmed 40M, wikipedia-v8 75M: a core or two per refresh, capped at 10 % of the time; measured on the node 2026-10-25) | app/surfaces/web.py `_document_counts` | build running counts kept by the stages (no operator answer; the default) |
 | ~~`louise node start` / `node stop`~~ | 07 §7.3, CLAUDE.md invariant 2 | built 2026-10-25 (stop through state/node.sqlite, exit 0) |
-| ~~One route per command, `/api/<surface>/<noun>/<verb>`~~ | 07 §7.4 | built 2026-10-25 (app/api_commands.py; operator: A) |
+| ~~One route per command, `/api/<surface>/<noun>/<verb>`~~ | 07 §7.4 | built 2026-10-25 (app/surfaces/api_commands.py; operator: A) |
 | ~~The `centres`, `labels`, `model-agreement` and `evaluation` checks~~ | 03 §3.2 | marked "not built" in 03; `model-agreement` INCONCLUSIVE with its reason, no longer refused (2026-10-25) |
 | ~~`index build --vector` trains and ships the centres member~~ | 02 §2.4 | marked not built in 02 (2026-10-25) |
 | ~~`derive` / `replace --encoder-weights --engine`~~ | 07 §7.3 | amended 2026-10-25: never built, dropped; `--space FILE` names a new encoder |
-| ~~`hold config apply --set` (and 07 §7.6 telling users to run it)~~ | 07 | built 2026-10-25: the Library's writer moved to app/collection_file.py and is the one both use |
+| ~~`hold config apply --set` (and 07 §7.6 telling users to run it)~~ | 07 | built 2026-10-25: the Library's writer moved to app/engines/collection_file.py and is the one both use |
 | ~~`records fetch --slice/--snapshot`~~ | 07 (marked) | built 2026-10-25: slices the origin delivers whole (`slice_profiles`), recorded in the file after a complete fetch; the cutoff by the origin's rule |
 | `range` facet filter | 07 (marked) | build |
 | ~~`collection list --all`, `share serve <collection>` long form, `continue --through`~~ | 07 §7.3 | built 2026-10-25 (`serve`, `--through`); `--all` amended away |
@@ -57,7 +57,7 @@ through with the commit that closes them.
 ## 4. Defects in the text or code
 
 - ~~07 §7.3: the `reindex` entry was spliced into `drop-rows`' text.~~ (5da3dd9)
-- ~~app/louise.py: 24 mojibake sequences, visible in `--help`.~~ (repaired 2026-10-25)
+- ~~app/surfaces/louise.py: 24 mojibake sequences, visible in `--help`.~~ (repaired 2026-10-25)
 - ~~CLAUDE.md: "`pack build` until the migration lands".~~ (5da3dd9)
 - ~~tools/calibrate_space.py, tools/pack_convert.py~~: pack_convert removed (nothing used it); calibrate_space kept as the statistics `hold embedder calibrate` imports (07 §7.6, 2026-10-25).
 

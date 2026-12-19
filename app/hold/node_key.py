@@ -1,7 +1,7 @@
 """`hold key create` (07 §7.3): this peer's signing key, made once at
 NODE_KEY_PATH — a path, never a value (invariant 8) — readable by its
 owner alone, never overwritten; the public half written beside it when
-NODE_PUBLIC_KEY_PATH names where (app/identity.py). `hold key show`
+NODE_PUBLIC_KEY_PATH names where (app/store/identity.py). `hold key show`
 reads the public key and the trust list (app/hold/trust_file.py).
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ class KeyError_(CodexError):
 
 def create(path: Path | None = None, *, public_path: Path | None = None) -> str:
     """The key written; its public text. Refuses a path that exists."""
-    from app import config, identity
+    from app.store import config, identity
     from app.bundles import keys as node_keys
     p = path if path is not None else config.NODE_KEY_PATH
     if p is None:
@@ -48,7 +48,7 @@ def create(path: Path | None = None, *, public_path: Path | None = None) -> str:
 def show(root: Path | None = None) -> dict[str, Any]:
     """This peer's public key (or why none) and the trust list with each
     key's state: allow · deny · burned."""
-    from app import identity
+    from app.store import identity
     from app.hold import trust_file
     try:
         own = identity.own()

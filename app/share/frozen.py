@@ -50,7 +50,7 @@ def frozen_names(con=None) -> set[str]:
     """The frozen set, or the empty set when the node's store cannot be read
     — then nothing is filtered by freeze here; the worker's own gates read
     the same store and fail the same way."""
-    from app import node_state
+    from app.store import node_state
     try:
         return node_state.frozen_collections(con)
     except Exception:   # noqa: BLE001 — an unreadable store freezes nothing new
@@ -266,7 +266,7 @@ def track(root: Path, collections, node_con, *, client=None, key=None, own_key: 
             continue
         try:
             if key is None or own_key is None:
-                from app import identity
+                from app.store import identity
                 from app.bundles import keys as node_keys
                 key, own_key = node_keys.load_signing_key(), identity.own()
             p = fetch_mod.Puller(key=key, own_key=own_key, client=client, stop=stop, con=node_con,

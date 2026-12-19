@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from app import config, refs
+from app.store import config
+from app import refs
 from app.plugins.base import RefSyncState
 from app.refs import listing
 from app.refs import store as refs_store
@@ -103,7 +104,7 @@ def test_a_red_source_names_its_acknowledgement_by_the_sync_s_resolution(tmp_pat
     con.commit()
     con.close()
     assert "TERMS" in _row(listing.listing(path), "tlio")["ack"]
-    from app import licensing
+    from app.engines import licensing
     (tmp_path / "src" / "tlio" / licensing.REF_TERMS).write_bytes(b"terms\n")
     licensing.make_ref_ack(tmp_path / "src" / "tlio")
     assert _row(listing.listing(path), "tlio")["ack"] == "acknowledged"
@@ -113,7 +114,7 @@ def test_a_red_source_names_its_acknowledgement_by_the_sync_s_resolution(tmp_pat
 def client(isolated_config, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.api import app
+    from app.surfaces.api import app
     monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
     with TestClient(app) as c:
         yield c

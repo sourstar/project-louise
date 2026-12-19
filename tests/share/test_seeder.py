@@ -11,7 +11,10 @@ import pytest
 
 lt = pytest.importorskip("libtorrent")
 
-from app import collections as collections_mod, copy_state, db, licensing, louise  # noqa: E402
+from app.engines import collections as collections_mod, licensing
+from app.hold import copy_state
+from app.store import db
+from app.surfaces import louise  # noqa: E402
 from app.hold import held_file
 from app.acquire import seeding, transport_torrent as tt  # noqa: E402
 from app.hold import collection as col, shard as shard_mod, snapshot as sn  # noqa: E402
@@ -253,7 +256,7 @@ def test_the_served_tree_is_written_through_the_collection_s_door(node, monkeypa
     collection nothing is written and nothing announced (what is served is
     not this snapshot, 04 §4.2), said once; the next beat asks again. Under
     the node's own holding it goes on, registered for the retirement."""
-    from app import at_work
+    from app.store import at_work
     from app.hold import lock as lock_mod
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
     con = db.connect(c)
@@ -319,7 +322,7 @@ def test_share_narrows_what_is_served_and_a_changed_narrowing_is_served_again(no
     """04 §4.3 / 07 §7.8, 2026-10-07: `share --slices … --kinds …` writes
     `share_slices` / `share_kinds`; the seeder serves only those, and a
     whole-collection member always."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
     assert seeder.serves(c, f"records-{SLICE}") and seeder.serves(c, "validation")
     assert louise.main(["share", "collection", c.name, "--root", str(node), "--kinds", "vectors"]) == 0
@@ -355,7 +358,7 @@ def test_the_digest_offers_what_is_served_not_every_member_held(node, monkeypatc
     listed every member it held; a peer wanting every slice hung on the first
     part nobody served. The digest's `members` is what the seeder serves
     (04 §4.2: announcing what you do not serve would be a lie)."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.share import gossip
     c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
     (entry,) = gossip.entries(node, [c])

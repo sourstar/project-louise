@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import plugin_io
+from app.engines import plugin_io
 from app.acquire import budget, range_origin
 from app.acquire.specs import ACQUIRE_REGISTRY
 from app.hold import check as chk
@@ -208,7 +208,7 @@ def test_the_pool_re_parses_only_the_records_whose_bytes_are_the_origin_s(copy, 
 
 
 def test_the_origin_is_chosen_by_the_spec_and_the_plugin_s_hook(monkeypatch):
-    from app import louise
+    from app.surfaces import louise
     from app.hold import origin_run
     codex = SimpleNamespace(plugin="wikisource", collection_id="c-ws", parser=SimpleNamespace(version=1),
                             origin=SimpleNamespace(spec={"url": "https://dumps.example", "delta": {"mode": "dated-dumps"}}))

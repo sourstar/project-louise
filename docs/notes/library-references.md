@@ -12,7 +12,7 @@ The Library shows it as a THIRD KIND beside collections and annotations: shown, 
 |---|---|
 | name, and one line saying what it is | the source's `source_id` and its module's first docstring line |
 | what it answers | its `namespaces` (`celex:`, `eli:`, `urn:`/`akn:`, `wikidata:`, …): "facts by these ids"; or, for a readings source (TLIO, wikisource-readings), "readings of words and forms" |
-| licence class and acknowledgement | the source's `license_class`, and the ack state from `app/licensing.py` (THE resolution, invariant 9); the acknowledgement itself stays a command, never a dialog |
+| licence class and acknowledgement | the source's `license_class`, and the ack state from `app/engines/licensing.py` (THE resolution, invariant 9); the acknowledgement itself stays a command, never a dialog |
 | version | `ref_version` (the source's code), beside the one the store last synced (`ref_meta`) |
 | rows per table | `ref_meta.sync_info`'s `tables`, counted at the END of each completed sync (below), never at view time |
 | last sync, and what it read | `ref_meta.synced_at`, and `sync_info`'s `src`: the folder the sync was given |

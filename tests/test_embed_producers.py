@@ -16,7 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, config, db, discovery, embeddings, worker
+from app.engines import collections as collections_mod, discovery, embeddings
+from app.store import config, db
+from app.node import worker
+from app.node import worker_acquire
+from app.node import worker_deferrals
+from app.node import worker_embed
+from app.node import worker_publish
+from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
 RECIPE = collections_mod.EmbedRecipe(url="http://gpu-enc", api="openai", model="m",
@@ -46,7 +53,7 @@ def _feed_once(monkeypatch, con):
             return []
         served["done"] = True
         return rows
-    monkeypatch.setattr(worker, "_embed_candidates", candidates)
+    monkeypatch.setattr(worker_embed, "_embed_candidates", candidates)
     monkeypatch.setattr(embeddings, "held_chunks", lambda *a, **k: None)
     return rows
 
@@ -78,10 +85,10 @@ def test_two_documents_are_submitted_and_a_third_is_prepared(tmp_path, monkeypat
             inside["n"] -= 1
             events.append(("out", str(book_id), time.monotonic()))
         return 1
-    monkeypatch.setattr(worker, "_load_chunks", load)
+    monkeypatch.setattr(worker_embed, "_load_chunks", load)
     monkeypatch.setattr(embeddings, "upsert_book", upsert)
 
-    assert worker._embed_parallel(con, c, RECIPE, slots=2)
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert inside["max"] == 2, "never more than two submitted"
     prepared = sorted(t for kind, _, t in events if kind == "prepared")
     first_out = min(t for kind, _, t in events if kind == "out")
@@ -98,12 +105,12 @@ def test_a_long_document_stopped_between_slices_is_deferred_not_errored(tmp_path
     it out of every selection until a human cleared it."""
     c, con = _collection(tmp_path)
     _feed_once(monkeypatch, con)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": "x"}])
 
     def interrupted(*a, **k):
         raise embeddings.EmbedInterrupted("stopped after 64 of 785 chunks")
     monkeypatch.setattr(embeddings, "upsert_book", interrupted)
-    worker._embed_parallel(con, c, RECIPE, slots=2)
+    worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0] == 0
 
@@ -112,7 +119,7 @@ def test_a_long_document_stopped_between_slices_is_deferred_not_errored(tmp_path
 def running(monkeypatch):
     """The node running: a fresh node's state is paused, and a producer reads
     it itself (`_embedding_stands_down`)."""
-    from app import node_state
+    from app.store import node_state
     monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
 
 
@@ -160,13 +167,13 @@ def test_a_producer_stands_down_while_the_node_is_paused(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.01)
     calls = []
     monkeypatch.setattr(worker, "_producer_step", lambda con, col: calls.append(1) or False)
-    worker._paused.set()
+    worker_shared._paused.set()
     try:
         worker._sync_embed_producers([c])
         time.sleep(0.3)
         assert calls == [], "paused: nothing selected, nothing sent"
     finally:
-        worker._paused.clear()
+        worker_shared._paused.clear()
         threads = [t for t, _ in worker._embed_producers.values()]
         worker._sync_embed_producers([])
         for t in threads:
@@ -189,7 +196,7 @@ def test_indexing_and_fetching_yield_the_cpu_and_the_feeders_do_not(monkeypatch)
     seen = {}
 
     def background():
-        worker._background_priority()
+        worker_acquire._background_priority()
         seen["background"] = os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
 
     def producer():
@@ -198,7 +205,7 @@ def test_indexing_and_fetching_yield_the_cpu_and_the_feeders_do_not(monkeypatch)
         t = threading.Thread(target=fn)
         t.start()
         t.join(5)
-    worker._background_priority()        # on the main thread: a no-op
+    worker_acquire._background_priority()        # on the main thread: a no-op
     assert seen["background"] == min(19, main_before + config.BACKGROUND_NICE)
     assert seen["producer"] == main_before
     assert os.getpriority(os.PRIO_PROCESS, threading.get_native_id()) == main_before
@@ -216,11 +223,11 @@ def test_a_background_thread_started_by_one_does_not_compound(monkeypatch):
     seen = {}
 
     def inner():
-        worker._background_priority()
+        worker_acquire._background_priority()
         seen["inner"] = os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
 
     def outer():
-        worker._background_priority()
+        worker_acquire._background_priority()
         t = threading.Thread(target=inner)
         t.start()
         t.join(5)
@@ -235,7 +242,7 @@ def test_a_parse_child_sits_at_the_workers_base_plus_ten_whoever_started_it(monk
     """A child process inherits its starter's nice; started from a lowered
     pipeline thread, a relative nice(10) put it at 15, below the index
     maintainer — whose rule is that it yields to parsing."""
-    from app import parallel
+    from app.engines import parallel
     # the child's parent watch is a thread for the life of the process: not
     # in the test's (tests/conftest.py, nothing_only_a_child_does_is_done_here)
     monkeypatch.setattr(parallel, "watch_parent", lambda: None)
@@ -243,7 +250,7 @@ def test_a_parse_child_sits_at_the_workers_base_plus_ten_whoever_started_it(monk
     seen = {}
 
     def starter():
-        worker._lower_own_priority(config.BACKGROUND_NICE)   # a pipeline thread
+        worker_shared._lower_own_priority(config.BACKGROUND_NICE)   # a pipeline thread
         parallel._child_init({}, base)                        # what the child runs first
         seen["child"] = os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
     t = threading.Thread(target=starter)
@@ -271,10 +278,10 @@ def test_a_document_cut_to_nothing_is_marked_without_a_slot(tmp_path, monkeypatc
     held = embeddings.HeldRead({int(holding["native_id"]): {"c0": {"text": "x", "vector": None}}}, 0, None)
     monkeypatch.setattr(embeddings, "held_chunks", lambda *a, **k: held)
     loaded, sent = [], []
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: loaded.append(row["uid"]) or [])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: loaded.append(row["uid"]) or [])
     monkeypatch.setattr(embeddings, "upsert_book",
                         lambda book_id, *a, **k: sent.append(str(book_id)) or 0)
-    assert worker._embed_parallel(con, c, RECIPE, slots=2)
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     assert empty["uid"] not in loaded, "never cut"
     assert sorted(loaded) == sorted([holding["uid"], stale["uid"]]), "the others: the normal path"
     done = {u for (u,) in con.execute("SELECT uid FROM documents WHERE embed_done=1")}
@@ -295,11 +302,11 @@ def test_a_refill_whose_group_was_all_cut_to_nothing_takes_the_next(tmp_path, mo
     rows = con.execute("SELECT rowid AS rid, * FROM documents ORDER BY rowid").fetchall()
     assert len(rows) == 3
     groups = [[rows[0]], rows[1:]]                 # one to embed; then a group all cut to nothing
-    monkeypatch.setattr(worker, "_embed_candidates", lambda *a: groups.pop(0) if groups else [])
+    monkeypatch.setattr(worker_embed, "_embed_candidates", lambda *a: groups.pop(0) if groups else [])
     monkeypatch.setattr(embeddings, "held_chunks", lambda *a, **k: embeddings.HeldRead({}, 0, None))
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [])
     monkeypatch.setattr(embeddings, "upsert_book", lambda book_id, *a, **k: 0)
-    assert worker._embed_parallel(con, c, RECIPE, slots=2)
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     done = {u for (u,) in con.execute("SELECT uid FROM documents WHERE embed_done=1")}
     assert done == {r["uid"] for r in rows}, "the one embedded and the two cut to nothing"
 
@@ -307,17 +314,19 @@ def test_a_refill_whose_group_was_all_cut_to_nothing_takes_the_next(tmp_path, mo
 def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its_model(
         tmp_path, monkeypatch, running):
     """München, 2026-11-11: the stream's `keep_going` also asks whether another
-    collection's gate runs on its model (app/run_check.py `gating_elsewhere`),
+    collection's gate runs on its model (app/engines/run_check.py `gating_elsewhere`),
     so what it has in flight finishes and nothing more is sent meanwhile."""
     from types import SimpleNamespace
-    from app import run_check
+    from app.engines import run_check
     collection, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
-    for name in ("_license_allows", "_vector_writes_allowed", "_embedding_allowed"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: True)
+    # each gate where the worker's parts have it (app/node/worker_*.py)
+    for part, name in ((worker_shared, "_license_allows"), (worker_acquire, "_vector_writes_allowed"),
+                       (worker, "_embedding_allowed")):
+        monkeypatch.setattr(part, name, lambda *a, **k: True)
     monkeypatch.setattr(collections_mod, "recipe_for", lambda c: SimpleNamespace(concurrency=1))
     asked: list = []
-    monkeypatch.setattr(worker, "_embed_parallel",
+    monkeypatch.setattr(worker_embed, "_embed_parallel",
                         lambda con, col, recipe, *, slots, keep_going, may_go_on=None: asked.append(keep_going) or True)
     gating = {"other": None}
     monkeypatch.setattr(run_check, "gating_elsewhere", lambda c: gating["other"])
@@ -333,13 +342,13 @@ def test_a_producer_reads_the_nodes_mode_itself_not_only_the_main_loops_flag(tmp
     documents and deferred 65 every 6 s, 73+ times — `_paused` is set by the
     main loop's round, which a long round holds back. The producer asks the
     one table every gate asks (node_state.runs)."""
-    from app import node_state
+    from app.store import node_state
     c, _ = _collection(tmp_path)
     monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.01)
     calls = []
     monkeypatch.setattr(worker, "_producer_step", lambda con, col: calls.append(1) or False)
     monkeypatch.setattr(node_state, "worker_state", lambda con=None: "paused")
-    assert not worker._paused.is_set(), "the main loop has not said it"
+    assert not worker_shared._paused.is_set(), "the main loop has not said it"
     try:
         worker._sync_embed_producers([c])
         time.sleep(0.3)
@@ -360,12 +369,12 @@ def test_the_deferral_warning_names_its_reasons_with_their_counts(tmp_path, monk
     busy, timed out or …" named six causes and not which."""
     c, con = _collection(tmp_path)
     _feed_once(monkeypatch, con)
-    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: [{"text": "x"}])
 
     def busy(*a, **k):
         raise embeddings.EndpointBusy("the encoder answered 503 no_room_on_device")
     monkeypatch.setattr(embeddings, "upsert_book", busy)
-    worker._embed_parallel(con, c, RECIPE, slots=2)
+    worker_embed._embed_parallel(con, c, RECIPE, slots=2)
     (msg,) = [r[0] for r in con.execute("SELECT message FROM events WHERE stage='embed' AND level='warn'")]
     assert msg.startswith("3 document(s) deferred: 3 × EndpointBusy: the encoder answered 503 no_room_on_device"), msg
     assert "or the node's mode no longer running" not in msg
@@ -381,40 +390,42 @@ def test_an_idle_producer_says_why_once_per_change(tmp_path, monkeypatch):
     nine minutes, the card at 6 W, work ready, and not one line said which
     refusal held them. The producer names it: once per change, again every
     IDLE_SAY_EVERY_S while it holds — but "nothing to embed" only once."""
-    from app import run_check
+    from app.engines import run_check
     c, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
-    for name in ("_license_allows", "_vector_writes_allowed"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: True)
-    for name in ("_integrity_halts", "_endpoint_pause_holds", "_endpoint_busy_holds", "_preload_holds"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: False)
+    # each gate and each hold where the worker's parts have it (app/node/worker_*.py)
+    for part, name in ((worker_shared, "_license_allows"), (worker_acquire, "_vector_writes_allowed")):
+        monkeypatch.setattr(part, name, lambda *a, **k: True)
+    for part, name in ((worker, "_integrity_halts"), (worker_deferrals, "_endpoint_pause_holds"),
+                       (worker_publish, "_endpoint_busy_holds"), (worker_publish, "_preload_holds")):
+        monkeypatch.setattr(part, name, lambda *a, **k: False)
     held = {"why": "model http://gpu-enc m is being looked at by the look of beta (since 20:29:40Z)"}
 
     def gate(con, collection, *, stop=None):
         run_check._why_local.why = held["why"]
         return held["why"] is None
     monkeypatch.setattr(worker.backend_gate, "embed_allowed", gate)
-    monkeypatch.setattr(worker, "_quarantine_allows", lambda *a, **k: True)
-    worker._idle_said.pop(c.name, None)
+    monkeypatch.setattr(worker_acquire, "_quarantine_allows", lambda *a, **k: True)
+    worker_embed._idle_said.pop(c.name, None)
 
     def step():
-        worker._idle_local.why = None
+        worker_shared._idle_local.why = None
         if not worker._producer_step(con, c):
-            worker._say_idle(con, c)
+            worker_embed._say_idle(con, c)
 
     step(); step(); step()
     assert _idle_lines(con) == [f"embedding idle: {held['why']}"], "said once while it holds"
-    clock = {"t": time.monotonic() + worker.IDLE_SAY_EVERY_S + 1}
+    clock = {"t": time.monotonic() + worker_embed.IDLE_SAY_EVERY_S + 1}
     monkeypatch.setattr(worker.time, "monotonic", lambda: clock["t"])
     step()
     assert len(_idle_lines(con)) == 2, "said again after IDLE_SAY_EVERY_S"
     # the gate lets it through; nothing waits: the resting state, said once
     held["why"] = None
-    monkeypatch.setattr(worker, "_embed_candidates", lambda *a, **k: [])
+    monkeypatch.setattr(worker_embed, "_embed_candidates", lambda *a, **k: [])
     step()
-    clock["t"] += worker.IDLE_SAY_EVERY_S + 1
+    clock["t"] += worker_embed.IDLE_SAY_EVERY_S + 1
     step()
-    assert _idle_lines(con)[2:] == [f"embedding idle: {worker.NO_CANDIDATES}"]
+    assert _idle_lines(con)[2:] == [f"embedding idle: {worker_embed.NO_CANDIDATES}"]
     # embedding switched off names its mode
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "none"})
     step()
@@ -438,16 +449,16 @@ def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monke
     """München, 2026-12-04: pubmed allowed, 1,014 candidates, nothing embedded
     and nothing said — its first vector index build stood writers down (by
     design). The idle line names it."""
-    from app import vector_index
+    from app.store import vector_index
     c, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
-    monkeypatch.setattr(worker, "_license_allows", lambda *a, **k: True)
-    worker._idle_said.pop(c.name, None)
+    monkeypatch.setattr(worker_shared, "_license_allows", lambda *a, **k: True)
+    worker_embed._idle_said.pop(c.name, None)
     vector_index._rewriting.add(str(c.lance_dir))
     try:
-        worker._idle_local.why = None
+        worker_shared._idle_local.why = None
         assert worker._producer_step(con, c) is False
-        worker._say_idle(con, c)
+        worker_embed._say_idle(con, c)
     finally:
         vector_index._rewriting.discard(str(c.lance_dir))
     assert _idle_lines(con) == [("embedding idle: its vector table is being rewritten (a compaction, "

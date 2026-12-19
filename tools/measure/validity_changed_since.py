@@ -39,7 +39,7 @@ if str(ROOT) not in sys.path:
 
 
 def measure(con: sqlite3.Connection, *, today: int, examples: int = 10) -> dict:
-    from app import validity
+    from app.engines import validity
     con.row_factory = sqlite3.Row
     targets = {r[0] for r in con.execute("SELECT target FROM validity_amendments")}
     works: set[str] = set()
@@ -84,7 +84,7 @@ def measure(con: sqlite3.Connection, *, today: int, examples: int = 10) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app import validity
+    from app.engines import validity
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("manifest", type=Path)
     ap.add_argument("--examples", type=int, default=10)

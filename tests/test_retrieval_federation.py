@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from app import collections as collections_mod, db, fts, retrieval
+from app.engines import collections as collections_mod
+from app.store import db, fts
+from app.ask import retrieval
 from tests.capture_degeneration_golden import QUERIES, _index_gutenberg, _index_pubmed
 
 
@@ -25,7 +27,7 @@ def _gutenberg_collection(tmp_path):
 
 
 def test_federated_search_with_one_collection_matches_search_baseline(tmp_path, monkeypatch):
-    import app.config as config
+    import app.store.config as config
     monkeypatch.setattr(config, "REFS_DB_PATH", tmp_path / "refs.db")
 
     collection = _gutenberg_collection(tmp_path)
@@ -82,7 +84,7 @@ def test_federated_search_interleaves_by_rank_not_raw_score(tmp_path, monkeypatc
     short/keyword-dense (high BM25) — if federation were (incorrectly)
     implemented by comparing raw scores across collections, beta would
     dominate every position and the result would NOT interleave."""
-    import app.config as config
+    import app.store.config as config
     monkeypatch.setattr(config, "REFS_DB_PATH", tmp_path / "refs.db")
 
     alpha = _synthetic_collection(tmp_path, "alpha")

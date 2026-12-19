@@ -58,7 +58,7 @@ def kind_of(row) -> str:
 
 
 def pending_rows(collection, n: int, retries: int) -> list[dict]:
-    from app import db
+    from app.store import db
     con = db.read_only_connect(collection)
     if con is None:
         raise SystemExit(f"{collection.name}: no manifest")
@@ -69,7 +69,7 @@ def pending_rows(collection, n: int, retries: int) -> list[dict]:
 
 
 def rows_by_uid(collection, uids: list[str]) -> list[dict]:
-    from app import db
+    from app.store import db
     con = db.read_only_connect(collection)
     if con is None:
         raise SystemExit(f"{collection.name}: no manifest")
@@ -94,7 +94,7 @@ def clear_stream_cache() -> None:
 
 
 def measure(collection, rows: list[dict], profile: int) -> dict:
-    from app import plugin_io
+    from app.engines import plugin_io
     plugin = collection.plugin_instance()
     clear_stream_cache()
     spans = Counter()
@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--unpatched", action="store_true",
                     help="parse with mwparserfromhell's own parse_anything (mwp_imports.original())")
     a = ap.parse_args(argv)
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     c = collections_mod.by_name(a.collection)
     if c is None:
         raise SystemExit(f"{a.collection}: no such collection")

@@ -1,5 +1,5 @@
 """A STAGE THAT MAKES NO PROGRESS SAYS SO BY ITSELF (the lessons of
-EUR-Lex5.next, row G3; app/stage_progress.py): the operator's monitor knew a
+EUR-Lex5.next, row G3; app/node/stage_progress.py): the operator's monitor knew a
 "hang" and a "done not rising"; the worker says both — one step that has
 not ended, or steps tried and none committing, for STALL_S — once, again
 every SAY_EVERY_S, and once more when the stage commits again. It reports
@@ -12,7 +12,8 @@ import pytest
 
 from tests.test_worker_memory_deferral import DEFER, _patch, _setup
 
-from app import stage_progress as sp, worker
+from app.node import stage_progress as sp, worker
+from app.node import worker_embed
 
 M = 60.0
 
@@ -128,7 +129,7 @@ def test_the_watcher_looks_until_it_is_stopped_and_never_raises(monkeypatch):
 #
 # With the producers on, every document is embedded inside ONE call that
 # selects, embeds and commits for as long as it may go on
-# (`worker._embed_parallel`). Only `_execute_step` was noted: rdf and fts. An
+# (`worker_embed._embed_parallel`). Only `_execute_step` was noted: rdf and fts. An
 # embed stage that stood for hours was said by nobody.
 
 def _stream(collection, stage, *, at):
@@ -204,7 +205,8 @@ def test_a_stream_whose_every_document_defers_is_a_try():
 
 from tests.test_worker_parallel_embed import FakePlugin, collection  # noqa: E402,F401
 
-from app import collections as collections_mod, db, embeddings  # noqa: E402
+from app.engines import collections as collections_mod, embeddings
+from app.store import db  # noqa: E402
 
 
 def test_the_workers_embed_stream_is_noted_with_its_commits(collection, monkeypatch):
@@ -216,14 +218,14 @@ def test_the_workers_embed_stream_is_noted_with_its_commits(collection, monkeypa
     monkeypatch.setattr(sp, "committed", lambda *key, **kw: (notes.append(
         (key, sp._flows[key]["in_step"][0])), real(*key, **kw))[1])
     recipe = collections_mod.recipe_for(collection)
-    assert worker._execute_stream(con, collection, recipe) is True
+    assert worker_embed._execute_stream(con, collection, recipe) is True
     assert notes and set(notes) == {((collection.name, "embed"), "fake:1")}, \
         "each batch committed is noted, inside the step that began on the first candidate"
     flow = sp._flows[(collection.name, "embed")]
     assert flow["in_step"] is None and flow["tries"] == 0 and flow["idle_since"] is None
     # nothing left: a call that selects nothing is neither a try nor progress
     before = dict(flow)
-    assert worker._execute_stream(con, collection, recipe) is False
+    assert worker_embed._execute_stream(con, collection, recipe) is False
     assert sp._flows[(collection.name, "embed")] == before
 
 
@@ -234,7 +236,7 @@ def test_the_workers_embed_stream_that_defers_everything_is_a_try(collection, mo
         import httpx
         raise httpx.ConnectError("connection refused")
     monkeypatch.setattr(embeddings, "_embed_texts", down)
-    assert worker._execute_stream(con, collection, collections_mod.recipe_for(collection)) is False
+    assert worker_embed._execute_stream(con, collection, collections_mod.recipe_for(collection)) is False
     flow = sp._flows[(collection.name, "embed")]
     assert flow["tries"] == 1 and flow["last_uid"] and flow["idle_since"] is not None
     assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
@@ -245,11 +247,13 @@ def test_both_callers_of_the_stream_go_through_the_noted_one():
     # stream itself would embed unseen by the watcher
     import ast
     import inspect
-    tree = ast.parse(inspect.getsource(worker))
+    from tools import stages
+    trees = [stages.tree_of(m) for m in stages.worker_modules()]     # the worker's own module and its parts
 
     def callers(name):
-        return {f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+        # `name(…)` in the module that defines it, `worker_embed.name(…)` from another of the worker's
+        return {f.name for tree in trees for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
                 for n in ast.walk(f) if isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Name) and n.func.id == name}
+                and name in (getattr(n.func, "id", ""), getattr(n.func, "attr", ""))}
     assert callers("_embed_parallel") == {"_execute_stream"}
     assert callers("_execute_stream") == {"_producer_step", "_run_one_step"}

@@ -218,7 +218,7 @@ def walk(con, codex, snapshot, start: str, *, relation: str | None = None, depth
 def _acknowledged(root: Path, name: str, codex) -> bool:
     """Invariant 9: an edge is the records' own data. `licensing.state_on_disk`
     is the judgement; the walk never asked (2026-12-18)."""
-    from app import licensing
+    from app.engines import licensing
     return licensing.state_on_disk(root, name, codex) != licensing.MISSING
 
 
@@ -227,12 +227,12 @@ def _listed(root: Path) -> list[tuple[str, Any]]:
     §7.4) and without a collection whose terms are not acknowledged: it is
     not walked, and the answer's `collections` — what was searched — does not
     name it."""
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     return [(n, c) for n, c in collections_mod.listed_seen(root) if _acknowledged(root, n, c)]
 
 
 def _resolved(root: Path, ref: str) -> tuple[str, Any]:
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     name, codex = collections_mod.resolve_seen(root, ref)
     if not _acknowledged(root, name, codex):
         raise TraverseError(f"{name}: its terms are not acknowledged; nothing of it is used (04 §4.4)")
@@ -274,7 +274,7 @@ def traverse(id_: str, *, relation: str | None = None, depth: int = 1, collectio
     held Codex collection whose plugin owns the id's prefix, or — for a
     canonical id — every held Codex collection."""
     from contextlib import closing
-    from app import collections as collections_mod
+    from app.engines import collections as collections_mod
     from app.hold import collection as col
     from app.share import coverage as cov, seeder
     if not isinstance(id_, str) or ":" not in id_:

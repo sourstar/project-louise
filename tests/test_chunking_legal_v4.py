@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from app import chunking_legal as cl
+from app.format import chunking_legal as cl
 from app.plugins.wikidata import chunker as wd
 
 SHA = "sha256:" + "ab" * 32
