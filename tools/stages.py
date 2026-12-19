@@ -317,6 +317,20 @@ def _is_module(module: str, package_dir: Path) -> bool:
 
 
 @lru_cache(maxsize=None)
+def _written_in(module: str, package_dir: Path = APP) -> dict[int, int]:
+    """id(a function of the module) -> id(the top-level statement it is written
+    in): itself for a function at the module's top, its class for a method,
+    the outermost function for a nested one. (`tree_of` is cached: a node's
+    id is its identity for the life of the process.)"""
+    out: dict[int, int] = {}
+    for top in tree_of(module, package_dir).body:
+        for node in ast.walk(top):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out[id(node)] = id(top)
+    return out
+
+
+@lru_cache(maxsize=None)
 def _aliases(module: str, package_dir: Path = APP) -> dict[str, tuple[str, str]]:
     """What each imported name of a module stands for, wherever the import is
     written (top of the file or inside a function): name -> (module under
@@ -374,9 +388,18 @@ def reach(spec: str, depth: int = 4, package_dir: Path = APP) -> dict[str, str]:
         named |= {v.id for n in ast.walk(fn) if isinstance(n, ast.Call)
                   for v in [*n.args, *(k.value for k in n.keywords)]
                   if isinstance(v, ast.Name) and v.id not in local}
+        # A BARE NAME IS A FUNCTION THE CALLER CAN SEE: one at the module's top, or one written in the
+        # same top-level statement as the caller (its own nested function, its encloser's). A function
+        # nested in ANOTHER is reached through that other, which is walked with what is inside it —
+        # never by its bare name from elsewhere. `_mode_models` says its lines through a local `log`,
+        # and the module's first `log` is the one inside `_read_log`, which opens a collection: read as
+        # called by the mode's runner once the worker's parts made it the first of its name (2026-12-19).
+        within = _written_in(mod, package_dir)
         for name_ in named:
             head, _, rest = name_.partition(".")
             if not rest:
+                if head in here and within[id(here[head])] not in (id(here[head]), within.get(id(fn))):
+                    continue
                 if head in here:
                     todo.append(((mod, head), d + 1, key))
                 elif head in aliases and aliases[head][1]:

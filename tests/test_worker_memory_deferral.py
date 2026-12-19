@@ -286,7 +286,7 @@ def test_the_rounds_parse_stops_with_the_worker_and_a_direct_call_does_not(why, 
     c, con, row = _setup(tmp_path, "fts")
     before = _state(con, row["uid"])
     event = threading.Event()
-    monkeypatch.setattr(worker, "_stop" if why == "stop" else "_acquire_only", event)
+    monkeypatch.setattr(worker_shared, "_stop" if why == "stop" else "_acquire_only", event)
     event.set()
     assert worker._execute_step(con, c, "fts", row) is False
     assert _state(con, row["uid"]) == before, "stopped before it parsed: nothing written"

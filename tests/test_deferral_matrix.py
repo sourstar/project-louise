@@ -216,8 +216,9 @@ def _defers(body: list[ast.stmt]) -> bool:
     return False
 
 
-def _function(name: str) -> ast.FunctionDef:
-    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(worker, name))))
+def _function(module, name: str) -> ast.FunctionDef:
+    """`name` of the worker's own module (the step's ladder) or of its classifiers' (worker_deferrals)."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(module, name))))
     return tree.body[0]
 
 
@@ -226,7 +227,7 @@ NOT_A_KIND = {"getattr", "path_of", "for_a_person", "role_of"}
 
 
 def test_the_table_names_every_deferral_of_the_step():
-    handler = next(n for n in ast.walk(_function("_run_step")) if isinstance(n, ast.ExceptHandler)
+    handler = next(n for n in ast.walk(_function(worker, "_run_step")) if isinstance(n, ast.ExceptHandler)
                    and isinstance(n.type, ast.Name) and n.type.id == "Exception")
     in_code: set[str] = set()
     assigned: dict[str, set[str]] = {}          # `timeout = endpoint_timed_out(e) …`: the name stands for the test
@@ -248,7 +249,7 @@ def test_the_table_names_every_deferral_of_the_step():
 
 
 def test_the_table_names_every_term_of_the_streams_rule():
-    fn = _function("transient_failure")
+    fn = _function(worker_deferrals, "transient_failure")
     returned = next(n for n in ast.walk(fn) if isinstance(n, ast.Return))
     in_code = _names(returned.value)
     in_table = {n for k in DEFERRALS for n in k.known_as}

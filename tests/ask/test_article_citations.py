@@ -29,7 +29,8 @@ def _stages(con, c, *stages):
                               f"AND in_scope=1 LIMIT 1").fetchone()
             if row is None:
                 break
-            getattr(worker, f"stage_{stage}")(con, row, c)
+            # the worker's own table of its stages: each is in its own module (worker_rdf.stage_rdf, …)
+            worker.STAGES[stage](con, row, c)
             if con.in_transaction:
                 con.execute("COMMIT")
 

@@ -20,7 +20,9 @@ from app.engines import collections as collections_mod, discovery, embeddings
 from app.store import config, db
 from app.node import worker
 from app.node import worker_acquire
+from app.node import worker_deferrals
 from app.node import worker_embed
+from app.node import worker_publish
 from app.node import worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -318,8 +320,10 @@ def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its
     from app.engines import run_check
     collection, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
-    for name in ("_license_allows", "_vector_writes_allowed", "_embedding_allowed"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: True)
+    # each gate where the worker's parts have it (app/node/worker_*.py)
+    for part, name in ((worker_shared, "_license_allows"), (worker_acquire, "_vector_writes_allowed"),
+                       (worker, "_embedding_allowed")):
+        monkeypatch.setattr(part, name, lambda *a, **k: True)
     monkeypatch.setattr(collections_mod, "recipe_for", lambda c: SimpleNamespace(concurrency=1))
     asked: list = []
     monkeypatch.setattr(worker_embed, "_embed_parallel",
@@ -389,10 +393,12 @@ def test_an_idle_producer_says_why_once_per_change(tmp_path, monkeypatch):
     from app.engines import run_check
     c, con = _collection(tmp_path)
     monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
-    for name in ("_license_allows", "_vector_writes_allowed"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: True)
-    for name in ("_integrity_halts", "_endpoint_pause_holds", "_endpoint_busy_holds", "_preload_holds"):
-        monkeypatch.setattr(worker, name, lambda *a, **k: False)
+    # each gate and each hold where the worker's parts have it (app/node/worker_*.py)
+    for part, name in ((worker_shared, "_license_allows"), (worker_acquire, "_vector_writes_allowed")):
+        monkeypatch.setattr(part, name, lambda *a, **k: True)
+    for part, name in ((worker, "_integrity_halts"), (worker_deferrals, "_endpoint_pause_holds"),
+                       (worker_publish, "_endpoint_busy_holds"), (worker_publish, "_preload_holds")):
+        monkeypatch.setattr(part, name, lambda *a, **k: False)
     held = {"why": "model http://gpu-enc m is being looked at by the look of beta (since 20:29:40Z)"}
 
     def gate(con, collection, *, stop=None):

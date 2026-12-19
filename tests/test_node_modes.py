@@ -16,6 +16,7 @@ what it downloaded into the manifest and kept the vector-index maintainer
 running — parsing and indexing under a button that named neither — and a scan
 already running ignored a pause until it ended.
 """
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -147,7 +148,7 @@ def test_download_only_fetches_and_does_not_scan(collection, monkeypatch):
 @pytest.mark.parametrize("flag", ["_paused", "_acquire_only"])
 def test_a_plain_scan_is_owed_in_every_mode_that_parses_nothing(collection, monkeypatch, flag):
     con = db.connect(collection)
-    getattr(worker, flag).set()
+    getattr(worker_shared, flag).set()
     worker_acquire._scan_only(con, collection, "background fetch finished")
     assert con.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
     assert worker_scan._take_owed_scans() == {"alpha"}
@@ -239,13 +240,14 @@ def test_both_embed_paths_hand_the_mode_aware_stop_to_the_write():
     for fn in (worker_embed.stage_embed, worker_embed._embed_parallel):
         source = inspect.getsource(fn)
         assert "stop=_embed_stop" in source, fn.__name__
-        assert "stop=_stop" not in source, fn.__name__
+        # the plain stop is what the runners share now: `stop=worker_shared._stop`, or bare
+        assert not re.search(r"stop=(\w+\.)?_stop\b", source), fn.__name__
 
 
 @pytest.mark.parametrize("flag", ["_paused", "_acquire_only"])
 def test_the_embed_stop_follows_every_mode_that_embeds_nothing(flag):
     assert worker_embed._embed_stop.is_set() is False
-    getattr(worker, flag).set()
+    getattr(worker_shared, flag).set()
     assert worker_embed._embed_stop.is_set() is True
 
 

@@ -247,11 +247,13 @@ def test_both_callers_of_the_stream_go_through_the_noted_one():
     # stream itself would embed unseen by the watcher
     import ast
     import inspect
-    tree = ast.parse(inspect.getsource(worker))
+    from tools import stages
+    trees = [stages.tree_of(m) for m in stages.worker_modules()]     # the worker's own module and its parts
 
     def callers(name):
-        return {f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+        # `name(…)` in the module that defines it, `worker_embed.name(…)` from another of the worker's
+        return {f.name for tree in trees for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
                 for n in ast.walk(f) if isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Name) and n.func.id == name}
+                and name in (getattr(n.func, "id", ""), getattr(n.func, "attr", ""))}
     assert callers("_embed_parallel") == {"_execute_stream"}
     assert callers("_execute_stream") == {"_producer_step", "_run_one_step"}

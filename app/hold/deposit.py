@@ -532,10 +532,12 @@ def reset(name: str) -> int:
 def _index(collection, con, uid: str) -> None:
     """The worker's rdf and fts stages, for this document, now. Each stage
     opens its own `BEGIN IMMEDIATE` once its long part is done and leaves
-    the commit to its caller (app/node/worker.py) — this is that caller."""
-    from app.node import worker_fts
-    from app.node import worker_rdf
-    for stage in (worker_rdf.stage_rdf, worker_fts.stage_fts):
+    the commit to its caller (app/node/worker.py) — this is that caller.
+    Taken from the worker's own table of its stages (`STAGES`): one import
+    upward, as before the stages went to their own modules (the layout's
+    debt is counted in imports, and none is added, 07 §7.4)."""
+    from app.node import worker
+    for stage in (worker.STAGES["rdf"], worker.STAGES["fts"]):
         row = con.execute("SELECT * FROM documents WHERE uid=?", (uid,)).fetchone()
         try:
             stage(con, row, collection)

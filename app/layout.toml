@@ -240,7 +240,7 @@ upward = [
     "engines.parallel -> node.scheduled_checks",
     "engines.resident -> node.health",
     "engines.resident -> node.node_show",
-    "engines.run_check -> node.worker",
+    "engines.run_check -> node.worker_deferrals",
     # engines -> share: 4
     "acquire.seeding -> share.seeder",
     "engines.collection_file -> share.precision",
@@ -316,8 +316,8 @@ upward = [
     "engines.run_check -> hold.shard",
     "engines.spaces -> hold.refit",
     # hold -> node: 5
-    "bundles.genesis -> node.worker",
-    "bundles.importer -> node.worker",
+    "bundles.genesis -> node.worker_deferrals",
+    "bundles.importer -> node.worker_deferrals",
     "hold.effective_config -> node.node_show",
     "hold.deposit -> node.jobs",
     "hold.deposit -> node.worker",

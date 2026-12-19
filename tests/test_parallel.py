@@ -1157,7 +1157,8 @@ def test_the_worker_beat_releases_the_pool_and_says_so(monkeypatch):
     """The call sits on the beat thread beside the shares line (telemetry-
     shaped work, never a pipeline thread), and a release is one log line."""
     import inspect
-    src = inspect.getsource(worker)
+    from app.node import worker_publish                   # the beat is the statistics publisher's
+    src = inspect.getsource(worker_publish._stats_publisher)
     beat = src[src.index("_log_shares(con, [c.manifest_path for c in collections])"):]
     beat = beat[:beat.index("except Exception")]
     assert "parallel.release_idle(config.PARSE_IDLE_RELEASE_S)" in beat

@@ -34,7 +34,7 @@ from collections import Counter
 
 import pytest
 
-from tools import layout, sql_cost
+from tools import layout, sql_cost, stages
 
 ROWS = sql_cost.load()
 BY_NAME = {q.sql: q for q in ROWS}
@@ -51,7 +51,10 @@ ROUND_ERRORS_TODAY = 11
 #: statements a PAGE runs whose count grows with the corpus
 PAGE_CORPUS_TODAY = 1
 #: modules outside the store layer that run SQL on `documents` (§5.7's own
-#: test), and the statements written inside a function, which no row names
+#: test), and the statements written inside a function, which no row names.
+#: THE WORKER COUNTS AS THE ONE MODULE IT WAS (`_outside`): its parts hold the
+#: statements it held, and dividing a module adds none — six files of it
+#: have SQL where one had, and the debt is not six times the worker's.
 OUTSIDE_THE_STORE_TODAY = 61
 UNNAMED_TODAY = 211
 
@@ -137,20 +140,36 @@ def test_what_the_table_says_nothing_runs_is_named_by_no_code():
     assert kept, "the rows kept as the record of what is not run"
     assert {n: sql_cost.users(n) for n in kept if sql_cost.users(n)} == {}
     # and the helper sees a user where there is one
-    assert sql_cost.users("node.worker_shared:_RDF_PENDING") == ["node.worker"]
+    assert sql_cost.users("node.worker_shared:_RDF_PENDING") == ["node.worker_acquire", "node.worker_embed"]
     assert "surfaces.louise" in sql_cost.users("node.worker_embed:_RESIDUAL_SQL") \
-        or sql_cost.users("node.worker_embed:_RESIDUAL_SQL") == ["node.worker"]
+        or sql_cost.users("node.worker_embed:_RESIDUAL_SQL") == ["node.worker_embed"]
 
 
 # ── the debts ──────────────────────────────────────────────────────────────
+def _outside(modules: set[str]) -> list[str]:
+    """The modules outside the store layer among `modules`, the worker's parts
+    (tools/stages.py `worker_modules`) as the worker's one name."""
+    table, parts = layout.load(), set(stages.worker_modules())
+    return sorted({stages.WORKER if m in parts else m for m in modules if table.owner(m).name != "store"})
+
+
+def test_the_worker_s_parts_are_counted_and_as_one():
+    """The fold hides nothing: more than one of the worker's parts runs SQL on
+    `documents` (so the fold is doing something), each is a module the
+    layout knows, and none is in the store's layer."""
+    modules = set(sql_cost.unnamed()) | {n.split(":")[0] for n in sql_cost.named()}
+    parts = modules & set(stages.worker_modules())
+    assert len(parts) > 1 and stages.WORKER in _outside(modules)
+    assert len(_outside(modules)) == len(_outside(modules - parts)) + 1
+
+
 def test_the_debts_only_go_down():
     by = Counter((q.runs, q.cost) for q in ROWS)
     assert by[("round", "errors")] <= ROUND_ERRORS_TODAY
     assert by[("page", "corpus")] <= PAGE_CORPUS_TODAY
-    table = layout.load()
     unnamed = sql_cost.unnamed()
     modules = set(unnamed) | {n.split(":")[0] for n in sql_cost.named()}
-    outside = sorted(m for m in modules if table.owner(m).name != "store")
+    outside = _outside(modules)
     assert len(outside) <= OUTSIDE_THE_STORE_TODAY, outside
     assert sum(unnamed.values()) <= UNNAMED_TODAY, (
         "SQL on `documents` written inside a function has no row and no cost test: bind it to a "
@@ -161,11 +180,10 @@ def test_the_debts_are_todays_numbers():
     """A debt that went down is written down: the pin follows it, or the
     next statement added takes the room it left."""
     by = Counter((q.runs, q.cost) for q in ROWS)
-    table = layout.load()
     unnamed = sql_cost.unnamed()
     modules = set(unnamed) | {n.split(":")[0] for n in sql_cost.named()}
     assert (by[("round", "errors")], by[("page", "corpus")],
-            sum(1 for m in modules if table.owner(m).name != "store"), sum(unnamed.values())) == (
+            len(_outside(modules)), sum(unnamed.values())) == (
         ROUND_ERRORS_TODAY, PAGE_CORPUS_TODAY, OUTSIDE_THE_STORE_TODAY, UNNAMED_TODAY)
 
 

@@ -25,8 +25,11 @@ from pathlib import Path
 import pytest
 
 from app.store import fetch_switches as fs
+from tools import stages
 
 REPO = Path(__file__).resolve().parents[1]
+#: the worker's files: its own module and the parts it was divided into (tools/stages.py)
+WORKER_FILES = [f"app/{m.replace('.', '/')}.py" for m in stages.worker_modules()]
 SWITCHES = {s.name: s for s in fs.switches()}
 FETCHERS = fs.fetchers()
 CELLS = [(f, phase, s) for f in FETCHERS for phase in fs.PHASES for s in fs.switches()
@@ -45,6 +48,16 @@ def _function(path: str, name: str) -> str:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
             return ast.get_source_segment(text, node) or ""
     raise AssertionError(f"{path} has no function {name}")
+
+
+def _worker_function(name: str) -> str:
+    """The source of the worker's function `name`, in whichever of its files it is."""
+    for path in WORKER_FILES:
+        try:
+            return _function(path, name)
+        except AssertionError:
+            continue
+    raise AssertionError(f"the worker has no function {name}")
 
 
 def _at(where: str) -> tuple[str, str]:
@@ -154,21 +167,25 @@ def test_a_fetch_s_stop_is_composed_in_one_place():
     themselves, and nothing but `_fetch_stop` builds a stop on the event of
     the node's mode."""
     for function in ("_acquire_worker", "_archive_worker", "_intake_stop", "_history_stop"):
-        assert "_AnyStop(" not in _function("app/node/worker.py", function), function
-    text = (REPO / "app/node/worker.py").read_text(encoding="utf-8")
-    tree = ast.parse(text)
-    inside: dict[int, str] = {}
-    for fn in ast.walk(tree):
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for n in ast.walk(fn):
-                inside.setdefault(id(n), fn.name)
+        assert "_AnyStop(" not in _worker_function(function), function
     carrying = {"_paused", "_own_pause_event", "_acquire_off_event", "_gone_event"}
-    built = []
-    for call in ast.walk(tree):
-        if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_AnyStop":
-            names = {n.id for a in call.args for n in ast.walk(a) if isinstance(n, ast.Name)}
-            if names & carrying:
-                built.append(inside.get(id(call), "<module>"))
+    built, stops = [], 0
+    for path in WORKER_FILES:
+        tree = ast.parse((REPO / path).read_text(encoding="utf-8"))
+        inside: dict[int, str] = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for n in ast.walk(fn):
+                    inside.setdefault(id(n), fn.name)
+        for call in ast.walk(tree):
+            # `_AnyStop(…)` where it is defined, `worker_shared._AnyStop(…)` from another of the worker's files
+            if isinstance(call, ast.Call) and "_AnyStop" in (getattr(call.func, "id", ""), getattr(call.func, "attr", "")):
+                stops += 1
+                names = {n.id for a in call.args for n in ast.walk(a) if isinstance(n, ast.Name)} \
+                    | {n.attr for a in call.args for n in ast.walk(a) if isinstance(n, ast.Attribute)}
+                if names & carrying:
+                    built.append(f"{path}:{inside.get(id(call), '<module>')}")
+    assert stops, "the reading found where the worker puts a stop together"
     assert built == [], f"a stop on a fetch switch's event is built outside `_fetch_stop`: {built}"
 
 
@@ -185,12 +202,10 @@ def test_whether_the_mode_fetches_is_asked_through_the_door():
         n = len(re.findall(r"node_state\.FETCH\b", path.read_text(encoding="utf-8")))
         if n:
             named[rel] = n
-    assert named == {"app/node/worker.py": 1}, named
-    settle = [fn.name for fn in ast.walk(ast.parse((REPO / "app/node/worker.py").read_text(encoding="utf-8")))
-              if isinstance(fn, ast.FunctionDef)
-              and "node_state.mode_runs(node_state.worker_state(), node_state.FETCH)"
-              in (ast.get_source_segment((REPO / "app/node/worker.py").read_text(encoding="utf-8"), fn) or "")]
-    assert settle, "the one use left is the settle's, of the mode alone"
+    assert named == {"app/node/worker_publish.py": 1}, named
+    assert "node_state.mode_runs(node_state.worker_state(), node_state.FETCH)" \
+        in _function("app/node/worker_publish.py", "_settle_runs_for_search"), \
+        "the one use left is the settle's, of the mode alone"
 
 
 def test_a_fetcher_with_no_row_is_refused():
@@ -276,16 +291,17 @@ def test_one_reading_serves_a_whole_beat(store, monkeypatch):
 
 @pytest.fixture
 def events(monkeypatch):
-    """The worker's events, each a fresh one, for a collection of this test."""
-    from app.node import worker
+    """The worker's events, each a fresh one, for a collection of this test:
+    (where a fetch's stop is put together, the collection's name)."""
+    from app.node import worker_acquire, worker_shared
     name = "stop-from-its-row"
-    for d in (worker._own_pauses, worker._gone):
+    for d in (worker_acquire._own_pauses, worker_acquire._gone):
         monkeypatch.setitem(d, name, threading.Event())
-    monkeypatch.setattr(worker, "_frozen_events", {name: threading.Event()})
-    monkeypatch.setattr(worker, "_acquire_off_events", {name: threading.Event()})
-    monkeypatch.setattr(worker, "_paused", threading.Event())
-    monkeypatch.setattr(worker, "_stop", threading.Event())
-    return worker, name
+    monkeypatch.setattr(worker_shared, "_frozen_events", {name: threading.Event()})
+    monkeypatch.setattr(worker_shared, "_acquire_off_events", {name: threading.Event()})
+    monkeypatch.setattr(worker_shared, "_paused", threading.Event())
+    monkeypatch.setattr(worker_shared, "_stop", threading.Event())
+    return worker_acquire, name
 
 
 def test_every_switch_of_the_table_has_the_event_that_carries_it(events):
@@ -342,13 +358,14 @@ def test_leaving_is_the_pause_and_the_retirement_and_never_the_freeze(events):
         stop = worker._fetch_stop(fetcher, name)
         assert stop.leaves is not None and not stop.leaves.is_set()
         assert list(stop.leaves._events) == [stop.of[s] for s in fs.leaving()]
+    from app.node import worker as loop, worker_shared
     worker._frozen_event(name).set()
-    worker._paused.set()
-    stop = worker._intake_stop(name)
+    worker_shared._paused.set()
+    stop = loop._intake_stop(name)
     assert stop.is_set() and not stop.leaves.is_set(), "a freeze and the node's mode are not leaving"
     for switch in fs.leaving():
         worker._switch_event(switch, name).set()
-        assert worker._intake_stop(name).leaves.is_set(), switch
+        assert loop._intake_stop(name).leaves.is_set(), switch
         worker._switch_event(switch, name).clear()
     # a row that heeds neither has nothing to ask apart
     assert worker._fetch_stop(fs.ANCHOR, name).leaves is None

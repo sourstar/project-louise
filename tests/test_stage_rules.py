@@ -41,12 +41,15 @@ RUNNERS: list[dict] = TABLE["runner"]
 UNITS: list[dict] = TABLE["unit"]
 
 MAIN = "main loop"
-#: the module that starts the node's threads, as tools/stages.py names a module: under app/
-WORKER = "node.worker"
+#: the worker's own module, as tools/stages.py names a module: under app/
+WORKER = stages.WORKER
 
 
 def _worker_threads() -> dict[str, stages.Start]:
-    return {s.name: s for s in stages.starts() if s.module == WORKER and s.kind == "thread"}
+    """Started by the worker — in its own module or in one of the parts it was
+    divided into (`stages.worker_modules`): a fetch's thread is started where
+    acquisition is, a scan's where the scans are."""
+    return {s.name: s for s in stages.starts() if s.module in stages.worker_modules() and s.kind == "thread"}
 
 
 # ---- the table is the code ----------------------------------------------------
@@ -459,8 +462,8 @@ def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(
             assert re.search(rf"\b{re.escape(more)}\b", source) and ".join(" in source, \
                 f"{spec} does not wait for the thread it reads from {more}"
             started = _worker_threads()[runner["name"]]
-            assert more in (ast.get_source_segment(stages.source_of(WORKER),
-                                                   stages.function(f"{WORKER}:{started.within.split('.')[0]}")) or ""), \
+            assert more in (ast.get_source_segment(stages.source_of(started.module),
+                                                   stages.function(f"{started.module}:{started.within.split('.')[0]}")) or ""), \
                 f"{runner['name']} is not kept in {more} where it is started ({started.within})"
             continue
         elif kind == "child":
@@ -475,6 +478,54 @@ def test_the_door_a_row_names_is_in_the_code_and_reached_from_what_the_row_runs(
             reached = stages.reach(runner["runs"], depth=6)
         assert spec in reached, f"{spec} is not reached from {runner['runs']} (a static reading: " \
                                 f"name the function that is)"
+
+
+def _imported(module: str) -> set[str]:
+    """The modules under app/ that `module` imports, at its top or inside a function."""
+    return {m for m, _function in stages._aliases(module).values()}
+
+
+def test_the_worker_s_parts_stand_under_its_loop():
+    """The worker's one module was divided by script, a row a part
+    (tools/layout_moves.toml, stage 6c), each row taking what its roots use
+    that was still in the worker — so a later part names an earlier one and
+    never the reverse. Held here: no part imports the loop's module (the
+    cycle a careless edit would make, which Python would meet only where the
+    import runs), what the runners share imports none of them, and the loop
+    imports every one — nothing of the worker is reached by a side door."""
+    loop, *parts = stages.worker_modules()
+    assert loop == stages.WORKER and len(parts) >= 10, parts
+    assert all(m.startswith("node.worker_") and m != "node.worker_guard" for m in parts)
+    assert {m: sorted(_imported(m) & {loop}) for m in parts if loop in _imported(m)} == {}
+    assert _imported("node.worker_shared") & set(parts) == set()
+    assert set(parts) <= _imported(loop)
+    # and the worker's threads are started in more than one of them: a rule read off the loop's file
+    # alone no longer sees every start (`_worker_threads` reads them all)
+    started = {s.module for s in stages.starts() if s.kind == "thread" and s.module in {loop, *parts}}
+    assert loop in started and len(started) > 1, started
+
+
+def test_a_bare_name_is_a_function_its_caller_can_see(tmp_path):
+    """The reading follows a called name to the module's function of that
+    name. One nested in ANOTHER function is not that: nothing outside its
+    encloser can call it by its name, and it is reached through the encloser,
+    which is walked with what is inside it. `_mode_models` says its lines
+    through a local `log`, and was read as calling the `log` inside
+    `_read_log`, which opens a collection — the first of the name in
+    app/node/worker_models.py once the worker's parts were made (2026-12-19)."""
+    pkg = tmp_path / "toy"
+    pkg.mkdir()
+    (pkg / "m.py").write_text(
+        "def opener():\n    def log(m):\n        opens(m)\n    return log\n\n\n"
+        "def opens(m):\n    pass\n\n\n"
+        "def runner():\n    log = print\n    log('x')\n\n\n"
+        "def maker():\n    say = opener()\n    say('y')\n\n\n"
+        "def own():\n    def helper():\n        opens(1)\n    def run():\n        helper()\n    run()\n",
+        encoding="utf-8")
+    assert "m:opens" not in stages.reach("m:runner", package_dir=pkg), "a local of another function's inner name"
+    assert "m:opens" in stages.reach("m:maker", package_dir=pkg), "through the function that makes it"
+    assert "m:opens" in stages.reach("m:own", package_dir=pkg), "its own nested functions, one calling the other"
+    assert "m:opens" in stages.reach("m:own.run", package_dir=pkg), "a nested runner sees its encloser's"
 
 
 @pytest.mark.parametrize("runner", [r for r in RUNNERS if not {k for k, _, _ in _clear(r)} & WRITES_UNDER],
