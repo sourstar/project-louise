@@ -89,6 +89,8 @@ BY_NAME = {
     ("hide lists", "follower"): "app.users:follow",
     ("hide lists", "at"): "app.users:path",
     ("quarantine list", "naming"): "app.platform_config:quarantine_naming",
+    ("begun move of the folder", "named_under"): "app.shelf:named",
+    ("shelf mover's word", "named_under"): "app.shelf_mover:named",
 }
 
 

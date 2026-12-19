@@ -150,6 +150,49 @@ def _unsay(root, name: str) -> None:
     _said_path(root, name).unlink(missing_ok=True)
 
 
+def named(root, name: str) -> list[str]:
+    """What the mover keeps by the name `name`, while it is there — this
+    row's reader for app/collection_refs.toml."""
+    return [str(p) for p in (_back(root, name), _said_path(root, name)) if p.exists()]
+
+
+def forget(root, name: str) -> list[str]:
+    """What the mover keeps BY A COLLECTION'S NAME ends with the collection:
+    the record that it is owed its way back online (`_back`), the mover's
+    last word on it (`said`), and what this process remembers of it. Left
+    behind by a forget, a collection made later under the name read "coming
+    back online" — not searched, nothing fetched or processed for it
+    (`collections.kept`) — until the mover's next beat, and carried the old
+    one's word; its error held the new one's move back for an hour. The
+    files removed. Never raises on a file that is not there."""
+    out = []
+    for p in (_back(root, name), _said_path(root, name)):
+        if p.exists():
+            p.unlink(missing_ok=True)
+            out.append(str(p))
+    _last.pop(name, None)
+    _errors.pop(name, None)
+    return out
+
+
+def renamed(root, old: str, new: str) -> list[str]:
+    """The same two files under the new name: a renamed collection is still
+    owed its way back, and what was said of it is still said. Left under the
+    old name, the renamed one read online with its vector table not yet in
+    its place, and the old name's record waited for a collection made later
+    under it. Idempotent: a rerun finds them moved. The files moved."""
+    out = []
+    for was, now in ((_back(root, old), _back(root, new)), (_said_path(root, old), _said_path(root, new))):
+        if was.exists():
+            os.replace(was, now)
+            out.append(str(now))
+    if old in _last:
+        _last[new] = _last.pop(old)
+    if old in _errors:
+        _errors[new] = _errors.pop(old)
+    return out
+
+
 def coming_back(root, name: str) -> bool:
     """Is `name`, its file saying an online state, still on its way back —
     its folder on the archive root, a move of it begun, or its vector table
@@ -278,6 +321,12 @@ def beat(root, *, stop: threading.Event, log: Callable[[str], None],
         if stop.is_set():
             break
         t = _errors.get(name)
+        if t is not None and said(root, name) is None:
+            # the word went with the collection it was said of — a forget or a
+            # rename run from another process (`forget`, `renamed`) — and the
+            # back-off with it: this is another collection under the name
+            _errors.pop(name, None)
+            t = None
         if t is not None and time.monotonic() - t < ERROR_RETRY_S:
             continue
         try:

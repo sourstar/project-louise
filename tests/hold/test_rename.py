@@ -306,6 +306,101 @@ def test_a_forget_ends_the_pause_and_the_freeze_kept_by_its_name(node):
     assert "old" not in node_state.paused_collections() and "old" not in node_state.frozen_collections()
 
 
+def _owed_its_way_back(root, name: str) -> None:
+    """What the worker's mover keeps by a collection's name, as it writes it
+    (app/shelf_mover.py): owed its way back online, and its last word."""
+    from app import shelf_mover
+    bp = shelf_mover._back(root, name)
+    bp.parent.mkdir(parents=True, exist_ok=True)
+    bp.write_text('{"began": "2026-12-19T06:00:00Z", "state": "ready"}', encoding="utf-8")
+    shelf_mover._say(root, name, "its vector table waits for room on the fast drive", lambda _line: None)
+    shelf_mover._errors[name] = 1.0
+
+
+def test_a_forget_ends_what_the_shelf_s_mover_keeps_by_its_name(node):
+    """`state/shelf/<name>.back` says a collection is owed its way back
+    online: while it stands the collection is kept — not searched, nothing
+    fetched or processed for it (`collections.kept`). A forget left it and
+    the mover's last word, and a collection made later under the name read
+    "coming back online" and showed the old one's word until the mover's
+    next beat; the old one's error held its move back for an hour."""
+    from app import collections, shelf_mover
+    from app.hold import forget as forget_mod
+    _tmp, root, _cfg, codex = node
+    _owed_its_way_back(root, "old")
+    assert collections.coming_back("old") and shelf_mover.said(root, "old")
+    out = forget_mod.forget(root, "old")
+    col.create(root, codex, name="old")
+    assert not collections.coming_back("old"), "the one made later under the name was never coming back"
+    assert shelf_mover.said(root, "old") is None, "nor was anything said of it"
+    assert "old" not in shelf_mover._errors and "old" not in shelf_mover._last
+    assert not list((root.parent / "state" / "shelf").glob("old.*"))
+    assert out["released"] == ["shelf"]
+
+
+def test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name(node):
+    """A forget cut once the folder went finds nothing to remove on its
+    rerun; the pause, the freeze and the mover's word kept by the name were
+    still to end, and the rerun said "gone" and left them."""
+    from app import collections
+    from app.hold import forget as forget_mod
+    _tmp, root, cfg, _codex = node
+    node_state.set_paused("old", True, by="louise node pause old")
+    _owed_its_way_back(root, "old")
+    import shutil
+    shutil.rmtree(root / "old")                       # the cut: the folder and the file gone,
+    (cfg / "collections" / "old.toml").unlink()       # the by-name rows not ended
+    out = forget_mod.forget(root, "old")
+    assert "old" not in node_state.paused_collections() and not collections.coming_back("old")
+    assert out["gone"] is True and out["released"] == ["pause", "shelf"]
+    assert forget_mod.forget(root, "old") == {"collection": "old", "gone": True, "removed": []}
+
+
+def test_a_forget_of_a_name_a_cut_rename_moved_away_leaves_what_the_rename_carries(node):
+    """A rename cut after its folder moved still has the pause and the
+    mover's word to carry (its plan lies in the folder, `cut_short_from`):
+    a forget of the OLD name finds it gone, and ends nothing of them."""
+    import json
+
+    from app import shelf_mover
+    from app.hold import forget as forget_mod
+    _tmp, root, cfg, _codex = node
+    node_state.set_paused("old", True, by="louise node pause old")
+    _owed_its_way_back(root, "old")
+    os.rename(root / "old", root / "new")
+    (cfg / "collections" / "old.toml").rename(cfg / "collections" / "new.toml")
+    (root / "new" / "state" / rn.MARKER).write_text(json.dumps({"from": "old", "to": "new"}), encoding="utf-8")
+    out = forget_mod.forget(root, "old")
+    assert out["gone"] is True and "released" not in out
+    assert "old" in node_state.paused_collections() and shelf_mover._back(root, "old").is_file()
+
+
+def test_what_the_shelf_s_mover_keeps_follows_the_rename(node):
+    """A rename refuses over a BEGUN move of the folder; with the folder
+    back and the vector table still owed its place it runs — and left the
+    mover's record under the old name: the renamed collection read online
+    with its table not in place, and the old name's record waited for a
+    collection made later under it."""
+    from app import collections, shelf_mover
+    _tmp, root, _cfg, _codex = node
+    _owed_its_way_back(root, "old")
+    out = rn.rename(root, "old", "new")
+    shelf = root.parent / "state" / "shelf"
+    assert collections.coming_back("new") and not collections.coming_back("old")
+    assert sorted(out["done"]["shelf"]) == [str(shelf / "new.back"), str(shelf / "new.said")]
+    assert shelf_mover.said(root, "new")["says"] == "its vector table waits for room on the fast drive"
+    assert shelf_mover.said(root, "old") is None and not list(shelf.glob("old.*"))
+    assert shelf_mover._errors.pop("new") == 1.0 and "old" not in shelf_mover._errors
+    assert shelf_mover._last.pop("new") and "old" not in shelf_mover._last
+    assert rn.rename(root, "new", "newer")["done"]["shelf"] == [str(shelf / "newer.back"), str(shelf / "newer.said")]
+    shelf_mover.forget(root, "newer")
+
+
+def test_a_rename_of_a_collection_the_mover_keeps_nothing_of_moves_none(node):
+    _tmp, root, _cfg, _codex = node
+    assert rn.rename(root, "old", "new")["done"]["shelf"] == []
+
+
 def _published(name: str, value: str = '{"snapshot": "2026-08", "bundled": 3}') -> None:
     """The publisher's record of a pass, as the worker writes it (`publish:<name>`)."""
     from contextlib import closing

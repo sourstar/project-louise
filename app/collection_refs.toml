@@ -381,6 +381,59 @@ test = [
 ]
 
 [[ref]]
+name = "begun move of the folder"
+where = "LOUISE_ROOT/state/shelf/<name>.json and <name>.journal"
+what = "the record of a move of the collection's folder to the archive root or back, begun and not finished, and its journal: what a run again resumes (app/shelf.py)"
+writer = "app/shelf.py"
+by = ["name"]
+files = ["state/shelf/<name>.json", "state/shelf/<name>.journal"]
+named_under = "app.shelf:named"
+[ref.rename]
+does = "refuse"
+why = "a move begun under a name is finished under it: its record names both folders by that name"
+how = ["app.hold.rename:plan"]
+test = ["tests/test_shelf.py::test_a_rename_refuses_while_a_move_of_the_folder_is_begun"]
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "new"
+why = "a successor is made as `<name>.next` with no move begun, and its rename onto the name refuses over one; the predecessor's goes as `forget` says"
+[ref.forget]
+does = "drop"
+why = "the folders it names go with the collection: left behind, a collection made later under the name read as one whose folder is being moved"
+how = ["app.hold.forget:_end_by_name"]
+test = ["tests/test_shelf.py::test_a_forget_takes_a_begun_move_s_record_with_the_collection"]
+
+[[ref]]
+name = "shelf mover's word"
+where = "LOUISE_ROOT/state/shelf/<name>.back and <name>.said"
+what = "the worker's mover's record that the collection is owed its way back online — while it stands the collection is kept: not searched, nothing fetched or processed for it — and the mover's last word on it, a deferral or an error (app/shelf_mover.py)"
+writer = "app/shelf_mover.py"
+by = ["name"]
+files = ["state/shelf/<name>.back", "state/shelf/<name>.said"]
+named_under = "app.shelf_mover:named"
+[ref.rename]
+does = "move"
+why = "a collection still coming back stays so under its new name; carried, not refused: a rename runs with the collection's lock, often with the worker stopped, when the mover cannot finish first"
+how = ["app.shelf_mover:renamed"]
+test = ["tests/hold/test_rename.py::test_what_the_shelf_s_mover_keeps_follows_the_rename"]
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "new"
+why = "the successor's own, under `<name>.next`, follows its rename onto the name; the predecessor's goes as `forget` says"
+[ref.forget]
+does = "drop"
+why = "a collection made later under the name was never coming back online (measured 2026-12-19: it read so until the mover's next beat, and a forget cut short left it for good)"
+how = ["app.shelf_mover:forget", "app.hold.forget:_end_by_name"]
+test = [
+    "tests/hold/test_rename.py::test_a_forget_ends_what_the_shelf_s_mover_keeps_by_its_name",
+    "tests/hold/test_rename.py::test_a_forget_run_again_ends_what_a_cut_one_left_by_the_name",
+]
+
+[[ref]]
 name = "vector stores"
 where = "LOUISE_ROOT/state/openai/stores.json"
 what = "the OpenAI-protocol vector stores, each naming the collection it is (app/openai_stores.py)"

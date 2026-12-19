@@ -25,7 +25,9 @@ holds it, so a rename recomputes nothing. What carries it, and moves:
 5. the held file `collections/<old>.toml` → `<new>.toml`, LAST: until then
    the node holds the collection under its old name;
 6. a per-collection pause (`node pause <old>`) moves with it, so a paused
-   collection stays paused under its new name;
+   collection stays paused under its new name — and what the shelf's mover
+   keeps by the name (`state/shelf/<old>.back`, `.said`: owed its way back
+   online, its last word), so one still coming back stays so (2026-12-19);
 7. the fast drive's derived caches (app/derived.py) keyed on a folder under
    anything that moved — wikidata's pack under its dump, pubmed's under its
    containers, a part cache under the SHARD tree — renamed to the new
@@ -401,7 +403,7 @@ def _acts(root: Path, old: str, new: str, moves: dict[str, Any]):
     finds itself done on a rerun."""
     from . import collection as col
     from .step import Act
-    from app import collection_files as cf, node_state
+    from app import collection_files as cf, node_state, shelf_mover
     base, dest = Path(moves["directory"][0]), Path(moves["directory"][1])
     by = f"rename {old} -> {new}"
 
@@ -461,6 +463,9 @@ def _acts(root: Path, old: str, new: str, moves: dict[str, Any]):
         # 4. the pause and the freeze, if any (07 §7.3)
         Act("paused", paused),
         Act("frozen", frozen),
+        # 4a'. what the worker's mover keeps by the name (app/shelf_mover.py):
+        # a collection owed its way back online stays owed it under its new name
+        Act("shelf", lambda _d: shelf_mover.renamed(root, old, new)),
         # 4a2. the publisher's record of its last pass (`publish:<name>` in
         # node.sqlite): the collection's, under its new name. `dev pin-run`
         # asks it BY NAME to refuse a collection this node published — left

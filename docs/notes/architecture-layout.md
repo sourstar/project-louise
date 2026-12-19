@@ -1335,13 +1335,13 @@ design covers it").
   read-only run of `louise user hides`, 2026-12-19; 729a655 names and
   re-points them, on the operator's word).
 - *The table says it.* `app/collection_refs.toml`: one row for each such
-  thing (26), with how it names the collection (`by`) and ONE WORD FOR
+  thing (28), with how it names the collection (`by`) and ONE WORD FOR
   EACH VERB — `rename` (move, keep, refuse, expire), `id_change` (follow,
   drop, keep, past, refuse, expire), `successor` (carry, new, past,
   expire), `forget` (drop, aside, hand, keep, refuse, past, expire) — each
   with its why. A word that DOES something names the function that does
   it and the tests that fail without it; `tests/test_collection_refs.py`
-  resolves every function and finds every test. 104 cells: 21 are
+  resolves every function and finds every test. 112 cells: 21 are
   `unknown`, named in the test, and only go down.
 - *An upper layer's state is followed by name.* The hide lists are the
   `ask` layer's and the verbs are `hold`: merged as they were fixed on
@@ -1536,6 +1536,21 @@ it.
   them: 1240 passed in 281 s, before those 7. Hand joins 307 in 88
   modules (310): the rename names its plan and its manifest by the
   table. The layout holds, 144 and 15 as before.
+
+- *What the net found over the whole suite* (2026-12-19, four shards,
+  17,805 passed). Four errors at teardown, all the outside-references
+  net's: the shelf's mover keeps two files by a collection's NAME
+  (`state/shelf/<name>.back`, `.said`) that no row and no verb knew.
+  Measured on `main`'s side: a forget left them, and a collection made
+  later under the name read "coming back online" — not searched, nothing
+  processed — until the mover's next beat; a rename left them under the
+  old name; a forget cut once the folder went left the pause on its
+  rerun. Fixed from `main` (`shelf-word-goes-with-the-name`, 62f1fba1:
+  `shelf_mover.forget`, `shelf_mover.renamed`, `forget._end_by_name`),
+  merged here as an act of the rename and inside the forget's, and said
+  by two rows (a begun move: refuse, drop; the mover's word: move, drop),
+  which the two verbs' post-condition now asks. The fourth error was a
+  test's own file, marked.
 
 **Stage 4 is whole.** What a change of id does with each file (1), what a
 collection reads elsewhere (2), the space (3), what names it from outside
