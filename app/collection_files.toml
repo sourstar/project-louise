@@ -27,7 +27,9 @@
 #           log       a log.
 #           aside     what a verb set aside or took in and has not promoted.
 #   names   which identity the thing states or is keyed by: "id" (the
-#           collection_id), "space" (the space_id), both, or neither. A verb
+#           collection_id — its own, or, where `what` says so, that of a
+#           collection it declares or came from: a change of THAT id sweeps
+#           this folder too), "space" (the space_id), both, or neither. A verb
 #           that changes that identity must rewrite it, re-key it, set it
 #           aside or refuse. CHECKED ONE WAY: a file found holding the
 #           collection's id or its space's must be in a row that says so.
@@ -38,10 +40,62 @@
 # its row does not name, fail the session, naming the test that wrote it.
 #     python -m app.collection_files <folder>      the same walk, read-only
 #
-# NOTHING READS THIS FILE BUT THE CHECK, yet. The verbs come onto it one at a
-# time (architecture-layout.md, stage 4): what each does with a row — keep,
-# move, set aside, re-key, delete — is added here when the verb reads it,
-# never before: a column nothing reads is one more list that drifts.
+#   id_change   on a row that names the id: WHAT A CHANGE OF THE COLLECTION'S
+#           ID IN PLACE DOES WITH IT (a refit, the pinned run; stage 4,
+#           architecture-layout.md §5.2). One word, and `id_change_why`:
+#             rewrite  written again for the new Codex by the verb itself;
+#             rekey    the id it states re-pointed to the new one;
+#             resign   signed again by this node's key; another signer's
+#                      refuses the change;
+#             keep     kept byte for byte, the old id in it;
+#             retire   true of the old id alone: set aside by a verb that
+#                      keeps the old copy (a refit), removed by one that
+#                      does not (the pinned run);
+#             refuse   the change is refused while such a file names the id;
+#             past     names an id the collection HAD, by design — a verb's
+#                      own journal, what it set aside, its predecessors:
+#                      never swept, never changed;
+#             unknown  nobody decided. Each verb refuses when it meets one
+#                      naming the id; the rows are counted and only go down.
+#           READ BY app/hold/change.py, the one answer both verbs ask.
+#
+#   space_change   on a row that names the SPACE: what a change of the space
+#           in place does with it (a refit of the layers or of the weights),
+#           in the same words — WRITTEN ONLY WHERE IT IS NOT THE ID'S WORD. A
+#           space is inside the Codex, so a change of space is a change of
+#           id, and a row that names both answers once (`id_change`). A row
+#           that names the space and no id has no other answer, and says it
+#           here, with `space_change_why`. Why the space is asked apart: a
+#           gate statement names its space and its run and no collection,
+#           so the sweep for the old id never met it (gutenberg kept its old
+#           space's statements from 2026-11-27 to 12-19).
+#           READ BY app/hold/change.py: `space_word`, `left_space`.
+#
+#   elsewhere   on a row whose thing may LIE, or NAME A PLACE, OUTSIDE the
+#           collection's folder (stage 4; the operator, 2026-12-19, after
+#           gutenberg-nemo was remade without the note of the sister's index
+#           it read: "a state file that says 'read X elsewhere' must not be
+#           droppable by a remake"). One word, and `elsewhere_why`:
+#             placed   the collection's OWN thing, put under another root by
+#                      a link (07 §7.8): it moves and goes with the
+#                      collection;
+#             another  ANOTHER collection's thing, read where it lies: a verb
+#                      that remakes, swaps, renames or re-creates either
+#                      collection carries it, forms it again, or refuses.
+#           CHECKED ONE WAY, as `names` is: a link, or a small JSON file
+#           holding a path that exists inside another collection's folder,
+#           must be in a row that says so (`pointing`, tests/conftest.py).
+#           Every `another` row is remade by tests/hold/test_reads_elsewhere.py.
+#           READ BY app/hold/change.py: `pointed_from` (who reads something
+#           of a collection, from the disk) and `broken` / `held_to` (what a
+#           collection's marks say is where it reads it — the end of every
+#           verb that remakes, swaps, renames or re-creates one).
+#
+# WHAT READS THIS FILE: the check, and `hold.change` (the `id_change`,
+# `space_change` and `elsewhere` columns). The other verbs come onto it one at a time (stage 4): what a
+# rename, a forget, a carry or the shelf mover does with a row is added here
+# when the verb reads it, never before: a column nothing reads is one more
+# list that drifts.
 
 # ---- the five folders ----------------------------------------------------------
 
@@ -51,6 +105,8 @@ what = "the Codex: the collection's identity is the hash of this file less its d
 writer = "hold.collection"
 kind = "copy"
 names = ["id", "space"]
+id_change = "rewrite"
+id_change_why = "the new Codex: the id is the hash of this file"
 spec = "02 §2.6, 09 §9.3"
 
 [[file]]
@@ -59,6 +115,8 @@ what = "the snapshots and, beside each, the sidecar of its signatures"
 writer = "hold.snapshot"
 kind = "copy"
 names = ["id"]
+id_change = "rewrite"
+id_change_why = "a snapshot states the collection_id: the new Codex's is written and signed; the old one's is set aside (a refit) or written over (the pinned run)"
 spec = "02 §2.6, 09 §9.4"
 
 [[file]]
@@ -75,6 +133,8 @@ what = "the relations parts, written for this collection's own id"
 writer = "hold.records"
 kind = "copy"
 names = ["id"]
+id_change = "unknown"
+id_change_why = "09 §9.14's edge names uids and a snapshot, no collection id; what was found naming one here is not established, and neither verb reads a part"
 spec = "02 §2.6, 09 §9.5"
 
 [[file]]
@@ -91,6 +151,8 @@ what = "the calibration member and its signature, named by the calibration set"
 writer = "hold.shard"
 kind = "copy"
 names = ["space"]
+space_change = "keep"
+space_change_why = "the signed statement names the space it was first made for: two collections on one encoder share one calibration (03 §3.3) and a carry keeps it byte for byte; what binds it to the Codex is the member the Codex pins. Where the WEIGHTS it states change, the weights refit signs it again"
 spec = "09 §9.12"
 
 [[file]]
@@ -131,6 +193,8 @@ what = "the origin's seals over its units, and the trust lists they were checked
 writer = "hold.shard"
 kind = "copy"
 names = ["id"]
+id_change = "rewrite"
+id_change_why = "the seals member states the collection_id and is listed in the snapshot: written again for the new Codex — which neither verb does yet, so each refuses a collection that holds one"
 spec = "09 §9.13"
 
 [[file]]
@@ -139,6 +203,8 @@ what = "the measured settings of a card for this collection, signed by the node 
 writer = "hold.rage_settings"
 kind = "copy"
 names = ["id", "space"]
+id_change = "resign"
+id_change_why = "this node's measured settings, its entries kept; another signer's refuses the change"
 
 [[file]]
 path = "shard/.replaced/"
@@ -146,6 +212,8 @@ what = "the SHARD files of the Codex a refit replaced, set aside under the old i
 writer = "hold.refit"
 kind = "aside"
 names = ["id"]
+id_change = "past"
+id_change_why = "what a refit set aside, under the id it had"
 
 [[file]]
 path = "shard/.discarded/"
@@ -153,6 +221,8 @@ what = "a discarded snapshot and the parts only it named"
 writer = "hold.discard"
 kind = "aside"
 names = ["id"]
+id_change = "past"
+id_change_why = "a discarded snapshot, kept under the id it had"
 
 [[file]]
 path = "index/"
@@ -160,6 +230,8 @@ what = "the text index of the parts held, the catalogue and the facet values"
 writer = "text_index"
 kind = "derived"
 names = ["id", "space"]
+id_change = "unknown"
+id_change_why = "the text index's identity names the layers, not the id: a refit keeps or refuses it by that identity (`refit.shared_index_refusal`), outside the sweep, which reads `shard/` and `state/` alone"
 spec = "07 §7.8, 05 §5.7"
 
 [[file]]
@@ -168,7 +240,11 @@ what = "the vector tables search reads: the chunks' and, where the space embeds 
 writer = "embeddings"
 kind = "vectors"
 names = ["space"]
+space_change = "keep"
+space_change_why = "the table states no space: it is the space's by the manifest's pin. A refit keeps the vectors it proved are the new space's too (the windows that fit cut byte for byte, or the same tensors under other weights' bytes) and re-pins; the documents cut otherwise are reset first"
 spec = "07 §7.8, 09 §9.6"
+elsewhere = "placed"
+elsewhere_why = "a link into the build area or the vector root while the table is there (app/vector_place.py); the table is this collection's wherever it lies"
 
 [[file]]
 path = "origin/"
@@ -177,6 +253,8 @@ writer = "collections"
 kind = "origin"
 names = []
 spec = "07 §7.8, 06 §6.2"
+elsewhere = "another"
+elsewhere_why = "a link under ORIGINS_ROOT, or to the origin directory of the collection it was carried or re-created from, read where it lies (hold/carry.py share_origin; a forget hands it over, a rename refuses)"
 
 # ---- state/: this peer's alone ---------------------------------------------------
 
@@ -186,6 +264,8 @@ what = "the manifest: every document and how far each stage took it, the space's
 writer = "collections"
 kind = "state"
 names = ["id", "space"]
+id_change = "rekey"
+id_change_why = "the space's pin and the cursors that name the id, re-pointed (`carry._repin`, `pin_run._repoint_manifest`); never swept — a database is read by its own columns"
 spec = "07 §7.8"
 
 [[file]]
@@ -223,6 +303,8 @@ what = "the licence acknowledgement: when, the sha256 of the terms (invariant 9)
 writer = "licensing"
 kind = "state"
 names = ["id"]
+id_change = "keep"
+id_change_why = "an acknowledgement is of a TEXT (04 §4.4): kept byte for byte while the new Codex pins the same terms, refused otherwise"
 spec = "07 §7.8, 04 §4.4"
 
 [[file]]
@@ -231,6 +313,8 @@ what = "the operator's word that the origin check is acknowledged unchecked"
 writer = "copy_state"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "the operator's word on the Codex replaced"
 spec = "03 §3.6"
 
 [[file]]
@@ -239,6 +323,8 @@ what = "the note of an origin check that could not run"
 writer = "copy_state"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "a check of the Codex replaced"
 
 [[file]]
 path = "state/attestations/"
@@ -246,6 +332,8 @@ what = "this peer's own attestations, a folder per collection id"
 writer = "hold.check"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "they attest the Codex replaced; a refit signs again this node's own pass over the latest snapshot"
 spec = "07 §7.8, 09 §9.8"
 
 [[file]]
@@ -254,6 +342,8 @@ what = "what the creation measured on its encoder: the statement of the run it c
 writer = "louise"
 kind = "state"
 names = ["id", "space"]
+id_change = "retire"
+id_change_why = "a gate statement made under the old id: the gate runs again"
 
 [[file]]
 path = "state/calibration/"
@@ -261,6 +351,8 @@ what = "the gate's statements, one per role and run, and the ones a later gate s
 writer = "hold.runs"
 kind = "state"
 names = ["id", "space"]
+id_change = "retire"
+id_change_why = "gate statements made under the old id: the gate runs again; a statement of the space another collection made is kept"
 spec = "03 §3.3"
 
 [[file]]
@@ -290,6 +382,8 @@ what = "the gate's verdicts carried from the collection this one was carried fro
 writer = "hold.runs"
 kind = "state"
 names = ["id"]
+id_change = "unknown"
+id_change_why = "the verdicts carried from the collection this one was carried from: whose id it names at a change is not established"
 
 [[file]]
 path = "state/cpu-reference/"
@@ -326,6 +420,8 @@ what = "the build area's claim: the Codex its parts are being built for"
 writer = "hold.records"
 kind = "journal"
 names = ["id"]
+id_change = "rekey"
+id_change_why = "the build area's claim, re-pointed to the new Codex"
 
 [[file]]
 path = "state/build/"
@@ -340,13 +436,17 @@ what = "which snapshots this node published, and when"
 writer = "hold.cascade"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "the old snapshot's marker; the new one's is written by its signature"
 
 [[file]]
 path = "state/woken.json"
-what = "the annotations cascade's note of the snapshot that last woke it"
+what = "the annotations cascade's note of the snapshot that last woke it, keyed by the id of each collection it declares"
 writer = "hold.cascade"
 kind = "state"
-names = []
+names = ["id"]
+id_change = "rekey"
+id_change_why = "the cascade's record of the snapshots it ran against, keyed on the new id: the change's snapshot is not taken for a new publication"
 
 [[file]]
 path = "state/update.json"
@@ -354,6 +454,8 @@ what = "the update under way: its step, its run, what it found"
 writer = "hold.update_state"
 kind = "journal"
 names = ["id"]
+id_change = "retire"
+id_change_why = "an update of the Codex replaced that had done nothing (step `due`); one under way refuses the change"
 
 [[file]]
 path = "state/update.mem.log"
@@ -375,6 +477,8 @@ what = "the last scheduled check: when, which snapshot, what it found"
 writer = "scheduled_checks"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "the check of the Codex replaced; the new snapshot is due"
 
 [[file]]
 path = "state/scheduled-check.started.json"
@@ -382,6 +486,8 @@ what = "a scheduled check under way"
 writer = "scheduled_checks"
 kind = "journal"
 names = ["id"]
+id_change = "retire"
+id_change_why = "as the check's record"
 
 [[file]]
 path = "state/scheduled-check.stderr"
@@ -389,6 +495,8 @@ what = "what the last scheduled check's process said"
 writer = "scheduled_checks"
 kind = "log"
 names = ["id"]
+id_change = "retire"
+id_change_why = "as the check's record"
 
 [[file]]
 path = "state/text-index.json"
@@ -396,7 +504,11 @@ what = "whose text index this collection reads: its own, or a sister's by her pa
 writer = "text_index"
 kind = "state"
 names = ["id"]
+id_change = "unknown"
+id_change_why = "whose text index is read, by her path; a refit decides by the index's identity, not by this file"
 spec = "07 §7.8"
+elsewhere = "another"
+elsewhere_why = "names `<sister>/index`, the language groups this collection's marks are about: lost, every document stays marked indexed over an index that holds none"
 
 [[file]]
 path = "state/method.json"
@@ -404,6 +516,8 @@ what = "the method an annotations collection's claims are derived by"
 writer = "hold.annotation_methods"
 kind = "state"
 names = ["id"]
+id_change = "unknown"
+id_change_why = "an annotations collection's method; whether it names the id of the collection or of its target is not established"
 spec = "07 §7.8"
 
 [[file]]
@@ -419,6 +533,8 @@ what = "while the collection is frozen, the newer snapshot its alignment is read
 writer = "share.frozen"
 kind = "state"
 names = ["id"]
+id_change = "unknown"
+id_change_why = "the newer snapshot a frozen collection is read against: a change of id under a freeze is not decided"
 spec = "07 §7.8, 04 §4.3"
 
 # ---- state/: a verb's marker -------------------------------------------------------
@@ -429,6 +545,8 @@ what = "the carry's marker: which collection this one took its state from, and h
 writer = "hold.carry"
 kind = "journal"
 names = ["id"]
+id_change = "rekey"
+id_change_why = "the carry's marker, its `to` re-pointed"
 
 [[file]]
 path = "state/line-carry.json"
@@ -436,6 +554,8 @@ what = "the marker of record lines carried from another collection's parts"
 writer = "hold.line_carry"
 kind = "journal"
 names = ["id"]
+id_change = "rekey"
+id_change_why = "the line carry's marker, re-pointed"
 
 [[file]]
 path = "state/reconcile-content.sqlite"
@@ -450,6 +570,8 @@ what = "the collection this one re-creates, kept until the swap"
 writer = "hold.recreate"
 kind = "journal"
 names = ["id"]
+id_change = "past"
+id_change_why = "the predecessor's id, by design"
 
 [[file]]
 path = "state/refit.json"
@@ -457,6 +579,8 @@ what = "a refit's journal: the old and the new id, the step reached"
 writer = "hold.refit"
 kind = "journal"
 names = ["id", "space"]
+id_change = "past"
+id_change_why = "a refit's own journal: the old and the new id"
 
 [[file]]
 path = "state/refit-target.json"
@@ -464,6 +588,8 @@ what = "on a collection that refers to a refitted one: the re-targeting under wa
 writer = "hold.refit"
 kind = "journal"
 names = ["id"]
+id_change = "past"
+id_change_why = "a re-targeting's own journal"
 
 [[file]]
 path = "state/refit-family.json"
@@ -471,6 +597,8 @@ what = "the marker of a weights refit, in every member of the family it moves"
 writer = "hold.refit"
 kind = "journal"
 names = ["id", "space"]
+id_change = "past"
+id_change_why = "a weights refit's own marker"
 
 [[file]]
 path = "state/.replaced/"
@@ -478,6 +606,8 @@ what = "the state files of the Codex a refit replaced, set aside under the old i
 writer = "hold.refit"
 kind = "aside"
 names = ["id", "space"]
+id_change = "past"
+id_change_why = "what a refit set aside, under the id it had"
 
 [[file]]
 path = "state/pin-run.json"
@@ -485,6 +615,8 @@ what = "the pinned run's journal: the step reached"
 writer = "hold.pin_run"
 kind = "journal"
 names = ["id"]
+id_change = "past"
+id_change_why = "the pinned run's own journal: the old and the new id"
 
 [[file]]
 path = "state/vectors-move.json"
@@ -515,7 +647,11 @@ what = "the vector bundles produced here and accepted from peers, by space and p
 writer = "bundles.importer"
 kind = "state"
 names = ["id", "space"]
+id_change = "retire"
+id_change_why = "bundles of the old id, the whole folder at once: exported again under the new id"
 spec = "07 §7.8, 09 §9.7"
+elsewhere = "placed"
+elsewhere_why = "a link under BUNDLES_ROOT (07 §7.8); the bundles are this collection's wherever they lie"
 
 [[file]]
 path = "state/bundles.moved-<time>/"
@@ -523,6 +659,8 @@ what = "the bundles folder as it was before it moved under BUNDLES_ROOT, for the
 writer = "hold.collection"
 kind = "aside"
 names = ["id", "space"]
+id_change = "unknown"
+id_change_why = "the folder as it was before a move: nothing decides it, so a change refuses while it names the id"
 
 [[file]]
 path = "state/bundle-export-job<n>-<x>/"
@@ -530,6 +668,8 @@ what = "the working folder of one bundle export job"
 writer = "jobs"
 kind = "aside"
 names = ["id", "space"]
+id_change = "unknown"
+id_change_why = "an export job's working folder: nothing decides it"
 
 [[file]]
 path = "state/refused-bundles/"
@@ -537,6 +677,8 @@ what = "the bundles a contribution refused, kept as evidence"
 writer = "share.contribute"
 kind = "aside"
 names = ["id", "space"]
+id_change = "retire"
+id_change_why = "own exports the ladder refused, under the old id: the whole folder"
 
 [[file]]
 path = "state/predecessors.json"
@@ -544,6 +686,8 @@ what = "the Codexes whose contributions this collection admits as its own"
 writer = "share.contribute"
 kind = "state"
 names = ["id"]
+id_change = "past"
+id_change_why = "the Codexes whose contributions are admitted as this collection's own: ids it had, by design"
 
 [[file]]
 path = "state/predecessors.json.lock"
@@ -565,6 +709,8 @@ what = "what the seeder serves and counts: the torrents, the possession index, t
 writer = "share.seeder"
 kind = "derived"
 names = ["id", "space"]
+id_change = "retire"
+id_change_why = "the seeder's served tree: made again at its next sync"
 
 [[file]]
 path = "state/staging/"
@@ -572,6 +718,8 @@ what = "what a fetch brought and has not promoted, and what it refused"
 writer = "share.fetch"
 kind = "aside"
 names = ["id", "space"]
+id_change = "unknown"
+id_change_why = "what a fetch brought and has not promoted: nothing decides it"
 
 [[file]]
 path = "state/chain/"
@@ -579,6 +727,8 @@ what = "the Codexes the held one comes from, fetched from a peer"
 writer = "share.fetch"
 kind = "state"
 names = ["id"]
+id_change = "retire"
+id_change_why = "the Codexes the old one came from, fetched for the old id"
 
 [[file]]
 path = "state/patches/"
@@ -600,6 +750,8 @@ what = "a certifier's anchor, by collection id"
 writer = "hold.anchor"
 kind = "state"
 names = ["id"]
+id_change = "refuse"
+id_change_why = "a certifier's anchor, published under the id: superseded, never rewritten"
 
 [[file]]
 path = "state/pointer/"
@@ -607,6 +759,8 @@ what = "a certifier's pointer to the snapshot it certified, by collection id"
 writer = "hold.certify"
 kind = "state"
 names = ["id"]
+id_change = "refuse"
+id_change_why = "a certifier's pointer, published under the id: superseded, never rewritten"
 
 # ---- state/: derived data kept here where no fast drive is named (invariant 6) ------
 
@@ -674,3 +828,48 @@ what = "an annotations collection's claims indexed by what they annotate, a fold
 writer = "hold.claim_index"
 kind = "derived"
 names = []
+
+[[file]]
+path = "state/bundles/.replaced/"
+what = "the bundles a weights refit re-keyed in place, as they were, set aside under the old id"
+writer = "hold.refit"
+kind = "aside"
+names = ["id", "space"]
+id_change = "past"
+id_change_why = "what a refit set aside, under the id it had"
+
+[[file]]
+path = "state/.<file>.refit-tmp"
+what = "a refit's file half written: the temporary beside a marker, left by a kill before its rename"
+writer = "hold.refit"
+kind = "journal"
+names = ["id", "space"]
+id_change = "past"
+id_change_why = "a refit's own, written over by its next run"
+
+[[file]]
+path = "shard/.<file>.refit-tmp"
+what = "the Codex a refit was writing, half written: left by a kill before its rename"
+writer = "hold.refit"
+kind = "aside"
+names = ["id", "space"]
+id_change = "past"
+id_change_why = "a refit's own, written over by its next run"
+
+[[file]]
+path = "state/refit-bundles.jsonl"
+what = "a weights refit's journal of the bundles it re-keyed in place, one line each"
+writer = "hold.refit"
+kind = "journal"
+names = ["id", "space"]
+id_change = "past"
+id_change_why = "a refit's own journal: the old and the new id"
+
+[[file]]
+path = "state/rename.json"
+what = "a rename's plan, written before the first move and removed once the renamed collection is whole: what a rerun finishes"
+writer = "hold.rename"
+kind = "journal"
+names = []
+elsewhere = "placed"
+elsewhere_why = "the plan names what it moves by path — the collection's own folders under the shared roots, its collection file: its own things, under both names. While it lies there every other verb refuses (hold/change.py `under_way`)"

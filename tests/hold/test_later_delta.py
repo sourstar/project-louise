@@ -349,10 +349,23 @@ def test_the_stated_peak_holds_the_serialization_of_the_delta():
 def test_a_bucketed_create_states_at_least_the_peak_it_reaches(isolated_config, tmp_path, corpus_dir,
                                                                monkeypatch):
     """Architecture's F3, on the fixture: create's peak in the process doing
-    the delta (tracemalloc for Python, Arrow's pool sampled in each bucket's
-    join), against the largest it stated — the delta and its serialization;
-    what create holds besides (the build's rows, the members) is the step's
-    floor, measured here beside it."""
+    the delta (tracemalloc: what Python holds), against the largest it stated
+    — the delta and its serialization; what create holds besides (the build's
+    rows, the members) is the step's floor, measured here beside it.
+
+    Measured the SECOND time the delta runs in the process. The first pays
+    for the modules imported on first use (numpy.ma under pyarrow's join:
+    1,291,562 bytes traced, 960,268 of them kept afterwards; the second run
+    17,781 — 2026-12-19), which is the child's base
+    (`DELTA_CHILD_BASE_BYTES`), set to nothing here: run alone, this test
+    failed on it by 231,799 bytes, and passed after any test that had joined.
+
+    Arrow's pool is not asked here: a join's memory is its bucket's budget,
+    which this test shrinks to 64 bytes to get many buckets — sampled as each
+    call returned it read 1,536 bytes, the join's own 1.7 MB already given
+    back, or 1,073,856 when a megabyte was not yet (a 21,802-byte failure
+    under load). `test_a_bucket_s_join_holds_what_its_budget_says` measures
+    it while the join runs, against the budget as it is."""
     import tracemalloc
 
     from app import config
@@ -368,30 +381,16 @@ def test_a_bucketed_create_states_at_least_the_peak_it_reaches(isolated_config, 
     monkeypatch.setattr(sn, "DELTA_BUCKET_BYTES", 64)
     # in-process here: no pool child's interpreter to count, the rest must hold
     monkeypatch.setattr(sn, "DELTA_CHILD_BASE_BYTES", 0)
-    arrow = [0]
-    real_side, real_join = sn._bucket_side, sn._join_delta
-    base_arrow = pa.total_allocated_bytes()
-
-    def side(*a):                       # Arrow's pool, sampled with the sides held
-        got = real_side(*a)
-        arrow[0] = max(arrow[0], pa.total_allocated_bytes() - base_arrow)
-        return got
-
-    def join(*a, **k):
-        got = real_join(*a, **k)
-        arrow[0] = max(arrow[0], pa.total_allocated_bytes() - base_arrow)
-        return got
-    monkeypatch.setattr(sn, "_bucket_side", side)
-    monkeypatch.setattr(sn, "_join_delta", join)
     stated: list[int] = []
     real_delta = sn._later_delta
     delta_peak = [0]
 
     def measured(*a, **k):
+        from app.hold.codex import canonical_json
+        canonical_json({"delta": real_delta(*a, **k).to_dict()})    # the first run in the process: its imports
         base = tracemalloc.get_traced_memory()[0]
         tracemalloc.reset_peak()
         d = real_delta(*a, **{**k, "stated": stated.append})
-        from app.hold.codex import canonical_json
         canonical_json({"delta": d.to_dict()})          # create's serialization of it
         delta_peak[0] = tracemalloc.get_traced_memory()[1] - base
         return d
@@ -401,4 +400,45 @@ def test_a_bucketed_create_states_at_least_the_peak_it_reaches(isolated_config, 
         sn.create(root, "gutenberg", snapshot_id="2026-09", log=lambda *_: None)
     finally:
         tracemalloc.stop()
-    assert stated and max(stated) >= delta_peak[0] + arrow[0], (max(stated), delta_peak[0], arrow[0])
+    assert stated and delta_peak[0] and max(stated) >= delta_peak[0], (max(stated), delta_peak[0])
+
+
+def test_a_bucket_s_join_holds_what_its_budget_says():
+    """What one bucket's join holds in Arrow's pool WHILE IT RUNS — its two
+    sides, Acero's hash table, the result — against what `delta_buckets`
+    budgets a bucket's rows at (`DELTA_ROW_BYTES` x `DELTA_JOIN_FACTOR`).
+    Sampled by a thread during the join: at a call's return the pool has it
+    back. Measured 2026-12-19 on wikidata-shaped uids, both sides counted:
+
+        rows        the join's peak     of the budget
+        2           1,736,448           (Acero's own, at any size)
+        60,000      9,580,864           0.89
+        400,000     54,729,600          0.76
+        2,000,000   243,765,120         0.68
+
+    A sampler can only read low, so it is also held to have seen the join:
+    more than the two sides it was given."""
+    import threading
+
+    n = 200_000
+    def side(off: int):
+        return pa.table({"uid": pa.array([f"wikidata:Q{(i + off) * 7919 % 10 ** 8}" for i in range(n)], pa.string()),
+                         "h": pa.array([bytes([(i + off) % 251]) * 16 for i in range(n)], pa.binary(16))})
+    base = pa.total_allocated_bytes()
+    old, new = side(0), side(n // 2)
+    sides = pa.total_allocated_bytes() - base
+    top, done = [0], threading.Event()
+
+    def watch():
+        while not done.is_set():
+            top[0] = max(top[0], pa.total_allocated_bytes() - base)
+    t = threading.Thread(target=watch)
+    t.start()
+    try:
+        d = sn._join_delta([old], [new], name="c")
+    finally:
+        done.set()
+        t.join()
+    assert len(d.added) == len(d.tombstoned) == n // 2 and not d.changed
+    budget = 2 * n * sn.DELTA_ROW_BYTES * sn.DELTA_JOIN_FACTOR
+    assert sides < top[0] <= budget, (sides, top[0], budget)

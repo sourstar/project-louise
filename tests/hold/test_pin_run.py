@@ -318,6 +318,113 @@ def test_the_operator_s_acknowledgement_is_kept_byte_for_byte(data_dir, config_d
     assert col.read(root, NAME).collection_id != bad.collection_id, "pinned: the name holds the corrected Codex"
 
 
+def test_what_names_the_id_from_outside_its_folder_follows_the_pin(data_dir, config_dir, isolated_config, tmp_path,
+                                                                  monkeypatch, capsys):
+    """Two lists outside the collection's folder name its id, and the pin
+    looked at neither (found 2026-12-19): platform.toml's
+    `quarantine_in_use_before` — the pin dropped the copy out of "in use
+    before" — and the users tab's hide lists (07 §7.4, by id) — a collection
+    hidden from a reader was shown to them after it. Each follows through its
+    own writer, and the dry run says so."""
+    import types
+
+    from app import auth, collections as collections_mod, platform_config, users
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    platform_config.platform_path().parent.mkdir(parents=True, exist_ok=True)
+    platform_config.platform_path().write_text(
+        f'[node]\nquarantine = "report"\nquarantine_in_use_before = ["{bad.collection_id}"]\n', encoding="utf-8")
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[bad.collection_id])
+    users.set_guest(hide_collections=[bad.collection_id])
+    plan = pin_run.plan(root, NAME)
+    assert plan["quarantine"] is True and plan["hides"] == ["[guest]", "bea"]
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root)]) == 0
+    err = capsys.readouterr().err
+    assert "platform.toml quarantine_in_use_before re-keyed" in err
+    assert "the hide lists of [guest], bea (users.toml) follow" in err
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    capsys.readouterr()
+    good = col.read(root, NAME)
+    assert good.collection_id != bad.collection_id
+    assert platform_config.load().quarantine_in_use_before == (good.collection_id,)
+    users._cache = None
+    for viewer in (bea, auth.GUEST):
+        assert users.hidden_ids(viewer) == {good.collection_id}
+        assert collections_mod.hidden_from(viewer, types.SimpleNamespace(codex=good, hidden=False)), viewer
+    moved = json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["moved"]
+    assert "platform.toml quarantine_in_use_before" in moved and "users.toml hide lists of bea" in moved
+
+
+def test_a_pin_that_forgets_what_names_the_id_outside_ends_in_words_and_a_rerun_finishes(
+        data_dir, config_dir, isolated_config, tmp_path, monkeypatch, capsys):
+    """THE POST-CONDITION OUTSIDE THE FOLDER (`change.outside_left`): the pin
+    as it was until 2026-12-19 — the quarantine list not re-keyed — no longer
+    ends in "done"; it stops in words, its marker kept, and ends once the
+    list is mended."""
+    from app import platform_config
+    from app.hold import refit
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    platform_config.platform_path().parent.mkdir(parents=True, exist_ok=True)
+    platform_config.platform_path().write_text(
+        f'[node]\nquarantine = "report"\nquarantine_in_use_before = ["{bad.collection_id}"]\n', encoding="utf-8")
+    real = refit._rekey_quarantine
+    monkeypatch.setattr(refit, "_rekey_quarantine", lambda listed, log: False)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 2
+    err = capsys.readouterr().err
+    assert "every act is done, and outside the collections' folders the old id is still named" in err
+    assert f"platform.toml (quarantine list): {bad.collection_id}" in err
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] != "done"
+    monkeypatch.setattr(refit, "_rekey_quarantine", real)
+    good = col.read(root, NAME)
+    platform_config.set_keys(platform_config.platform_path(), "node",
+                             {"quarantine_in_use_before": [good.collection_id]})
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    assert json.loads((root / NAME / "state" / pin_run.MARKER).read_text())["step"] == "done"
+
+
+def test_a_users_file_that_does_not_read_refuses_the_pin(data_dir, config_dir, isolated_config, tmp_path,
+                                                         monkeypatch, capsys):
+    from app import users
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    with pytest.raises(pin_run.PinRefused, match="users.toml does not read"):
+        pin_run.plan(root, NAME)
+
+
+def test_a_collection_once_refit_is_pinned_and_one_whose_refit_is_half_done_is_not(data_dir, config_dir,
+                                                                                    isolated_config, tmp_path,
+                                                                                    monkeypatch, capsys):
+    """A refit's journal names the id it GAVE — the very one the pin replaces
+    — by design (the files table's `past` rows, app/hold/change.py). Until
+    stage 4 the pin had no word for it and refused every collection once
+    refit ("does not know what it is"). A refit NOT finished still refuses,
+    as a change under way; so does a rename's plan."""
+    from app.hold import rename
+    root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)
+    bad = col.read(root, NAME)
+    state = root / NAME / "state"
+    journal = state / "refit.json"
+    done = {"done": True, "from": "sha256:" + "ab" * 32, "to": bad.collection_id, "steps": {}}
+    journal.write_text(json.dumps({k: v for k, v in done.items() if k != "done"}))
+    with pytest.raises(pin_run.PinRefused, match="a refit is under way"):
+        pin_run.plan(root, NAME)
+    journal.write_text(json.dumps(done))
+    (state / rename.MARKER).write_text(json.dumps({"from": "wikidata.before", "to": NAME}))
+    with pytest.raises(pin_run.PinRefused, match="a rename is under way"):
+        pin_run.plan(root, NAME)
+    (state / rename.MARKER).unlink()
+    assert pin_run.plan(root, NAME)["naming"]["state/refit.json"].startswith(pin_run.KEPT)
+    assert louise.main(["dev", "pin-run", NAME, "--root", str(root), "--yes"]) == 0
+    capsys.readouterr()
+    assert origin_run.codex_run(col.read(root, NAME)) == RUN
+    assert json.loads(journal.read_text()) == done, "kept as it was, the old id in it"
+
+
 def test_a_pin_under_way_is_said_by_the_dry_run_and_finished_by_yes(data_dir, config_dir, isolated_config,
                                                                     tmp_path, monkeypatch, capsys):
     root, _ = _recreate(data_dir, config_dir, tmp_path, monkeypatch, capsys, corrected=False)

@@ -18,6 +18,7 @@ every cell:
 from __future__ import annotations
 
 import ast
+import re
 import threading
 from pathlib import Path
 
@@ -180,7 +181,8 @@ def test_whether_the_mode_fetches_is_asked_through_the_door():
         rel = path.relative_to(REPO).as_posix()
         if rel in ("app/node_state.py", "app/fetch_switches.py"):
             continue
-        n = path.read_text(encoding="utf-8").count("node_state.FETCH")
+        # the constant itself: `node_state.FETCH_TRIAL_KEY` is another name
+        n = len(re.findall(r"node_state\.FETCH\b", path.read_text(encoding="utf-8")))
         if n:
             named[rel] = n
     assert named == {"app/worker.py": 1}, named

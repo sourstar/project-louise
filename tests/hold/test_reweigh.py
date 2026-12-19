@@ -276,6 +276,45 @@ def test_the_family_adopts_the_new_weights_in_place(nemo, capsys):
     assert _refit_weights(nemo, "--label", "Nemo 3.5.1") == 2
 
 
+def test_what_the_users_tab_hides_stays_hidden_under_the_new_weights(nemo, capsys):
+    """Every member's id changes with the weights, and the users tab hides by
+    id (07 §7.4). The weights refit of 2026-12-14 re-keyed platform.toml's
+    list and not users.toml's: a collection hidden from a reader was shown to
+    them under its new id."""
+    import types
+
+    from app import auth, collections as collections_mod, users
+    root, old, half = nemo["root"], nemo["old"], nemo["half"]
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[half.collection_id])
+    users.set_guest(hide_collections=[old.collection_id, half.collection_id])
+    before = users.path().read_bytes()
+    assert _refit_weights(nemo, "--dry-run") == 0, capsys.readouterr()
+    assert "users       the hide lists of [guest], bea name the new ids" in capsys.readouterr().out
+    assert users.path().read_bytes() == before, "a dry run writes nothing"
+    assert _refit_weights(nemo) == 0, capsys.readouterr()
+    _, new = col.resolve(root, NAME)
+    _, hnew = col.resolve(root, HALF)
+    users._cache = None
+    assert users.hidden_ids(bea) == {hnew.collection_id}
+    assert users.hidden_ids(auth.GUEST) == {new.collection_id, hnew.collection_id}
+    assert collections_mod.hidden_from(bea, types.SimpleNamespace(codex=hnew, hidden=False))
+    assert not collections_mod.hidden_from(bea, types.SimpleNamespace(codex=new, hidden=False)), "hers alone"
+
+
+def test_a_users_file_that_does_not_read_refuses_the_weights_refit_before_anything(nemo, capsys):
+    from app import users
+    root = nemo["root"]
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    assert _refit_weights(nemo) == 2
+    assert "users.toml does not read" in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+
+
 def test_a_crash_after_any_step_is_finished_by_a_rerun(nemo, monkeypatch, capsys):
     root, old = nemo["root"], nemo["old"]
     calls = {"n": 0}
@@ -463,6 +502,7 @@ def test_a_set_aside_across_devices_is_refused_before_any_folder_is_made(tmp_pat
     assert src.is_dir() and not (tmp_path / "near").exists()
 
 
+@pytest.mark.own_refs("third/*")       # the bundles a link puts where the plan refuses to go
 def test_a_bundle_the_walk_cannot_reach_is_refused_by_the_plan(nemo, tmp_path, monkeypatch, capsys):
     """A space directory linked to yet another dataset: its bundles are
     below a link the walk does not follow, and their vectors' rename into
@@ -579,7 +619,8 @@ def test_what_names_only_the_old_weights_is_set_aside_and_a_carried_statement_si
 
 
 @pytest.mark.own_files("state/something.json")
-@pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file"])
+@pytest.mark.parametrize("kind", ["update-fetch", "statement-vectors", "unknown-file", "pin-half-done",
+                                  "rename-half-done", "refit-half-done", "target-refit-half-done"])
 def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys, kind):
     from app.hold import envelope as env, update_state
     root, old = nemo["root"], nemo["old"]
@@ -595,6 +636,23 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
         sig.write_text(json.dumps(env.sign(env.CALIBRATION, {**body, "vectors": "sha256:" + "0f" * 32}, KEY)),
                        encoding="utf-8")
         why = "not the member the Codex pins"
+    elif kind == "pin-half-done":       # another change left half done (`change.under_way`)
+        from app.hold import pin_run
+        (root / NAME / "state" / pin_run.MARKER).write_text(
+            json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": old.collection_id}), encoding="utf-8")
+        why = "a pinned run is under way"
+    elif kind == "rename-half-done":
+        from app.hold import rename
+        (root / NAME / "state" / rename.MARKER).write_text(json.dumps({"from": "before", "to": NAME}),
+                                                           encoding="utf-8")
+        why = "a rename is under way"
+    elif kind == "refit-half-done":
+        (root / NAME / "state" / rf.MARKER).write_text(json.dumps({"to": "sha256:" + "ab" * 32, "steps": {}}),
+                                                       encoding="utf-8")
+        why = "a refit is under way"
+    elif kind == "target-refit-half-done":     # another collection's refit: nobody's to resume from here
+        (root / NAME / "state" / rf.TARGET_MARKER).write_text("{}", encoding="utf-8")
+        why = "the refit of the collection it annotates is under way"
     else:
         (root / NAME / "state" / "something.json").write_text(json.dumps({"w": nemo["was"]}), encoding="utf-8")
         why = "does not know what to do with it"
@@ -604,3 +662,35 @@ def test_what_the_weights_refit_cannot_answer_for_is_still_refused(nemo, capsys,
     assert _refit_weights(nemo) == 2
     assert why in capsys.readouterr().err
     assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+
+
+def test_a_change_left_half_done_on_an_annotations_collection_it_re_keys_refuses_the_weights_refit(nemo, capsys):
+    """The weights refit re-keys the annotations collections naming a member
+    and gives each a new id of its own: a change of ITS own left half done
+    refuses in the plan, the dry run too (`change.under_way`,
+    whole); with none, it is re-keyed as ever."""
+    from app.hold import annotations as ann, pin_run
+    from tests.hold.test_annotations import a_claim, claims_file
+    root, old = nemo["root"], nemo["old"]
+    con = sqlite3.connect(root / NAME / "state" / "manifest.sqlite")
+    uids = [r[0] for r in con.execute("SELECT uid FROM documents ORDER BY uid LIMIT 2")]
+    con.close()
+    ed, _ = ann.create(root, "gb-editions", target_ref=NAME, from_snapshot="2026-09",
+                       claims=claims_file(a_claim(uids[0], uids[1], subject_lang="en")), platform_image=PLATFORM,
+                       snapshot_id="2026-09", key=KEY, now=NOW, nonce="0f" * 16, log=lambda m: None)
+    journal = root / "gb-editions" / "state" / pin_run.MARKER
+    journal.write_text(json.dumps({"step": "codex", "from": "sha256:" + "ab" * 32, "to": ed.collection_id}),
+                       encoding="utf-8")
+    before = {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"}
+    why = f"gb-editions, which annotates {NAME}: a pinned run is under way"
+    assert _refit_weights(nemo, "--dry-run") == 2
+    assert why in capsys.readouterr().out
+    assert _refit_weights(nemo) == 2
+    assert why in capsys.readouterr().err
+    assert {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "lock"} == before
+    journal.unlink()
+    assert _refit_weights(nemo) == 0
+    _, new = col.resolve(root, NAME)
+    _, ed_now = col.resolve(root, "gb-editions")
+    assert new.collection_id != old.collection_id and ed_now.collection_id != ed.collection_id
+    assert [t.collection_id for t in cx.targets_of(ed_now)] == [new.collection_id]

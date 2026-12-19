@@ -21,6 +21,9 @@ from tests.hold.conftest import Q_WEIGHTS, WEIGHTS
 from tests.hold.test_template import recipe
 from tests.test_hold_create_route import ANN_ROUTE, ROUTE, _target_and_claims, client  # noqa: F401
 
+#: a recipe is named after its plugin, as the collection made from it is by default
+pytestmark = pytest.mark.own_refs("hold-config/recipes/*")
+
 LOCALAI = "http://localai:30286"
 OTHER = "sha256:" + "0e" * 32
 #: what each model on the fake server loads — the first, named like the

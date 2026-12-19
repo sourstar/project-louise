@@ -871,17 +871,22 @@ def _whole_of(rel: str) -> str | None:
 
 
 def _skipped(rel: str, oh: str) -> bool:
-    """What a sweep passes over: what the refit set aside, its own markers
-    and their temporary files (`_write_atomic`, a kill before the rename),
-    and a DISCARDED snapshot (app/hold/discard.py: `<SHARD>/.discarded/<id>/`)
-    — kept as it was discarded, under the id it had; nothing reads it but
-    `records build --records-from-discarded`, which takes its record lines
-    (they name no id) and never its Codex (the Met's, München's dry run of
-    2026-12-14)."""
-    from .discard import DISCARDED
-    return (rel.startswith((f"shard/{ASIDE}/", f"state/{ASIDE}/", f"state/bundles/{ASIDE}/",
-                            f"shard/{DISCARDED}/"))
-            or rel in tuple(f"state/{m}" for m in _OWN) or rel in tuple(f"state/.{m}.refit-tmp" for m in _OWN))
+    """What a sweep passes over: what names an id the collection HAD, by
+    design — the table's `past` rows (app/collection_files.toml `id_change`,
+    read through `change.by_design`). What the refit set aside, its own
+    markers and their temporary files (`_write_atomic`, a kill before the
+    rename), and a DISCARDED snapshot (app/hold/discard.py:
+    `<SHARD>/.discarded/<id>/`) — kept as it was discarded, under the id it
+    had; nothing reads it but `records build --records-from-discarded`, which
+    takes its record lines (they name no id) and never its Codex (the Met's,
+    München's dry run of 2026-12-14). And, since the list is the table's
+    (stage 4), every other `past` row: another verb's journal, a
+    re-creation's `recreated-from.json`, the admitted predecessors. A change
+    by another verb still UNDER WAY is refused in `plan` (`change.under_way`):
+    the sweep skips the pinned run's journal by name, so until stage 4 a
+    refit ran over a pin left half done."""
+    from . import change
+    return change.by_design(rel)
 
 
 def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[str, str]:
@@ -890,7 +895,7 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
     Refused (`RefitRefused`) for a file it cannot rewrite or does not know.
     Decided in `plan`, before any write; `rekey` dispatches on the same
     answer, so the two cannot differ."""
-    from . import carry as carry_mod, line_carry, pin_run, records as rec, update_state
+    from . import change, pin_run, update_state
     from .cascade import PUBLISHED_DIR, WOKEN
     oh = _hex(old_id)
     if rel == "shard/codex.json":
@@ -908,12 +913,13 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
             pin_run._resignable(root / name / rel, key)
         except CodexError as e:
             raise _refused(f"{name}/{rel}: {str(e).removeprefix('pin-run: ')}") from None
-        return RESIGNED, "this node's RAGE settings, its entries kept, signed for the new id"
-    if rel in (f"state/{carry_mod.MARKER}", f"state/{line_carry.MARKER}", f"state/{rec.BUILD}/{rec.STAGING_CLAIM}"):
-        return REKEYED, "re-pointed to the new id"
+        return RESIGNED, "this node's RAGE settings, its entries kept, signed for the new id and its space"
+    word, _why = change.word(rel)
     if rel == f"state/{WOKEN}":
         return REKEYED, ("the cascade's record of the snapshots it ran against, keyed on the new id: the refit's "
                        "snapshot is not taken for a new publication")
+    if word == change.REKEY:      # the carry's markers, the build area's claim (the table's `rekey` rows)
+        return REKEYED, "re-pointed to the new id"
     if rel.startswith(f"state/attestations/{oh}/"):
         return SET_ASIDE, "an attestation of the old id (this node's own over the latest snapshot signed again)"
     if rel == f"state/{update_state.FILE}":
@@ -931,17 +937,22 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
         return SET_ASIDE, WHOLE[whole]
     if _set_aside_rel(rel, oh):
         return SET_ASIDE, "the old id's checks, gate or fetch: run again for the new one"
-    raise _refused(f"{name}/{rel} names {old_id[:23]}… and the refit does not know what to do with it")
+    raise _refused(f"{name}/{rel} names {old_id[:23]}… and the refit does not know what to do with it"
+                   + {change.UNKNOWN: " (nobody decided what a change of id does with it: app/collection_files.toml)",
+                      change.REFUSE: f" ({_why})",
+                      change.REWRITE: f" (it is written again for the new Codex, which this refit cannot: {_why})",
+                      }.get(word, ""))
 
 
-#: what only the old id's checks, gate, fetch or publication wrote: set aside
 def _set_aside_rel(rel: str, oldhex: str) -> bool:
-    from . import pin_run
-    from .cascade import PUBLISHED_DIR
-    from app.share.fetch import CHAIN
-    return (rel in {f"state/{pin_run._ORIGIN_TRIED}", f"state/{pin_run._ORIGIN_ACK}", "state/calibration.json",
-                    *(f"state/{f}" for f in pin_run._SCHEDULED)}
-            or rel.startswith(("state/calibration/", f"state/{CHAIN}/", f"state/{PUBLISHED_DIR}/")))
+    """What only the old id's checks, gate, fetch or publication wrote: set
+    aside. The table's `retire` rows (app/collection_files.toml `id_change`;
+    until stage 4 a list of its own here) — but the attestations, which are
+    judged one by one under the old id's own folder (`_attestation_fate`),
+    and the update's marker, kept or refused by its step, both above."""
+    from . import change, update_state
+    return (change.word(rel)[0] == change.RETIRE
+            and not rel.startswith("state/attestations/") and rel != f"state/{update_state.FILE}")
 
 
 def _attestation_fate(body: dict | None, old_id: str, *, me: str | None, latest: str | None,
@@ -1125,6 +1136,39 @@ def _rekey_quarantine(listed: list[str] | None, log) -> bool:
     return bool(changed)
 
 
+def _hides_of(ids: dict[str, str]) -> tuple[list[str], str | None]:
+    """`(the entries, the refusal)`: the readers' entries of users.toml whose
+    hide lists name an old id of `ids` (07 §7.4, the users tab hides by
+    collection id; app/collection_refs.py `naming`: the row's reader, by
+    name — `hold` does not import the users tab), and why nothing may be written where
+    the file does not read — whether a reader's hides name the old id is then
+    not known, and an id changed under them shows the collection to a reader
+    it was hidden from."""
+    from app import collection_refs as refs
+    try:
+        return refs.naming(ids, only=refs.HIDE_LISTS).get(refs.HIDE_LISTS, []), None
+    except refs.Unreadable as e:
+        return [], (f"{e}, so whether a reader's hide lists name the old id is not "
+                    f"known; mend it first (`louise user list` reads it)")
+
+
+def _follow_hides(ids: dict[str, str] | None, log, *, tag: str = "refit") -> list[str]:
+    """The users tab's hide lists re-pointed from each old id to its new one,
+    through their writer (app/collection_refs.py `follow`). Repeatable: a list naming the new
+    id already is left. A file that stopped reading since the plan refuses
+    (`CodexError`), the step unmarked: a rerun continues at it."""
+    from app import collection_refs as refs
+    try:
+        got = refs.follow(ids or {}).get(refs.HIDE_LISTS, [])
+    except refs.Unreadable as e:                    # it read at the plan: said, and the step is not marked
+        raise CodexError(f"{tag}: {e}, so the hide lists naming the old id are not "
+                         f"re-pointed; mend it (`louise user list` reads it) and run this again: it continues "
+                         f"here") from None
+    if got:
+        log(f"[{tag}] users.toml: the hide lists of {', '.join(got)} name the new ids")
+    return got
+
+
 def _unescape(field: str) -> str:
     """mountinfo's octal escapes (`\\040` a space, proc(5))."""
     import re
@@ -1174,7 +1218,8 @@ def where(path: str, table: list[dict[str, str]] | None = None) -> str:
             + (f" from {m['root']}" if m["root"] not in ("/", "") else ""))
 
 
-def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> list[tuple[str, str]]:
+def datasets(root: Path, name: str, others: list[str], *, platform: bool,
+             users: bool = False) -> list[tuple[str, str]]:
     """Every place the refit writes, resolved to its real path (each link
     followed — the vector table under LOUISE_LANCE_ROOT, a SHARD on its own
     dataset), each said with the host's source and mount point holding it
@@ -1202,6 +1247,9 @@ def datasets(root: Path, name: str, others: list[str], *, platform: bool) -> lis
     add("node.sqlite", node_state.path())
     if platform:
         add("platform.toml", platform_config.platform_path())
+    if users:
+        from app import collection_refs as refs
+        add(refs.row(refs.HIDE_LISTS).file, refs.path_of(refs.HIDE_LISTS))
     return out
 
 
@@ -1211,7 +1259,7 @@ def _enforced() -> bool:
 
 
 def effects(name: str, snap_id: str | None, others: list[str], listed: list[str] | None, *,
-            enforced: bool) -> list[str]:
+            enforced: bool, hides: list[str] | None = None) -> list[str]:
     """What else changes, in words (the independent read of d40a4731, 9) —
     what happens to search at restart as THIS node's quarantine switch says
     (platform.toml `[node] quarantine`): withheld only where it enforces."""
@@ -1229,6 +1277,9 @@ def effects(name: str, snap_id: str | None, others: list[str], listed: list[str]
     out += [f"{o}: re-keyed to the new id, with a new identity of its own" for o in others]
     if listed is not None:
         out.append("platform.toml: quarantine_in_use_before names the new ids (through its writer)")
+    if hides:
+        out.append(f"users.toml: the hide lists of {', '.join(hides)} name the new ids (through its writer): "
+                   f"hidden from them as before")
     return out
 
 
@@ -1301,6 +1352,20 @@ def affected_bound(documents: int, given: int | None) -> int:
     return int(given) if given is not None else max(AFFECTED_FLOOR, int(documents * AFFECTED_SHARE))
 
 
+def _spaces_of(old: Codex, new: Codex) -> tuple[str, str] | None:
+    """(the old space, the new one) of a collection that has one, else None."""
+    if getattr(old, "space", None) is None or getattr(new, "space", None) is None:
+        return None
+    return old.space_id, new.space_id
+
+
+def _old_space(old: Codex, new: Codex) -> str | None:
+    """The space the change LEAVES: the old one where the new Codex's is
+    another, else None (a change that keeps the space sweeps for no space)."""
+    spaces = _spaces_of(old, new)
+    return spaces[0] if spaces is not None and spaces[0] != spaces[1] else None
+
+
 def _snapshot_of(root: Path, name: str, codex: Codex):
     from . import seed
     try:
@@ -1310,14 +1375,51 @@ def _snapshot_of(root: Path, name: str, codex: Codex):
     return snap if snap.collection_id == codex.collection_id else None
 
 
+def _naming(root: Path, name: str, olds: list[str]) -> dict[str, list[str]]:
+    """`change.naming` (the one sweep, every file read once for all of
+    `olds`) with the refit's words for a file that cannot be read."""
+    from . import change
+    try:
+        return change.naming(root, name, olds)
+    except change.Unreadable as e:
+        raise _refused(f"{e.path} could not be read ({e.why}), so whether it names an old identity is not "
+                       f"known") from None
+
+
+def space_disposition(rel: str, old_space: str) -> tuple[str, str]:
+    """What the refit does with the file `rel` naming the OLD SPACE and no
+    old id — a gate statement, the measured tolerance, the seeder's served
+    copy of the calibration set: as the table says a change of space does
+    (`change.space_word`). Refused (`RefitRefused`) for a file it does not
+    know. Decided in `plan`; `_dispatch` acts on the same answer."""
+    from . import change
+    whole = _whole_of(rel)
+    if whole:
+        return SET_ASIDE, WHOLE[whole]
+    word, why = change.space_word(rel)
+    if word == change.KEEP:
+        return KEPT, f"names the space it was made for, by design: {why}"
+    if word == change.RETIRE:
+        return SET_ASIDE, "the old space's checks, gate or served copy: made again for the new one"
+    raise _refused(f"{rel} names the old space ({old_space[:23]}…) and no old id, and the refit does not know "
+                   f"what to do with it"
+                   + (" (no row of app/collection_files.toml says it names a space)" if word is None else
+                      f" (the table says {word}: {why})"))
+
+
 def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None, dropped: set[str],
-                 refuse) -> dict[str, list[str]]:
-    """Every file of `name` naming `old_id` with what is done with it."""
-    from . import envelope as env, pin_run
+                 refuse, old_space: str | None = None) -> dict[str, list[str]]:
+    """Every file of `name` naming `old_id` with what is done with it — and,
+    with `old_space` (the collection's own change of space), every file
+    naming THAT and no old id (`space_disposition`), found in the same read.
+    A file re-pointed to the new id, or kept, that names the old space too
+    is refused: nothing re-points a space."""
+    from . import envelope as env
     me = env.key_text(key.verify_key) if key is not None else None
     oh = _hex(old_id)
     out: dict[str, list[str]] = {}
-    for rel in pin_run._sweep(root, name, old_id):
+    hits = _naming(root, name, [old_id] + ([old_space] if old_space else []))
+    for rel in hits[old_id]:
         if _skipped(rel, oh):
             continue
         try:
@@ -1329,6 +1431,18 @@ def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None,
             refuse(str(e).removeprefix("refit: ").removesuffix("; nothing was written"))
             continue
         out[rel] = [what, said]
+    for rel in hits.get(old_space, ()) if old_space else ():
+        if _skipped(rel, _hex(old_space)):
+            continue
+        if rel in out:
+            if out[rel][0] in (REKEYED, KEPT) and not _whole_of(rel):
+                refuse(f"{name}/{rel} is {out[rel][0]} for the new id and names the old space too "
+                       f"({old_space[:23]}…), which nothing re-points")
+            continue
+        try:
+            out[rel] = list(space_disposition(rel, old_space))
+        except RefitRefused as e:
+            refuse(f"{name}/" + str(e).removeprefix("refit: ").removesuffix("; nothing was written"))
     return out
 
 
@@ -1359,6 +1473,11 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refusals.append((code, why))
     _, old = col.resolve(root, name)
     new = make(old) if make is not None else new_codex(old, layers)
+    # ANOTHER CHANGE UNDER WAY (app/hold/change.py) — a pinned run, a rename:
+    # its journal is a `past` row the sweep passes over, so it is asked here
+    from . import change
+    for busy in change.under_way(root, name, but="refit"):
+        refuse(busy)
     running = worker_runs(root) if dry else None
     if running:
         refuse(f"{running}: the refit is offline only — {STAY_DOWN}", 2)
@@ -1387,6 +1506,10 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         refuse(why)
     others_to, others_latest = {}, {}
     for o in others:
+        # it is re-targeted and given a new id of its own: a change of its own
+        # left half done there is the same unknown state
+        for busy in change.under_way(root, o):
+            refuse(f"{o}, which annotates {name}: {busy}")
         _, ocx = col.resolve(root, o)
         others_to[o] = _retargeted(ocx, old.collection_id, new.collection_id).collection_id
         osnap = _snapshot_of(root, o, ocx)
@@ -1395,6 +1518,9 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
            **{col.resolve(root, o)[1].collection_id: others_to[o] for o in others}}
     listed = _quarantine_listed(ids)
     why = _quarantine_refusal(listed)
+    if why:
+        refuse(why)
+    hides, why = _hides_of(ids)
     if why:
         refuse(why)
     for n, to in [(name, new.collection_id), *others_to.items()]:
@@ -1444,7 +1570,7 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     parts = parts_holding(col.shard_dir_of(root, name), snap, uids)
     dropped = {f"{old.collection_id}/{p['slice']}/{int(p['n']):05d}" for p in parts}
     sweep = {name: _sweep_table(root, name, old.collection_id, key=key, latest=(latest or {}).get("hash"),
-                                dropped=dropped, refuse=refuse)}
+                                dropped=dropped, refuse=refuse, old_space=_old_space(old, new))}
     for o in others:
         own = col.resolve(root, o)[1].collection_id
         table = _sweep_table(root, o, old.collection_id, key=key, latest=None, dropped=set(), refuse=refuse)
@@ -1466,44 +1592,64 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
             "others_aside": {o: aside_name(root, o, col.resolve(root, o)[1].collection_id) for o in others},
             "parts": parts, "snapshot": latest["id"] if latest else None, "latest": latest, "others": others,
             "others_to": others_to, "others_latest": others_latest, "sweep": sweep, "quarantine": listed,
-            "datasets": datasets(root, name, others, platform=listed is not None),
-            "effects": effects(name, latest["id"] if latest else None, others, listed, enforced=_enforced()),
+            "ids": ids, "hides": hides,
+            "datasets": datasets(root, name, others, platform=listed is not None, users=bool(hides)),
+            "effects": effects(name, latest["id"] if latest else None, others, listed, enforced=_enforced(),
+                               hides=hides),
             "refusals": refusals, "codex": new}
 
 
 # ---- the run ----------------------------------------------------------------------------
 
-def boot_refusal(state_dir: Path) -> str | None:
-    """Why the collection whose `state/` is `state_dir` may not be run now, or
-    None: a refit begun and not finished — its own (`refit.json`, not done)
-    or, for an annotations collection, its target's (`refit-target.json`).
-    The worker started on it would cut, index and embed at the OLD layers
-    what the refit reset, and the rerun skips the reset (the second
-    independent read of 5a93b7c7, 2). Invariant 1's per-collection refusal:
-    that collection is not served, the others run (`spaces._validate_one`),
-    and `hold collection show` names it."""
+def changes_under_way(state_dir: Path) -> dict[str, str]:
+    """The refits begun and not finished on the collection whose `state/` is
+    `state_dir`, each in words, by whose journal it is — read only:
+
+      "refit"          its own refit of the layers (`refit.json`, not done)
+      "target"         the refit of the collection it annotates
+                       (`refit-target.json`): ANOTHER collection's, which
+                       only a rerun on that collection ends
+      "refit-weights"  a weights refit of its family (`refit-family.json`)
+
+    Three journals, and a verb resumes only its own: `change.under_way`
+    asks this of every other."""
     d = Path(state_dir)
+    out: dict[str, str] = {}
     try:
         m = json.loads((d / MARKER).read_text(encoding="utf-8")) if (d / MARKER).is_file() else None
     except (OSError, ValueError):
         m = {"steps": {}, "to": "?"}
     if m is not None and not m.get("done"):
         done = [s for s in STEPS if (m.get("steps") or {}).get(s, {}).get("done")]
-        return (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
-                f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to finish it, "
-                f"with the node down, before this collection is served")
+        out["refit"] = (f"a refit is under way (state/{MARKER}: to {str(m.get('to'))[:23]}…, done "
+                        f"{', '.join(done) or 'nothing yet'}): run `louise hold collection refit` again to "
+                        f"finish it, with the node down, before this collection is served")
     if (d / TARGET_MARKER).is_file():
-        return (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run `louise hold "
-                f"collection refit` on that collection again to finish it, before this one is served")
+        out["target"] = (f"the refit of the collection it annotates is under way (state/{TARGET_MARKER}): run "
+                         f"`louise hold collection refit` on that collection again to finish it, before this "
+                         f"one is served")
     try:
         f = json.loads((d / FAMILY_MARKER).read_text(encoding="utf-8")) if (d / FAMILY_MARKER).is_file() else None
     except (OSError, ValueError):
         f = {"now": "?"}
     if f is not None and not f.get("done"):
-        return (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights {str(f.get('now'))[:23]}…): "
-                f"run `louise hold collection refit-weights` again to finish it, with the node down, before this "
-                f"collection is served")
-    return None
+        out["refit-weights"] = (f"a weights refit is under way (state/{FAMILY_MARKER}: to the weights "
+                                f"{str(f.get('now'))[:23]}…): run `louise hold collection refit-weights` again "
+                                f"to finish it, with the node down, before this collection is served")
+    return out
+
+
+def boot_refusal(state_dir: Path) -> str | None:
+    """Why the collection whose `state/` is `state_dir` may not be run now, or
+    None: a refit begun and not finished — its own (`refit.json`, not done),
+    for an annotations collection its target's (`refit-target.json`), or a
+    weights refit of its family (`changes_under_way`, the first).
+    The worker started on it would cut, index and embed at the OLD layers
+    what the refit reset, and the rerun skips the reset (the second
+    independent read of 5a93b7c7, 2). Invariant 1's per-collection refusal:
+    that collection is not served, the others run (`spaces._validate_one`),
+    and `hold collection show` names it."""
+    return next(iter(changes_under_way(state_dir).values()), None)
 
 
 def read_marker(root, name: str) -> dict | None:
@@ -1626,6 +1772,7 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             m = {"kind": "louise-refit", "from": old.collection_id, "to": new.collection_id,
                  "changed": p["changed"], "parts": p["parts"], "latest": p["latest"], "others": p["others"],
                  "others_to": p["others_to"], "others_latest": p["others_latest"], "quarantine": p["quarantine"],
+                 "ids": p["ids"],
                  "aside": p["aside"], "others_aside": p["others_aside"], "steps": {}, "done": False,
                  **({"genesis_archive": genesis} if genesis is not None else {})}
             # THE FIRST WRITE, and the others' markers with it (the third read of
@@ -1646,19 +1793,64 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             lk.release()
 
 
+class _Journal:
+    """`state/refit.json` behind THE ONE STEP's four calls (app/hold/step.py):
+    its format is its own — a step done is `steps[<step>] = {"done": true,
+    …what it did}`. Written first by `run`, with the others' markers (the
+    first write); closed — `done`, then filed with what was set aside — by
+    the frame, once the collection is whole."""
+
+    def __init__(self, root: Path, name: str, m: dict) -> None:
+        self.root, self.name, self.m = root, name, m
+
+    def open(self) -> None:
+        _save(self.root, self.name, self.m)
+
+    def done(self, key: str) -> dict | None:
+        return self.m["steps"].get(key) or None
+
+    def mark(self, key: str, result: Any) -> None:
+        self.m["steps"][key] = {"done": True, **(result or {})}
+        _save(self.root, self.name, self.m)
+
+    def close(self) -> None:
+        self.m["done"] = True
+        _save(self.root, self.name, self.m)
+        _file_marker(self.root, self.name, self.m)
+
+
 def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: str, window: int,
            log) -> dict[str, Any]:
+    """The steps as A PLAN OF THE ONE STEP (app/hold/step.py): refused over
+    another change left half done on the collection or on one it re-targets
+    (its own journal, and the marker it left in each of those, are its to
+    resume); held at its end to what every remake is held to — what the
+    marks say is where each collection reads it — and to nothing outside the
+    folders naming an old id (`ids`). The id inside the folder is asked
+    where it is rewritten (`_dispatch`: `change.whole`, so a rerun does
+    the step again), not a second time at the end."""
+    from . import change, step
+    acts = _acts(root, name, old, new, m, key=key, now=now, window=window, log=log)
+    step.run(step.Plan(
+        verb="refit", said=f"refit {name}", root=root, start=(name, *m["others"]), end=(name, *m["others"]),
+        journal=_Journal(root, name, m), acts=tuple(step.Act(k, do) for k, do in acts),
+        ids=m.get("ids") or {m["from"]: m["to"]},       # a journal begun before 2026-12-19 names its own id
+        half_done=lambda n: change.under_way(root, n, but="refit" if n == name else ("target",))))
+    log(f"[refit] {name}: done — {new.collection_id[:23]}…; restart the node (`midclt call app.start "
+        f"louise-rag`): the worker cuts, indexes and embeds the {len(m['changed'])} document(s) and gates its "
+        f"run for the new space, search of {name} withheld until it passes")
+    return m
+
+
+def _acts(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: str, window: int, log):
+    """(step, what it does) in STEPS' order: each gives what the journal keeps of it."""
     from app import db, embeddings
     from . import collection as col, records as rec
-    steps, changed = m["steps"], m["changed"]
+    changed = m["changed"]
     shard = col.shard_dir_of(root, name)
     sa = shard / ASIDE / _folder(m)
 
-    def done(step: str, **info) -> None:
-        steps[step] = {"done": True, **info}
-        _save(root, name, m)
-
-    if not steps.get("reset"):
+    def reset(_d) -> dict:
         coll = rec._local_collection(root, name, old)
         _index_writers(coll, changed)
         con = db.connect(coll)
@@ -1672,18 +1864,21 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
         finally:
             con.close()
             _release_index_writers(coll)
-        done("reset", documents=len(changed))
         log(f"[refit] {name}: {len(changed)} document(s) reset: their vector rows and index entries gone, "
             f"their marks, error and retries cleared")
-    if not steps.get("codex"):
+        return {"documents": len(changed)}
+
+    def codex(_d) -> dict:
         _replace_codex(shard, old, new, sa)
         _aside(shard / "snapshots", sa / "snapshots")
-        done("codex")
         log(f"[refit] {name}: the new Codex written, {new.collection_id[:23]}…; the old one and its "
             f"snapshots set aside in {sa}")
-    if not steps.get("parts"):
-        done("parts", snapshot=_parts(root, name, new, m, sa, key=key, now=now, log=log))
-    if not steps.get("identity"):
+        return {}
+
+    def parts(_d) -> dict:
+        return {"snapshot": _parts(root, name, new, m, sa, key=key, now=now, log=log)}
+
+    def identity(_d) -> dict:
         got = rekey(root, name, old, new, key=key, now=now, rewritten=[(p["slice"], p["n"]) for p in m["parts"]],
                     latest=(m.get("latest") or {}).get("hash"), folder=_folder(m), log=log)
         if m.get("genesis_archive") is not None:
@@ -1692,24 +1887,27 @@ def _steps(root: Path, name: str, old: Codex, new: Codex, m: dict, *, key, now: 
             got["genesis_archive"] = collection_file.state_genesis(deposit.held_file(root, name),
                                                                    m["genesis_archive"])
             log(f"[refit] {name}: {got['genesis_archive']}")
-        done("identity", **got)
-    if not steps.get("others"):
+        return got
+
+    def others(_d) -> dict:
         moved = {}
         for other in m["others"]:
             moved[other] = rekey_annotations(root, other, old.collection_id, new.collection_id, key=key, now=now,
                                              latest=(m["others_latest"].get(other) or {}).get("hash"), log=log)
-        done("others", moved=moved)
-    if not steps.get("platform"):
-        done("platform", quarantine=_rekey_quarantine(m.get("quarantine"), log))
-    if not steps.get("attest"):
-        done("attest", **_attest(root, name, new, [p["path"] for p in m["parts"]], key, log))
-    m["done"] = True
-    _save(root, name, m)
-    _file_marker(root, name, m)
-    log(f"[refit] {name}: done — {new.collection_id[:23]}…; restart the node (`midclt call app.start "
-        f"louise-rag`): the worker cuts, indexes and embeds the {len(changed)} document(s) and gates its run for "
-        f"the new space, search of {name} withheld until it passes")
-    return m
+        return {"moved": moved}
+
+    def platform(_d) -> dict:
+        # `ids`: a journal begun before 2026-12-19 names none — its own id then
+        return {"quarantine": _rekey_quarantine(m.get("quarantine"), log),
+                "hides": _follow_hides(m.get("ids") or {m["from"]: m["to"]}, log)}
+
+    def attest(_d) -> dict:
+        return _attest(root, name, new, [p["path"] for p in m["parts"]], key, log)
+
+    acts = (("reset", reset), ("codex", codex), ("parts", parts), ("identity", identity), ("others", others),
+            ("platform", platform), ("attest", attest))
+    assert tuple(k for k, _ in acts) == STEPS
+    return acts
 
 
 def _file_marker(root: Path, name: str, m: dict) -> None:
@@ -1761,14 +1959,22 @@ def _parts(root: Path, name: str, new: Codex, m: dict, sa: Path, *, key, now, lo
 
 
 def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewritten: list,
-          latest: str | None, folder: str, log, keep_coverage: bool = False) -> dict[str, Any]:
+          latest: str | None, folder: str, log, keep_coverage: bool = False,
+          space_left: bool = True) -> dict[str, Any]:
     """Every file under `name` naming the old id done as `disposition` says
     (decided at the plan): the collection file's `codex` line, the
     manifest's pin and cursors, this node's own attestations over the latest
     snapshot signed again, RAGE settings signed again, carry records and
     the cascade's record re-pointed; what only the old id's checks, gate,
     fetch, publication or bundles wrote set aside under state/.replaced/<old
-    id>/. Held to empty after."""
+    id>/ — and, where the SPACE changed, what names the old space and no id
+    (a gate statement, the measured tolerance, the served copy of the
+    calibration set), as the table says. Held to empty after, for the id
+    and for the space (`change.whole`). `space_left=False`: the caller
+    answers for the space itself, later — the weights refit's `spaces` step,
+    which re-keyed its bundles in place first and has more to set aside (a
+    named member's space, the old weights); it ends on `change.left_space`
+    there, and this step neither acts on the space nor is held to it."""
     from app import collection_file
     from . import carry as carry_mod, deposit, pin_run
     base = root / name
@@ -1788,25 +1994,49 @@ def rekey(root: Path, name: str, old: Codex, new: Codex, *, key, now: str, rewri
             manifest, old, new, keep_coverage=keep_coverage)
     out["control"] = pin_run._repoint_manifest(manifest, old.collection_id, new.collection_id)
     out["resigned"] = _resign_attestations(root, name, old, new, key, rewritten, latest)
-    _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key)
+    spaces = _spaces_of(old, new)
+    aside = _dispatch(root, name, old.collection_id, new.collection_id, ta, key=key, spaces=spaces,
+                      space_left=space_left)
+    if aside:
+        out["old_space_set_aside"] = aside
     _forget_publisher(name)
     log(f"[refit] {name}: the old id replaced everywhere ({out})")
     return out
 
 
-def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key) -> None:
+def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key,
+              spaces: tuple[str, str] | None = None, space_left: bool = True) -> list[str]:
     """Every file of `name` naming `old_id` done as `disposition` said at the
     plan — re-keyed to `new_id`, signed again, or set aside under `ta` (a
-    directory of `WHOLE` at once) — then held to none left."""
-    from . import pin_run
+    directory of `WHOLE` at once) — then held to none left. `spaces`: (the
+    old space, the new one) of `name`'s own change, for what is signed for
+    both (`pin_run._resign_rage`) and, where they differ and `space_left`,
+    for WHAT NAMES THE OLD SPACE AND NO ID: set aside or kept as the table
+    says (`space_disposition`), found in the same read, and held to none
+    left beside the id (`change.whole`). Gives what was set aside for the
+    space, paths from the folder.
+
+    A gate statement names its space and its run and no collection, so the
+    sweep for the old id passed over it: gutenberg kept its old space's from
+    its refit of 2026-11-27 until München read them on 12-19, while the dry
+    run said "set aside" (`effects`). Every reader compares the space, so
+    they were ignored, never wrong. On `main` the three places such files
+    lie are read again for the old space (`refit-sets-old-space-aside`); here
+    the answer is the table's and the question is `change`'s, for whatever
+    file names a space."""
+    from . import change, pin_run
     from .cascade import WOKEN, write_woken
     oh = _hex(old_id)
     base = root / name
+    old_space = spaces[0] if space_left and spaces is not None and spaces[0] != spaces[1] else None
+    hits = _naming(root, name, [old_id] + ([old_space] if old_space else []))
     wholes: set[str] = set()
-    for rel in pin_run._sweep(root, name, old_id):
+    seen: set[str] = set()
+    for rel in hits[old_id]:
         if _skipped(rel, oh) or rel.startswith(f"state/attestations/{oh}/"):
             continue                                   # the old id's attestations: their folder, below
         p = base / rel
+        seen.add(rel)
         what, _said = disposition(root, name, rel, old_id, key=key)
         whole = _whole_of(rel)
         if whole:
@@ -1819,33 +2049,46 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key)
         elif what == REKEYED:
             pin_run._repoint_json(p, old_id, new_id)
         elif what == RESIGNED:
-            pin_run._resign_rage(p, old_id, new_id, key)
+            pin_run._resign_rage(p, old_id, new_id, key, space=spaces)
         elif what == SET_ASIDE:
             _aside(p, ta / rel)
         else:
             raise CodexError(f"refit: {rel} names {old_id[:23]}… after its step ({what})")
+    aside: list[str] = []
+    for rel in hits.get(old_space, ()) if old_space else ():
+        if rel in seen or _skipped(rel, _hex(old_space)) or rel.startswith(f"state/attestations/{oh}/"):
+            continue                                   # done for the id, above
+        try:
+            what, _said = space_disposition(rel, old_space)
+        except RefitRefused:
+            raise CodexError(f"refit: {name}/{rel} names the old space ({old_space[:23]}…) and was not "
+                             f"there at the plan (something wrote it since); nothing more was written"
+                             ) from None
+        whole = _whole_of(rel)
+        if whole:
+            wholes.add(whole)
+        elif what == SET_ASIDE:
+            _aside(base / rel, ta / rel)
+            aside.append(rel)
     for whole in sorted(wholes):
         _aside(base / whole, ta / whole)
     if (base / "state" / "attestations" / oh).exists():
         _aside(base / "state" / "attestations" / oh, ta / "state" / "attestations" / oh)
-    left = [r for r in pin_run._sweep(root, name, old_id)
-            if not _skipped(r, oh) and not (r == ACK and _ack_kept(root, name) is None)]
-    if left:
-        raise CodexError(f"refit: {', '.join(left[:5])} still name {old_id[:23]}…")
+    left = change.whole(root, name, old_id=old_id, old_space=old_space,
+                        kept={ACK} if _ack_kept(root, name) is None else ())
+    for old, still in left.items():
+        if still:
+            raise CodexError(f"refit: {', '.join(still[:5])} still name{'s' if len(still) == 1 else ''} "
+                             f"{'the old space ' if old == old_space else ''}{old[:23]}…")
+    return aside
 
 
 def _forget_publisher(name: str) -> None:
     """node.sqlite's record of the publisher's last pass of `name`: the new
-    id is published afresh."""
+    id is published afresh (`node_state.drop_publisher_record`, the forget's)."""
     from app import node_state
-    if not node_state.path().exists():
-        return
-    con = sqlite3.connect(node_state.path(), timeout=60, isolation_level=None)
-    try:
-        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='control'").fetchone():
-            con.execute("DELETE FROM control WHERE key=?", (f"publish:{name}",))
-    finally:
-        con.close()
+    if node_state.path().exists():
+        node_state.drop_publisher_record(name)
 
 
 def _resign_attestations(root: Path, name: str, old: Codex, new: Codex, key, rewritten: list,

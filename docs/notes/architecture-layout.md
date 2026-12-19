@@ -1113,12 +1113,459 @@ first, is one table: `app/reader_gives.toml`.**
   for the operator's word; `layout` holds it with the door, and the
   behavioural test stands on it.
 
-**The whole suite on the stage 3 tree** (029c747: the five doors, with
-`main` 6dc0e1a and `fetchers-heed-retirement` 0871487 in it), 2026-12-19:
-**17,464 passed, 69 skipped, none failed, in 1 h 33 min 36 s**, one process
-on this container's four cores beside two selections. 764 tests more than
-the stage 2 tree's run, and the one test that failed there (the governor's
-loop reading the fake card's floor half written, 8e89916) is fixed.
+### Stage 4 — the one change step (§5.2), on `layout`
+
+Begun. What is built first is the ANSWER the step reads. The step itself
+(one plan, one journal) and the verbs that are not a change of id come
+after it, one at a time.
+
+**1. What a change of id does with each file, said once.**
+
+- *What it was.* Three verbs give a held collection another id in place —
+  a refit of its layers, a refit of its weights, the pinned run — and each
+  kept its own list of the files that name the id and what to do with
+  each (`refit.disposition` with `_set_aside_rel` and `_skipped`,
+  `reweigh._own_fate`, `pin_run._known`). Each list was somebody's reading
+  of the code on the day it was written.
+- *The table says it.* `app/collection_files.toml` has a column,
+  `id_change`, on each of the 48 rows that name the id, of 90 (five rows
+  are new: files the verbs leave that no test had left behind). rewrite
+  3, rekey 5, resign 1, keep 1, retire 14, refuse 2, past 13, unknown 9.
+  `retire` is "true of the old id alone": set aside by a verb that keeps
+  the old copy, removed by one that does not — the manner is the verb's,
+  the fact is the table's. `past` is what names an id the collection HAD,
+  by design: a verb's own journal, what it set aside, its predecessors.
+- *One answer.* `app/hold/change.py`: `word(path)`; `left(...)`, THE
+  post-condition every such verb ends on (nothing in `shard/` or `state/`
+  names the old id but what names it by design); `under_way(...)`, every
+  change begun and not finished, by its own journal. The refit's three
+  lists went into it (what it sets aside, what it passes over, what it
+  re-keys), the pinned run's pass-over rows are the table's, and all
+  three verbs end on `left` and refuse on `under_way`. One upward import
+  went with the refit's list (`hold.refit → share.fetch`): 144 upward.
+- *The verbs are held to it, both ways* (`tests/hold/test_change.py`,
+  89). For every row, what the refit and the pinned run answer is what
+  the table says, or a refusal. Where a verb refuses a row the table says
+  to act on, the row is pinned with its reason: one for the refit (a
+  seal, which only the weights refit writes again), seven for the pinned
+  run (what a published or shared collection leaves, which it refuses
+  whole). A verb may refuse where the table says to act; it may not act
+  otherwise.
+- *What is not decided, counted.* Nine rows are `unknown`, and each verb
+  refuses a collection in which one names the id: the text index and its
+  note (`index/`, `state/text-index.json`), the relations parts, a
+  freeze's buckets, the gate's carried statement, a step-sister's
+  method, and three places bundles pass through (`state/staging/`,
+  `state/bundles.moved-<time>/`, `state/bundle-export-job…/`). Named in
+  the test; the list only goes down. Two rows are `refuse` by rule: a
+  certifier's anchor and pointer.
+- *Found on `main`, fixed there on a branch of its own*
+  (`changes-under-way-refuse`, 283ce7e):
+  - a refit ran over a pinned run left half done — to "done", on a
+    collection whose Codex was re-pointed and whose state was not. The
+    sweep skips the pin's journal by name, so nothing told it;
+  - a refit, a weights refit and the pinned run ran over a rename left
+    half done: its plan, `state/rename.json`, was in no verb's list;
+  - the pinned run refused every collection once refit: the refit's
+    journal names the id it GAVE, and the pin had no word for it.
+  München read the node on 2026-12-19: no `state/rename.json` anywhere,
+  one pin journal (wikidata's, done). Nothing there ever met these.
+- *Found on this branch.* Since `reader-routes-ask-the-terms` was merged
+  the table's own test was red — `licensing.state_on_disk`, written on
+  `main` where the table is not, joined a collection's folder by hand
+  twice — and no selection had run it. And the count's pattern took
+  `cf.at(folder, "state/…")` itself for a join by hand. Both fixed
+  (618b5ef); 310 places in 88 modules now.
+
+**2. What a collection reads elsewhere survives every remake** (operator,
+2026-12-19, relayed by München: "tell architecture to ensure that the new
+design covers it").
+
+- *What happened.* gutenberg-nemo READ gutenberg's text index
+  (`state/text-index.json`, since 11-28). On 12-17 it was remade through
+  `gutenberg-nemo.next` (case F: carry, swap). The carry took its own
+  `index/` — a catalogue and facets, no language group — and not the
+  note. The proof compared the two folders: byte for byte the same. The
+  manifest travelled with 79,866 documents marked indexed. For two days
+  its text leg found nothing and said nothing: `fts.existing_groups` of
+  an index with no group is empty, so the leg was skipped.
+- *The cause is one, and it is not the carry's.* **A mark is a claim
+  about a place.** `fts_done = 1` says "in the index this collection
+  reads"; `embed_done = 1` says "in its vector table". The marks travel
+  in the manifest. A verb that carries the manifest without what its
+  marks are about — or with a copy of the wrong folder — leaves a
+  collection that reads as whole. No list of verbs closes that: the next
+  verb is not on the list.
+- *The rule is on the result.* `hold.change.broken(root, name)`: a link
+  that leads nowhere, a text index read at a sister's that is withheld
+  or gone, marks over an index holding no group (or missing one the
+  marks name), marks over a vector table holding no row — by KIND, in
+  words. Bounded: a listing, index seeks, a row count; one seek per
+  language (`idx_documents_lang`), the documents never read one by one.
+  `hold.change.held_to` is the end of a verb: what it made holds what
+  its marks say, or the verb ends in words and records nothing. A verb
+  answers for what it LOST, not for what it met: the kinds broken before
+  its first write are asked first (`known`; the carry keeps them in its
+  marker, for a run that resumes).
+- *Who is held to it now.* The carry (case F, `dev carry`), a sister's
+  carry after her index is placed (case J), the rename — and so the
+  swap, which is one — and the forget, for whoever read something of the
+  forgotten. `hold.change.pointed_from(root, name)` finds those from the
+  disk, whichever file says it; the forget and the rename no longer need
+  to know which. The three in-place verbs (refit, weights refit, pinned
+  run) come onto it with the step.
+- *The proof reads what a search reads.* `recreate.prove_copy` compared
+  two folders. Where one of the two reads its groups at a sister's and
+  the other does not read them there, it now compares the index AS EACH
+  READS IT (`text_index.index_digest`, the sister carry's proof since
+  11-28). Alone, that refuses the copy of 12-17 — and it stops refusing
+  a RIGHT one: since ecbcd9c4 a successor whose identity cannot be
+  matched holds a copy of the groups, which the folders' comparison
+  refused ("1 files against 5"). Found by running case F end to end. On
+  `main` as a branch of its own (`copy-proof-reads-the-index`, 6ee54c3).
+- *"A file that says read X elsewhere", in general.* The files table has
+  a column, `elsewhere`: `placed` (the collection's own data, kept at
+  another path: `lance/`, `state/bundles/`) or `another` (ANOTHER
+  collection's data: `state/text-index.json`, `origin/` through a
+  link). Checked one way, as `names` is: the walk at the end of every
+  test (`collection_files.pointing`) fails a test that leaves a link or
+  a small file naming a place outside the folder in a row that does not
+  say so. Every `another` row must be in the matrix of
+  `tests/hold/test_reads_elsewhere.py` (20): a reader and its writer,
+  made by the real share, through case F end to end, the rename, the
+  forget, on both sides; an heir of an origin directory the same; and
+  for each verb a stand-in that loses the thing, which must end in
+  words. A new row without its tests fails.
+- *The search says it too* — on `main`, a branch of its own
+  (`text-leg-says-empty-index`, 958421d; München's carry fix is
+  ecbcd9c4, merged here). A collection whose marks are over an index
+  holding no group is said by the search (`legs_withheld`), by `hold
+  collection show` and by the boot, which names the sister holding the
+  same index. 1–3 ms on the node's manifests (München, read-only).
+- *Not done by this.* A re-created WRITER's reader is handed the groups
+  by the forget and its successor holds a copy: both whole, the share
+  not formed again (the boot names the twins; `hold collection new`
+  forms it for a sister only). A manifest's stored paths under another
+  collection's folder (`forget.read_through`) are in SQLite, which
+  `pointing` does not read.
+
+**3. The space is an identity too** (`hold.change`: `naming`,
+`space_word`, `left_space`, `whole`).
+
+- *What it was.* A refit of the layers or of the weights gives another
+  SPACE, and some files name the space and no id: a gate statement, the
+  measured tolerance, the seeder's served copy of the calibration set
+  (`app/hold/runs.py` states no collection). The layers refit found its
+  work by sweeping for the old id, so it never met them. gutenberg, refit
+  on 2026-11-27, kept its old space's statements in place — München read
+  the node on 12-19: e06a27ef… against its f8e9751a…, and no other of the
+  19 folders — while the dry run said "set aside". Every reader compares
+  the space, so they were ignored, never wrong. The weights refit had a
+  step of its own for it.
+- *One sweep.* `change.naming(root, name, [ids and spaces])`: every file
+  of `shard/` and `state/` read ONCE, by eight threads, for every identity
+  asked. It is the weights refit's sweep, moved where every verb reads
+  it; the pinned run's and the weights refit's are now its callers, each
+  with its own words for a file that cannot be read. A layers refit read
+  the collection three times in one thread, and would have read it once
+  more per identity; it now reads it three times for both (a test counts).
+  The tail kept between two pieces is the window's, not the piece's: a
+  piece shorter than an identity no longer loses a match (never met at
+  8 MB a piece; found by the test that reads 7 bytes at a time).
+- *One word.* A row that names the id and the space answers once: a space
+  is inside the Codex, so a change of space is a change of id. The two
+  rows that name the space and no id say their own (`space_change`):
+  `shard/calibration/` and `lance/`, both `keep` — the signed statement
+  names the space it was first made for, as a carry leaves it, and the
+  vector table is the space's by the manifest's pin.
+- *One post-condition.* `left_space`, beside `left`; `whole` asks both in
+  one read. The layers refit plans for the space in the same table as
+  for the id — the dry run names each file with what is done with it — and
+  ends on `whole`; a file naming only the old space that no row knows
+  refuses in the plan, as one naming the old id does. The weights refit
+  keeps its own step (it re-keys its bundles in place first, and sets
+  aside a named member's space and the old weights too) and ends it on
+  `left_space`.
+- *Tests.* `tests/hold/test_change.py` (+6, 95): the column, the sweep
+  (one read a file, a match across pieces, a file that cannot be read),
+  the post-condition, the refit's answer for every row that names a space.
+  `tests/hold/test_refit_offline.py` (+3): the dry run's line, the
+  refusal, the count of reads.
+
+**4. Found beside it, not fixed here.**
+
+- A layers refit left this node's RAGE settings signed for the old
+  space; the worker set them aside at its next start. Fixed on `main`'s
+  side (`refit-settings-follow-space`, 296dbcf, waiting). On the node
+  nothing is in that state (München, 2026-12-19).
+- After a layers refit the gate's statements of the OLD space stayed in
+  place (3, above). Fixed on `main`'s side
+  (`refit-sets-old-space-aside`, ec1d3e4, waiting): the three places such
+  files lie are read for the old space and what names it is set aside.
+  `layout` has the table's answer in its place. gutenberg's own are
+  still where they were: moving them is a write on the node, the
+  operator's word.
+- After a rename, and after a forget, `node.sqlite` kept
+  `publish:<old name>`: a renamed collection read as never published
+  (`dev pin-run` no longer refused it), a later collection of the old
+  name as published. Fixed on `main`'s side
+  (`publisher-record-follows-name`, d060709, waiting): the row follows
+  the rename and goes with the forget.
+
+**5. What names a collection from outside its folder, said once.**
+
+- *What it was.* A collection is named from outside `collections/<name>/`
+  by its local name, its id, its folder's path — its collection file, the
+  users tab's hide lists, platform.toml's quarantine list, rows of
+  `node.sqlite`, other collections reading through it. Four verbs change
+  what such a thing names (a rename; a change of id in place; a
+  re-creation's successor; a forget) and each kept its own list of what
+  to re-point. Reading them against each other found five things a list
+  forgot, each fixed on `main`'s side and merged here:
+  | what | named by | which verb forgot it | fixed |
+  |---|---|---|---|
+  | the publisher's record | name | rename, forget | d060709 |
+  | a corpus another collection reads through this folder | path | rename | 71af9b1 |
+  | a fetch trial's outcome | the manifest's path | rename | 71af9b1 |
+  | the users tab's hide lists | id | refit, weights refit, pinned run, re-creation | b95dedf |
+  | platform.toml's quarantine list | id | pinned run | b95dedf |
+  The hide lists were live on the node: three readers each hid seven ids,
+  and four of the seven were collections refit since (EUR-Lex5, NeuRIS,
+  Normattiva, legi_F), shown to them from the day of the refit (München's
+  read-only run of `louise user hides`, 2026-12-19; 729a655 names and
+  re-points them, on the operator's word).
+- *The table says it.* `app/collection_refs.toml`: one row for each such
+  thing (28), with how it names the collection (`by`) and ONE WORD FOR
+  EACH VERB — `rename` (move, keep, refuse, expire), `id_change` (follow,
+  drop, keep, past, refuse, expire), `successor` (carry, new, past,
+  expire), `forget` (drop, aside, hand, keep, refuse, past, expire) — each
+  with its why. A word that DOES something names the function that does
+  it and the tests that fail without it; `tests/test_collection_refs.py`
+  resolves every function and finds every test. 112 cells: 21 are
+  `unknown`, named in the test, and only go down.
+- *An upper layer's state is followed by name.* The hide lists are the
+  `ask` layer's and the verbs are `hold`: merged as they were fixed on
+  `main`, `hold.refit` and `hold.recreate` imported `app.users`, and the
+  layout did not hold. The row names its reader, its writer and its
+  path as `module:attr` (`app.users:hides_naming`, `app.users:follow`,
+  `app.users:path`); `app/collection_refs.py` (store) resolves them, and
+  the verbs call `collection_refs.naming(ids)` and `follow(ids)`. The
+  syntax is Python packaging's entry points; not adopted: installed entry
+  points, which need the app installed as a distribution. A registration
+  at import would not do — a command that never imports `app.users` would
+  follow nothing, silently. The three calls up are named in the test;
+  144 upward imports, as before.
+- *The net.* Every test that leaves a collection behind has what names
+  it from outside looked up (tests/conftest.py): a file under the test's
+  folder holding its id or called by its name, and a value of a
+  node-level SQLite file naming it — a `control` key ending `:<name>` or
+  holding its path, a name in a key's JSON value, its id in any table —
+  must be claimed by a row (`files`, `keys`, `tables`). In its first
+  selection (749 tests) it found four things no list knew: the pause's
+  and the freeze's own histories, `collections/<name>.toml.before-carry`
+  (a carry's copy of the file it replaced: named by no verb — four
+  `unknown`), the set-aside creation run, and `node.sqlite`'s
+  `attestations_published` (the pinned run refuses on it; the two refits
+  do not look: `unknown`).
+- *The net over the whole suite* (its collecting mode,
+  `LOUISE_REFS_COLLECT`; four shards). Six more rows: the collection file
+  the Library's *remove* sets aside (`<name>.toml.removed-<time>`: no
+  loader reads it, and a rename or a forget of the folder it leaves does
+  not look — four `unknown`); the worker's `jobs`; its telemetry by name
+  (`worker_stats`); the development watchdog's checkpoint
+  (`state/working-state.json`: a restore skips a name that no longer
+  holds the id it held at save); what peers said (`peers.digest`,
+  `events_seen`); and exports (a bundle's `header.json`). Five tests'
+  own files are marked. The same run found three slips of this branch,
+  fixed with it: `hold/past_ids.py` joined a collection's folder by hand
+  three times (313 places; 310 again); the fetch door's test counted
+  `node_state.FETCH_TRIAL_KEY` as `node_state.FETCH`; and the walks read
+  a Codex through the app's reader while a test's patch of it was still
+  on (one test patches it to fail).
+- *The post-condition, outside too.* `change.left` asks what still names
+  the old id INSIDE the folder; nothing asked it outside, so a verb that
+  forgot a thing still said "done". `collection_refs.left(ids, root)`
+  reads back every row that names by id and says `follow` or `drop` —
+  the collection files' `codex` lines, the hide lists, the quarantine
+  list, each by the reader its row names (a test holds that each such row
+  has one) — and the layers refit, the weights refit and the pinned run
+  end on it (`change.outside_left`): not whole, the verb stops in words
+  with every step marked and its journal kept, and ends once what is
+  named is mended. Two tests run a verb whose follower does nothing — the
+  code as it was — and see it refused.
+- *The same for a rename and a forget, by name.* `collection_refs.
+  left_named(name, verb)` reads back every row whose word is `move`
+  (rename) or `drop`, `aside`, `hand` (forget): a row's keys of the node's
+  `control` table by one generic reader (`node_state.control_naming`:
+  `publish:<name>` the key itself, `fetch_trial:*` a key holding the
+  folder's path, `paused_collections` a name in the value — the same
+  patterns the net reads), a file by the reader its row names. `change.
+  holding` asks it for the name the verb moved the collection away from:
+  a rename or a forget that leaves the publisher's record, the pause, the
+  collection file or a fetch trial's outcome under the old name ends in
+  words (two tests, each with the mover of d060709 doing nothing). Six
+  cells act and are not read back, named in the test with why: the heir's
+  origin and the sister's index (asked by `holding` through `broken`),
+  the acknowledgement handed on, the folders under the shared roots, the
+  caches.
+- *Not said by the table yet.* Another collection's Codex naming this
+  one's id (an annotations collection's target, a step-sister's mother)
+  lies INSIDE that collection's folder: `change.naming` sweeps it (1,
+  above). `state/woken.json`'s `sources` of an annotations collection
+  names the ids of the collections it read (found on the node: an id of
+  a 2026-10 source, in gutenberg-book-editions) — a row of
+  `collection_files.toml` to check against a change of the SOURCE's id.
+
+**6. The step** (`app/hold/step.py`): the frame, and the six verbs on
+it.
+
+- *What it was.* Each verb refuses, writes down what it is about to do,
+  does it, and asks whether the collection is whole — in an order of its
+  own. Read against each other, each order had a hole another had
+  closed: three verbs refuse a change of another kind left half done and
+  a rename never asked; each asks its own list at the end.
+- *The frame.* A verb hands `step.run` a PLAN — the collections it starts
+  and ends with, its own refusals, its journal, its acts, what each
+  collection was (`Was`: the id and the space it leaves) — and `run` does
+  the one order: the refusals, read only (another change left half done
+  on any collection of the plan, then the verb's own); what was already
+  broken (`change.known`); the journal opened; the acts, one the journal
+  marks done not done again; the post-conditions of 2, 3 and 5, the same
+  for every verb; the journal closed, by `run`. A post-condition that
+  does not hold ends the verb in words with nothing undone and THE
+  JOURNAL KEPT, so every other verb refuses and a rerun comes straight
+  back to the checks. A journal keeps the verb's own format behind four
+  calls (`open`, `done`, `mark`, `close`): no file of 09 changes. The
+  standard is a saga (Garcia-Molina & Salem, 1987; Temporal, AWS Step
+  Functions): not adopted, an engine is a service of its own and these
+  verbs undo nothing.
+- *Three journals, not one.* `change.under_way` read a refit's files as
+  one kind, so `but="refit"` let a weights refit resume over a layers
+  refit and the reverse. `refit.changes_under_way` names each: the layers
+  (`refit.json`), the weights (`refit-family.json`), and the marker in a
+  collection whose TARGET is being refit (`refit-target.json`), which is
+  no verb's own to resume.
+- *The rename on it.* It kept its plan file and its moves; three things
+  change. It refuses a refit or a pinned run left half done. Its plan is
+  removed by the frame AFTER the renamed collection is whole — before, it
+  was removed first, and a rename that ended in words left nothing to say
+  it was not finished. A rerun does not walk the manifest's paths again
+  where the plan says the walk ended (44 min on wikipedia, 2026-12-16).
+- *Measured on main's side* (729a655, throw-away tests; fixes on their
+  own branch from main):
+
+  | between a refit stopped half way and its rerun | what happens |
+  |---|---|
+  | the annotations collection is renamed | the rename runs; the rerun ends rc 2, `No such file … gb-editions/shard/codex.json`; the renamed collection is refused at every boot |
+  | the annotations collection is forgotten, corpus too | the forget runs; the rerun ends rc 2 the same way and leaves a folder holding one `state/lock`; the target's journal never ends |
+  | a layers refit, with a weights refit left half done | runs, rc 0, the id changes |
+  | a layers refit, with its target's refit under way | runs, rc 0, the id changes |
+  | a re-creation's swap, its rename cut after the folder moved | the rerun says done, rc 0: the rename's plan left, the manifest's paths and the collection file still under the interim's name |
+
+  All five are fixed on main's side in `changes-refuse-each-other`
+  (3129471, with the two refits asking the same of every annotations
+  collection they re-key).
+- *The forget on it*, as ONE act for now: `_forget` keeps its refusals
+  and its order inside. Its question of a change left half done is
+  narrower than every other verb's (`change.stranded`, the plan's
+  `half_done`): a forget is the way out of a change of that collection
+  alone — its own refit with nothing to re-target, its own pinned run —
+  and refuses only one that names another collection or another name
+  (the marker of its target's refit, its own refit re-targeting others,
+  a weights refit, a rename). By kind the collection stays held, and any
+  change left half done refuses.
+- *The re-creation's swap on it* (`louise._recreate_swap`, which is also
+  how a step-sister's `.next` replaces her): the name, the predecessor's
+  collection file, the hiding — three acts; its journal is the run's own
+  record of the step. Two things change. The swap found its collection
+  by folder, so after a rename cut once the folder had moved it found it
+  "already" under the name and renamed nothing: `rename.cut_short_from`
+  reads the plan left there and the swap finishes the rename it began
+  (`OWN["swap"] = "rename"`). And it ends on the outside read-back for a
+  successor — the rows of `collection_refs.toml` that name by id and say
+  `carry` (the collection file, the hide lists) name the predecessor's
+  id no more — where a swap whose hide lists were not followed said
+  done.
+- *The net caught the kept plan.* A rename that ends in words now leaves
+  `state/rename.json`, which names the collection file and the folders
+  under the shared roots by path: its row says so (`elsewhere =
+  "placed"`), found by the walk at the end of a test.
+
+- *The three verbs that change an id in place on it.* Each keeps its
+  journal's format behind the four calls: the layers refit's
+  `state/refit.json` (seven acts), the weights refit's family journal
+  (ten acts for each member in the family's order, then the node's
+  lists), the pinned run's `state/pin-run.json` (four acts). The frame
+  gives them what they did not have: the refusal over EVERY collection of
+  the plan — a refit asks the annotations collections it re-targets too,
+  the marker it left in each of them its own to resume — and the read
+  back of what a remake is held to. The two refits rewrite an id by a
+  sweep of the folder and ask whether anything still names it THERE, in
+  the act that rewrites: a rerun re-does the step, where asked by the
+  frame it would come back to a check with nothing left to run. They
+  hand `ids` (outside the folders) and no `Was`; the pinned run, which
+  has no such act, hands both. `refit.outside_whole` is gone: the frame
+  asks it.
+- *Main's side merged in* (3129471 into 544dcde): the refusals it wrote
+  into each verb are the frame's here, and its tests pass on both
+  wordings.
+- *The test of §5.2* (tests/hold/test_step_verbs.py). Not one fixture:
+  the verbs' preconditions exclude each other — a pinned run refuses a
+  collection anything was published from, a refit asks for one with its
+  snapshots, a weights refit for a family on real weight files — so each
+  verb runs to its end on the fixture its own tests use. The
+  post-conditions are one function, asked FROM OUTSIDE the frame, from
+  what was held before and after and no verb's own list: the plan ended
+  in `step.run`; no collection reads as a change under way; nothing its
+  marks say is missing; after a change in place no file of ANY collection
+  still held names the id or the space one of them had, but for the rows
+  that keep one by design; nothing outside names a name that is gone or
+  an id that changed. A verb is held to them whatever it handed the
+  frame. A seventh verb put on the frame, or one that goes around it to
+  `change.holding`, fails a test until it has its row.
+- *Not on the frame, and why.* The carry (`hold.carry`) fills a NEW
+  collection from another: a step of a creation, journalled by the run
+  that makes it (`workflow.Run`). It keeps its own two calls
+  (`change.known`, `change.held_to`). A sister's and a step-sister's
+  CREATION likewise; a step-sister's replacement is the swap.
+
+- *Counts.* tests/hold/test_step.py: 21 tests (the frame on a toy plan,
+  the rename's and the forget's changes); tests/hold/test_step_verbs.py:
+  7 (the six verbs, and that they are the six); two more for the swap in
+  tests/hold/test_collection_recreate.py. The verbs' own files, 36 of
+  them: 1240 passed in 281 s, before those 7. Hand joins 307 in 88
+  modules (310): the rename names its plan and its manifest by the
+  table. The layout holds, 144 and 15 as before.
+
+- *What the net found over the whole suite* (2026-12-19, four shards,
+  17,805 passed). Four errors at teardown, all the outside-references
+  net's: the shelf's mover keeps two files by a collection's NAME
+  (`state/shelf/<name>.back`, `.said`) that no row and no verb knew.
+  Measured on `main`'s side: a forget left them, and a collection made
+  later under the name read "coming back online" — not searched, nothing
+  processed — until the mover's next beat; a rename left them under the
+  old name; a forget cut once the folder went left the pause on its
+  rerun. Fixed from `main` (`shelf-word-goes-with-the-name`, 62f1fba1:
+  `shelf_mover.forget`, `shelf_mover.renamed`, `forget._end_by_name`),
+  merged here as an act of the rename and inside the forget's, and said
+  by two rows (a begun move: refuse, drop; the mover's word: move, drop),
+  which the two verbs' post-condition now asks. The fourth error was a
+  test's own file, marked.
+- *What the post-condition found in that fix.* Its test of a forget
+  after a rename cut short ended, here, in the step's words: "outside
+  the collection's folder something still names what it was called".
+  Read back on `main`: a forget of the OLD name of a cut rename removed
+  the collection file the rename had still to move — the rename run
+  again moved none, and the folder under the new name was held by
+  nothing, its pause gone (measured). `main` refuses it now (d271a618,
+  `rename.moved_away`); here the refusal is the frame's, for every verb:
+  a name whose folder a cut rename moved away starts no plan but that
+  rename's own (`step.refusal`).
+
+**Stage 4 is whole.** What a change of id does with each file (1), what a
+collection reads elsewhere (2), the space (3), what names it from outside
+(5) and the one step (6). Left open, for the operator: the 9 undecided
+`id_change` rows of 1, the 21 undecided cells of 5, and 4's findings.
 
 ## Appendix. The table
 

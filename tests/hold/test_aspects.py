@@ -299,6 +299,8 @@ HEARS = {
         {f for f in A.fields() if A.in_collection_id(f)} - NOT_WRITTEN_BESIDE_AN_ENGINE - {"version"}
         - {"space.calibration.vectors", "space.calibration.query_vectors", "space.envelope"}),
     "recreate:same_text_space": (lambda a, b: recreate.same_text_space(a.space_id, b), SPACE_ID),
+    # the space a refit LEAVES (stage 4: what names it and no id is swept for, `change.naming`)
+    "refit:_old_space": (lambda a, b: refit._old_space(a, b) is None, SPACE_ID),
 }
 
 
@@ -349,8 +351,8 @@ NOT_A_COMPARISON = {
     "hold.collection:imported_archive", "hold.collection:derive", "hold.collection:_truncated_reference",
     "hold.recreate:refusal", "hold.recreate:rebuilt", "hold.refit:with_archive_credits",
     "hold.refit:moved_holdings", "hold.refit:stored_cut_refusal", "hold.refit:_changed_of",
-    "hold.refit:_replace_codex", "hold.refit:_steps", "hold.refit:rekey",
-    "hold.refit:_resign_attestations", "hold.seed:refuse_unless_same_records",
+    "hold.refit:_replace_codex", "hold.refit:_steps", "hold.refit:_acts", "hold.refit:rekey",
+    "hold.refit:_resign_attestations", "hold.refit:_spaces_of", "hold.seed:refuse_unless_same_records",
     "louise:_inherited_encoder", "louise:_acceptance",
 }
 #: The comparisons: `HEARS`, and the ones with a test of their own above.

@@ -8,6 +8,8 @@ equivalent; this compares the parsers, not the records."""
 import hashlib
 import json
 
+import pytest
+
 from app import louise
 from app.hold import check as chk, equivalence
 from tests.hold.test_check import SEED, _run, checkable  # noqa: F401
@@ -69,6 +71,7 @@ def test_it_counts_toward_equivalence_beside_chunks_and_never_toward_trust():
     assert "image-equivalence" not in cov.DETERMINISTIC, "it says nothing about the records: no trust level counts it"
 
 
+@pytest.mark.own_refs("ref.json")                              # the tool's output, where it was told
 def test_the_tool_writes_a_reference_the_check_accepts(checkable, corpus_dir, monkeypatch, tmp_path):  # noqa: F811
     root, snapshot, codex = checkable
     monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", codex.toolchain.platform_image)

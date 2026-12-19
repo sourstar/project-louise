@@ -8467,7 +8467,7 @@ PUBLISH_BEAT_S = config.PUBLISH_BEAT_S
 #: publisher thread, read by node show / the Library — a summary a pass, not telemetry per unit
 _publish_state: dict[str, dict] = {}
 #: the control row `publish:<collection>` in node.sqlite carries the same summary
-PUBLISH_KEY = "publish:"
+PUBLISH_KEY = node_state.PUBLISHED_KEY
 #: what the publisher said once per collection and will not repeat until it changes
 _publish_said: dict[str, str] = {}
 

@@ -648,13 +648,41 @@ def unheld_name(root: Path, ref: str, refusal: Exception) -> str:
 
 def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
            retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
-    """`_forget`, holding the write lock of every collection its origin
-    hand-over moves things under (finding H of the second read): taken
-    before anything is removed — one held refuses (exit 3), nothing done —
-    and let go when it ends."""
-    locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
+    """`_forget`, as a plan of THE ONE STEP (app/hold/step.py): refused where
+    it would strand another collection, held to what every remake is held to
+    at its end, and — whole — holding the write lock of every collection its
+    origin hand-over moves things under (finding H of the second read):
+    taken before anything is removed — one held refuses (exit 3), nothing
+    done — and let go when it ends.
+
+    ONE ACT, for now: `_forget` keeps its own refusals and its own order
+    inside it (a forget cut short is finished by running it again: each of
+    its steps finds itself done), so it has no journal to open."""
+    from . import change, step
+    root = Path(root)
+    whole = not kinds
+
+    def act(_done: dict[str, Any]) -> dict[str, Any]:
+        return _forget(root, name, kinds=kinds, dry_run=False, retire=retire, with_corpus=with_corpus)
+
+    # THE END OF A REMAKE (app/hold/change.py): whoever read something of this
+    # one still reads it — handed over, or said — and what is kept of a forget
+    # by kind still holds what its marks say; what named it from outside its
+    # folder is gone with it, or aside (app/collection_refs.toml: the rows
+    # that say `drop`, `aside`, `hand`)
+    plan = step.Plan(
+        verb="forget", said=f"forget {name}", root=root, start=(name,), end=() if whole else (name,),
+        gone=(name,) if whole else (), word="forget", acts=(step.Act("forget", act),),
+        # a forget is the way out of a change of this collection alone — never
+        # of one that names another (`change.stranded`); by kind, the
+        # collection stays and every change left half done refuses
+        half_done=(lambda n: change.stranded(root, n)) if whole else None)
+    step.refuse(plan)
+    if dry_run:
+        return _forget(root, name, kinds=kinds, dry_run=True, retire=retire, with_corpus=with_corpus)
+    locks = _take_heir_locks(root, name) if whole else []
     try:
-        return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire, with_corpus=with_corpus)
+        return step.run(plan, asked=True)["forget"]
     finally:
         for lk in locks:
             lk.release()
@@ -693,6 +721,13 @@ def _run_record(name: str) -> Path | None:
     return path
 
 
+def run_named(root: Path, name: str) -> list[str]:
+    """The run record a forget of `name` sets aside (`_run_record`), while it
+    is still there: the creation run's reader for app/collection_refs.toml."""
+    path = _run_record(name)
+    return [str(path)] if path is not None else []
+
+
 def set_aside_run(name: str) -> Path | None:
     """Rename `_run_record(name)` to `<file>.forgotten-<UTC stamp>` beside
     it: kept, never deleted (a deletion is the operator's), and no longer
@@ -710,8 +745,11 @@ def set_aside_run(name: str) -> Path | None:
 
 
 def _release_name(name: str) -> list[str]:
-    """The node's rows kept by `name` that `forget` ends: its pause and its
-    freeze. Never raises: a node whose state does not open has none to end."""
+    """The node's rows kept by `name` that `forget` ends: its pause, its
+    freeze and the publisher's record of its last pass (`publish:<name>`: a
+    collection made later under the name was never published, and `node
+    show` lists no pass of one that is gone). Never raises: a node whose
+    state does not open has none to end."""
     from app import node_state
     done = []
     try:
@@ -721,9 +759,28 @@ def _release_name(name: str) -> list[str]:
         if name in node_state.frozen_collections():
             node_state.set_frozen(name, False, by=f"forget {name}")
             done.append("freeze")
+        if node_state.drop_publisher_record(name):
+            done.append("publisher")
     except Exception:   # noqa: BLE001 — the removal is done; nothing kept to end
         pass
     return done
+
+
+def _end_by_name(root: Path, name: str) -> list[str]:
+    """What the node keeps BY THE NAME goes with the collection: the shelf's
+    record of a begun move and its journal, what the worker's mover keeps
+    (owed its way back online, its last word — app/shelf_mover.py `forget`:
+    left behind, a collection made later under the name read "coming back
+    online", not searched and nothing processed for it, until the mover's
+    next beat), and the node's rows (`_release_name`; 2026-11-28: the old
+    EUR-Lex5's pause of 11-21 held the new EUR-Lex5 made under its name). A
+    rename carries them (app/hold/rename.py); a forget ends them. Idempotent;
+    what was ended, in words."""
+    from app import shelf, shelf_mover
+    for f in (shelf._record(root, name), shelf._journal(root, name)):
+        f.unlink(missing_ok=True)
+    said = shelf_mover.forget(root, name)
+    return _release_name(name) + (["shelf"] if said else [])
 
 
 def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
@@ -743,9 +800,15 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
                          f"its vectors (`--kinds vectors`); no other member is taken "
                          f"apart yet (07 §7.3)")
     if not base.exists() and not held.exists():
-        aside = None if (kinds or dry_run) else set_aside_run(name)
+        if kinds or dry_run:
+            return {"collection": name, "gone": True, "removed": []}
+        aside = set_aside_run(name)
+        # a forget cut short once the folder went finds nothing to remove on
+        # its rerun, and what the node keeps by the name still to end
+        released = _end_by_name(root, name)
         return {"collection": name, "gone": True, "removed": [],
-                **({"run_set_aside": str(aside)} if aside else {})}
+                **({"run_set_aside": str(aside)} if aside else {}),
+                **({"released": released} if released else {})}
     try:
         codex = col.read(root, name, exact=True)
     except (CodexError, FileNotFoundError, OSError):
@@ -893,14 +956,10 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     elif base.exists():
         shutil.rmtree(base)
         removed.append(str(base))
-    for f in (shelf._record(root, name), shelf._journal(root, name)):
-        f.unlink(missing_ok=True)
     text_index.invalidate()
-    # 6. what the node keeps BY THE NAME — a per-collection pause, a freeze —
-    #    goes with the collection (2026-11-28: the old EUR-Lex5's pause of
-    #    11-21 held the new EUR-Lex5 made under its name). A rename carries
-    #    them (app/hold/rename.py); a forget ends them
-    released = _release_name(name)
+    # 6. what the node keeps BY THE NAME — a begun move's record, the mover's
+    #    word, a per-collection pause, a freeze — goes with the collection
+    released = _end_by_name(root, name)
     # 7. the run of `new` that made it (state/new/<name>.json, the
     #    predecessor's for an interim): its kept steps name what was just
     #    removed, and a re-run of the same inputs would resume them

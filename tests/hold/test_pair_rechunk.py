@@ -163,6 +163,7 @@ def test_the_pair_set_is_drawn_from_the_collection_s_own_records(pair_shard, mon
     assert all(p in {(a, b) for _, a, b in admissible} for p in pairs)
 
 
+@pytest.mark.own_refs("pairs.jsonl", "pairs.sources.json")     # the tool's output, where it was told
 def test_the_tool_writes_the_set_and_its_provenance(pair_shard, tmp_path, monkeypatch, capsys):
     import json
 

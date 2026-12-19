@@ -110,3 +110,20 @@ def test_a_sister_whose_read_index_is_gone_says_why_never_an_empty_leg(col, monk
     out = retrieval._search_one_collection(con, c, "Moby", 5, "hybrid", False, set(), plan)
     legs = [leg for leg in retrieval._legs_withheld(c, out) if leg["leg"] == "text"]
     assert len(legs) == 1 and "the index she reads, is gone" in legs[0]["reason"]
+
+
+def test_marks_over_an_index_holding_no_group_are_said_by_the_search(col):  # noqa: F811
+    """gutenberg-nemo, 2026-12-19: remade through `.next`, her marks carried
+    and not the note of the sister's index she read. Her own index held no
+    language group, so the search asked none — and said nothing, with 79,866
+    documents marked indexed."""
+    c, con = col
+    plan = language_plan.plan("Moby", [c], False)
+    out = retrieval._search_one_collection(con, c, "Moby", 5, "hybrid", False, set(), plan)
+    assert out.get("text_leg") is None, "nothing marked: a collection not indexed yet says nothing"
+    con.execute("UPDATE documents SET in_scope=1, fts_done=1, fts_version=2, chunks=4, tokens=40")
+    con.commit()
+    assert fts_mod.existing_groups(c) == []
+    out = retrieval._search_one_collection(con, c, "Moby", 5, "hybrid", False, set(), plan)
+    (leg,) = [leg for leg in retrieval._legs_withheld(c, out) if leg["leg"] == "text"]
+    assert "marks documents indexed and its own index holds no language group" in leg["reason"]

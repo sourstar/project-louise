@@ -178,8 +178,10 @@ _BY_HAND = re.compile(r'''/\s*["'](?:state|shard|index|lance|origin)["']|["'](?:
 #: ... but a path handed to the table itself: `cf.at(folder, "state/x.json")`
 _THROUGH_THE_TABLE = re.compile(r'''\b(?:cf|collection_files)\.at\([^()]*(?:\([^()]*\)[^()]*)*\)''')
 #: 2026-12-18: 311 places in 88 modules (architecture-layout.md §3 counted 258
-#: with a looser pattern, and the same 89 modules)
-PLACES_BY_HAND, MODULES_BY_HAND = 311, 88
+#: with a looser pattern, and the same 89 modules); 310 since the refit's list
+#: of what is set aside is the table's (stage 4); 307 since the rename is one
+#: step (app/hold/step.py) and names its plan and its manifest by the table
+PLACES_BY_HAND, MODULES_BY_HAND = 307, 88
 
 
 def test_the_places_that_join_a_collection_s_folder_by_hand_only_go_down():
@@ -268,13 +270,13 @@ def test_a_file_holding_an_id_its_row_does_not_name_is_found(tmp_path):
     c = tmp_path / "made" / "pm"
     (c / "state" / "cpu-reference").mkdir(parents=True)
     cid, sid = "sha256:" + "c1" * 32, "sha256:" + "5a" * 32
-    (c / "state" / "woken.json").write_text(f'{{"for": "{cid}"}}')          # names = []
+    (c / "state" / "gate-batching.json").write_text(f'{{"batch": 8, "for": "{cid}"}}')   # names = []
     (c / "state" / "carry.json").write_text(f'{{"from": "{cid}"}}')         # names = ["id"]
-    (c / "state" / "gate-batching.json").write_text('{"batch": 8}')
+    (c / "state" / "woken.json").write_text(f'{{"for": "{cid}"}}')          # names = ["id"] (stage 4: a refit re-keys it)
     (c / "state" / "cpu-reference" / f"{sid.split(':')[1][:20]}.npy").write_bytes(b"\x00" * 8)   # by its NAME
     (c / "state" / "cpu-reference" / "big.npy").write_bytes(b"\x00" * (cf.READ_UP_TO + 1) + sid.encode())
     assert cf.misnamed(c, {"id": cid, "space": sid}) == [
-        (f"state/cpu-reference/{sid.split(':')[1][:20]}.npy", "space"), ("state/woken.json", "id")]
+        (f"state/cpu-reference/{sid.split(':')[1][:20]}.npy", "space"), ("state/gate-batching.json", "id")]
     assert cf.misnamed(c, {"id": None, "space": None}) == []
 
 

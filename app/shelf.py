@@ -102,6 +102,13 @@ def _journal(root, name: str) -> Path:
     return _state_dir(root) / f"{name}.journal"
 
 
+def named(root, name: str) -> list[str]:
+    """What of a begun move still names the collection called `name`: its
+    record and its journal, while they are there — this row's reader for
+    app/collection_refs.toml."""
+    return [str(p) for p in (_record(root, name), _journal(root, name)) if p.exists()]
+
+
 def begun(root, name: str) -> dict | None:
     p = _record(root, name)
     try:

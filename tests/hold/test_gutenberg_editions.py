@@ -37,6 +37,9 @@ from tests import wikipedia_props
 from tests.hold.conftest import KEY, NOW, PLATFORM, PUBMED_SPEC, pubmed
 from tests.test_historical import DANTE
 
+#: the two source collections' manifests as these tests hand them over, by path
+pytestmark = pytest.mark.own_refs("wikidata.db", "wikipedia.db")
+
 NAME = "gutenberg-book-editions"
 METHOD = "gutenberg-editions"
 ANNOTATOR = "Louise reference node"

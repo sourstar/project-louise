@@ -1191,6 +1191,10 @@ def cmd_collection_new(a) -> int:
             ((kept or {}).get("predecessor") or {}).get("collection_id"))
         if pred_id and pred_id != codex.collection_id:
             recreate.record_predecessor(a.root, name, pred_id)
+            # ... and what the users tab hides of the predecessor (07 §7.4, by
+            # id) hides this one too — here for a predecessor forgotten since,
+            # whose file the create could not read (recreate.follow_hides)
+            recreate.follow_hides(a.root, name, codex.collection_id, say, predecessor_id=pred_id)
 
     # carry (case F): what the predecessor holds that is provably identical
     if re_create:
@@ -1538,10 +1542,20 @@ def cmd_collection_refit_weights(a) -> int:
         print(f"  other       {o} (annotates {', '.join(targets)}) → {pl['others_to'][o][:23]}…")
     if pl["quarantine"] is not None:
         print("  platform    quarantine_in_use_before names the new ids (through its writer)")
+    if pl.get("hides"):
+        print(f"  users       the hide lists of {', '.join(pl['hides'])} name the new ids (through its writer): "
+              f"hidden from them as before")
     print("  first       take a ZFS snapshot of every dataset holding these — that is the rollback:")
     from app import config
     datasets.setdefault(refit_mod.where(os.path.realpath(config.louise_root() / "state" / "cpu-reference")),
                         "the CPU reference store")
+    # the two files outside every collection it writes, each where it is written
+    if pl["quarantine"] is not None:
+        from app import platform_config
+        datasets.setdefault(refit_mod.where(os.path.realpath(platform_config.platform_path())), "platform.toml")
+    if pl.get("hides"):
+        from app import users as users_mod
+        datasets.setdefault(refit_mod.where(os.path.realpath(users_mod.path())), "users.toml")
     for path, what in sorted(datasets.items(), key=lambda kv: kv[1]):
         print(f"                {what}: {path}")
     print(f"  runs        offline: {refit_mod.STAY_DOWN}")
@@ -1681,7 +1695,7 @@ def _sister_new(a, say) -> int:
 
     from app import node_state, run_check, vector_place
     from app import collections as collections_mod
-    from app.hold import carry as carry_mod, lock as lock_mod, recreate, workflow as wf
+    from app.hold import carry as carry_mod, change as change_mod, lock as lock_mod, recreate, workflow as wf
     root = Path(a.root)
     if getattr(a, "re_create", False):
         raise CodexError("--sister-of (case J) and --re-create (case F) are two cases")
@@ -1999,8 +2013,11 @@ def _sister_new(a, say) -> int:
                 need, free = recreate.room(root, her_sister_name, name, parts=recreate.RECUT_SISTER_PARTS)
                 if free < need:
                     raise CodexError(recreate.no_room(her_sister_name, name, need, free))
+                met = change_mod.known(root, her_sister_name)
                 out = carry_mod.carry(root, her_sister_name, name, copy=True, apply=True, sister=True,
                                       relayered=True, log=say)
+                change_mod.held_to(root, [name, her_sister_name], verb=f"carry {her_sister_name} → {name}",
+                                   known=met)
                 counts = recreate.counts(root, name)
                 if counts["documents"] != recreate.counts(root, her_sister_name)["documents"]:
                     raise recreate.CopyMismatch(f"carry: {name} holds {counts['documents']} documents and "
@@ -2055,6 +2072,7 @@ def _sister_new(a, say) -> int:
                 if free < need:
                     raise CodexError(recreate.no_room(her_sister_name, name, need, free))
                 parts = recreate.seed_parts(root, her_sister_name, name, now=_utc_now(), log=say)
+                met = change_mod.known(root, her_sister_name)
                 out = carry_mod.carry(root, her_sister_name, name, copy=True, apply=True, sister=True,
                                       index_groups=not by_path, log=say)
                 counts = recreate.counts(root, name)
@@ -2076,6 +2094,10 @@ def _sister_new(a, say) -> int:
                 if a_idx != b_idx:
                     raise recreate.CopyMismatch(f"carry: {name}'s text index is not {her_sister_name}'s "
                                                 f"({b_idx['sha256']} against {a_idx['sha256']})")
+                # THE END OF A REMAKE (app/hold/change.py): placed, she reads what
+                # her marks say; her sister still does
+                change_mod.held_to(root, [name, her_sister_name], verb=f"carry {her_sister_name} → {name}",
+                                   known=met)
                 run.record("carry", {"from": {"name": her_sister_name, "collection_id": her_sister.collection_id},
                                      "parts": parts, "origin": origin, "carried": out.get("done"),
                                      "reset": out.get("reset"), "counts": counts, "index": b_idx, "ack": ack})
@@ -2866,8 +2888,17 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         raise CodexError(f"swap: {a.name} holds {held.collection_id[:23]}…, neither the predecessor nor "
                          f"the re-created collection: nothing is renamed over it")
     text = kept.get("file") or (run.done("carry") or {}).get("file")
-    release = bool(kept.get("release_pause"))
-    if name != a.name:
+    said = {"kept": kept, "release": bool(kept.get("release_pause")), "mode": None}
+    # A RENAME OF THIS SWAP CUT SHORT AFTER THE FOLDER MOVED: the collection
+    # is found by its folder, so it answers to the name already — with the
+    # manifest's paths, the pause and the collection file still to move
+    # (`rename.cut_short_from`). Until 2026-12-19 the swap renamed nothing
+    # then and said done over documents pointing at a folder that was gone
+    interim = name if name != a.name else rename_mod.cut_short_from(root, a.name)
+
+    def takes_the_name(_done) -> str:
+        if not interim:
+            return "already"
         try:
             lk = _take_lock(root, name, f"louise hold collection new --re-create {a.name} (swap)")
         except lock_mod.Held as e:
@@ -2875,20 +2906,48 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         try:
             # the rename carries the pause under its own `by`: whether it is
             # case F's own is read BEFORE, and kept for a resumed swap
-            release = release or _paused_until_swap(name)
-            if release:
-                kept = {**kept, "release_pause": True}
-                run.record("swap", {**kept, "done": False})
-            rename_mod.rename(root, name, a.name)
+            said["release"] = said["release"] or _paused_until_swap(interim)
+            if said["release"]:
+                said["kept"] = {**said["kept"], "release_pause": True}
+                run.record("swap", {**said["kept"], "done": False})
+            rename_mod.rename(root, interim, a.name)
         finally:
             lk.release()
-    mode = None
-    if text:
-        body, mode = recreate.carried_file(text, codex.collection_id)
+        return "renamed"
+
+    def takes_the_file(_done) -> bool:
+        if not text:
+            return False
+        body, said["mode"] = recreate.carried_file(text, codex.collection_id)
         path = deposit.held_file(root, a.name)
         tmp = path.with_suffix(".toml.swap")
         tmp.write_text(body, encoding="utf-8")
         os.replace(tmp, path)
+        return True
+
+    def takes_the_hiding(_done) -> bool:
+        # the users tab's hide lists named both ids since the make: the forgotten
+        # predecessor's goes (and a hide set on it since follows, 07 §7.4)
+        recreate.hides_after_swap(was.get("collection_id"), codex.collection_id, say)
+        return True
+
+    # THE ONE STEP (app/hold/step.py): refused over a change of either name
+    # left half done — the rename it began is its own to finish — and held at
+    # its end to what every remake is held to; what named the predecessor's
+    # id from outside the folders and is carried (the collection file, the
+    # hide lists: app/collection_refs.toml, `successor`) names it no more.
+    # Its journal is the run's own record of the step: not done until
+    # `run.record` below says so, so a swap that ends in words resumes here
+    from app.hold import step
+    pred_id = was.get("collection_id")
+    step.run(step.Plan(
+        verb="swap", said=f"swap: {name} takes the name {a.name}", root=root,
+        start=(name,), end=(a.name,), gone=(interim,) if interim else (), word="rename",
+        acts=(step.Act("name", takes_the_name), step.Act("file", takes_the_file),
+              step.Act("hiding", takes_the_hiding)),
+        ids={pred_id: codex.collection_id} if pred_id and pred_id != codex.collection_id else {},
+        ids_word="successor"))
+    kept, release, mode = said["kept"], said["release"], said["mode"]
     moved = _recreate_take_over(root, a.name, codex, say)
     if moved.get("interrupted"):
         return 130
@@ -3148,8 +3207,13 @@ def _write_held_file(root, codex, encoder: str | None = None,
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".toml.tmp")
     from app.hold import recreate
+    # a re-creation's interim name: hidden from the readers its predecessor is
+    # hidden from by the users tab (07 §7.4), BEFORE its file exists
+    recreate.follow_hides(root, col.name_of(root, codex.collection_id), codex.collection_id,
+                          lambda m: print(f"note: {m}", file=sys.stderr))
     tmp.write_text(f'codex = "{codex.collection_id}"\n'
-                   # a re-creation's interim name: the predecessor's title (07 §7.8)
+                   # a re-creation's interim name: the predecessor's title, and its
+                   # `hidden = true` (07 §7.8)
                    + recreate.display_lines(root, col.name_of(root, codex.collection_id),
                                             lambda m: print(f"note: {m}", file=sys.stderr))
                    # a case-J sister's: her sister's selection (`_sister_selection`)
@@ -5225,7 +5289,9 @@ def cmd_dev_pin_run(a) -> int:
             f"more for a moment), re-signed; {len(out['naming'])} small file(s) naming the old id, each "
             f"known (swept in {out['swept_s']:.1f} s); removed: its sidecar, "
             f"{len(removed['attestations'])} attestation(s) of the old id"
-            f"{', the note of an origin check that could not run' if removed['origin_attempt'] else ''}; "
+            f"{', the note of an origin check that could not run' if removed['origin_attempt'] else ''}"
+            f"{'; platform.toml quarantine_in_use_before re-keyed' if out['quarantine'] else ''}"
+            f"{'; the hide lists of ' + ', '.join(out['hides']) + ' (users.toml) follow' if out['hides'] else ''}; "
             f"the run's files in the corpus: {len(out['dump']['held'])} held, {len(out['dump']['missing'])} "
             f"missing; nothing written (--yes does it)")
         _print({"plan": out})
@@ -9742,7 +9808,7 @@ def cmd_vectors_archive_retry(a) -> int:
 
 
 def cmd_user(a) -> int:
-    """`louise user add | list | role | expire | voice | voiceprint | reissue | revoke | remove`
+    """`louise user add | list | role | expire | voice | voiceprint | hides | reissue | revoke | remove`
     (07 §7.3, amended 2026-10-22): the users of app/users.py. A token is
     printed by `add` and `reissue` only, once; nothing else ever shows it."""
     from app import users
@@ -9782,10 +9848,49 @@ def cmd_user(a) -> int:
             print(f"{a.name}: removed")
         elif a.verb == "voiceprint":
             return _user_voiceprint(a.name, forget=a.forget)
+        elif a.verb == "hides":
+            return _user_hides(a)
     except users.UserError as e:
         print(f"louise user {a.verb}: {e}", file=sys.stderr)
         return 2
     return 0
+
+
+def _user_hides(a) -> int:
+    """`louise user hides [--repair] [--json]` (07 §7.3, added 2026-12-19;
+    app/hide_lists.py): what each id of the users tab's hide lists is today —
+    held, an id a held collection HAD (its own folder proves it), or gone —
+    and, with --repair, the lost ones re-pointed to the id their collection
+    has now. Read-only without --repair. Exit 1 while a list names an id
+    nothing holds, so a script sees it."""
+    from app import hide_lists
+    changed: list[str] = []
+    if a.repair:
+        changed, rows = hide_lists.repair(a.root)
+        after = hide_lists.report(a.root)
+    else:
+        rows = after = hide_lists.report(a.root)
+    if getattr(a, "json", False):
+        print(json.dumps({"hides": rows, **({"repaired": changed, "after": after} if a.repair else {})}, indent=2))
+    else:
+        if not rows:
+            print("no reader's list hides anything")
+        for r in rows:
+            head = f"{r['reader']:<20} {r['list']:<17} {r['id'][:20]}…  "
+            if r["state"] == "held":
+                print(head + f"held: {r['collection']}")
+            elif r["state"] == "was":
+                print(head + f"LOST: was {r['collection']}'s — {r['how']}; it is {r['now'][:20]}… now"
+                      + (" — re-pointed" if a.repair else " (`--repair` re-points it)"))
+            elif r["state"] == "ambiguous":
+                print(head + f"LOST: {', '.join(r['collections'])} each had it — left; tick the right one in "
+                             f"the users tab")
+            else:
+                print(head + "GONE: nothing held ever had it here (a forgotten collection's); if what replaced "
+                             "it is to be hidden, tick it in the users tab")
+        if a.repair:
+            print(f"re-pointed in the lists of: {', '.join(changed) or 'nobody'}")
+    return 1 if any(r["state"] != "held" for r in after) else 0
 
 
 def _user_voiceprint(name: str, *, forget: bool) -> int:
@@ -11035,6 +11140,14 @@ def build_parser() -> argparse.ArgumentParser:
                                              "when it was made; --forget deletes it. Only the reader enrols")
     p.add_argument("name")
     p.add_argument("--forget", action="store_true", help="delete the voiceprint")
+    p.set_defaults(fn=cmd_user)
+    p = uverbs.add_parser("hides", help="what each id of the users tab's hide lists is today: held, an id a "
+                                        "held collection had (a change of id lost the hide), or gone; "
+                                        "--repair re-points the lost ones. Read-only without it")
+    p.add_argument("--repair", action="store_true", help="re-point every id a held collection had to the id "
+                                                         "it has now (users.toml, through its writer)")
+    p.add_argument("--json", action="store_true")
+    root_arg(p)
     p.set_defaults(fn=cmd_user)
     for verb, what in (("reissue", "a new token, printed once; the old one stops working now"),
                        ("revoke", "the token stops working; the entry and its voiceprint stay (reissue restores it)"),

@@ -102,6 +102,7 @@ def test_status_with_nothing_saved_says_so_and_creates_nothing(isolated_config, 
 
 # ---- restore ---------------------------------------------------------------------------
 
+@pytest.mark.own_refs("config/collections/old.retired")    # the test's own way of retiring a collection file
 def test_restore_changes_exactly_what_differs_and_nothing_else(node, capsys):
     """The development changed the mode, gutenberg's pause, wiki's embed;
     the operator froze wiki; a collection was added (paused, embed off) and

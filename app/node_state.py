@@ -915,6 +915,139 @@ GATE_DURATIONS_KEY = "gate_durations"
 GATE_STALE_S = 6 * 3600.0
 
 
+# ---- the publisher's record of a collection, kept by its NAME -------------------------------
+
+#: `publish:<name>`: the summary of the publisher's last pass of a collection
+#: (app/worker.py writes it; `node show` lists them; `dev pin-run` reads it
+#: to refuse a collection this node published)
+PUBLISHED_KEY = "publish:"
+
+
+def publisher_record(name: str, con: sqlite3.Connection | None = None) -> str | None:
+    """The publisher's record under `name`, or None."""
+    def read(c):
+        return db.get_control(c, f"{PUBLISHED_KEY}{name}")
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
+
+
+def move_publisher_record(old: str, new: str) -> bool:
+    """A RENAME: the record is of the collection, under whatever name it has.
+    Left under the old name it said two wrong things — that a later
+    collection made under that name was published (`dev pin-run` refused
+    it), and that the renamed one never was (the pin then ran on a
+    published collection). Repeatable: once moved there is nothing under
+    the old name, and the new one's is kept."""
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            was = db.get_control(c, f"{PUBLISHED_KEY}{old}")
+            if was is not None:
+                db.set_control(c, f"{PUBLISHED_KEY}{new}", was)
+                c.execute("DELETE FROM control WHERE key=?", (f"{PUBLISHED_KEY}{old}",))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return was is not None
+
+
+def drop_publisher_record(name: str) -> bool:
+    """A FORGET: the record goes with the collection, as its pause and its
+    freeze do. Whether there was one."""
+    with closing(connect()) as c:
+        return c.execute("DELETE FROM control WHERE key=?", (f"{PUBLISHED_KEY}{name}",)).rowcount > 0
+
+
+class ControlUnread(Exception):
+    """The node's store is there and `control` could not be read."""
+
+
+def control_naming(patterns, *, name: str | None = None, folder: str | None = None) -> list[str]:
+    """THE KEYS OF `control` THAT NAME A COLLECTION, among those matching
+    `patterns` (a row's `keys` in app/collection_refs.toml) — read only,
+    creating nothing (`peek`):
+      `publish:<name>`       the key itself, `<name>` being `name`;
+      `fetch_trial:*`        a key holding `folder`, the collection's own;
+      `paused_collections`   a key whose JSON value names `name`: an element
+                             of its list, or a key of its object (`<name>`,
+                             or `<name> <role>`).
+    [] where there is no store or no table. `ControlUnread` where it cannot
+    be read: never "nothing names it"."""
+    import json
+    patterns = list(patterns)
+
+    def read(c) -> list[str]:
+        out: list[str] = []
+        for pat in patterns:
+            if "<name>" in pat:
+                key = pat.replace("<name>", name or "")
+                if name and db.get_control(c, key, None) is not None:
+                    out.append(key)
+            elif "*" in pat:
+                if folder:
+                    prefix = pat.split("*", 1)[0]
+                    out += [r[0] for r in c.execute("SELECT key FROM control WHERE substr(key, 1, ?) = ? "
+                                                    "ORDER BY key", (len(prefix), prefix))
+                            if f"{folder}/" in f"{r[0]}/"]
+            elif name:
+                try:
+                    body = json.loads(db.get_control(c, pat, None) or "null")
+                except (TypeError, ValueError):
+                    continue
+                keys = body if isinstance(body, (list, dict)) else ()
+                if any(isinstance(k, str) and (k == name or k.startswith(f"{name} ")) for k in keys):
+                    out.append(pat)
+        return out
+    unread = object()
+    got = peek(read, [], error=unread)
+    if got is unread:
+        raise ControlUnread(f"{path()} could not be read")
+    return got
+
+
+#: `fetch_trial:<the collection's manifest path>`: the outcome of a fetch
+#: trial (app/acquire/fetch_settings.py `trial_key`, which writes it) — keyed
+#: on the manifest's PATH, the collection's physical identity, which a
+#: rename changes
+FETCH_TRIAL_KEY = "fetch_trial"
+
+
+def _fetch_trial_key(manifest) -> str:
+    return f"{FETCH_TRIAL_KEY}:{manifest}"
+
+
+def move_fetch_trial(old_manifest, new_manifest) -> bool:
+    """A RENAME: a fetch trial's outcome follows the collection to its new
+    manifest path. Left at the old one, a trial a refusal had ENDED was no
+    longer known under the new name — `fetch_settings.applied` applied the
+    tried rate again, and the origin refused it once more before the trial
+    ended a second time (operator, 2026-12-04: "After the first refusal
+    report and revert to the working logic") — and a collection made later
+    under the old name inherited an outcome that was never its own.
+    Repeatable. One already at the new path is kept and the old one dropped:
+    a re-creation's swap renames the successor onto the name its
+    predecessor's forget left, and the outcome kept under that name is the
+    one of the `[fetch]` it carries (a FORGET keeps it for that reason: the
+    successor must not try again a rate the origin refused)."""
+    old, new = _fetch_trial_key(old_manifest), _fetch_trial_key(new_manifest)
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            was = db.get_control(c, old)
+            if was is not None:
+                if db.get_control(c, new) is None:
+                    db.set_control(c, new, was)
+                c.execute("DELETE FROM control WHERE key=?", (old,))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return was is not None
+
+
 def _json_control(c, key: str, default):
     import json
     raw = db.get_control(c, key, None)

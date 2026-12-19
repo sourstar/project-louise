@@ -56,10 +56,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import change
 from .codex import TOKEN_CUT, Codex, CodexError
 from .seed import latest_snapshot, refuse_unless_same_records, snapshot_ids
 
 MARKER = "carry.json"
+#: in the marker: the kinds already broken at the source when the carry began
+#: (app/hold/change.py `known`), so that its end answers for what it lost only
+BROKEN_BEFORE = "broken_before"
 MANIFEST = "manifest.sqlite"
 #: SQLite's companions of a database file, moved with it.
 _COMPANIONS = ("-wal", "-shm")
@@ -554,6 +558,37 @@ def _copy_tree(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, symlinks=True)
     else:
         shutil.copy2(src, dst)
+
+
+def _identities(root, from_name: str, to_name: str) -> tuple[str | None, str | None]:
+    """Both collections' text-index identities from their held files, the
+    target's run read as the source's (it seeds from the source's latest, as
+    `louise._index_identities` reads it); (None, None) where either cannot be
+    computed."""
+    import dataclasses
+    from app import collections as collections_mod, text_index
+    from app.hold import deposit
+    try:
+        a = collections_mod._load_one(deposit.held_file(root, from_name))
+        b = dataclasses.replace(collections_mod._load_one(deposit.held_file(root, to_name)),
+                                snapshot=a.snapshot)
+        return text_index.identity(a), text_index.identity(b)
+    except Exception:   # noqa: BLE001 — unknown: she holds a copy of her own
+        return None, None
+
+
+def _reader_join(root, from_name: str, to_name: str) -> tuple[bool, str | None]:
+    """(is the source a READER of a sister's text index, the identity the
+    target joins it with or None). THE SUCCESSOR OF A READER READS WHAT IT
+    READ (gutenberg-nemo, 2026-12-17: remade through gutenberg-nemo.next, the
+    carry took its own `index/` — a catalogue and facets, no language group —
+    and not its placement; for two days its text leg read an empty index while
+    79,866 marks said "indexed"; operator, 2026-12-19: "Do it")."""
+    from app import text_index
+    if text_index.placement(Path(root), from_name) is None:
+        return False, None
+    a, b = _identities(root, from_name, to_name)
+    return True, (a if a is not None and a == b else None)
 
 
 def _sister_index(src: Path, dst: Path, *, groups: bool = True) -> str:
@@ -1199,12 +1234,22 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
         _checkpoint(sp["manifest"])
         _remove_target_manifest(tp["manifest"], to_name)   # an empty target's own manifest goes
         tp["state"].mkdir(parents=True, exist_ok=True)
-        marker.write_text(json.dumps(claim, sort_keys=True), encoding="utf-8")
+        # what was already broken at the source, asked before the first byte
+        # moves and kept in the marker for a run that resumes (`change.held_to`,
+        # at the end: a carry answers for what it lost, not for what it met)
+        marker.write_text(json.dumps({**claim, BROKEN_BEFORE: sorted(change.known(Path(root), from_name))},
+                                     sort_keys=True), encoding="utf-8")
     elif not apply:
         log(f"[carry] {from_name} → {to_name}: begun earlier; --yes finishes it")
         return {**plan, "begun": True}
+    try:
+        met = frozenset(json.loads(marker.read_text(encoding="utf-8")).get(BROKEN_BEFORE) or ())
+    except (OSError, ValueError):
+        met = frozenset()
 
     done: dict[str, Any] = {}
+    reader, joins = (False, None) if sister or relayered or rechunked else \
+        _reader_join(root, from_name, to_name)
     # A1h: no vector crosses spaces; the target's table is its own, of its width
     # (A1k: the re-key writes the target's, row by row; its text index is cut again)
     for k in (() if relayered or rechunked else ("index",) if unembedded or sister else ("lance", "index")):
@@ -1216,6 +1261,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             # her (`text_index.share`); True, their identities
             # differ and she holds a copy of her own
             done[k] = _sister_index(sp[k], tp[k], groups=index_groups)
+            continue
+        if k == "index" and reader:
+            # the source reads a sister's index: its own directory holds no
+            # language group. The target reads the same one where the
+            # identities agree (`text_index.share`, after the manifest),
+            # else it holds a copy of the groups, from wherever they lie
+            done[k] = _sister_index(sp[k], tp[k], groups=joins is None)
             continue
         done[k] = _transfer(sp[k], tp[k], copy=copy)
     if "index" in done and [f.to_dict() for f in src.facets] != [f.to_dict() for f in to.facets]:
@@ -1280,6 +1332,12 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"carry: {tp['manifest']} holds {_documents(tp['manifest'])} document(s) and "
             f"{from_name}'s manifest {src_docs}: the copy is not the source's. Nothing is "
             f"marked done; pause both collections and run the carry again")
+    # placed once the manifest is hers: `share` reconciles her marks
+    if joins is not None:
+        from app import text_index
+        joined = text_index.share(Path(root), from_name, to_name, joins, log=log)
+        done["index"] = f"{done.get('index')}; reads {joined}, as {from_name} did"
+        log(f"[carry] {to_name} reads {joined}, as {from_name} did")
     # the copied paths read the source's corpus through the TARGET's own link
     # (share_origin: Normattiva on parser 10, 2026-11-15)
     # ONE WALK (München, 2026-12-16, wikipedia-nemo: a second 50-min read of an
@@ -1329,7 +1387,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
                                                                       f"tree into {to_name}"), sort_keys=True))
     cleared = _repin(tp["manifest"], src, to, keep_coverage=shares, keep_unkeyed=same and not shares)
     plan.update(done=done, coverage_rows_cleared=cleared, documents=_documents(tp["manifest"]))
-    final = {**claim, "done": True}
+    final = {**claim, "done": True, BROKEN_BEFORE: sorted(met)}
     if plan["run"]:
         final["run"] = plan["run"]
     if same and not shares:
@@ -1360,6 +1418,13 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
            f"use: the re-key (`dev carry {from_name} {to_name} --rechunked --yes`), the gate for "
            f"{to_name}'s space and `hold check {to_name} --checks vectors-sample` (A1k)" if rechunked else
            f"use: `hold check {to_name} --checks vectors-sample` (amendment A1)"))
+    if not sister:
+        # THE END OF A REMAKE (app/hold/change.py `held_to`): what the
+        # target's marks say is where it reads it. A sister's index is placed
+        # by her caller after this returns (`louise._form_text_index`), which
+        # asks the same there
+        change.held_to(Path(root), [to_name, *([from_name] if copy else [])],
+                       verb=f"carry {from_name} → {to_name}", known=met)
     return plan
 
 

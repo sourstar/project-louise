@@ -53,7 +53,11 @@ from typing import Any
 
 KEYS = ("connections", "retry_delay_s", "max_requests_per_day", "requests_per_second", "trial")
 CONTROL_KEY = "fetch_requests"
-#: the node store's key prefix of a trial's outcome (`trial_state`)
+#: the node store's key prefix of a trial's outcome (`trial_state`), keyed on
+#: the manifest's PATH: the node store names it too (`node_state.FETCH_TRIAL_KEY`),
+#: a rename moves it with the folder, and a forget KEEPS it — a re-creation's
+#: successor takes the name and must not try a refused rate again
+#: (tests/hold/test_rename.py holds the two keys equal)
 TRIAL_KEY = "fetch_trial"
 #: what a trial tries
 TRIED = ("connections", "requests_per_second")

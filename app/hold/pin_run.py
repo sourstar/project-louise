@@ -78,6 +78,12 @@ does with its file:
   state/chain/<hex>.json                share fetch — REFUSED: fetched from a peer
   manifest.sqlite `coverage` rows       coverage.record — REFUSED: shared parts
 
+OUTSIDE ITS FOLDER (2026-12-19), each through its own writer:
+  platform.toml quarantine_in_use_before  platform_config.set_keys — re-keyed (refit's `_rekey_quarantine`):
+                                        the copy this peer used before quarantine is the same copy
+  users.toml hide_collections,          users.follow — re-pointed: a collection hidden from a reader
+  hide_annotations                      by the users tab (07 §7.4, by id) stays hidden from them
+
 Names no id (nothing to do): the record parts and figures containers, the
 calibration and slicing members, validation.json, LICENSE-TERMS, seals (none
 for a green origin), state/cpu-reference/ (the space's and the set's),
@@ -91,6 +97,13 @@ control values and coverage rows are read above; a build database holds part
 rows), and binary members (`.safetensors`, `.npy`, `.zst`, `.parquet`). A
 file it cannot read refuses the pin.
 
+WHAT IT PASSES OVER: what names an id the collection HAD, by design — the
+files table's `past` rows (app/collection_files.toml `id_change`, read
+through app/hold/change.py): a refit's journal (it names the id the refit
+GAVE, the very one this pass replaces), what it set aside, a discarded
+snapshot, the admitted predecessors. Until 2026-12-19 the pin had no word
+for them and refused every collection once refit.
+
 WHAT IT REFUSES (nothing written): a Codex that names a run already; a
 plugin whose origin publishes no dated dumps; a run that is not the one its
 records were read in (the manifest's locators, the carry's source); and
@@ -101,7 +114,8 @@ of it this node published, a certifier's pointer, or another held
 collection naming its id. A digest announces only what the node serves
 (app/share/gossip.py `entries`: `share = true` and in use), so these cover
 it. A collection a peer may hold is superseded, never rewritten (01 promise
-8).
+8). And ANOTHER CHANGE LEFT HALF DONE: a refit not finished (its own, or its
+target's), a rename's plan still there (`change.under_way`).
 
 AMENDED (RULE 1, named): 07 §7.8's "a name holds one collection for its
 life" yields here for a `.next`-style collection nothing official was
@@ -362,6 +376,12 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     name, codex = col.resolve(root, ref)
     if origin_run.named_run(codex) is not None:
         raise PinRefused(f"pin-run: {name}'s Codex names run {origin_run.named_run(codex)} already")
+    # ANOTHER CHANGE UNDER WAY (app/hold/change.py): its journal is a `past`
+    # row the sweep passes over (`_known`), so it is asked here
+    from . import change
+    busy = change.under_way(root, name, but="pin-run")
+    if busy:
+        raise PinRefused(f"pin-run: {name}: {busy[0]}; nothing written")
     if not origin_run.spec_dated(ACQUIRE_REGISTRY.get(codex.plugin)):
         raise PinRefused(f"pin-run: {codex.plugin}'s origin publishes no dated dumps; there is no run to name")
     # ANYTHING PUBLISHED OR SHARED IS SUPERSEDED, NEVER REWRITTEN (01 promise 8)
@@ -407,6 +427,19 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
     evidence = _run_evidence(root, name, codex, facts)
     run, said = _decide_run(run, evidence)
     new = corrected(codex, run)
+    # WHAT NAMES THE ID FROM OUTSIDE ITS FOLDER AND FOLLOWS IT (2026-12-19):
+    # platform.toml's quarantine_in_use_before and the users tab's hide lists
+    # (07 §7.4, by collection id) — the copy and what a reader may see are the
+    # same after the pin. Until this, neither was looked at: the pin dropped a
+    # copy out of "in use before", and showed a hidden collection to the
+    # readers it was hidden from. A file its writer cannot rewrite refuses here
+    from . import refit
+    ids = {codex.collection_id: new.collection_id}
+    listed = refit._quarantine_listed(ids)
+    hides, unread = refit._hides_of(ids)
+    for refusal in (refit._quarantine_refusal(listed), unread):
+        if refusal:
+            raise PinRefused(f"pin-run: {name}: {refusal}; nothing written")
     shard_dir = col.shard_dir_of(root, name)
     snap = latest_snapshot(root, name)
     snaps = sorted(p for p in (shard_dir / "snapshots").glob("*.json") if not p.name.endswith(".sig.json"))
@@ -442,7 +475,7 @@ def plan(root, ref: str, *, run: str | None = None) -> dict[str, Any]:
                         "attestations": sorted(str(p) for p in attest.glob("*.json")) if attest.is_dir() else [],
                         "origin_attempt": str(tried) if tried.is_file() else None},
             "naming": {rel: kinds[rel] for rel in sorted(kinds)}, "swept_s": round(swept_s, 3),
-            "not_swept": not_swept,
+            "not_swept": not_swept, "quarantine": listed is not None, "hides": hides,
             "dump": dump, "rowids": facts["rowids"],
             "evidence": {k: v for k, v in evidence.items() if k != "locators"}}
 
@@ -511,6 +544,15 @@ def _known(root: Path, name: str, rel: str, old: str, sid: str) -> str | None:
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
         return (f"{RESIGNED}: this node's RAGE settings for the new id, the entries kept (refused at the pin if "
                 f"another peer signed them)")
+    # WHAT NAMES AN ID THE COLLECTION HAD, BY DESIGN (the table's `past` rows,
+    # app/collection_files.toml `id_change`): another verb's journal — a
+    # refit's names the id it gave, which is the one the pin replaces — what
+    # a refit set aside, a discarded snapshot, the admitted predecessors.
+    # Until stage 4 the pin refused a collection once refit for that file.
+    # One under way is refused in `plan` (`change.under_way`)
+    from . import change
+    if change.by_design(rel):
+        return f"{KEPT}: names an id the collection had, by design ({change.word(rel)[1]})"
     return None
 
 
@@ -694,31 +736,40 @@ def _sweep(root: Path, name: str, old: str, *, with_skipped: bool = False):
     """Every file of the collection's `shard/` and `state/` naming `old`
     (paths from its folder), whatever its size; a file that cannot be read
     refuses. With `with_skipped`, also {kind: how many} of the files not read
-    (`_NOT_SWEPT`)."""
-    hexid = old.split(":", 1)[-1].encode()
-    out: list[str] = []
-    skipped: dict[str, int] = {}
-    base = root / name
-    for sub in ("shard", "state"):
-        d = base / sub
-        if not d.is_dir():
-            continue
-        for p in d.rglob("*"):
-            if p.is_dir() or p.name == MARKER:
-                continue
-            rel = str(p.relative_to(base))
-            kind = _not_swept(rel)
-            if kind is not None:
-                skipped[kind] = skipped.get(kind, 0) + 1
-                continue
-            try:
-                if _names(p, hexid):
-                    out.append(rel)
-            except OSError as e:
-                raise PinRefused(f"pin-run: {p} could not be read ({type(e).__name__}: {e}), so whether it "
-                                 f"names {old} is not known; nothing written") from None
-    out.sort()
-    return (out, dict(sorted(skipped.items()))) if with_skipped else out
+    (`_NOT_SWEPT`). THE SWEEP IS `change.naming`'s since stage 4 (one read,
+    by threads, for every identity asked); this is its one-identity form and
+    the pinned run's own words for a file that cannot be read."""
+    from . import change
+    try:
+        hits, skipped = change.naming(root, name, [old], with_skipped=True)
+    except change.Unreadable as e:
+        raise PinRefused(f"pin-run: {e.path} could not be read ({e.why}), so whether it "
+                         f"names {old} is not known; nothing written") from None
+    return (hits[old], skipped) if with_skipped else hits[old]
+
+
+class _Journal:
+    """`state/pin-run.json` behind THE ONE STEP's four calls (app/hold/step.py):
+    its format is its own — `step` is the last one done, of STEPS. Written
+    first by `apply`; closed (`step: "done"`, the file kept: it says which
+    run the collection was pinned to) by the frame, once nothing names the
+    old id."""
+
+    def __init__(self, marker: Path, body: dict) -> None:
+        self.marker, self.body = marker, body
+
+    def open(self) -> None:
+        _write_json(self.marker, self.body)
+
+    def done(self, key: str) -> bool | None:
+        return True if STEPS.index(self.body["step"]) >= STEPS.index(key) else None
+
+    def mark(self, key: str, result: Any) -> None:
+        self.body["step"] = key
+        _write_json(self.marker, self.body)
+
+    def close(self) -> None:
+        self.mark("done", None)
 
 
 def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
@@ -759,31 +810,30 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
     sig_p = shard_dir / shard_mod.snapshot_sig_path(sid)
     pinned = shard_dir / "snapshots" / f"{sid}.json.pinned"
 
-    def step(s: str) -> None:
-        body["step"] = s
-        _write_json(marker, body)
-
     new = corrected(old_codex, run) if old_codex is not None else held
     if new.collection_id != body["to"]:
         raise PinRefused(f"pin-run: the corrected Codex is {new.collection_id}, {marker} names {body['to']}")
+
     # 2. THE SNAPSHOT AGAIN, beside the old one until the swap
-    if STEPS.index(body["step"]) < STEPS.index("snapshot"):
+    def snapshot(_d) -> bool:
         h = splice(snap_p, pinned, old_id=old, new_id=new.collection_id, run=run)
         _held_to(root, name, new, pinned, run, body["from_snapshot"])
         body["to_snapshot"] = h
-        step("snapshot")
         log(f"[pin-run] {name}: snapshot {sid} written again for the new Codex, run {run} ({h[:23]}…)")
+        return True
+
     # 3a. THE CODEX AND THE FILE: from here the name holds the new collection
-    if STEPS.index(body["step"]) < STEPS.index("codex"):
+    def codex(_d) -> bool:
         cp = shard_dir / col.CODEX_FILE
         tmp = cp.with_name(cp.name + ".tmp")
         tmp.write_bytes(new.canonical())
         os.replace(tmp, cp)
         _repoint_file(name, old, new.collection_id)
-        step("codex")
         log(f"[pin-run] {name}: codex.json and collections/{name}.toml name {new.collection_id}")
+        return True
+
     # 3b. EVERYTHING THAT NAMED THE OLD ONE
-    if STEPS.index(body["step"]) < STEPS.index("state"):
+    def state_(_d) -> bool:
         if pinned.is_file():
             os.replace(pinned, snap_p)
         sig_p.unlink(missing_ok=True)
@@ -804,6 +854,12 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
             moved.append(f"state/{line_carry.MARKER}")
         moved += [f"manifest control {k}" for k in _repoint_manifest(state / "manifest.sqlite", old,
                                                                      new.collection_id)]
+        # outside the folder, each through its writer, each repeatable
+        from . import refit
+        if refit._rekey_quarantine(refit._quarantine_listed({old: new.collection_id}), log):
+            moved.append("platform.toml quarantine_in_use_before")
+        moved += [f"users.toml hide lists of {entry}"
+                  for entry in refit._follow_hides({old: new.collection_id}, log, tag="pin-run")]
         attest = state / "attestations" / shard_mod._hex(old)
         gone = 0
         if attest.is_dir():
@@ -829,11 +885,12 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
             elif action.startswith(RESIGNED) and f.is_file() and _resign_rage(f, old, new.collection_id, key):
                 moved.append(f"{rel} signed again")
         body["moved"], body["attestations_removed"] = moved, gone
-        step("state")
         log(f"[pin-run] {name}: re-pointed {', '.join(moved) or 'nothing'}; {gone} attestation(s) of the "
             f"old id removed (they attest a Codex no longer held)")
+        return True
+
     # 3c. SIGNED, and its published marker beside it (sign_snapshot writes it)
-    if STEPS.index(body["step"]) < STEPS.index("signed"):
+    def signed_(_d) -> bool:
         mine = sn.load(snap_p)
         signed = 0
         if key is not None:
@@ -843,14 +900,20 @@ def apply(root, ref: str, *, run: str | None = None, key=None, now: str,
         else:
             log(f"[pin-run] {name}: no node key — snapshot {sid} unsigned")
         body["signatures"] = signed
-        step("signed")
-    # 4. NOTHING NAMES THE OLD ONE
+        return True
+
+    # 4. NOTHING NAMES THE OLD ONE, in its folder (`change.whole`: THE
+    # post-condition, app/hold/change.py) nor outside it (app/collection_refs.toml;
+    # `change.outside_left`) — asked by THE ONE STEP (app/hold/step.py) with
+    # what every remake is held to, the journal kept where one does not hold
+    from . import step
     kept = {rel for rel, action in (body.get("naming") or {}).items() if str(action).startswith(KEPT)}
-    left = [rel for rel in _sweep(root, name, old) if rel not in kept]
-    if left:
-        raise PinRefused(f"pin-run: {name}: {', '.join(left[:5])} still name {old}; the pass stops here "
-                         f"({marker} says where) — nothing else names an id this tool does not know")
-    step("done")
+    step.run(step.Plan(
+        verb="pin-run", said=f"pin-run: {name}", root=root, start=(name,), end=(name,),
+        journal=_Journal(marker, body),
+        acts=(step.Act("snapshot", snapshot), step.Act("codex", codex), step.Act("state", state_),
+              step.Act("signed", signed_)),
+        was=(step.Was(name, old, kept=lambda: kept),), ids={old: new.collection_id}, error=PinRefused))
     log(f"[pin-run] {name}: done — {new.collection_id}, snapshot {sid} names run {run}. Before use: "
         f"`hold check {name} --checks roots,records,chunks,records-vs-origin,vectors-sample`")
     return body
@@ -868,9 +931,18 @@ def _resignable(path: Path, key) -> None:
                          f"nothing written")
 
 
-def _resign_rage(path: Path, old: str, new: str, key) -> bool:
+def _resign_rage(path: Path, old: str, new: str, key, *, space: tuple[str, str] | None = None) -> bool:
     """This node's RAGE settings at `path`, its entries and time as they
-    were, signed for `new` (rage_settings.record's body and envelope)."""
+    were, signed for `new` (rage_settings.record's body and envelope).
+
+    `space`: (the old space, the new one) where the change of id moves the
+    space too — a refit of the layers; a pin moves none. 09 §9.19: a file
+    naming another collection OR SPACE is set aside by every reader, so a
+    file signed for the new id with the old space in it is one nobody
+    takes. Until 2026-12-19 a refit wrote exactly that: the card's measured
+    batch and concurrency stopped applying after it. The settings are
+    RAGE's, never the space's (§9.19), and the gate measures them before a
+    batched answer is written: they follow the collection."""
     from . import envelope as env
     from . import rage_settings
     from .codex import canonical_json
@@ -878,7 +950,10 @@ def _resign_rage(path: Path, old: str, new: str, key) -> bool:
     if body["collection_id"] != old:
         return False
     _resignable(path, key)
-    envelope = env.sign(rage_settings.DOMAIN, {**body, "collection_id": new}, key)
+    moved = {"collection_id": new}
+    if space is not None and body["space_id"] == space[0]:
+        moved["space_id"] = space[1]
+    envelope = env.sign(rage_settings.DOMAIN, {**body, **moved}, key)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_bytes(canonical_json(envelope))
     os.replace(tmp, path)

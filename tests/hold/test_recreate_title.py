@@ -95,3 +95,72 @@ def test_only_an_interim_name_with_a_held_predecessor_takes_anything(node):
     assert recreate.predecessor_display(root, "wikipedia-sister") == {}
     assert recreate.predecessor_display(root, "nothing-held.next") == {}
     assert recreate.predecessor_display(root, ".next") == {}
+
+
+# ---- hidden, and the users tab's hides (2026-12-19) --------------------------------------
+
+def test_an_interim_takes_its_predecessor_s_hiding_and_never_its_showing(node):
+    """`hidden = true` (07 §7.8) is taken with the title; `hidden = false`
+    and an absent key are the create's default, as before."""
+    root, _d, _c = node
+    collection_file.set_values("wikipedia", {"title": "Wikipedia", "hidden": "true"})
+    assert recreate.predecessor_display(root, "wikipedia.next") == {"title": "Wikipedia", "hidden": True}
+    assert recreate.display_lines(root, "wikipedia.next") == 'title = "Wikipedia"\nhidden = true\n'
+    collection_file.set_values("wikipedia", {"hidden": "false"})
+    assert recreate.predecessor_display(root, "wikipedia.next") == {"title": "Wikipedia"}
+    assert recreate.predecessor_display(root, "wikipedia-sister") == {}
+
+
+def test_a_plain_create_under_the_interim_name_is_hidden_as_its_predecessor_is(node, capsys):
+    from app import auth, users
+    root, _d, _c = node
+    pred = _file(root, "wikipedia")["codex"]
+    bea = auth.Viewer("bea", "user")
+    users.add("bea")
+    users.set_profile("bea", hide_collections=[pred])
+    collection_file.set_values("wikipedia", {"hidden": "true"})
+    nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
+    louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    assert _file(root, "wikipedia.next")["hidden"] is True
+    users._cache = None
+    assert users.hidden_ids(bea) == {pred, nxt.collection_id}
+    assert "wikipedia.next: hidden from bea as the collection it re-creates is" in capsys.readouterr().err
+    # the swap, as recreate's step 9 calls it: the successor's id alone
+    assert recreate.hides_after_swap(pred, nxt.collection_id) == ["bea"]
+    assert users.hidden_ids(bea) == {nxt.collection_id}
+    assert recreate.hides_after_swap(pred, nxt.collection_id) == [] and recreate.hides_after_swap(None, "x") == []
+
+
+def test_a_re_created_annotations_collection_hidden_for_the_guests_stays_hidden(node, tmp_path):
+    from app import auth, users
+    root, _d, _c = node
+    ann.create(root, "wikipedia-articles", target_ref="wikipedia", from_snapshot=SID, claims=_claims(),
+               platform_image=PLATFORM, snapshot_id=SID, key=KEY, now="2026-11-17T00:00:00Z", log=lambda m: None)
+    pred = _file(root, "wikipedia-articles")["codex"]
+    users.set_guest(hide_annotations=[pred])
+    out = tmp_path / "claims.jsonl"
+    annotations_export.export(root, "wikipedia-articles", out, log=lambda *_: None)
+    ann.create(root, "wikipedia-articles.next", target_ref="wikipedia", from_snapshot=SID, claims=out,
+               platform_image=PLATFORM, snapshot_id=SID, key=KEY, now="2026-11-17T00:00:01Z", log=lambda m: None)
+    mine = _file(root, "wikipedia-articles.next")["codex"]
+    users._cache = None
+    assert users.load_guest().hide_annotations == (pred, mine)
+    forget_mod.forget(root, "wikipedia-articles", with_corpus=True)
+    rename_mod.rename(root, "wikipedia-articles.next", "wikipedia-articles")
+    assert mine in users.hidden_ids(auth.GUEST), "through the forget and the rename, as the runbook runs them"
+
+
+def test_a_users_file_that_does_not_read_refuses_the_create_of_an_interim(node):
+    """Whether a reader's hides name the predecessor is then not known: the
+    re-creation is not shown to them by a guess. Any other create goes on."""
+    from app import users
+    from app.hold.codex import CodexError
+    root, _d, _c = node
+    users.path().parent.mkdir(parents=True, exist_ok=True)
+    users.path().write_text("[guest\nhide_collections = [", encoding="utf-8")
+    users._cache = None
+    nxt = wiki_runs.codex(root, "wikipedia.next", parser=5, shard_records=4)
+    with pytest.raises(CodexError, match="users.toml does not read"):
+        louise._write_held_file(root, nxt, "http://encoder:8080/upstream/fake-model")
+    assert not held_file(root, "wikipedia.next").exists(), "refused before its file is written"
+    assert recreate.follow_hides(root, "wikipedia-sister", "sha256:" + "ab" * 32) == []
