@@ -8185,7 +8185,7 @@ def _embedder_check_runs(a, name, codex, *, served: bool = False,
             n = next((getattr(r, "contexts", 0) for r in passes), 0) or 0
             closest = next((getattr(r, "context_variation", 1.0) for r in passes), 1.0)
         print(f"  contexts    " + (f"{n} fresh, each counted as created by the engine; "
-                                   f"closest {float(closest):.7f}" if n else
+                                   f"closest {float(closest):.{7 if float(closest) >= 1 else 9}f}" if n else
                                    "none asked: the run does not create its context per request"))
         # the park cycles, counted by the engine: the pass's own, else the
         # record its last gate kept (local: the statement has no field for it)

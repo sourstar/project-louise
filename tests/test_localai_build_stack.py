@@ -97,8 +97,12 @@ def test_p7_upstreams_dmmv_cleanup_left_the_series_with_the_base_that_carries_it
     # 2026-11-21 (the operator's A): the series moved to LocalAI v5.0.1, whose llama.cpp
     # 78e0529 carries it, so P7 is retired — a patch leaves the series when the base passes it
     patches = HERE.parent / "patches"
-    series = (patches / "series").read_text(encoding="utf-8")
+    # the v5.0.1 series, kept as a record since the one series (2026-12-19) moved to v5.2.0, whose
+    # llama.cpp 7c02357 carries the cleanup too
+    series = (patches / "staged" / "engine-v501.series").read_text(encoding="utf-8")
     assert "base dd5780aa904d132c784867d37fc713df8d984c8a" in series.split("\n")
+    assert not any("dmmv" in line for line in (patches / "series").read_text(encoding="utf-8").splitlines()
+                   if not line.startswith("#"))
     assert "0007-llama-cpp-sycl-dmmv-cleanup.patch" not in series
     assert not (patches / "0007-llama-cpp-sycl-dmmv-cleanup.patch").exists()
     # 2026-11-22: the number is taken again by the nemotron reranker (was staged P10), nothing dmmv
@@ -133,3 +137,32 @@ def test_the_switches_are_refused_outside_sycl():
                        env={"SYCL_DEVICE_ARCH": "bmg-g31", "PATH": "/usr/bin:/bin"})
     # refused before anything is fetched or built
     assert r.returncode == 2 and "sycl_f16" in r.stderr
+
+
+def test_rocm_stack_is_refused_outside_hipblas():
+    r = subprocess.run(["sh", str(BUILD), "cpu", "/nonexistent"], capture_output=True, text=True,
+                       env={"ROCM_STACK": "7.2.1", "PATH": "/usr/bin:/bin"})
+    assert r.returncode == 2 and "hipblas" in r.stderr
+
+
+def test_rocm_stack_builds_from_source_under_its_own_tag():
+    # WSL2's librocdxg speaks ROCm 7.2.x only (Perugia, 2026-12-17): the switch builds the
+    # series on that ROCm from source, and the tag says which runtime it carries
+    text = BUILD.read_text(encoding="utf-8")
+    assert "NAME=$NAME-rocm-$ROCM_STACK" in text
+    assert "BASE_IMAGE=${ROCM_BASE:-rocm/dev-ubuntu-24.04:$ROCM_STACK}" in text
+    assert "BUILDER_TARGET=builder-fromsource" in text
+    assert '--build-arg BUILDER_TARGET="$BUILDER_TARGET"' in text
+    assert '${ROCM_ARGS:+--build-arg ROCM_PACKAGES="$ROCM_ARGS"}' in text
+    # unset, the prebuilt builder as before
+    assert text.index("BUILDER_TARGET=builder-prebuilt") < text.index('if [ -n "${ROCM_STACK:-}" ]; then\n  # ROCM_BASE')
+
+
+def test_rocm_stack_names_each_release_s_packages():
+    # 7.x and 10.x (TheRock) name their BLAS packages differently (install-base-deps.sh)
+    text = BUILD.read_text(encoding="utf-8")
+    assert 'ROCM_ARGS="hipblas-dev hipblaslt-dev rocblas-dev"' in text
+    assert 'ROCM_ARGS="amdrocm-blas-dev$(echo "${ROCM_STACK%%-*}" | cut -d. -f1,2)"' in text
+    out = subprocess.run(["sh", "-c", 'ROCM_STACK=10.2.0-full; echo "amdrocm-blas-dev$(echo "${ROCM_STACK%%-*}" | cut -d. -f1,2)"'],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "amdrocm-blas-dev10.2"

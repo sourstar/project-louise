@@ -12,7 +12,7 @@ a 1B reranker's result lists, nearly every document a new length, took
 one document sent again and again took 55.8 ms against 62.4 ms at 1,036
 tokens.
 
-llama.cpp patch 1056 adds GGML_SYCL_FA_ONEDNN_BUCKET=N: the SDPA runs on
+llama.cpp patch 1059 adds GGML_SYCL_FA_ONEDNN_BUCKET=N: the SDPA runs on
 the query rows padded up to a multiple of N, zero rows with zero mask
 rows that are computed apart and dropped, so one compiled partition
 serves every length in a bucket. With the KV cache padded to 256 cells,
@@ -23,16 +23,16 @@ its own environment (the model config's env:).
 
 Assisted-by: Claude Code
 ---
- .../patches/1056-sycl-fa-onednn-bucket.patch  | 270 ++++++++++++++++++
- 1 file changed, 270 insertions(+)
- create mode 100644 backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
+ .../patches/1059-sycl-fa-onednn-bucket.patch  | 271 ++++++++++++++++++
+ 1 file changed, 271 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1059-sycl-fa-onednn-bucket.patch
 
-diff --git a/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch b/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
+diff --git a/backend/cpp/llama-cpp/patches/1059-sycl-fa-onednn-bucket.patch b/backend/cpp/llama-cpp/patches/1059-sycl-fa-onednn-bucket.patch
 new file mode 100644
-index 0000000..985312b
+index 0000000..0b3e4ea
 --- /dev/null
-+++ b/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
-@@ -0,0 +1,270 @@
++++ b/backend/cpp/llama-cpp/patches/1059-sycl-fa-onednn-bucket.patch
+@@ -0,0 +1,271 @@
 +ggml-sycl: oneDNN SDPA on query rows padded to a bucket, behind GGML_SYCL_FA_ONEDNN_BUCKET
 +
 +The oneDNN flash-attention path compiles one SDPA partition per shape,
@@ -60,13 +60,14 @@ index 0000000..985312b
 +f16 the kernel's tiling may change with the padded length, so a model's
 +bytes may change with N. For a given N they are a function of the input.
 +
-+The inner patch applies with patch -p1 after 1052.
++The inner patch applies with patch -p1 after 1058 (refreshed 2026-12-19 for the one series: 1056-1058 moved its
++ggml-sycl.cpp context; its content unchanged).
 +---
 +diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
-+index 523a1e2..ecadc11 100644
++index b2a8815..7eb4c4e 100644
 +--- a/ggml/src/ggml-sycl/common.hpp
 ++++ b/ggml/src/ggml-sycl/common.hpp
-+@@ -155,6 +155,7 @@ extern int g_ggml_sycl_enable_flash_attention;
++@@ -157,6 +157,7 @@ extern int g_ggml_sycl_enable_flash_attention;
 + extern int g_ggml_sycl_dev2dev_memcpy;
 + extern int g_ggml_sycl_fa_onednn;
 + extern int g_ggml_sycl_fa_onednn_max_kv;
@@ -274,10 +275,10 @@ index 0000000..985312b
 + };
 + 
 +diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+index 7f9825e..31a193b 100644
++index 84018ce..55406fa 100644
 +--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 ++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+@@ -112,6 +112,9 @@ int g_ggml_sycl_enable_graph = 0;
++@@ -126,6 +126,9 @@ int g_ggml_sycl_enable_graph = 0;
 + int g_ggml_sycl_enable_dnn = 1;
 + int g_ggml_sycl_fa_onednn = 1;
 + int g_ggml_sycl_fa_onednn_max_kv = 0;
@@ -287,7 +288,7 @@ index 0000000..985312b
 + int g_ggml_sycl_enable_mkl_fa = 1;
 + int g_ggml_sycl_disable_top_k_mask = 0;   // 1: the top-k mask is reported unsupported (a measurement)
 + int g_ggml_sycl_disable_mmvf = 0;         // 1: one-column F32/BF16 mat-vecs go to oneMKL/DMMV again (a measurement)
-+@@ -474,6 +477,7 @@ static void ggml_check_sycl() try {
++@@ -503,6 +506,7 @@ static void ggml_check_sycl() try {
 +         g_ggml_sycl_enable_dnn = ggml_sycl_get_env("GGML_SYCL_ENABLE_DNN", 1);
 +         g_ggml_sycl_fa_onednn = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN", 1);
 +         g_ggml_sycl_fa_onednn_max_kv = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN_MAX_KV", 0);
@@ -295,8 +296,8 @@ index 0000000..985312b
 +         g_ggml_sycl_enable_mkl_fa = ggml_sycl_get_env("GGML_SYCL_ENABLE_MKL_FA", 1);
 +         g_ggml_sycl_disable_top_k_mask = ggml_sycl_get_env("GGML_SYCL_DISABLE_TOP_K_MASK", 0);
 +         g_ggml_sycl_disable_mmvf = ggml_sycl_get_env("GGML_SYCL_DISABLE_MMVF", 0);
-+@@ -634,6 +638,7 @@ static void ggml_check_sycl() try {
-+         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN: %d\n", g_ggml_sycl_fa_onednn);
++@@ -675,6 +679,7 @@ static void ggml_check_sycl() try {
++         GGML_LOG_INFO("  GGML_SYCL_W8A8: %d (no oneDNN in this build: not used)\n", g_ggml_sycl_w8a8);
 + #endif
 +         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_MAX_KV: %d\n", g_ggml_sycl_fa_onednn_max_kv);
 ++        GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_BUCKET: %d\n", g_ggml_sycl_fa_onednn_bucket);
@@ -304,5 +305,5 @@ index 0000000..985312b
 +         GGML_LOG_INFO("  GGML_SYCL_DISABLE_TOP_K_MASK: %d\n", g_ggml_sycl_disable_top_k_mask);
 +         GGML_LOG_INFO("  GGML_SYCL_DISABLE_MMVF: %d\n", g_ggml_sycl_disable_mmvf);
 -- 
-2.43.0
+2.55.0.windows.5
 

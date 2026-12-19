@@ -113,11 +113,11 @@ def test_three_hundred_contexts_of_their_own_and_an_exact_model_stays_exact():
 def test_one_answer_in_three_hundred_off_by_its_last_bits_fails_an_exact_run():
     model = OnDemand(bad=217, wrong=lambda v: _nudged(v, 0.9999995))
     _codex, run = _gate(model)
-    assert run.contexts == 300 and run.context_variation < 1.0
+    assert 0 < run.contexts < 300 and run.context_variation < 1.0, "it stopped at the round of its first miss"
     assert run.load_variation == run.context_variation, "the statement's number covers it"
     assert not run.ok
     why = run.why()
-    assert "on a context created for the request" in why and "300 fresh contexts" in why
+    assert "on a context created for the request" in why and f"{run.contexts} fresh contexts" in why
     assert "fresh loads" not in why, "the loads were exact: the reason names the contexts"
 
 
@@ -418,7 +418,7 @@ def test_the_pass_is_recorded_where_the_operator_can_read_it(tmp_path, monkeypat
 
     bad = gate(OnDemand(bad=9, wrong=lambda v: _nudged(v, 0.9999995)), fresh=True)
     got = hold_runs.contexts_measured(tmp_path, "c", "document", bad["run"])
-    assert got["contexts"] == 300 and got["closest"] < 1.0, "a failed pass is recorded too"
+    assert 0 < got["contexts"] < 300 and got["closest"] < 1.0, "a failed pass is recorded too, stopped at its first miss"
 
     (tmp_path / "d").mkdir()
     plain = hold_runs.validate(tmp_path, "d", codex, role="document", reference=ref, embed=lambda t: ref,

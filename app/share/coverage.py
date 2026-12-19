@@ -433,9 +433,34 @@ def v2_benchmark(root, name: str, codex, own_key: str | None) -> dict[str, Any] 
         return None
 
 
+def contributing(stated: Mapping[str, dict[str, Any]], codex) -> dict[str, Any] | None:
+    """The statement of the run this peer CONTRIBUTES with (09 §9.9's "the
+    validated run this peer contributes with"): the latest of its statements
+    that passes (03 §3.3, `runs.passing`), None when none does.
+
+    THE ONE CHOICE (2026-12-19, Perugia). `own_benchmarks` took every
+    statement and `live_peers` the first by file name — a run id, so an
+    arbitrary one: Perugia's job batch (`leading.BATCH_S`, ten minutes of
+    work at its own rate) was sized on 902 tokens/s, a run that FAILED its
+    gate, while the run it embedded with gave 6,508, and its "ten minutes"
+    lasted ~1.4. The digest (`gossip.benchmarks`) took the latest, passing
+    or not. Both read it here now."""
+    from app.hold import runs
+    best: dict[str, Any] | None = None
+    for body in stated.values():
+        try:
+            ok = runs.passing(body, codex)
+        except Exception:   # noqa: BLE001 — a statement that cannot be judged is not a validated run
+            ok = False
+        if ok and (best is None or str(body.get("time", "")) > str(best.get("time", ""))):
+            best = body
+    return best
+
+
 def own_benchmarks(root, name: str, codex, own_key: str | None) -> list[dict[str, Any]]:
-    """This peer's `benchmarks` entries for the collection (09 §9.9), from
-    the statements it signed — what its digest carries (app/share/gossip.py)."""
+    """This peer's `benchmarks` entry for the collection (09 §9.9): the run
+    it contributes with (`contributing`) — what its digest carries
+    (app/share/gossip.py). At most one."""
     if own_key is None:
         return []
     from app.hold import embedder as emb, runs
@@ -446,13 +471,13 @@ def own_benchmarks(root, name: str, codex, own_key: str | None) -> list[dict[str
         stated = runs.statements(root, name, codex, "document", signer=own_key)
     except Exception:   # noqa: BLE001 — no statements, no benchmark
         return []
-    out = []
-    for body in stated.values():
-        try:
-            out.append(emb.benchmarks_entry(body))
-        except (KeyError, TypeError):
-            continue
-    return out
+    body = contributing(stated, codex)
+    if body is None:
+        return []
+    try:
+        return [emb.benchmarks_entry(body)]
+    except (KeyError, TypeError):
+        return []
 
 
 def live_peers(codex, node_con, *, now: float, own_key: str | None = None,

@@ -8,7 +8,7 @@ of Nemotron-3.5-Embed with a one-logit head on the mean of its last hidden
 states. llama.cpp converts the embedding model but not the reranker
 (Mistral3ForSequenceClassification).
 
-llama.cpp patch 1057 converts it (pooling RANK, classifier pooling MEAN,
+llama.cpp patch 1060 converts it (pooling RANK, classifier pooling MEAN,
 its rerank template "query: {q}\n\npassage: {d}", the head as cls.output)
 and loads the head in the mistral3 model. Its chat template escapes "["
 and "<" so that a text never forms a control token, and its tokenizer
@@ -23,15 +23,15 @@ among them texts with "[INST]", "<s>" and "</s>".
 
 Assisted-by: Claude Code
 ---
- .../patches/1057-nemotron-3.5-rerank.patch    | 228 ++++++++++++++++++
+ .../patches/1060-nemotron-3.5-rerank.patch    | 228 ++++++++++++++++++
  1 file changed, 228 insertions(+)
- create mode 100644 backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
+ create mode 100644 backend/cpp/llama-cpp/patches/1060-nemotron-3.5-rerank.patch
 
-diff --git a/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch b/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
+diff --git a/backend/cpp/llama-cpp/patches/1060-nemotron-3.5-rerank.patch b/backend/cpp/llama-cpp/patches/1060-nemotron-3.5-rerank.patch
 new file mode 100644
 index 0000000..ee33caf
 --- /dev/null
-+++ b/backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch
++++ b/backend/cpp/llama-cpp/patches/1060-nemotron-3.5-rerank.patch
 @@ -0,0 +1,228 @@
 +llama: rank with nvidia/Nemotron-3.5-Rerank-1B (Mistral3ForSequenceClassification)
 +

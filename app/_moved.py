@@ -61,6 +61,7 @@ MOVED: dict[str, str] = {
     "fts": "store.fts",
     "gate_twin": "engines.gate_twin",
     "gpu": "engines.gpu",
+    "gpu_amdsmi": "engines.gpu_amdsmi",
     "gpu_busy": "engines.gpu_busy",
     "gpu_clock": "engines.gpu_clock",
     "gpu_governor": "engines.gpu_governor",

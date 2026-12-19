@@ -1,0 +1,30 @@
+# The node's YAML (/mnt/ssd5/apps/localai/models), byte for byte in every
+# load option, without the SYCL env and NEO_CACHE_DIR (Intel's) and with the
+# AMD deterministic mode in env (CLAUDE.md invariant 12). A different
+# card is a new engine and run: the space's calibration gate passes it once.
+backend: vega-louise-llama-cpp
+context_size: 8192
+embeddings: true
+env:
+    # CLAUDE.md invariant 12: rocBLAS without atomics, bit-identical run to run
+    ROCBLAS_DEFAULT_ATOMICS_MODE: "0"
+# flash attention ON (Perugia, 2026-12-19): off, the batched KQ/KQV GEMMs were not
+# bit-identical across fresh loads on ROCm 10.4; on, with engine patch 0067 (RDNA4
+# accumulates V*softmax in float), every calibration text is within 0.999995 (the
+# half accumulator put 162 of 512 below it, 2026-12-17)
+flash_attention: "on"
+gpu_layers: 999
+mmap: true
+mmproj: weights/llama-embed/nemotron-3.5.1-embed-1b-mmproj-f16.gguf
+name: vega-nemotron-3-embed-1b-figures
+options:
+    - fit:off
+    - parallel:1
+    - pooling:mean
+    - ubatch:8192
+parameters:
+    batch: 8192
+    model: weights/llama-embed/nemotron-3.5.1-embed-1b-f16.gguf
+    seed: 0
+pinned: true
+threads: 6

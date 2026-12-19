@@ -984,6 +984,25 @@ def cuda_libraries(pids: Iterable[int], procfs: ProcFS) -> list[Path]:
     return [Path(p) for p in sorted(found)]
 
 
+#: the ROCm user-space libraries a run on an AMD card is made of, as CUDA's are
+#: (CUDA_LIBRARIES): HIP and the HSA runtime, the WSL bridge (librocdxg) or the
+#: kernel thunk (libhsakmt), the code-object compiler, and the BLAS the GEMMs go
+#: through (rocBLAS, hipBLAS, hipBLASLt). Read from what the processes MAPPED: a
+#: backend carries its own ROCm in its `lib/` (the 10.4 nightly engine beside the
+#: image's dpkg 7.2.1), and dpkg's versions then name another runtime than the one
+#: that ran (Perugia, 2026-12-19: 38dd8c273a85's gate statement named 7.2.1).
+#: Shared objects only: rocBLAS and hipBLASLt load their kernel files at the first
+#: product, after the load is stated, and the .so files' bytes name that build.
+ROCM_LIBRARIES = re.compile(r"/lib(?:amdhip64|hsa-runtime64|rocdxg|hsakmt|amd_comgr|rocblas|hipblas"
+                            r"|hipblaslt)\.so(?:\.[0-9]+)*$")
+
+
+def rocm_libraries(pids: Iterable[int], procfs: ProcFS) -> list[Path]:
+    """The ROCm libraries the backend's processes have mapped, each once."""
+    found = {p for pid in pids for p in procfs.mapped(pid) if ROCM_LIBRARIES.search(p)}
+    return [Path(p) for p in sorted(found)]
+
+
 def weights_mib(path: str, files: Mapping[str, str] | None = None) -> float:
     """The size of what a load reads: a file, or a directory model's files,
     and the second files it names (a LoRA)."""
@@ -1968,6 +1987,9 @@ class Gate:
                                                   "CUDA library (libcuda, libcublas…): what ran "
                                                   "cannot be named")
                     runtime = driver_lines(libraries, self.files)
+                elif device != CPU and (rocm := rocm_libraries(pids, self.procfs)):
+                    # an AMD card: the ROCm the backend LOADED, never dpkg's (ROCM_LIBRARIES)
+                    runtime = driver_lines(rocm, self.files)
                 elif device != CPU:
                     libraries = driver_libraries(self.backend.directory, pids, self.environ,
                                                  self.proc_root)

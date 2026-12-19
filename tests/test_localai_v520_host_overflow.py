@@ -20,10 +20,10 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 VAD62 = PATCHES / "staged" / "engine-520-speech-vad62.series"
 SERIES = PATCHES / "staged" / "engine-520-overflow.series"
 MAIL = "v520/engine/0056-fix-llama-cpp-SYCL-a-buffer-s-overflow-goes-in-host-.patch"
-INNER = "backend/cpp/llama-cpp/patches/1054-sycl-host-overflow.patch"
+INNER = "backend/cpp/llama-cpp/patches/1057-sycl-host-overflow.patch"
 STAGED = PATCHES / "staged" / "0054-llama-cpp-sycl-host-overflow.patch"
 STAGED_INNER = "backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch"
-NAME = "793262e06443"
+NAME = "4cdba79de9fe"  # 2026-12-19, the one series: its inner patch renumbered (1053-1057 to 1056-1060), code unchanged; built as 793262e06443
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
            "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
 
@@ -81,7 +81,7 @@ def test_its_description_is_0054_s_and_says_where_it_applies():
     assert new.startswith(old[:old.index("The inner patch applies with patch -p1 after 0040.")])
     assert "after 0040" not in new
     assert "Rebased 2026-12-13 onto llama.cpp master 7c02357" in new
-    assert "applies with patch -p1 after 1052, with or without 1053" in new
+    assert "applies with patch -p1 after 1052, with or without 1056" in new
 
 
 def test_the_mail_is_under_localai_s_policy_and_what_we_wrote_names_nothing_of_ours():

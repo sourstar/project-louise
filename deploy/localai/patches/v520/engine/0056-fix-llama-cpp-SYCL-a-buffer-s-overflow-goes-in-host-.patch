@@ -5,7 +5,7 @@ Subject: [PATCH] fix(llama-cpp): SYCL - a buffer's overflow goes in host
  memory, and back to the card when it has room
 
 Carried as a llama.cpp patch beside the others
-(patches/1054-sycl-host-overflow.patch), after 1052.
+(patches/1057-sycl-host-overflow.patch), after 1052.
 
 With paging on, a buffer the card cannot hold makes the xe driver move
 another process's memory to the host. When that process is computing,
@@ -31,20 +31,20 @@ Off by default.
 Checked: the rules' own test (31 cases, standard library only); builds
 (icpx 2025.3, test-backend-ops) with Level Zero 1.27's headers. The card
 runs the rest. The inner patch is the earlier one rebased onto llama.cpp
-7c02357: it applies with patch -p1 after 1052, with or without 1053, and
+7c02357: it applies with patch -p1 after 1052, with or without 1056, and
 adds the very lines it added before.
 
 Assisted-by: Claude Code
 ---
- .../patches/1054-sycl-host-overflow.patch     | 1384 +++++++++++++++++
+ .../patches/1057-sycl-host-overflow.patch     | 1384 +++++++++++++++++
  1 file changed, 1384 insertions(+)
- create mode 100644 backend/cpp/llama-cpp/patches/1054-sycl-host-overflow.patch
+ create mode 100644 backend/cpp/llama-cpp/patches/1057-sycl-host-overflow.patch
 
-diff --git a/backend/cpp/llama-cpp/patches/1054-sycl-host-overflow.patch b/backend/cpp/llama-cpp/patches/1054-sycl-host-overflow.patch
+diff --git a/backend/cpp/llama-cpp/patches/1057-sycl-host-overflow.patch b/backend/cpp/llama-cpp/patches/1057-sycl-host-overflow.patch
 new file mode 100644
 index 0000000..c4fb346
 --- /dev/null
-+++ b/backend/cpp/llama-cpp/patches/1054-sycl-host-overflow.patch
++++ b/backend/cpp/llama-cpp/patches/1057-sycl-host-overflow.patch
 @@ -0,0 +1,1384 @@
 +ggml-sycl: a buffer's overflow goes in host memory, and back to the card when it has room
 +
@@ -131,7 +131,7 @@ index 0000000..c4fb346
 +(icpx 2025.3, -fsyntax-only) with Level Zero 1.27's headers and without
 +Level Zero. The card runs the rest.
 +Rebased 2026-12-13 onto llama.cpp master 7c02357 with the patches
-+before it: it applies with patch -p1 after 1052, with or without 1053,
++before it: it applies with patch -p1 after 1052, with or without 1056,
 +at offsets and without fuzz, and adds the very lines it added before.
 +Builds (icpx 2025.3, test-backend-ops) with Level Zero 1.27's headers;
 +the rule test passes (31 cases).

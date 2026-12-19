@@ -1844,6 +1844,84 @@ MADLAD's test copy).
 **Card gates before it moves into the series** (staged/README.md; the brief
 §2 and §7).
 
+## The one engine series (operator, 2026-12-19)
+
+"The goal of the backend is to have one version that we carry on": `deploy/localai/patches/series` is the ONE engine
+series, for every card, on LocalAI v5.2.0 `238b1cbdb5d3c60cb33e62f3afef347c520a6921`. Every patch we carry is in it, in
+the order applied; a new one is appended there (a candidate is a copy of the file plus its patch). The
+staged `*.series` files are records of engines built before, and P1–P8 above are the v5.0.1 series'
+(`staged/engine-v501.series`). Each patch's mail is its description; v520/README.md holds the merges.
+
+| patch | inner llama.cpp patch | what it does |
+|---|---|---|
+| `0001` `0001-feat-system-list-the-options-each-loaded-model-was-g.patch` | — | feat(system): list the options each loaded model was given |
+| `0002` `0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch` | — | fix(llama-cpp): embed the token ids Embedding is given |
+| `0003` `0003-fix-llama-cpp-run-the-encoder-of-encoder-decoder-mod.patch` | 1003 | fix(llama-cpp): run the encoder of encoder-decoder models (T5, MADLAD) |
+| `0004` `0004-fix-llama-cpp-encode-encoder-decoder-slots-together-.patch` | 1004 | fix(llama-cpp): encode encoder-decoder slots together, in waves (T5, MADLAD) |
+| `0005` `0005-fix-llama-cpp-the-SYCL-batched-F16-matmul-reads-a-no.patch` | 1005 | fix(llama-cpp): the SYCL batched F16 matmul reads a non-contiguous src1 right without oneDNN |
+| `0006` `0006-fix-llama-cpp-parse-Command-R7B-Command-A-tool-calls.patch` | 1008 | fix(llama-cpp): parse Command R7B / Command A tool calls (Command 3 format) |
+| `0007` `0007-feat-llama-cpp-rank-with-nvidia-llama-nemotron-reran.patch` | 1010 | feat(llama-cpp): rank with nvidia/llama-nemotron-rerank-1b-v2 |
+| `0008` `0008-feat-llama-cpp-context-on-demand-a-model-keeps-its-w.patch` | 1011 | feat(llama-cpp): context on demand - a model keeps its weights, a request gives its context back |
+| `0009` `0009-feat-llama-cpp-speak-with-OmniVoice-on-llama.cpp-s-o.patch` | 1012 | feat(llama-cpp): speak with OmniVoice on llama.cpp's own audio generation |
+| `0010` `0010-feat-llama-cpp-TTS-takes-a-voice-profile-s-transcrip.patch` | — | feat(llama-cpp): TTS takes a voice profile's transcript, a described voice, or no voice at all |
+| `0011` `0011-feat-llama-cpp-GGML_SYCL_REORDER_EXPERTS-to-compare-.patch` | 1013 | feat(llama-cpp): GGML_SYCL_REORDER_EXPERTS, to compare a MoE model's expert layouts |
+| `0012` `0012-fix-llama-cpp-a-device-memory-refusal-during-a-reque.patch` | 1014 | fix(llama-cpp): a device-memory refusal during a request fails that request, not the backend |
+| `0013` `0013-fix-llama-cpp-a-second-termination-signal-leaves-at-.patch` | — | fix(llama-cpp): a second termination signal leaves at once instead of calling exit() in the handler |
+| `0014` `0014-feat-llama-cpp-a-prototype-a-model-s-weights-leave-t.patch` | 1015 | feat(llama-cpp): a prototype - a model's weights leave the device and come back (parking) |
+| `0015` `0015-test-llama-cpp-a-switch-that-refuses-a-SYCL-pool-com.patch` | 1016 | test(llama-cpp): a switch that refuses a SYCL pool commit, to test the refusal on a real device |
+| `0016` `0016-feat-llama-cpp-the-MoE-cache-starts-from-a-record-of.patch` | 1017 | feat(llama-cpp): the MoE cache starts from a record of the experts used |
+| `0017` `0017-fix-llama-cpp-the-SYCL-pool-s-refusal-reaches-the-gr.patch` | 1018 | fix(llama-cpp): the SYCL pool's refusal reaches the graph instead of ending the backend |
+| `0018` `0018-fix-llama-cpp-OmniVoice-keeps-nothing-of-a-saved-voi.patch` | 1019 | fix(llama-cpp): OmniVoice keeps nothing of a saved voice in memory between requests |
+| `0019` `0019-feat-llama-cpp-on-SYCL-a-model-pages-by-default-inst.patch` | 1020 | feat(llama-cpp): on SYCL, a model pages by default instead of being refused or unloaded for |
+| `0020` `0020-fix-llama-cpp-OmniVoice-reads-a-language-tag-it-IT-a.patch` | 1021 | fix(llama-cpp): OmniVoice reads a language tag ("it-IT") as its language |
+| `0021` `0021-fix-llama-cpp-a-stream-that-fails-after-its-first-ch.patch` | — | fix(llama-cpp): a stream that fails after its first chunk fails, instead of ending as a complete answer |
+| `0022` `0022-test-llama-cpp-a-switch-that-refuses-a-SYCL-graph-on.patch` | 1022 | test(llama-cpp): a switch that refuses a SYCL graph once a file exists, to test a failure in the middle of an answer |
+| `0023` `0023-feat-llama-cpp-Free-parks-a-model-that-can-park-and-.patch` | 1023 | feat(llama-cpp): Free parks a model that can park, and a full device answers RESOURCE_EXHAUSTED |
+| `0024` `0024-fix-llama-cpp-OmniVoice-keeps-a-clip-s-last-word-the.patch` | 1024 | fix(llama-cpp): OmniVoice keeps a clip's last word: the fade-out lasts as long as the silence it fades |
+| `0025` `0025-fix-llama-cpp-every-park-waits-for-the-host-s-reserv.patch` | 1025 | fix(llama-cpp): every park waits for the host's reserve before each piece it copies to host memory |
+| `0026` `0026-feat-llama-cpp-a-BERT-text-pair-for-embedding-and-re.patch` | 1026 | feat(llama-cpp): a BERT text pair for embedding and rerank (pairs:true), its declared GELU, and rerank_score:sigmoid |
+| `0027` `0027-fix-llama-cpp-a-refused-speech-input-says-why-not-sp.patch` | 1027 | fix(llama-cpp): a refused speech input says why, not "speed, loudness, cfg_scale or flow_steps" |
+| `0028` `0028-fix-llama-cpp-a-full-card-fails-the-request-inside-a.patch` | 1028 | fix(llama-cpp): a full card fails the request inside an op too, instead of ending the process |
+| `0029` `0029-fix-llama-cpp-paging-bounded-by-the-host-s-floor-and.patch` | 1029 | fix(llama-cpp): paging bounded by the host's floor, and a load refused for room answers no_room_on_device |
+| `0030` `0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch` | 1030 | fix(llama-cpp): a vision tower's attention on XMX - an encoder's flash attention takes the MKL pipeline |
+| `0031` `0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch` | 1031 | fix(llama-cpp): out of device memory is a refusal however SYCL wraps it - carried onto upstream 8e23278c |
+| `0032` `0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch` | 1033 | feat(llama-cpp): SYCL's fused top-k mask - Qwen4's sparse attention selection in one kernel |
+| `0033` `0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch` | 1034 | fix(llama-cpp): SYCL flash attention refuses MLA at a GQA ratio below 4 instead of aborting |
+| `0035` `0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch` | 1039 | fix(llama-cpp): SYCL binary ops offered only for the types they run |
+| `0034` `0034-chore-llama-cpp-build-llama.cpp-master-7c02357-patch.patch` | 1008 1012 1017 1028 1033 1035 | chore(llama-cpp): build llama.cpp master 7c02357 - patches carried onto it |
+| `0036` `0036-fix-llama-cpp-a-speech-step-the-device-has-no-room-f.patch` | 1040 | fix(llama-cpp): a speech step the device has no room for answers no_room_on_device |
+| `0037` `0037-perf-llama-cpp-SYCL-fuses-Qwen4-s-hyper-connection-s.patch` | 1041 | perf(llama-cpp): SYCL fuses Qwen4's hyper-connection small ops, four launches fewer per sublayer |
+| `0038` `0038-perf-llama-cpp-SYCL-a-hybrid-MoE-s-small-decode-laun.patch` | 1042 | perf(llama-cpp): SYCL - a hybrid MoE's small decode launches, fewer and shorter |
+| `0039` `0039-perf-llama-cpp-SYCL-graphs-one-executable-kept-per-l.patch` | 1043 | perf(llama-cpp): SYCL graphs - one executable kept per launch topology |
+| `0040` `0040-fix-llama-cpp-SYCL-q8_1-block-sum-of-the-rounded-val.patch` | 1044 | fix(llama-cpp): SYCL q8_1 block sum of the rounded values, as the CPU's |
+| `0041` `0041-fix-llama-cpp-SYCL-graphs-a-recording-s-copies-are-k.patch` | 1045 | fix(llama-cpp): SYCL graphs - a recording's copies are kernels, so update() takes it |
+| `0042` `0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch` | 1046 | feat(llama-cpp): Nemotron-3-Diarization as a llama.cpp model, read from parakeet.cpp's GGUF as shipped |
+| `0043` `0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch` | 1047 | fix(llama-cpp): test-llama-archs skips OmniVoice, whose encoder reads a sequence in one ubatch |
+| `0044` `0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch` | — | feat(llama-cpp): the Diarize RPC for a speaker diarization model (Nemotron-3-Diarization) |
+| `0045` `0045-feat-llama-cpp-WeSpeaker-s-ResNet34-speaker-encoder-.patch` | 1048 | feat(llama-cpp): WeSpeaker's ResNet34 speaker encoder as a llama.cpp model, read from voice-detect.cpp's GGUF |
+| `0046` `0046-feat-llama-cpp-a-diarizer-s-speaker_model-known-voic.patch` | — | feat(llama-cpp): a diarizer's speaker_model - known voices named, speaker profiles, VoiceEmbed and VoiceVerify |
+| `0047` `0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch` | 1049 | perf(llama-cpp): the WeSpeaker encoder's convolutions as im2col by default, 6.4 times faster on an Arc B70 |
+| `0048` `0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch` | — | fix(llama-cpp): VoiceEmbed reports its encoder's fingerprint; a failed diarization is UNKNOWN, as parakeet-cpp's |
+| `0049` `0049-feat-llama-cpp-Parakeet-TDT-speech-recognition-as-a-.patch` | 1050 | feat(llama-cpp): Parakeet TDT speech recognition as a llama.cpp model, parakeet.cpp's GGUF as shipped |
+| `0050` `0050-feat-llama-cpp-AudioTranscription-for-a-Parakeet-TDT.patch` | — | feat(llama-cpp): AudioTranscription for a Parakeet TDT model, with a diarizer and a speaker encoder beside it |
+| `0051` `0051-feat-llama-cpp-Silero-VAD-as-a-llama.cpp-component-t.patch` | 1051 | feat(llama-cpp): Silero VAD as a llama.cpp component, the weights silero-vad runs |
+| `0052` `0052-feat-llama-cpp-VAD-for-a-Silero-VAD-model-as-silero-.patch` | — | feat(llama-cpp): VAD for a Silero VAD model, as silero-vad answers it |
+| `0053` `0053-feat-llama-cpp-a-speech-model-s-vad_model-answers-VA.patch` | — | feat(llama-cpp): a speech model's vad_model answers VAD beside it |
+| `0054` `0054-feat-llama-cpp-VAD-answers-as-audio-cpp-s-bundled-si.patch` | 1052 | feat(llama-cpp): VAD answers as audio-cpp's bundled silero_vad |
+| `0060` `0060-feat-llama-cpp-Embedding-embeds-the-request-s-Images.patch` | — | feat(llama-cpp): Embedding embeds the request's Images |
+| `0061` `0061-fix-llama-cpp-an-image-in-a-chat-reaches-mtmd-under-.patch` | — | fix(llama-cpp): an image in a chat reaches mtmd under the request's own media marker |
+| `0062` `0062-fix-llama-cpp-the-CPU-variants-are-built-from-the-pa.patch` | — | fix(llama-cpp): the CPU variants are built from the patched tree |
+| `0063` `0063-fix-llama-cpp-an-image-s-grid-is-the-same-on-every-c.patch` | 1053 | fix(llama-cpp): an image's grid is the same on every compiler |
+| `0055` `0055-perf-llama-cpp-Q8_0-past-the-8-bit-kernels-through-o.patch` | 1056 | perf(llama-cpp): Q8_0 past the 8-bit kernels through oneDNN's s8 weights |
+| `0056` `0056-fix-llama-cpp-SYCL-a-buffer-s-overflow-goes-in-host-.patch` | 1057 | fix(llama-cpp): SYCL - a buffer's overflow goes in host memory, and back to the card when it has room |
+| `0057` `0057-perf-llama-cpp-F16-weights-as-s8-x-s8-through-oneDNN.patch` | 1058 | perf(llama-cpp): F16 weights as s8 x s8 through oneDNN |
+| `0058` `0058-perf-llama-cpp-oneDNN-attention-compiled-per-bucket.patch` | 1059 | perf(llama-cpp): oneDNN attention compiled per bucket of lengths |
+| `0059` `0059-feat-llama-cpp-rank-with-nvidia-Nemotron-3.5-Rerank.patch` | 1060 | feat(llama-cpp): rank with nvidia/Nemotron-3.5-Rerank-1B |
+| `0064` `0064-fix-llama-cpp-the-CUDA-HIP-unroll-helper-is-inlined-.patch` | 1054 | fix(llama-cpp): the CUDA/HIP unroll helper is inlined (llama.cpp 32178, gfx1200 flash attention) |
+| `0065` `0065-fix-llama-cpp-LOUISE_HIP_FATTN_TILE-1-keeps-an-AMD-c.patch` | 1055 | fix(llama-cpp): LOUISE_HIP_FATTN_TILE=1 keeps an AMD card's flash attention off WMMA |
+| `0066` `0066-fix-llama-cpp-an-empty-KV-cache-places-a-task-from-c.patch` | 1061 | fix(llama-cpp): an empty KV cache places a task from cell 0 (byte-exact embeddings) |
+| `0067` `0067-fix-llama-cpp-RDNA4-flash-attention-accumulates-V-softmax-in-float.patch` | 1062 | fix(llama-cpp): RDNA4 flash attention accumulates V*softmax in float |
+
 ## Patches retired into the base
 
 *A patch leaves the series when upstream merges it (above). Its entry stays

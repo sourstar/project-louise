@@ -129,14 +129,19 @@ def benchmarks(root: Path, collections, own_key: str | None) -> list[dict[str, A
             stated = runs.statements(root, c.name, codex, "document", signer=own_key)
         except Exception:   # noqa: BLE001 — a collection whose statements cannot be read lists none
             continue
-        for body in stated.values():
-            try:
-                entry = emb.benchmarks_entry(body)
-            except (KeyError, TypeError):
-                continue
-            prev = out.get(entry["space_id"])
-            if prev is None or str(body.get("time", "")) > str(prev.get("_time", "")):
-                out[entry["space_id"]] = {**entry, "_time": body.get("time", "")}
+        # the run this peer contributes with: the latest that PASSES, the same
+        # choice the job batch reads (`coverage.contributing`, 2026-12-19)
+        from app.share import coverage as cov
+        body = cov.contributing(stated, codex)
+        if body is None:
+            continue
+        try:
+            entry = emb.benchmarks_entry(body)
+        except (KeyError, TypeError):
+            continue
+        prev = out.get(entry["space_id"])
+        if prev is None or str(body.get("time", "")) > str(prev.get("_time", "")):
+            out[entry["space_id"]] = {**entry, "_time": body.get("time", "")}
     return [{k: v for k, v in e.items() if k != "_time"} for e in sorted(out.values(),
                                                                           key=lambda e: e["space_id"])]
 

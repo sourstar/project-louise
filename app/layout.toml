@@ -132,7 +132,7 @@ members = [
     "engines.gate_twin", "verify.backend_gate",
     # the card, and what is loaded on it
     "engines.gpu", "engines.gpu_busy", "engines.gpu_clock", "engines.gpu_governor", "engines.gpu_level",
-    "engines.gpu_memory", "engines.gpu_models", "engines.gpu_pmu", "engines.gpu_probe", "engines.model_evict",
+    "engines.gpu_amdsmi", "engines.gpu_memory", "engines.gpu_models", "engines.gpu_pmu", "engines.gpu_probe", "engines.model_evict",
     "engines.model_load", "engines.model_pins", "engines.model_use", "engines.own_unloads",
     "engines.localai_reclaimer", "engines.resident", "engines.chat_group",
     # a process's memory

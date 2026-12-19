@@ -294,6 +294,11 @@ class Run:
     cpu_line: float | None = CPU_REVIEW_LINE
     #: its level, for the reason given (`quant_level`)
     quant: str | None = None
+    #: WHICH ANSWER MISSED FIRST (operator, 2026-12-19), in words: the pass,
+    #: the item (its index in the calibration set, or a sweep prefix's
+    #: words) and the load. Named in the reason, never in the statement (09
+    #: §9.12 has no field for it). None: nothing missed, or not measured
+    first_miss: str | None = None
 
     @property
     def cpu_worst(self) -> float | None:
@@ -354,7 +359,7 @@ class Run:
         if self.exactness == NEAR:
             if self.loads < NEAR_LOADS or self.load_variation < NEAR_VARIATION:
                 parts.append(f"near-exact: over {self.loads} fresh load(s) its answers to one "
-                             f"text came within {self.load_variation:.7f}, and a near-exact run "
+                             f"text came within {self.load_variation:.9f}, and a near-exact run "
                              f"needs {NEAR_LOADS} loads within {NEAR_VARIATION}")
             if self.cpu_worst is None or self.cpu_worst < CPU_NEAR_LINE:
                 parts.append(f"near-exact: needs a stored CPU reference reached at "
@@ -365,12 +370,12 @@ class Run:
                 parts.append(f"the run did not give back its own bytes on a context created "
                              f"for the request: over {self.contexts} fresh contexts the closest "
                              f"an answer came to the same text's first is "
-                             f"{self.context_variation:.7f} (the model is loaded with "
+                             f"{self.context_variation:.9f} (the model is loaded with "
                              f"`context_on_demand`, docs/notes/idle-context-brief.md §1.4), and "
                              f"its collection asks `exactness = \"exact\"`: bytes or nothing")
             else:
                 parts.append(f"the run did not give back its own bytes across {self.loads} fresh "
-                             f"loads (closest {self.load_variation:.7f}), and its collection asks "
+                             f"loads (closest {self.load_variation:.9f}), and its collection asks "
                              f"`exactness = \"exact\"`: bytes or nothing. Without that key a run "
                              f"is held to the near-exact bound (CLAUDE.md invariant 12, operator "
                              f"2026-11-01; docs/notes/near-exact-runs.md)")
@@ -392,6 +397,8 @@ class Run:
                          f"({'full precision: 0.995, the operator (2026-10-18)' if self.quant is None else (f'{self.quant}: its cross-vendor measurement, never looser than 0.995 (operator 2026-11-02)' if self.quant in FULL_PRECISION else (f'{self.quant}: 4-bit, the operator (2026-11-08)' if is_four_bit(self.quant) else f'{self.quant}, computed from its measurement'))}): "
                          f"nothing is written from this run until a person has reviewed "
                          f"it (docs/notes/near-exact-runs.md)")
+        if self.first_miss:
+            parts.append(f"the first answer that missed: {self.first_miss}")
         return "; ".join(parts)
 
 
@@ -468,39 +475,54 @@ def sweep(texts: Sequence, count: int, window: int | None) -> list:
 
 
 def fresh_loads(texts: Sequence, embed_one, reload: Callable[[], None],
-                seed: bytes, loads: int = NEAR_LOADS) -> tuple[int, float]:
+                seed: bytes, loads: int = NEAR_LOADS, *,
+                stop_below: float | None = None,
+                missed: list | None = None) -> tuple[int, float]:
     """(loads, the closest two answers of any one text — 1.0 when every text
     came back as one byte string). Each load is fresh (`reload`) and asks the
-    texts one at a time in its own order."""
+    texts one at a time in its own order.
+
+    STOPS AT THE FIRST MISSED REPRODUCTION (operator, 2026-12-19: "It shall
+    stop at the first missed reproduction"): with `stop_below`, the pass
+    ends at the first answer that comes back further than that from one the
+    same text gave before — any other bytes for 1.0 (an exact collection),
+    below NEAR_VARIATION for a near one — since no later answer can admit
+    the run; the loads it made so far are what it reports. `missed`, given,
+    gets (the text's index in `texts`, the load) of the first answer that was
+    not one byte string with an earlier one."""
     import random
     import numpy as np
     answers: list[dict[bytes, list[float]]] = [{} for _ in texts]
     rng = random.Random(seed)
-    for _ in range(loads):
+    closest = 1.0
+    for load in range(1, loads + 1):
         reload()
         order = list(range(len(texts)))
         rng.shuffle(order)
-        got = embed_one([texts[k] for k in order])
-        for k, v in zip(order, got):
+        for k in order:
+            v = embed_one([texts[k]])[0]
             arr = np.asarray(v, dtype="<f4")
             if not np.all(np.isfinite(arr)):
                 # A NaN is a wrong answer, not a variation: the run cannot be
                 # exact or near, however often it comes back the same (P5 with
                 # FA on gave one, 2026-10-31)
-                return loads, 0.0
-            answers[k].setdefault(arr.tobytes(), list(v))
-    closest = 1.0
-    for seen in answers:
-        vs = list(seen.values())
-        for i in range(len(vs)):
-            for j in range(i + 1, len(vs)):
-                closest = min(closest, min(cosine(vs[i], vs[j]), 1.0 - 1e-12))
+                return load, 0.0
+            raw = arr.tobytes()
+            if raw not in answers[k]:
+                if answers[k] and missed is not None and not missed:
+                    missed.append((k, load))
+                for seen in answers[k].values():
+                    closest = min(closest, min(cosine(seen, v), 1.0 - 1e-12))
+                answers[k][raw] = list(v)
+            if stop_below is not None and closest < stop_below:
+                return load, closest
     return loads, closest
 
 
 def fresh_contexts(texts: Sequence, embed_fresh, first: Sequence[Sequence[float]],
                    seed: bytes, creations: int = FRESH_CONTEXTS, *,
-                   counted=None, retry=None) -> tuple[int, float]:
+                   counted=None, retry=None, stop_below: float | None = None,
+                   missed: list | None = None) -> tuple[int, float]:
     """(contexts, the closest an answer on a context of its own came to the
     same text's `first` answer — 1.0 when every one is the same byte string).
     `embed_fresh` embeds each text alone, its keep fixed at 0 (app/rage/keep.py
@@ -527,6 +549,12 @@ def fresh_contexts(texts: Sequence, embed_fresh, first: Sequence[Sequence[float]
     the round while one of the pass's own rides a kept one — the same number
     made, and one answer not from a context of its own. With the calls, any
     other request the run answered meanwhile defers the pass.
+
+    With `stop_below` the pass ends after the first round whose answers came
+    further than that from the texts' first ones (`fresh_loads`: the first
+    missed reproduction ends the pass), reporting the contexts made so far;
+    `missed`, given, gets (the text's index in `texts`, the context's number)
+    of the first answer that was not its first's bytes.
 
     A ROUND THAT SOMETHING ELSE TOUCHED IS ASKED AGAIN, NOT COUNTED, where
     the caller says so: `retry(tries)` is called after the `tries`-th such
@@ -581,8 +609,12 @@ def fresh_contexts(texts: Sequence, embed_fresh, first: Sequence[Sequence[float]
             if not np.all(np.isfinite(arr)):
                 return made + len(order), 0.0
             if arr.tobytes() != want[k]:
+                if missed is not None and not missed:
+                    missed.append((k, made + order.index(k) + 1))
                 closest = min(closest, min(cosine(v, first[k]), 1.0 - 1e-12))
         made += len(order)
+        if stop_below is not None and closest < stop_below:
+            break
     return made, closest
 
 
@@ -975,31 +1007,6 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
         raise GateError(f"the calibration member carries {len(reference)} "
                         f"reference vectors, the set has {size}")
 
-    started = time.monotonic()
-    got = embed(texts)
-    elapsed = max(time.monotonic() - started, 1e-9)
-
-    if len(got) != size:
-        raise GateError(f"the encoder returned {len(got)} vectors for "
-                        f"{size} items")
-    for i, v in enumerate(got):
-        if len(v) != codex.space.dim:
-            raise GateError(f"item {i}: the encoder returned {len(v)} "
-                            f"dimensions, the space is {codex.space.dim}")
-    if cal.ignored_inputs(texts, got):
-        raise GateError(f"the run answered the {size} {role} items with one vector: it "
-                        f"did not read them (for figures, an engine without the image "
-                        f"path, v520/engine/0060)")
-
-    all_cos = tuple(cosine(got[i], reference[i]) for i in range(size))
-    cpu_run = cpu_cos = None
-    if cpu_reference is not None:
-        cpu_run, cpu_vectors = cpu_reference
-        if len(cpu_vectors) != size:
-            raise GateError(f"the stored CPU reference holds {len(cpu_vectors)} vectors, "
-                            f"the set has {size}")
-        cpu_cos = tuple(cosine(got[i], cpu_vectors[i]) for i in range(size))
-
     seed = seed if seed is not None else os.urandom(32)
     universe = [str(i) for i in range(size)]
     drawn = sample(seed, codex.space.calibration.n, universe)
@@ -1012,6 +1019,7 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
     tokens = sum(max(1, cal.item_chars(t) // 4) for t in texts)
 
     taken = invariant = reproducible = None
+    first_miss: str | None = None
     variation = 1.0
     loads = 1
     contexts, across_contexts = 0, 1.0
@@ -1037,6 +1045,38 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
                 sixteen, getattr(park, "ask", None) or (lambda t: embed_one([t])[0]),
                 list(single), seed or b"", park, exactness=exactness)
             variation = min(variation, across_parks)
+        # THE FIRST MISSED REPRODUCTION ENDS THE MEASURING (operator,
+        # 2026-12-19): past the bound its collection holds it to, no later
+        # pass can admit the run — the 300 contexts and the fresh loads are
+        # skipped, or stop at their own first miss
+        bound = 1.0 if exactness == EXACT else NEAR_VARIATION
+
+        def item(t) -> str:
+            """An item in words: its index in the calibration set, or the
+            sweep prefix's length."""
+            if t in texts:
+                return f"item {texts.index(t)} of the set"
+            body = t[1] if isinstance(t, tuple) else t
+            return f"a prefix of the longest item, {len(str(body).split())} words"
+        # WHAT FAILED BEFORE IS ASKED FIRST (operator, 2026-12-19): the fresh
+        # contexts, then the batches, then the fresh loads; the whole set last
+        if fresh is not None and variation >= bound and reproducible is not False:
+            # short and long, each on a context of its own, held to what the
+            # same text answered at the head of this pass
+            long = longest(texts, LONG_PROBE)
+            probes = sixteen + long
+            first = single if len(single) == len(probes) else \
+                list(single[:len(sixteen)]) + (embed_one(long) if long else [])
+            missed: list = []
+            contexts, across_contexts = fresh_contexts(probes, fresh, first, seed or b"",
+                                                       counted=getattr(fresh, "creations", None),
+                                                       retry=getattr(fresh, "retry", None),
+                                                       stop_below=bound, missed=missed)
+            variation = min(variation, across_contexts)
+            if missed and first_miss is None:
+                k, n = missed[0]
+                first_miss = f"the fresh contexts: {item(probes[k])}, on context {n}"
+
         if contribute is not None:
             # THE LONG TEXTS TOO (2026-11-02, München's gut-diag): gutenberg's
             # batch 16 answered the five longest texts of the set wrong (cosine
@@ -1063,23 +1103,45 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
                 invariant = apart >= NEAR_VARIATION
                 if invariant:
                     variation = min(variation, apart)
-        if reload is not None:
+        if reload is not None and variation >= bound and reproducible is not False:
             # the sweep cuts the longest TEXT into prefixes; a figure has no
             # prefix, and the figure set already spans its sizes
             swept = [] if role == FIGURES else sweep(texts, SWEEP, codex.space.ctx)
-            loads, across = fresh_loads(sixteen + swept, embed_one, reload, seed or b"")
+            missed = []
+            asked = sixteen + swept
+            loads, across = fresh_loads(asked, embed_one, reload, seed or b"",
+                                        stop_below=bound, missed=missed)
             variation = min(variation, across)
-        if fresh is not None:
-            # short and long, each on a context of its own, held to what the
-            # same text answered at the head of this pass
-            long = longest(texts, LONG_PROBE)
-            probes = sixteen + long
-            first = single if len(single) == len(probes) else \
-                list(single[:len(sixteen)]) + (embed_one(long) if long else [])
-            contexts, across_contexts = fresh_contexts(probes, fresh, first, seed or b"",
-                                                       counted=getattr(fresh, "creations", None),
-                                                       retry=getattr(fresh, "retry", None))
-            variation = min(variation, across_contexts)
+            if missed and first_miss is None:
+                k, n = missed[0]
+                first_miss = f"the fresh loads: {item(asked[k])}, on load {n}"
+
+    # THE WHOLE SET LAST (operator, 2026-12-19: what failed first, what passed
+    # last): tolerance, the CPU reference and the benchmark
+    started = time.monotonic()
+    got = embed(texts)
+    elapsed = max(time.monotonic() - started, 1e-9)
+
+    if len(got) != size:
+        raise GateError(f"the encoder returned {len(got)} vectors for "
+                        f"{size} items")
+    for i, v in enumerate(got):
+        if len(v) != codex.space.dim:
+            raise GateError(f"item {i}: the encoder returned {len(v)} "
+                            f"dimensions, the space is {codex.space.dim}")
+    if cal.ignored_inputs(texts, got):
+        raise GateError(f"the run answered the {size} {role} items with one vector: it "
+                        f"did not read them (for figures, an engine without the image "
+                        f"path, v520/engine/0060)")
+
+    all_cos = tuple(cosine(got[i], reference[i]) for i in range(size))
+    cpu_run = cpu_cos = None
+    if cpu_reference is not None:
+        cpu_run, cpu_vectors = cpu_reference
+        if len(cpu_vectors) != size:
+            raise GateError(f"the stored CPU reference holds {len(cpu_vectors)} vectors, "
+                            f"the set has {size}")
+        cpu_cos = tuple(cosine(got[i], cpu_vectors[i]) for i in range(size))
 
     return Run(
         space_id=codex.space_id,
@@ -1101,6 +1163,7 @@ def run_gate(codex: Codex, *, reference: Sequence[Sequence[float]],
         exactness=NEAR if (exactness == NEAR and variation < 1.0) else EXACT,
         cpu_line=cpu_review_line(stated.engine if stated is not None else None),
         quant=quant_level(stated.engine if stated is not None else None),
+        first_miss=first_miss,
     )
 
 
