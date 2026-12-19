@@ -19,8 +19,8 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 Q8DNN = PATCHES / "staged" / "engine-520-q8-dnn.series"
 W8A8 = PATCHES / "staged" / "engine-520-w8a8.series"
 MAIL = "v520/engine/0057-perf-llama-cpp-F16-weights-as-s8-x-s8-through-oneDNN.patch"
-INNER = "backend/cpp/llama-cpp/patches/1055-sycl-w8a8-onednn.patch"
-NAME = "17443616ab5e"
+INNER = "backend/cpp/llama-cpp/patches/1058-sycl-w8a8-onednn.patch"
+NAME = "7c0cf18bfc22"  # 2026-12-19, the one series: its inner patch renumbered (1053-1057 to 1056-1060), code unchanged; built as 17443616ab5e
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
            "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
 
@@ -170,5 +170,5 @@ def test_test_backend_ops_gains_the_shapes_and_nothing_else_is_touched():
     assert "test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 256, 76, 8192, {1, 1}, {1, 1})" in tests
     flat = " ".join(inner.split())
     for said in ("GGML_SYCL_W8A8=1", "GGML_SYCL_W8A8=2", "Off by default", "set_deterministic",
-                 "The inner patch applies with patch -p1 after 1053."):
+                 "The inner patch applies with patch -p1 after 1056."):
         assert said in flat, said

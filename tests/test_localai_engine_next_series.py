@@ -46,7 +46,7 @@ def test_the_file_and_its_patches_still_name_the_engine_that_runs():
 
 
 def test_it_is_the_live_series_and_these_eight_patches_after_it():
-    assert _lines(SERIES) == _lines(PATCHES / "series") + AFTER_THE_SERIES
+    assert _lines(SERIES) == _lines(PATCHES / "staged" / "engine-v501.series") + AFTER_THE_SERIES
     for patch in AFTER_THE_SERIES:
         assert (PATCHES / patch).is_file(), patch
 

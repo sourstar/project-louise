@@ -97,7 +97,7 @@ def test_its_engine_is_the_next_live_candidate_where_it_is_off():
     """One build for everything due (2026-11-24, agreed with the architecture session): a build costs every run
     its gate, so parking and its test switch ride in the next live engine, OFF, and are measured on copies."""
     lines = _lines(SERIES)
-    assert lines[:len(_lines(PATCHES / "series"))] == _lines(PATCHES / "series"), "the live series first, unchanged"
+    assert lines[:len(_lines(PATCHES / "staged" / "engine-v501.series"))] == _lines(PATCHES / "staged" / "engine-v501.series"), "the live series first, unchanged"
     staged = [line for line in lines if line.startswith("staged/")]
     assert staged == sorted(staged) and "staged/" + PATCH.name in staged and "staged/" + REFUSE.name in staged
     for line in staged:
@@ -105,9 +105,9 @@ def test_its_engine_is_the_next_live_candidate_where_it_is_off():
     build = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
     names = [subprocess.run(["sh", str(build), "sycl_f16", "/nonexistent"], capture_output=True, text=True, cwd=ROOT,
                             env=dict(os.environ, SERIES_FILE=str(s), NAME_ONLY="1")).stdout.strip()
-             for s in (SERIES, STAGED / "engine-fixes.series", PATCHES / "series")]
+             for s in (SERIES, STAGED / "engine-fixes.series", PATCHES / "staged" / "engine-v501.series")]
     assert len(set(names)) == 3 and all(len(n) == 12 for n in names), names
-    live = (PATCHES / "series").read_text(encoding="utf-8")
+    live = (PATCHES / "staged" / "engine-v501.series").read_text(encoding="utf-8")
     assert PATCH.name not in live and REFUSE.name not in live
     head = SERIES.read_text(encoding="utf-8")
     assert "With every switch off it must gate as 9ea95e93a83c does" in head

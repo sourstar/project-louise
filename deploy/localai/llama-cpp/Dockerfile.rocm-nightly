@@ -1,0 +1,26 @@
+# A ROCm NIGHTLY as a build base, where AMD publishes no image for it (Perugia,
+# 2026-12-17: ROCm 10.2.0 under WSL2 faults on an RX 9060 XT beside a Ryzen iGPU,
+# rocm-systems issue 17652; AMD's fixes are in the nightlies only, "a new release
+# with both these changes in the coming weeks"). FOR MEASURING, NOT FOR A LIVE
+# ENGINE: nightlies are unsigned and replaced daily.
+#
+#   docker build -f deploy/localai/llama-cpp/Dockerfile.rocm-nightly \
+#     --build-arg RELEASE_ID=20261217-49937126204 --build-arg ROCM=10.4 --build-arg GFX=gfx1200 \
+#     -t louise-rocm-nightly:10.4-20261217-49937126204 deploy/localai/llama-cpp
+#   ROCM_STACK=10.4-nightly ROCM_BASE=louise-rocm-nightly:10.4-20261217-49937126204 \
+#     sh deploy/localai/llama-cpp/build.sh hipblas <out>
+#
+# The repository and its layout: ROCm/TheRock RELEASES.md ("Installing on
+# Debian-based systems"), https://nightly.repo.amd.com/rocm/core/packages/deb/.
+FROM ubuntu:24.04
+ARG RELEASE_ID
+ARG ROCM
+ARG GFX
+RUN test -n "$RELEASE_ID" && test -n "$ROCM" && test -n "$GFX" \
+ && apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && echo "deb [trusted=yes] https://nightly.repo.amd.com/rocm/core/packages/deb/${RELEASE_ID} stable main" \
+      > /etc/apt/sources.list.d/rocm-nightly.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends amdrocm-core-sdk${ROCM}-${GFX} \
+ && rm -rf /var/lib/apt/lists/* \
+ && echo "${RELEASE_ID}" > /rocm-nightly.release

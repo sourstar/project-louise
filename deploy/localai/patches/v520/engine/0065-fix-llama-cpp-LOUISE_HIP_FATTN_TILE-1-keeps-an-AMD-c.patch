@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 18:02:39 +0100
+Subject: [PATCH] fix(llama-cpp): LOUISE_HIP_FATTN_TILE=1 keeps an AMD card's
+ flash attention off WMMA
+
+Carried as llama.cpp patch 1055 (patches/1055-hip-fattn-tile-switch.patch). LOUISE_HIP_FATTN_TILE=1
+in a model's env keeps an AMD card's flash attention on the tile kernel instead of WMMA; unset,
+nothing changes. On the RX 9060 XT (gfx1200) WMMA put 162 of 512 Nemotron texts below the space's
+0.999995; the tile kernel measured 199 of 512 (2026-12-18), so the switch stays off.
+
+Assisted-by: Claude Code
+---
+ .../patches/1055-hip-fattn-tile-switch.patch  | 25 +++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1055-hip-fattn-tile-switch.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1055-hip-fattn-tile-switch.patch b/backend/cpp/llama-cpp/patches/1055-hip-fattn-tile-switch.patch
+new file mode 100644
+index 0000000..d4b492b
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1055-hip-fattn-tile-switch.patch
+@@ -0,0 +1,25 @@
++--- a/ggml/src/ggml-cuda/fattn.cu
+++++ b/ggml/src/ggml-cuda/fattn.cu
++@@ -879,15 +879,20 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
++         return BEST_FATTN_KERNEL_MMA_F16; // LocalAI: patch 0041
++     }
++ 
+++    // Louise 1055: LOUISE_HIP_FATTN_TILE=1 keeps an AMD card off the WMMA kernel (the tile kernel instead):
+++    // on the RX 9060 XT (gfx1200) WMMA put 162 of 512 Nemotron texts off the space's 0.999995 against the
+++    // Intel card and the CPU, a stable offset; the model YAML's env chooses, so it is part of the engine.
+++    static const bool louise_tile = getenv("LOUISE_HIP_FATTN_TILE") != nullptr && getenv("LOUISE_HIP_FATTN_TILE")[0] == '1';
+++
++     // AMD WMMA is faster than the tile kernel if the wide tiles with high arithmetic intensity can be utilized.
++-    if ((amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] <= 256) && Q->ne[0] != 40 && Q->ne[0] != 72 &&
+++    if ((!louise_tile && amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] <= 256) && Q->ne[0] != 40 && Q->ne[0] != 72 &&
++             Q->ne[1] * ncols2 > (Q->ne[0] <= 128 ? 8 : 16)) {
++         return BEST_FATTN_KERNEL_MMA_F16;
++     }
++ 
++     // Mask-less attention with many queries (e.g. vision encoders) cannot use the GQA tiles above.
++     // The WMMA kernel is still much faster than the tile kernel for this case:
++-    if (amd_wmma_available(cc) && !mask && Q->ne[0] <= 256 && Q->ne[1] >= 128) {
+++    if (!louise_tile && amd_wmma_available(cc) && !mask && Q->ne[0] <= 256 && Q->ne[1] >= 128) {
++         return BEST_FATTN_KERNEL_MMA_F16;
++     }
++ 
+-- 
+2.55.0.windows.5
+

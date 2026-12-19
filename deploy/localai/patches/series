@@ -1,20 +1,88 @@
-# LocalAI patches, applied in this order with `git am` onto the base: the
-# source our llama.cpp backend images are built from. Each is described, with
-# its upstream status, in docs/notes/localai-bugs.md. The base is LocalAI
-# v5.0.1 (2026-11-20; LLAMA_VERSION 78e0529 of 2026-11-18; the operator's A,
-# 2026-11-21: the series moves to the latest backend). 0003-0006 rebased onto
-# it, their llama.cpp patches' context refreshed, their code unchanged; the
-# former 0007 (upstream's dmmv cleanup, #31325) is in the base and dropped.
-# 0007 (nemotron rerank, was staged P10, live on its own backend since
-# 2026-11-11) and 0008 (context on demand, was staged P11, live on the node's
-# engine since the 2026-11-12 trial) enter the series 2026-11-22: the
-# qualification's finding F4 — the file had not recorded what was live.
-base dd5780aa904d132c784867d37fc713df8d984c8a
-0001-system-list-load-options.patch
-0002-llama-cpp-embed-token-ids.patch
-0003-llama-cpp-encoder-decoder.patch
-0004-llama-cpp-encoder-decoder-waves.patch
-0005-llama-cpp-sycl-batched-mul-mat-src1.patch
-0006-llama-cpp-chat-cohere-command3.patch
-0007-llama-cpp-nemotron-rerank.patch
-0008-llama-cpp-context-on-demand.patch
+# THE ENGINE: the one series of LocalAI patches we carry, for every card (operator, 2026-12-19: "The goal of
+# the backend is to have one version that we carry on ... integrate everything so that we keep maintaining one
+# version only"). Applied in this order with `git am` onto the base; build.sh builds it when SERIES_FILE is unset,
+# for every variant (sycl_f16, hipblas with ROCM_STACK, cpu). Each patch is described in v520/README.md.
+#
+# Base: LocalAI v5.2.0 238b1cbd (llama.cpp 7c02357 after 0034). 0001-0063 are the node's engine (3f11fb921e1b,
+# staged/engine-520-figures-grid.series); 0055-0059 and 0064-0065 were candidates on their own branches and join it
+# here. Everything they add that changes a default stays behind its switch, off unless a model's env sets it:
+#   0055 GGML_SYCL_Q8_0_DNN=1, 0056 GGML_SYCL_HOST_OVERFLOW=1, 0057 GGML_SYCL_W8A8=1,
+#   0058 GGML_SYCL_FA_ONEDNN_BUCKET=N, 0065 LOUISE_HIP_FATTN_TILE=1;
+# 0059 adds a model (Nemotron 3.5 Rerank) and changes no other; 0064 (llama.cpp 32178) inlines the CUDA/HIP unroll
+# helper, a HIP/CUDA build of flash attention only.
+# Inner llama.cpp patches are numbered 1003-1060, one number each. 0063-0065 keep 1053-1055 (0063 is in the
+# deployed engines, whose names this repo must still rebuild); the candidates 0055-0059, first written as
+# 1053-1057 on their own branches, are 1056-1060 here, in their order, and 0058's inner patch is refreshed
+# to apply after them with no fuzz. Their code is unchanged.
+#
+# A new patch is appended HERE, never kept in a series of its own: a candidate is this file plus its patch, built
+# with SERIES_FILE pointing at a copy, and joins this file when it passes. staged/*.series are the records of
+# engines built before 2026-12-19 and are not extended.
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/engine/0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch
+v520/engine/0003-fix-llama-cpp-run-the-encoder-of-encoder-decoder-mod.patch
+v520/engine/0004-fix-llama-cpp-encode-encoder-decoder-slots-together-.patch
+v520/engine/0005-fix-llama-cpp-the-SYCL-batched-F16-matmul-reads-a-no.patch
+v520/engine/0006-fix-llama-cpp-parse-Command-R7B-Command-A-tool-calls.patch
+v520/engine/0007-feat-llama-cpp-rank-with-nvidia-llama-nemotron-reran.patch
+v520/engine/0008-feat-llama-cpp-context-on-demand-a-model-keeps-its-w.patch
+v520/engine/0009-feat-llama-cpp-speak-with-OmniVoice-on-llama.cpp-s-o.patch
+v520/engine/0010-feat-llama-cpp-TTS-takes-a-voice-profile-s-transcrip.patch
+v520/engine/0011-feat-llama-cpp-GGML_SYCL_REORDER_EXPERTS-to-compare-.patch
+v520/engine/0012-fix-llama-cpp-a-device-memory-refusal-during-a-reque.patch
+v520/engine/0013-fix-llama-cpp-a-second-termination-signal-leaves-at-.patch
+v520/engine/0014-feat-llama-cpp-a-prototype-a-model-s-weights-leave-t.patch
+v520/engine/0015-test-llama-cpp-a-switch-that-refuses-a-SYCL-pool-com.patch
+v520/engine/0016-feat-llama-cpp-the-MoE-cache-starts-from-a-record-of.patch
+v520/engine/0017-fix-llama-cpp-the-SYCL-pool-s-refusal-reaches-the-gr.patch
+v520/engine/0018-fix-llama-cpp-OmniVoice-keeps-nothing-of-a-saved-voi.patch
+v520/engine/0019-feat-llama-cpp-on-SYCL-a-model-pages-by-default-inst.patch
+v520/engine/0020-fix-llama-cpp-OmniVoice-reads-a-language-tag-it-IT-a.patch
+v520/engine/0021-fix-llama-cpp-a-stream-that-fails-after-its-first-ch.patch
+v520/engine/0022-test-llama-cpp-a-switch-that-refuses-a-SYCL-graph-on.patch
+v520/engine/0023-feat-llama-cpp-Free-parks-a-model-that-can-park-and-.patch
+v520/engine/0024-fix-llama-cpp-OmniVoice-keeps-a-clip-s-last-word-the.patch
+v520/engine/0025-fix-llama-cpp-every-park-waits-for-the-host-s-reserv.patch
+v520/engine/0026-feat-llama-cpp-a-BERT-text-pair-for-embedding-and-re.patch
+v520/engine/0027-fix-llama-cpp-a-refused-speech-input-says-why-not-sp.patch
+v520/engine/0028-fix-llama-cpp-a-full-card-fails-the-request-inside-a.patch
+v520/engine/0029-fix-llama-cpp-paging-bounded-by-the-host-s-floor-and.patch
+v520/engine/0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch
+v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
+v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
+v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
+v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch
+v520/engine/0034-chore-llama-cpp-build-llama.cpp-master-7c02357-patch.patch
+v520/engine/0036-fix-llama-cpp-a-speech-step-the-device-has-no-room-f.patch
+v520/engine/0037-perf-llama-cpp-SYCL-fuses-Qwen4-s-hyper-connection-s.patch
+v520/engine/0038-perf-llama-cpp-SYCL-a-hybrid-MoE-s-small-decode-laun.patch
+v520/engine/0039-perf-llama-cpp-SYCL-graphs-one-executable-kept-per-l.patch
+v520/engine/0040-fix-llama-cpp-SYCL-q8_1-block-sum-of-the-rounded-val.patch
+v520/engine/0041-fix-llama-cpp-SYCL-graphs-a-recording-s-copies-are-k.patch
+v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch
+v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch
+v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch
+v520/engine/0045-feat-llama-cpp-WeSpeaker-s-ResNet34-speaker-encoder-.patch
+v520/engine/0046-feat-llama-cpp-a-diarizer-s-speaker_model-known-voic.patch
+v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch
+v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch
+v520/engine/0049-feat-llama-cpp-Parakeet-TDT-speech-recognition-as-a-.patch
+v520/engine/0050-feat-llama-cpp-AudioTranscription-for-a-Parakeet-TDT.patch
+v520/engine/0051-feat-llama-cpp-Silero-VAD-as-a-llama.cpp-component-t.patch
+v520/engine/0052-feat-llama-cpp-VAD-for-a-Silero-VAD-model-as-silero-.patch
+v520/engine/0053-feat-llama-cpp-a-speech-model-s-vad_model-answers-VA.patch
+v520/engine/0054-feat-llama-cpp-VAD-answers-as-audio-cpp-s-bundled-si.patch
+v520/engine/0060-feat-llama-cpp-Embedding-embeds-the-request-s-Images.patch
+v520/engine/0061-fix-llama-cpp-an-image-in-a-chat-reaches-mtmd-under-.patch
+v520/engine/0062-fix-llama-cpp-the-CPU-variants-are-built-from-the-pa.patch
+v520/engine/0063-fix-llama-cpp-an-image-s-grid-is-the-same-on-every-c.patch
+v520/engine/0055-perf-llama-cpp-Q8_0-past-the-8-bit-kernels-through-o.patch
+v520/engine/0056-fix-llama-cpp-SYCL-a-buffer-s-overflow-goes-in-host-.patch
+v520/engine/0057-perf-llama-cpp-F16-weights-as-s8-x-s8-through-oneDNN.patch
+v520/engine/0058-perf-llama-cpp-oneDNN-attention-compiled-per-bucket.patch
+v520/engine/0059-feat-llama-cpp-rank-with-nvidia-Nemotron-3.5-Rerank.patch
+v520/engine/0064-fix-llama-cpp-the-CUDA-HIP-unroll-helper-is-inlined-.patch
+v520/engine/0065-fix-llama-cpp-LOUISE_HIP_FATTN_TILE-1-keeps-an-AMD-c.patch
+v520/engine/0066-fix-llama-cpp-an-empty-KV-cache-places-a-task-from-c.patch
+v520/engine/0067-fix-llama-cpp-RDNA4-flash-attention-accumulates-V-softmax-in-float.patch

@@ -32,13 +32,13 @@ def _name(series: Path) -> subprocess.CompletedProcess:
 
 
 def test_it_is_the_live_series_and_the_three_fixes_after_it():
-    assert _lines(CANDIDATE) == _lines(PATCHES / "series") + FIXES
+    assert _lines(CANDIDATE) == _lines(PATCHES / "staged" / "engine-v501.series") + FIXES
     for patch in FIXES:
         assert (PATCHES / patch).is_file(), patch
 
 
 def test_build_sh_reads_it_and_names_another_engine_than_the_live_one():
-    candidate, live = _name(CANDIDATE), _name(PATCHES / "series")
+    candidate, live = _name(CANDIDATE), _name(PATCHES / "staged" / "engine-v501.series")
     assert candidate.returncode == 0 and live.returncode == 0, candidate.stderr + live.stderr
     assert len(candidate.stdout.strip()) == 12 and candidate.stdout != live.stdout
     # what is live is named by this file and its three patches: none of them may change under it

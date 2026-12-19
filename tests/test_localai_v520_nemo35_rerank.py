@@ -18,8 +18,8 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 LIVE = PATCHES / "staged" / "engine-520-speech-vad62.series"
 SERIES = PATCHES / "staged" / "engine-520-nemo35-rerank.series"
 MAIL = "v520/engine/0059-feat-llama-cpp-rank-with-nvidia-Nemotron-3.5-Rerank.patch"
-INNER = "backend/cpp/llama-cpp/patches/1057-nemotron-3.5-rerank.patch"
-NAME = "9af7dde4f77e"
+INNER = "backend/cpp/llama-cpp/patches/1060-nemotron-3.5-rerank.patch"
+NAME = "c8c02a914ce6"  # 2026-12-19, the one series: its inner patch renumbered (1053-1057 to 1056-1060), code unchanged; built as 9af7dde4f77e
 YAML = ROOT / "deploy" / "vega" / "stage" / "models" / "louise-rerank-nemotron35-1b.yaml"
 LIVE_YAML = ROOT / "deploy" / "vega" / "stage" / "models" / "louise-rerank-nemotron-1b.yaml"
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
@@ -167,7 +167,11 @@ def test_nothing_else_is_touched_and_the_description_says_what_it_does():
 def test_the_staged_entry_runs_on_that_engine_with_the_live_reranker_s_strict_settings():
     new, live = _yaml(YAML), _yaml(LIVE_YAML)
     assert new["name"] == "louise-rerank-nemotron35-1b" == YAML.stem
-    assert new["backend"] == f"louise-sycl-f16-llama-cpp-{NAME}"
+    # since 2026-12-19 on THE engine (deploy/localai/patches/series), which carries 0059, not on its own build
+    one = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
+                         env=dict(os.environ, NAME_ONLY="1"), cwd=ROOT)
+    assert one.returncode == 0 and MAIL in (PATCHES / "series").read_text(encoding="utf-8")
+    assert new["backend"] == f"louise-sycl-f16-llama-cpp-{one.stdout.strip()}"
     assert new["parameters"]["model"] == "weights/nemotron-rerank/nemotron-3.5-rerank-1b-f16.gguf"
     # equal terms with 1b-v2: everything but the engine, the name and the weights is the live entry's
     for key in ("context_size", "embeddings", "env", "flash_attention", "gpu_layers", "mmap", "options",
