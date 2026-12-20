@@ -29,15 +29,16 @@ a part into her sister's SHARD (her sister's re-issue or forget then had to
 be followed by every read and hand-over: the independent read of 534b9d48
 found four defects in that machinery), C the standard below.
 
-THE STANDARD ALTERNATIVE, NOT ADOPTED: CONTENT-ADDRESSED STORAGE — one store
-of parts named by their pieces root, as git's object store names objects by
-their hash. Each SHARD names its parts in the store; a stored file never
-changes or moves; it goes only when no SHARD names it (a reference count,
-or a sweep of every SHARD's names). A seed is then a list of names, and a
-re-issue a new name, never a rewrite. It pays once several sisters share one
-corpus (each sister now costs a copy of it). Adopting it means changing how
-every SHARD writes, supersedes (02 §2.3's superseded names), drops and
-forgets a part, and what `share` serves from.
+THE STANDARD, ADOPTED 2026-12-20 (operator, choice A; B1 of
+docs/notes/sisters-share-the-work.md: ~298 GB held twice on tank):
+CONTENT-ADDRESSED STORAGE, app/hold/part_store.py — one store of parts per
+filesystem named by their pieces root, as git's object store names objects
+by their hash. Where both SHARDs reach one store, a seeded part is a link to
+the stored bytes, the source's own copy renamed into the store once its
+bytes hashed to the snapshot's root: no byte is copied. Neither tree's link
+follows the other's: a re-issue replaces its own path, a forget removes its
+own links, and the stored file stays while any tree names it. Elsewhere (two
+filesystems), the copy below, as before.
 """
 from __future__ import annotations
 
@@ -186,20 +187,41 @@ def unlisted_figures(src_shard: Path, snap) -> list[tuple[str, int]]:
     return out
 
 
-def _copy(src: Path, dst: Path, root: str) -> str:
-    """`dst` as a COPY of `src`'s bytes, checked against `root` before it
-    appears: "copied", or "present" when it already was."""
-    from . import shard as shard_mod
+def _copy(src: Path, dst: Path, root: str, *, trees: tuple[Path, Path] | None = None,
+          hashed: str | None = None) -> str:
+    """`dst` holding `src`'s bytes, checked against `root` before it
+    appears: "copied", or "present" when it already was.
+
+    HELD ONCE (B1, app/hold/part_store.py): where the two SHARD `trees`
+    (source, target) share a store on one filesystem, `src` is held by the
+    store — renamed into it once its own bytes hashed to `root` — and `dst`
+    is a link to it: no byte is copied. Elsewhere, a COPY as before.
+    `hashed`: this pass's root of `src`'s bytes, when it computed one."""
+    from . import part_store, shard as shard_mod
     from ..format.file_copy import _cp
     if dst.exists():
+        held = part_store.stored_target(dst)
+        if held is not None and part_store.root_of_stored(held) == root:
+            return "present"                  # its name is its root, hashed when it was stored
         if shard_mod.pieces_root_of(dst) == root:
             return "present"
         raise CodexError(
             f"{dst} exists and its pieces root is not the source snapshot's "
             f"{root[:23]}…; a part is never overwritten here — move it aside")
+    part_store.heal(src)
     if not src.is_file():
         raise CodexError(f"{src}: the source snapshot names this part and the source "
                          f"SHARD does not hold it")
+    if trees is not None and part_store.shares_store(*trees):
+        held = part_store.stored_target(src)
+        got = part_store.root_of_stored(held) if held is not None else (hashed or shard_mod.pieces_root_of(src))
+        if got != root:
+            raise CodexError(
+                f"{src}: its pieces root is {got[:23]}… and the source snapshot "
+                f"names {root[:23]}… — the source SHARD no longer holds that "
+                f"snapshot's part (re-issued since?); nothing is seeded from it")
+        part_store.link(dst, part_store.store(src, trees[0], root, hashed=got))
+        return "copied"
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(f".{dst.name}.seed")
     tmp.unlink(missing_ok=True)
@@ -217,13 +239,14 @@ def _copy(src: Path, dst: Path, root: str) -> str:
     return "copied"
 
 
-def _copy_hashed(verified: dict[str, str], path: str, src: Path, dst: Path, root: str) -> str:
+def _copy_hashed(verified: dict[str, str], path: str, src: Path, dst: Path, root: str, *,
+                 trees: tuple[Path, Path] | None = None) -> str:
     """`_copy`, and `path` -> `root` in `verified` once the bytes in place
     hashed to it — which `_copy` checks of every part, copied or present.
     The seeded snapshot's `roots` reads that instead of hashing every part a
     second time (`check.Ctx.verified`; seeded_checks.attest_seeded). Threads
     write distinct keys: one dict assignment each, atomic under the GIL."""
-    got = _copy(src, dst, root)
+    got = _copy(src, dst, root, trees=trees)
     verified[path] = root
     return got
 
@@ -283,24 +306,32 @@ def _carry_unlisted(src_shard: Path, dst_shard: Path, snap, from_name: str, to_n
     if held:
         _preflight(src_shard, dst_shard, [(p, b, "") for p, b in held],
                    f"carrying {from_name}'s held figures containers to {to_name}")
-        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path)
+        _copy_parts([partial(_copy_unlisted, src_shard / path, dst_shard / path,
+                             trees=(src_shard, dst_shard))
                      for path, _bytes in held], counts)
     return len(held)
 
 
-def _copy_unlisted(src: Path, dst: Path) -> str:
+def _copy_unlisted(src: Path, dst: Path, *, trees: tuple[Path, Path] | None = None) -> str:
     """A held figures container no snapshot lists: the source's own root,
     read before the copy — it has no published root to hold it to, and its
     copy must give back the same bytes."""
-    from . import shard as shard_mod
-    return _copy(src, dst, shard_mod.file_root(src)[0])
+    from . import part_store, shard as shard_mod
+    part_store.heal(src)
+    held = part_store.stored_target(src)
+    root = part_store.root_of_stored(held) if held is not None else shard_mod.file_root(src)[0]
+    return _copy(src, dst, root, trees=trees, hashed=root)
 
 
 def _preflight(src_shard: Path, dst_shard: Path, parts: list[tuple[str, int, str]], what: str) -> None:
     """The bytes of the parts the target does not hold yet, against the free
     space on its SHARD's filesystem (app/format/file_copy.py): nothing is copied
-    when they do not fit."""
+    when they do not fit. None where the two trees share a store (B1): each
+    part is then a link to the bytes held once."""
+    from . import part_store
     from ..format.file_copy import preflight
+    if part_store.shares_store(src_shard, dst_shard):
+        return
     need = sum(int(b) for path, b, _r in parts
                if not (dst_shard / path).exists() and (src_shard / path).is_file())
     preflight(need, dst_shard, what)
@@ -556,7 +587,8 @@ def seed_holder(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
             counts["absent"] += 1
             absent.append(path)
             continue
-        jobs.append(partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root))
+        jobs.append(partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root,
+                            trees=(src_shard, dst_shard)))
     _copy_parts(jobs, counts)
     unlisted = _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
     log(f"[snapshot create] {to_name}: holds {snap.snapshot_id} already (fetched, signed by its creator); "
@@ -598,7 +630,8 @@ def seed_shards(root, to_ref: str, from_ref: str, *, from_snapshot: str | None =
     _preflight(src_shard, dst_shard, parts_of(snap), f"seeding {to_name}'s SHARD from {from_name}")
     counts = {"copied": 0, "present": 0}
     verified: dict[str, str] = {}
-    _copy_parts([partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root)
+    _copy_parts([partial(_copy_hashed, verified, path, src_shard / path, dst_shard / path, part_root,
+                         trees=(src_shard, dst_shard))
                  for path, _bytes, part_root in parts_of(snap)], counts)
     _carry_unlisted(src_shard, dst_shard, snap, from_name, to_name, counts)
 

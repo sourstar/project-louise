@@ -199,7 +199,9 @@ def promote(con, staged: Path, shard_dir: Path, *, snapshot_id: str, member: str
                       f"key signed; set aside, not promoted — manifest-only (03 §3.8)")
     target = shard_dir / f.path
     target.parent.mkdir(parents=True, exist_ok=True)
-    shard_mod.promote(staged, target, shard_dir=shard_dir, new_root=got)
+    # `got` is these bytes' root, just computed: the part may go through the
+    # node's store (B1, app/hold/part_store.py), a sister's copy linked
+    shard_mod.promote(staged, target, shard_dir=shard_dir, new_root=got, root_verified=True)
     mark(con, snapshot_id=snapshot_id, member=member, f=f, now=now)
     return target
 

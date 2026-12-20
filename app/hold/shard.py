@@ -724,7 +724,8 @@ def keep_superseded(target: Path, shard_dir: Path | None, new_root: str, *,
 
 
 def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
-            new_root: str | None = None, until_next_snapshot: bool = False) -> None:
+            new_root: str | None = None, until_next_snapshot: bool = False,
+            root_verified: bool = False) -> None:
     """Move one finished file into the SHARD; `target` only ever appears
     whole. With `shard_dir`, a different version already at `target` that a
     held snapshot lists is kept under its superseded name first
@@ -735,12 +736,30 @@ def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
     are (07 §7.8), while a build stages under `state/` — a rename cannot
     cross, so the bytes are copied to a hidden name beside `target`, synced,
     and renamed over it: the same all-or-nothing, as one sequential write.
-    A failed copy removes its temporary and leaves `src` where it was."""
+    A failed copy removes its temporary and leaves `src` where it was.
+
+    HELD ONCE (B1, app/hold/part_store.py): with `shard_dir` whose tree
+    reaches the node's store, every part is held there, named by its pieces
+    root, and `target` is a link to it — the bytes a sister holds already,
+    or this file renamed in. The root is `new_root` where `root_verified`
+    says the caller computed it from these very bytes (a fetched part,
+    `holdings.promote`), else computed here from the bytes in place. Every
+    part a link is what keys the record caches on content
+    (app/pack/records.py `content_key`). A path is always REPLACED, never
+    written through: a stored file behind a link never changes."""
+    from . import part_store
+    stored = shard_dir is not None and part_store.reachable(Path(shard_dir))
+    root = new_root if (new_root and root_verified) else None
     if shard_dir is not None and Path(target).is_file():
-        keep_superseded(Path(target), Path(shard_dir),
-                        new_root if new_root is not None else pieces_root_of(Path(src)),
+        if root is None and new_root is None:
+            root = pieces_root_of(Path(src))
+        keep_superseded(Path(target), Path(shard_dir), new_root if new_root is not None else root,
                         until_next_snapshot=until_next_snapshot)
-    _move(src, target)
+    if not (stored and root and part_store.place_new(Path(src), Path(target), Path(shard_dir), root)):
+        renamed = _move(src, target)
+        if stored:
+            # the bytes in place hashed, unless a rename kept the ones `root` was read from
+            part_store.store(Path(target), Path(shard_dir), hashed=root if (root and renamed) else None)
     # A PEER's promotion under `history-until-baseline`: the record part's
     # versions of a period the origin no longer keeps go now. The producer's
     # build keeps them until its snapshot is frozen (`until_next_snapshot`:
@@ -752,14 +771,15 @@ def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
             drop_past_period(Path(target), Path(shard_dir), rule)
 
 
-def _move(src: Path, target: Path) -> None:
-    """`src` onto `target`, whole (`promote`)."""
+def _move(src: Path, target: Path) -> bool:
+    """`src` onto `target`, whole (`promote`): True for a rename, False for
+    a copy across filesystems."""
     import errno
     import os
     import shutil
     try:
         os.replace(src, target)
-        return
+        return True
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
@@ -774,6 +794,7 @@ def _move(src: Path, target: Path) -> None:
         tmp.unlink(missing_ok=True)
         raise
     Path(src).unlink()
+    return False
 
 
 def is_member_file(path: str, snapshot_files: Iterable[str],

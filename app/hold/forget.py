@@ -322,6 +322,25 @@ def corpus_size(path: Path, budget_s: float = CORPUS_SIZE_S) -> tuple[int, bool]
     return total, True
 
 
+def _parts_left(root: Path, *, excluding=()) -> dict[str, Any] | None:
+    """THE STORED PARTS NO SHARD NAMES (B1, app/hold/part_store.py): a forget
+    removes its own links only, so a part only it named stays in the node's
+    store, said with its size and deleted only on the operator's yes
+    (RULE 1). None when there is none."""
+    from . import part_store
+    try:
+        left = part_store.unreferenced(root, excluding=excluding)
+    except OSError:
+        return None
+    if not left:
+        return None
+    total = sum(f["bytes"] for f in left)
+    from .recreate import human
+    return {"parts": len(left), "bytes": total,
+            "says": f"{len(left)} stored part(s), {human(total)}, are named by no SHARD any more; they are "
+                    f"kept until the operator says yes to deleting them (part_store.delete_unreferenced)"}
+
+
 def _said_size(n: int, whole: bool) -> str:
     from .recreate import human
     return human(n) + ("" if whole else " at least (counted for 20 s)")
@@ -903,6 +922,9 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             corpus = _corpus_kept(root, name, kept)
             if corpus:
                 out["corpus_kept"] = corpus
+            left = _parts_left(root, excluding=[col.shard_dir_of(root, name)])
+            if left:
+                out["parts_unreferenced"] = left
         return out
     removed: list[str] = []
     # 1. the held file: not held from here on, and no round starts a thread
@@ -967,6 +989,9 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     #    removed, and a re-run of the same inputs would resume them
     aside = set_aside_run(name)
     out = {"collection": name, "erased_deposits": erased, "removed": removed}
+    left = _parts_left(root)
+    if left:
+        out["parts_unreferenced"] = left
     if aside:
         out["run_set_aside"] = str(aside)
     if corpus:
