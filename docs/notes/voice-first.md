@@ -38,6 +38,32 @@ is how a SYCL host thread looks while it waits on a queue that never completes. 
 first cause is a card left in a bad state by the reset, and the code's part is what follows:
 nothing bounds how long a hung call holds the card.
 
+## 1b. What the node's readings say (München, §6, 2026-12-20 ~15:40Z)
+
+- **Both microphone models are ON THE CARD.** Their backend is `louise-sycl-f16-llama-cpp-2e4a80fb0fc3`.
+  The STT `louise-speech-b70` is parakeet tdt-0.6b-v3 f16 with silero and the diarizer as options,
+  `park: true`, `GGML_SYCL_PARKABLE=1`. The VAD `audio-cpp-silero-vad` has no park.
+  `resident.py`'s "speech to text and voice activity run on the CPU" is out of date.
+- **THE FIRST CAUSE WAS A FULL CARD IN QUERY MODE, NOT THE RESET.** The card had no xe error from
+  its boot (14:15:46) until 15:30:05. Between 14:47 and 14:58 the speech model failed to load 19
+  times, every time OUT OF DEVICE MEMORY ("the device refused memory for a parkable buffer (0 of
+  1310 MiB committed) … can't allocate 1371675136 Bytes"). The card then held the 35B, MADLAD (over
+  the card, to be paged, by the rule of 12-08), the rerankers and the TTS. Paging did not make room
+  for a buffer that has to be committed on the device.
+- **MADLAD's process held a COPY-ENGINE job that never completed.** When München killed it,
+  the GuC reset the engine ("Engine reset: engine_class=bcs … guc_id=16", 15:30:05, the only xe
+  line since boot). A copy job is how the driver moves memory between the card and the host, so
+  the hang came from paging on a full card. That is the hazard the card gate was built for,
+  reached here by a model preloaded over the card. Both hung processes started at 14:54–14:55,
+  40 minutes after the reset: they were not left over from it.
+- **The hypothesis of §2.3 is NOT supported.** No reload or load of the speech model waited at the
+  gate between 15:02 and 15:12. What held the forced stop for 30 s is not known. A3 does not
+  depend on it: it signals the process before it takes any lock.
+- **A1's reading works.** `/proc/<pid>/fdinfo`: every card process has an xe client with VRAM or
+  GTT. The three CPU processes (17965, 129696, 374725) have no xe fd. One process (133029) had 3.9
+  GB in GTT and 468 KiB in VRAM: paged out.
+- `question.wav`'s length is lost, so A5's factor is still to be measured on new clips.
+
 ## 2. Why one stuck call stopped the card: four faults in the server (ours, v520)
 
 Read in `/tmp/la520` (the live tree, 8ed4caee):
@@ -126,7 +152,10 @@ of a looping stand-in stops at its bound.
 ## 4. B — the operator's two rules
 
 **B1. The microphone opens → VAD and STT are LOADED at once, in every mode, ahead of everything
-else.**
+else.** They are on the card (§1b), so being loaded at once means ROOM made at once. Their load
+UNLOADS models of tiers 2 and 3 (and, in embed mode, the document encoder) until they fit. It does
+not page: paging is what failed 19 times, and what hung MADLAD's copy job. With the card full and
+nothing below tier 1 left, it unloads the over-the-card translation model before it fails.
 - Today `transcribe.expect_clip` only PINS them (`speech.hold_ahead`): a pin keeps a loaded
   model, it loads nothing. In embed mode they are not in the preloaded set, so the first clip
   paid the load (paging +120 s, then the gate).
@@ -137,15 +166,17 @@ else.**
 - In embed mode the encoder keeps the card. VAD and STT are on the CPU and the worker's parse
   pool yields CPU to them: `dispatch`'s existing activity ping already counts an open microphone
   as a reader (`/ask/active`).
-- Where a node puts its STT ON THE CARD (to check: `louise-speech-b70`, see §6), B1 makes it a
-  priority load under B2's order.
+- `resident.py`'s comment and its tier table are corrected: speech is on the card, tier 1.
 
 **B2. Query mode: the question's path first; rerankers and encoders give way.**
 - The tiers in query mode (`resident.TIER_OF`, a table): **1** chat, translation, text to
   speech, speech to text, voice activity; **2** rerankers, query encoders; **3** document
   encoders. Today rerankers sit in tier 1 beside speech, and query encoders in tier 2.
-- Room is made from the bottom: query mode pages (`model_evict.rule`). A tier-1 load pages or
-  unloads tier 2 and 3, never the reverse.
+- Room is made from the bottom: a tier-1 load UNLOADS tiers 2 and 3 when the card is short,
+  never the reverse, and query mode's "page" rule (`model_evict.rule`, operator 11-25) stays for
+  the loads below tier 1. *Open, the operator's:* the translation model preloaded OVER the card in
+  query mode (12-08) is the model whose paging hung today. It is not changed here. §7 shows what
+  it costs.
 - **A question never waits for a ranker.** Is the reranker loaded when the search needs it? If
   not, its load starts, and the search waits for it at most `RERANK_WAIT_S`. Past that, the hits
   go unreranked (the fallback that exists: `reranked: false`) and the page says so. The question
