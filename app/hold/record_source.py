@@ -47,8 +47,10 @@ _stats = {"record": 0, "parsed": 0, "sampled": 0, "mismatch": 0, "sampled_by_a_s
 #: uid, origin bytes (`origin_hash`), content (`content_hash`) and parser —
 #: and read one origin (`recreate.share_origin`), so its sampled parse gives
 #: one answer; the second sister takes the first's instead of parsing again.
-#: Only a MATCH is kept: a mismatch stops its own collection, and a sister
-#: finds hers by her own parse. Bounded, oldest out.
+#: The key is CONTENT identity, never a path or a stat: `origin_hash` is the
+#: hash of the origin bytes the parse reads, `content_hash` of the record's
+#: title and sections (09 §9.5). Only a MATCH is kept: a mismatch stops its
+#: own collection, and a sister finds hers by her own parse. Bounded, oldest out.
 _verified: "OrderedDict[tuple, None]" = OrderedDict()
 _VERIFIED_MAX = 65_536
 

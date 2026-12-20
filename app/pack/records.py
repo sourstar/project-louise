@@ -46,6 +46,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import threading
 from collections import OrderedDict
@@ -705,8 +706,8 @@ def iter_keys(path: Path) -> Iterator[dict]:
 # ---- cached single-record access (the reader panel, the packed source) ----
 
 _lock = threading.Lock()
-_indexes: OrderedDict = OrderedDict()      # (dev, ino) -> (physical key, ShardIndex)
-#: (physical key, k) -> list[bytes], in the process's one read budget (app/engines/backend.py
+_indexes: OrderedDict = OrderedDict()      # content key (`_cached`) -> ShardIndex
+#: (content key, k) -> list[bytes], in the process's one read budget (app/engines/backend.py
 #: `READ_CACHE`); it held 16 frames, then 64 MiB of its own
 _frames = read_cache("records frames")
 _MAX_INDEXES = 64
@@ -714,72 +715,163 @@ _MAX_INDEXES = 64
 _index_flights = single_flight.Group()
 
 
-def physical_key(st) -> tuple[int, int, int, int]:
-    """THE FILE A PART'S PATH REACHES, from the `stat` every read takes (it
-    follows a link): its device and inode — sisters name one stored part by
-    two links (B1, app/hold/part_store.py), and their reads share one index
-    and its frames (W5, docs/notes/sisters-share-the-work.md; CLAUDE.md:
-    caches key on physical identity, never a name) — and that file's mtime
-    and size, so every frame is keyed on the very file it was read from. A
-    part replaced at its path (a re-issue: another inode, or a reused one
-    written at another time) is another key, read afresh, never served from
-    the frames of the file it replaced (the content-identity rule's case; a
-    pieces root per read would hash the whole part)."""
-    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+#: THE NODE'S PART STORE (B1, app/hold/part_store.py): a part two SHARD trees
+#: hold rests once as `.parts/<64 hex of its pieces root><suffix>`, named by its
+#: content and never written again; each tree names it by a symbolic link
+PART_STORE = ".parts"
+_STORED_LINK = re.compile(r"(?:^|/)\.parts/([0-9a-f]{64})(\.[A-Za-z0-9.]+)$")
+
+
+def content_key(path: Path | str) -> tuple:
+    """WHAT A CACHED READ OF A PART IS KEYED ON: its CONTENT, never its name
+    nor its stat (CLAUDE.md: a file's change is judged by its content — an
+    inode is reused, two files of one size land within one tick).
+
+    - A link into the part store: `("root", hex, suffix)`, its pieces root
+      read off the link itself (one `readlink`). The stored file is named by
+      its content, hashed when it was stored, and never written again, so
+      sisters naming one stored part share every entry (W5) and nothing
+      needs checking on a hit.
+    - Any other file: `("file", dev, ino)`, which only groups its entries;
+      each entry's key adds the digest of the very bytes it was made from
+      (`_index_anchor`, `_frame_anchor`), read again at every look. Sound,
+      at the cost of reading those bytes (never of decoding them). After B1
+      a SHARD's parts are links (`shard.promote`, `part_store.migrate`); a
+      plain part is one on a filesystem the store does not reach."""
+    try:
+        m = _STORED_LINK.search(os.readlink(path))
+    except OSError:                       # not a link (or gone: stat says so below)
+        m = None
+    if m:
+        return ("root", m.group(1), m.group(2))
+    st = os.stat(path)
+    return ("file", st.st_dev, st.st_ino)
+
+
+def _digest(path: Path | str, ranges: Iterable[tuple[int, int]], head: bytes = b"") -> bytes:
+    """BLAKE2b-128 of `head` and the byte ranges `(offset, length)` of the file."""
+    h = hashlib.blake2b(head, digest_size=16)
+    with open(path, "rb") as f:
+        for off, n in ranges:
+            f.seek(off)
+            while n > 0:
+                b = f.read(min(n, 1 << 22))
+                if not b:
+                    break
+                h.update(b)
+                n -= len(b)
+    return h.digest()
+
+
+def _parquet_ranges(path: Path | str, group: int | None) -> tuple[bytes, list[tuple[int, int]]]:
+    """(the footer's bytes, the column chunks' ranges): the uid column of
+    every row group (`group` None: what the index is read from), or every
+    column of one row group (what its lines are rendered from)."""
+    size = os.stat(path).st_size
+    with open(path, "rb") as f:
+        f.seek(size - 8)
+        n = struct.unpack("<I", f.read(4))[0]
+        f.seek(size - 8 - n)
+        footer = f.read(n + 8)
+    md = _parquet_file(path).metadata
+    ranges = []
+    for g in range(md.num_row_groups) if group is None else (group,):
+        rg = md.row_group(g)
+        for c in range(rg.num_columns):
+            col = rg.column(c)
+            if group is None and col.path_in_schema != "uid":
+                continue
+            start = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
+            ranges.append((int(start), int(col.total_compressed_size)))
+    return footer, ranges
+
+
+def _index_anchor(path: Path | str) -> bytes:
+    """The digest of the bytes a part's index is read from: its trailing
+    index frame (and the file's length, which places it), or a Parquet part's
+    footer and `uid` column chunks."""
+    if is_parquet(path):
+        footer, ranges = _parquet_ranges(path, None)
+        return _digest(path, ranges, footer)
+    size = os.stat(path).st_size
+    with open(path, "rb") as f:
+        f.seek(max(0, size - 8))
+        tail = f.read(8)
+    frame_len = struct.unpack("<I", tail[:4])[0] if len(tail) == 8 else 0
+    return _digest(path, [(max(0, size - frame_len), min(frame_len, size))], str(size).encode())
+
+
+def _frame_anchor(path: Path | str, index: ShardIndex, k: int) -> bytes:
+    """The digest of the bytes frame k's lines are decoded from: its zstd
+    frame, or a Parquet part's footer and row group k's column chunks."""
+    if is_parquet(path):
+        footer, ranges = _parquet_ranges(path, k)
+        return _digest(path, ranges, footer)
+    offset, csize = index.frames[k][0], index.frames[k][1]
+    return _digest(path, [(int(offset), int(csize))])
 
 
 def cached_index(path: Path) -> ShardIndex:
     return _cached(path)[1]
 
 
-def _cached(path: Path | str) -> tuple[tuple[int, int, int, int], ShardIndex]:
-    key = physical_key(os.stat(path))
+def _cached(path: Path | str) -> tuple[tuple, ShardIndex]:
+    """(the part's content key, its index): the key a stored part's, else
+    `("file", dev, ino, digest of the index's bytes)`."""
+    key = content_key(path)
+    if key[0] == "file":
+        key = key + (_index_anchor(path),)
     with _lock:
-        hit = _indexes.get(key[:2])
-        if hit is not None and hit[0] == key:
-            _indexes.move_to_end(key[:2])
-            return key, hit[1]
+        hit = _indexes.get(key)
+        if hit is not None:
+            _indexes.move_to_end(key)
+            return key, hit
     # ONE DECODE PER INDEX AT A TIME (app/format/single_flight.py): a part's index is
     # its every record's uid, decoded from JSON, and the embed stream's
     # threads miss it together as they miss its frames (2026-12-07)
     return key, _index_flights.do(key, lambda: _load_index(Path(path), key))
 
 
-def _load_index(path: Path, key: tuple[int, int, int, int]) -> ShardIndex:
+def _load_index(path: Path, key: tuple) -> ShardIndex:
     with _lock:
-        hit = _indexes.get(key[:2])           # loaded between the miss and the flight
-        if hit is not None and hit[0] == key:
-            _indexes.move_to_end(key[:2])
-            return hit[1]
+        hit = _indexes.get(key)               # loaded between the miss and the flight
+        if hit is not None:
+            _indexes.move_to_end(key)
+            return hit
     index = read_index(path)
+    if key[0] == "file" and _index_anchor(path) != key[-1]:
+        # written between the digest and the read: keyed on nothing it was read from
+        return index
     with _lock:
-        _indexes[key[:2]] = (key, index)
-        _indexes.move_to_end(key[:2])
+        _indexes[key] = index
+        _indexes.move_to_end(key)
         while len(_indexes) > _MAX_INDEXES:
             _indexes.popitem(last=False)
-        # the frames of the file this one replaced: never read again
-        _frames.forget(lambda k: k[0][:2] == key[:2] and k[0] != key)
     return index
 
 
-def cached_frame(path: Path | str, k: int, *, key: tuple[int, int, int, int] | None = None) -> list[bytes]:
-    """Frame k's lines, from the cache when it holds them for THIS file.
+def cached_frame(path: Path | str, k: int, *, key: tuple | None = None,
+                 index: ShardIndex | None = None) -> list[bytes]:
+    """Frame k's lines, from the cache when it holds them FOR THESE BYTES.
     `path` may be a str: the records build names a held part per record,
     and a Path built and rendered for each was ~4 % of its child
-    (2026-11-02); it is made here only on a miss. `key`: the part's
-    `physical_key`, from the index the caller just read (`read_record`),
-    else one `stat` here."""
-    if key is None:
-        key = _cached(path)[0]
+    (2026-11-02); it is made here only on a miss. `key`, `index`: the part's
+    content key and index, as the caller just read them (`read_record`),
+    else read here. A stored part's frame is keyed on its root; any other
+    file's on the digest of the frame's own bytes (`_frame_anchor`)."""
+    if key is None or index is None:
+        key, index = _cached(path)
+    fkey = key if key[0] == "root" else (key[:3] + (_frame_anchor(path, index, k),))
 
     def load() -> tuple[list[bytes], int]:
-        p = Path(path)
-        lines = read_frame(p, cached_index(p), k)
+        lines = read_frame(Path(path), index, k)
+        if fkey[0] == "file" and _frame_anchor(path, index, k) != fkey[-1]:
+            raise OSError(f"{Path(path).name}: frame {k} changed while it was read; read it again")
         return lines, sum(len(x) for x in lines)
     # ONE DECODE PER FRAME AT A TIME (app/engines/backend.py `get_or_load`): the
     # embed stream's threads read neighbouring records, so they miss the
     # same frame together
-    return _frames.get_or_load((key, k), load)
+    return _frames.get_or_load((fkey, k), load)
 
 
 def read_record(path: Path, uid: str) -> dict:
@@ -788,7 +880,7 @@ def read_record(path: Path, uid: str) -> dict:
     if loc is None:
         raise KeyError(f"{Path(path).name}: no record {uid}")
     frame, line = loc
-    return json.loads(cached_frame(path, frame, key=key)[line])
+    return json.loads(cached_frame(path, frame, key=key, index=index)[line])
 
 
 def read_fields(path: Path, uid: str, fields: Sequence[str]) -> dict:

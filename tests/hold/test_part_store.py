@@ -131,11 +131,13 @@ def test_a_fetched_part_the_store_holds_is_linked_not_kept_twice(root):
     target.parent.mkdir(parents=True)
     shard_mod.promote(staged, target, shard_dir=_tree(root, "b"), new_root=r, root_verified=True)
     assert ps.stored_target(target) == stored and not staged.exists()
-    # without a verified root the promotion is the plain move it was
+    # a root the caller did not compute from these bytes is never trusted:
+    # the part is hashed in place, then stored under what it IS
     staged.write_bytes(b"other")
     other = _tree(root, "b") / "records/lang=en/00002.jsonl.zst"
-    shard_mod.promote(staged, other, shard_dir=_tree(root, "b"), new_root=shard_mod.pieces_root(b"other"))
-    assert not other.is_symlink() and other.read_bytes() == b"other"
+    shard_mod.promote(staged, other, shard_dir=_tree(root, "b"), new_root=shard_mod.pieces_root(b"claimed"))
+    assert ps.root_of_stored(ps.stored_target(other)) == shard_mod.pieces_root(b"other")
+    assert other.read_bytes() == b"other"
 
 
 def test_migrate_holds_identical_parts_once_and_never_by_name_or_size_alone(root):
@@ -144,11 +146,11 @@ def test_migrate_holds_identical_parts_once_and_never_by_name_or_size_alone(root
         _put(root, n, REC, same)
         _put(root, n, FIG, same[:-1] + n.encode())       # same name, same size, other bytes
         _put(root, n, "records/lang=en/00002.jsonl.zst", n.encode() * (7 if n == "a" else 9))
-    dry = ps.migrate(root, ["a", "b"], dry_run=True, log=lambda *_: None)
+    dry = ps.migrate(root, ["a", "b"], dry_run=True, every_part=False, log=lambda *_: None)
     assert dry["dry_run"] and dry["freed"] == 100_000, "at most: a same size is not proof"
     assert dry["collections"]["b"] == {"parts": 2, "bytes": 100_000}
     assert not any(_tree(root, n).joinpath(REC).is_symlink() for n in "ab"), "the dry run moves nothing"
-    out = ps.migrate(root, ["a", "b"], dry_run=False, log=lambda *_: None)
+    out = ps.migrate(root, ["a", "b"], dry_run=False, every_part=False, log=lambda *_: None)
     assert out["freed"] == 50_000 and out["stored"] == 1 and out["linked"] == 1
     assert out["collections"] == {"a": {"parts": 0, "bytes": 0}, "b": {"parts": 1, "bytes": 50_000}}
     ra, rb = (_tree(root, n) / REC for n in "ab")
@@ -158,8 +160,20 @@ def test_migrate_holds_identical_parts_once_and_never_by_name_or_size_alone(root
         assert not f.is_symlink() and f.read_bytes() == same[:-1] + n.encode(), "other bytes: kept apart"
     journal = (root / ".parts" / ps.JOURNAL).read_text().splitlines()
     assert len(journal) == 4 and '"op": "done"' in journal[-1]
-    again = ps.migrate(root, ["a", "b"], dry_run=False, log=lambda *_: None)
+    again = ps.migrate(root, ["a", "b"], dry_run=False, every_part=False, log=lambda *_: None)
     assert again["freed"] == 0 and again["stored"] == again["linked"] == 0, "resumable: nothing twice"
+
+
+def test_migrate_stores_every_part_so_every_part_is_named_by_its_content(root):
+    _put(root, "a", REC, b"shared" * 100)
+    _put(root, "b", REC, b"shared" * 100)
+    alone = _put(root, "a", FIG, b"only a holds this")
+    dry = ps.migrate(root, ["a", "b"], dry_run=True, log=lambda *_: None)
+    assert dry["to_store"] == {"parts": 1, "bytes": len(b"only a holds this")} and dry["freed"] == 600
+    out = ps.migrate(root, ["a", "b"], dry_run=False, log=lambda *_: None)
+    assert out["stored"] == 2 and out["linked"] == 1 and out["freed"] == 600
+    assert ps.stored_target(alone) is not None and alone.read_bytes() == b"only a holds this"
+    assert pack_records.content_key(alone)[0] == "root"
 
 
 def test_a_tree_on_another_filesystem_is_left_apart(root, monkeypatch):
@@ -314,3 +328,45 @@ def test_a_part_replaced_at_its_path_is_read_afresh_without_a_reset(tmp_path):
     write("second version, longer")
     assert pack_records.read_record(part, "g:1")["title"] == "second version, longer"
     assert pack_records.cached_frame(part, 0)[0].find(b"second version") > 0
+
+
+
+def test_a_part_rewritten_in_place_same_size_same_mtime_same_inode_is_read_afresh(tmp_path):
+    """The content-identity rule's worst case: the same file (same device and
+    inode), the same size, its mtime set back (os.utime), and the same index
+    bytes — only a frame's bytes differ. A plain part's frames are keyed on
+    the digest of their own bytes, so the new text is read."""
+    part = tmp_path / "records" / "lang=en" / "00001.jsonl.zst"
+    part.parent.mkdir(parents=True)
+
+    def build(ch: str) -> bytes:
+        staged = tmp_path / f"staged-{ch}.jsonl.zst"
+        pack_records.write_shard(staged, [{"uid": f"g:{i}", "native_id": i, "lang": "en", "title": ch * 40,
+                                           "sections": [["", ch * 400]], "origin_hash": f"o{i}"}
+                                          for i in range(3)])
+        return staged.read_bytes()
+    a, b = build("a"), build("b")
+    assert len(a) == len(b) and a != b, "two parts of one size"
+    part.write_bytes(a)
+    st = os.stat(part)
+    assert pack_records.read_record(part, "g:1")["title"] == "a" * 40
+    with open(part, "r+b") as f:                         # the same inode, rewritten
+        f.write(b)
+    os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))
+    now = os.stat(part)
+    assert (now.st_ino, now.st_size, now.st_mtime_ns) == (st.st_ino, st.st_size, st.st_mtime_ns)
+    assert pack_records.read_record(part, "g:1")["title"] == "b" * 40
+    assert pack_records.content_key(part)[0] == "file"
+
+
+def test_a_part_cache_is_built_only_from_the_bytes_its_name_says(root, monkeypatch, tmp_path):
+    """A part cache file is named by the snapshot's root; a part re-issued at
+    the path since is another part, and no file is made from it."""
+    from app.ask.part_cache import PartCache
+    from app.store import config
+    _records(root)
+    monkeypatch.setattr(config, "CACHE_DIR", tmp_path / "fast")
+    cache = PartCache("edition-facts", 98)
+    stale = SimpleNamespace(slice="lang=en", n=1, root="sha256:" + "cd" * 32, path=REC)
+    assert cache.build(_tree(root, "a"), cache.store(_tree(root, "a")), stale, lambda r: {"x": 1}) is None
+    assert not cache.file(cache.store(_tree(root, "a")), stale).exists()

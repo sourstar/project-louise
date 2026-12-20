@@ -147,7 +147,11 @@ def test_a_source_part_re_issued_since_its_snapshot_is_refused(pair):
     root, _old_codex, _new = pair
     src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
     p = root / "old" / "shard" / src.shards[0].path
-    p.write_bytes(p.read_bytes() + b"\0")
+    # re-issued: the PATH replaced, as every writer of a SHARD does (a part
+    # is a link into the node's store, never written through: B1)
+    data = p.read_bytes() + b"\0"
+    p.unlink()
+    p.write_bytes(data)
     with pytest.raises(CodexError, match="no longer holds"):
         seed.seed_shards(root, "new", "old", log=quiet)
     assert not (root / "new" / "shard" / src.shards[0].path).exists()

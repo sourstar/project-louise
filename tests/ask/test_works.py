@@ -217,8 +217,10 @@ def test_a_new_version_of_a_part_is_another_file(tmp_path):
     shard = seeder.current_snapshot(tree).shards[0]
     store = works.facts_dir(tmp_path, "pubmed", tree)
     old = works.build_part_facts(tree, store, shard)
-    new = works.build_part_facts(tree, store, replace(shard, root="sha256:" + "ee" * 32))
-    assert old != new and old.exists() and new.exists()
+    assert old.exists() and shard.root.split(":")[1] in old.name
+    # named by the root, and made only from bytes of that root: a part whose
+    # bytes are another root's is not that part, and no file is made (W5)
+    assert works.build_part_facts(tree, store, replace(shard, root="sha256:" + "ee" * 32)) is None
     assert works.part_facts(tree, store, shard)["pubmed:3"] == F(year=2023)
 
 

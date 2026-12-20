@@ -51,8 +51,11 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-#: the store's directory, one per filesystem (`store_of`)
-STORE = ".parts"
+from app.pack.records import PART_STORE
+
+#: the store's directory, one per filesystem (`store_of`); the records reader
+#: keys its caches on a link into it (app/pack/records.py `content_key`)
+STORE = PART_STORE
 #: the suffixes a stored file keeps (09 §9.5: record parts, figures containers;
 #: 09 §9.14: relations parts), longest first
 SUFFIXES = (".jsonl.zst", ".fig.zst", ".parquet")
@@ -405,7 +408,7 @@ def _hash_all(paths: list[Path]) -> dict[Path, str]:
         return dict(zip(paths, pool.map(shard_mod.pieces_root_of, paths)))
 
 
-def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True,
+def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True, every_part: bool = True,
             log=print) -> dict[str, Any]:
     """SISTERS' IDENTICAL PARTS HELD ONCE (B1's migration; the node STOPPED).
 
@@ -415,7 +418,11 @@ def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True,
     one pieces root are then held once: the first renamed into the store
     (same filesystem: no extra space), each other copy replaced by a link —
     only after ITS OWN bytes hashed to that root, never by a same name or
-    size alone. A part no other holds stays a plain file.
+    size alone. With `every_part` (the default) a part no other holds is
+    stored too — renamed in, a link left — so every part of the trees is
+    named by its content, what the record caches key on (W5,
+    app/pack/records.py `content_key`: a plain part's cached reads are
+    checked against its bytes at every look); without it, it stays plain.
 
     The dry run hashes nothing: it reports, per collection, the bytes of its
     plain parts that share a SIZE with another's — what at most is freed;
@@ -436,6 +443,7 @@ def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True,
                 apart.append(n)
     out: dict[str, Any] = {"dry_run": dry_run, "collections": {n: {"parts": 0, "bytes": 0} for n in names},
                            "stores": [str(s) for s in groups], "freed": 0, "stored": 0, "linked": 0,
+                           "to_store": {"parts": 0, "bytes": 0},
                            # a tree a rename cannot take into the store (a filesystem of its own):
                            # its parts stay plain, and the operator hears of it
                            "apart": apart}
@@ -459,8 +467,13 @@ def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True,
                 if root_of_stored(f) is not None and f.is_file():
                     in_store.setdefault((f.stat().st_size, suffix_of(f.name)), []).append(f)
         shared = {size: held for size, held in by_size.items()
-                  if len(held) + len(in_store.get(size, ())) >= 2}
+                  if every_part or len(held) + len(in_store.get(size, ())) >= 2}
         if dry_run:
+            if every_part:
+                alone = [(sz, h) for sz, h in shared.items() if len(h) + len(in_store.get(sz, ())) < 2]
+                out["to_store"]["parts"] += len(alone)
+                out["to_store"]["bytes"] += sum(sz for (sz, _x), _h in alone)
+                shared = {sz: h for sz, h in shared.items() if len(h) + len(in_store.get(sz, ())) >= 2}
             for (size, sfx), held in shared.items():
                 # the first plain copy of a size is renamed in, unless the store has one
                 for n, _p in held[0 if in_store.get((size, sfx)) else 1:]:
@@ -478,7 +491,7 @@ def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True,
             by_root.setdefault((roots[p], suffix_of(p.name)), []).append(p)
         for (r, _sfx), held in sorted(by_root.items()):
             dest = stored_file(s, r, held[0].name)
-            if len(held) < 2 and not dest.exists():
+            if len(held) < 2 and not dest.exists() and not every_part:
                 continue                         # no other holds it: a plain file it stays
             for p in held:
                 size = p.stat().st_size
