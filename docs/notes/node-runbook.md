@@ -79,9 +79,15 @@ Read first: `CLAUDE.md` (the rules), `docs/notes/STATUS.md` (where things stand)
     - TrueNAS 27.0.1 (2026-12-15, kernel 6.18.67) puts the Intel firmware
       packages back. The script's path is searched first, so on the B70 the
       firmware stays 70.72.1 either way: the image's copy becomes a fallback.
-      Keep the script until the image's version is measured on the card. The
-      upgrade is the operator's decision: a new kernel means every encoder
-      run on the card goes through the gate again (invariant 12).
+      The upgrade is the operator's decision: a new kernel means every
+      encoder run on the card goes through the gate again (invariant 12).
+    - **The script stays as it is, and its 70.72.1 always wins** (operator,
+      2026-12-20, A; the other choices were B, the script fills the gap only
+      when the image has no file, and C, the newer version wins by its
+      header). In the 27.0.1 upgrade window, read the version of the image's
+      `xe/bmg_guc_70.bin`. If it is 70.72.1 or newer, the script is retired;
+      if it is older, the script stays. A firmware change on the card is
+      gated in the same window as the kernel change.
 - **Pools**:
   - `ssd4` (NVMe, **not redundant**): Louise's app and data (`/mnt/ssd4/apps/louise-rag`);
   - `ssd5` (**not redundant**): LocalAI's models (`/mnt/ssd5/apps/localai/models`);
