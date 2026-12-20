@@ -677,3 +677,50 @@ definitely yes, because at some point I will use MATLAB [MADLAD] in query mode."
 
 **One conflict across the rules:** a `park: true` model's load cannot page others (§12.6). Rules 1
 and 4 together therefore ask for the speech model's park to be dropped (§13 choice A).
+
+## 16. R1 generalised: "needed soon", then the cheapest to bring back (operator, 2026-12-20 ~17:45Z, relayed by München, verbatim)
+
+"Allora, diciamo che questa è una regola più generale, cioè in query mode a me serve comunque il
+modello di chat, è imprescindibile, per cui diciamo che i modelli che in quella modalità sono
+obbligatori o che comunque saranno usati a breve, quelli da scaricare vanno in ordine di costo,
+cioè più grosso è il modello che comunque dovrò ricaricare a breve e diciamo più bassa è la
+priorità di scaricamento, cioè lo scarico per ultimo il più grosso, se devo. Quindi nel caso del
+query mode, per esempio, la chat è obbligatoria, so che la riuserò, quindi diciamo rientra in
+questa categoria. In embed mode sarà l'embedder più grosso che so che dovrò usare, ma in embed
+mode come faccio a sapere che lo devo usare? Lo so perché le collezioni che lo usano sono in embed
+full e soprattutto hanno roba da embeddare, cioè una collezione full che comunque non ha niente
+da embeddare in quel momento, il suo embedder io lo posso anche scaricare dalla memoria se
+proprio serve. Questo diciamo per esprimere il concetto di so che quel modello che sto valutando di
+scaricare dovrò ricaricarlo a breve e quindi cerco di scaricare solo quello che mi costa per
+primo, quello che mi costa di meno."
+
+**The 35B is no longer a special case.** It falls last by its own cost. R1 now reads:
+
+1. **NEEDED SOON**, by mode and by the known future:
+   - query mode: the chat model, always. In addition, the live question's encoders, reranker,
+     translation and voice (§14.1).
+   - embed mode: the encoder of every collection with `embed = full` that HAS work pending, read
+     from the worker's own per-collection embed backlog. A full collection with nothing to embed
+     does not make its encoder needed.
+   - any mode: the VAD and STT while the microphone is open (rule 1).
+2. **Moves before unloads:** park or page, whichever is cheaper per model, always before any
+   unload. This is unchanged, within its constraints (the host floor, nothing beside work, the
+   bound over the card that §15 proposes, never a page for a parkable commit).
+3. **Unloads:**
+   - first, models NOT needed soon. Among them, GreedyDual-Size by idle time and cost, so the
+     oldest and cheapest go first;
+   - then, only if still short, models needed soon, in INCREASING bring-back cost: the cheapest
+     to reload first, the biggest last. In query mode that puts the 35B last; in embed mode, the
+     biggest encoder with work pending.
+
+- *Pro:* one rule with no names in it. A model chosen later as chat, or a new big encoder, gets the
+  same treatment.
+- *Con:* "needed soon" in embed mode depends on the backlog reading being current. A collection
+  whose backlog is read as empty while its next batch is being scanned could lose its encoder.
+  That reload is the cost of an unload the rule could not see coming; the backlog read is the
+  worker's own, so it is as current as the worker's scheduling.
+
+The tests R1 owes add these cases:
+- query mode: the chat model is unloaded last among needed-soon models, because of its cost;
+- embed mode: the encoder of a full collection with no backlog goes before one with a backlog;
+- needed-soon models are unloaded cheapest first.
