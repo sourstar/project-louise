@@ -343,6 +343,11 @@ def _reads_where_it_lies(root: Path, old: str) -> str | None:
         return (f"rename {old}: {', '.join(reads)} reads its text index where it lies "
                 f"({old}/index); `louise hold collection unshare` each first; nothing was "
                 f"changed")
+    # a sister reading her chunk texts from its table, by its name (B2)
+    from app.hold import chunk_text
+    why = chunk_text.depends(root, old, "rename")
+    if why:
+        return why
     heirs = origin_heirs(root, old)
     if heirs:
         return (f"rename {old}: {', '.join(heirs)} reads its origin directory where it "
