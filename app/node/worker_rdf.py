@@ -178,3 +178,80 @@ def stage_rdf(con, row, collection) -> None:
                + ("" if lead is row else f"; {row['uid']} deferred, left pending "
                                          f"({str(metas[0][1].get('msg', ''))[:200]})"),
                docs=n, secs=took, emit=n > 1 or lead is not row)
+
+
+#: guarded on the reader's row being the one read: the same record version
+#: (hashes and discovery signature), its parse still pending, no error since
+_COPY_PARSE = (
+    "UPDATE documents SET title=?,authors=?,lang=?,subjects=?,bookshelves=?,work=?,"
+    "work_kind=?,work_kind_basis=?,work_kind_v=?,rdf_done=1,updated_at=?{fts} "
+    "WHERE rowid=? AND +uid=? AND content_hash IS ? AND txt_hash IS ? AND path IS ? "
+    "AND mtime IS ? AND size IS ? AND rdf_done=0 AND error IS NULL")
+
+
+def copy_round(con, collection) -> bool:
+    """A reader's rdf stage (app/hold/text_index.py `copies_parse`): her
+    writer's parse copied onto her documents where the writer holds the same
+    record parsed — one parse of a corpus on the node however many sisters
+    hold it (operator, 2026-12-20; 02 §2.7). Her catalogue rows and
+    work_kind are made here from the copied values, her own; a document
+    whose language changed has its index marks reset, so the index copy
+    takes the writer's again (the old group's rows are the writer's to
+    delete, in the index the reader only reads). Invariant 2: the marks
+    commit with the catalogue written before them, in one `BEGIN IMMEDIATE`
+    per batch; a crash copies again. True when something was copied — a
+    walk window that copied nothing is not progress."""
+    from app.hold import text_index
+    from app.ask import work_kind
+    if not text_index.copies_parse(collection):
+        return False
+    rows, walked = text_index.parse_pending_rows(con, collection)
+    if not rows:
+        return False
+    t0 = time.monotonic()
+    r = text_index.role(collection)
+    plan = text_index.parse_plan(r, rows)            # the writer's reads, outside the lock
+    if not plan:
+        return False
+    plugin = collection.plugin_instance()
+    checked = plugin_io.metadata_checks(plugin)
+    found = text_index.issues_of(r, [row["uid"] for row, _w in plan], checked)
+    now = int(time.time())
+    own = not con.in_transaction
+    if own:
+        con.execute("BEGIN IMMEDIATE")
+    try:
+        entries, done = [], []
+        for row, w in plan:
+            moved = bool(row["fts_done"] or (row["fts_version"] or 0) > 0) and row["lang"] != w["lang"]
+            cur = con.execute(
+                _COPY_PARSE.format(fts=",fts_done=0" if moved else ""),
+                (w["title"], w["authors"], w["lang"], w["subjects"], w["bookshelves"], w["work"],
+                 *work_kind.row_values(collection, w["subjects"], w["bookshelves"]), now,
+                 int(row["rid"]), row["uid"], row["content_hash"], row["txt_hash"],
+                 row["path"], row["mtime"], row["size"]))
+            if not cur.rowcount:
+                continue
+            done.append(row["uid"])
+            entries.append((int(row["rid"]), w["title"], w["authors"], w["subjects"], w["lang"]))
+        if done:
+            issues_mod.record_many(con, [(u, found.get(u, [])) for u in done],
+                                   codes=issues_mod.declared(plugin), checked=checked, now=now)
+            # the catalogue before the marks commit, as stage_rdf's (invariant 2)
+            catalog.write(collection, entries)
+        if own:
+            con.execute("COMMIT")
+    except BaseException:
+        if own and con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    if not done:
+        return False
+    # committed: her index copy may take these now
+    text_index.parsed(collection, done)
+    took = time.monotonic() - t0
+    worker_shared._batch_log(con, "rdf", collection,
+                             f"copied {len(done)} documents' parse from {r.writer}, whose text index "
+                             f"this collection reads ({took:.2f}s{', walking' if walked else ''})",
+                             docs=len(done), secs=took, emit=True)
+    return True

@@ -1,0 +1,54 @@
+# Sisters share the work: what is shared, what is still done twice
+
+The rule (operator, 2026-12-20, non-negotiable; 02 §2.7): sisters share
+everything they can share, and any pending work is done once, for rdf as
+for every other function. wikipedia and wikipedia-nemo stay paused until
+the rule and its fixes ship together in one deploy.
+
+This note is the audit of `sisters-share-the-parse`, done 2026-12-20 by
+reading the code. Each row names what decides "the same work". The test
+`tests/test_sisters_share_the_work.py` (to be written) will hold this table
+to the code: a stage or a pass that works per collection over a corpus a
+sister also holds must appear here, either SHARED or OWN with its reason.
+
+## Already shared
+
+| Work | How | Same-work key |
+|---|---|---|
+| Acquisition, fetch | `recreate.share_origin` symlinks her origin folder to her sister's; `collections._one_acquirer` keeps one acquirer | the origin folder's resolved path |
+| Files cache, derived packs | `derived.place`/`tag` and `plate_cache.place`, keyed on the resolved origin | `derived.tag` |
+| Text index | `text_index.copy_marks` (2026-11-10) | `same_record` under the share's identity |
+| The parse (rdf) | `text_index.copies_parse`, `worker_rdf.copy_round` (2026-12-20) | the same |
+| A step-sister's gate | `read_run.adopt_sister_gate` | its method |
+
+## Still done twice: work (CPU, I/O)
+
+| # | Work | Where | Same-work key | Fix |
+|---|---|---|---|---|
+| W1 | Discovery scan: each sister walks and hashes the same origin | `worker_scan._scan_worker`, `discovery.sync_collection` | the origin path; per file (path, mtime, size), then `txt_hash` | a reader takes her sister's scan: the hashes come from the writer's rows, for the same file |
+| W2 | Embed-time text loading and chunk cutting; parses the origin for rows newer than her snapshot | `worker_embed._load_chunks`, `record_source.title_sections_and_source` | the layer's content key, uid, `content_hash` | chunks cut once, kept as derived data under `LOUISE_CACHE_DIR` and read by every sister with the same layer key |
+| W3 | The parse where the index is not shared: other layers, update or slices; and every collection that declares validity | `copies_parse` needs a placement and no validity | the parse lineage alone (plugin, origin, platform image, parser, cleaning, run) | a parse share on its own identity, not the index's; validity statements copied with the parse |
+| W4 | Maintainers per manifest: validity re-chaining and amendments, facets and edges per snapshot, content_hash fill, `_verify_cited`, `_refresh_anchor`, `_heal_origin_missing`, work_kind backfill | `worker_maintain` | uid, `content_hash`, the pass's version | each pass copies what its sister computed for the same key, where its result is not keyed on her own rowids |
+| W5 | Record reader caches and the one-in-1000 sampled re-parse | `record_source`, `pack.records.cached_index`, `ask/part_cache` | the part's `pieces_root` | caches keyed on `pieces_root`, not on her SHARD path |
+| W6 | Update runs: where each sister acquires, each parses changed units | `hold/update.py` | origin run, `record_differences` = ∅ | the second takes the first's records (`--records-from`), automatically |
+| W7 | Described step-sisters with the same method read the same figures twice; nothing stops two readers on one folder at once | `describer.carry`, `worker_models._sync_model_pass` | `describer.read_key` | readings carried across step-sisters by `read_key`; one reader per folder |
+
+## Still held twice: bytes
+
+| # | Bytes | Where | Note |
+|---|---|---|---|
+| B1 | SHARD parts and figures containers, copied per sister | `seed.seed_shards`, `seed.parts_of` | the earlier "choice B" of sister-shared-index.md; content-addressed storage (keyed on `pieces_root`) is a storage-format change, so the operator decides |
+| B2 | Chunk text stored again in each sister's vector table | `held_chunks` reads `text` | the Lance table's schema; a change is a format change |
+
+## Her own, by rule (not duplicates)
+
+These are keyed on her own rowids or on her own rules, so they are made
+from the shared result, never recomputed from the corpus:
+- catalogue rows;
+- work_kind;
+- issue rows and entity tags in her manifest (copied, not computed);
+- her vectors and figure vectors, in her own space;
+- live-count triggers.
+
+The genesis archive and bundle imports belong to a space: across encoders
+they are not the same work.

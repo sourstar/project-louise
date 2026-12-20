@@ -33,7 +33,8 @@ def _ingest_pending(con, collection=None) -> bool:
     batch (rdf/fts would otherwise starve behind it) or should happen now
     (nothing else to do on this thread). A sister reading a shared text
     index has no fts work of its own: its writer indexes."""
-    if con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone() is not None:
+    if not worker_shared._copies_parse(collection) and \
+            con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone() is not None:
         return True
     if worker_shared._reads_shared(collection):
         return False

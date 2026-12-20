@@ -600,6 +600,136 @@ def parsed(collection, uids: Iterable[str]) -> None:
         queue_of(collection.manifest_path).push(list(uids))
 
 
+# ---- the PARSE, shared as the index is (operator, 2026-12-20: "se ne faccia
+# uno solo"; 02 §2.7) ----------------------------------------------------------
+#
+# A reader's rdf stage copies her writer's parse where the writer holds the
+# same record parsed: every field rdf writes from a parse (title, authors,
+# lang, subjects, bookshelves, work, the issues the read met) is a function of
+# the record and of what the share's identity already pins — plugin, origin,
+# parser, cleaning, slicing, run. What is the READER's own is made here from
+# the copied values, never copied: her catalogue row (keyed on her rowids) and
+# work_kind (her own rules). A document her writer has not parsed is DEFERRED,
+# never an error, as for the index marks. One exception parses on its own: a
+# collection that declares validity (its chains are rebuilt from statements a
+# parse states, app/engines/validity.py), so no legal sister waits on a copy
+# this does not make.
+
+def copies_parse(collection) -> bool:
+    """Her rdf stage copies her writer's parse instead of parsing."""
+    try:
+        r = role(collection)
+    except Exception:   # noqa: BLE001 — a doubt parses on its own
+        return False
+    if not r.reader or r.withheld or r.writer_manifest is None:
+        return False
+    from ..engines import validity
+    try:
+        return validity.declared(collection) is None
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def _parse_queue_of(manifest_path) -> _Queue:
+    return queue_of(f"{manifest_path}#parse")
+
+
+def walk_parse_again(collection) -> None:
+    """A walk of the reader's rdf-pending rows is due (a thread starts)."""
+    q = _parse_queue_of(collection.manifest_path)
+    with q.lock:
+        q.walk_due, q.cursor = True, 0
+
+
+def parsed_by_writer(collection, uids: Iterable[str]) -> None:
+    """The writer committed these documents' parse: each sister that reads
+    her index copies it (after the commit: a reader reads committed rows)."""
+    if role(collection).reader:
+        return
+    root = _root_of(collection)
+    rs = readers(root, collection.name) if root is not None else []
+    uids = list(uids)
+    if not rs or not uids:
+        return
+    for m in rs:
+        _parse_queue_of(root / m / "state" / "manifest.sqlite").push(uids)
+
+
+_P_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, lang, "
+           "fts_done, fts_version")
+#: one reader row by uid, only while its parse is pending
+_P_ROW = (f"SELECT {_P_COLS} FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=0 "
+          f"AND error IS NULL")
+#: a walk window on the integer key (the `+`s keep the scope index out of the plan)
+_P_WALK = (f"SELECT {_P_COLS} FROM documents WHERE rowid>? AND rowid<=? AND +in_scope=1 "
+           f"AND +rdf_done=0 AND error IS NULL ORDER BY rowid LIMIT ?")
+#: what the writer's parse wrote, by uid
+_W_PARSE = ("SELECT uid, content_hash, txt_hash, path, mtime, size, rdf_done, error, title, "
+            "authors, lang, subjects, bookshelves, work FROM documents WHERE uid=?")
+
+
+def parse_pending_rows(con, collection) -> tuple[list, bool]:
+    """This round's candidates for a reader's parse copy: queued uids
+    first, else one window of the walk — `pending_rows`'s shape."""
+    q = _parse_queue_of(collection.manifest_path)
+    uids = q.take(COPY_BATCH)
+    if uids:
+        rows = [con.execute(_P_ROW, (u,)).fetchone() for u in uids]
+        return [r for r in rows if r is not None], False
+    with q.lock:
+        due, start = q.walk_due, q.cursor
+    if not due:
+        return [], False
+    top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
+    end = min(start + WALK_WINDOW, top)
+    rows = con.execute(_P_WALK, (start, end, COPY_BATCH)).fetchall() if end > start else []
+    reached = int(rows[-1]["rid"]) if len(rows) >= COPY_BATCH else end
+    with q.lock:
+        q.cursor = reached
+        if reached >= top:
+            q.walk_due = False
+    return list(rows), True
+
+
+def parse_plan(r: Role, rows: list) -> list[tuple[Any, Any]]:
+    """`(reader row, writer row)` for each row whose writer holds the same
+    record parsed, without error. Read on the writer's manifest, outside
+    the reader's write lock."""
+    if not rows or r.writer_manifest is None:
+        return []
+    wcon = writer_connection(r.writer_manifest)
+    plan = []
+    for row in rows:
+        w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
+        if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
+            continue
+        plan.append((row, w))
+    return plan
+
+
+def issues_of(r: Role, uids: list[str], checked: Iterable[str]) -> dict[str, list[tuple[str, str]]]:
+    """The issues the writer's parse recorded for `uids`, in the codes a
+    parse examines (`checked`): what the reader's own parse would record."""
+    out: dict[str, list[tuple[str, str]]] = {u: [] for u in uids}
+    if r.writer_manifest is None or not uids:
+        return out
+    scope = frozenset(checked)
+    wcon = writer_connection(r.writer_manifest)
+    for k in range(0, len(uids), 500):
+        part = uids[k:k + 500]
+        try:
+            got = wcon.execute(f"SELECT uid, code, detail FROM issues WHERE uid IN "
+                               f"({','.join('?' * len(part))})", part).fetchall()
+        except sqlite3.OperationalError as e:
+            if "no such table" not in str(e):
+                raise
+            return out
+        for uid, code, detail in got:
+            if code in scope:
+                out[uid].append((code, detail))
+    return out
+
+
 _W_ROW = ("SELECT uid, content_hash, txt_hash, path, mtime, size, fts_done, fts_version, "
           "entity_version, chunks, tokens FROM documents WHERE uid=?")
 _R_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, fts_done, "

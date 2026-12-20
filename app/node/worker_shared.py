@@ -203,6 +203,14 @@ def _reads_shared(collection) -> bool:
         return False
 
 
+def _copies_parse(collection) -> bool:
+    """A sister whose rdf stage copies her writer's parse
+    (`text_index.copies_parse`): never selected for rdf here."""
+    if collection is None:
+        return False
+    return text_index.copies_parse(collection)
+
+
 #: how long a collection's embed stage stays idle before its encoder's pin
 #: is restored (app/engines/model_pins.py): the idle boundary of the stage (two
 #: settle beats, as long as an idle on-demand embedder stayed loaded before
