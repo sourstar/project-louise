@@ -312,3 +312,40 @@ answer.
   the wire stopped with exit 3, and no pilot ran. Live Ask, reranking and
   translation failed the same way. Before a night's runs, check that
   `curl -s -o /dev/null -w '%{http_code}' <server>/v1/models` answers 200.
+
+## 14. Added 2026-12-20 — two windows are compared by what they carried
+
+The night the layout landed, the pair on the card read 16.4 chunks a second
+over 24 minutes of the afternoon before and 11.9 after the deploy, 9.8 over
+the first hour: "27 % down". Three hours went into it. The tree before the
+landing, the same pair, the same evening: 13.3 over 76 minutes, 6.8 in one
+24-minute slice of it, 6.4 to 24.6 by ten minutes (München's windows,
+docs/notes/architecture-layout.md §11, "The number"). Nothing had regressed.
+
+- **Chunks a second is not a unit across documents.** A chunk is one line
+  of a recital or a page of prose; one book held gutenberg's four streams
+  for thirty-five minutes. Compare by the characters sent: `--bench` prints
+  characters a second, a chunk, and per request-second held (since
+  2026-12-20; a record written before has none, and the row says so).
+- **Per request-second held is the figure for a shared card.** The corpus
+  gate had its 4 requests in service and as many waiting through both
+  windows: each collection's rate was the other's documents. A row with
+  another collection on the card is "not a setting's measurement", as the
+  bench has always printed; §6's "one job on the machine" says the same.
+- **The baseline is the tree before, on the same day.** The afternoon's
+  window was two deploys old and had the files' concurrency at 1 for its
+  first eight minutes. Ask first which windows the tree before the change
+  ran in; if there is none, there is no comparison yet.
+- **A past window's lines outlive the container.** `docker logs` starts at
+  the deploy; `db.log_event` also writes every line into the manifest's
+  `events` (the collection's stages) and the node's (the `sched` lines:
+  gate, keep, parse pool), the last 5,000 rows of each. The gate's
+  cumulative "admitted … served" of two lines gives the encoder's seconds a
+  request for the time between them.
+- **Read where the queue stands before reading the code.** Four in service
+  and four waiting at the gate says the app is not the limit, and that was
+  in the first `sched` line.
+- **Tokens are the standard unit and the node cannot read them yet:** an
+  embeddings answer carries no `usage` (the backend sets the count on its
+  gRPC result, LocalAI's HTTP layer drops it). Characters stand in for
+  them (app/rage/card_record.py says what adopting tokens takes).

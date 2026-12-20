@@ -110,7 +110,10 @@ class Recorder:
         # Documents and chunks embedded since the process started, per
         # collection: never pruned, so the card recorder can write the
         # per-second difference and a window's chunks/s comes from the same
-        # record as its busy share (app/rage/bench.py).
+        # record as its busy share (app/rage/bench.py). And the CHARACTERS of
+        # those chunks (the third figure, 2026-12-20): a chunk is 40
+        # characters or 4,000, so two windows of other documents compare by
+        # what the encoder was sent, never by how many pieces it came in.
         self._done: dict[str, list[int]] = {}
 
     def record_embed(self, collection: str, *, seconds: float, docs: int,
@@ -118,14 +121,22 @@ class Recorder:
         with self._lock:
             self._embed.setdefault(collection, _Stream()).add(
                 seconds, {"docs": docs, "chunks": chunks, "chars": chars})
-            done = self._done.setdefault(collection, [0, 0])
+            done = self._done.setdefault(collection, [0, 0, 0])
             done[0] += int(docs)
             done[1] += int(chunks)
+            done[2] += int(chars)
 
     def done(self) -> dict[str, tuple[int, int]]:
         """(documents, chunks) embedded since start, per collection."""
         with self._lock:
             return {name: (d[0], d[1]) for name, d in self._done.items()}
+
+    def sent(self) -> dict[str, tuple[int, int, int]]:
+        """(documents, chunks, characters) embedded since start, per
+        collection — `done()` with what the chunks carried, read under one
+        lock so a second's chunks and its characters are the same chunks'."""
+        with self._lock:
+            return {name: (d[0], d[1], d[2]) for name, d in self._done.items()}
 
     def record_fetch(self, collection: str, *, seconds: float, bytes_moved: int) -> None:
         """Bytes that actually crossed the network. Adopted files are
