@@ -346,25 +346,25 @@ their question; the five slow ones had 3–5, so other loads were deciding room 
 **10.1 A DEFECT: a question unloads a model it uses again later in the same chain.** 12-17
 19:52:32: "unloaded louise-chat-qwen3.6-35b-a3b (last used 0 min ago, 23,796 MiB) for
 louise-translate-madlad — 8,005 MiB needed, 3,516 free". The next answer paid ~40 s.
-- **Why: NOT YET KNOWN. My first reading was wrong.** The chain (`app/ask/question_chain.py`,
-  on main since 12-16) already says that a later stage's model "gives way … parked where
-  admitted, else paged; stopped only where the host's floor refuses the page, or the mode
-  unloads". Chat, used to read the language before translation and again for the answer, is
-  protected as "used before and again later". So an unload of the 35B comes from one of these:
-  1. a load that was NO question's: the keeper's query-mode preload of MADLAD over the card
-     (12-08), or the chain's end reload. Such a load protects only the live chains' running and
-     next stages, and otherwise unloads the oldest use, here "0 min ago";
-  2. the host floor (`page_floor_gib` 12) refused to page 23.8 GB, so the chain's rule stopped it;
-  3. no chain was live for that question.
-  The room decision record at 19:52:32 says which (its `question` flag, its kept list, the page
-  refusal and MemAvailable). It has been asked of München. **The fix is written only after that.**
-  Whatever the branch, the rule it must reach is the same, and it is stated now:
-  **B3. A model used within the last turn of a live conversation, or that a live chain uses later,
-  is never UNLOADED for a load that is not that conversation's own.** It is parked where its file
-  admits it, paged otherwise. A preload never unloads a model used in the last minutes.
-  - *Pro:* no 40 s reload inside a conversation. *Con:* such a load then pages on a fuller card
-    (§1b's hazard) or waits. With G1 and `park: true` on the 35B and MADLAD (a YAML change, the
-    operator's word), that page becomes a park.
+- **Why, from München's readings of 12-17.** No room decision of any question names that load:
+  every one recorded that evening carries `question: true`, and the event sits in a trace window
+  that began a second after it. No answer or search chain had been live for ~35 s. MemAvailable was
+  ~20 GB against a 12 GiB floor, so the 23.8 GB page was refused. So a load that was NO question's
+  (MADLAD put back after the TTS's load had unloaded it at 19:51:32) went to the oldest-use rule,
+  and its horizon held the 35B as fair game. Which caller it was cannot be read: the worker's log of
+  12-17 went with today's redeploy. It was not the keeper's over-the-card preload, which only pages
+  (`page_only`). **The fix does not depend on which caller it was.**
+- **B3, BUILT (`model_evict.CONVERSATION_S`, 5 min).** In query mode, a load that is not a person's
+  question's (not `question`, not `preempt`) never unloads a model used in the last five minutes.
+  It pages, or it waits and is deferred. A person's question pre-empts as before, and embed mode and
+  custom mode are unchanged.
+  - **Diagnostic, BUILT.** Every "card: unloaded …" line now ends "asked by <a person's question |
+    work outside a question | Louise's own load>, thread <name>, pid <pid>", so the next such unload
+    names its caller.
+  - *Pro:* no 40 s reload of a model the conversation is using. *Con:* such a load waits or is
+    deferred on a full card. A MADLAD put back after a TTS load then comes at the next question,
+    which loads it cold if nothing else gives way.
+  - *Tests:* tests/test_model_evict_page.py, four tests under "B3".
 
 **10.2 VAD timed out four times on 12-17**, beside other loads ("unloaded MADLAD, the reranker …
 for omnivoice" at 19:51:32). Each time the whole clip went to the STT, which took ~12 s against the

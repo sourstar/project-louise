@@ -20,6 +20,16 @@ measured (published figures disagree).
 
 ### 2026-12-20
 
+- **A LOAD THAT IS NO QUESTION'S NO LONGER UNLOADS THE CONVERSATION'S MODELS (architecture, B3;
+  docs/notes/voice-first.md §10.1).** 2026-12-17 19:52:32, in query mode: a translation load that no
+  question asked for found the host too short to page (MemAvailable ~20 GB, floor 12 GiB). It
+  unloaded the 35B chat model "last used 0 min ago", and the next question paid ~40 s. Now, in query
+  mode, a load that is not a person's question's never takes a model used in the last 5 minutes
+  (`model_evict.CONVERSATION_S`): it pages, or it waits and is deferred. Every unload line now names
+  who asked for the room (`_asked_by`: question / work / Louise's own, thread, pid), because the
+  caller of the 12-17 unload could not be read once the worker's log was gone. Tests:
+  test_model_evict_page.py "B3" (4). Branch `voice-first`; waits for the operator's word.
+
 - **THE PYTHON BACKENDS STATE THEIR TOKENS (architecture; a candidate until built and its runs gated).**
   LocalAI's server reports `usage.prompt_tokens` (v520 server 0022, live 13:36 UTC) only where the
   backend's `EmbeddingResult.prompt_tokens` is set. llama.cpp's sets it; ours did not, so pubmed's
