@@ -169,6 +169,156 @@ def test_a_collection_that_reads_no_one_is_read_as_before(pair):
     assert reads.record(pair.a) is None and reads.resolve(pair.a, {"x:1:0:1": None}) == {}
 
 
+def test_a_shown_text_of_another_version_is_marked_and_her_own_version_is_not(pair, monkeypatch):
+    """LENIENT IS SAID: her writer's current text for an older vector is
+    shown with `text_version_differs`, never passed off as the text matched;
+    her record cut again AS her vector was made is her own text, unmarked."""
+    taken = chunk_text.take(pair.b, [pair.rb])[pair.rb["uid"]]
+    embeddings.upsert_book(1, "en", taken, pair.b)
+    hits = embeddings.search("paragraph", k=10, collection=pair.b)
+    assert hits and not any(h.get(reads.DIFFERS) for h in hits), "her writer holds her version: nothing to say"
+    ra2 = _row(pair.a, 1, CH2, embedded=1)
+    embeddings.upsert_book(1, "en", _cut(pair.a, ra2, CHANGED, CH2), pair.a)
+    monkeypatch.setattr(reads, "RECUT", None)
+    hits = embeddings.search("paragraph", k=10, collection=pair.b)
+    later = [h for h in hits if h["text"] and "Rewritten" in h["text"]]
+    assert later and all(h[reads.DIFFERS] is True for h in later)
+    from app.ask import reader
+    shown = reader._chunks_from_lance(pair.b, 1)
+    assert any(c.get(reads.DIFFERS) for c in shown)
+    monkeypatch.setattr(reads, "RECUT", lambda c, by_book: {
+        x["id"]: (x["text"], embeddings.source_bytes(CH1)) for x in _cut(pair.b, pair.rb, SECTIONS, CH1)})
+    hits = embeddings.search("paragraph", k=10, collection=pair.b)
+    assert hits and all("Rewritten" not in h["text"] and not h.get(reads.DIFFERS) for h in hits), \
+        "her record, cut again as her vector was made, wins over her writer's later text"
+
+
+# ---- doubt 2: a taken text's hash is kept, its vector carried -----------------
+
+UPDATED = SECTIONS[:2] + [("Three", "A third paragraph rewritten. " * 40)]
+
+
+def test_a_taken_chunk_keeps_its_hash_so_her_next_version_carries_its_vector(pair, calls):
+    """06 §6.3 for a reading sister: her writer embeds the record's new
+    version FIRST, so her NULL rows no longer resolve strictly; her
+    `chunk_hashes` still name the text each vector was made for, and her
+    unchanged chunks are carried, never embedded again."""
+    con = db.connect(pair.b)
+    taken = chunk_text.take(pair.b, [pair.rb])[pair.rb["uid"]]
+    embeddings.upsert_book(1, "en", taken, pair.b, lock_con=con)
+    hashes = dict(con.execute("SELECT chunk_id, text_hash FROM chunk_hashes WHERE native_id=1").fetchall())
+    assert hashes == {c["id"]: embeddings.chunk_text_hash(c["text"]) for c in taken}, "recorded at the take"
+    assert set(_stored(pair.b).values()) == {None}
+    ra2 = _row(pair.a, 1, CH2, embedded=1)
+    v2 = _cut(pair.a, ra2, UPDATED, CH2)
+    embeddings.upsert_book(1, "en", v2, pair.a)              # the writer moves first
+    assert all(r["text"] is None for r in embeddings.held_chunks(pair.b, [1]).of(1).values())
+    old = {embeddings.chunk_text_hash(c["text"]) for c in taken}
+    changed = [c for c in v2 if embeddings.chunk_text_hash(c["text"]) not in old]
+    assert changed and len(changed) < len(v2)
+    rb2 = _row(pair.b, 1, CH2)
+    again = chunk_text.take(pair.b, [rb2])[rb2["uid"]]
+    before = len(calls)
+    counts = embeddings.EmbedCounts()
+    embeddings.upsert_book(1, "en", again, pair.b, lock_con=con, counts=counts)
+    assert calls[before:] == [c["text"] for c in changed], "only the changed chunks reached the encoder"
+    assert set(_stored(pair.b).values()) == {None}
+    assert dict(con.execute("SELECT chunk_id, text_hash FROM chunk_hashes WHERE native_id=1").fetchall()) == {
+        c["id"]: embeddings.chunk_text_hash(c["text"]) for c in again}
+    con.close()
+
+
+def test_a_reader_s_hashes_are_written_with_her_rows_never_before(pair):
+    """The batch path: her entries go when her rows of the document are about
+    to change, and come back in the write that adds them (`write_pending`)."""
+    con = db.connect(pair.b)
+    taken = chunk_text.take(pair.b, [pair.rb])[pair.rb["uid"]]
+    sink = embeddings.PendingWrites()
+    con.execute("INSERT INTO chunk_hashes(text_hash, chunk_id, native_id) VALUES(?,?,1)",
+                (b"x" * 16, "gutenberg:1:0:1"))
+    embeddings.upsert_book(1, "en", taken, pair.b, lock_con=con, sink=sink)
+    assert con.execute("SELECT count(*) FROM chunk_hashes WHERE native_id=1").fetchone()[0] == 0, \
+        "nothing names a text her table does not hold yet"
+    embeddings.write_pending(sink.take([1]), pair.b, lock_con=con)
+    assert con.execute("SELECT count(*) FROM chunk_hashes WHERE native_id=1").fetchone()[0] == len(taken)
+    con.close()
+
+
+# ---- strict where anything is shipped or checked ------------------------------
+
+def _moved_on(pair) -> list[str]:
+    """`b` took book 1, then her writer embedded another version of it."""
+    taken = chunk_text.take(pair.b, [pair.rb])[pair.rb["uid"]]
+    embeddings.upsert_book(1, "en", taken, pair.b)
+    ra2 = _row(pair.a, 1, CH2, embedded=1)
+    embeddings.upsert_book(1, "en", _cut(pair.a, ra2, CHANGED, CH2), pair.a)
+    return [c["id"] for c in taken]
+
+
+def test_a_check_never_passes_a_chunk_whose_text_does_not_resolve_strictly(pair, monkeypatch):
+    from app.bundles import verify_on_use
+    ids = _moved_on(pair)
+    monkeypatch.setattr(reads, "RECUT", lambda c, by_book: pytest.fail("a check never re-cuts"))
+    assert verify_on_use._texts_and_vectors(pair.b, ids) == {}
+    monkeypatch.setattr(verify_on_use, "pending", lambda con, cids: list(cids))
+    got = verify_on_use.verify_chunks(None, pair.b, ids, embed_fn=lambda t: pytest.fail("embedded"))
+    assert got["verified"] == 0 and got["failed"] == 0 and got["inconclusive"] == len(ids)
+
+
+def test_a_comparison_never_takes_another_version_s_text_for_hers(pair):
+    """genesis `unchanged_books`: a document compared on a text that does not
+    resolve strictly is never "unchanged" — it is written again."""
+    from app.bundles import genesis
+    ids = _moved_on(pair)
+    tbl = embeddings._conn(pair.b).open_table(embeddings.TABLE)
+    stored = tbl.search().where("book_id = 1").select(["id", "vector", "lang", "seq", "chapter"]).to_list()
+    cut = {c["id"]: c for c in _cut(pair.b, pair.rb, SECTIONS, CH1)}
+    rows = [dict(r, book_id=1, text=cut[r["id"]]["text"]) for r in stored]
+    assert set(r["id"] for r in rows) == set(ids)
+    assert genesis.unchanged_books(tbl, rows, [1], pair.b) == set()
+
+
+def test_a_bundle_carries_vectors_and_never_a_text(pair, monkeypatch):
+    """A bundle is chunk ids and vectors (09 §9.7; app/bundles/export.py
+    `_read_vectors`): no text of a reader is read to make one, so none can
+    ship unresolved or of another version. A SHARD is records, built from
+    the corpus: its builders never open a vector table."""
+    from app.bundles import export
+    ids = _moved_on(pair)
+    monkeypatch.setattr(reads, "resolve_marked", lambda *a, **k: pytest.fail("a bundle read a text"))
+    rows, _dim, _dtype = export._read_vectors(pair.b, [1])
+    assert sorted(r[0] for r in rows) == sorted(ids) and all(len(r) == 3 for r in rows)
+    for rel in ("app/hold/shard.py", "app/hold/snapshot.py", "app/hold/records.py"):
+        body = (ROOT / rel).read_text(encoding="utf-8")
+        assert "embeddings" not in body and "lancedb" not in body, rel
+
+
+# ---- the table says what it holds; a lost record is said -----------------------
+
+def test_a_table_holding_texts_read_elsewhere_says_so_and_a_lost_record_is_broken(pair):
+    from app.hold import change
+    assert not reads.marked(pair.b.lance_dir)
+    taken = chunk_text.take(pair.b, [pair.rb])[pair.rb["uid"]]
+    embeddings.upsert_book(1, "en", taken, pair.b)
+    assert reads.marked(pair.b.lance_dir) and not reads.marked(pair.a.lance_dir)
+    assert chunk_text.lost(pair.root, "b") is None
+    rec = chunk_text.record_at(pair.root, "b")
+    body = rec.read_bytes()
+    assert sorted(chunk_text.record(pair.root, "b")["reads"]) == ["a/lance", "a/state/manifest.sqlite"]
+    from app.store import collection_files as cf
+    assert change.pointed_from(pair.root, "a") == ["b"] and dict(cf.pointing(pair.root / "b", pair.root))
+    rec.unlink()
+    chunk_text.invalidate()
+    assert "no state/chunk-text.json says whose" in change.broken(pair.root, "b")["chunk-text"]
+    rec.write_bytes(body)
+    chunk_text.invalidate()
+    import shutil
+    shutil.rmtree(pair.a.lance_dir)
+    assert "is not there" in change.broken(pair.root, "b")["chunk-text"]
+    pair.a.lance_dir.mkdir()
+
+
+
 # ---- the key and the writer ----------------------------------------------------
 
 def _codex(layers, **kw):
@@ -305,6 +455,110 @@ def test_restore_gives_her_texts_back_and_removes_her_record(held_reader):
 def test_a_reader_without_a_writer_keeps_her_own_texts(held_reader, monkeypatch):
     monkeypatch.setattr(chunk_text, "LOAD_HELD", lambda r: [held_reader.b])
     assert "OWN" in chunk_text.migrate(held_reader.root, "b", dry_run=True)["own"]
+
+
+# ---- the migration of a table in several fragments, cut short ----------------
+
+def _own(nid: int) -> list:
+    """A book's own sections: no text two books share (`chunk_hashes` names
+    one holder per text, 06 §6.3)."""
+    return [(t, f"Book {nid}. " + body) for t, body in SECTIONS]
+
+
+@pytest.fixture
+def fragmented(tmp_path, isolated_config, calls, monkeypatch):
+    """`b` in six fragments (one write each), against `a`: books 1-2 TAKEN
+    (NULL already), 3-4 embedded by her with the same record (dropped by the
+    migration), 5 another record of hers (kept), 6 hers alone (kept)."""
+    root = tmp_path / "collections"
+    root.mkdir()
+    a, b = _collection(root, "a"), _collection(root, "b")
+    monkeypatch.setattr(chunk_text, "chunk_key", lambda c: "k")
+    monkeypatch.setattr(chunk_text, "LOAD", lambda r, n: {"a": a, "b": b}[n])
+    monkeypatch.setattr(chunk_text, "LOAD_HELD", lambda r: [a, b])
+    for nid in range(1, 6):
+        ra = _row(a, nid, CH1, embedded=1)
+        embeddings.upsert_book(nid, "en", _cut(a, ra, _own(nid), CH1), a)
+    con = db.connect(b)
+    for nid in range(1, 7):
+        ch, secs = (CH2, CHANGED) if nid == 5 else (CH1, _own(nid))
+        rb = _row(b, nid, ch, embedded=1)
+        taken = chunk_text.take(b, [rb]) if nid <= 2 else {}
+        chunks = taken[rb["uid"]] if taken else _cut(b, rb, secs, ch)
+        embeddings.upsert_book(nid, "en", chunks, b, lock_con=con)
+    con.close()
+    embeddings._conn(b).open_table(embeddings.TABLE).create_scalar_index("book_id")
+    return SimpleNamespace(root=root, a=a, b=b)
+
+
+def test_a_migration_of_many_fragments_cut_short_midway_is_finished_by_the_next_run(fragmented, monkeypatch):
+    root, b = fragmented.root, fragmented.b
+    ds = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
+    assert len(ds.get_fragments()) >= 3
+    before = _all(b)
+    taken = {i for i, t in before.items() if t is None}
+    assert taken and {i.split(":")[1] for i in taken} == {"1", "2"}
+    texts = {i: r["text"] for n in range(1, 7) for i, r in embeddings.held_chunks(b, [n]).of(n).items()}
+    real, done = chunk_text._compact, []
+
+    def stopped(ds, frags):
+        if done:
+            raise RuntimeError("stopped midway")
+        real(ds, frags)
+        done.append(len(frags))
+    monkeypatch.setattr(chunk_text, "_compact", stopped)
+    with pytest.raises(RuntimeError, match="stopped midway"):
+        chunk_text.migrate(root, "b", dry_run=False, batch_bytes=1)
+    assert chunk_text._steps(root, "b") == {str(b.lance_dir): "rewriting"} and done == [1]
+    mid = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
+    assert chunk_text._to_rewrite(mid), "fragments left to rewrite"
+    assert {i: r["text"] for n in range(1, 7) for i, r in embeddings.held_chunks(b, [n]).of(n).items()} == texts, \
+        "every text reads between two batches"
+    monkeypatch.setattr(chunk_text, "_compact", real)
+    got = chunk_text.migrate(root, "b", dry_run=False, batch_bytes=1)
+    assert got["tables"][0]["fragments_rewritten"] >= 2
+    after = _all(b)
+    assert {i for i, t in after.items() if t is None} == {i for i in before if i.split(":")[1] in "1234"}
+    assert {i: t for i, t in after.items() if t is not None} == {
+        i: t for i, t in before.items() if i.split(":")[1] in "56"}
+    ds = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
+    assert chunk_text._dropped_fields(ds) == set() and ds.list_indices()
+    assert {i: r["text"] for n in range(1, 7) for i, r in embeddings.held_chunks(b, [n]).of(n).items()} == texts
+    assert reads.marked(b.lance_dir) and not (root / "b" / "state" / chunk_text.JOURNAL).exists()
+    con = db.connect(b)
+    named = dict(con.execute("SELECT chunk_id, text_hash FROM chunk_hashes").fetchall())
+    con.close()
+    assert {i: named.get(i) for i in after if after[i] is None} == {
+        i: embeddings.chunk_text_hash(texts[i]) for i in after if after[i] is None}, \
+        "every NULL text is named by its hash: taken ones at the take, migrated ones by the migration"
+    got = chunk_text.restore(root, "b", dry_run=False)
+    assert got["record"] == "removed" and not reads.marked(b.lance_dir)
+
+
+def test_the_migration_adds_source_hashes_first_where_a_table_has_none(held_reader, monkeypatch):
+    """`prepare`: a table written before `source_hash` gets the column by
+    `hold vectors source-hashes` (app/hold/vector_sources.py) before any text
+    is weighed, so the saving is real."""
+    from app.hold import vector_sources
+    ds = embeddings._conn(held_reader.b).open_table(embeddings.TABLE).to_lance()
+    ds.drop_columns([embeddings.SOURCE_COLUMN])
+    embeddings.forget(held_reader.b)
+    seen = []
+    monkeypatch.setattr(vector_sources, "survey", lambda root, name, local, con: {"tables": [], "rows": 0})
+
+    def apply(root, name, local, con, *, state_dir, log=None, stop=None):
+        seen.append(name)
+        return {"added": 1}
+    monkeypatch.setattr(vector_sources, "apply", apply)
+    dry = chunk_text.migrate(held_reader.root, "b", dry_run=True)
+    assert "source_hashes" in dry["prepare"] and not seen
+    assert "no source_hash" in dry["tables"][0]["says"]
+    got = chunk_text.migrate(held_reader.root, "b", dry_run=False)
+    assert seen == ["b"] and got["prepare"] == {"added": 1}
+    ds = embeddings._conn(held_reader.b).open_table(embeddings.TABLE).to_lance()
+    ds.add_columns({embeddings.SOURCE_COLUMN: "CAST(NULL AS BINARY)"})
+    embeddings.forget(held_reader.b)
+    assert chunk_text.prepare(held_reader.root, "b", held_reader.b) is None, "a table with the column: nothing"
 
 
 # ---- every reader of the column is routed -------------------------------------

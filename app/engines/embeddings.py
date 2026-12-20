@@ -2192,12 +2192,53 @@ def record_chunk_hashes(con, book_id: int, chunks) -> None:
     later version of the same Work carry those vectors instead of embedding
     the same articles again (`cross_carry`). One holder per hash is enough,
     so a text two documents share names whichever wrote last."""
-    rows = [(chunk_text_hash(c["text"]), c["id"], int(book_id))
-            for c in chunks if _reusable(c)]
+    _write_chunk_hashes(con, book_id, _chunk_hashes_of(chunks))
+
+
+def _chunk_hashes_of(chunks) -> list[tuple[bytes, str]]:
+    return [(chunk_text_hash(c["text"]), c["id"]) for c in chunks if _reusable(c) and c.get("text") is not None]
+
+
+def _write_chunk_hashes(con, book_id: int, hashes) -> None:
+    rows = [(h, cid, int(book_id)) for h, cid in hashes]
     con.execute("DELETE FROM chunk_hashes WHERE native_id=?", (int(book_id),))
     if rows:
         con.executemany("INSERT OR REPLACE INTO chunk_hashes(text_hash, chunk_id, native_id) "
                         "VALUES(?,?,?)", rows)
+
+
+def _reads_texts_elsewhere(collection) -> bool:
+    """Does she read her NULL chunk texts from a writer's table (B2)? One
+    stat of her record."""
+    try:
+        return chunk_text.record(collection) is not None
+    except Exception:   # noqa: BLE001 — no record read: she writes her own
+        return False
+
+
+def _null_text_hashes(con, book_id: int, null_ids) -> dict[str, bytes]:
+    """A reading sister's rows whose text does not resolve strictly (B2: her
+    writer moved on): chunk id -> the hash of the text its vector was made
+    for, from her `chunk_hashes` (06 §6.3). Those entries are written with
+    her rows and removed before her rows of the document change
+    (`upsert_book`, `write_pending`), so an entry names the text of the row
+    under its id. Bounded by the document's own rows (`native_id`'s index)."""
+    want = set(null_ids)
+    if con is None or not want:
+        return {}
+    try:
+        got = con.execute("SELECT text_hash, chunk_id FROM chunk_hashes WHERE native_id=?",
+                          (int(book_id),)).fetchall()
+    except Exception:   # noqa: BLE001 — no table: nothing is known
+        return {}
+    out: dict[str, bytes] = {}
+    twice: set[str] = set()
+    for h, cid in got:
+        if cid in want:
+            if cid in out:
+                twice.add(cid)      # two texts named for one row: neither is trusted
+            out[cid] = bytes(h)
+    return {c: h for c, h in out.items() if c not in twice}
 
 
 def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> int:
@@ -2233,10 +2274,15 @@ def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> i
     if not found:
         return 0
     held = _by_chunk_id(list(found.values()), collection, with_text=True)
+    # a reading sister's holder row whose text her writer no longer holds
+    # (B2): its entry was written with the row (`_null_text_hashes`)
+    trusted = _reads_texts_elsewhere(collection)
     n = 0
     for h, cid in found.items():
         got = held.get(cid)
-        if got is not None and got[0] is not None and chunk_text_hash(got[0]) == h:
+        if got is None:
+            continue
+        if (chunk_text_hash(got[0]) == h) if got[0] is not None else trusted:
             carry[h] = got[1]
             n += 1
     return n
@@ -2640,10 +2686,15 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # intact, so every chunk was re-embedded to learn what it already
         # knew — 73 encoder calls where 3 were needed.
         if reuse:
-            # a reader's row whose text her writer no longer holds (B2) carries
-            # nothing: the text its vector was made for is not known
             carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()
                      if r.get("text") is not None}
+            # a reading sister's row whose text her writer no longer holds
+            # (B2: the writer embedded the record's new version first): the
+            # text its vector was made for is named by her `chunk_hashes`,
+            # written with the row
+            nulls = [i for i, r in have.items() if r.get("text") is None]
+            for cid, h in _null_text_hashes(lock_con, book_id, nulls).items():
+                carry.setdefault(h, have[cid]["vector"])
         done = set()
     if given:
         # `given`: chunk_id -> vector from an accepted bundle held here that
@@ -2659,8 +2710,13 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         counts.reused += len(done)
     from app.engines import validity as validity_mod
     versioned = lock_con is not None and validity_mod.declared(collection) is not None
+    # a reading sister (B2) keeps the hash of every chunk text she holds a
+    # vector for, as a versioned collection does: her NULL rows' texts are
+    # named there once her writer moves on, and her next version carries
+    # their vectors (06 §6.3)
+    reader = lock_con is not None and _reads_texts_elsewhere(collection)
     if not todo:
-        if versioned:
+        if versioned or reader:
             record_chunk_hashes(lock_con, book_id, chunks)
         return len(chunks)          # already complete; nothing to embed
     if versioned:
@@ -2672,13 +2728,19 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         crossed = cross_carry(lock_con, collection, todo, carry, exclude_book=int(book_id))
         if counts is not None and crossed:
             counts.crossed += crossed
+    if reader:
+        # her entries go BEFORE her rows of the document change: one left
+        # over a row rewritten by an interrupted write would name another
+        # text than its vector's
+        lock_con.execute("DELETE FROM chunk_hashes WHERE native_id=?", (int(book_id),))
     if sink is not None and len(todo) <= config.EMBED_SLICE_CHUNKS:
         # one slice: embedded here, committed with the rest of its batch
         sink.put(PendingDoc(int(book_id),
                             _rows_for(book_id, lang, todo, recipe, carry, dtype,
                                       collection, counts, columns, source=source),
-                            purge=rebuild, seen=seen))
-        if versioned:
+                            purge=rebuild, seen=seen,
+                            hashes=_chunk_hashes_of(chunks) if reader else None))
+        if versioned and not reader:
             record_chunk_hashes(lock_con, book_id, chunks)
         return len(todo) + len(done)
 
@@ -2709,6 +2771,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
                     # account for may have written this document since
                     _drop_clashing(tbl, book_id, [r["id"] for r in rows])
                 tbl.add(_conform(tbl, rows))
+                chunk_text.mark(tbl, rows)
                 seen = tbl.version
                 _note_own_versions(db.uri, before + 1, seen, book_id)
             else:
@@ -2729,6 +2792,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
                     else:
                         _drop_clashing(tbl, book_id, [r["id"] for r in rows])
                     tbl.add(_conform(tbl, rows))
+                chunk_text.mark(tbl, rows)
                 seen = tbl.version
                 _note_own_versions(db.uri, before + 1, seen, book_id)
         written += len(rows)
@@ -2743,7 +2807,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
             raise EmbedInterrupted(
                 f"stopped after {written} of {len(todo)} chunks; "
                 f"the document resumes from what is already written")
-    if versioned:
+    if versioned or reader:
         record_chunk_hashes(lock_con, book_id, chunks)
     return written + len(done)
 
@@ -2884,6 +2948,9 @@ class PendingDoc:
     rows: list
     purge: bool       # rebuilt: its stored rows go first
     seen: int         # the version its read of held rows was judged against
+    #: a reading sister's chunk hashes (B2), recorded with the write itself
+    #: (`write_pending`): never before her rows are there
+    hashes: list | None = None
 
 
 class PendingWrites:
@@ -2937,6 +3004,7 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
         with _write_lock(lock_con, parts=list(parts.values())):
             for v, books in groups.items():
                 write_pending([by_book[int(b)] for b in books], parts[v])
+            _record_pending_hashes(lock_con, docs)
             if on_written is not None:
                 on_written()
         return
@@ -2967,9 +3035,21 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
                 _drop_clashing_many(tbl, {d.book_id: [r["id"] for r in d.rows]
                                           for d in docs if not d.purge})
                 tbl.add(_conform(tbl, rows))
+        chunk_text.mark(tbl, rows)
         _note_own_versions(db.uri, before + 1, tbl.version, [d.book_id for d in docs])
+        _record_pending_hashes(lock_con, docs)
         if on_written is not None:
             on_written()
+
+
+def _record_pending_hashes(lock_con, docs) -> None:
+    """A reading sister's chunk hashes (`PendingDoc.hashes`), recorded once
+    her rows are added, in the transaction that marks them."""
+    if lock_con is None:
+        return
+    for d in docs:
+        if d.hashes is not None:
+            _write_chunk_hashes(lock_con, d.book_id, d.hashes)
 
 
 def _purge_books(tbl, book_ids) -> None:
@@ -3394,6 +3474,9 @@ def search(query: str, k: int = 20, langs: list[str] | None = None, collection=N
             "lang": row["lang"],
             "text": row["text"],
             "source": "dense",
+            # a reading sister's text of another version than her vector's,
+            # shown and said (B2; app/engines/chunk_text.py `DIFFERS`)
+            **({chunk_text.DIFFERS: True} if row.get(chunk_text.DIFFERS) else {}),
         })
     return out
 

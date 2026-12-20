@@ -237,9 +237,14 @@ def verify_chunks(con, collection, chunk_ids: list[str], *, embed_fn=None,
         return {"checked": 0, "verified": 0, "failed": 0, "inconclusive": 0, "quarantined": []}
 
     stored = _texts_and_vectors(collection, targets)
+    # a reading sister's text that does not resolve STRICTLY (B2: her writer
+    # no longer holds the version her vector was made for) is absent from
+    # `stored`: never checked against another version's text, never passed,
+    # counted inconclusive and left imported, cited again later
+    unresolved = len([cid for cid in targets if cid not in stored])
     targets = [cid for cid in targets if cid in stored and stored[cid][0]]
     if not targets:
-        return {"checked": 0, "verified": 0, "failed": 0, "inconclusive": 0, "quarantined": []}
+        return {"checked": 0, "verified": 0, "failed": 0, "inconclusive": unresolved, "quarantined": []}
     # what each is re-embedded as: the stored text, or a pair layer's chunk
     # re-cut from its record; one the record does not give back cannot be
     # checked here — inconclusive, left imported, cited again later
@@ -247,7 +252,7 @@ def verify_chunks(con, collection, chunk_ids: list[str], *, embed_fn=None,
     unchecked = [cid for cid in targets if cid not in inputs]
     targets = [cid for cid in targets if cid in inputs]
     if not targets:
-        return {"checked": 0, "verified": 0, "failed": 0, "inconclusive": len(unchecked),
+        return {"checked": 0, "verified": 0, "failed": 0, "inconclusive": len(unchecked) + unresolved,
                 "quarantined": []}
 
     if embed_fn is not None:
@@ -271,7 +276,7 @@ def verify_chunks(con, collection, chunk_ids: list[str], *, embed_fn=None,
     floor, floor_source = _verify_floor(con)
     states = ledger.verification_states(con, targets)
     verified = failed = 0
-    inconclusive = len(unchecked)
+    inconclusive = len(unchecked) + unresolved
     culprits: set[str] = set()
     misses: list[tuple[str, np.ndarray, float]] = []
     for cid, fresh_raw in zip(targets, recomputed):

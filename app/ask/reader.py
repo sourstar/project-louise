@@ -217,7 +217,10 @@ def _chunks_from_lance(collection, book_id: int) -> list[dict]:
     except Exception:   # noqa: BLE001
         return []
     return _ordered([{"chunk_id": r["id"], "seq": r.get("seq"), "chapter": r.get("chapter") or "",
-                      "text": r.get("text") or ""} for r in rows])
+                      "text": r.get("text") or "",
+                      # another version's text, shown and said (B2, lenient;
+                      # `_ordered` keeps it)
+                      **({chunk_text.DIFFERS: True} if r.get(chunk_text.DIFFERS) else {})} for r in rows])
 
 
 def _seq_of(chunk: dict) -> int:
@@ -243,7 +246,8 @@ def _ordered(chunks: list[dict]) -> list[dict]:
             continue
         seen.add(cid)
         out.append({"chunk_id": cid, "seq": _seq_of(c), "chapter": c.get("chapter") or "",
-                    "text": c.get("text") or ""})
+                    "text": c.get("text") or "",
+                    **({chunk_text.DIFFERS: True} if c.get(chunk_text.DIFFERS) else {})})
     return out
 
 

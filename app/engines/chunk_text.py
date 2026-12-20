@@ -9,8 +9,10 @@ hold the same text under the same chunk id — `{source}:{native_id}:{seq}:
 {chunker version}` names no collection (app/format/chunking.py `_mk`) — so the
 text is stored ONCE: in the WRITING sister's own table, which keeps it and is
 never rewritten. A READING sister's row of such a chunk keeps `text` NULL
-and her static record, `<name>/state/chunk-text.json` (`{"writer", "key"}`),
-names the table it is read from.
+and her static record, `<name>/state/chunk-text.json` (`{"writer", "key",
+"reads"}`: the writer by name, the chunk key, and the places in the writer's
+folder she reads, from the collections root), names the table it is read
+from.
 
 THE RULE OF A NULL: a reader's row has a NULL `text` only where, when it was
 written, her writer's table held the same chunk id with the same
@@ -32,7 +34,11 @@ readers to it):
   record moved on and the reader will follow it); then the record cut again
   (`RECUT`, which the hold layer installs: the same pure function of the
   same record, invariant 3). A hit's text is resolvable while the reader
-  holds the record.
+  holds the record. A text SHOWN that is not the one its vector was made
+  for (the writer's, or the record cut again, under another `source_hash`)
+  is MARKED: the row carries `DIFFERS` (`text_version_differs`), so a page
+  says the passage shown is a later version than the one matched — never
+  passed off as the matched text, never hidden.
 
 `RECUT` is installed by app/hold/chunk_text.py (a dependency inverted: the
 engines layer does not import the hold layer, app/layout.toml).
@@ -52,6 +58,16 @@ RECORD = "chunk-text.json"
 #: the key a chunk dict carries when its text is her writer's: the embed
 #: stage writes NULL for it (`embeddings._rows_for`)
 TEXT_AT = "text_at"
+#: the key a SHOWN row carries when its text is another version of its
+#: record than the one its vector was made for (lenient reads only)
+DIFFERS = "text_version_differs"
+
+#: the vector table's schema metadata key a table holding a NULL text
+#: carries (set with the first such row, removed by a restore that gives
+#: every text back): what lets `hold.change.broken` see, in one read of the
+#: table's manifest, a table whose texts are read elsewhere and no record
+#: naming where
+MARK = "louise.chunk_text"
 
 #: (collection, {book_id: {chunk_id: source bytes or None}}) -> {chunk_id:
 #: (text, source bytes or None)}: the record cut again, by the hold layer
@@ -103,6 +119,52 @@ def read_record(path: Path) -> dict | None:
 def invalidate() -> None:
     with _lock:
         _records.clear()
+
+
+def mark(tbl, rows) -> None:
+    """After a write of `rows` to the LanceDB table `tbl`: where one row's
+    text is NULL and the table does not yet say so, its schema metadata says
+    `MARK` (one commit, the first time; Lance keeps it through appends,
+    column changes and compaction)."""
+    if not any(r.get("text") is None for r in (rows.to_pylist() if hasattr(rows, "to_pylist") else rows)):
+        return
+    meta = tbl.schema.metadata or {}
+    if MARK.encode() not in meta:
+        tbl.to_lance().update_schema_metadata({MARK: "1"})
+
+
+def _table_path(table_dir: Path) -> Path:
+    from . import embeddings
+    return Path(table_dir) / f"{embeddings.TABLE}.lance"
+
+
+def marked(table_dir: Path) -> bool:
+    """Does the table under `table_dir` say it holds texts read elsewhere?
+    One read of its manifest; False where there is no table."""
+    path = _table_path(table_dir)
+    if not path.exists():
+        return False
+    try:
+        import lance
+        return MARK.encode() in (lance.dataset(str(path)).schema.metadata or {})
+    except Exception:   # noqa: BLE001 — an unreadable table says nothing
+        return False
+
+
+def set_mark(table_dir: Path, on: bool) -> None:
+    """`MARK` set or removed on the table under `table_dir` (the migration
+    and the restore, which write the column outside the embed stage)."""
+    import lance
+    path = _table_path(table_dir)
+    if not path.exists():
+        return
+    ds = lance.dataset(str(path))
+    meta = {k.decode(): v.decode() for k, v in (ds.schema.metadata or {}).items()}
+    if on and MARK not in meta:
+        ds.update_schema_metadata({MARK: "1"})
+    elif not on and MARK in meta:
+        meta.pop(MARK)
+        ds.update_schema_metadata(meta, replace=True)
 
 
 def record(collection) -> dict | None:
@@ -182,8 +244,16 @@ def resolve(collection, wanted: dict[str, Any], *, strict: bool = True) -> dict[
     reader row's `source_hash` (16 bytes, or None). Returns chunk id -> text
     for the ids resolved, as the module's docstring says (strict, or lenient
     for what is shown). {} for a collection that reads no one's text."""
+    texts, _differs = resolve_marked(collection, wanted, strict=strict)
+    return texts
+
+
+def resolve_marked(collection, wanted: dict[str, Any], *,
+                   strict: bool = True) -> tuple[dict[str, str], set[str]]:
+    """`resolve`, and the ids whose text is ANOTHER version than the one the
+    row's vector was made for (lenient only: strict never answers one)."""
     if not wanted:
-        return {}
+        return {}, set()
     from . import embeddings
     out: dict[str, str] = {}
     later: dict[str, str] = {}
@@ -205,8 +275,10 @@ def resolve(collection, wanted: dict[str, Any], *, strict: bool = True) -> dict[
             elif not strict:
                 later[cid] = r["text"]
     if strict:
-        return out
-    left = {c: s for c, s in wanted.items() if c not in out and c not in later}
+        return out, set()
+    # the record cut again for every id not yet the vector's own text: where
+    # her record is still the version her vector was made for, it is
+    left = {c: s for c, s in wanted.items() if c not in out}
     if left and RECUT is not None:
         by_book: dict[int, dict[str, Any]] = {}
         for c, s in left.items():
@@ -217,24 +289,32 @@ def resolve(collection, wanted: dict[str, Any], *, strict: bool = True) -> dict[
             cut = RECUT(collection, by_book)
         except Exception:   # noqa: BLE001 — a record that cannot be cut resolves nothing
             cut = {}
-        for c in left:
-            if c in cut:
-                later[c] = cut[c][0]
-    return {**later, **out}
+        for c, mine in left.items():
+            if c not in cut:
+                continue
+            mine = None if mine == embeddings.NO_SOURCE else mine
+            if mine is not None and cut[c][1] == mine:
+                out[c] = cut[c][0]          # the record as the vector was made: the same text
+            else:
+                later.setdefault(c, cut[c][0])
+    return {**later, **out}, set(later) - set(out)
 
 
 def fill_rows(collection, rows: list[dict], *, strict: bool = True,
               id_key: str = "id", text_key: str = "text") -> set[str]:
     """`resolve` for a list of row dicts (each with its id, text and, where
-    read, `source_hash`), in place. Returns the ids left without a text."""
+    read, `source_hash`), in place; lenient, a row given another version's
+    text carries `DIFFERS` = True. Returns the ids left without a text."""
     from . import embeddings
     need = {r[id_key]: r.get(embeddings.SOURCE_COLUMN) for r in rows if r.get(text_key) is None}
     if not need:
         return set()
-    got = resolve(collection, need, strict=strict)
+    got, differs = resolve_marked(collection, need, strict=strict)
     for r in rows:
         if r.get(text_key) is None and r[id_key] in got:
             r[text_key] = got[r[id_key]]
+            if r[id_key] in differs:
+                r[DIFFERS] = True
     return set(need) - set(got)
 
 

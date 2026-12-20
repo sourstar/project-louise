@@ -38,7 +38,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | # | Bytes | Where | Note |
 |---|---|---|---|
 | B1 | SHARD parts and figures containers, copied per sister | `seed.seed_shards`, `seed.parts_of` | the earlier "choice B" of sister-shared-index.md; content-addressed storage (keyed on `pieces_root`) is a storage-format change, so the operator decides |
-| B2 **done** (app/engines/chunk_text.py, app/hold/chunk_text.py) | Chunk text stored again in each sister's vector table | `held_chunks` reads `text` | a reader's text is NULL where her writer holds the same id and `source_hash`; every read resolves it there (strict for reuse and checks, lenient for what is shown); `migrate` rewrites a held reader, `restore` gives the texts back; 09 §9.6 amended |
+| B2 **done** (app/engines/chunk_text.py, app/hold/chunk_text.py) | Chunk text stored again in each sister's vector table | `held_chunks` reads `text` | a reader's text is NULL where her writer holds the same id and `source_hash`; every read resolves it there (strict for reuse and checks, lenient for what is shown); `migrate` (after `hold vectors source-hashes` where a table lacks the column) rewrites a held reader, `restore` gives the texts back; her record is read elsewhere (`elsewhere = "another"`, `change.broken` kind `chunk-text`); her `chunk_hashes` name each NULL text, so her next version carries its vectors; a shown text of another version is marked `text_version_differs`; 09 §9.6 amended |
 
 ## Her own, by rule (not duplicates)
 

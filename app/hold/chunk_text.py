@@ -143,7 +143,13 @@ def write_record(root: Path, name: str, writer: str, key: str | None) -> None:
     """Her static record, synced (the file, then its directory): written
     before the first NULL text, so a NULL is never without its writer."""
     from . import text_index
-    text_index._write_json(record_at(root, name), {"writer": writer, "key": key}, durable=True)
+    from app.store import vector_place
+    # the places she reads, from the collections root: what says, from the
+    # disk alone, that she reads inside her writer's folder
+    # (`collection_files.pointing`, `change.pointed_from`)
+    reads_at = [f"{writer}/{vector_place.TABLE_DIR}", f"{writer}/state/manifest.sqlite"]
+    text_index._write_json(record_at(root, name), {"writer": writer, "key": key, "reads": reads_at},
+                           durable=True)
     invalidate()
 
 
@@ -152,7 +158,6 @@ _groups: dict[str, tuple[float, dict[str, str]]] = {}
 
 
 def _held_collections(root: Path) -> list:
-    from app.engines import collections as collections_mod
     from . import deposit
     out = []
     root = Path(root)
@@ -160,9 +165,8 @@ def _held_collections(root: Path) -> list:
         if d.name.startswith(".") or not d.is_dir():
             continue
         try:
-            f = deposit.held_file(root, d.name)
-            if f.is_file():
-                out.append(collections_mod._load_one(f))
+            if deposit.held_file(root, d.name).is_file():
+                out.append(_load(root, d.name))
         except Exception:   # noqa: BLE001 — a file that does not load holds no group
             continue
     return out
@@ -371,6 +375,30 @@ def depends(root: Path, name: str, verb: str) -> str | None:
             f"(`chunk_text.restore`, " + "; ".join(f"`{r}`" for r in rs) + "); nothing was changed")
 
 
+def lost(root: Path, name: str) -> str | None:
+    """What `name` reads of a sister's chunk texts that is not where it
+    reads it (`hold.change.broken`'s `chunk-text`), or None: her record names
+    a writer whose vector table is not there, or her table says it holds
+    NULL texts (`reads.MARK`) and no record names whose. Bounded: a stat
+    and, without a record, one read of each table's manifest."""
+    from app.engines import spaces
+    from app.store import vector_place
+    root = Path(root)
+    rec = reads.read_record(record_at(root, name))
+    if rec is not None:
+        w = rec["writer"]
+        table = vector_place.table_dir(root, w)
+        if not (root / w).is_dir() or not table.exists():
+            return (f"{name} reads its chunk texts from {w}'s vector table (state/{RECORD}), and "
+                    f"{table} is not there")
+        return None
+    lance = cf.at(root / name, "lance")
+    if lance.is_dir() and any(reads.marked(d) for d in spaces._table_dirs(lance)):
+        return (f"{name}'s vector table holds chunk texts read at a sister's (NULL, 09 §9.6) and no "
+                f"state/{RECORD} says whose")
+    return None
+
+
 def carry_record(root: Path, from_name: str, to_name: str) -> bool:
     """A carry that moves or copies a reader's vector table carries her
     record with it: the NULL texts in it are read where hers were."""
@@ -388,9 +416,15 @@ def _journal(root: Path, name: str) -> Path:
 
 
 def _load(root: Path, name: str):
+    """The collection as the node runs it (its held file) under the node's
+    own root; elsewhere its local side as every `hold` verb builds it
+    (`records.local_collection`) — `deposit.held_file`'s one rule."""
     from app.engines import collections as collections_mod
-    from . import deposit
-    return collections_mod._load_one(deposit.held_file(root, name))
+    from . import collection as col, deposit, records as rec
+    node_root = collections_mod.louise_root() / "collections"
+    if Path(root).resolve() == node_root.resolve():
+        return collections_mod._load_one(deposit.held_file(root, name))
+    return rec.local_collection(root, name, col.read(root, name, exact=True))
 
 
 #: how one collection is loaded for the migration (a test stands in its own)
@@ -464,10 +498,11 @@ def _disk(path: Path) -> int:
     return total
 
 
-def _decide(view, writer, batch) -> list:
+def _decide(view, writer, batch, *, nulled: Callable[[list], None] | None = None) -> list:
     """Each row's text after the migration: None where her writer holds the
     same chunk id with the same `source_hash` and the same text byte for
-    byte; her own text otherwise."""
+    byte; her own text otherwise. `nulled` is given (text hash, chunk id,
+    book id) of each row whose text goes."""
     from app.engines import embeddings
     ids = batch.column("id").to_pylist()
     texts = batch.column("text").to_pylist()
@@ -479,7 +514,37 @@ def _decide(view, writer, batch) -> list:
     for i, t, s in zip(ids, texts, srcs):
         w = theirs.get(i)
         out.append(None if (t is None or (s is not None and w is not None and w == (t, s))) else t)
+    if nulled is not None:
+        books_ = batch.column("book_id").to_pylist()
+        nulled([(embeddings.chunk_text_hash(t), i, int(b))
+                for i, t, n, b in zip(ids, texts, out, books_) if t is not None and n is None])
     return out
+
+
+def _note_hashes(root: Path, name: str) -> Callable[[list], None]:
+    """(text hash, chunk id, book id) of the rows a migration leaves NULL,
+    into her manifest's `chunk_hashes` (06 §6.3): the text each vector was
+    made for stays named once her writer moves on, so her next version of
+    the record carries those vectors (`embeddings._null_text_hashes`). An
+    entry of the same row first goes: one row, one text."""
+    import sqlite3
+    path = cf.at(Path(root) / name, "state/manifest.sqlite")
+
+    def note(items: list) -> None:
+        if not items or not path.is_file():
+            return
+        con = sqlite3.connect(path, timeout=60, isolation_level=None)
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("BEGIN IMMEDIATE")
+            con.executemany("DELETE FROM chunk_hashes WHERE native_id=? AND chunk_id=?",
+                            [(b, i) for _h, i, b in items])
+            con.executemany("INSERT OR REPLACE INTO chunk_hashes(text_hash, chunk_id, native_id) "
+                            "VALUES(?,?,?)", items)
+            con.execute("COMMIT")
+        finally:
+            con.close()
+    return note
 
 
 def _eligibility(root: Path, name: str, collection) -> tuple[str | None, str | None]:
@@ -545,6 +610,31 @@ def survey_table(view, writer) -> dict[str, Any]:
             "freed_bytes": freed if drop else 0, "peak_extra_bytes": (kept_disk + largest) if drop else 0}
 
 
+def prepare(root: Path, name: str, c, *, dry_run: bool = True,
+            log: Callable[[str], None] = quiet) -> dict[str, Any] | None:
+    """The migration's first step: `hold vectors source-hashes` (app/hold/
+    vector_sources.py, the same `survey` and `apply`) on her tables that have
+    no `source_hash` column — without it no text of hers can be shown to be
+    her writer's, and nothing would be dropped. None where every table has
+    the column. The node stopped, as for the migration."""
+    from app.engines import embeddings
+    from app.store import db
+    from . import lock as lock_mod, vector_sources
+    lacking = [v for v in _views(c) if (ds := _dataset(v)) is not None
+               and embeddings.SOURCE_COLUMN not in ds.schema.names]
+    if not lacking:
+        return None
+    con = db.connect(c)
+    try:
+        if dry_run:
+            return {"source_hashes": "would be added first (`hold vectors source-hashes`); the texts each "
+                                     "frees are counted once they are", **vector_sources.survey(root, name, c, con)}
+        log(f"[chunk-text] {name}: {len(lacking)} table(s) without source_hash: `hold vectors source-hashes` first")
+        return vector_sources.apply(root, name, c, con, state_dir=lock_mod.state_dir(root, name), log=log)
+    finally:
+        con.close()
+
+
 def migrate(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str], None] = quiet,
             batch_bytes: int = BATCH_BYTES) -> dict[str, Any]:
     """B2's migration of one held READER, the node stopped: each of her
@@ -559,7 +649,12 @@ def migrate(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
     the table's schema and fragments, and the journal says what was done.
 
     `dry_run`: the report alone, per table: rows, texts dropped and their
-    bytes, bytes freed on disk, the peak extra. Nothing is written."""
+    bytes, bytes freed on disk, the peak extra. Nothing is written.
+
+    Its first step is `prepare` (`hold vectors source-hashes` where a table
+    has no `source_hash`), so the saving is real on a table written before
+    the column. The texts it leaves NULL have their hashes recorded in her
+    `chunk_hashes` (`_note_hashes`)."""
     root = Path(root)
     invalidate()
     c = LOAD(root, name)
@@ -568,6 +663,9 @@ def migrate(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
     if w is None:
         return {**out, "own": why}
     out["writer"] = w
+    prepared = prepare(root, name, c, dry_run=dry_run, log=log)
+    if prepared is not None:
+        out["prepare"] = prepared
     writer_c = None
     if record(root, name) is None:
         if dry_run:
@@ -581,6 +679,10 @@ def migrate(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
             tables.append(survey_table(view, writer_c))
         else:
             tables.append(_migrate_table(root, name, view, writer_c, log=log, batch_bytes=batch_bytes))
+            ds = _dataset(view)
+            if ds is not None and "text" in ds.schema.names and ds.count_rows(filter="text IS NULL"):
+                # the table says it holds texts read elsewhere (`reads.MARK`)
+                reads.set_mark(view.lance_dir, True)
     out["tables"] = tables
     if dry_run:
         out["freed_bytes"] = sum(t.get("freed_bytes", 0) for t in tables)
@@ -624,7 +726,9 @@ def _migrate_table(root: Path, name: str, view, writer, *, log, batch_bytes: int
     import lance
     import pyarrow as pa
     from app.engines import embeddings
-    decide = decide or (lambda batch: _decide(view, writer, batch))
+    if decide is None:
+        nulled = _note_hashes(root, name)
+        decide = (lambda batch: _decide(view, writer, batch, nulled=nulled))
     ds = _dataset(view)
     where = str(view.lance_dir)
     if ds is None:
@@ -756,6 +860,8 @@ def restore(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
             if nulls else {"table": str(view.lance_dir), "null_rows": 0}
         res["unresolved"] = missing[0]
         unresolved += missing[0]
+        if not missing[0]:
+            reads.set_mark(view.lance_dir, False)
         tables.append(res)
     out["tables"] = tables
     if not dry_run:
