@@ -2361,10 +2361,32 @@ min). Here, on the same tree, the whole suite: 18,237 passed, 42 skipped,
   through the one removal step, one more indexed read of the vector table
   a withdrawal. And no state of the split worker is assigned in one module
   and held as a copy in another. That is a reading of the code, not the
-  node's number. Asked of München: a full hour of both
-  days, each collection's row and the card's shares, text told from
-  figures. A tenth less, text against text, is a regression of the landing
-  and is taken before anything else.
+  node's number.
+- *The number, from the node's own lines the same night* (München's three
+  windows, branch `measure/layout-after-lines`, d2848637). Text against
+  text over 24 minutes: 16.4 chunks a second the afternoon before, 11.9
+  after the landing, 9.8 over its first hour. And the tree before the
+  landing itself, the same pair for 76 minutes that evening (4b69fe9,
+  22:49 to 00:05 UTC): 13.3, a 24-minute slice of it at 6.8, its
+  ten-minute rates from 6.4 to 24.6. In both the corpus gate has its 4
+  requests in service and as many waiting the whole time: the app stands
+  in the queue, and the rate is the encoder's seconds a request — 2.3 to
+  7.7 before the landing, 4.4 to 8.7 after, the last with gutenberg on one
+  book for thirty-five minutes. Chunks per request-second held: eurlex5
+  3.77 (the 76 minutes) and 1.29 (the slice) before, 3.74 and 2.12 after;
+  gutenberg 3.26 and 2.26 before, 2.31 and 2.87 after. Requests are filled
+  alike, 15.8 texts of 16. The afternoon's window was no baseline: two
+  deploys lay between, and the files' concurrency stood at 1 for its first
+  eight minutes. The encoder's file, re-written two minutes after the
+  deploy, is the worker's pin, which the model server keeps in that file
+  (app/engines/model_pins.py): its content is what it was. **No regression
+  of the landing is shown, and these rows could not show one either way:**
+  a row with two collections on the card is "not a setting's measurement"
+  by the bench's own rule, and chunks a second does not compare two
+  windows of other documents. What closes it: six hours of the pair on the
+  layout beside the 76 minutes before (asked of München), and a bench that
+  counts what a request carries — the characters sent, the tokens where
+  the answer states them (its own branch).
 - *What the AFTER found that is not the layout's.* `schedule-report
   --rates` printed nothing: it summed `documents` whole, twice, on every
   manifest, before its first line, and divided by the seconds asked for
