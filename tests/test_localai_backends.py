@@ -504,7 +504,9 @@ def test_a_marked_string_is_encoded_as_a_true_pair(tmp_path):
     out = s.Embedding(SimpleNamespace(Embeddings=marked), Context())
     assert seen["encoded"][-1] == [("Aspirin.", "An abstract\n\nin two parts.")], \
         "the tokenizer gets the pair, never one joined text"
-    assert out.embeddings == [8.0, 26.0, 2.0] and out.dim == 3 and out.tokens == 5
+    assert out.embeddings == [8.0, 26.0, 2.0] and out.dim == 3
+    assert out.tokens == 1, "backend.proto: tokens is the shape, one pooled vector"
+    assert out.prompt_tokens == 5, "the attention mask's tokens: LocalAI's usage.prompt_tokens"
     assert out.layout == PB.EMBEDDING_LAYOUT_FINAL, "[CLS] pooled here; LocalAI pools nothing"
 
 
@@ -513,7 +515,7 @@ def test_a_plain_string_is_one_text(tmp_path):
     s = _loaded_article(tmp_path, seen)
     out = s.Embedding(SimpleNamespace(Embeddings="title\n\nabstract"), Context())
     assert seen["encoded"][-1] == ["title\n\nabstract"]
-    assert out.embeddings == [15.0, 0.0, 0.0] and out.tokens == 3
+    assert out.embeddings == [15.0, 0.0, 0.0] and out.tokens == 1 and out.prompt_tokens == 3
 
 
 @pytest.mark.parametrize("text,code", [
@@ -682,6 +684,7 @@ def test_madlad_and_the_article_encoder_answer_through_it_as_before(tmp_path):
     out = a.Embedding(SimpleNamespace(Embeddings=lb.PAIR_MARK + json.dumps(["ab", "cde"])),
                       Context())
     assert out.embeddings == [2.0, 3.0, 2.0], "a true pair: its second segment is segment 1"
+    assert (out.tokens, out.prompt_tokens) == (1, 5), "the count travels through the task"
 
 
 def test_run_sh_runs_the_portable_python_wherever_it_is_unpacked(tmp_path):
