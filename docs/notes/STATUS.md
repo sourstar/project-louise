@@ -45,8 +45,9 @@ measured (published figures disagree).
   own line said so ("not a setting's measurement: another collection held the card"), and
   measuring.md §6 ("one job on the machine"). What is kept: the lines of a past window are in the
   manifests' `events` and the node's (they outlive the container); the comparison that is fair is
-  the tree before against the tree after, on the same day; and the bench is to count what a request
-  carries. Still asked: six hours of the pair beside the 76 minutes (docs/notes/architecture-layout.md
+  the tree before against the tree after, on the same day; and the bench now says what a window
+  carried (`bench-counts-characters`: characters a second, a chunk, and per request-second held, in
+  the card record from the deploy that carries it; docs/notes/measuring.md §14). Still asked: six hours of the pair beside the 76 minutes (docs/notes/architecture-layout.md
   §11, "The number").
 - **`schedule-report --rates` READS THE LIVE COUNTS (`rates-read-the-live-counts`).** It printed
   nothing the night of the landing: two whole reads of every manifest before its first line, and a
